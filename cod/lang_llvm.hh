@@ -3271,6 +3271,25 @@ class LLVMEmission {
     else b_.CreateStore(target, destination);
     return target;
   }
+  llvm::Value *emit_here_reception(const Expression &expr, const CheckedOperation &plan) {
+    std::vector<llvm::Value *> destinations(expr.children.size());
+    for (const auto index : plan.here_receiving_destinations) {
+      destinations[index] = prepare_argument(*expr.children[index], 0);
+      if (!reachable()) return nullptr;
+    }
+    for (size_t i = 0; i < expr.children.size(); ++i) {
+      const auto &item = *expr.children[i];
+      if (auto *destination = destinations[i]) {
+        auto *offered = prepare_argument(item, 1);
+        if (!reachable()) return nullptr;
+        assign_prepared(item, {destination, offered});
+      } else {
+        emit_expression(item, Projection::value, true);
+        if (!reachable()) return nullptr;
+      }
+    }
+    return empty_scalar();
+  }
   template <typename Construct>
   llvm::Value *initialize_reference_target(const Expression &source, llvm::Value *storage, const Construct &initialize) {
     auto *value = emit_expression(source, Projection::receiver);
@@ -4035,6 +4054,7 @@ class LLVMEmission {
       return result;
     }
     case K::block: {
+      if (expr.receiving) return emit_here_reception(expr, fact);
       std::vector<const Expression *> expressions;
       for (const auto &child : expr.children) expressions.push_back(child.get());
       return sequence(expressions, projection, discard);
@@ -4539,7 +4559,8 @@ class LLVMEmission {
     const auto &reception = inputs.here_reception.value();
     const auto offered = reception.offered;
     const auto places = layout.operands - reception.selected.size();
-    const auto handed_owners = inputs.here_input_owners;
+    const auto handed_owners = reception.owner_sources.size();
+    const auto offered_owners = reception.offered_owners;
     if (layout.callable_destination || layout.native_borrow_destination || layout.exception_result || layout.here_formals)
       throw std::logic_error("unexpected parameter role in supplied here body");
     // The activation starts with the transfer record. Its address identifies
@@ -4573,27 +4594,27 @@ class LLVMEmission {
     if (layout.here_group && supplier_return_layout_) fields.push_back(b_.getPtrTy());
     auto *activation = llvm::StructType::get(context_, fields);
     std::vector<llvm::Type *> parameters(offered, scalar_);
-    parameters.insert(parameters.end(), handed_owners, b_.getPtrTy());
+    parameters.insert(parameters.end(), offered_owners, b_.getPtrTy());
     parameters.push_back(b_.getPtrTy());
     if (layout.aggregate_destination) parameters.push_back(b_.getPtrTy());
     auto *entry = llvm::Function::Create(llvm::FunctionType::get(outcome_, parameters, false),
         llvm::GlobalValue::InternalLinkage, "cod.here.entry." + std::to_string(id), module_);
     here_entries_.emplace(id, HereEntry{entry, activation, layout.here_group, std::move(delayed_actions)});
     llvm::IRBuilder<> body(llvm::BasicBlock::Create(context_, "entry", entry));
-    auto *borrowed = entry->getArg(offered + handed_owners);
+    auto *borrowed = entry->getArg(offered + offered_owners);
     std::vector<llvm::Value *> prepared;
     for (const auto position : reception.selected) prepared.push_back(entry->getArg(position));
     for (size_t i = 0; i < places; ++i)
       prepared.push_back(body.CreateLoad(scalar_, body.CreateStructGEP(activation, borrowed, layout.here_group + i)));
     for (const auto &[owner, input] : instance.frame.owners) {
       const auto role = null_target - 1 - owner;
-      if (role < handed_owners) prepared.push_back(entry->getArg(offered + role));
+      if (role < handed_owners) prepared.push_back(entry->getArg(offered + reception.owner_sources[role]));
       else {
         const auto field = layout.here_group + places + role - handed_owners;
         prepared.push_back(body.CreateLoad(b_.getPtrTy(), body.CreateStructGEP(activation, borrowed, field)));
       }
     }
-    if (layout.aggregate_destination) prepared.push_back(entry->getArg(offered + handed_owners + 1));
+    if (layout.aggregate_destination) prepared.push_back(entry->getArg(offered + offered_owners + 1));
     const auto here_begin = layout.here_group + places + layout.owners - handed_owners;
     for (size_t i = 0; i < layout.lexical_here; ++i)
       prepared.push_back(body.CreateLoad(here_, body.CreateStructGEP(activation, borrowed, here_begin + i)));

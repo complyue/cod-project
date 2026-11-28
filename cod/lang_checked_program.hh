@@ -225,6 +225,8 @@ struct CheckedOperation {
   using HereArgument = std::variant<SuppliedHere, ForwardedHere>;
   std::vector<HereArgument> here_arguments;
   std::optional<size_t> invokes_here;
+  // Prepare these existing destinations before applying any reception.
+  std::vector<size_t> here_receiving_destinations;
   std::vector<size_t> scope_here;
   struct SupplierDefer {
     size_t instance;
@@ -446,12 +448,13 @@ struct CheckedMethod {
     struct HereReception {
       size_t offered;
       std::vector<size_t> selected;
+      size_t offered_owners;
+      // Maps the leading frame owners to incoming owner words. Two offer
+      // roles with the same actual owner can share one frame owner.
+      std::vector<size_t> owner_sources;
       auto operator<=>(const HereReception &) const = default;
     };
     std::optional<HereReception> here_reception;
-    // The entry receives these owners at each handoff. Remaining owners and
-    // live places come from the supplier's activation.
-    size_t here_input_owners = 0;
     // A reference input carries the supplier's binding slot.
     std::set<size_t> live_bindings;
 
