@@ -3595,6 +3595,35 @@ class BodyExtraction {
     }
 
   public:
+    struct PendingReturnBindings {
+      LexicalScope inputs;
+      std::map<std::string, HereFormal> here;
+      std::set<size_t> exception_holders;
+      std::vector<PendingReturnPattern> patterns;
+      std::vector<ValueReturn> guarded_returns;
+    };
+
+    static std::optional<PendingReturnBindings> collect_body(BodyExtraction &extraction, size_t id, bool executable) {
+      Frame frame(extraction, id, executable);
+      frame.extract_body();
+      if (!executable || frame.pending_patterns_.empty()) return {};
+      return PendingReturnBindings{std::move(frame.scopes_.front()), std::move(frame.here_),
+                                   std::move(frame.exception_holders_), std::move(frame.pending_patterns_),
+                                   std::move(frame.guarded_returns_)};
+    }
+
+    static void apply_return_patterns(BodyExtraction &extraction, size_t id, PendingReturnBindings pending,
+                                      const CompletedResult &result) {
+      expect(result.may_complete_normally, pending.patterns.front().conditional->children.front()->at,
+             "seed needs independent result evidence before a bound return pattern");
+      Frame fragment(extraction, id, true);
+      fragment.scopes_.front() = std::move(pending.inputs);
+      fragment.here_ = std::move(pending.here);
+      fragment.exception_holders_ = std::move(pending.exception_holders);
+      fragment.bind_pending_patterns(pending.patterns, pending.guarded_returns, result.contract);
+    }
+
+  private:
     Frame(BodyExtraction &extraction, size_t id, bool executable)
         : extraction_(extraction), body_(extraction.bodies_[id]), id_(id), executable_(executable),
           method_(body_.outline ? nullptr : &extraction.method(body_.instance.method)),
@@ -3675,19 +3704,16 @@ class BodyExtraction {
         if (end.type == Type::void_type && !body_.void_exit) body_.void_exit = form_.body.get();
       }
     }
-    const Location *pending_result_use() const {
-      return pending_patterns_.empty() ? nullptr : &pending_patterns_.front().conditional->children.front()->at;
-    }
-
-    void bind_pending_patterns(const ResultContract &result) {
+    void bind_pending_patterns(std::vector<PendingReturnPattern> &patterns,
+                               const std::vector<ValueReturn> &guarded_returns, const ResultContract &result) {
       sealed_result_ = &result;
-      for (const auto &returned : guarded_returns_) {
+      for (const auto &returned : guarded_returns) {
         const auto &type = std::get<Type>(returned.source);
         expect(type == Type::never || transfers_value(type, *result.type), returned.site->at,
                "a return controlled by a pending match needs a compatible independent result");
         add_operation(body_.instance, *returned.site, value_return(*result.type));
       }
-      for (auto &pending : pending_patterns_) {
+      for (auto &pending : patterns) {
         const auto &conditional = *pending.conditional;
         const auto &test = *conditional.children.front();
         scopes_.resize(1);
@@ -3758,7 +3784,7 @@ class BodyExtraction {
       const auto id = pending[i];
       // The executable closure is already bound. Other members of a
       // reached family contribute uses without creating executable rows.
-      if (id >= executable) Frame(*this, id, false).extract_body();
+      if (id >= executable) Frame::collect_body(*this, id, false);
       auto &body = bodies_[id];
       for (const auto &call : body.replay_calls) edge(call.callee, id, call.supplied);
       for (const auto *site : body.instance.delayed_group_sites) {
@@ -3841,15 +3867,29 @@ class BodyExtraction {
     // Demand a source body once. A discovered dependency only adds its own
     // binding work; it cannot restart a caller or publish a callee summary.
     CompletedResults results;
-    for (size_t i = 0; i < bodies_.size(); ++i) {
-      Frame frame(*this, i, true);
-      frame.extract_body();
-      if (const auto *use = frame.pending_result_use()) {
-        const auto &body = bodies_.at(i);
-        const auto completed = complete_scope_result(body, results, use);
-        const auto &entry = results.emplace(body.instance.method, completed).first->second;
-        frame.bind_pending_patterns(entry.contract);
+    size_t next = 0;
+    while (next < bodies_.size()) {
+      std::vector<std::pair<size_t, Frame::PendingReturnBindings>> pending;
+      for (; next < bodies_.size(); ++next) {
+        auto bindings = Frame::collect_body(*this, next, true);
+        if (!bindings) continue;
+        const auto &body = bodies_.at(next);
+        if (std::ranges::any_of(body.value_returns, [](const ValueReturn &returned) {
+              return std::holds_alternative<ScopeResultUse>(returned.source);
+            })) {
+          pending.emplace_back(next, std::move(*bindings));
+          continue;
+        }
+        complete_result(next, results);
+        Frame::apply_return_patterns(*this, next, std::move(*bindings), results.at(body.instance.method));
       }
+      // Each dependent child has now had its first visit. Complete the
+      // recorded result dependencies before any of these fragments use them.
+      for (const auto &[id, bindings] : pending) complete_result(id, results);
+      for (auto &[id, bindings] : pending)
+        Frame::apply_return_patterns(*this, id, std::move(bindings), results.at(bodies_[id].instance.method));
+      // A fragment can discover a fresh body, but the first-visit cursor
+      // never returns to a body or changes its completed result.
     }
     return results;
   }
@@ -3944,26 +3984,21 @@ class BodyExtraction {
     }
   }
 
-  Type returned_type(const ValueReturn &returned, const CompletedResults &results,
-                     const Location *required_at = nullptr) const {
+  Type returned_type(const ValueReturn &returned, const CompletedResults &results) const {
     if (const auto *type = std::get_if<Type>(&returned.source)) return *type;
     const auto child = std::get<ScopeResultUse>(returned.source).child;
     const auto found = results.find(bodies_.at(child).instance.method);
-    if (found == results.end()) {
-      if (required_at)
-        implementation_gap(*required_at, "seed needs the nested full-scope result before a bound return pattern");
+    if (found == results.end())
       throw std::logic_error("return consumes an uncompleted lexical scope");
-    }
     return found->second.operand_type();
   }
 
-  CompletedResult complete_scope_result(const BoundBody &body, const CompletedResults &results,
-                                         const Location *required_at = nullptr) const {
+  CompletedResult complete_scope_result(const BoundBody &body, const CompletedResults &results) const {
     std::vector<Type> values;
     const Location *last = nullptr;
     const auto *void_exit = body.void_exit;
     for (const auto &returned : body.value_returns) {
-      auto type = returned_type(returned, results, required_at);
+      auto type = returned_type(returned, results);
       if (type == Type::never) continue;
       if (type == Type::void_type && std::holds_alternative<ScopeResultUse>(returned.source)) {
         if (returned.site->kind != Expression::Kind::return_tail)
@@ -3975,11 +4010,7 @@ class BodyExtraction {
       values.push_back(std::move(type));
       last = &returned.site->at;
     }
-    if (values.empty()) {
-      if (required_at && !void_exit)
-        implementation_gap(*required_at, "seed needs independent result evidence before a bound return pattern");
-      return {ResultContract{Type{Type::void_type}}, void_exit != nullptr};
-    }
+    if (values.empty()) return {ResultContract{Type{Type::void_type}}, void_exit != nullptr};
     const auto common = values.size() == 1 ? std::optional{values.front()} : common_value_type(values);
     expect(common.has_value(), *last, "full-scope returns have no unique lossless common result");
     if (void_exit)
