@@ -1372,15 +1372,12 @@ class LLVMEmission {
     b_.CreateStore(b_.getInt1(repeated), b_.CreateStructGEP(deferred_header(), record, 1));
     return record;
   }
-  void free_deferred_record(llvm::Value *record) {
-    b_.CreateCall(runtime("cod_lang_defer_free", b_.getVoidTy(), {b_.getPtrTy()}), {record});
-  }
   void retire_deferred_record(llvm::Value *record) {
     auto *release = block("defer.free.record"), *done = block("defer.record.retired");
     auto *dynamic = b_.CreateLoad(b_.getInt1Ty(), b_.CreateStructGEP(deferred_header(), record, 1));
     b_.CreateCondBr(dynamic, release, done);
     b_.SetInsertPoint(release);
-    free_deferred_record(record);
+    b_.CreateCall(runtime("cod_lang_defer_free", b_.getVoidTy(), {b_.getPtrTy()}), {record});
     b_.CreateBr(done);
     b_.SetInsertPoint(done);
   }
@@ -1489,46 +1486,81 @@ class LLVMEmission {
     else if (fact.type.kind == Type::region && fact.type.owned)
       b_.CreateCall(runtime("cod_lang_region_release", b_.getVoidTy(), {b_.getPtrTy()}), {view_address(value)});
   }
-  struct DeferredOutcomes {
-    llvm::AllocaInst *head, *tail, *count, *fatal;
+  struct DeferredFailures {
+    llvm::AllocaInst *head, *tail;
   };
+  struct DeferredOutcomes {
+    DeferredFailures pending;
+    llvm::AllocaInst *count, *fatal;
+  };
+  void clear_failures(const DeferredFailures &list) {
+    b_.CreateStore(null_pointer(), list.head);
+    b_.CreateStore(null_pointer(), list.tail);
+  }
+  DeferredFailures empty_failures() {
+    DeferredFailures list{slot(b_.getPtrTy(), "defer.failures.head"), slot(b_.getPtrTy(), "defer.failures.tail")};
+    clear_failures(list);
+    return list;
+  }
+  llvm::Value *failure_link(llvm::Value *record) {
+    return b_.CreateStructGEP(cleanup_header_, record, 0);
+  }
+  llvm::Value *failure_value(llvm::Value *record) {
+    return b_.CreateStructGEP(deferred_header(), record, 2);
+  }
+  void append_failure(const DeferredFailures &list, llvm::Value *record) {
+    b_.CreateStore(null_pointer(), failure_link(record));
+    auto *last = load(list.tail);
+    auto *first = block("defer.first.failure"), *link = block("defer.link.failure");
+    auto *linked = block("defer.failure.linked");
+    b_.CreateCondBr(b_.CreateIsNull(last), first, link);
+    b_.SetInsertPoint(first);
+    b_.CreateStore(record, list.head);
+    b_.CreateBr(linked);
+    b_.SetInsertPoint(link);
+    b_.CreateStore(record, failure_link(last));
+    b_.CreateBr(linked);
+    b_.SetInsertPoint(linked);
+    b_.CreateStore(record, list.tail);
+  }
+  void prepend_failures(const DeferredFailures &prefix, const DeferredFailures &list) {
+    auto *head = load(prefix.head);
+    auto *join = block("defer.prepend"), *done = block("defer.prepended");
+    b_.CreateCondBr(b_.CreateIsNull(head), done, join);
+    b_.SetInsertPoint(join);
+    auto *last = load(prefix.tail);
+    b_.CreateStore(load(list.head), failure_link(last));
+    b_.CreateStore(head, list.head);
+    auto *tail = load(list.tail);
+    b_.CreateStore(b_.CreateSelect(b_.CreateIsNull(tail), last, tail), list.tail);
+    b_.CreateBr(done);
+    b_.SetInsertPoint(done);
+  }
   llvm::Value *current_failure() {
     return outcome(empty_scalar(), load(completion_.category), load(completion_.site), load(completion_.fatal),
                    load(completion_.requested), load(completion_.available), load(completion_.cause), nullptr,
                    load(completion_.failure_owner));
   }
-  void record_deferred_failure(const DeferredOutcomes &queue, llvm::Value *record, bool repeated) {
+  void record_deferred_failure(const DeferredOutcomes &queue, llvm::Value *record) {
     auto *failure = current_failure();
     b_.CreateStore(null_pointer(), completion_.failure_owner);
     auto *append = block("defer.failure.append"), *terminal = block("defer.failure.fatal");
     auto *done = block("defer.failure.saved");
     b_.CreateCondBr(b_.CreateIsNull(b_.CreateExtractValue(failure, 3)), append, terminal);
     b_.SetInsertPoint(append);
-    b_.CreateStore(failure, b_.CreateStructGEP(deferred_header(), record, 2));
-    b_.CreateStore(null_pointer(), b_.CreateStructGEP(cleanup_header_, record, 0));
-    auto *last = load(queue.tail);
-    auto *first = block("defer.first.failure"), *link = block("defer.link.failure");
-    auto *linked = block("defer.failure.linked");
-    b_.CreateCondBr(b_.CreateIsNull(last), first, link);
-    b_.SetInsertPoint(first);
-    b_.CreateStore(record, queue.head);
-    b_.CreateBr(linked);
-    b_.SetInsertPoint(link);
-    b_.CreateStore(record, b_.CreateStructGEP(cleanup_header_, last, 0));
-    b_.CreateBr(linked);
-    b_.SetInsertPoint(linked);
-    b_.CreateStore(record, queue.tail);
+    b_.CreateStore(failure, failure_value(record));
+    append_failure(queue.pending, record);
     b_.CreateStore(b_.CreateAdd(load(queue.count), integer(1)), queue.count);
     b_.CreateBr(done);
     b_.SetInsertPoint(terminal);
     release_failure_owner(b_, b_.CreateExtractValue(load(queue.fatal), failure_owner_field()));
     b_.CreateStore(failure, queue.fatal);
-    if (repeated) free_deferred_record(record);
+    retire_deferred_record(record);
     b_.CreateBr(done);
     b_.SetInsertPoint(done);
   }
   void complete_cleanup(const std::function<void()> &emit, const DeferredOutcomes *deferred = nullptr,
-                        llvm::Value *registration = nullptr, bool repeated = false) {
+                        llvm::Value *registration = nullptr) {
     // Suspend the pending completion while cleanup executes its own control flow.
     auto pending = completion_.transform([&](auto *place) { return load(place); });
     b_.CreateStore(b_.getInt8(0), completion_.kind);
@@ -1552,10 +1584,10 @@ class LLVMEmission {
       b_.CreateCondBr(b_.CreateICmpEQ(kind, b_.getInt8(2)), record, nonfailure);
       b_.SetInsertPoint(record);
       if (protected_outcomes_) discard_transfer_failure(load(completion_.transfer), pending.transfer);
-      record_deferred_failure(*deferred, registration, repeated);
+      record_deferred_failure(*deferred, registration);
       b_.CreateBr(restore);
       b_.SetInsertPoint(nonfailure);
-      if (repeated) free_deferred_record(registration);
+      retire_deferred_record(registration);
       // A return in the receiver's cleanup cannot consume its supplier's
       // pending transfer. A new transfer still has its own destination.
       llvm::Value *must_resume = b_.CreateIsNotNull(pending.fatal);
@@ -1587,6 +1619,67 @@ class LLVMEmission {
       discard_transfer_failure(pending.transfer, transfer);
     }
     preserve_transfer(transfer);
+  }
+  void emit_deferred_handlers(const Expression &expr, const DeferredOutcomes &queue, llvm::Value *registration) {
+    auto clauses = std::span(expr.children).subspan(1);
+    const Expression *finalizer = nullptr;
+    if (clauses.back()->kind == Expression::Kind::block) {
+      finalizer = clauses.back().get();
+      clauses = clauses.first(clauses.size() - 1);
+    }
+
+    // Consume the incoming chain once. Replacement failures go into the
+    // now-empty queue and are invisible to this visit.
+    const auto unmatched = empty_failures();
+    auto *incoming = load(queue.pending.head);
+    clear_failures(queue.pending);
+    auto *entry = b_.GetInsertBlock();
+    auto *scan = block("defer.catch.scan"), *test = block("defer.catch.test");
+    auto *step = block("defer.catch.next"), *done = block("defer.catch.done");
+    b_.CreateBr(scan);
+    b_.SetInsertPoint(scan);
+    auto *node = b_.CreatePHI(b_.getPtrTy(), 2);
+    node->addIncoming(incoming, entry);
+    b_.CreateCondBr(b_.CreateIsNull(node), done, test);
+
+    b_.SetInsertPoint(test);
+    auto *next = b_.CreateLoad(b_.getPtrTy(), failure_link(node));
+    auto *failure = b_.CreateLoad(outcome_, failure_value(node));
+    auto *category = b_.CreateExtractValue(failure, 1);
+    for (const auto &clause : clauses) {
+      const auto &handler = *clause;
+      const auto &fact = checked_.at(&handler);
+      auto *match = block("defer.catch.selected"), *miss = block("defer.catch.unmatched");
+      b_.CreateCondBr(catch_matches(category, fact.type.identity), match, miss);
+      b_.SetInsertPoint(match);
+      // A match removes this occurrence. An escaping failure adds one back.
+      b_.CreateStore(b_.CreateSub(load(queue.count), integer(1)), queue.count);
+      complete_cleanup([&] {
+        auto *handled = block("defer.catch.handled");
+        llvm::Value *caught = llvm::UndefValue::get(exception_);
+        unsigned index = 0;
+        for (const unsigned field : {1u, 2u, 4u, 5u, 6u})
+          caught = b_.CreateInsertValue(caught, b_.CreateExtractValue(failure, field), index++);
+        auto *owner = b_.CreateExtractValue(failure, failure_owner_field());
+        emit_selected_catch(handler, pack(caught, fact.type), owner, handled, [&] {
+          emit_expression(*handler.children.front(), Projection::value, true);
+        });
+        b_.SetInsertPoint(handled);
+      }, &queue, node);
+      b_.CreateBr(step);
+      b_.SetInsertPoint(miss);
+    }
+    append_failure(unmatched, node);
+    b_.CreateBr(step);
+    b_.SetInsertPoint(step);
+    node->addIncoming(next, step);
+    b_.CreateBr(scan);
+
+    b_.SetInsertPoint(done);
+    prepend_failures(unmatched, queue.pending);
+    if (finalizer)
+      complete_cleanup([&] { emit_expression(*finalizer, Projection::value, true); }, &queue, registration);
+    else retire_deferred_record(registration);
   }
   void retain_deferred_failure(llvm::Value *aggregate, bool member, llvm::Value *failure, llvm::Value *owner) {
     std::vector<llvm::Type *> types{b_.getPtrTy()};
@@ -1680,14 +1773,14 @@ class LLVMEmission {
     auto *keep = block("defer.member.attach"), *release = block("defer.member.release");
     auto *step = block("defer.member.complete");
     auto *retained = load(aggregate);
-    auto *head = load(queue.head);
+    auto *head = load(queue.pending.head);
     b_.CreateBr(check);
     b_.SetInsertPoint(check);
     auto *node = b_.CreatePHI(b_.getPtrTy(), 2);
     node->addIncoming(head, retire);
     b_.CreateCondBr(b_.CreateIsNull(node), done, test);
     b_.SetInsertPoint(test);
-    auto *failure = b_.CreateLoad(outcome_, b_.CreateStructGEP(deferred_header(), node, 2));
+    auto *failure = b_.CreateLoad(outcome_, failure_value(node));
     auto *child = b_.CreateExtractValue(failure, failure_owner_field());
     b_.CreateCondBr(b_.CreateIsNotNull(retained), keep, release);
     b_.SetInsertPoint(keep);
@@ -1697,7 +1790,7 @@ class LLVMEmission {
     release_failure_owner(b_, child);
     b_.CreateBr(step);
     b_.SetInsertPoint(step);
-    auto *next = b_.CreateLoad(b_.getPtrTy(), b_.CreateStructGEP(cleanup_header_, node, 0));
+    auto *next = b_.CreateLoad(b_.getPtrTy(), failure_link(node));
     retire_deferred_record(node);
     node->addIncoming(next, b_.GetInsertBlock());
     b_.CreateBr(check);
@@ -1709,10 +1802,7 @@ class LLVMEmission {
     std::optional<DeferredOutcomes> failures;
     auto *next = scope.cleanup;
     if (has_deferred_actions) {
-      failures.emplace(slot(b_.getPtrTy(), "defer.failures.head"), slot(b_.getPtrTy(), "defer.failures.tail"),
-                       slot(b_.getInt64Ty(), "defer.failure.count"), slot(outcome_, "defer.fatal"));
-      b_.CreateStore(null_pointer(), failures->head);
-      b_.CreateStore(null_pointer(), failures->tail);
+      failures.emplace(empty_failures(), slot(b_.getInt64Ty(), "defer.failure.count"), slot(outcome_, "defer.fatal"));
       b_.CreateStore(integer(0), failures->count);
       b_.CreateStore(llvm::Constant::getNullValue(outcome_), failures->fatal);
       next = block("defer.next");
@@ -1735,11 +1825,12 @@ class LLVMEmission {
         auto *run = block("defer.invoke");
         dispatch->addCase(integer(i), run);
         b_.SetInsertPoint(run);
-        complete_cleanup([&] {
+        if (descriptor.action->binding == "fallback") emit_deferred_handlers(*descriptor.action, failures.value(), record);
+        else complete_cleanup([&] {
           if (body.kind != Expression::Kind::block) invoke_deferred_call(body, descriptor, record);
           else if (descriptor.action->children.size() == 1) emit_expression(body, Projection::value, true);
           else emit_finally(*descriptor.action, Projection::value, true);
-        }, &failures.value(), record, checked_.at(descriptor.action).repeated_defer);
+        }, &failures.value(), record);
         b_.CreateBr(next);
         continue;
       }
@@ -2313,6 +2404,35 @@ class LLVMEmission {
         matched = b_.CreateOr(matched, b_.CreateICmpEQ(category, integer(i)));
     return matched;
   }
+  void emit_selected_catch(const Expression &handler, llvm::Value *caught, llvm::Value *owner,
+                           llvm::BasicBlock *done, const std::function<void()> &emit) {
+    const auto place = *checked_.at(&handler).place;
+    b_.CreateStore(caught, storage_.at(place));
+    auto *pending_transfer = protected_outcomes_ ? take_pointer(b_, completion_.transfer) : nullptr;
+    llvm::AllocaInst *holder = nullptr;
+    if (owned_failures_) {
+      holder = slot(b_.getPtrTy(), "catch.owner");
+      b_.CreateStore(owner, holder);
+      exception_holder_slots_.emplace(place, holder);
+    }
+    b_.CreateStore(b_.getInt8(0), completion_.kind);
+    b_.CreateStore(integer(0), completion_.category);
+    b_.CreateStore(null_pointer(), completion_.fatal);
+    b_.CreateStore(b_.getFalse(), completion_.has_return);
+    b_.CreateStore(empty_scalar(), completion_.value);
+    Control catching{control_, protected_outcomes_ || owned_failures_ ? block("catch.completed") : done};
+    control_ = &catching;
+    emit();
+    if (reachable()) b_.CreateBr(catching.exit);
+    if (protected_outcomes_ || owned_failures_) {
+      b_.SetInsertPoint(catching.exit);
+      if (holder) release_failure_owner(b_, take_pointer(b_, holder));
+      preserve_transfer(pending_transfer);
+      b_.CreateBr(done);
+    }
+    if (holder) exception_holder_slots_.erase(place);
+    control_ = catching.parent;
+  }
   llvm::Value *emit_finally(const Expression &expr, Projection projection, bool discard = false) {
     const bool read = carries_value(projection);
     Control guarded{control_, block("try.completed")};
@@ -2335,35 +2455,14 @@ class LLVMEmission {
       }
       const auto &fact = checked_.at(&handler);
       auto *selected = block("catch.selected"), *next = block("catch.next");
-      auto *caught_value = pack(active_exception(), fact.type);
-      auto *caught = b_.CreateSelect(catch_matches(load(completion_.category), fact.type.identity), caught_value, empty_scalar());
-      b_.CreateCondBr(b_.CreateICmpNE(b_.CreateExtractValue(caught, 1), b_.getInt32(0)), selected, next);
+      b_.CreateCondBr(catch_matches(load(completion_.category), fact.type.identity), selected, next);
       b_.SetInsertPoint(selected);
-      b_.CreateStore(caught, storage_.at(*fact.place));
-      auto *pending_transfer = protected_outcomes_ ? load(completion_.transfer) : nullptr;
-      auto *caught_owner = owned_failures_ ? take_pointer(b_, completion_.failure_owner) : nullptr;
-      llvm::AllocaInst *holder = nullptr;
-      if (owned_failures_) {
-        holder = slot(b_.getPtrTy(), "catch.owner");
-        b_.CreateStore(caught_owner, holder);
-        exception_holder_slots_.emplace(*fact.place, holder);
-      }
-      if (protected_outcomes_) b_.CreateStore(null_pointer(), completion_.transfer);
-      b_.CreateStore(b_.getInt8(0), completion_.kind); b_.CreateStore(integer(0), completion_.category); b_.CreateStore(null_pointer(), completion_.fatal);
-      b_.CreateStore(b_.getFalse(), completion_.has_return);
-      b_.CreateStore(empty_scalar(), completion_.value);
-      Control catching{control_, protected_outcomes_ || owned_failures_ ? block("catch.completed") : handled};
-      control_ = &catching;
-      auto *result = emit_expression(*handler.children.front(), projection, discard);
-      if (reachable()) { b_.CreateStore(read && discard ? empty_scalar() : result, saved); b_.CreateBr(catching.exit); }
-      if (protected_outcomes_ || owned_failures_) {
-        b_.SetInsertPoint(catching.exit);
-        if (holder) release_failure_owner(b_, take_pointer(b_, holder));
-        preserve_transfer(pending_transfer);
-        b_.CreateBr(handled);
-      }
-      if (holder) exception_holder_slots_.erase(*fact.place);
-      control_ = catching.parent;
+      auto *caught = pack(active_exception(), fact.type);
+      auto *owner = owned_failures_ ? take_pointer(b_, completion_.failure_owner) : nullptr;
+      emit_selected_catch(handler, caught, owner, handled, [&] {
+        auto *result = emit_expression(*handler.children.front(), projection, discard);
+        if (reachable()) b_.CreateStore(read && discard ? empty_scalar() : result, saved);
+      });
       b_.SetInsertPoint(next);
     }
     b_.CreateBr(handled);

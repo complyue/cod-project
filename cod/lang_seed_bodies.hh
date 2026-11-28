@@ -2253,9 +2253,12 @@ class BodyExtraction {
         finalizer = clauses.back().get();
         clauses = clauses.first(clauses.size() - 1);
       }
-      ++protected_depth_;
-      bool terminates = check_body(*expr.children.front());
-      --protected_depth_;
+      bool terminates = false;
+      if (expr.binding != "fallback") {
+        ++protected_depth_;
+        terminates = check_body(*expr.children.front());
+        --protected_depth_;
+      }
       for (const auto &handler : clauses) {
         supplied_ = incoming;
         expect(handler->kind == Kind::handler && handler->annotation && handler->annotation->kind == Type::named,
@@ -2659,9 +2662,10 @@ class BodyExtraction {
       case Kind::raise: return throw_exception(expr);
       case Kind::try_scope: return try_statement(expr);
       case Kind::deferred: {
-        expect((direct_scope_body() || (method_ && body_.instance.result.type)) && !deferred_binding_limit_ &&
-               expr.binding.empty(),
-               expr.at, "seed needs a bodied defer in a declared callable or direct full scope");
+        expect((direct_scope_body() || (method_ && body_.instance.result.type)) && !deferred_binding_limit_,
+               expr.at, "seed needs a defer in a declared callable or direct full scope");
+        expect(expr.binding.empty() || (expr.children.size() > 1 && expr.children[1]->kind == Kind::handler),
+               expr.at, "seed needs a catch on a bodyless defer");
         const auto &body = *expr.children.front();
         if (body.kind == Kind::block) {
           auto supplied = supplied_;
