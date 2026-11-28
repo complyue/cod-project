@@ -229,6 +229,7 @@ struct CheckedOperation {
     size_t instance;
     std::vector<const Expression *> places;
     std::vector<size_t> owners;
+    std::vector<OwnerAllocator> allocators = {};
   };
   std::optional<SupplierDefer> delayed_supplier_defer;
   std::optional<HereExit> here_exit;

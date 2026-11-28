@@ -875,7 +875,7 @@ class BodyExtraction {
           extraction_.method(supplier.method).input_owners().at(null_target - 1 - actual).read_only;
       outline.owners.push_back(actual);
       outline.owner_parameters.push_back({"$scope.owner." + std::to_string(role), {}, at, false, read_only});
-      if (outline.direct_scope()) {
+      if (outline.direct_scope() || outline.delayed_defer) {
         body_.instance.frame.owners.try_emplace(owner, std::nullopt);
         if (!read_only) {
           const auto allocator = regional ? Allocator{Allocator::region, controller->second} : actual
@@ -883,6 +883,8 @@ class BodyExtraction {
           outline.allocators.emplace(role, allocator);
         }
       }
+      if (outline.delayed_defer && regional)
+        body_.input_products.emplace(owner, ProductPlacement::region);
       return owner;
     }
 
@@ -900,7 +902,8 @@ class BodyExtraction {
           ((supplied_body() || form_.implicit_scope) && source.type.kind == Type::product &&
            declarations().bits_payload(source.type));
       const bool direct = outlined.direct_scope();
-      const bool local_region = direct && supplier.frame.region_controllers.contains(original.owner);
+      const bool local_region = (direct || outlined.delayed_defer) &&
+          supplier.frame.region_controllers.contains(original.owner);
       std::optional<ProductPlacement> captured_product;
       if (source.fixed && extraction_.reference_product(source.type)) {
         const auto placement = supplier_body.input_products.find(original.owner);
@@ -928,7 +931,7 @@ class BodyExtraction {
         expect(source.read_only || (source.fixed && source.requires_initialized), expr.at,
                "seed needs a readonly scalar or fixed scalar reference capture in a live handler");
       expect(!original.owner || original.owner > first_symbol_owner ||
-             (local_region && (source.type.kind == Type::array || captured_product)), expr.at,
+             (local_region && (source.type.kind == Type::array || captured_product || delayed_ref)), expr.at,
              "seed has no capture of a locally owned region view");
       const auto role = null_target - 1 - capture_owner(original.owner, expr.at);
       Parameter parameter{expr.text, source.type, expr.at, false, {}};
@@ -2220,7 +2223,8 @@ class BodyExtraction {
       expect(type.kind == Type::array && expr.constructor_arguments &&
              expr.children.size() == 2 && !family(spelling),
              expr.at, "seed needs an ordinary array constructor");
-      expect(!supplied_body(), expr.at, "seed does not allocate arrays inside a here literal");
+      expect(!supplied_body() || delayed_supplier_body(), expr.at,
+             "seed does not allocate arrays inside a here literal");
       const auto owner = named_owner(expr.owner_name, expr.at);
       const auto allocator = allocator_for(owner);
       // Ordinary blocks use the enclosing full invocation's allocation owner.
@@ -3406,7 +3410,12 @@ class BodyExtraction {
     if (graph.replay_callers.size() > bodies_.size()) graph.direct.emplace_back();
 
     for (size_t id = 0; id < executable; ++id) {
-      for (const auto &call : bodies_[id].calls) {
+      const auto &body = bodies_[id];
+      if (const auto &outline = body.outline; outline && outline->delayed_defer)
+        for (const auto &[role, actual] : outline->allocators)
+          if (actual.kind == Allocator::input)
+            graph.allocating_callers[{id, role}].emplace_back(outline->supplier, actual.place);
+      for (const auto &call : body.calls) {
         for (const auto &[owner, input] : bodies_[call.callee].instance.frame.owners) {
           const auto role = null_target - 1 - owner;
           const auto actual = call_allocator(call, role);
@@ -3446,7 +3455,8 @@ class BodyExtraction {
     return body.instance.result.type ? body.instance.result : results.at(body.instance.method);
   }
 
-  void seal_outline(CheckedProgram &program, size_t id, const CompletedResults &results) {
+  void seal_outline(CheckedProgram &program, size_t id, const CompletedResults &results,
+                    const std::set<size_t> &allocations) {
     auto &body = bodies_.at(id);
     auto &outline = *body.outline;
     auto &supplier = bodies_.at(outline.supplier);
@@ -3478,7 +3488,15 @@ class BodyExtraction {
     CheckedOperation::SupplierDefer *delayed = nullptr;
     if (outline.delayed_defer) {
       delayed = &*bodies_.at(outline.delayed_defer->group).instance.operations.at(method.delayed_defer).delayed_supplier_defer;
-      delayed->owners = outline.owners;
+      // Capture owner words in the outlined frame's parameter order.
+      for (const auto &[owner, input] : body.instance.frame.owners)
+        delayed->owners.push_back(outline.owners.at(null_target - 1 - owner));
+      for (const auto role : allocations) {
+        const auto actual = outline.allocators.find(role);
+        expect(actual != outline.allocators.end(), method.delayed_defer->at,
+               "supplier defer has no prepared owner capability for a required allocation");
+        delayed->allocators.push_back(actual->second);
+      }
     }
     if (auto &here = outline.here) {
       if (body.instance.registers_supplier_defer) supplier.instance.receives_group_defers = true;
@@ -3583,12 +3601,10 @@ class BodyExtraction {
     for (size_t i = 0; i < executable; ++i) {
       const auto &body = bodies_[i];
       if (const auto &outline = body.outline) {
-        const bool supplier_lexical = outline->delayed_defer && std::ranges::all_of(completed[i].allocations,
-            [&](size_t role) { return role < outline->owners.size() && outline->owners[role] == 0; });
-        expect(outline->handler || outline->direct_scope() || supplier_lexical ||
+        expect(outline->handler || outline->direct_scope() || outline->delayed_defer ||
                completed[i].allocations.empty(), outline->source->at,
                "seed needs an ordinary outlined body without imported allocators");
-        seal_outline(program, i, results);
+        seal_outline(program, i, results, completed[i].allocations);
       } else if (const auto found = specializations_.find(body.instance.method); found != specializations_.end()) {
         if (found->first != program.methods.size())
           throw std::logic_error("generic method order changed before emission");

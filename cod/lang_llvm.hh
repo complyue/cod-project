@@ -1060,9 +1060,8 @@ class LLVMEmission {
         b_.CreateStore(owner_identity(action.owners[i], site->at),
                       b_.CreateStructGEP(field.captures, captures, action.places.size() + i));
       auto index = action.places.size() + action.owners.size();
-      for (const auto role : call_layouts_.at(target_id).allocation_owners) {
-        if (action.owners.at(role) != 0) throw std::logic_error("supplier defer needs a lexical allocator");
-        auto *capability = allocation_capability({CheckedOperation::OwnerAllocator::lexical});
+      for (const auto &allocator : action.allocators) {
+        auto *capability = allocation_capability(allocator);
         b_.CreateStore(capability, b_.CreateStructGEP(field.captures, captures, index++));
       }
     }
@@ -4287,8 +4286,7 @@ class LLVMEmission {
       const auto &action = *instance.operations.at(site).delayed_supplier_defer;
       std::vector<llvm::Type *> members(action.places.size(), scalar_);
       members.insert(members.end(), action.owners.size(), b_.getPtrTy());
-      const auto &callee = call_layouts_.at(program_->instances[action.instance].method);
-      members.insert(members.end(), callee.allocation_owners.size(), allocation_capability_);
+      members.insert(members.end(), action.allocators.size(), allocation_capability_);
       auto *captures = llvm::StructType::get(context_, members);
       const bool handler = site->binding == "fallback";
       llvm::Function *selector = nullptr;
@@ -4654,14 +4652,15 @@ public:
     const auto allocates_lexically = [](const auto &operations) {
       return std::ranges::any_of(operations, [](const auto &operation) {
         const auto &fact = operation.second;
+        using Allocator = CheckedOperation::OwnerAllocator;
         return fact.lexical_allocation ||
-            (fact.lexical_row_allocator &&
-             fact.lexical_row_allocator->kind == CheckedOperation::OwnerAllocator::lexical);
+            (fact.lexical_row_allocator && fact.lexical_row_allocator->kind == Allocator::lexical) ||
+            (fact.delayed_supplier_defer && std::ranges::any_of(fact.delayed_supplier_defer->allocators,
+                [](const auto &allocator) { return allocator.kind == Allocator::lexical; }));
       });
     };
     owns_lexical_allocations_ = std::ranges::any_of(program.instances, [&](const auto &instance) {
-      return allocates_lexically(instance.operations) ||
-          (program.methods[instance.method].delayed_defer && !instance.allocator_roles.value().empty());
+      return allocates_lexically(instance.operations);
     });
     protected_outcomes_ = std::ranges::any_of(program.methods, [](const auto &method) { return method.here_group && method.instance.has_value(); });
     owned_failures_ = program.exception_types.size() > exception_categories.size() ||
