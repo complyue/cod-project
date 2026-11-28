@@ -1714,8 +1714,7 @@ class Parser {
     ReceivingHeader header{ReceivingHeader::Shape::single, {}, true};
     if (is("{")) {
       labelled_receiving(header);
-      expect(":");
-      expect("=");
+      expect(":=");
     } else header.items.push_back(receiving_item(true, false));
     auto producer = expression(0, HereAttachment::for_body);
     if (!accepts_supplied_body(*producer)) fail(at, "a generator for loop requires a producer call");
@@ -2646,20 +2645,56 @@ class Parser {
     tail->children.push_back(std::move(result));
     result = std::move(tail);
   }
+  static Expr single_here_reception(const std::shared_ptr<ReceivingHeader> &header, Parameter &input) {
+    using K = Expression::Kind;
+    const auto &item = header->items.front();
+    input = Parameter{"$here.received", Type::void_type, item.at, false, {}};
+    const auto expression = [&](K kind) {
+      auto node = std::make_unique<Expression>();
+      node->kind = kind;
+      node->at = item.at;
+      node->span = item.at.span;
+      return node;
+    };
+    auto offered = expression(K::name);
+    offered->text = input.name;
+    if (item.declaration_kind.empty()) {
+      auto destination = expression(K::name);
+      destination->text = item.name;
+      auto delivery = expression(item.operation == "=" ? K::rebind : K::transfer);
+      delivery->children.push_back(std::move(destination));
+      delivery->children.push_back(std::move(offered));
+      auto discard = expression(K::typed_expression);
+      discard->annotation = Type::void_type;
+      discard->children.push_back(std::move(delivery));
+      return discard;
+    }
+    auto group = expression(K::pointer_group);
+    group->fixed_binding = item.fixed_binding;
+    group->declaration_kind = item.declaration_kind;
+    auto binding = expression(K::pointer);
+    binding->text = item.name;
+    binding->binding = item.operation;
+    binding->annotation = item.annotation;
+    binding->declaration_kind = item.declaration_kind;
+    binding->owner_name = item.owner;
+    binding->read_only = item.read_only;
+    binding->receiving = header;
+    binding->children.push_back(std::move(offered));
+    group->children.push_back(std::move(binding));
+    return group;
+  }
   static void normalize_full_scopes(Expression &expr, Form::Kind callable_kind) {
     using K = Expression::Kind;
     const bool delayed_scope = expr.kind == K::deferred && expr.children.front()->kind == K::block &&
         expr.children.front()->scoped;
-    const auto *single = expr.kind == K::here_body && !expr.scoped && expr.receiving->shape == ReceivingHeader::Shape::single
-        ? &expr.receiving->items.front() : nullptr;
-    const bool receives_bits = single && single->operation == "<-" &&
-        (single->declaration_kind.empty() || single->declaration_kind == "val");
-    const bool receives_ref = single && single->operation == "=" && single->declaration_kind == "ref";
+    const bool receives_single = expr.kind == K::here_body && expr.receiving->shape != ReceivingHeader::Shape::ordered &&
+        expr.receiving->items.size() == 1 && expr.receiving->items.front().declaration_kind != "func";
     const bool receives_fields = expr.kind == K::here_body && expr.receiving->shape == ReceivingHeader::Shape::labelled &&
         std::ranges::all_of(expr.receiving->items, [](const auto &item) {
           return item.declaration_kind == "val" || item.declaration_kind == "ref";
         });
-    if (expr.kind == K::here_body && (expr.receiving->shape == ReceivingHeader::Shape::ordered || receives_bits || receives_ref || receives_fields)) {
+    if (expr.kind == K::here_body && (expr.receiving->shape == ReceivingHeader::Shape::ordered || receives_single || receives_fields)) {
       auto definition = std::make_shared<Form>();
       definition->kind = callable_kind == Form::Kind::function ? Form::Kind::function : Form::Kind::procedure;
       definition->at = expr.at;
@@ -2675,23 +2710,17 @@ class Parser {
         definition->parameters.push_back(std::move(parameter));
       }
       definition->body = std::move(expr.children.front());
-      if (receives_bits && single->declaration_kind.empty()) {
-        auto &parameter = definition->parameters.front();
-        parameter.name = "$here.received";
-        // Prepare the selected existing destination on each actual handoff.
-        auto delivery = std::make_unique<Expression>();
-        delivery->kind = K::transfer;
-        delivery->at = single->at;
-        delivery->span = single->at.span;
-        for (const auto &name : {single->name, parameter.name}) {
-          auto operand = std::make_unique<Expression>();
-          operand->kind = K::name;
-          operand->at = single->at;
-          operand->span = single->at.span;
-          operand->text = name;
-          delivery->children.push_back(std::move(operand));
+      if (receives_single) {
+        if (definition->body->scoped) {
+          auto group = std::make_unique<Expression>();
+          group->kind = K::block;
+          group->at = definition->body->at;
+          group->span = definition->body->span;
+          group->children.push_back(std::move(definition->body));
+          definition->body = std::move(group);
         }
-        definition->body->children.insert(definition->body->children.begin(), std::move(delivery));
+        auto &statements = definition->body->children;
+        statements.insert(statements.begin(), single_here_reception(expr.receiving, definition->parameters.front()));
       }
       expr.children.clear();
       expr.definition = std::move(definition);

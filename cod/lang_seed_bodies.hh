@@ -121,6 +121,7 @@ class BodyExtraction {
   struct HereSupply {
     const Expression *call;
     size_t slot;
+    bool single_reception;
     ResultContract break_result;
     std::optional<size_t> break_owner;
     std::optional<size_t> offer_owner;
@@ -321,7 +322,7 @@ class BodyExtraction {
 
   std::optional<size_t> here_input_owner(const CheckedHereContract &contract, const Location &at) const {
     const auto &result = contract.result;
-    expect(!contract.labelled && contract.here.empty() &&
+    expect((!contract.labelled || contract.inputs.size() == 1) && contract.here.empty() &&
            !contract.feedback && !contract.throws_root && contract.throws_categories.empty() &&
            ((result.mode == ArgumentMode::value && result.type == Type::void_type) ||
             (declarations_.declarations_.bits_payload(result.type) && (!result.owner || *result.owner))),
@@ -329,9 +330,11 @@ class BodyExtraction {
     std::optional<size_t> owner;
     for (const auto &offer : contract.inputs) {
       if (offer.mode == ArgumentMode::value && !offer.owner && scalar_type(offer.type)) continue;
-      expect(offer.type.kind == Type::array && offer.mode == ArgumentMode::borrowed_ref &&
-             offer.read_only && offer.owner && *offer.owner && (!owner || owner == offer.owner),
-             at, "seed needs independent scalar offers or readonly arrays from one established here owner");
+      const bool borrowed_bits = declarations_.declarations_.bits_payload(offer.type) &&
+          (offer.mode == ArgumentMode::borrowed_ref || offer.mode == ArgumentMode::borrowed_ptr);
+      const bool borrowed_array = offer.type.kind == Type::array && offer.mode == ArgumentMode::borrowed_ref && offer.read_only;
+      expect((borrowed_bits || borrowed_array) && offer.owner && *offer.owner && (!owner || owner == offer.owner),
+             at, "seed needs scalar offers and at most one established owner for borrowed offers");
       owner = offer.owner;
     }
     return owner;
@@ -482,9 +485,6 @@ class BodyExtraction {
 
   void add_literal(Outline outline, const Expression &site, const CheckedHereContract &contract) {
     const auto &offers = contract.inputs;
-    expect(site.receiving && site.receiving->shape == ReceivingHeader::Shape::ordered &&
-           !site.receiving->from_for && site.definition->parameters.size() == offers.size(),
-           site.at, "seed needs a here body receiving every offer in order");
     outline.parameters = site.definition->parameters;
     const std::string handed_owner = "$here.owner.0";
     if (outline.here->offer_owner) {
@@ -493,14 +493,11 @@ class BodyExtraction {
     }
     for (size_t i = 0; i < offers.size(); ++i) {
       auto &parameter = outline.parameters[i];
-      expect(parameter.type == Type::void_type && parameter.declaration_kind.empty() && parameter.owner.empty() &&
-             !parameter.read_only && !parameter.fixed_binding, parameter.at,
-             "seed needs an inferred here reception");
       const auto &offer = offers[i];
       parameter.type = offer.type;
-      parameter.read_only = offer.read_only;
+      parameter.read_only |= offer.read_only;
       if (offer.owner) {
-        parameter.declaration_kind = "ref";
+        parameter.declaration_kind = offer.mode == ArgumentMode::borrowed_ptr ? "ptr" : "ref";
         parameter.fixed_binding = true;
         parameter.owner = handed_owner;
       } else parameter.declaration_kind = "val";
@@ -538,6 +535,7 @@ class BodyExtraction {
     std::optional<SymbolBindings> before_iterations_;
     const Expression *discarded_defer_block_ = nullptr;
     const Expression *deferred_statement_ = nullptr;
+    std::optional<size_t> supplier_lived_receiver_;
     struct PendingReturnPattern {
       const Expression *conditional;
       LexicalScope visible;
@@ -923,11 +921,13 @@ class BodyExtraction {
           (inline_aggregate_type(source.type) && declarations().bits_payload(source.type)));
       const bool feedback_loan = outlined.here && outlined.here->result_owner == original.owner &&
           declarations().bits_payload(source.type);
-      const bool live_view = source.type.kind == Type::array || feedback_loan ||
+      const bool receiving_loan = outlined.here && outlined.here->single_reception &&
+          declarations().bits_payload(source.type);
+      const bool live_view = source.type.kind == Type::array || feedback_loan || receiving_loan ||
           ((supplied_body() || form_.implicit_scope) && source.type.kind == Type::product &&
            declarations().bits_payload(source.type));
       const bool direct = outlined.direct_scope();
-      const bool local_region = (direct || outlined.delayed_defer || feedback_loan) &&
+      const bool local_region = (direct || outlined.delayed_defer || feedback_loan || receiving_loan) &&
           supplier.frame.region_controllers.contains(original.owner);
       std::optional<ProductPlacement> captured_product;
       if (source.fixed && extraction_.reference_product(source.type)) {
@@ -949,7 +949,7 @@ class BodyExtraction {
                    input.mode == (handle ? ArgumentMode::borrowed_handle : ArgumentMode::borrowed_ref);
           });
       const bool delayed_handle = outlined.delayed_defer && handle && original.place && original.owner > first_symbol_owner;
-      expect((!source.nullable || delayed_ref || feedback_loan) &&
+      expect((!source.nullable || delayed_ref || feedback_loan || receiving_loan) &&
              (live_view || delayed_ref || captured_product || builder || lexical_text || incoming_loan || delayed_handle ||
               (scalar_type(source.type) && (source.value_binding || source.fixed))),
              expr.at, "seed needs an admitted lexical capture");
@@ -957,7 +957,7 @@ class BodyExtraction {
         expect(source.read_only || (source.fixed && source.requires_initialized), expr.at,
                "seed needs a readonly scalar or fixed scalar reference capture in a live handler");
       expect(!original.owner || original.owner > first_symbol_owner ||
-             (local_region && (source.type.kind == Type::array || captured_product || delayed_ref || feedback_loan)), expr.at,
+             (local_region && (source.type.kind == Type::array || captured_product || delayed_ref || feedback_loan || receiving_loan)), expr.at,
              "seed has no capture of a locally owned region view");
       const auto role = null_target - 1 - capture_owner(original.owner, expr.at);
       Parameter parameter{expr.text, source.type, expr.at, false, {}};
@@ -969,7 +969,7 @@ class BodyExtraction {
       // retain the slot's declared binding access for arrays.
       if ((live_view || delayed_ref) && !source.value_binding) {
         parameter.caller_place = Parameter::CallerPlace::reference_slot;
-        if (outlined.delayed_defer || outlined.handler || feedback_loan || (direct && source.type.kind == Type::array))
+        if (outlined.delayed_defer || outlined.handler || feedback_loan || receiving_loan || (direct && source.type.kind == Type::array))
           parameter.fixed_binding = source.fixed;
       }
       if (captured_product) body_.input_products.emplace(input_owner(role), *captured_product);
@@ -1063,12 +1063,26 @@ class BodyExtraction {
       // An externally entered frame has no such bound source.
       if (form_.c_linkage && !body_.unbound_replay) body_.unbound_replay = &expr.at;
       for (size_t i = 0; i < offers.size(); ++i) {
-        const auto &input = operand(expr, i);
         const auto &offer = offers[i];
-        const auto &at = expr.children[i]->at;
+        const auto &written = *expr.children[i];
+        const auto *source = &written;
+        if (formal.contract->labelled) {
+          if (written.kind != Kind::named_argument || written.text != offer.label || written.children.size() != 1)
+            fail(written.at, "a labelled here offer needs its declared label '" + offer.label + "'");
+          source = written.children.front().get();
+          operation.argument_sources.emplace(1, source);
+        } else if (written.kind == Kind::named_argument) {
+          fail(written.at, "an ordered here offer has no named label");
+        }
+        const auto &input = extract(*source);
+        const auto &at = source->at;
         if (offer.mode == ArgumentMode::value) takes_value(input, offer.type, at);
         else {
-          expect(input.type == offer.type && input.view, at, "here call needs the declared nominal array view");
+          const bool nullable = offer.mode == ArgumentMode::borrowed_ptr;
+          expect((input.type == offer.type || (nullable && input.type == Type::null_ref)) && input.view,
+                 at, "here call needs a view of its declared offer type");
+          if (!nullable && input.targets.contains(null_target)) fail(at, "a ref offer requires a present target");
+          if (!offer.read_only && input.read_only) fail(at, "a readonly target cannot supply a writable here offer");
           if (single_owner(input, at) != formal.offer_owner)
             fail(at, "borrowed here input has a different actual owner from its contract");
         }
@@ -1083,9 +1097,35 @@ class BodyExtraction {
                                                std::optional<size_t> result_owner = {}, bool deferred = false) {
       expect(!body_.outline, site.at, "seed does not supply a here body from an outlined body");
       expect(bool(site.definition), site.at, "seed needs a supplied here definition");
+      const auto &header = *site.receiving;
+      if (header.from_for)
+        expect(break_result.type == Type::void_type, site.at, "a generator for loop needs a void producer");
+      const bool single = header.shape != ReceivingHeader::Shape::ordered && header.items.size() == 1;
+      const auto &parameters = site.definition->parameters;
+      expect(parameters.size() == contract.inputs.size() &&
+             (header.shape == ReceivingHeader::Shape::ordered ? !contract.labelled : single),
+             site.at, "seed needs a complete ordered reception or a single receiving destination");
+      if (header.shape == ReceivingHeader::Shape::labelled) {
+        expect(contract.labelled && header.items.front().selector == contract.inputs.front().label,
+               header.items.front().at, "receiving selector does not name the declared here offer");
+      }
+      if (!single) {
+        for (size_t i = 0; i < parameters.size(); ++i) {
+          const auto &parameter = parameters[i];
+          const auto &offer = contract.inputs[i];
+          if (parameter.type != Type::void_type && resolve_annotation(parameter.type, parameter.at) != offer.type)
+            fail(parameter.at, "here reception annotation does not match the declared offer type");
+          const auto mode = offer.mode == ArgumentMode::value ? "val"
+              : offer.mode == ArgumentMode::borrowed_ptr ? "ptr" : "ref";
+          expect(parameter.declaration_kind.empty() || parameter.declaration_kind == mode,
+                 parameter.at, "here parameter mode does not match the declared offer");
+          if (!parameter.owner.empty() && named_owner(parameter.owner, parameter.at) != owner)
+            fail(parameter.at, "here reception annotation names a different actual owner");
+        }
+      }
       auto outlined = outline(*site.definition);
       if (deferred) outlined.deferred_binding_limit = body_.instance.bindings.size();
-      outlined.here = HereSupply{&call, slot, break_result, break_owner, owner, result_owner, body_.replay_calls.size(),
+      outlined.here = HereSupply{&call, slot, single, break_result, break_owner, owner, result_owner, body_.replay_calls.size(),
                                  site.definition->supplied_group ? before_iterations_ : std::nullopt};
       const auto target = extraction_.bodies_.size();
       extraction_.add_literal(std::move(outlined), site, contract);
@@ -1585,7 +1625,9 @@ class BodyExtraction {
         require_executable_expression(actual);
         const auto *source = actual.kind == Kind::name && !visible_local(actual.text) ? find_here(actual) : nullptr;
         expect(source, actual.at, "seed needs an attached here body or an enclosing here formal");
+        using Component = CheckedHereContract::Component;
         expect(invocation_type(*source->contract) == invocation_type(contract) &&
+               std::ranges::equal(source->contract->inputs, contract.inputs, {}, &Component::label, &Component::label) &&
                source->contract->result.mode == contract.result.mode &&
                source->contract->result.read_only == contract.result.read_only,
                actual.at, "forwarded here formal has a different invocation contract");
@@ -1621,11 +1663,12 @@ class BodyExtraction {
           continue;
         }
         const auto &actual = body_.instance.operations.at(&operand);
+        const bool direct_target = !argument.binding_slot && ungrouped_expression(operand).kind == Kind::name;
+        if (direct_target && supplier_lived_receiver_ && actual.binding == supplier_lived_receiver_) continue;
         const auto capture = std::ranges::find(captures, actual.place, [](const auto &input) {
           return std::optional{input.place};
         });
-        expect(!argument.binding_slot && (scalar_type(argument.type) || argument.type.kind == Type::array) &&
-               ungrouped_expression(operand).kind == Kind::name && capture != captures.end(),
+        expect(direct_target && (scalar_type(argument.type) || argument.type.kind == Type::array) && capture != captures.end(),
                operand.at, "seed needs a supplier-lived target for a deferred loan");
         const auto &original = outline.captures.at(capture - captures.begin()).source;
         expect(!supplier.iteration_bindings.contains(original.binding), operand.at,
@@ -2401,6 +2444,23 @@ class BodyExtraction {
       return {};
     }
 
+    CheckedOperation materialize_here_scalar(const Expression &expr, const CheckedOperation &input,
+                                            const Type &type, bool fixed) {
+      takes_value(input, type, expr.at);
+      if (!expr.owner_name.empty() && expr.owner_name != "here")
+        fail(expr.at, "a fresh scalar receiving target belongs to the supplier's lexical owner");
+      const auto owner = capture_owner(0, expr.at);
+      body_.instance.frame.owners.try_emplace(owner, std::nullopt);
+      const auto local = declare(expr.at, expr.text, type, false, expr.read_only, fixed, owner);
+      supplier_lived_receiver_ = local.binding;
+      CheckedOperation op;
+      op.binding = local.binding;
+      op.type = op.operand_type = type;
+      op.view = true;
+      op.here_materialization_owner = owner;
+      return op;
+    }
+
     CheckedOperation declaration(const Expression &expr, bool fixed) {
       const bool value = expr.declaration_kind == "val";
       const bool nullable = expr.declaration_kind == "ptr";
@@ -2411,6 +2471,12 @@ class BodyExtraction {
       const bool scope_value = value && expr.annotation && implicit_scope_call(input);
       const auto *initial = scope_value ? nullptr : &operand(expr, 0);
       const auto type = expr.annotation ? resolve_annotation(*expr.annotation, expr.at) : initial->type;
+      const bool receiving = bool(expr.receiving);
+      if (receiving && !value && body_.outline && body_.outline->here && !body_.outline->here->offer_owner) {
+        expect(!nullable && supplied_group(), expr.at,
+               "seed needs a new ref control in a single-brace group for scalar materialization");
+        return materialize_here_scalar(expr, *initial, type, fixed);
+      }
       const bool null = initial && initial->type == Type::null_ref;
       if (!value && type != initial->type && !(nullable && null))
         fail(expr.at, "reference initializer does not match the declared target type");
@@ -2427,12 +2493,13 @@ class BodyExtraction {
           owner = named_owner(expr.owner_name, expr.at);
         else
           owner = single_owner(*initial, expr.at);
-        if (!expr.owner_name.empty() && owner != named_owner(expr.owner_name, expr.at))
+        if (!expr.owner_name.empty() && owner != named_owner(expr.owner_name, expr.at, receiving))
           fail(expr.at, "reference initializer has a different owner from its declaration");
       }
       const auto local = declare(expr.at, expr.text, type, value,
                                  value ? fixed : expr.read_only || initial->read_only, fixed, owner);
       body_.instance.bindings.at(local.binding).nullable = nullable;
+      if (receiving && supplied_group() && !value) supplier_lived_receiver_ = local.binding;
       CheckedOperation op;
       op.binding = local.binding;
       op.type = op.operand_type = type;

@@ -181,6 +181,7 @@ struct CheckedOperation {
   };
   std::optional<OwnerAllocator> array_allocator;
   std::optional<OwnerAllocator> lexical_row_allocator;
+  std::optional<size_t> here_materialization_owner;
   std::shared_ptr<const std::map<size_t, OwnerAllocator>> allocator_arguments;
   std::optional<SumConstructor> sum_constructor;
   bool invokes_regional_initializer = false;

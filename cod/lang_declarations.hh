@@ -272,7 +272,9 @@ class ModuleBinder {
         const auto mode = argument_mode(field);
         const bool array_ref = type.kind == Type::array && mode == ArgumentMode::borrowed_ref &&
             (field.read_only || indexed_product(program_.arrays.at(type.identity).element, field.at));
-        signature_type(receiver, type, field.at, false, array_ref);
+        const bool bits_view = program_.bits_payload(type) &&
+            (mode == ArgumentMode::borrowed_ref || mode == ArgumentMode::borrowed_ptr);
+        signature_type(receiver, type, field.at, false, array_ref || bits_view);
         result.push_back({labelled ? field.name : std::string{}, type, mode,
                           owner_role(field.owner, field.at), field.read_only});
       }

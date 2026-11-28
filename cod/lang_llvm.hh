@@ -3295,7 +3295,17 @@ class LLVMEmission {
       const auto [borrowed, mixed, same_place] = mode;
       const auto &binding = checked_.at(&declaration);
       llvm::Value *address = binding.place ? static_cast<llvm::Value *>(storage_.at(*binding.place)) : null_pointer();
-      if (mixed) {
+      if (binding.here_materialization_owner) {
+        const auto &initializer = *declaration.children.front();
+        auto *value = emit_expression(initializer);
+        if (!reachable()) return static_cast<llvm::Value *>(nullptr);
+        auto *representation = native_type(binding.operand_type);
+        const auto &layout = module_.getDataLayout();
+        auto *owner = owner_identity(*binding.here_materialization_owner, declaration.at);
+        address = allocate_lexical_extent(owner, integer(layout.getTypeAllocSize(representation).getFixedValue()),
+                                          layout.getABITypeAlign(representation).value(), declaration.at);
+        assign_place(address, convert_result(declaration, initializer, value), declaration, &CheckedOperation::operand_type);
+      } else if (mixed) {
         address = initialize_reference_target(*declaration.children.front(), address, [&](llvm::Value *value) {
           assign_place(address, value, declaration, &CheckedOperation::operand_type);
         });
@@ -4918,7 +4928,7 @@ public:
       return std::ranges::any_of(operations, [](const auto &operation) {
         const auto &fact = operation.second;
         using Allocator = CheckedOperation::OwnerAllocator;
-        return fact.lexical_allocation ||
+        return fact.lexical_allocation || fact.here_materialization_owner ||
             (fact.lexical_row_allocator && fact.lexical_row_allocator->kind == Allocator::lexical) ||
             (fact.delayed_supplier_defer && std::ranges::any_of(fact.delayed_supplier_defer->allocators,
                 [](const auto &allocator) { return allocator.kind == Allocator::lexical; }));
