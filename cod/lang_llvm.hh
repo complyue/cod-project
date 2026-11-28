@@ -1164,6 +1164,19 @@ class LLVMEmission {
   llvm::StructType *native_handle_pair() {
     return llvm::StructType::get(context_, {b_.getInt64Ty(), b_.getInt64Ty()});
   }
+  llvm::Value *snapshot_native_return(llvm::Value *selected) {
+    auto *pair = native_handle_pair();
+    // A suspended completion can outlast another visit to its return site.
+    auto *pending = b_.CreateAlloca(pair, nullptr, "native.pending.result");
+    b_.CreateStore(b_.CreateLoad(pair, selected), pending);
+    return pending;
+  }
+
+  llvm::Value *restore_native_transfer(llvm::Value *value, llvm::Value *transfer) {
+    auto *address = snapshot_native_return(here_bits(transfer));
+    return b_.CreateInsertValue(value, b_.CreatePtrToInt(address, b_.getInt64Ty()), 0);
+  }
+
   llvm::AllocaInst *native_reborrow(llvm::Value *resource) {
     auto *pair = native_handle_pair();
     auto *view = slot(pair, "native.reborrow");
@@ -1325,7 +1338,7 @@ class LLVMEmission {
   }
   struct PreparedNativeCall {
     std::vector<llvm::Value *> arguments;
-    llvm::AllocaInst *value_destination;
+    llvm::AllocaInst *result_destination;
   };
   void prepare_native_inputs(const Expression &expr, const CheckedOperation &invocation,
                              const CheckedInstance &instance, std::vector<llvm::Value *> &prepared,
@@ -1367,12 +1380,12 @@ class LLVMEmission {
     const auto &layout = call_layouts_.at(method);
     prepare_native_inputs(expr, invocation, instance, prepared, current_owners);
     llvm::AllocaInst *destination = nullptr;
-    if (layout.value_destination()) {
+    if (layout.value_destination())
       destination = slot(value_destination_type(layout, instance),
                          layout.aggregate_destination ? "aggregate.result" : "callable.result");
-      prepared.push_back(destination);
-    }
-    if (layout.native_borrow_destination) prepared.push_back(slot(native_handle_pair(), "native.call.result"));
+    else if (layout.native_borrow_destination)
+      destination = slot(native_handle_pair(), "native.call.result");
+    if (destination) prepared.push_back(destination);
     if (layout.exception_result) {
       if (!exception_result) throw std::logic_error("owning call without its checked exception result destination");
       prepared.push_back(exception_result);
@@ -1405,9 +1418,15 @@ class LLVMEmission {
                            std::span<llvm::Value *const> current_owners = {}, llvm::Value *exception_result = nullptr) {
     const auto prepared = prepare_native_call(expr, method, std::move(arguments), here_sites, current_owners, exception_result);
     llvm::Value *result = invoke_prepared_native(target, prepared.arguments);
-    if (auto *destination = prepared.value_destination) {
-      auto *value = call_layouts_.at(method).aggregate_destination ? pack_address(destination) : load(destination);
-      result = b_.CreateInsertValue(result, value, 0);
+    if (auto *destination = prepared.result_destination) {
+      const auto &layout = call_layouts_.at(method);
+      if (layout.aggregate_destination)
+        result = b_.CreateInsertValue(result, pack_address(destination), 0);
+      else if (layout.callable_destination)
+        result = b_.CreateInsertValue(result, load(destination), 0);
+      else if (here_sites && !here_sites->empty())
+        // A protected break publishes into the same slot as an ordinary result.
+        result = b_.CreateInsertValue(result, pack_view(destination, expr), 0);
     }
     return result;
   }
@@ -1491,7 +1510,7 @@ class LLVMEmission {
     return outcome(empty_scalar(), integer(0), integer(0), null_pointer());
   }
   llvm::Value *consume_here_transfer(llvm::Value *result, std::span<llvm::Value *const> here_sites,
-                                     const Type *aggregate_call_result = nullptr) {
+                                     const CheckedOperation *call = nullptr) {
     auto *target = b_.CreateExtractValue(result, 7);
     llvm::Value *matches = b_.getFalse();
     for (auto *here_site : here_sites)
@@ -1513,24 +1532,31 @@ class LLVMEmission {
     auto *payload = b_.CreateLoad(outcome_, here_payload_slot(b_, target));
     if (owned_failures_) b_.CreateStore(null_pointer(), transfer_failure_slot(b_, target));
     auto *returning = block("here.supplier.return");
-    const bool delivers_bits = transfer_bits_ && aggregate_call_result;
-    auto *call_completion = delivers_bits ? block("here.call.transfer") : join;
+    const bool delivers_native = transfer_bits_ && call && call->borrowed_result &&
+                                 call->type.kind == Type::native_handle;
+    const bool delivers_bits = transfer_bits_ && call && !call->borrowed_result && inline_aggregate_type(call->type);
+    auto *call_completion = delivers_native || delivers_bits ? block("here.call.transfer") : join;
     b_.CreateCondBr(b_.CreateICmpEQ(kind, b_.getInt8(static_cast<unsigned>(HereExit::return_supplier))),
                     returning, call_completion);
     b_.SetInsertPoint(returning);
-    auto *value = aggregate_body_result_ && transfer_bits_ ? snapshot_return_bits(*aggregate_body_result_, here_bits(target))
-                                         : b_.CreateExtractValue(payload, 0);
+    auto *value = b_.CreateExtractValue(payload, 0);
+    if (transfer_bits_ && aggregate_body_result_)
+      value = snapshot_return_bits(*aggregate_body_result_, here_bits(target));
+    else if (transfer_bits_ && result_mode_ == ResultMode::borrowed_handle)
+      value = restore_native_transfer(value, target);
     save_return(value);
     b_.CreateBr(control_->exit);
     llvm::Value *break_outcome = nullptr;
     llvm::BasicBlock *breaking = nullptr;
-    if (delivers_bits) {
+    if (delivers_native || delivers_bits) {
       b_.SetInsertPoint(call_completion);
-      breaking = block("here.break.bits");
+      breaking = block("here.break.result");
       b_.CreateCondBr(b_.CreateICmpEQ(kind, b_.getInt8(static_cast<unsigned>(HereExit::break_call))), breaking, join);
       b_.SetInsertPoint(breaking);
       auto *destination = b_.CreateExtractValue(result, 0);
-      b_.CreateCall(bits_transfer(*aggregate_call_result), {view_address(destination), here_bits(target)});
+      if (delivers_native)
+        b_.CreateStore(b_.CreateLoad(native_handle_pair(), here_bits(target)), view_address(destination));
+      else b_.CreateCall(bits_transfer(call->type), {view_address(destination), here_bits(target)});
       break_outcome = b_.CreateInsertValue(payload, destination, 0);
       b_.CreateBr(join);
     }
@@ -1957,14 +1983,14 @@ class LLVMEmission {
     auto *head = b_.CreateLoad(b_.getPtrTy(), supplier_observation_field(supplier_pending));
     return b_.CreateCall(function, {head});
   }
-  llvm::Value *observed_value(const Type &type) {
+  llvm::Value *observed_value(bool aggregate_value) {
     if (!reads_supplier_return_) return observed_return_->value;
     auto *transfer = visible_supplier_return();
     auto *base = b_.CreateLoad(scalar_, supplier_observation_field(supplier_value));
     auto *entry = b_.GetInsertBlock(), *pending = block("here.return.value"), *done = block("here.return.value.ready");
     b_.CreateCondBr(b_.CreateIsNotNull(transfer), pending, done);
     b_.SetInsertPoint(pending);
-    auto *value = inline_aggregate_type(type) && transfer_bits_ ? pack_address(here_bits(transfer))
+    auto *value = aggregate_value && transfer_bits_ ? pack_address(here_bits(transfer))
         : b_.CreateLoad(scalar_, b_.CreateStructGEP(outcome_, here_payload_slot(b_, transfer), 0));
     b_.CreateBr(done);
     b_.SetInsertPoint(done);
@@ -3833,9 +3859,7 @@ class LLVMEmission {
       if (!reachable()) return nullptr;
       std::vector<llvm::Value *> here_sites;
       auto *result = invoke(expr, arguments, &here_sites, current_owners);
-      if (!here_sites.empty())
-        result = consume_here_transfer(result, here_sites,
-            !fact.borrowed_result && inline_aggregate_type(fact.type) ? &fact.type : nullptr);
+      if (!here_sites.empty()) result = consume_here_transfer(result, here_sites, &fact);
       auto *value = propagate(result);
       if (!fact.view && inline_aggregate_type(fact.type)) return view_address(value);
       if (!fact.borrowed_result) return value;
@@ -3905,7 +3929,7 @@ class LLVMEmission {
       for (size_t i = 1; i < 3; ++i) {
         b_.SetInsertPoint(i == 1 ? yes : no);
         if (i == 1 && prepared_test.return_test && prepared_test.binding) {
-          auto *value = observed_value(prepared_test.operand_type);
+          auto *value = observed_value(prepared_test.place && inline_aggregate_type(prepared_test.operand_type));
           if (!prepared_test.place)
             b_.CreateStore(view_address(value), bindings_.at(*prepared_test.binding).reference_slot);
           else if (inline_aggregate_type(prepared_test.operand_type))
@@ -4045,12 +4069,10 @@ class LLVMEmission {
         if (!reachable()) return nullptr;
         if (fact.borrowed_result) {
           if (fact.operand_type.kind == Type::native_handle) {
-            // Cleanup can replace a pending return. Its selected descriptor
-            // must survive until the callable commits that completion.
-            auto *pair = native_handle_pair();
-            auto *pending = b_.CreateAlloca(pair, nullptr, "native.pending.return");
-            b_.CreateStore(b_.CreateLoad(pair, value), pending);
-            value = pending;
+            if (fact.here_exit) {
+              b_.CreateStore(b_.CreateLoad(native_handle_pair(), value), here_bits(here_destination_));
+              value = null_pointer();
+            } else value = snapshot_native_return(value);
           }
           value = pack_view(value, expr, true);
         } else value = convert_result(expr, *expr.children.front(), value);
@@ -4858,10 +4880,14 @@ public:
     std::set<size_t> used_symbols;
     std::set<size_t> here_instances;
     std::set<std::pair<Type::Kind, size_t>> protected_aggregates;
+    bool protected_native = false;
     const auto collect_operations = [&](const auto &operations) {
       for (const auto &[expr, operation] : operations) {
-        if (operation.here_exit && inline_aggregate_type(operation.operand_type))
-          protected_aggregates.emplace(operation.operand_type.kind, operation.operand_type.identity);
+        if (operation.here_exit) {
+          if (operation.operand_type.kind == Type::native_handle) protected_native = true;
+          else if (!operation.borrowed_result && inline_aggregate_type(operation.operand_type))
+            protected_aggregates.emplace(operation.operand_type.kind, operation.operand_type.identity);
+        }
         if (operation.callee) retain_method(program.instances[*operation.callee].method);
         if (operation.delayed_supplier_defer) retain_method(program.instances[operation.delayed_supplier_defer->instance].method);
         if (operation.scoped_effect) {
@@ -4921,17 +4947,18 @@ public:
         transfer_fields.push_back(b_.getPtrTy());
         group_defer_destination_ = llvm::StructType::get(context_, {b_.getPtrTy(), b_.getInt1Ty()});
       }
-      if (!protected_aggregates.empty()) {
+      if (protected_native || !protected_aggregates.empty()) {
         // All occurrences use the same move operation even in forwarding
         // frames. Reserve aligned backing only in modules emitting such exits.
         const auto &data = module_.getDataLayout();
         uint64_t extent = 0;
         llvm::Type *aligned = nullptr;
-        for (const auto &[kind, id] : protected_aggregates) {
-          auto *layout = inline_layout(Type{kind, {}, id});
+        const auto include = [&](llvm::Type *layout) {
           extent = std::max(extent, data.getTypeAllocSize(layout).getFixedValue());
           if (!aligned || data.getABITypeAlign(layout) > data.getABITypeAlign(aligned)) aligned = layout;
-        }
+        };
+        for (const auto &[kind, id] : protected_aggregates) include(inline_layout(Type{kind, {}, id}));
+        if (protected_native) include(native_handle_pair());
         transfer_bits_ = transfer_fields.size();
         transfer_fields.push_back(llvm::StructType::get(context_, {
             llvm::ArrayType::get(aligned, 0), llvm::ArrayType::get(b_.getInt8Ty(), extent)}));

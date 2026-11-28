@@ -1827,7 +1827,7 @@ class ModuleBinder {
           !form->implicit_scope && operation.empty() && !constructor && form->type_parameters.empty();
       const bool aggregate_value_result = ordinary_bits_aggregate && form->result_kind == "val" &&
           prepared.result.owner.empty();
-      const bool aggregate_borrowed_result = ordinary_bits_aggregate && !here && prepared.result.borrowed();
+      const bool aggregate_borrowed_result = ordinary_bits_aggregate && prepared.result.borrowed();
       const bool generic_value_result = prepared.result.type &&
           (binder(prepared, *prepared.result.type) ||
            (prepared.result.type->kind == Type::product_application && form->result_kind == "val")) &&

@@ -120,7 +120,8 @@ class BodyExtraction {
   struct HereSupply {
     const Expression *call;
     size_t slot;
-    std::optional<Type> break_result;
+    ResultContract break_result;
+    std::optional<size_t> break_owner;
     std::optional<size_t> owner;
     size_t replay_edge;
     std::optional<SymbolBindings> before_supplier_iteration;
@@ -426,8 +427,8 @@ class BodyExtraction {
     const auto &method = this->method(method_id);
     const auto &source = *method.source;
     const bool borrowed_result = method.result.borrowed() && !source.c_linkage && method.result.type &&
-        (method.result.native_borrow() || (method.here.empty() &&
-         (declarations_.declarations_.bits_payload(*method.result.type) || reference_product(*method.result.type))));
+        (method.result.native_borrow() || declarations_.declarations_.bits_payload(*method.result.type) ||
+         (method.here.empty() && reference_product(*method.result.type)));
     expect(source.body && !source.implicit_scope && !source.supplied_scope && !source.supplied_group &&
            !source.case_scan_scope && !source.symbolic && !method.interpretation &&
            !method.regional_initializer && method.operation.empty() &&
@@ -663,8 +664,7 @@ class BodyExtraction {
     }
 
     size_t borrowed_result_owner(const ResultContract &result, const Location &at, bool from_supplier = false) {
-      if (!delayed_supplier_body())
-        return from_supplier ? named_owner(result.owner, at, true) : input_owner(owner_role(result.owner, at));
+      if (!delayed_supplier_body() && !from_supplier) return input_owner(owner_role(result.owner, at));
       // Resolve the owner of the completed signature in its declaring frame.
       const auto &supplier = extraction_.bodies_.at(body_.outline->supplier).instance;
       const auto &roles = extraction_.method(supplier.method).input_owners();
@@ -799,21 +799,25 @@ class BodyExtraction {
       if (!contract.borrowed()) return takes_complete_value(expr, value, *contract.type);
       exit.borrowed_result = true;
       if (value.type == Type::never) return;
-      const auto owner = borrowed_result_owner(contract, expr.at);
+      check_borrowed_result(contract, borrowed_result_owner(contract, expr.at), value, expr.at);
+    }
+
+    void check_borrowed_result(const ResultContract &contract, size_t owner,
+                               const CheckedOperation &value, const Location &at) const {
       if (value.type == Type::null_ref) {
-        if (!contract.nullable()) fail(expr.at, "a ref result requires a present target");
-        if (!value.owners.empty() && single_owner(value, expr.at) != owner)
-          fail(expr.at, "null result has a different owner from the declared result");
+        if (!contract.nullable()) fail(at, "a ref result requires a present target");
+        if (!value.owners.empty() && single_owner(value, at) != owner)
+          fail(at, "null result has a different owner from the declared result");
         return;
       }
       if (value.type != *contract.type || !value.view)
-        fail(expr.at, "borrowed result requires a target of its declared type");
-      if (single_owner(value, expr.at) != owner)
-        fail(expr.at, "borrowed result has a different owner from the declared result");
+        fail(at, "borrowed result requires a target of its declared type");
+      if (single_owner(value, at) != owner)
+        fail(at, "borrowed result has a different owner from the declared result");
       if (value.read_only && !contract.read_only)
-        fail(expr.at, "a readonly target cannot supply a writable result");
+        fail(at, "a readonly target cannot supply a writable result");
       if (value.targets.contains(null_target) && !contract.nullable())
-        fail(expr.at, "a ref result requires a present target");
+        fail(at, "a ref result requires a present target");
     }
 
     static size_t single_owner(const CheckedOperation &view, const Location &at) {
@@ -1045,12 +1049,13 @@ class BodyExtraction {
 
     CheckedOperation::SuppliedHere supply_here(const Expression &call, const Expression &site, size_t slot,
                                                const CheckedHereContract &contract, std::optional<size_t> owner,
-                                               std::optional<Type> break_result, bool deferred = false) {
+                                               const ResultContract &break_result, std::optional<size_t> break_owner = {},
+                                               bool deferred = false) {
       expect(!body_.outline, site.at, "seed does not supply a here body from an outlined body");
       expect(bool(site.definition), site.at, "seed needs a supplied here definition");
       auto outlined = outline(*site.definition);
       if (deferred) outlined.deferred_binding_limit = body_.instance.bindings.size();
-      outlined.here = HereSupply{&call, slot, std::move(break_result), owner, body_.replay_calls.size(),
+      outlined.here = HereSupply{&call, slot, break_result, break_owner, owner, body_.replay_calls.size(),
                                  site.definition->supplied_group ? before_iterations_ : std::nullopt};
       const auto target = extraction_.bodies_.size();
       extraction_.add_literal(std::move(outlined), site, contract);
@@ -1536,8 +1541,10 @@ class BodyExtraction {
           owner = prepared->second;
         }
         if (actual.kind == Kind::here_body) {
-          const auto break_result = method.result.mode == ResultMode::value ? method.result.type : std::nullopt;
-          operation.here_arguments.emplace_back(supply_here(call, actual, slot, contract, owner, break_result, deferred));
+          const auto break_owner = method.result.borrowed() ? std::optional{single_owner(operation, actual.at)}
+                                                             : std::nullopt;
+          operation.here_arguments.emplace_back(
+              supply_here(call, actual, slot, contract, owner, method.result, break_owner, deferred));
           continue;
         }
         require_executable_expression(actual);
@@ -2930,7 +2937,8 @@ class BodyExtraction {
         op.type = Type::null_ref;
         op.view = true;
         op.targets.insert(null_target);
-        if (!expr.owner_name.empty()) op.owners.insert(named_owner(expr.owner_name, expr.at));
+        if (!expr.owner_name.empty())
+          op.owners.insert(named_owner(expr.owner_name, expr.at, supplied_group() && !find(expr.owner_name)));
         return op;
       case Kind::name: return name(expr);
       case Kind::symbol: case Kind::touch: return scalar_symbol(expr, selected_symbol(expr));
@@ -3131,16 +3139,29 @@ class BodyExtraction {
       case Kind::break_value: case Kind::return_value: case Kind::continue_value: {
         if (supplied_group() && expr.kind != Kind::continue_value) {
           const auto &outline = *body_.outline;
-          const auto &supplier_result = extraction_.bodies_.at(outline.supplier).instance.result;
           const bool returns = expr.kind == Kind::return_value;
-          const auto result = returns && supplier_result.mode == ResultMode::value
-              ? supplier_result.type : returns ? std::nullopt : outline.here->break_result;
-          expect(result && (*result == Type::void_type || scalar_type(*result) ||
-                 (inline_aggregate_type(*result) && declarations().bits_payload(*result))), expr.at,
-                 "seed needs a declared independent bits or void destination for this here transfer");
-          if (expr.children.empty()) expect(*result == Type::void_type, expr.at, "here transfer needs a value");
-          else takes_complete_value(*expr.children.front(), operand(expr, 0), *result);
-          op = value_return(*result);
+          const auto &result = returns ? extraction_.bodies_.at(outline.supplier).instance.result
+                                       : outline.here->break_result;
+          const bool borrowed = result.borrowed();
+          expect(result.type &&
+                 (borrowed ? result.native_borrow() || declarations().bits_payload(*result.type)
+                           : result.mode == ResultMode::value &&
+                             (*result.type == Type::void_type || declarations().bits_payload(*result.type))),
+                 expr.at, "seed needs a supported declared bits, borrowed or void destination for this here transfer");
+          if (expr.children.empty()) {
+            expect(*result.type == Type::void_type, expr.at, "here transfer needs a value");
+          } else {
+            const auto &source = *expr.children.front();
+            const auto &value = operand(expr, 0);
+            if (!borrowed) takes_complete_value(source, value, *result.type);
+            else if (value.type != Type::never) {
+              const auto owner = returns ? borrowed_result_owner(result, source.at, true)
+                                         : capture_owner(outline.here->break_owner.value(), source.at);
+              check_borrowed_result(result, owner, value, source.at);
+            }
+          }
+          op = value_return(*result.type);
+          op.borrowed_result = borrowed;
           op.here_exit = returns ? HereExit::return_supplier : HereExit::break_call;
           return op;
         }
