@@ -105,7 +105,8 @@ class BodyExtraction {
     size_t owner;
   };
   struct LocalProcedure { size_t definition; };
-  using Binding = std::variant<Local, LocalProcedure>;
+  struct ExpiredDeferredBinding {};
+  using Binding = std::variant<Local, LocalProcedure, ExpiredDeferredBinding>;
   struct HereFormal {
     const CheckedHereContract *contract;
     std::optional<size_t> owner;
@@ -139,6 +140,8 @@ class BodyExtraction {
     std::optional<size_t> deferred_binding_limit = {};
     std::vector<CheckedLexicalHere> lexical_here = {};
     std::vector<size_t> here_sources = {};
+    struct DelayedDefer { size_t group; const Expression *site; };
+    std::optional<DelayedDefer> delayed_defer = {};
 
     bool direct_scope() const { return source->implicit_scope && !source->case_scan_scope && !here && !handler; }
   };
@@ -553,8 +556,27 @@ class BodyExtraction {
       return nullptr;
     }
 
-    bool supplied_body() const { return body_.outline && body_.outline->here; }
+    bool delayed_supplier_body() const { return body_.outline && body_.outline->delayed_defer; }
+    bool supplied_body() const { return body_.outline && (body_.outline->here || body_.outline->delayed_defer); }
+    bool supplied_group() const { return form_.supplied_group && !delayed_supplier_body(); }
     bool direct_scope_body() const { return body_.outline && body_.outline->direct_scope(); }
+
+    const Outline &supplier_visibility() const {
+      const auto &outlined = *body_.outline;
+      return outlined.delayed_defer ? *extraction_.bodies_.at(outlined.delayed_defer->group).outline : outlined;
+    }
+    const Binding *visible_outer_binding(const std::string &name) const {
+      if (!body_.outline) return nullptr;
+      const auto &outlined = *body_.outline;
+      if (const auto found = outlined.visible.find(name); found != outlined.visible.end()) return &found->second;
+      if (!outlined.delayed_defer) return nullptr;
+      const auto &visible = supplier_visibility().visible;
+      const auto found = visible.find(name);
+      return found == visible.end() ? nullptr : &found->second;
+    }
+    bool visible_here_formal(const std::string &name) const {
+      return here_.contains(name) || (body_.outline && supplier_visibility().visible_here.contains(name));
+    }
 
     Outline outline(const Form &source) const {
       Outline result{&source, id_, module_, {}, here_, {}, {}, {}, {}, {}, {}};
@@ -857,6 +879,7 @@ class BodyExtraction {
              !supplier_body.iteration_bindings.contains(original.binding),
              expr.at, "a deferred body cannot retain an iteration-local binding");
       const auto &source = supplier.bindings.at(original.binding);
+      const bool delayed_scalar = outlined.delayed_defer && scalar_type(source.type);
       const bool live_view = source.type.kind == Type::array ||
           ((supplied_body() || form_.implicit_scope) && source.type.kind == Type::product &&
            declarations().bits_payload(source.type));
@@ -882,7 +905,7 @@ class BodyExtraction {
                    input.mode == (handle ? ArgumentMode::borrowed_handle : ArgumentMode::borrowed_ref);
           });
       expect(!source.nullable &&
-             (live_view || captured_product || builder || lexical_text || incoming_loan ||
+             (live_view || delayed_scalar || captured_product || builder || lexical_text || incoming_loan ||
               (scalar_type(source.type) && (source.value_binding || source.fixed))),
              expr.at, "seed needs an admitted lexical capture");
       if (outlined.handler && scalar_type(source.type))
@@ -899,9 +922,9 @@ class BodyExtraction {
       parameter.fixed_binding = true;
       // Read a captured view from its live slot at execution. Direct scopes
       // retain the slot's declared binding access for arrays.
-      if (live_view && !source.value_binding) {
+      if ((live_view || delayed_scalar) && !source.value_binding) {
         parameter.caller_place = Parameter::CallerPlace::reference_slot;
-        if (outlined.handler || (direct && source.type.kind == Type::array))
+        if (outlined.delayed_defer || outlined.handler || (direct && source.type.kind == Type::array))
           parameter.fixed_binding = source.fixed;
       }
       if (captured_product) body_.input_products.emplace(input_owner(role), *captured_product);
@@ -911,17 +934,18 @@ class BodyExtraction {
 
     CheckedOperation name(const Expression &expr) {
       const auto *binding = find(expr.text);
-      if (!binding && body_.outline) {
-        const auto found = body_.outline->visible.find(expr.text);
-        if (found != body_.outline->visible.end()) {
-          const auto *source = std::get_if<Local>(&found->second);
+      if (!binding) {
+        if (const auto *outer = visible_outer_binding(expr.text)) {
+          expect(!std::holds_alternative<ExpiredDeferredBinding>(*outer), expr.at,
+                 "a supplier defer cannot retain a binding local to the group invocation");
+          const auto *source = std::get_if<Local>(outer);
           expect(source, expr.at, "seed needs a direct lexical procedure call");
           bind_capture(expr, *source);
           binding = find(expr.text);
         }
       }
       if (!binding) {
-        expect(!here_.contains(expr.text) && (!body_.outline || !body_.outline->visible_here.contains(expr.text)),
+        expect(!visible_here_formal(expr.text),
                expr.at, "seed needs a direct here invocation");
         const auto selected = names().enum_members.find(expr.text);
         expect(selected != names().enum_members.end(), expr.at, "seed needs a bound operand");
@@ -946,15 +970,16 @@ class BodyExtraction {
     }
 
     bool visible_local(const std::string &name) const {
-      return find(name) || (body_.outline && body_.outline->visible.contains(name));
+      return find(name) || visible_outer_binding(name);
     }
 
     const HereFormal *find_here(const Expression &expr) {
       if (const auto current = here_.find(expr.text); current != here_.end()) return &current->second;
       if (!body_.outline) return nullptr;
       auto &outline = *body_.outline;
-      const auto found = outline.visible_here.find(expr.text);
-      if (found == outline.visible_here.end()) return nullptr;
+      const auto &visible = supplier_visibility().visible_here;
+      const auto found = visible.find(expr.text);
+      if (found == visible.end()) return nullptr;
       expect(outline.here || outline.direct_scope(), expr.at, "seed has no here formal capture in a lexical procedure");
       const auto &source = found->second;
       std::optional<size_t> owner;
@@ -1012,6 +1037,34 @@ class BodyExtraction {
       return {target, {}, {}, {}};
     }
 
+    CheckedOperation supply_delayed_defer(const Expression &site) {
+      const auto &group = *body_.outline;
+      const auto &supplier = extraction_.bodies_.at(group.supplier).instance;
+      const auto &result = supplier.result;
+      expect(result.type && result.mode == ResultMode::value &&
+             (*result.type == Type::void_type || scalar_type(*result.type)),
+             site.at, "seed needs an established scalar or void supplier result for a delayed defer");
+      expect(site.binding != "fallback", site.at, "seed needs a body for a delayed supplier defer");
+      Outline action{group.source, group.supplier, group.module, {}, {}, {}, {}, {}, {}, {}, {}};
+      action.delayed_defer = Outline::DelayedDefer{id_, &site};
+      action.deferred_binding_limit = supplier.bindings.size();
+      for (const auto &scope : scopes_) {
+        for (const auto &[name, binding] : scope.names) {
+          if (&scope == &scopes_.front() && std::ranges::any_of(group.captures, [&](const auto &capture) {
+                return capture.parameter.name == name;
+              })) continue;
+          action.visible.insert_or_assign(name, ExpiredDeferredBinding{});
+        }
+      }
+      const auto target = extraction_.bodies_.size();
+      extraction_.add_outline(std::move(action), result.type);
+      body_.instance.registers_supplier_defer = true;
+      body_.instance.delayed_group_sites.push_back(&site);
+      CheckedOperation op;
+      op.delayed_supplier_defer = CheckedOperation::SupplierDefer{target, {}, {}};
+      return op;
+    }
+
     CheckedOperation eager(const Expression &expr) {
       CheckedOperation op;
       if (expr.text == "&&" || expr.text == "||") {
@@ -1063,8 +1116,7 @@ class BodyExtraction {
     }
 
     size_t selected_symbol(const Expression &expr) const {
-      if (visible_local(expr.text) || here_.contains(expr.text) ||
-          (body_.outline && body_.outline->visible_here.contains(expr.text)) ||
+      if (visible_local(expr.text) || visible_here_formal(expr.text) ||
           names().enum_members.contains(expr.text))
         fail(expr.at, "nearest binding '" + expr.text + "' is not a symbol");
       const auto selected = names().symbols.find(expr.text);
@@ -1165,7 +1217,7 @@ class BodyExtraction {
       // A native func has no independent procedure reentry. An explicit
       // supplied descriptor has its own edge regardless of callable kind.
       if (form.kind != Form::Kind::function) {
-        if (deferred && form_.supplied_group) body_.supplier_foreign_call = true;
+        if (deferred && supplied_group()) body_.supplier_foreign_call = true;
         else body_.foreign_calls.push_back(call_supplies(deferred));
       }
       if (native.has_here()) {
@@ -1659,7 +1711,7 @@ class BodyExtraction {
       }
       const auto callee = extraction_.demand_body(method_id, expr.at, std::move(product_inputs));
       BoundCall edge{&expr, callee, {}};
-      edge.deferred_to_supplier = deferred && form_.supplied_group;
+      edge.deferred_to_supplier = deferred && supplied_group();
       if (!edge.deferred_to_supplier) edge.supplied = call_supplies(deferred);
       if (selected->methods.size() != 1) edge.family = selected;
       for (const auto &[role, owner] : actual_owners) if (!target.input_owners()[role].read_only)
@@ -2302,7 +2354,7 @@ class BodyExtraction {
     }
 
     CheckedOperation bind_return_test(const Expression &test) {
-      const bool in_supplier_group = form_.supplied_group && body_.outline && body_.outline->deferred_binding_limit;
+      const bool in_supplier_group = supplied_group() && body_.outline->deferred_binding_limit;
       expect(deferred_binding_limit_ || in_supplier_group, test.at,
              "'if returning' requires deferred execution in a lexical return destination");
       auto &returned_from = in_supplier_group ? extraction_.bodies_.at(body_.outline->supplier).instance : body_.instance;
@@ -2523,8 +2575,7 @@ class BodyExtraction {
 
     CheckedOperation assert_enum(const Expression &expr, const Type &type) {
       const auto &written = *expr.children.front();
-      if (written.kind == Kind::name && !visible_local(written.text) && !here_.contains(written.text) &&
-          (!body_.outline || !body_.outline->visible_here.contains(written.text)) &&
+      if (written.kind == Kind::name && !visible_local(written.text) && !visible_here_formal(written.text) &&
           !names().binds_other_than_enum_member(written.text) &&
           !names().enum_members.contains(written.text)) {
         if (const auto member = enum_member(declarations(), type, written.text))
@@ -2882,10 +2933,10 @@ class BodyExtraction {
         expect(expr.binding.empty() || (expr.children.size() > 1 && expr.children[1]->kind == Kind::handler),
                expr.at, "seed needs a catch on a bodyless defer");
         const auto &body = *expr.children.front();
-        if (form_.supplied_group) {
+        if (supplied_group()) {
           expect(!body_.outline->deferred_binding_limit, expr.at,
                  "defer cannot register work into its currently draining supplier");
-          expect(body.kind == Kind::call, expr.at, "seed needs an eager call for a supplier-owned defer");
+          if (body.kind == Kind::block) return supply_delayed_defer(expr);
         }
         if (body.kind == Kind::block) {
           auto supplied = supplied_;
@@ -2909,7 +2960,7 @@ class BodyExtraction {
                 const auto &source = invocation->argument(body, i);
                 require_deferred_loan(body_.instance.operations.at(&source), source.at);
               }
-            if (form_.supplied_group) {
+            if (supplied_group()) {
               expect(!invocation->invokes_here && invocation->here_arguments.empty(),
                      body.at, "seed needs a direct supplier-deferred call without here operands");
               require_supplier_defer_arguments(body, *invocation);
@@ -2917,7 +2968,7 @@ class BodyExtraction {
             remember(body, std::move(*invocation));
           }
         }
-        if (form_.supplied_group) body_.instance.registers_supplier_defer = true;
+        if (supplied_group()) body_.instance.registers_supplier_defer = true;
         else {
           op.repeated_defer = repeated_registration_;
           body_.instance.has_deferred_actions = true;
@@ -3016,7 +3067,7 @@ class BodyExtraction {
         return op;
       }
       case Kind::return_tail: {
-        expect(!form_.supplied_group, expr.at, "seed needs a local callable result at the tail");
+        expect(!supplied_group(), expr.at, "seed needs a local callable result at the tail");
         const auto &result = body_.instance.result;
         const auto &value = ungrouped_expression(*expr.children.front());
         if (result.owns_exception() && (value.kind == Kind::call || value.kind == Kind::name || value.kind == Kind::make_exception)) {
@@ -3042,7 +3093,7 @@ class BodyExtraction {
         return op;
       }
       case Kind::break_value: case Kind::return_value: case Kind::continue_value: {
-        if (form_.supplied_group && expr.kind != Kind::continue_value) {
+        if (supplied_group() && expr.kind != Kind::continue_value) {
           const auto &outline = *body_.outline;
           const auto &supplier_result = extraction_.bodies_.at(outline.supplier).instance.result;
           const bool returns = expr.kind == Kind::return_value;
@@ -3056,7 +3107,7 @@ class BodyExtraction {
           op.here_exit = returns ? HereExit::return_supplier : HereExit::break_call;
           return op;
         }
-        expect(form_.supplied_group ? expr.kind == Kind::continue_value : expr.kind == Kind::return_value,
+        expect(supplied_group() ? expr.kind == Kind::continue_value : expr.kind == Kind::return_value,
                expr.at, "this control transfer requires a single-brace here group");
         const auto &result = result_contract();
         if (!result.type) {
@@ -3160,6 +3211,13 @@ class BodyExtraction {
     }
 
     void extract_body() {
+      if (delayed_supplier_body()) {
+        const auto &action = *body_.outline->delayed_defer->site;
+        deferred_binding_limit_ = 0;
+        if (action.children.size() == 1) extract(*action.children.front(), true);
+        else try_statement(action, true);
+        return;
+      }
       if (method_) {
         const auto parameters = method_->input_parameters();
         for (size_t i = 0; i < parameters.size(); ++i) bind_input(parameters[i], method_->parameters[i]);
@@ -3276,6 +3334,10 @@ class BodyExtraction {
       if (id >= executable) Frame(*this, id, false).extract_body();
       auto &body = bodies_[id];
       for (const auto &call : body.replay_calls) edge(call.callee, id, call.supplied);
+      for (const auto *site : body.instance.delayed_group_sites) {
+        const auto &action = *body.instance.operations.at(site).delayed_supplier_defer;
+        edge(action.instance, body.outline->supplier, supplier_drain_supplies(*body.outline));
+      }
       for (const auto &call : body.calls) {
         const auto caller = call.deferred_to_supplier ? body.outline->supplier : id;
         const auto &supplied = call.deferred_to_supplier ? supplier_drain_supplies(*body.outline) : call.supplied;
@@ -3376,6 +3438,11 @@ class BodyExtraction {
     method.module = outline.module;
     method.definition = body.instance.method;
     method.result = completed_result(body, results);
+    if (outline.delayed_defer) {
+      method.delayed_defer = outline.delayed_defer->site;
+      supplier.instance.receives_delayed_group_defers = true;
+      if (body.instance.inspects_return) supplier.instance.inspects_return = true;
+    }
     if (outline.handler) {
       auto &symbol = program.symbols.at(*outline.handler);
       symbol.live_scope = true;
@@ -3387,6 +3454,11 @@ class BodyExtraction {
     scope.owners = std::move(outline.owner_parameters);
     scope.lexical_here = std::move(outline.lexical_here);
     CheckedOperation::SuppliedHere *supplied = nullptr;
+    CheckedOperation::SupplierDefer *delayed = nullptr;
+    if (outline.delayed_defer) {
+      delayed = &*bodies_.at(outline.delayed_defer->group).instance.operations.at(method.delayed_defer).delayed_supplier_defer;
+      delayed->owners = outline.owners;
+    }
     if (auto &here = outline.here) {
       if (body.instance.registers_supplier_defer) supplier.instance.receives_group_defers = true;
       auto &handoff = supplier.instance.operations.at(here->call).here_arguments.at(here->slot);
@@ -3399,7 +3471,7 @@ class BodyExtraction {
       std::iota(positions.begin(), positions.end(), size_t{0});
       scope.here_reception = CheckedMethod::ScopeInputs::HereReception{offered, std::move(positions)};
       method.here_group = outline.source->supplied_group;
-    } else {
+    } else if (!outline.delayed_defer) {
       scope.named = CheckedMethod::ScopeInputs::NamedEntry{scope.parameters.size()};
     }
     for (auto &capture : outline.captures) {
@@ -3407,6 +3479,7 @@ class BodyExtraction {
           supplier.instance.operations.emplace(capture.use, place_operand(supplier.instance, capture.source));
       if (!inserted) throw std::logic_error("lexical capture already has a supplier operand");
       if (supplied) supplied->places.push_back(capture.use);
+      if (delayed) delayed->places.push_back(capture.use);
       if (capture.parameter.selects_caller_ref_slot()) scope.live_bindings.insert(scope.parameters.size());
       scope.parameters.push_back(std::move(capture.parameter));
     }

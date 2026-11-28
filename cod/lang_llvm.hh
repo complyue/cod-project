@@ -102,8 +102,19 @@ class LLVMEmission {
   std::map<size_t, llvm::StructType *> product_layouts_;
   std::map<size_t, llvm::StructType *> regional_product_layouts_;
   std::vector<llvm::Function *> methods_;
-  struct HereEntry { llvm::Function *entry; llvm::StructType *activation; bool group; };
+  struct DelayedDeferEntry {
+    unsigned field;
+    llvm::StructType *captures;
+    llvm::Function *entry;
+  };
+  struct HereEntry {
+    llvm::Function *entry;
+    llvm::StructType *activation;
+    bool group;
+    std::map<size_t, DelayedDeferEntry> delayed_actions = {};
+  };
   std::map<size_t, HereEntry> here_entries_;
+  const HereEntry *current_group_entry_ = nullptr;
   std::vector<llvm::GlobalVariable *> symbols_;
   // Operation facts belong to the selected body's frozen frame.
   struct BoundOperations {
@@ -162,6 +173,8 @@ class LLVMEmission {
   enum HereReturnField : unsigned { transfer_supplier = 2, transfer_link, transfer_next };
   std::optional<unsigned> transfer_defer_destination_;
   llvm::StructType *group_defer_destination_ = nullptr;
+  llvm::StructType *delayed_defer_observation_ = nullptr;
+  llvm::StructType *delayed_defer_result_ = nullptr;
   struct NamedExceptionSite {
     size_t category;
     std::string_view spelling;
@@ -195,10 +208,12 @@ class LLVMEmission {
     llvm::AllocaInst *head;
     std::vector<CleanupAction> actions;
     llvm::Value *group_defer_destination = nullptr;
+    bool receives_delayed_group_defers = false;
   };
   enum GroupDeferDestinationField : unsigned { group_defer_head, group_defer_open };
   // The supplier dispatches a group occurrence by its own prepared entry.
   static constexpr uint64_t group_defer_action = std::numeric_limits<uint64_t>::max();
+  static constexpr uint64_t delayed_group_defer_action = group_defer_action - 1;
   llvm::StructType *cleanup_header_ = llvm::StructType::get(context_, {b_.getPtrTy(), b_.getInt64Ty()});
   Scope *scope_ = nullptr;
   Scope *native_effect_scope_ = nullptr;
@@ -1003,11 +1018,12 @@ class LLVMEmission {
     if (!uses_here_activation(body, entry))
       return b_.CreateInsertValue(value, null_pointer(), 1);
     auto *activation = slot(entry.activation, "here.activation");
-    const auto &method = program_->methods[program_->instances[body.instance].method];
+    const auto &instance = program_->instances[body.instance];
+    const auto &method = program_->methods[instance.method];
     if (entry.group && owned_failures_) b_.CreateStore(llvm::Constant::getNullValue(here_transfer_), activation);
     if (entry.group && supplier_return_)
       b_.CreateStore(supplier_return_, b_.CreateStructGEP(here_transfer_, activation, transfer_supplier));
-    if (program_->instances[body.instance].registers_supplier_defer)
+    if (instance.registers_supplier_defer)
       b_.CreateStore(scope_->group_defer_destination,
                      b_.CreateStructGEP(here_transfer_, activation, *transfer_defer_destination_));
     const auto &inputs = *method.scope_inputs;
@@ -1023,6 +1039,21 @@ class LLVMEmission {
     const auto here_begin = entry.group + body.places.size() + body.owners.size();
     for (size_t i = 0; i < body.lexical_here.size(); ++i)
       b_.CreateStore(here_arguments_.at(body.lexical_here[i]), b_.CreateStructGEP(entry.activation, activation, here_begin + i));
+    for (const auto *site : instance.delayed_group_sites) {
+      const auto &action = *instance.operations.at(site).delayed_supplier_defer;
+      const auto &field = entry.delayed_actions.at(action.instance);
+      const auto &target = program_->methods[program_->instances[action.instance].method];
+      auto *captures = b_.CreateStructGEP(entry.activation, activation, field.field);
+      for (size_t i = 0; i < action.places.size(); ++i) {
+        const auto &place = *action.places[i];
+        const auto projection = target.scope_inputs->live_bindings.contains(i) ? Projection::slot : Projection::target;
+        auto *address = emit_expression(place, projection);
+        b_.CreateStore(pack_view(address, place), b_.CreateStructGEP(field.captures, captures, i));
+      }
+      for (size_t i = 0; i < action.owners.size(); ++i)
+        b_.CreateStore(owner_identity(action.owners[i], site->at),
+                      b_.CreateStructGEP(field.captures, captures, action.places.size() + i));
+    }
     return b_.CreateInsertValue(value, activation, 1);
   }
   llvm::StructType *native_handle_pair() {
@@ -1618,7 +1649,19 @@ class LLVMEmission {
       b_.CreateStore(saved[i], b_.CreateStructGEP(action.layout, record, i + 1));
     return record;
   }
-  void register_supplier_defer(const Expression &expr) {
+  llvm::StructType *delayed_defer_record_layout(llvm::StructType *captures) {
+    return llvm::StructType::get(context_, {group_defer_header(), captures});
+  }
+  llvm::Value *prepare_delayed_supplier_defer(const Expression &site, const CheckedOperation::SupplierDefer &action) {
+    const auto &field = current_group_entry_->delayed_actions.at(action.instance);
+    auto *layout = delayed_defer_record_layout(field.captures);
+    auto *record = deferred_record(layout, true, site.at);
+    auto *source = b_.CreateStructGEP(current_group_entry_->activation, here_destination_, field.field);
+    b_.CreateStore(b_.CreateLoad(field.captures, source), b_.CreateStructGEP(layout, record, 1));
+    b_.CreateStore(field.entry, b_.CreateStructGEP(group_defer_header(), record, 1));
+    return record;
+  }
+  void register_supplier_defer(const Expression &expr, const CheckedOperation &fact) {
     auto *destination = b_.CreateLoad(b_.getPtrTy(), b_.CreateStructGEP(here_transfer_, here_destination_,
                                                                         *transfer_defer_destination_));
     auto *open = b_.CreateLoad(b_.getInt1Ty(), b_.CreateStructGEP(group_defer_destination_, destination, group_defer_open));
@@ -1628,10 +1671,12 @@ class LLVMEmission {
     fail_path(ExceptionCategory::unsound_runtime_typing, expr.at);
     b_.SetInsertPoint(ready);
     CleanupAction action{&expr, nullptr};
-    auto *record = prepare_deferred_call(*expr.children.front(), action, DeferredStorage::supplier);
+    const auto &delayed = fact.delayed_supplier_defer;
+    auto *record = delayed ? prepare_delayed_supplier_defer(expr, *delayed)
+                           : prepare_deferred_call(*expr.children.front(), action, DeferredStorage::supplier);
     if (!record) return;
     auto *head = b_.CreateLoad(b_.getPtrTy(), b_.CreateStructGEP(group_defer_destination_, destination, group_defer_head));
-    prepare_cleanup_record(head, record, group_defer_action);
+    prepare_cleanup_record(head, record, delayed ? delayed_group_defer_action : group_defer_action);
     b_.CreateStore(record, head);
   }
   void invoke_deferred_call(const Expression &expr, const CleanupAction &action, llvm::Value *record) {
@@ -2054,6 +2099,30 @@ class LLVMEmission {
       }, &failures.value(), record);
       b_.CreateBr(next);
     }
+    if (scope.receives_delayed_group_defers) {
+      auto *run = block("defer.group.delayed");
+      dispatch->addCase(integer(delayed_group_defer_action), run);
+      b_.SetInsertPoint(run);
+      complete_cleanup([&] {
+        llvm::Value *observation = llvm::Constant::getNullValue(delayed_defer_observation_);
+        if (observed_return_) {
+          observation = b_.CreateInsertValue(observation, observed_return_->normal, 0);
+          observation = b_.CreateInsertValue(observation, observed_return_->has_value, 1);
+          observation = b_.CreateInsertValue(observation, observed_return_->value, 2);
+        }
+        auto *entry = b_.CreateLoad(b_.getPtrTy(), b_.CreateStructGEP(group_defer_header(), record, 1));
+        auto *signature = llvm::FunctionType::get(delayed_defer_result_, {b_.getPtrTy(), delayed_defer_observation_}, false);
+        auto *result = b_.CreateCall(signature, entry, {record, observation});
+        auto *value = propagate(b_.CreateExtractValue(result, 0));
+        auto *replace = block("defer.group.replace"), *join = block("defer.group.complete");
+        b_.CreateCondBr(b_.CreateExtractValue(result, 1), replace, join);
+        b_.SetInsertPoint(replace);
+        save_return(value);
+        b_.CreateBr(join);
+        b_.SetInsertPoint(join);
+      }, &failures.value(), record);
+      b_.CreateBr(next);
+    }
     for (size_t i = 0; i < scope.actions.size(); ++i) {
       const auto &descriptor = scope.actions[i];
       if (descriptor.action->kind == Expression::Kind::deferred) {
@@ -2184,10 +2253,14 @@ class LLVMEmission {
     }
     return load(result);
   }
-  void call_scope(const std::vector<const Expression *> &expressions, const Location &at,
-                  bool has_deferred_actions,
-                  llvm::Value *requires_return = nullptr, const Type *feedback = nullptr,
-                  llvm::Value *returns_void_at_end = nullptr, bool receives_group_defers = false) {
+  void call_scope(const CheckedMethod &method, const CheckedInstance &instance) {
+    const auto *delayed = method.delayed_defer;
+    const auto *root = delayed ? (delayed->children.size() == 1 ? delayed->children.front().get() : delayed)
+                               : method.source->body.get();
+    const auto &at = delayed ? delayed->at : method.source->at;
+    const auto &result = *instance.result.type;
+    const bool ordinary_completion = !delayed && !method.regional_initializer;
+    const bool supplies_value = method.here_group && result != Type::void_type;
     auto *outer_native = native_effect_scope_;
     Scope scope{scope_, block("scope.cleanup"), slot(b_.getPtrTy(), "defer.head"), {}};
     Control control{control_, scope.cleanup};
@@ -2195,31 +2268,25 @@ class LLVMEmission {
     scope_ = &scope;
     native_effect_scope_ = &scope;
     b_.CreateStore(null_pointer(), scope.head);
-    if (receives_group_defers) {
+    if (instance.receives_group_defers) {
+      scope.receives_delayed_group_defers = instance.receives_delayed_group_defers;
       scope.group_defer_destination = slot(group_defer_destination_, "supplier.defer.destination");
       b_.CreateStore(scope.head,
                      b_.CreateStructGEP(group_defer_destination_, scope.group_defer_destination, group_defer_head));
       b_.CreateStore(b_.getTrue(),
                      b_.CreateStructGEP(group_defer_destination_, scope.group_defer_destination, group_defer_open));
     }
-    for (const auto *expr : expressions) collect_cleanup(*expr, scope);
-    const auto effects = save_effects(expressions);
-    const bool supplies_value = feedback && *feedback != Type::void_type;
-    auto *value = sequence(expressions, Projection::value, !supplies_value);
+    collect_cleanup(*root, scope);
+    const auto effects = save_effects({root});
+    auto *value = delayed && delayed->children.size() > 1
+        ? emit_finally(*delayed, Projection::value, true)
+        : emit_expression(*root, Projection::value, !supplies_value);
     if (supplies_value && reachable()) {
-      const auto &body = *expressions.back();
-      value = convert_value(value, checked_.at(&body).type, *feedback);
+      value = convert_value(value, checked_.at(root).type, result);
       b_.CreateStore(value, completion_.value);
     }
     if (reachable()) {
-      if (const auto *known = llvm::dyn_cast_or_null<llvm::ConstantInt>(returns_void_at_end)) {
-        if (known->isOne()) save_return(empty_scalar());
-      } else if (returns_void_at_end) {
-        auto *returned = block("return.void");
-        b_.CreateCondBr(returns_void_at_end, returned, scope.cleanup);
-        b_.SetInsertPoint(returned);
-        save_return(empty_scalar());
-      }
+      if (ordinary_completion && method.source->returns_void_at_end(result)) save_return(empty_scalar());
       b_.CreateBr(scope.cleanup);
     }
     if (case_scan_request_) {
@@ -2234,7 +2301,7 @@ class LLVMEmission {
       b_.CreateBr(draining);
       scope.cleanup = draining;
     }
-    drain(scope, at, has_deferred_actions); restore_effects(effects);
+    drain(scope, at, instance.has_deferred_actions); restore_effects(effects);
     if (lexical_allocations_) {
       auto *head = load(lexical_allocations_);
       auto *release_storage = block("storage.release"), *done = block("storage.released");
@@ -2246,11 +2313,11 @@ class LLVMEmission {
       b_.SetInsertPoint(done);
     }
     scope_ = scope.parent; native_effect_scope_ = outer_native; control_ = control.parent;
-    if (requires_return) {
+    if (ordinary_completion && method.source->completion_requires_return(result)) {
       auto *missing = block("return.missing");
       auto *unprepared = b_.CreateICmpEQ(load(completion_.kind), b_.getInt8(0));
       if (case_scan_request_) unprepared = b_.CreateAnd(unprepared, b_.CreateNot(load(case_scan_request_)));
-      b_.CreateCondBr(b_.CreateAnd(requires_return, unprepared), missing, finish_);
+      b_.CreateCondBr(unprepared, missing, finish_);
       b_.SetInsertPoint(missing);
       save_abrupt(outcome(empty_scalar(), integer(exception_id(ExceptionCategory::missing_return)), integer(site(at)), null_pointer()));
     }
@@ -3940,7 +4007,7 @@ class LLVMEmission {
     case K::try_scope: return emit_finally(expr, projection, discard);
     case K::deferred: {
       if (here_destination_) {
-        register_supplier_defer(expr);
+        register_supplier_defer(expr, fact);
         return empty_scalar();
       }
       auto &scope = *scope_;
@@ -4009,7 +4076,7 @@ class LLVMEmission {
       if (!reachable()) return;
     }
   }
-  llvm::Function *declare(const std::string &name, const CallLayout &layout) {
+  llvm::Function *declare(const std::string &name, const CallLayout &layout, bool delayed_defer) {
     std::vector<llvm::Type *> parameters(layout.operands, scalar_);
     parameters.insert(parameters.end(), layout.owners, b_.getPtrTy());
     parameters.insert(parameters.end(), layout.allocation_owners.size(), allocation_capability_);
@@ -4018,8 +4085,23 @@ class LLVMEmission {
     if (layout.exception_result) parameters.push_back(b_.getPtrTy());
     parameters.insert(parameters.end(), layout.here_count(), here_);
     if (layout.here_group) parameters.push_back(b_.getPtrTy());
-    return llvm::Function::Create(llvm::FunctionType::get(outcome_, parameters, false),
+    if (delayed_defer) parameters.push_back(delayed_defer_observation_);
+    return llvm::Function::Create(llvm::FunctionType::get(delayed_defer ? delayed_defer_result_ : outcome_, parameters, false),
         llvm::GlobalValue::InternalLinkage, name, module_);
+  }
+  llvm::Function *declare_delayed_defer_entry(const CheckedOperation::SupplierDefer &action, llvm::StructType *captures) {
+    auto *signature = llvm::FunctionType::get(delayed_defer_result_, {b_.getPtrTy(), delayed_defer_observation_}, false);
+    auto *entry = llvm::Function::Create(signature, llvm::GlobalValue::InternalLinkage, "cod.defer.group.block", module_);
+    llvm::IRBuilder<> body(llvm::BasicBlock::Create(context_, "entry", entry));
+    auto *saved = body.CreateStructGEP(delayed_defer_record_layout(captures), entry->getArg(0), 1);
+    std::vector<llvm::Value *> arguments;
+    for (unsigned i = 0; i < captures->getNumElements(); ++i)
+      arguments.push_back(body.CreateLoad(captures->getElementType(i), body.CreateStructGEP(captures, saved, i)));
+    arguments.push_back(entry->getArg(1));
+    auto *target = methods_.at(program_->instances[action.instance].method);
+    if (target->arg_size() != arguments.size()) throw std::logic_error("supplier defer disagrees with its captured inputs");
+    body.CreateRet(body.CreateCall(target, arguments));
+    return entry;
   }
   void declare_here_entry(size_t id) {
     const auto &instance = program_->instances.at(id);
@@ -4039,13 +4121,23 @@ class LLVMEmission {
     fields.insert(fields.end(), places, scalar_);
     fields.insert(fields.end(), layout.owners - handed_owners, b_.getPtrTy());
     fields.insert(fields.end(), layout.lexical_here, here_);
+    std::map<size_t, DelayedDeferEntry> delayed_actions;
+    for (const auto *site : instance.delayed_group_sites) {
+      const auto &action = *instance.operations.at(site).delayed_supplier_defer;
+      std::vector<llvm::Type *> members(action.places.size(), scalar_);
+      members.insert(members.end(), action.owners.size(), b_.getPtrTy());
+      auto *captures = llvm::StructType::get(context_, members);
+      delayed_actions.emplace(action.instance, DelayedDeferEntry{
+          static_cast<unsigned>(fields.size()), captures, declare_delayed_defer_entry(action, captures)});
+      fields.push_back(captures);
+    }
     auto *activation = llvm::StructType::get(context_, fields);
     std::vector<llvm::Type *> parameters(offered, scalar_);
     parameters.insert(parameters.end(), handed_owners, b_.getPtrTy());
     parameters.push_back(b_.getPtrTy());
     auto *entry = llvm::Function::Create(llvm::FunctionType::get(outcome_, parameters, false),
         llvm::GlobalValue::InternalLinkage, "cod.here.entry." + std::to_string(id), module_);
-    here_entries_.emplace(id, HereEntry{entry, activation, layout.here_group});
+    here_entries_.emplace(id, HereEntry{entry, activation, layout.here_group, std::move(delayed_actions)});
     llvm::IRBuilder<> body(llvm::BasicBlock::Create(context_, "entry", entry));
     auto *borrowed = entry->getArg(offered + handed_owners);
     std::vector<llvm::Value *> prepared;
@@ -4171,8 +4263,11 @@ class LLVMEmission {
   }
   void body(llvm::Function *function, const CheckedMethod &method, const CheckedInstance &layout) {
     const auto &call = call_layouts_.at(layout.method);
-    if (function->arg_size() != call.parameter_count()) throw std::logic_error("native body disagrees with its parameter roles");
+    const auto *delayed = method.delayed_defer;
+    if (function->arg_size() != call.parameter_count() + bool(delayed))
+      throw std::logic_error("native body disagrees with its parameter roles");
     begin(function, layout.storage, layout.bindings, layout.frame);
+    current_group_entry_ = call.here_group ? &here_entries_.at(*method.instance) : nullptr;
     result_mode_ = layout.result.mode;
     if (layout.inspects_return || layout.exposes_return_to_here) inspected_result_ = &layout.result;
     reads_supplier_return_ = layout.inspects_supplier_return;
@@ -4190,14 +4285,13 @@ class LLVMEmission {
     if (case_scan_request_) b_.CreateStore(b_.getFalse(), case_scan_request_);
     for (size_t i = 0; i < call.here_count(); ++i) here_arguments_.push_back(function->getArg(call.here_index() + i));
     if (call.here_group) here_destination_ = function->getArg(call.here_index() + call.here_count());
+    if (delayed) {
+      auto *incoming = function->getArg(call.parameter_count());
+      observed_return_ = ReturnObservation{b_.CreateExtractValue(incoming, 0), b_.CreateExtractValue(incoming, 1),
+                                           b_.CreateExtractValue(incoming, 2)};
+    }
     checked_ = {&layout.operations};
-    auto *requires_return = !method.regional_initializer && method.source->completion_requires_return(*layout.result.type)
-        ? b_.getTrue() : nullptr;
-    llvm::Value *returns_void_at_end = nullptr;
-    if (!method.regional_initializer && method.source->returns_void_at_end(Type::void_type))
-      returns_void_at_end = requires_return ? b_.CreateNot(requires_return) : b_.getTrue();
-    call_scope({method.source->body.get()}, method.source->at, layout.has_deferred_actions, requires_return,
-        call.here_group ? &*layout.result.type : nullptr, returns_void_at_end, layout.receives_group_defers);
+    call_scope(method, layout);
     control_ = nullptr;
     b_.SetInsertPoint(finish_);
     for (auto i = exception_parameter_slots_.rbegin(); i != exception_parameter_slots_.rend(); ++i)
@@ -4239,10 +4333,15 @@ class LLVMEmission {
       else value = b_.CreateInsertValue(value, b_.CreatePtrToInt(selected, b_.getInt64Ty()), 0);
       release_result_owner(b_.CreateSelect(normal, null_pointer(), owner));
     }
-    b_.CreateRet(outcome(value, load(completion_.category), load(completion_.site), load(completion_.fatal),
+    auto *result = outcome(value, load(completion_.category), load(completion_.site), load(completion_.fatal),
         load(completion_.requested), load(completion_.available), load(completion_.cause),
         protected_outcomes_ ? load(completion_.transfer) : nullptr, owned_failures_ ? load(completion_.failure_owner) : nullptr,
-        case_scan_request_ ? b_.CreateAnd(load(case_scan_request_), b_.CreateICmpEQ(load(completion_.kind), b_.getInt8(0))) : nullptr));
+        case_scan_request_ ? b_.CreateAnd(load(case_scan_request_), b_.CreateICmpEQ(load(completion_.kind), b_.getInt8(0))) : nullptr);
+    if (delayed) {
+      result = b_.CreateInsertValue(llvm::UndefValue::get(delayed_defer_result_), result, 0);
+      result = b_.CreateInsertValue(result, b_.CreateICmpEQ(load(completion_.kind), b_.getInt8(1)), 1);
+    }
+    b_.CreateRet(result);
     case_scan_request_ = nullptr;
   }
   void emit_sites() {
@@ -4422,6 +4521,10 @@ public:
     std::vector<llvm::Type *> fields{b_.getInt64Ty(), b_.getInt32Ty()};
     if (program.exception_values) fields.push_back(exception_);
     scalar_->setBody(fields);
+    if (std::ranges::any_of(program.instances, &CheckedInstance::receives_delayed_group_defers)) {
+      delayed_defer_observation_ = llvm::StructType::get(context_, {b_.getInt1Ty(), b_.getInt1Ty(), scalar_});
+      delayed_defer_result_ = llvm::StructType::get(context_, {outcome_, b_.getInt1Ty()});
+    }
     std::vector<bool> emitted_methods(program.methods.size());
     std::vector<size_t> pending_methods;
     const auto retain_method = [&](size_t id) {
@@ -4441,6 +4544,7 @@ public:
     const auto collect_operations = [&](const auto &operations) {
       for (const auto &[expr, operation] : operations) {
         if (operation.callee) retain_method(program.instances[*operation.callee].method);
+        if (operation.delayed_supplier_defer) retain_method(program.instances[operation.delayed_supplier_defer->instance].method);
         if (operation.scoped_effect) {
           const auto &target = program.instances[*operation.scoped_effect];
           retain_method(target.method);
@@ -4530,7 +4634,7 @@ public:
       }
       if (!method.instance || !method.type_parameters.empty())
         throw std::logic_error("seed emission requires one concrete native frame per method");
-      methods_[i] = declare(prefix + ".native", layout);
+      methods_[i] = declare(prefix + ".native", layout, method.delayed_defer != nullptr);
     }
     for (const auto instance : here_instances) declare_here_entry(instance);
     for (size_t i = 0; i < program.methods.size(); ++i) {

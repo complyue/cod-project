@@ -225,6 +225,12 @@ struct CheckedOperation {
   std::vector<HereArgument> here_arguments;
   std::optional<size_t> invokes_here;
   std::vector<size_t> scope_here;
+  struct SupplierDefer {
+    size_t instance;
+    std::vector<const Expression *> places;
+    std::vector<size_t> owners;
+  };
+  std::optional<SupplierDefer> delayed_supplier_defer;
   std::optional<HereExit> here_exit;
   std::set<size_t> nullable_arguments;
 };
@@ -362,6 +368,8 @@ struct CheckedInstance {
   bool has_deferred_actions = false;
   bool registers_supplier_defer = false;
   bool receives_group_defers = false;
+  bool receives_delayed_group_defers = false;
+  std::vector<const Expression *> delayed_group_sites = {};
   bool inspects_return = false;
   bool inspects_supplier_return = false;
   bool exposes_return_to_here = false;
@@ -421,6 +429,7 @@ struct CheckedMethod {
   std::vector<std::string> type_parameters;
   std::vector<CheckedHereContract> here;
   bool here_group = false;
+  const Expression *delayed_defer = nullptr;
   struct ScopeInputs {
     struct NamedEntry {
       size_t explicit_parameters;
