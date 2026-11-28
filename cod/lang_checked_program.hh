@@ -369,6 +369,7 @@ struct CheckedInstance {
   bool registers_supplier_defer = false;
   bool receives_group_defers = false;
   bool receives_delayed_group_defers = false;
+  bool receives_group_defer_handlers = false;
   std::vector<const Expression *> delayed_group_sites = {};
   bool inspects_return = false;
   bool inspects_supplier_return = false;
