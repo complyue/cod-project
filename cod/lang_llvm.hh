@@ -1047,7 +1047,8 @@ class LLVMEmission {
     for (const auto *site : instance.delayed_group_sites) {
       const auto &action = *instance.operations.at(site).delayed_supplier_defer;
       const auto &field = entry.delayed_actions.at(action.instance);
-      const auto &target = program_->methods[program_->instances[action.instance].method];
+      const auto target_id = program_->instances[action.instance].method;
+      const auto &target = program_->methods[target_id];
       auto *captures = b_.CreateStructGEP(entry.activation, activation, field.field);
       for (size_t i = 0; i < action.places.size(); ++i) {
         const auto &place = *action.places[i];
@@ -1058,6 +1059,12 @@ class LLVMEmission {
       for (size_t i = 0; i < action.owners.size(); ++i)
         b_.CreateStore(owner_identity(action.owners[i], site->at),
                       b_.CreateStructGEP(field.captures, captures, action.places.size() + i));
+      auto index = action.places.size() + action.owners.size();
+      for (const auto role : call_layouts_.at(target_id).allocation_owners) {
+        if (action.owners.at(role) != 0) throw std::logic_error("supplier defer needs a lexical allocator");
+        auto *capability = allocation_capability({CheckedOperation::OwnerAllocator::lexical});
+        b_.CreateStore(capability, b_.CreateStructGEP(field.captures, captures, index++));
+      }
     }
     return b_.CreateInsertValue(value, activation, 1);
   }
@@ -1985,15 +1992,32 @@ class LLVMEmission {
       complete_cleanup([&] { emit_expression(*clauses.finalizer, Projection::value, true); }, &queue, registration);
     else retire_deferred_record(registration);
   }
-  void apply_group_defer(llvm::Value *record, llvm::Value *failure = nullptr, llvm::Value *selected = nullptr) {
+  static bool aggregate_value_result(const ResultContract &contract) {
+    return contract.mode == ResultMode::value && inline_aggregate_type(*contract.type);
+  }
+  llvm::Value *group_defer_result_destination(const ResultContract &contract) {
+    if (contract.owns_exception()) return completion_.result_owner;
+    if (!aggregate_value_result(contract)) return nullptr;
+    auto *layout = inline_layout(*contract.type);
+    auto *first = slot(layout, "defer.group.result");
+    auto *second = slot(layout, "defer.group.result.alternate");
+    // The supplier can resume its old completion after this invocation.
+    // One of these slots is always separate from that suspended snapshot.
+    return b_.CreateSelect(b_.CreateICmpEQ(view_address(load(completion_.value)), first), second, first);
+  }
+  void apply_group_defer(const ResultContract &contract, llvm::Value *record, llvm::Value *destination,
+                         llvm::Value *failure = nullptr, llvm::Value *selected = nullptr) {
     llvm::Value *observation = llvm::Constant::getNullValue(delayed_defer_observation_);
     if (observed_return_) {
       observation = b_.CreateInsertValue(observation, observed_return_->normal, 0);
-      observation = b_.CreateInsertValue(observation, observed_return_->has_value, 1);
-      observation = b_.CreateInsertValue(observation, observed_return_->value, 2);
+      if (!contract.owns_region() && !contract.owns_exception()) {
+        observation = b_.CreateInsertValue(observation, observed_return_->has_value, 1);
+        observation = b_.CreateInsertValue(observation, observed_return_->value, 2);
+      }
     }
     auto *entry = b_.CreateLoad(b_.getPtrTy(), b_.CreateStructGEP(group_defer_header(), record, 1));
     std::vector<llvm::Value *> arguments{record, observation};
+    if (destination) arguments.push_back(destination);
     if (failure) arguments.insert(arguments.end(), {failure, selected});
     auto *signature = llvm::FunctionType::get(delayed_defer_result_, argument_types(arguments), false);
     auto *result = b_.CreateCall(signature, entry, arguments);
@@ -2001,11 +2025,14 @@ class LLVMEmission {
     auto *replace = block("defer.group.replace"), *join = block("defer.group.complete");
     b_.CreateCondBr(b_.CreateExtractValue(result, 1), replace, join);
     b_.SetInsertPoint(replace);
+    if (aggregate_value_result(contract)) value = pack_address(destination);
+    if (contract.owns_region()) b_.CreateStore(view_address(value), completion_.result_owner);
     save_return(value);
     b_.CreateBr(join);
     b_.SetInsertPoint(join);
   }
-  void emit_group_defer_handlers(const DeferredOutcomes &queue, llvm::Value *registration) {
+  void emit_group_defer_handlers(const ResultContract &contract, const DeferredOutcomes &queue,
+                                 llvm::Value *registration) {
     auto *header = group_defer_handler_header();
     auto *selector = b_.CreateLoad(b_.getPtrTy(), b_.CreateStructGEP(header, registration, 1));
     auto *signature = llvm::FunctionType::get(b_.getInt32Ty(), {b_.getInt64Ty()}, false);
@@ -2015,15 +2042,20 @@ class LLVMEmission {
       auto *match = block("defer.group.selected"), *miss = block("defer.group.unmatched");
       b_.CreateCondBr(b_.CreateICmpNE(clause, no_match), match, miss);
       b_.SetInsertPoint(match);
-      complete_deferred_match(queue, node, step, [&] { apply_group_defer(registration, failure, clause); });
+      auto *destination = group_defer_result_destination(contract);
+      complete_deferred_match(queue, node, step, [&] {
+        apply_group_defer(contract, registration, destination, failure, clause);
+      });
       b_.SetInsertPoint(miss);
     });
     auto *finalize = block("defer.group.finally"), *retire = block("defer.group.retire"), *done = block("defer.group.finished");
     auto *has_finalizer = b_.CreateLoad(b_.getInt1Ty(), b_.CreateStructGEP(header, registration, 2));
     b_.CreateCondBr(has_finalizer, finalize, retire);
     b_.SetInsertPoint(finalize);
-    complete_cleanup([&] { apply_group_defer(registration, llvm::Constant::getNullValue(outcome_), no_match); },
-                     &queue, registration);
+    auto *destination = group_defer_result_destination(contract);
+    complete_cleanup([&] {
+      apply_group_defer(contract, registration, destination, llvm::Constant::getNullValue(outcome_), no_match);
+    }, &queue, registration);
     b_.CreateBr(done);
     b_.SetInsertPoint(retire);
     retire_deferred_record(registration);
@@ -2145,7 +2177,8 @@ class LLVMEmission {
     b_.CreateBr(check);
     b_.SetInsertPoint(done);
   }
-  void drain(Scope &scope, const Location &at, bool has_deferred_actions = false) {
+  void drain(Scope &scope, const Location &at, bool has_deferred_actions = false,
+             const ResultContract *group_result = nullptr) {
     b_.SetInsertPoint(scope.cleanup);
     if (scope.group_defer_destination)
       b_.CreateStore(b_.getFalse(),
@@ -2184,14 +2217,15 @@ class LLVMEmission {
       auto *run = block("defer.group.delayed");
       dispatch->addCase(integer(delayed_group_defer_action), run);
       b_.SetInsertPoint(run);
-      complete_cleanup([&] { apply_group_defer(record); }, &failures.value(), record);
+      auto *destination = group_defer_result_destination(*group_result);
+      complete_cleanup([&] { apply_group_defer(*group_result, record, destination); }, &failures.value(), record);
       b_.CreateBr(next);
     }
     if (scope.receives_group_defer_handlers) {
       auto *run = block("defer.group.visit");
       dispatch->addCase(integer(group_defer_handler), run);
       b_.SetInsertPoint(run);
-      emit_group_defer_handlers(failures.value(), record);
+      emit_group_defer_handlers(*group_result, failures.value(), record);
       b_.CreateBr(next);
     }
     for (size_t i = 0; i < scope.actions.size(); ++i) {
@@ -2378,7 +2412,7 @@ class LLVMEmission {
       b_.CreateBr(draining);
       scope.cleanup = draining;
     }
-    drain(scope, at, instance.has_deferred_actions); restore_effects(effects);
+    drain(scope, at, instance.has_deferred_actions, &instance.result); restore_effects(effects);
     if (lexical_allocations_) {
       auto *head = load(lexical_allocations_);
       auto *release_storage = block("storage.release"), *done = block("storage.released");
@@ -4192,7 +4226,10 @@ class LLVMEmission {
   }
   llvm::Function *declare_delayed_defer_entry(const CheckedOperation::SupplierDefer &action, llvm::StructType *captures,
                                              bool handler) {
+    const auto method = program_->instances[action.instance].method;
+    const auto &layout = call_layouts_.at(method);
     std::vector<llvm::Type *> parameters{b_.getPtrTy(), delayed_defer_observation_};
+    if (layout.has_result_destination()) parameters.push_back(b_.getPtrTy());
     if (handler) parameters.insert(parameters.end(), {outcome_, b_.getInt32Ty()});
     auto *signature = llvm::FunctionType::get(delayed_defer_result_, parameters, false);
     auto *entry = llvm::Function::Create(signature, llvm::GlobalValue::InternalLinkage, "cod.defer.group.block", module_);
@@ -4201,9 +4238,11 @@ class LLVMEmission {
     std::vector<llvm::Value *> arguments;
     for (unsigned i = 0; i < captures->getNumElements(); ++i)
       arguments.push_back(body.CreateLoad(captures->getElementType(i), body.CreateStructGEP(captures, saved, i)));
+    if (layout.has_result_destination()) arguments.push_back(entry->getArg(2));
     arguments.push_back(entry->getArg(1));
-    if (handler) arguments.insert(arguments.end(), {entry->getArg(2), entry->getArg(3)});
-    auto *target = methods_.at(program_->instances[action.instance].method);
+    const unsigned first_clause_input = 2 + layout.has_result_destination();
+    if (handler) arguments.insert(arguments.end(), {entry->getArg(first_clause_input), entry->getArg(first_clause_input + 1)});
+    auto *target = methods_.at(method);
     if (target->arg_size() != arguments.size()) throw std::logic_error("supplier defer disagrees with its captured inputs");
     body.CreateRet(body.CreateCall(target, arguments));
     return entry;
@@ -4248,6 +4287,8 @@ class LLVMEmission {
       const auto &action = *instance.operations.at(site).delayed_supplier_defer;
       std::vector<llvm::Type *> members(action.places.size(), scalar_);
       members.insert(members.end(), action.owners.size(), b_.getPtrTy());
+      const auto &callee = call_layouts_.at(program_->instances[action.instance].method);
+      members.insert(members.end(), callee.allocation_owners.size(), allocation_capability_);
       auto *captures = llvm::StructType::get(context_, members);
       const bool handler = site->binding == "fallback";
       llvm::Function *selector = nullptr;
@@ -4619,7 +4660,8 @@ public:
       });
     };
     owns_lexical_allocations_ = std::ranges::any_of(program.instances, [&](const auto &instance) {
-      return allocates_lexically(instance.operations);
+      return allocates_lexically(instance.operations) ||
+          (program.methods[instance.method].delayed_defer && !instance.allocator_roles.value().empty());
     });
     protected_outcomes_ = std::ranges::any_of(program.methods, [](const auto &method) { return method.here_group && method.instance.has_value(); });
     owned_failures_ = program.exception_types.size() > exception_categories.size() ||
@@ -4742,7 +4784,7 @@ public:
         const auto &required = *instance.allocator_roles;
         allocation_owners.insert(required.begin(), required.end());
         call.callable_destination |= !result.borrowed() && result.type->kind == Type::procedure;
-        call.aggregate_destination = result.mode == ResultMode::value && inline_aggregate_type(*result.type);
+        call.aggregate_destination = aggregate_value_result(result);
         call.native_borrow_destination |= result.native_borrow();
         call.exception_result |= result.owns_exception();
       }

@@ -1057,12 +1057,14 @@ class BodyExtraction {
       const auto &group = *body_.outline;
       const auto &supplier = extraction_.bodies_.at(group.supplier).instance;
       const auto &result = supplier.result;
-      const auto type = result.type;
-      const bool value = type && result.mode == ResultMode::value &&
-          (*type == Type::void_type || scalar_type(*type));
-      const bool borrowed = type && result.borrowed() && !result.native_borrow() &&
-          (scalar_type(*type) || (inline_aggregate_type(*type) && declarations().bits_payload(*type)));
-      expect(value || borrowed, site.at, "seed needs an established scalar, void or borrowed supplier result for a delayed defer");
+      const auto &type = result.type;
+      const bool bits = type && (scalar_type(*type) ||
+          (inline_aggregate_type(*type) && declarations().bits_payload(*type)));
+      const bool value = type && result.mode == ResultMode::value && (*type == Type::void_type || bits);
+      const bool borrowed = bits && result.borrowed() && !result.native_borrow();
+      const bool owned = type && (result.owns_region() ||
+          (result.owns_exception() && nominal_exception(*type)));
+      expect(value || borrowed || owned, site.at, "seed needs an established supported supplier result for a delayed defer");
       Outline action{group.source, group.supplier, group.module, {}, {}, {}, {}, {}, {}, {}, {}};
       action.delayed_defer = Outline::DelayedDefer{id_, &site};
       action.deferred_binding_limit = supplier.bindings.size();
@@ -1884,7 +1886,7 @@ class BodyExtraction {
     }
 
     CheckedOperation fresh_region(const Expression &expr) {
-      expect(!supplied_body() && expr.annotation && expr.initializer_block, expr.at,
+      expect((!supplied_body() || delayed_supplier_body()) && expr.annotation && expr.initializer_block, expr.at,
              "seed needs a named region with explicit root initializers");
       const auto schema = resolve_annotation(*expr.annotation, expr.at);
       const auto &roots = direct_region_roots(declarations(), schema, expr.at);
@@ -3581,7 +3583,10 @@ class BodyExtraction {
     for (size_t i = 0; i < executable; ++i) {
       const auto &body = bodies_[i];
       if (const auto &outline = body.outline) {
-        expect(outline->handler || outline->direct_scope() || completed[i].allocations.empty(), outline->source->at,
+        const bool supplier_lexical = outline->delayed_defer && std::ranges::all_of(completed[i].allocations,
+            [&](size_t role) { return role < outline->owners.size() && outline->owners[role] == 0; });
+        expect(outline->handler || outline->direct_scope() || supplier_lexical ||
+               completed[i].allocations.empty(), outline->source->at,
                "seed needs an ordinary outlined body without imported allocators");
         seal_outline(program, i, results);
       } else if (const auto found = specializations_.find(body.instance.method); found != specializations_.end()) {
