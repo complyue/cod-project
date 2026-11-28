@@ -2712,7 +2712,7 @@ class Parser {
         for (const auto &item : expr.receiving->items) {
           auto input = "$here.received." + std::to_string(definition->parameters.size());
           reception->children.push_back(here_receiving_item(expr.receiving, item, input));
-          definition->parameters.push_back({std::move(input), Type::void_type, item.at});
+          definition->parameters.push_back({std::move(input), Type::void_type, item.at, false, {}});
         }
         auto &statements = definition->body->children;
         statements.insert(statements.begin(), std::move(reception));

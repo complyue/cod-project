@@ -117,6 +117,7 @@ class BodyExtraction {
     const Expression *use;
     Local source;
     Parameter parameter;
+    Local received;
   };
   struct HereSupply {
     const Expression *call;
@@ -393,6 +394,10 @@ class BodyExtraction {
     return declarations_.method(id);
   }
 
+  const std::vector<OwnerParameter> &input_owners(const BoundBody &body) const {
+    return body.outline ? body.outline->owner_parameters : method(body.instance.method).input_owners();
+  }
+
   // Complete a signature from the frozen definition and concrete operand types.
   // Body extraction subsequently consumes this record and never revises it.
   size_t specialize(size_t base, std::span<const Type> actuals, const Location &at) {
@@ -531,6 +536,186 @@ class BodyExtraction {
     add_outline(std::move(outline), std::move(result));
   }
 
+  static size_t reserve_storage(BoundBody &body, std::string name, const Type &type, size_t owner,
+                                bool read_only, bool borrowed, std::optional<size_t> binding = {}) {
+    auto &rows = body.instance.storage;
+    const auto place = rows.size();
+    // Construction scratch has a frame role even when it has no source name.
+    if (!binding) {
+      binding = body.instance.bindings.size();
+      body.instance.bindings.push_back({type, read_only, true, true});
+    }
+    rows.push_back({std::move(name), type, owner, read_only, borrowed, *binding});
+    return place;
+  }
+
+  static Local add_local(BoundBody &body, const std::string &name, const Type &type, bool value,
+                         bool read_only, bool fixed, size_t owner, bool input = false) {
+    const auto id = body.instance.bindings.size();
+    auto &binding = body.instance.bindings.emplace_back(type, read_only, value, fixed);
+    binding.requires_initialized = !value;
+    const auto place = value || input ? std::optional{reserve_storage(body, name, type, owner, read_only,
+                                                                      input && owner != 0, id)}
+                                      : std::nullopt;
+    return {id, place, owner};
+  }
+
+  static Local add_input(BoundBody &body, const Parameter &parameter, const Type &type,
+                         ArgumentMode mode, size_t owner, bool initializer = false) {
+    const bool value = mode != ArgumentMode::borrowed_ref && mode != ArgumentMode::borrowed_ptr &&
+                       mode != ArgumentMode::borrowed_handle;
+    auto &frame = body.instance.frame;
+    if (owner) frame.owners.try_emplace(owner, frame.inputs.size());
+    const auto local = add_local(body, parameter.name, type, value,
+        parameter.read_only || (mode == ArgumentMode::value && parameter.fixed_binding),
+        parameter.fixed_binding || mode == ArgumentMode::borrowed_handle || type == Type::string, owner, true);
+    // A borrowed reference slot is present even when its current target is null.
+    body.instance.bindings.at(local.binding).nullable = mode == ArgumentMode::borrowed_ptr ||
+        (parameter.selects_caller_ref_slot() && parameter.declaration_kind == "ptr") || initializer;
+    frame.inputs.push_back({*local.place, mode, parameter.selects_caller_place()});
+    return local;
+  }
+
+  bool ordinary_loan(const Parameter &parameter, ArgumentMode mode, const Type &type) const {
+    if (type == Type::string)
+      return mode == ArgumentMode::borrowed_ref && parameter.read_only &&
+             !parameter.owner.empty() && !parameter.selects_caller_place();
+    if (declarations_.declarations_.builder_type(type))
+      return (mode == ArgumentMode::borrowed_ref || mode == ArgumentMode::borrowed_read) &&
+             !parameter.selects_caller_place();
+    return (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref ||
+            mode == ArgumentMode::borrowed_ptr) &&
+           (type.kind == Type::array || scalar_type(type) ||
+            (inline_aggregate_type(type) && declarations_.declarations_.bits_payload(type)));
+  }
+
+  size_t capture_owner(BoundBody &body, size_t actual, const Location &at) {
+    auto &outline = *body.outline;
+    const auto known = std::ranges::find(outline.owners, actual);
+    const auto role = static_cast<size_t>(known - outline.owners.begin());
+    const auto owner = input_owner(role);
+    if (known != outline.owners.end()) return owner;
+
+    const auto &provider = bodies_.at(outline.supplier);
+    const auto &supplier = provider.instance;
+    const auto &owners = input_owners(provider);
+    const auto controller = supplier.frame.region_controllers.find(actual);
+    const bool regional = controller != supplier.frame.region_controllers.end();
+    const bool read_only = regional ? supplier.storage.at(controller->second).read_only : actual &&
+        owners.at(null_target - 1 - actual).read_only;
+    outline.owners.push_back(actual);
+    outline.owner_parameters.push_back({"$scope.owner." + std::to_string(role), {}, at, false, read_only});
+    if (outline.direct_scope() || outline.delayed_defer) {
+      body.instance.frame.owners.try_emplace(owner, std::nullopt);
+      if (!read_only) {
+        const auto allocator = regional ? Allocator{Allocator::region, controller->second} : actual
+            ? Allocator{Allocator::input, null_target - 1 - actual} : Allocator{Allocator::lexical};
+        outline.allocators.emplace(role, allocator);
+      }
+    }
+    if (outline.delayed_defer && regional)
+      body.input_products.emplace(owner, ProductPlacement::region);
+    return owner;
+  }
+
+  Local capture_local(BoundBody &body, const Expression &expr, Local original) {
+    auto &outlined = *body.outline;
+    const auto known = std::ranges::find(outlined.captures, original.binding,
+                                        [](const Capture &capture) { return capture.source.binding; });
+    if (known != outlined.captures.end()) return known->received;
+    const auto &supplier_body = bodies_.at(outlined.supplier);
+    const auto &supplier = supplier_body.instance;
+    expect(!outlined.deferred_binding_limit || original.binding >= *outlined.deferred_binding_limit ||
+           !supplier_body.iteration_bindings.contains(original.binding),
+           expr.at, "a deferred body cannot retain an iteration-local binding");
+    const auto &source = supplier.bindings.at(original.binding);
+    const bool delayed_ref = outlined.delayed_defer && (scalar_type(source.type) ||
+        (inline_aggregate_type(source.type) && declarations_.declarations_.bits_payload(source.type)));
+    const bool feedback_loan = outlined.here && outlined.here->result_owner == original.owner &&
+        declarations_.declarations_.bits_payload(source.type);
+    const bool receiving_loan = outlined.here && outlined.here->explicit_reception &&
+        declarations_.declarations_.bits_payload(source.type);
+    const bool direct = outlined.direct_scope();
+    const bool supplying = outlined.here || outlined.delayed_defer;
+    const bool direct_bits = direct && declarations_.declarations_.bits_payload(source.type);
+    const bool live_view = source.type.kind == Type::array || feedback_loan || receiving_loan || direct_bits ||
+        ((supplying || outlined.source->implicit_scope) && source.type.kind == Type::product &&
+         declarations_.declarations_.bits_payload(source.type));
+    const bool local_region = (direct || outlined.delayed_defer || feedback_loan || receiving_loan) &&
+        supplier.frame.region_controllers.contains(original.owner);
+    std::optional<ProductPlacement> captured_product;
+    if (source.fixed && reference_product(source.type)) {
+      const auto placement = supplier_body.input_products.find(original.owner);
+      if (local_region) captured_product = ProductPlacement::region;
+      else if ((supplying || direct) && !original.owner) captured_product = ProductPlacement::lexical;
+      else if (placement != supplier_body.input_products.end() &&
+               (direct || (outlined.handler && placement->second == ProductPlacement::region)))
+        captured_product = placement->second;
+    }
+    const bool handle = source.type.kind == Type::native_handle && !source.type.owned;
+    const bool text = source.type == Type::string && source.read_only;
+    const bool builder = outlined.source->implicit_scope && declarations_.declarations_.builder_type(source.type);
+    const bool lexical_text = outlined.source->implicit_scope && text && !original.owner;
+    const bool scalar_input = outlined.source->implicit_scope && scalar_type(source.type);
+    const bool incoming_loan = (handle || text || scalar_input) && original.place && original.owner > first_symbol_owner &&
+        std::ranges::any_of(supplier.frame.inputs, [&](const auto &input) {
+          return input.place == *original.place && !input.binding_slot &&
+                 input.mode == (handle ? ArgumentMode::borrowed_handle : ArgumentMode::borrowed_ref);
+        });
+    const bool delayed_handle = outlined.delayed_defer && handle && original.place && original.owner > first_symbol_owner;
+    expect((!source.nullable || delayed_ref || feedback_loan || receiving_loan || direct_bits) &&
+           (live_view || delayed_ref || captured_product || builder || lexical_text || incoming_loan || delayed_handle ||
+            (scalar_type(source.type) && (source.value_binding || source.fixed))),
+           expr.at, "seed needs an admitted lexical capture");
+    if (outlined.handler && scalar_type(source.type))
+      expect(source.read_only || (source.fixed && source.requires_initialized), expr.at,
+             "seed needs a readonly scalar or fixed scalar reference capture in a live handler");
+    expect(!original.owner || original.owner > first_symbol_owner ||
+           (local_region && (source.type.kind == Type::array || captured_product || delayed_ref || feedback_loan || receiving_loan || direct_bits)), expr.at,
+           "seed has no capture of a locally owned region view");
+    const auto role = null_target - 1 - capture_owner(body, original.owner, expr.at);
+    Parameter parameter{expr.text, source.type, expr.at, false, {}};
+    parameter.declaration_kind = handle ? "handle" : source.nullable ? "ptr" : "ref";
+    parameter.owner = outlined.owner_parameters.at(role).name;
+    parameter.read_only = source.read_only;
+    parameter.fixed_binding = true;
+    // Read a captured view from its live slot at execution. Preserve slot
+    // mutability when the receiving outline has ordinary lexical access.
+    if ((live_view || delayed_ref) && !source.value_binding) {
+      parameter.caller_place = Parameter::CallerPlace::reference_slot;
+      if (outlined.delayed_defer || outlined.handler || feedback_loan || receiving_loan || direct)
+        parameter.fixed_binding = source.fixed;
+    }
+    if (captured_product) body.input_products.emplace(input_owner(role), *captured_product);
+    const auto mode = argument_mode(parameter);
+    expect(handle || captured_product || ordinary_loan(parameter, mode, parameter.type),
+           expr.at, "seed needs an admitted lexical capture input");
+    const auto received = add_input(body, parameter, parameter.type, mode, input_owner(role));
+    outlined.captures.push_back({&expr, original, std::move(parameter), received});
+    return received;
+  }
+
+  HereFormal capture_here(BoundBody &body, const Expression &expr, const HereFormal &source) {
+    auto &outline = *body.outline;
+    expect(outline.here || outline.direct_scope() || outline.delayed_defer, expr.at,
+           "seed has no here formal capture in a lexical procedure");
+    const auto known = std::ranges::find(outline.here_sources, source.slot);
+    const auto slot = static_cast<size_t>(known - outline.here_sources.begin());
+    if (known == outline.here_sources.end()) {
+      outline.lexical_here.push_back({expr.text, invocation_type(*source.contract), *source.contract, {}});
+      outline.here_sources.push_back(source.slot);
+    }
+    const auto capture = [&](size_t actual) {
+      const auto owner = capture_owner(body, actual, expr.at);
+      body.instance.frame.owners.try_emplace(owner, std::nullopt);
+      return owner;
+    };
+    std::vector<size_t> offered;
+    for (const auto owner : source.offer_owners) offered.push_back(capture(owner));
+    const auto returned = source.result_owner ? std::optional{capture(*source.result_owner)} : std::nullopt;
+    return {source.contract, std::move(offered), returned, slot};
+  }
+
   class Frame {
     BodyExtraction &extraction_;
     BoundBody &body_;
@@ -590,21 +775,46 @@ class BodyExtraction {
     bool supplied_group() const { return form_.supplied_group && !delayed_supplier_body(); }
     bool direct_scope_body() const { return body_.outline && body_.outline->direct_scope(); }
 
-    const Outline &supplier_visibility() const {
-      const auto &outlined = *body_.outline;
-      return outlined.delayed_defer ? *extraction_.bodies_.at(outlined.delayed_defer->group).outline : outlined;
+    static bool forwards_outer_inputs(const Outline &outline) {
+      return !outline.delayed_defer && (outline.direct_scope() || outline.here);
     }
-    const Binding *visible_outer_binding(const std::string &name) const {
-      if (!body_.outline) return nullptr;
-      const auto &outlined = *body_.outline;
-      if (const auto found = outlined.visible.find(name); found != outlined.visible.end()) return &found->second;
-      if (!outlined.delayed_defer) return nullptr;
-      const auto &visible = supplier_visibility().visible;
-      const auto found = visible.find(name);
-      return found == visible.end() ? nullptr : &found->second;
+
+    template<typename Input>
+    struct OuterInput { const Input &value; size_t supplier; };
+
+    template<typename Input>
+    std::optional<OuterInput<Input>> lookup_outer(const std::string &name,
+        std::map<std::string, Input> Outline::*visible) const {
+      // Each outline records what was visible at its own supplying site.
+      auto id = id_;
+      while (const auto &outline = extraction_.bodies_.at(id).outline) {
+        const auto &entries = (*outline).*visible;
+        if (const auto found = entries.find(name); found != entries.end())
+          return OuterInput<Input>{found->second, outline->supplier};
+        if (outline->delayed_defer) {
+          const auto &group = *extraction_.bodies_.at(outline->delayed_defer->group).outline;
+          const auto &sources = group.*visible;
+          if (const auto found = sources.find(name); found != sources.end())
+            return OuterInput<Input>{found->second, outline->supplier};
+          break;
+        }
+        if (!forwards_outer_inputs(*outline)) break;
+        id = outline->supplier;
+      }
+      return {};
     }
+
+    std::vector<size_t> capture_path(size_t supplier) const {
+      // Install each immediate input before adapting it for the next scope.
+      std::vector<size_t> path;
+      for (auto id = id_; id != supplier; id = extraction_.bodies_.at(id).outline->supplier)
+        path.push_back(id);
+      std::ranges::reverse(path);
+      return path;
+    }
+
     bool visible_here_formal(const std::string &name) const {
-      return here_.contains(name) || (body_.outline && supplier_visibility().visible_here.contains(name));
+      return here_.contains(name) || lookup_outer(name, &Outline::visible_here).has_value();
     }
 
     Outline outline(const Form &source) const {
@@ -623,31 +833,22 @@ class BodyExtraction {
 
     size_t storage(std::string name, const Type &type, size_t owner, bool read_only, bool borrowed,
                    std::optional<size_t> binding = {}) {
-      auto &rows = body_.instance.storage;
-      const auto place = rows.size();
-      // Construction scratch has a frame role even when it has no source name.
-      if (!binding) {
-        binding = body_.instance.bindings.size();
-        body_.instance.bindings.push_back({type, read_only, true, true});
-      }
-      rows.push_back({std::move(name), type, owner, read_only, borrowed, *binding});
-      return place;
+      return reserve_storage(body_, std::move(name), type, owner, read_only, borrowed, binding);
+    }
+
+    void publish_local(const Location &at, const std::string &name, const Local &local,
+                       bool capture = false) {
+      auto &scope = capture ? scopes_.front() : scopes_.back();
+      expect(scope.names.emplace(name, local).second, at, "duplicate name in the seed frame");
     }
 
     Local declare(const Location &at, const std::string &name, const Type &type, bool value,
-                  bool read_only, bool fixed, size_t owner, bool input = false, bool capture = false) {
+                  bool read_only, bool fixed, size_t owner) {
       expect(std::ranges::find(owners(), name, &OwnerParameter::name) == owners().end(),
              at, "seed has no lexical shadow of an owner name");
-      const auto id = body_.instance.bindings.size();
-      if (in_iteration() && value) body_.iteration_bindings.insert(id);
-      auto &binding = body_.instance.bindings.emplace_back(type, read_only, value, fixed);
-      binding.requires_initialized = !value;
-      const auto place = value || input ? std::optional{storage(name, type, owner, read_only, input && owner != 0, id)}
-                                        : std::nullopt;
-      auto &scope = capture ? scopes_.front() : scopes_.back();
-      const Local local{id, place, owner};
-      const auto inserted = scope.names.emplace(name, local).second;
-      expect(inserted, at, "duplicate name in the seed frame");
+      const auto local = add_local(body_, name, type, value, read_only, fixed, owner);
+      if (in_iteration() && value) body_.iteration_bindings.insert(local.binding);
+      publish_local(at, name, local);
       return local;
     }
 
@@ -659,14 +860,19 @@ class BodyExtraction {
       return static_cast<size_t>(found - parameters.begin());
     }
 
+    size_t capture_outer_owner(size_t supplier, size_t actual, const Location &at) {
+      for (const auto id : capture_path(supplier)) {
+        auto &body = extraction_.bodies_.at(id);
+        actual = extraction_.capture_owner(body, actual, at);
+        body.instance.frame.owners.try_emplace(actual, std::nullopt);
+      }
+      return actual;
+    }
+
     size_t named_owner(const std::string &name, const Location &at, bool from_supplier = false) {
       const bool supplier_context = from_supplier || delayed_supplier_body();
-      const auto captured = [&](size_t actual) {
-        const auto owner = capture_owner(actual, at);
-        if (supplier_context) body_.instance.frame.owners.try_emplace(owner, std::nullopt);
-        return owner;
-      };
-      if (name.empty() || name == "here") return supplier_context ? captured(0) : 0;
+      if (name.empty() || name == "here")
+        return supplier_context ? capture_outer_owner(body_.outline->supplier, 0, at) : 0;
       if (const auto *binding = from_supplier ? nullptr : find(name)) {
         const auto *local = std::get_if<Local>(binding);
         expect(local && local->place && region_controller(local->owner) == local->place,
@@ -674,19 +880,22 @@ class BodyExtraction {
         return local->owner;
       }
       if (body_.outline && (supplier_context || body_.outline->direct_scope())) {
-        const auto &outline = *body_.outline;
-        const auto &supplier = extraction_.bodies_.at(outline.supplier).instance;
-        if (const auto *visible = visible_outer_binding(name)) {
-          const auto *local = std::get_if<Local>(visible);
-          expect(local && local->place && supplier.frame.region_controllers.contains(local->owner) &&
-                 supplier.frame.region_controllers.at(local->owner) == local->place,
-                 at, "seed needs an owning region or an input owner");
-          return captured(local->owner);
+        if (const auto visible = lookup_outer(name, &Outline::visible)) {
+          const auto *local = std::get_if<Local>(&visible->value);
+          const auto &controllers = extraction_.bodies_.at(visible->supplier).instance.frame.region_controllers;
+          expect(local && local->place && controllers.contains(local->owner) &&
+                 controllers.at(local->owner) == local->place, at, "seed needs an owning region or an input owner");
+          return capture_outer_owner(visible->supplier, local->owner, at);
         }
-        const auto &parameters = extraction_.method(supplier.method).input_owners();
-        const auto found = std::ranges::find(parameters, name, &OwnerParameter::name);
-        if (found != parameters.end() && !found->root && !found->explicit_parameter)
-          return captured(input_owner(found - parameters.begin()));
+        for (auto id = id_; const auto &outline = extraction_.bodies_.at(id).outline;) {
+          const auto supplier = outline->supplier;
+          const auto &parameters = extraction_.input_owners(extraction_.bodies_.at(supplier));
+          const auto found = std::ranges::find(parameters, name, &OwnerParameter::name);
+          if (found != parameters.end() && !found->root && !found->explicit_parameter)
+            return capture_outer_owner(supplier, input_owner(found - parameters.begin()), at);
+          if (!forwards_outer_inputs(*outline)) break;
+          id = supplier;
+        }
       }
       return input_owner(owner_role(name, at));
     }
@@ -794,19 +1003,6 @@ class BodyExtraction {
              at, "seed needs an admitted value transfer");
     }
 
-    bool ordinary_loan(const Parameter &parameter, ArgumentMode mode, const Type &type) const {
-      if (type == Type::string)
-        return mode == ArgumentMode::borrowed_ref && parameter.read_only &&
-               !parameter.owner.empty() && !parameter.selects_caller_place();
-      if (declarations().builder_type(type))
-        return (mode == ArgumentMode::borrowed_ref || mode == ArgumentMode::borrowed_read) &&
-               !parameter.selects_caller_place();
-      return (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref ||
-              mode == ArgumentMode::borrowed_ptr) &&
-             (type.kind == Type::array || scalar_type(type) ||
-              (inline_aggregate_type(type) && declarations().bits_payload(type)));
-    }
-
     bool reference_product_loan(const Parameter &parameter, ArgumentMode mode, const Type &type) const {
       return extraction_.reference_product(type) && !parameter.selects_caller_place() &&
           (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref || mode == ArgumentMode::borrowed_ptr);
@@ -876,139 +1072,44 @@ class BodyExtraction {
              !operation.fixed_binding, at, "seed needs a writable lexical reference slot");
     }
 
-    void bind_input(const Parameter &parameter, const Type &type, bool capture = false) {
+    void bind_input(const Parameter &parameter, const Type &type) {
       const auto mode = argument_mode(parameter);
       const bool slot = parameter.selects_caller_ref_slot();
       const bool native_handle = mode == ArgumentMode::borrowed_handle && type.kind == Type::native_handle;
       const auto owner = parameter.owner.empty() ? size_t{0} : input_owner(owner_role(parameter.owner, parameter.at));
-      const bool product_loan = reference_product_loan(parameter, mode, type) &&
-          (body_.input_products.contains(owner) || (capture && product_placement(owner) == ProductPlacement::lexical));
-      const bool here_input = !capture && body_.outline && body_.outline->here;
+      const bool product_loan = reference_product_loan(parameter, mode, type) && body_.input_products.contains(owner);
+      const bool here_input = body_.outline && body_.outline->here;
       expect(!parameter.not_init_ref && !parameter.variadic && !parameter.automatic_conversion &&
              (!parameter.selects_caller_place() || slot) &&
              (mode == ArgumentMode::value ? (here_input ? extraction_.here_value_input(type) : scalar_type(type)) :
                 (mode == ArgumentMode::owning_exception && nominal_exception(type)) ||
                 native_handle || product_loan || (method_ && method_->product_initializer) ||
-                ordinary_loan(parameter, mode, type)),
+                extraction_.ordinary_loan(parameter, mode, type)),
              parameter.at, "seed needs an admitted scalar, array, product, text or native handle formal");
-      auto &frame = body_.instance.frame;
-      if (owner) frame.owners.try_emplace(owner, frame.inputs.size());
-      const bool value = mode != ArgumentMode::borrowed_ref && mode != ArgumentMode::borrowed_ptr && !native_handle;
-      const auto local = declare(parameter.at, parameter.name, type, value,
-                                 parameter.read_only || (mode == ArgumentMode::value && parameter.fixed_binding),
-                                 parameter.fixed_binding || native_handle || type == Type::string, owner, true, capture);
+      expect(std::ranges::find(owners(), parameter.name, &OwnerParameter::name) == owners().end(),
+             parameter.at, "seed has no lexical shadow of an owner name");
+      const auto local = add_input(body_, parameter, type, mode, owner, method_ && method_->product_initializer);
       if (mode == ArgumentMode::owning_exception) exception_holders_.insert(*local.place);
-      // A borrowed reference slot is present even when its current target is null.
-      body_.instance.bindings.at(local.binding).nullable =
-          mode == ArgumentMode::borrowed_ptr || (slot && parameter.declaration_kind == "ptr") ||
-          (method_ && method_->product_initializer);
-      frame.inputs.push_back({*local.place, mode, parameter.selects_caller_place()});
+      publish_local(parameter.at, parameter.name, local);
     }
 
     size_t capture_owner(size_t actual, const Location &at) {
-      auto &outline = *body_.outline;
-      const auto known = std::ranges::find(outline.owners, actual);
-      const auto role = static_cast<size_t>(known - outline.owners.begin());
-      const auto owner = input_owner(role);
-      if (known != outline.owners.end()) return owner;
-
-      const auto &supplier = extraction_.bodies_.at(outline.supplier).instance;
-      const auto controller = supplier.frame.region_controllers.find(actual);
-      const bool regional = controller != supplier.frame.region_controllers.end();
-      const bool read_only = regional ? supplier.storage.at(controller->second).read_only : actual &&
-          extraction_.method(supplier.method).input_owners().at(null_target - 1 - actual).read_only;
-      outline.owners.push_back(actual);
-      outline.owner_parameters.push_back({"$scope.owner." + std::to_string(role), {}, at, false, read_only});
-      if (outline.direct_scope() || outline.delayed_defer) {
-        body_.instance.frame.owners.try_emplace(owner, std::nullopt);
-        if (!read_only) {
-          const auto allocator = regional ? Allocator{Allocator::region, controller->second} : actual
-              ? Allocator{Allocator::input, null_target - 1 - actual} : Allocator{Allocator::lexical};
-          outline.allocators.emplace(role, allocator);
-        }
-      }
-      if (outline.delayed_defer && regional)
-        body_.input_products.emplace(owner, ProductPlacement::region);
-      return owner;
-    }
-
-    void bind_capture(const Expression &expr, Local original) {
-      auto &outlined = *body_.outline;
-      const auto &supplier_body = extraction_.bodies_.at(outlined.supplier);
-      const auto &supplier = supplier_body.instance;
-      expect(!outlined.deferred_binding_limit || original.binding >= *outlined.deferred_binding_limit ||
-             !supplier_body.iteration_bindings.contains(original.binding),
-             expr.at, "a deferred body cannot retain an iteration-local binding");
-      const auto &source = supplier.bindings.at(original.binding);
-      const bool delayed_ref = outlined.delayed_defer && (scalar_type(source.type) ||
-          (inline_aggregate_type(source.type) && declarations().bits_payload(source.type)));
-      const bool feedback_loan = outlined.here && outlined.here->result_owner == original.owner &&
-          declarations().bits_payload(source.type);
-      const bool receiving_loan = outlined.here && outlined.here->explicit_reception &&
-          declarations().bits_payload(source.type);
-      const bool live_view = source.type.kind == Type::array || feedback_loan || receiving_loan ||
-          ((supplied_body() || form_.implicit_scope) && source.type.kind == Type::product &&
-           declarations().bits_payload(source.type));
-      const bool direct = outlined.direct_scope();
-      const bool local_region = (direct || outlined.delayed_defer || feedback_loan || receiving_loan) &&
-          supplier.frame.region_controllers.contains(original.owner);
-      std::optional<ProductPlacement> captured_product;
-      if (source.fixed && extraction_.reference_product(source.type)) {
-        const auto placement = supplier_body.input_products.find(original.owner);
-        if (local_region) captured_product = ProductPlacement::region;
-        else if ((supplied_body() || direct) && !original.owner) captured_product = ProductPlacement::lexical;
-        else if (placement != supplier_body.input_products.end() &&
-                 (direct || (outlined.handler && placement->second == ProductPlacement::region)))
-          captured_product = placement->second;
-      }
-      const bool handle = source.type.kind == Type::native_handle && !source.type.owned;
-      const bool text = source.type == Type::string && source.read_only;
-      const bool builder = form_.implicit_scope && declarations().builder_type(source.type);
-      const bool lexical_text = form_.implicit_scope && text && !original.owner;
-      const bool scalar_input = form_.implicit_scope && scalar_type(source.type);
-      const bool incoming_loan = (handle || text || scalar_input) && original.place && original.owner > first_symbol_owner &&
-          std::ranges::any_of(supplier.frame.inputs, [&](const auto &input) {
-            return input.place == *original.place && !input.binding_slot &&
-                   input.mode == (handle ? ArgumentMode::borrowed_handle : ArgumentMode::borrowed_ref);
-          });
-      const bool delayed_handle = outlined.delayed_defer && handle && original.place && original.owner > first_symbol_owner;
-      expect((!source.nullable || delayed_ref || feedback_loan || receiving_loan) &&
-             (live_view || delayed_ref || captured_product || builder || lexical_text || incoming_loan || delayed_handle ||
-              (scalar_type(source.type) && (source.value_binding || source.fixed))),
-             expr.at, "seed needs an admitted lexical capture");
-      if (outlined.handler && scalar_type(source.type))
-        expect(source.read_only || (source.fixed && source.requires_initialized), expr.at,
-               "seed needs a readonly scalar or fixed scalar reference capture in a live handler");
-      expect(!original.owner || original.owner > first_symbol_owner ||
-             (local_region && (source.type.kind == Type::array || captured_product || delayed_ref || feedback_loan || receiving_loan)), expr.at,
-             "seed has no capture of a locally owned region view");
-      const auto role = null_target - 1 - capture_owner(original.owner, expr.at);
-      Parameter parameter{expr.text, source.type, expr.at, false, {}};
-      parameter.declaration_kind = handle ? "handle" : source.nullable ? "ptr" : "ref";
-      parameter.owner = outlined.owner_parameters.at(role).name;
-      parameter.read_only = source.read_only;
-      parameter.fixed_binding = true;
-      // Read a captured view from its live slot at execution. Direct scopes
-      // retain the slot's declared binding access for arrays.
-      if ((live_view || delayed_ref) && !source.value_binding) {
-        parameter.caller_place = Parameter::CallerPlace::reference_slot;
-        if (outlined.delayed_defer || outlined.handler || feedback_loan || receiving_loan || (direct && source.type.kind == Type::array))
-          parameter.fixed_binding = source.fixed;
-      }
-      if (captured_product) body_.input_products.emplace(input_owner(role), *captured_product);
-      bind_input(parameter, parameter.type, true);
-      outlined.captures.push_back({&expr, original, std::move(parameter)});
+      return extraction_.capture_owner(body_, actual, at);
     }
 
     CheckedOperation name(const Expression &expr) {
       const auto *binding = find(expr.text);
       if (!binding) {
-        if (const auto *outer = visible_outer_binding(expr.text)) {
-          expect(!std::holds_alternative<ExpiredDeferredBinding>(*outer), expr.at,
+        if (const auto outer = lookup_outer(expr.text, &Outline::visible)) {
+          expect(!std::holds_alternative<ExpiredDeferredBinding>(outer->value), expr.at,
                  "a supplier defer cannot retain a binding local to the group invocation");
-          const auto *source = std::get_if<Local>(outer);
+          const auto *source = std::get_if<Local>(&outer->value);
           expect(source, expr.at, "seed needs a direct lexical procedure call");
-          bind_capture(expr, *source);
+          auto local = *source;
+          const auto path = capture_path(outer->supplier);
+          for (const auto id : path)
+            local = extraction_.capture_local(extraction_.bodies_.at(id), expr, local);
+          publish_local(expr.at, expr.text, local, true);
           binding = find(expr.text);
         }
       }
@@ -1038,32 +1139,18 @@ class BodyExtraction {
     }
 
     bool visible_local(const std::string &name) const {
-      return find(name) || visible_outer_binding(name);
+      return find(name) || lookup_outer(name, &Outline::visible).has_value();
     }
 
     const HereFormal *find_here(const Expression &expr) {
       if (const auto current = here_.find(expr.text); current != here_.end()) return &current->second;
-      if (!body_.outline) return nullptr;
-      auto &outline = *body_.outline;
-      const auto &visible = supplier_visibility().visible_here;
-      const auto found = visible.find(expr.text);
-      if (found == visible.end()) return nullptr;
-      expect(outline.here || outline.direct_scope() || outline.delayed_defer, expr.at,
-             "seed has no here formal capture in a lexical procedure");
-      const auto &source = found->second;
-      const auto capture = [&](std::optional<size_t> actual) -> std::optional<size_t> {
-        if (!actual) return {};
-        const auto owner = capture_owner(*actual, expr.at);
-        body_.instance.frame.owners.try_emplace(owner, std::nullopt);
-        return owner;
-      };
-      const auto slot = outline.lexical_here.size();
-      outline.lexical_here.push_back({expr.text, invocation_type(*source.contract), *source.contract, {}});
-      outline.here_sources.push_back(source.slot);
-      std::vector<size_t> offered;
-      for (const auto owner : source.offer_owners) offered.push_back(*capture(owner));
-      const auto returned = capture(source.result_owner);
-      return &here_.emplace(expr.text, HereFormal{source.contract, std::move(offered), returned, slot}).first->second;
+      const auto outer = lookup_outer(expr.text, &Outline::visible_here);
+      if (!outer) return nullptr;
+      auto formal = outer->value;
+      const auto path = capture_path(outer->supplier);
+      for (const auto id : path)
+        formal = extraction_.capture_here(extraction_.bodies_.at(id), expr, formal);
+      return &here_.emplace(expr.text, std::move(formal)).first->second;
     }
 
     CheckedOperation invoke_here(const Expression &expr, const HereFormal &formal) {
@@ -1195,8 +1282,9 @@ class BodyExtraction {
       action.deferred_binding_limit = supplier.bindings.size();
       for (const auto &scope : scopes_) {
         for (const auto &[name, binding] : scope.names) {
-          if (&scope == &scopes_.front() && std::ranges::any_of(group.captures, [&](const auto &capture) {
-                return capture.parameter.name == name;
+          const auto *local = std::get_if<Local>(&binding);
+          if (&scope == &scopes_.front() && local && std::ranges::any_of(group.captures, [&](const auto &capture) {
+                return capture.received.binding == local->binding;
               })) continue;
           action.visible.insert_or_assign(name, ExpiredDeferredBinding{});
         }
@@ -1460,8 +1548,10 @@ class BodyExtraction {
     size_t call_full_scope(const Expression &expr, std::optional<Type> destination = {}) {
       const auto &callable = *expr.children.front();
       const auto &source = *callable.definition;
-      expect(!body_.outline && body_.instance.result.type && !source.case_scan_scope && source.parameters.empty(), expr.at,
-             "seed needs a direct full scope in an ordinary body with a declared result");
+      const bool lexical_call = !body_.outline ? bool(body_.instance.result.type)
+          : direct_scope_body() || (body_.outline->here && !body_.outline->delayed_defer);
+      expect(lexical_call && !source.case_scan_scope && source.parameters.empty(), expr.at,
+             "seed needs a supported immediate full-scope call");
       const auto callee = extraction_.bodies_.size();
       extraction_.add_outline(outline(source), {});
       BoundCall edge{&expr, callee, {}};
@@ -1503,7 +1593,7 @@ class BodyExtraction {
           const auto first_role = std::ranges::find(first_roles, prior.owner, &OwnerParameter::name);
           if (role == roles.end() || first_role == first_roles.end() ||
               role - roles.begin() != first_role - first_roles.begin() ||
-              parameter.read_only != prior.read_only || !ordinary_loan(parameter, mode, type)) return false;
+              parameter.read_only != prior.read_only || !extraction_.ordinary_loan(parameter, mode, type)) return false;
         }
       }
       return true;
@@ -1842,7 +1932,7 @@ class BodyExtraction {
               reference_product_loan(parameter, mode, formal);
           expect(role != roles.end() && !role->root && !role->explicit_parameter &&
                  !parameter.not_init_ref && (!parameter.selects_caller_place() || parameter.selects_caller_ref_slot()) &&
-                 (native_handle || product_loan || ordinary_loan(parameter, mode, formal)) &&
+                 (native_handle || product_loan || extraction_.ordinary_loan(parameter, mode, formal)) &&
                  (arg.type == formal || (mode == ArgumentMode::borrowed_ptr && arg.type == Type::null_ref)) &&
                  (parameter.read_only || !arg.read_only),
                  at, "seed needs the declared ordinary borrow and access");
@@ -2819,7 +2909,8 @@ class BodyExtraction {
       if (type.kind == Type::enumeration) return assert_enum(expr, type);
       if (type == Type::void_type) {
         const auto &value = ungrouped_expression(*expr.children.front());
-        if (value.kind == Kind::call || value.kind == Kind::make_exception) exception_source(value);
+        if (implicit_scope_call(value)) call_full_scope(value);
+        else if (value.kind == Kind::call || value.kind == Kind::make_exception) exception_source(value);
         else operand(expr, 0);
         return {};
       }
@@ -3369,7 +3460,7 @@ class BodyExtraction {
           op.operand_type = Type::void_type;
           return op;
         }
-        if (!body_.outline && result.mode == ResultMode::value && expr.children.size() == 1 &&
+        if (result.mode == ResultMode::value && expr.children.size() == 1 &&
             implicit_scope_call(*expr.children.front())) {
           prepare_scope_value(*expr.children.front(), *result.type);
           return value_return(*result.type);
@@ -3490,8 +3581,9 @@ class BodyExtraction {
       } else {
         for (const auto &offered : body_.outline->parameters) bind_input(offered, offered.type);
       }
+      const bool discard_group_result = supplied_group() && result_contract().type == Type::void_type;
       const auto &end = method_ && method_->product_initializer ? extract_pointer_field_initializers()
-                                                               : extract(*form_.body);
+                                                               : extract(*form_.body, discard_group_result);
       expect(body_.instance.frame.owners.size() == owners().size(), form_.at,
              "seed needs an input for every formal owner");
       if (body_.instance.result.type) {
