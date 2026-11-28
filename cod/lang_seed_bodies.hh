@@ -2842,8 +2842,11 @@ class BodyExtraction {
       case Kind::raise: return throw_exception(expr);
       case Kind::try_scope: return try_statement(expr);
       case Kind::deferred: {
-        expect((direct_scope_body() || (method_ && body_.instance.result.type)) && !deferred_binding_limit_,
-               expr.at, "seed needs a defer in a declared callable or direct full scope");
+        expect(!deferred_binding_limit_, expr.at, "defer cannot register work in its currently draining scope");
+        // An outlined local invocation can use its own cleanup frame.
+        // Group bodies would have to register in the supplier's frame.
+        expect(!form_.supplied_group && !form_.case_scan_scope && (!body_.outline || !body_.outline->handler),
+               expr.at, "seed needs an independently draining invocation for defer");
         expect(expr.binding.empty() || (expr.children.size() > 1 && expr.children[1]->kind == Kind::handler),
                expr.at, "seed needs a catch on a bodyless defer");
         const auto &body = *expr.children.front();
