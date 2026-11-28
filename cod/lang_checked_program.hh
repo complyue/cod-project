@@ -230,6 +230,7 @@ struct CheckedOperation {
     std::vector<const Expression *> places;
     std::vector<size_t> owners;
     std::vector<OwnerAllocator> allocators = {};
+    std::vector<size_t> lexical_here = {};
   };
   std::optional<SupplierDefer> delayed_supplier_defer;
   std::optional<HereExit> here_exit;

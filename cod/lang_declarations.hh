@@ -1766,7 +1766,7 @@ class ModuleBinder {
         return parameter.type.kind == Type::exception_holder;
       });
       if ((owns_exception_result || consumes_exception) &&
-          (form->c_linkage || form->symbolic || !operation.empty() || here || constructor ||
+          (form->c_linkage || form->symbolic || !operation.empty() || (here && consumes_exception) || constructor ||
            !form->type_parameters.empty() || !form->owner_parameters.empty() ||
            !form->body))
         implementation_gap(form->at, "owning exception signature outside an ordinary named CoD callable");
@@ -1824,11 +1824,10 @@ class ModuleBinder {
         fail(form->at, "text results require a readonly, non-null owner-qualified reference");
       const bool ordinary_bits_aggregate = prepared.result.type && inline_aggregate_type(*prepared.result.type) &&
           program_.bits_payload(*prepared.result.type) && !form->c_linkage && !form->symbolic &&
-          !form->implicit_scope && operation.empty() && !constructor && form->type_parameters.empty() &&
-          std::ranges::none_of(form->parameters, [](const auto &parameter) { return parameter.here != nullptr; });
+          !form->implicit_scope && operation.empty() && !constructor && form->type_parameters.empty();
       const bool aggregate_value_result = ordinary_bits_aggregate && form->result_kind == "val" &&
           prepared.result.owner.empty();
-      const bool aggregate_borrowed_result = ordinary_bits_aggregate && prepared.result.borrowed();
+      const bool aggregate_borrowed_result = ordinary_bits_aggregate && !here && prepared.result.borrowed();
       const bool generic_value_result = prepared.result.type &&
           (binder(prepared, *prepared.result.type) ||
            (prepared.result.type->kind == Type::product_application && form->result_kind == "val")) &&

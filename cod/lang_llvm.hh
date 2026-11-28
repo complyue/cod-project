@@ -1064,6 +1064,8 @@ class LLVMEmission {
         auto *capability = allocation_capability(allocator);
         b_.CreateStore(capability, b_.CreateStructGEP(field.captures, captures, index++));
       }
+      for (const auto input : action.lexical_here)
+        b_.CreateStore(here_arguments_.at(input), b_.CreateStructGEP(field.captures, captures, index++));
     }
     return b_.CreateInsertValue(value, activation, 1);
   }
@@ -2749,7 +2751,9 @@ class LLVMEmission {
     if (!reachable()) return {};
     const auto method = program_->instances.at(*fact.callee).method;
     auto *owner = slot(b_.getPtrTy(), "exception.call.result");
-    const auto result = native_call(expr, methods_.at(method), method, arguments, nullptr, {}, owner);
+    std::vector<llvm::Value *> here_sites;
+    auto *result = native_call(expr, methods_.at(method), method, arguments, &here_sites, {}, owner);
+    if (!here_sites.empty()) result = consume_here_transfer(result, here_sites);
     auto *value = propagate(result);
     return {value, load(owner)};
   }
@@ -4234,10 +4238,14 @@ class LLVMEmission {
     auto *entry = llvm::Function::Create(signature, llvm::GlobalValue::InternalLinkage, "cod.defer.group.block", module_);
     llvm::IRBuilder<> body(llvm::BasicBlock::Create(context_, "entry", entry));
     auto *saved = body.CreateStructGEP(delayed_defer_record_layout(captures, handler), entry->getArg(0), 1);
+    const auto capture = [&](unsigned field) {
+      return body.CreateLoad(captures->getElementType(field), body.CreateStructGEP(captures, saved, field));
+    };
     std::vector<llvm::Value *> arguments;
-    for (unsigned i = 0; i < captures->getNumElements(); ++i)
-      arguments.push_back(body.CreateLoad(captures->getElementType(i), body.CreateStructGEP(captures, saved, i)));
+    for (unsigned i = 0; i < layout.result_index(); ++i) arguments.push_back(capture(i));
     if (layout.has_result_destination()) arguments.push_back(entry->getArg(2));
+    for (unsigned i = 0; i < layout.lexical_here; ++i)
+      arguments.push_back(capture(layout.result_index() + i));
     arguments.push_back(entry->getArg(1));
     const unsigned first_clause_input = 2 + layout.has_result_destination();
     if (handler) arguments.insert(arguments.end(), {entry->getArg(first_clause_input), entry->getArg(first_clause_input + 1)});
@@ -4287,6 +4295,7 @@ class LLVMEmission {
       std::vector<llvm::Type *> members(action.places.size(), scalar_);
       members.insert(members.end(), action.owners.size(), b_.getPtrTy());
       members.insert(members.end(), action.allocators.size(), allocation_capability_);
+      members.insert(members.end(), action.lexical_here.size(), here_);
       auto *captures = llvm::StructType::get(context_, members);
       const bool handler = site->binding == "fallback";
       llvm::Function *selector = nullptr;

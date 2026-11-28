@@ -999,7 +999,8 @@ class BodyExtraction {
       const auto &visible = supplier_visibility().visible_here;
       const auto found = visible.find(expr.text);
       if (found == visible.end()) return nullptr;
-      expect(outline.here || outline.direct_scope(), expr.at, "seed has no here formal capture in a lexical procedure");
+      expect(outline.here || outline.direct_scope() || outline.delayed_defer, expr.at,
+             "seed has no here formal capture in a lexical procedure");
       const auto &source = found->second;
       std::optional<size_t> owner;
       if (source.owner) {
@@ -3488,6 +3489,7 @@ class BodyExtraction {
     CheckedOperation::SupplierDefer *delayed = nullptr;
     if (outline.delayed_defer) {
       delayed = &*bodies_.at(outline.delayed_defer->group).instance.operations.at(method.delayed_defer).delayed_supplier_defer;
+      delayed->lexical_here = std::move(outline.here_sources);
       // Capture owner words in the outlined frame's parameter order.
       for (const auto &[owner, input] : body.instance.frame.owners)
         delayed->owners.push_back(outline.owners.at(null_target - 1 - owner));
