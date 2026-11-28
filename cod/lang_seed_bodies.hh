@@ -328,6 +328,10 @@ class BodyExtraction {
     return roles.size();
   }
 
+  bool here_value_input(const Type &type) const {
+    return scalar_type(type) || (inline_aggregate_type(type) && declarations_.declarations_.bits_payload(type));
+  }
+
   std::vector<size_t> here_input_roles(const CheckedHereContract &contract, const Location &at) const {
     const auto &result = contract.result;
     expect(contract.here.empty() &&
@@ -337,12 +341,12 @@ class BodyExtraction {
            at, "seed needs leaf here offers and a supported scalar, finite-bits or void result");
     std::vector<size_t> owners;
     for (const auto &offer : contract.inputs) {
-      if (offer.mode == ArgumentMode::value && !offer.owner && scalar_type(offer.type)) continue;
+      if (offer.mode == ArgumentMode::value && !offer.owner && here_value_input(offer.type)) continue;
       const bool borrowed_bits = declarations_.declarations_.bits_payload(offer.type) &&
           (offer.mode == ArgumentMode::borrowed_ref || offer.mode == ArgumentMode::borrowed_ptr);
       const bool borrowed_array = offer.type.kind == Type::array && offer.mode == ArgumentMode::borrowed_ref && offer.read_only;
       expect((borrowed_bits || borrowed_array) && offer.owner && *offer.owner,
-             at, "seed needs scalar offers or borrowed offers with established input owners");
+             at, "seed needs finite-bits value offers or borrowed offers with established input owners");
       here_owner_ordinal(owners, offer.owner);
     }
     return owners;
@@ -879,9 +883,10 @@ class BodyExtraction {
       const auto owner = parameter.owner.empty() ? size_t{0} : input_owner(owner_role(parameter.owner, parameter.at));
       const bool product_loan = reference_product_loan(parameter, mode, type) &&
           (body_.input_products.contains(owner) || (capture && product_placement(owner) == ProductPlacement::lexical));
+      const bool here_input = !capture && body_.outline && body_.outline->here;
       expect(!parameter.not_init_ref && !parameter.variadic && !parameter.automatic_conversion &&
              (!parameter.selects_caller_place() || slot) &&
-             (mode == ArgumentMode::value ? scalar_type(type) :
+             (mode == ArgumentMode::value ? (here_input ? extraction_.here_value_input(type) : scalar_type(type)) :
                 (mode == ArgumentMode::owning_exception && nominal_exception(type)) ||
                 native_handle || product_loan || (method_ && method_->product_initializer) ||
                 ordinary_loan(parameter, mode, type)),
@@ -1100,8 +1105,9 @@ class BodyExtraction {
         const auto &source = operation.argument(expr, i);
         const auto &at = source.at;
         if (source.kind == Kind::named_argument) fail(at, "an ordered here offer has no named label");
-        const auto &input = extract(source);
-        if (offer.mode == ArgumentMode::value) takes_value(input, offer.type, at);
+        const bool aggregate = offer.mode == ArgumentMode::value && inline_aggregate_type(offer.type);
+        const auto &input = aggregate ? bits_copy_operand(source) : extract(source);
+        if (offer.mode == ArgumentMode::value) takes_complete_value(source, input, offer.type);
         else {
           const bool nullable = offer.mode == ArgumentMode::borrowed_ptr;
           expect((input.type == offer.type || (nullable && input.type == Type::null_ref)) && input.view,
@@ -2525,6 +2531,7 @@ class BodyExtraction {
       size_t owner = 0;
       if (value) {
         if (scope_value) prepare_scope_value(input, type);
+        else if (receiving && inline_aggregate_type(type)) takes_payload(*initial, type, expr.at);
         else takes_value(*initial, type, expr.at);
       } else {
         if (!nullable && initial->targets.contains(null_target))

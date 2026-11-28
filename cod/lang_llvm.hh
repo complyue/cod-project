@@ -1717,6 +1717,7 @@ class LLVMEmission {
     enum class Location { pointer, packed_address, here_context } location;
     size_t argument;
     llvm::Type *type;
+    const Type *bits_payload = nullptr;
   };
   std::vector<DeferredCopy> repeated_call_copies(const CheckedOperation &fact) {
     using Location = DeferredCopy::Location;
@@ -1726,6 +1727,13 @@ class LLVMEmission {
       for (size_t i = 0; i < inputs.size(); ++i) {
         if (inputs[i].type.kind == Type::array) copies.push_back({Location::pointer, i, native_array_view_});
         else if (inputs[i].type.kind == Type::c_type_marker) copies.push_back({Location::pointer, i, native_handle_pair()});
+      }
+    } else if (fact.invokes_here) {
+      // The descriptor entry word precedes the prepared offers in the record.
+      for (size_t i = 0; i < fact.arguments.size(); ++i) {
+        const auto &argument = fact.arguments[i];
+        if (argument.mode == ArgumentMode::value && inline_aggregate_type(argument.type))
+          copies.push_back({Location::packed_address, i + 1, inline_layout(argument.type), &argument.type});
       }
     } else if (fact.callee) {
       const auto method = program_->instances.at(*fact.callee).method;
@@ -1749,7 +1757,8 @@ class LLVMEmission {
     llvm::Value *source = value;
     if (copy.location == Location::packed_address) source = view_address(value);
     else if (copy.location == Location::here_context) source = b_.CreateExtractValue(value, 1);
-    b_.CreateStore(b_.CreateLoad(copy.type, source), destination);
+    if (copy.bits_payload) b_.CreateCall(bits_transfer(*copy.bits_payload), {destination, source});
+    else b_.CreateStore(b_.CreateLoad(copy.type, source), destination);
     if (copy.location == Location::packed_address)
       value = b_.CreateInsertValue(value, b_.CreatePtrToInt(destination, b_.getInt64Ty()), 0);
     else if (copy.location == Location::here_context) value = b_.CreateInsertValue(value, destination, 1);
@@ -3182,6 +3191,12 @@ class LLVMEmission {
     const auto &to = call.arguments.at(index).type;
     return from == to || from == Type::never ? value : convert_value(value, from, to);
   }
+  llvm::Value *emit_aggregate_source(const Expression &expr) {
+    const bool view = checked_.at(&expr).view;
+    auto *input = emit_expression(expr, view ? Projection::target : Projection::value);
+    if (!reachable()) return nullptr;
+    return view ? checked_address(input, expr, expr.at) : input;
+  }
   llvm::Value *prepare_argument(const Expression &expr, size_t index,
                                 std::vector<llvm::Value *> *current_owners = nullptr, bool save_selection = false) {
     const auto &call = checked_.at(&expr);
@@ -3197,6 +3212,14 @@ class LLVMEmission {
     }
     const auto &argument = call.arguments.at(index);
     const auto &operand = checked_.at(&child);
+    if (call.invokes_here && argument.mode == ArgumentMode::value && inline_aggregate_type(argument.type)) {
+      auto *source = emit_aggregate_source(child);
+      if (!reachable()) return nullptr;
+      // Retain the current payload before later operands can mutate its source.
+      auto *snapshot = slot(inline_layout(argument.type), "here.offer");
+      b_.CreateCall(bits_transfer(argument.type), {snapshot, source});
+      return pack_address(snapshot);
+    }
     if (argument.mode == ArgumentMode::owning_exception) {
       if (!operand.exception_owner)
         throw std::logic_error("an owning exception argument lacks its checked holder");
@@ -3332,6 +3355,10 @@ class LLVMEmission {
       } else if (borrowed || same_place) {
         address = emit_expression(*declaration.children.front(), Projection::target);
         if (!reachable()) return static_cast<llvm::Value *>(nullptr);
+      } else if (inline_aggregate_type(binding.operand_type)) {
+        auto *source = emit_aggregate_source(*declaration.children.front());
+        if (!reachable()) return static_cast<llvm::Value *>(nullptr);
+        b_.CreateCall(bits_transfer(binding.operand_type), {address, source});
       } else {
         const auto *initializer = declaration.children.front().get();
         auto *value = emit_expression(*initializer);
@@ -4162,10 +4189,8 @@ class LLVMEmission {
         if (!reachable()) return nullptr;
       } else if (!expr.children.empty() && inline_aggregate_type(fact.operand_type) && !fact.borrowed_result) {
         const auto &source = *expr.children.front();
-        const bool view = checked_.at(&source).view;
-        auto *input = emit_expression(source, view ? Projection::target : Projection::value);
+        auto *input = emit_aggregate_source(source);
         if (!reachable()) return nullptr;
-        if (view) input = checked_address(input, source, source.at);
         if (fact.here_exit)
           b_.CreateCall(bits_transfer(fact.operand_type), {here_bits(here_destination_), input});
         else value = snapshot_return_bits(fact.operand_type, input);
@@ -4722,7 +4747,10 @@ class LLVMEmission {
         else b_.CreateStore(address, bound.reference_slot);
         continue;
       }
-      store_incoming(place, arguments_[i]);
+      const auto &type = storage.at(place).type;
+      if (inline_aggregate_type(type))
+        b_.CreateCall(bits_transfer(type), {storage_.at(place), view_address(arguments_[i])});
+      else store_incoming(place, arguments_[i]);
       if (auto *reference = bindings_.at(binding).reference_slot) b_.CreateStore(storage_.at(place), reference);
     }
   }
