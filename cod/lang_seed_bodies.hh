@@ -120,8 +120,6 @@ class BodyExtraction {
     size_t slot;
     std::optional<Type> break_result;
     std::optional<size_t> owner;
-    std::vector<CheckedLexicalHere> lexical_here;
-    std::vector<size_t> here_sources;
   };
   struct Outline {
     const Form *source;
@@ -136,6 +134,8 @@ class BodyExtraction {
     std::optional<size_t> handler;
     std::map<size_t, Allocator> allocators = {};
     std::optional<size_t> deferred_binding_limit = {};
+    std::vector<CheckedLexicalHere> lexical_here = {};
+    std::vector<size_t> here_sources = {};
 
     bool direct_scope() const { return source->implicit_scope && !source->case_scan_scope && !here && !handler; }
   };
@@ -948,10 +948,10 @@ class BodyExtraction {
     const HereFormal *find_here(const Expression &expr) {
       if (const auto current = here_.find(expr.text); current != here_.end()) return &current->second;
       if (!body_.outline) return nullptr;
-      const auto found = body_.outline->visible_here.find(expr.text);
-      if (found == body_.outline->visible_here.end()) return nullptr;
-      expect(supplied_body(), expr.at, "seed has no here formal capture in a lexical procedure");
-      auto &here = *body_.outline->here;
+      auto &outline = *body_.outline;
+      const auto found = outline.visible_here.find(expr.text);
+      if (found == outline.visible_here.end()) return nullptr;
+      expect(outline.here || outline.direct_scope(), expr.at, "seed has no here formal capture in a lexical procedure");
       const auto &source = found->second;
       std::optional<size_t> owner;
       if (source.owner) {
@@ -960,9 +960,9 @@ class BodyExtraction {
       }
       auto rebased = *source.contract;
       for (auto &input : rebased.inputs) if (input.owner) input.owner = 1;
-      const auto slot = here.lexical_here.size();
-      here.lexical_here.push_back({expr.text, invocation_type(rebased), std::move(rebased), {}});
-      here.here_sources.push_back(source.slot);
+      const auto slot = outline.lexical_here.size();
+      outline.lexical_here.push_back({expr.text, invocation_type(rebased), std::move(rebased), {}});
+      outline.here_sources.push_back(source.slot);
       return &here_.emplace(expr.text, HereFormal{source.contract, owner, slot}).first->second;
     }
 
@@ -1000,7 +1000,7 @@ class BodyExtraction {
       expect(bool(site.definition), site.at, "seed needs a supplied here definition");
       auto outlined = outline(*site.definition);
       if (deferred) outlined.deferred_binding_limit = body_.instance.bindings.size();
-      outlined.here = HereSupply{&call, slot, std::move(break_result), owner, {}, {}};
+      outlined.here = HereSupply{&call, slot, std::move(break_result), owner};
       const auto target = extraction_.bodies_.size();
       extraction_.add_literal(std::move(outlined), site, contract);
       body_.replay_calls.push_back({target, call_supplies(deferred)});
@@ -3327,18 +3327,18 @@ class BodyExtraction {
     CheckedMethod::ScopeInputs scope{};
     scope.parameters = std::move(outline.parameters);
     scope.owners = std::move(outline.owner_parameters);
+    scope.lexical_here = std::move(outline.lexical_here);
     CheckedOperation::SuppliedHere *supplied = nullptr;
     if (auto &here = outline.here) {
       auto &handoff = supplier.instance.operations.at(here->call).here_arguments.at(here->slot);
       supplied = &std::get<CheckedOperation::SuppliedHere>(handoff);
-      supplied->lexical_here = std::move(here->here_sources);
+      supplied->lexical_here = std::move(outline.here_sources);
       scope.here_input_owners = here->owner ? 1 : 0;
       supplied->owners.assign(outline.owners.begin() + scope.here_input_owners, outline.owners.end());
       const auto offered = scope.parameters.size();
       std::vector<size_t> positions(offered);
       std::iota(positions.begin(), positions.end(), size_t{0});
       scope.here_reception = CheckedMethod::ScopeInputs::HereReception{offered, std::move(positions)};
-      scope.lexical_here = std::move(here->lexical_here);
       method.here_group = outline.source->supplied_group;
     } else {
       scope.named = CheckedMethod::ScopeInputs::NamedEntry{scope.parameters.size()};
@@ -3359,6 +3359,7 @@ class BodyExtraction {
     const auto &outline = *body.outline;
     const auto parameters = program.methods.at(body.instance.method).input_parameters();
     operation.scope_owners = outline.owners;
+    operation.scope_here = outline.here_sources;
     auto &arguments = operation.argument_sources.emplace();
     if (!call.installs_handler && call.site->kind != Expression::Kind::value_call)
       for (const auto &argument : call.site->children) arguments.push_back(argument.get());
