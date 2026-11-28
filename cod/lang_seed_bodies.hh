@@ -1487,11 +1487,7 @@ class BodyExtraction {
         }), at, "seed needs a deferred loan whose owner remains live after the iteration");
     }
 
-    void require_supplier_defer(const Expression &call, const CheckedOperation &invocation) const {
-      expect(!invocation.invokes_here && invocation.here_arguments.empty() &&
-             !invocation.borrowed_result && !invocation.owns_exception_result &&
-             (invocation.type == Type::void_type || scalar_type(invocation.type)),
-             call.at, "seed needs a direct scalar or void supplier-deferred call");
+    void require_supplier_defer_arguments(const Expression &call, const CheckedOperation &invocation) const {
       const auto &outline = *body_.outline;
       const auto &supplier = extraction_.bodies_.at(outline.supplier);
       const auto captures = std::span(body_.instance.frame.inputs).subspan(outline.parameters.size());
@@ -1669,6 +1665,7 @@ class BodyExtraction {
       for (const auto &[role, owner] : actual_owners) if (!target.input_owners()[role].read_only)
         if (const auto allocator = allocator_for(owner)) edge.owners.emplace(role, *allocator);
       if (!target.result.type) {
+        if (edge.deferred_to_supplier) require_supplier_defer_arguments(expr, op);
         edge.pending_result_arguments.emplace(std::move(op.arguments));
         body_.calls.push_back(std::move(edge));
         return {};
@@ -2912,10 +2909,12 @@ class BodyExtraction {
                 const auto &source = invocation->argument(body, i);
                 require_deferred_loan(body_.instance.operations.at(&source), source.at);
               }
-            if (form_.supplied_group) require_supplier_defer(body, *invocation);
+            if (form_.supplied_group) {
+              expect(!invocation->invokes_here && invocation->here_arguments.empty(),
+                     body.at, "seed needs a direct supplier-deferred call without here operands");
+              require_supplier_defer_arguments(body, *invocation);
+            }
             remember(body, std::move(*invocation));
-          } else if (form_.supplied_group) {
-            implementation_gap(body.at, "seed needs a declared result for a supplier-deferred call");
           }
         }
         if (form_.supplied_group) body_.instance.registers_supplier_defer = true;

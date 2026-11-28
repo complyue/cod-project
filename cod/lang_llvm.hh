@@ -725,14 +725,17 @@ class LLVMEmission {
     if (case_scope_outcomes_) result = b_.CreateInsertValue(result, resumes_case ? resumes_case : b_.getFalse(), case_scan_field());
     return result;
   }
-  llvm::Value *failed(llvm::Value *result) {
-    return b_.CreateOr(b_.CreateICmpNE(b_.CreateExtractValue(result, 1), integer(0)),
-        b_.CreateICmpNE(b_.CreateExtractValue(result, 3), null_pointer()));
+  llvm::Value *failed(llvm::IRBuilder<> &builder, llvm::Value *result) {
+    return builder.CreateOr(builder.CreateICmpNE(builder.CreateExtractValue(result, 1), integer(0)),
+        builder.CreateICmpNE(builder.CreateExtractValue(result, 3), null_pointer()));
   }
-  llvm::Value *abrupt_outcome(llvm::Value *result) {
-    auto *failure = failed(result);
-    return protected_outcomes_ ? b_.CreateOr(failure, b_.CreateIsNotNull(b_.CreateExtractValue(result, 7))) : failure;
+  llvm::Value *failed(llvm::Value *result) { return failed(b_, result); }
+  llvm::Value *abrupt_outcome(llvm::IRBuilder<> &builder, llvm::Value *result) {
+    auto *failure = failed(builder, result);
+    return protected_outcomes_ ? builder.CreateOr(failure, builder.CreateIsNotNull(builder.CreateExtractValue(result, 7)))
+                               : failure;
   }
+  llvm::Value *abrupt_outcome(llvm::Value *result) { return abrupt_outcome(b_, result); }
   void preserve_transfer(llvm::Value *outer) {
     if (!protected_outcomes_) return;
     auto *previous = outer;
@@ -1188,16 +1191,12 @@ class LLVMEmission {
     std::vector<llvm::Value *> arguments;
     llvm::AllocaInst *value_destination;
   };
-  PreparedNativeCall prepare_native_call(const Expression &expr, size_t method, std::vector<llvm::Value *> prepared,
-                                         std::vector<llvm::Value *> *here_sites,
-                                         std::span<llvm::Value *const> current_owners, llvm::Value *exception_result) {
-    const auto &layout = call_layouts_.at(method);
+  void prepare_native_inputs(const Expression &expr, const CheckedOperation &invocation,
+                             const CheckedInstance &instance, std::vector<llvm::Value *> &prepared,
+                             std::span<llvm::Value *const> current_owners) {
+    const auto &layout = call_layouts_.at(instance.method);
     if (prepared.size() != layout.operands) throw std::logic_error("unchecked native call arity");
-    llvm::AllocaInst *destination = nullptr;
-    const auto &invocation = checked_.at(&expr);
-    const auto &instance = program_->instances.at(invocation.callee.value());
-    if (instance.method != method) throw std::logic_error("native call disagrees with its selected method");
-    const auto &definition = program_->methods[method];
+    const auto &definition = program_->methods[instance.method];
     for (const auto &[owner, input] : instance.frame.owners) {
       if (definition.scope_inputs) {
         prepared.push_back(owner_identity(invocation.scope_owners.at(null_target - 1 - owner), expr.at));
@@ -1219,11 +1218,22 @@ class LLVMEmission {
         implementation_gap(expr.at, "call without a prepared array allocator capability");
       prepared.push_back(llvm::Constant::getNullValue(allocation_capability_));
     }
+  }
+  llvm::Type *value_destination_type(const CallLayout &layout, const CheckedInstance &instance) {
+    return layout.aggregate_destination ? inline_layout(*instance.result.type) : scalar_;
+  }
+  PreparedNativeCall prepare_native_call(const Expression &expr, size_t method, std::vector<llvm::Value *> prepared,
+                                         std::vector<llvm::Value *> *here_sites,
+                                         std::span<llvm::Value *const> current_owners, llvm::Value *exception_result) {
+    const auto &invocation = checked_.at(&expr);
+    const auto &instance = program_->instances.at(invocation.callee.value());
+    if (instance.method != method) throw std::logic_error("native call disagrees with its selected method");
+    const auto &layout = call_layouts_.at(method);
+    prepare_native_inputs(expr, invocation, instance, prepared, current_owners);
+    llvm::AllocaInst *destination = nullptr;
     if (layout.value_destination()) {
-      if (layout.aggregate_destination) {
-        const auto &type = *instance.result.type;
-        destination = slot(inline_layout(type), "aggregate.result");
-      } else destination = slot(scalar_, "callable.result");
+      destination = slot(value_destination_type(layout, instance),
+                         layout.aggregate_destination ? "aggregate.result" : "callable.result");
       prepared.push_back(destination);
     }
     if (layout.native_borrow_destination) prepared.push_back(slot(native_handle_pair(), "native.call.result"));
@@ -1513,8 +1523,36 @@ class LLVMEmission {
     for (size_t i = 1; i <= argument_count; ++i)
       arguments.push_back(body.CreateLoad(layout->getElementType(i), body.CreateStructGEP(layout, record, i)));
     if (fact.callee) {
-      const auto method = program_->instances.at(*fact.callee).method;
-      body.CreateRet(body.CreateCall(methods_.at(method), arguments));
+      const auto &instance = program_->instances.at(*fact.callee);
+      const auto &call = call_layouts_.at(instance.method);
+      if (arguments.size() != call.result_index() || call.here_count())
+        throw std::logic_error("supplier defer disagrees with its prepared argument layout");
+      // Result storage belongs to the invocation at drain. The occurrence
+      // contains only prepared inputs whose lifetime reaches that invocation.
+      if (call.value_destination())
+        arguments.push_back(body.CreateAlloca(value_destination_type(call, instance), nullptr, "defer.result"));
+      if (call.native_borrow_destination)
+        arguments.push_back(body.CreateAlloca(native_handle_pair(), nullptr, "defer.native.result"));
+      llvm::AllocaInst *owned_exception = nullptr;
+      if (call.exception_result) {
+        owned_exception = body.CreateAlloca(body.getPtrTy(), nullptr, "defer.exception.result");
+        body.CreateStore(null_pointer(), owned_exception);
+        arguments.push_back(owned_exception);
+      }
+      auto *completion = body.CreateCall(methods_.at(instance.method), arguments);
+      if (owned_exception)
+        release_failure_owner(body, take_pointer(body, owned_exception));
+      if (instance.result.owns_region()) {
+        auto *release = llvm::BasicBlock::Create(context_, "release", entry);
+        auto *done = llvm::BasicBlock::Create(context_, "done", entry);
+        body.CreateCondBr(abrupt_outcome(body, completion), done, release);
+        body.SetInsertPoint(release);
+        auto *owner = body.CreateIntToPtr(body.CreateExtractValue(completion, {0, 0}), body.getPtrTy());
+        body.CreateCall(runtime("cod_lang_region_release", body.getVoidTy(), {body.getPtrTy()}), {owner});
+        body.CreateBr(done);
+        body.SetInsertPoint(done);
+      }
+      body.CreateRet(body.CreateInsertValue(completion, empty_scalar(), 0));
       return entry;
     }
     const auto &native = program_->native_operations.at(*fact.native_call);
@@ -1538,6 +1576,7 @@ class LLVMEmission {
   enum class DeferredStorage { activation, repeated, supplier };
   llvm::Value *prepare_deferred_call(const Expression &expr, CleanupAction &action, DeferredStorage storage) {
     const auto &fact = checked_.at(&expr);
+    const bool supplier = storage == DeferredStorage::supplier;
     std::vector<llvm::Value *> saved;
     if (fact.native_call) saved = prepare_native_provider(expr, true);
     else {
@@ -1549,14 +1588,18 @@ class LLVMEmission {
         saved = std::move(prepared.arguments);
         saved.insert(saved.begin(), prepared.entry);
       } else {
-        const auto method = program_->instances.at(*fact.callee).method;
-        auto *destination = fact.owns_exception_result ? slot(b_.getPtrTy(), "defer.exception.result") : nullptr;
-        saved = prepare_native_call(expr, method, std::move(arguments), nullptr, current_owners, destination).arguments;
+        const auto &instance = program_->instances.at(*fact.callee);
+        if (supplier) {
+          prepare_native_inputs(expr, fact, instance, arguments, current_owners);
+          saved = std::move(arguments);
+        } else {
+          auto *destination = fact.owns_exception_result ? slot(b_.getPtrTy(), "defer.exception.result") : nullptr;
+          saved = prepare_native_call(expr, instance.method, std::move(arguments), nullptr, current_owners, destination).arguments;
+        }
       }
     }
     if (!reachable()) return nullptr;
     const bool dynamic = storage != DeferredStorage::activation;
-    const bool supplier = storage == DeferredStorage::supplier;
     const auto copies = dynamic ? repeated_call_copies(fact) : std::vector<DeferredCopy>{};
     auto fields = argument_types(saved);
     fields.insert(fields.begin(), supplier ? group_defer_header() : deferred_header());
