@@ -155,6 +155,11 @@ class LLVMEmission {
   };
   const ResultContract *inspected_result_ = nullptr;
   std::optional<ReturnObservation> observed_return_;
+  llvm::StructType *supplier_return_layout_ = nullptr;
+  llvm::AllocaInst *supplier_return_ = nullptr;
+  bool reads_supplier_return_ = false;
+  enum SupplierReturnField : unsigned { supplier_normal, supplier_has_value, supplier_value, supplier_pending };
+  enum HereReturnField : unsigned { transfer_supplier = 2, transfer_link, transfer_next };
   struct NamedExceptionSite {
     size_t category;
     std::string_view spelling;
@@ -640,12 +645,61 @@ class LLVMEmission {
   llvm::Value *transfer_failure_slot(llvm::IRBuilder<> &builder, llvm::Value *transfer) {
     return builder.CreateStructGEP(outcome_, here_payload_slot(builder, transfer), failure_owner_field());
   }
-  void discard_transfer_failure(llvm::Value *transfer, llvm::Value *retained) {
-    if (!owned_failures_) return;
-    auto *release = block("here.release.failure"), *done = block("here.failure.released");
+  void unlink_supplier_return(llvm::IRBuilder<> &builder, llvm::Value *transfer) {
+    if (!supplier_return_layout_) return;
+    const auto name = "cod.here.supplier.unlink";
+    auto *function = module_.getFunction(name);
+    if (!function) {
+      auto *pointer = b_.getPtrTy();
+      function = llvm::Function::Create(llvm::FunctionType::get(b_.getVoidTy(), {pointer}, false),
+          llvm::GlobalValue::InternalLinkage, name, module_);
+      llvm::IRBuilder<> body(llvm::BasicBlock::Create(context_, "entry", function));
+      auto *node = function->getArg(0);
+      auto *slot = body.CreateStructGEP(here_transfer_, node, transfer_link);
+      auto *link = body.CreateLoad(pointer, slot);
+      auto *remove = llvm::BasicBlock::Create(context_, "unlink", function);
+      auto *relink = llvm::BasicBlock::Create(context_, "relink", function);
+      auto *done = llvm::BasicBlock::Create(context_, "done", function);
+      body.CreateCondBr(body.CreateIsNull(link), done, remove);
+      body.SetInsertPoint(remove);
+      auto *next = body.CreateLoad(pointer, body.CreateStructGEP(here_transfer_, node, transfer_next));
+      body.CreateStore(next, link);
+      body.CreateStore(null_pointer(), slot);
+      body.CreateCondBr(body.CreateIsNull(next), done, relink);
+      body.SetInsertPoint(relink);
+      body.CreateStore(link, body.CreateStructGEP(here_transfer_, next, transfer_link));
+      body.CreateBr(done);
+      body.SetInsertPoint(done);
+      body.CreateRetVoid();
+    }
+    builder.CreateCall(function, {transfer});
+  }
+  void publish_supplier_return(llvm::Value *transfer) {
+    if (!supplier_return_layout_) return;
+    auto *pointer = b_.getPtrTy();
+    auto *supplier = b_.CreateLoad(pointer, b_.CreateStructGEP(here_transfer_, transfer, transfer_supplier));
+    auto *publish = block("here.return.pending"), *relink = block("here.return.relink"), *done = block("here.return.published");
+    b_.CreateCondBr(b_.CreateIsNotNull(supplier), publish, done);
+    b_.SetInsertPoint(publish);
+    auto *head = b_.CreateStructGEP(supplier_return_layout_, supplier, supplier_pending);
+    auto *next_link = b_.CreateStructGEP(here_transfer_, transfer, transfer_next);
+    auto *previous = b_.CreateLoad(pointer, head);
+    b_.CreateStore(previous, next_link);
+    b_.CreateStore(head, b_.CreateStructGEP(here_transfer_, transfer, transfer_link));
+    b_.CreateStore(transfer, head);
+    b_.CreateCondBr(b_.CreateIsNotNull(previous), relink, done);
+    b_.SetInsertPoint(relink);
+    b_.CreateStore(next_link, b_.CreateStructGEP(here_transfer_, previous, transfer_link));
+    b_.CreateBr(done);
+    b_.SetInsertPoint(done);
+  }
+  void discard_transfer(llvm::Value *transfer, llvm::Value *retained) {
+    if (!owned_failures_ && !supplier_return_layout_) return;
+    auto *release = block("here.release.transfer"), *done = block("here.transfer.released");
     b_.CreateCondBr(b_.CreateAnd(b_.CreateIsNotNull(transfer), b_.CreateICmpNE(transfer, retained)), release, done);
     b_.SetInsertPoint(release);
-    release_failure_owner(b_, take_pointer(b_, transfer_failure_slot(b_, transfer)));
+    unlink_supplier_return(b_, transfer);
+    if (owned_failures_) release_failure_owner(b_, take_pointer(b_, transfer_failure_slot(b_, transfer)));
     b_.CreateBr(done);
     b_.SetInsertPoint(done);
   }
@@ -685,7 +739,7 @@ class LLVMEmission {
     }
     auto *inner = load(completion_.transfer);
     auto *pending = b_.CreateSelect(b_.CreateIsNull(inner), outer, inner);
-    discard_transfer_failure(previous, pending);
+    discard_transfer(previous, pending);
     b_.CreateStore(pending, completion_.transfer);
     auto *leaves = b_.CreateAnd(b_.CreateIsNotNull(pending), b_.CreateICmpNE(kind, b_.getInt8(2)));
     if (completion_.result_owner) {
@@ -710,7 +764,7 @@ class LLVMEmission {
       auto *incoming = b_.CreateExtractValue(result, 7);
       auto *previous = load(completion_.transfer);
       auto *retained = b_.CreateSelect(b_.CreateIsNotNull(incoming), incoming, previous);
-      discard_transfer_failure(previous, retained);
+      discard_transfer(previous, retained);
       b_.CreateStore(retained, completion_.transfer);
       b_.CreateStore(b_.CreateSelect(failed(result), b_.getInt8(2), b_.getInt8(3)), completion_.kind);
     } else b_.CreateStore(b_.getInt8(2), completion_.kind);
@@ -942,6 +996,8 @@ class LLVMEmission {
     auto *activation = slot(entry.activation, "here.activation");
     const auto &method = program_->methods[program_->instances[body.instance].method];
     if (entry.group && owned_failures_) b_.CreateStore(llvm::Constant::getNullValue(here_transfer_), activation);
+    if (entry.group && supplier_return_)
+      b_.CreateStore(supplier_return_, b_.CreateStructGEP(here_transfer_, activation, transfer_supplier));
     const auto &inputs = *method.scope_inputs;
     const auto first_capture = inputs.here_reception->selected.size();
     for (size_t i = 0; i < body.places.size(); ++i) {
@@ -1284,6 +1340,7 @@ class LLVMEmission {
     b_.SetInsertPoint(ordinary);
     b_.CreateBr(join);
     b_.SetInsertPoint(matched);
+    unlink_supplier_return(b_, target);
     auto *cancel = block("here.cleanup.failed"), *deliver = block("here.deliver");
     b_.CreateCondBr(failed(result), cancel, deliver);
     b_.SetInsertPoint(cancel);
@@ -1564,6 +1621,32 @@ class LLVMEmission {
     b_.CreateBr(done);
     b_.SetInsertPoint(done);
   }
+  void update_supplier_observation(const ReturnObservation &observed) {
+    const auto field = [&](unsigned index) { return b_.CreateStructGEP(supplier_return_layout_, supplier_return_, index); };
+    const bool owns = inspected_result_->owns_region() || inspected_result_->owns_exception();
+    b_.CreateStore(observed.normal, field(supplier_normal));
+    b_.CreateStore(owns ? b_.getFalse() : observed.has_value, field(supplier_has_value));
+    b_.CreateStore(owns ? empty_scalar() : observed.value, field(supplier_value));
+  }
+  llvm::Value *supplier_observation_field(unsigned index) {
+    auto *supplier = b_.CreateLoad(b_.getPtrTy(), b_.CreateStructGEP(here_transfer_, here_destination_, transfer_supplier));
+    return b_.CreateStructGEP(supplier_return_layout_, supplier, index);
+  }
+  llvm::Value *observed_value() {
+    if (!reads_supplier_return_) return observed_return_->value;
+    auto *transfer = b_.CreateLoad(b_.getPtrTy(), supplier_observation_field(supplier_pending));
+    auto *base = b_.CreateLoad(scalar_, supplier_observation_field(supplier_value));
+    auto *entry = b_.GetInsertBlock(), *pending = block("here.return.value"), *done = block("here.return.value.ready");
+    b_.CreateCondBr(b_.CreateIsNotNull(transfer), pending, done);
+    b_.SetInsertPoint(pending);
+    auto *value = b_.CreateLoad(scalar_, b_.CreateStructGEP(outcome_, here_payload_slot(b_, transfer), 0));
+    b_.CreateBr(done);
+    b_.SetInsertPoint(done);
+    auto *selected = b_.CreatePHI(scalar_, 2);
+    selected->addIncoming(base, entry);
+    selected->addIncoming(value, pending);
+    return selected;
+  }
   void complete_cleanup(const std::function<void()> &emit, const DeferredOutcomes *deferred = nullptr,
                         llvm::Value *registration = nullptr) {
     // Suspend the pending completion while cleanup executes its own control flow.
@@ -1593,6 +1676,7 @@ class LLVMEmission {
         auto *normal = void_result ? b_.CreateOr(returned, b_.CreateIsNull(pending.kind)) : returned;
         observed_return_ = ReturnObservation{normal, has_value, pending.value};
       }
+      if (supplier_return_) update_supplier_observation(*observed_return_);
     }
     emit();
     observed_return_ = outer_return;
@@ -1606,7 +1690,7 @@ class LLVMEmission {
       auto *record = block("defer.failure"), *nonfailure = block("defer.nonfailure");
       b_.CreateCondBr(b_.CreateICmpEQ(kind, b_.getInt8(2)), record, nonfailure);
       b_.SetInsertPoint(record);
-      if (protected_outcomes_) discard_transfer_failure(load(completion_.transfer), pending.transfer);
+      if (protected_outcomes_) discard_transfer(load(completion_.transfer), pending.transfer);
       record_deferred_failure(*deferred, registration);
       b_.CreateBr(restore);
       b_.SetInsertPoint(nonfailure);
@@ -1639,9 +1723,10 @@ class LLVMEmission {
                                    b_.CreateICmpEQ(load(completion_.kind), b_.getInt8(2)));
       auto *local = b_.CreateICmpEQ(transfer, here_destination_);
       transfer = b_.CreateSelect(b_.CreateAnd(replaced, local), null_pointer(), transfer);
-      discard_transfer_failure(pending.transfer, transfer);
+      discard_transfer(pending.transfer, transfer);
     }
     preserve_transfer(transfer);
+    if (supplier_return_ && outer_return) update_supplier_observation(*outer_return);
   }
   void emit_deferred_handlers(const Expression &expr, const DeferredOutcomes &queue, llvm::Value *registration) {
     auto clauses = std::span(expr.children).subspan(1);
@@ -1715,7 +1800,7 @@ class LLVMEmission {
   }
   void clear_completion_transfer() {
     if (!protected_outcomes_) return;
-    discard_transfer_failure(take_pointer(b_, completion_.transfer), null_pointer());
+    discard_transfer(take_pointer(b_, completion_.transfer), null_pointer());
   }
   struct DeferredBodyFailure {
     llvm::Value *value, *owner;
@@ -3311,8 +3396,13 @@ class LLVMEmission {
       return nullptr;
     case K::return_test: {
       const auto &plan = fact.return_test.value();
-      const auto &observed = observed_return_.value();
-      auto *matches = fact.binding ? observed.has_value : observed.normal;
+      llvm::Value *matches;
+      if (reads_supplier_return_) {
+        auto *transfer = b_.CreateLoad(b_.getPtrTy(), supplier_observation_field(supplier_pending));
+        auto *base = b_.CreateLoad(b_.getInt1Ty(), supplier_observation_field(fact.binding ? supplier_has_value : supplier_normal));
+        // A matching value plan already requires a nonvoid supplier result.
+        matches = b_.CreateOr(b_.CreateIsNotNull(transfer), base);
+      } else matches = fact.binding ? observed_return_->has_value : observed_return_->normal;
       if (plan.compared_owners) {
         const auto [result_owner, written_owner] = *plan.compared_owners;
         auto *result = owner_identity(result_owner, expr.at);
@@ -3334,7 +3424,7 @@ class LLVMEmission {
       for (size_t i = 1; i < 3; ++i) {
         b_.SetInsertPoint(i == 1 ? yes : no);
         if (i == 1 && prepared_test.return_test && prepared_test.binding) {
-          auto *value = observed_return_->value;
+          auto *value = observed_value();
           if (!prepared_test.place)
             b_.CreateStore(view_address(value), bindings_.at(*prepared_test.binding).reference_slot);
           else if (inline_aggregate_type(prepared_test.operand_type))
@@ -3489,13 +3579,13 @@ class LLVMEmission {
       if (fact.here_exit) {
         if (!here_destination_) throw std::logic_error("here group has no protected destination");
         clear_failure_owner();
-        if (owned_failures_) {
-          discard_transfer_failure(load(completion_.transfer), here_destination_);
-          release_failure_owner(b_, take_pointer(b_, transfer_failure_slot(b_, here_destination_)));
-        }
+        discard_transfer(load(completion_.transfer), here_destination_);
+        if (owned_failures_) release_failure_owner(b_, take_pointer(b_, transfer_failure_slot(b_, here_destination_)));
+        unlink_supplier_return(b_, here_destination_);
         auto *payload = outcome(value, integer(0), integer(0), null_pointer());
         b_.CreateStore(b_.getInt8(static_cast<unsigned>(*fact.here_exit)), b_.CreateStructGEP(here_transfer_, here_destination_, 0));
         b_.CreateStore(payload, b_.CreateStructGEP(here_transfer_, here_destination_, 1));
+        if (*fact.here_exit == HereExit::return_supplier) publish_supplier_return(here_destination_);
         b_.CreateStore(here_destination_, completion_.transfer);
         b_.CreateStore(b_.getInt1(*fact.here_exit == HereExit::return_supplier), completion_.has_return);
         b_.CreateStore(b_.getInt8(3), completion_.kind);
@@ -3844,6 +3934,7 @@ class LLVMEmission {
     body.SetInsertPoint(completed);
     body.CreateRet(result);
     body.SetInsertPoint(forward);
+    unlink_supplier_return(body, borrowed);
     if (owned_failures_) release_failure_owner(body, take_pointer(body, transfer_failure_slot(body, borrowed)));
     body.CreateStore(body.getInt8(static_cast<unsigned>(HereExit::failure)), body.CreateStructGEP(here_transfer_, borrowed, 0));
     auto *plain_failure = body.CreateInsertValue(result, null_pointer(), 7);
@@ -3862,6 +3953,8 @@ class LLVMEmission {
     result_mode_ = ResultMode::value;
     inspected_result_ = nullptr;
     observed_return_.reset();
+    supplier_return_ = nullptr;
+    reads_supplier_return_ = false;
     allocation_capabilities_.clear();
     lexical_allocations_ = nullptr;
     size_t owner_index = frame.inputs.size();
@@ -3940,7 +4033,12 @@ class LLVMEmission {
     if (function->arg_size() != call.parameter_count()) throw std::logic_error("native body disagrees with its parameter roles");
     begin(function, layout.storage, layout.bindings, layout.frame);
     result_mode_ = layout.result.mode;
-    if (layout.inspects_return) inspected_result_ = &layout.result;
+    if (layout.inspects_return || layout.exposes_return_to_here) inspected_result_ = &layout.result;
+    reads_supplier_return_ = layout.inspects_supplier_return;
+    if (layout.exposes_return_to_here) {
+      supplier_return_ = slot(supplier_return_layout_, "supplier.return");
+      b_.CreateStore(llvm::Constant::getNullValue(supplier_return_layout_), supplier_return_);
+    }
     if (layout.result.owns_region() || call.exception_result) {
       completion_.result_owner = slot(b_.getPtrTy(), "return.owner");
       b_.CreateStore(null_pointer(), completion_.result_owner);
@@ -4117,7 +4215,7 @@ class LLVMEmission {
     b_.CreateCondBr(abrupt_outcome(outcome), finish_, completed);
     b_.SetInsertPoint(finish_);
     save_abrupt(outcome);
-    if (protected_outcomes_) discard_transfer_failure(load(completion_.transfer), null_pointer());
+    if (protected_outcomes_) discard_transfer(load(completion_.transfer), null_pointer());
     b_.SetInsertPoint(emit_exit_diagnostics("entry.escaped.transfer"));
     b_.CreateCall(runtime("cod_lang_fail", b_.getVoidTy(), {b_.getPtrTy()}),
         {b_.CreateGlobalString("protected completion escaped its supplying call")});
@@ -4163,7 +4261,16 @@ public:
       if (case_scope_outcomes_) fields.push_back(b_.getInt1Ty());
       outcome_->setBody(fields);
     }
-    if (protected_outcomes_) here_transfer_->setBody({b_.getInt8Ty(), outcome_});
+    if (protected_outcomes_) {
+      std::vector<llvm::Type *> transfer_fields{b_.getInt8Ty(), outcome_};
+      if (std::ranges::any_of(program.instances, &CheckedInstance::exposes_return_to_here)) {
+        supplier_return_layout_ = llvm::StructType::get(context_, {b_.getInt1Ty(), b_.getInt1Ty(), scalar_, b_.getPtrTy()});
+        // Each pending supplier return links into its own activation. The
+        // backlink permits retirement when cleanup replaces an older transfer.
+        transfer_fields.resize(transfer_next + 1, b_.getPtrTy());
+      }
+      here_transfer_->setBody(transfer_fields);
+    }
     std::vector<llvm::Type *> fields{b_.getInt64Ty(), b_.getInt32Ty()};
     if (program.exception_values) fields.push_back(exception_);
     scalar_->setBody(fields);

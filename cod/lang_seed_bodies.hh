@@ -581,15 +581,20 @@ class BodyExtraction {
       return static_cast<size_t>(found - parameters.begin());
     }
 
-    size_t named_owner(const std::string &name, const Location &at) {
-      if (name.empty() || name == "here") return 0;
-      if (const auto *binding = find(name)) {
+    size_t named_owner(const std::string &name, const Location &at, bool from_supplier = false) {
+      const auto captured = [&](size_t actual) {
+        const auto owner = capture_owner(actual, at);
+        if (from_supplier) body_.instance.frame.owners.try_emplace(owner, std::nullopt);
+        return owner;
+      };
+      if (name.empty() || name == "here") return from_supplier ? captured(0) : 0;
+      if (const auto *binding = from_supplier ? nullptr : find(name)) {
         const auto *local = std::get_if<Local>(binding);
         expect(local && local->place && region_controller(local->owner) == local->place,
                at, "seed needs an owning region or an input owner");
         return local->owner;
       }
-      if (body_.outline && body_.outline->direct_scope()) {
+      if (body_.outline && (from_supplier || body_.outline->direct_scope())) {
         const auto &outline = *body_.outline;
         const auto &supplier = extraction_.bodies_.at(outline.supplier).instance;
         if (const auto visible = outline.visible.find(name); visible != outline.visible.end()) {
@@ -597,12 +602,12 @@ class BodyExtraction {
           expect(local && local->place && supplier.frame.region_controllers.contains(local->owner) &&
                  supplier.frame.region_controllers.at(local->owner) == local->place,
                  at, "seed needs an owning region or an input owner");
-          return capture_owner(local->owner, at);
+          return captured(local->owner);
         }
         const auto &parameters = extraction_.method(supplier.method).input_owners();
         const auto found = std::ranges::find(parameters, name, &OwnerParameter::name);
         if (found != parameters.end() && !found->root && !found->explicit_parameter)
-          return capture_owner(input_owner(found - parameters.begin()), at);
+          return captured(input_owner(found - parameters.begin()));
       }
       return input_owner(owner_role(name, at));
     }
@@ -801,7 +806,7 @@ class BodyExtraction {
 
       const auto &supplier = extraction_.bodies_.at(outline.supplier).instance;
       const auto controller = supplier.frame.region_controllers.find(actual);
-      const bool regional = outline.direct_scope() && controller != supplier.frame.region_controllers.end();
+      const bool regional = controller != supplier.frame.region_controllers.end();
       const bool read_only = regional ? supplier.storage.at(controller->second).read_only : actual &&
           extraction_.method(supplier.method).input_owners().at(null_target - 1 - actual).read_only;
       outline.owners.push_back(actual);
@@ -2240,17 +2245,20 @@ class BodyExtraction {
     }
 
     CheckedOperation bind_return_test(const Expression &test) {
-      if (form_.supplied_group && body_.outline && body_.outline->deferred_binding_limit)
-        implementation_gap(test.at, "seed does not transport the lexical supplier's retained return into this here group");
-      expect(deferred_binding_limit_.has_value(), test.at,
+      const bool in_supplier_group = form_.supplied_group && body_.outline && body_.outline->deferred_binding_limit;
+      expect(deferred_binding_limit_ || in_supplier_group, test.at,
              "'if returning' requires deferred execution in a lexical return destination");
+      auto &returned_from = in_supplier_group ? extraction_.bodies_.at(body_.outline->supplier).instance : body_.instance;
       CheckedOperation op;
       op.type = Type::boolean;
       auto &plan = op.return_test.emplace();
-      const auto &result = body_.instance.result;
+      const auto &result = returned_from.result;
       const bool borrowed = result.mode == ResultMode::borrowed_ref || result.mode == ResultMode::borrowed_ptr;
       expect(test.declaration_kind != "val" || test.owner_name.empty(), test.at, "a val return pattern cannot name an owner");
-      const auto owner = test.owner_name.empty() ? std::nullopt : std::optional{named_owner(test.owner_name, test.at)};
+      if (in_supplier_group && !test.owner_name.empty() && find(test.owner_name))
+        fail(test.at, "a return pattern needs a visible owner");
+      const auto owner = test.owner_name.empty() ? std::nullopt
+          : std::optional{named_owner(test.owner_name, test.at, in_supplier_group)};
       if (!test.binding.empty()) {
         const bool value = test.declaration_kind == "val" ||
             (test.declaration_kind.empty() && !owner);
@@ -2265,7 +2273,7 @@ class BodyExtraction {
         if (value)
           expect(scalar_type(type) || (inline_aggregate_type(type) && declarations().bits_payload(type)),
                  test.at, "seed needs an admitted independent return value for this pattern");
-        const auto result_owner = value ? size_t{0} : named_owner(result.owner, test.at);
+        const auto result_owner = value ? size_t{0} : named_owner(result.owner, test.at, in_supplier_group);
         const auto selected_owner = owner.value_or(result_owner);
         if (selected_owner != result_owner) plan.compared_owners.emplace(result_owner, selected_owner);
         const auto local = declare(test.at, test.binding, type, value,
@@ -2278,10 +2286,13 @@ class BodyExtraction {
       } else if (owner) {
         plan.possible = borrowed;
         if (!plan.possible) return op;
-        const auto result_owner = named_owner(result.owner, test.at);
+        const auto result_owner = named_owner(result.owner, test.at, in_supplier_group);
         if (*owner != result_owner) plan.compared_owners.emplace(result_owner, *owner);
       }
-      body_.instance.inspects_return = true;
+      if (in_supplier_group) {
+        returned_from.exposes_return_to_here = true;
+        body_.instance.inspects_supplier_return = true;
+      } else body_.instance.inspects_return = true;
       return op;
     }
 

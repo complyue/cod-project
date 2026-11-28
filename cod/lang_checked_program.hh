@@ -361,6 +361,8 @@ struct CheckedInstance {
   bool complete = false;
   bool has_deferred_actions = false;
   bool inspects_return = false;
+  bool inspects_supplier_return = false;
+  bool exposes_return_to_here = false;
   std::vector<CheckedStorage> storage;
   std::vector<CheckedBinding> bindings;
   CheckedFrame frame;
