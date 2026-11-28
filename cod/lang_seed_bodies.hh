@@ -93,6 +93,7 @@ class BodyExtraction {
     const CheckedFamily *family = nullptr;
     SymbolBindings supplied = {};
     std::optional<Type> result_destination = {};
+    bool deferred_to_supplier = false;
   };
   struct ReplayCall {
     size_t callee;
@@ -120,6 +121,8 @@ class BodyExtraction {
     size_t slot;
     std::optional<Type> break_result;
     std::optional<size_t> owner;
+    size_t replay_edge;
+    std::optional<SymbolBindings> before_supplier_iteration;
   };
   struct Outline {
     const Form *source;
@@ -188,6 +191,7 @@ class BodyExtraction {
     SymbolBindings incoming;
     std::optional<Outline> outline;
     bool foreign_release = false;
+    bool supplier_foreign_call = false;
     const Location *unbound_replay = nullptr;
     const Expression *void_exit = nullptr;
     std::vector<ValueReturn> value_returns;
@@ -1000,7 +1004,8 @@ class BodyExtraction {
       expect(bool(site.definition), site.at, "seed needs a supplied here definition");
       auto outlined = outline(*site.definition);
       if (deferred) outlined.deferred_binding_limit = body_.instance.bindings.size();
-      outlined.here = HereSupply{&call, slot, std::move(break_result), owner};
+      outlined.here = HereSupply{&call, slot, std::move(break_result), owner, body_.replay_calls.size(),
+                                 site.definition->supplied_group ? before_iterations_ : std::nullopt};
       const auto target = extraction_.bodies_.size();
       extraction_.add_literal(std::move(outlined), site, contract);
       body_.replay_calls.push_back({target, call_supplies(deferred)});
@@ -1159,7 +1164,10 @@ class BodyExtraction {
       }
       // A native func has no independent procedure reentry. An explicit
       // supplied descriptor has its own edge regardless of callable kind.
-      if (form.kind != Form::Kind::function) body_.foreign_calls.push_back(call_supplies(deferred));
+      if (form.kind != Form::Kind::function) {
+        if (deferred && form_.supplied_group) body_.supplier_foreign_call = true;
+        else body_.foreign_calls.push_back(call_supplies(deferred));
+      }
       if (native.has_here()) {
         const auto &contract = native.contract.here.front();
         const auto role = here_input_owner(contract, expr.at);
@@ -1479,6 +1487,34 @@ class BodyExtraction {
         }), at, "seed needs a deferred loan whose owner remains live after the iteration");
     }
 
+    void require_supplier_defer(const Expression &call, const CheckedOperation &invocation) const {
+      expect(!invocation.invokes_here && invocation.here_arguments.empty() &&
+             !invocation.borrowed_result && !invocation.owns_exception_result &&
+             (invocation.type == Type::void_type || scalar_type(invocation.type)),
+             call.at, "seed needs a direct scalar or void supplier-deferred call");
+      const auto &outline = *body_.outline;
+      const auto &supplier = extraction_.bodies_.at(outline.supplier);
+      const auto captures = std::span(body_.instance.frame.inputs).subspan(outline.parameters.size());
+      for (size_t i = 0; i < invocation.arguments.size(); ++i) {
+        const auto &argument = invocation.arguments[i];
+        const auto &operand = invocation.argument(call, i);
+        if (argument.mode == ArgumentMode::value) {
+          expect(scalar_type(argument.type), operand.at, "seed needs a saved scalar argument for this supplier defer");
+          continue;
+        }
+        const auto &actual = body_.instance.operations.at(&operand);
+        const auto capture = std::ranges::find(captures, actual.place, [](const auto &input) {
+          return std::optional{input.place};
+        });
+        expect(!argument.binding_slot && (scalar_type(argument.type) || argument.type.kind == Type::array) &&
+               ungrouped_expression(operand).kind == Kind::name && capture != captures.end(),
+               operand.at, "seed needs a supplier-lived target for a deferred loan");
+        const auto &original = outline.captures.at(capture - captures.begin()).source;
+        expect(!supplier.iteration_bindings.contains(original.binding), operand.at,
+               "a supplier defer cannot retain an iteration-local place");
+      }
+    }
+
     std::optional<CheckedOperation> call(const Expression &expr, CallSite site = CallSite::value) {
       const bool region_receiver = site == CallSite::region_binding;
       const bool intermediate_statement = site == CallSite::statement;
@@ -1627,7 +1663,8 @@ class BodyExtraction {
       }
       const auto callee = extraction_.demand_body(method_id, expr.at, std::move(product_inputs));
       BoundCall edge{&expr, callee, {}};
-      edge.supplied = call_supplies(deferred);
+      edge.deferred_to_supplier = deferred && form_.supplied_group;
+      if (!edge.deferred_to_supplier) edge.supplied = call_supplies(deferred);
       if (selected->methods.size() != 1) edge.family = selected;
       for (const auto &[role, owner] : actual_owners) if (!target.input_owners()[role].read_only)
         if (const auto allocator = allocator_for(owner)) edge.owners.emplace(role, *allocator);
@@ -2843,13 +2880,16 @@ class BodyExtraction {
       case Kind::try_scope: return try_statement(expr);
       case Kind::deferred: {
         expect(!deferred_binding_limit_, expr.at, "defer cannot register work in its currently draining scope");
-        // An outlined local invocation can use its own cleanup frame.
-        // Group bodies would have to register in the supplier's frame.
-        expect(!form_.supplied_group && !form_.case_scan_scope && (!body_.outline || !body_.outline->handler),
+        expect(!form_.case_scan_scope && (!body_.outline || !body_.outline->handler),
                expr.at, "seed needs an independently draining invocation for defer");
         expect(expr.binding.empty() || (expr.children.size() > 1 && expr.children[1]->kind == Kind::handler),
                expr.at, "seed needs a catch on a bodyless defer");
         const auto &body = *expr.children.front();
+        if (form_.supplied_group) {
+          expect(!body_.outline->deferred_binding_limit, expr.at,
+                 "defer cannot register work into its currently draining supplier");
+          expect(body.kind == Kind::call, expr.at, "seed needs an eager call for a supplier-owned defer");
+        }
         if (body.kind == Kind::block) {
           auto supplied = supplied_;
           supplied_ = call_supplies(true);
@@ -2861,7 +2901,8 @@ class BodyExtraction {
         } else {
           expect(body.kind == Kind::call, body.at, "seed needs a direct deferred call");
           require_executable_expression(body);
-          if (auto invocation = call(body, CallSite::deferred)) {
+          auto invocation = call(body, CallSite::deferred);
+          if (invocation) {
             expect(invocation->callee || invocation->invokes_here ||
                    (invocation->native_call && !declarations().native_operations.at(*invocation->native_call).has_here()),
                    body.at, "seed needs a fixed CoD, here or ordinary C provider invocation for defer");
@@ -2871,11 +2912,17 @@ class BodyExtraction {
                 const auto &source = invocation->argument(body, i);
                 require_deferred_loan(body_.instance.operations.at(&source), source.at);
               }
+            if (form_.supplied_group) require_supplier_defer(body, *invocation);
             remember(body, std::move(*invocation));
+          } else if (form_.supplied_group) {
+            implementation_gap(body.at, "seed needs a declared result for a supplier-deferred call");
           }
         }
-        op.repeated_defer = repeated_registration_;
-        body_.instance.has_deferred_actions = true;
+        if (form_.supplied_group) body_.instance.registers_supplier_defer = true;
+        else {
+          op.repeated_defer = repeated_registration_;
+          body_.instance.has_deferred_actions = true;
+        }
         return op;
       }
       case Kind::rebind: case Kind::transfer: return assign(expr);
@@ -3195,6 +3242,13 @@ class BodyExtraction {
     return owner ? Allocator{Allocator::input, null_target - 1 - owner} : Allocator{Allocator::lexical};
   }
 
+  const SymbolBindings &supplier_drain_supplies(const Outline &outline) const {
+    const auto &site = *outline.here;
+    // The supplier's iteration effects end before its full-scope drain.
+    if (site.before_supplier_iteration) return *site.before_supplier_iteration;
+    return bodies_.at(outline.supplier).replay_calls.at(site.replay_edge).supplied;
+  }
+
   void collect_replay_edges(BodyDependencies &graph, size_t executable) {
     if (handler_layouts_.empty()) return;
     std::vector<size_t> pending;
@@ -3224,20 +3278,23 @@ class BodyExtraction {
       auto &body = bodies_[id];
       for (const auto &call : body.replay_calls) edge(call.callee, id, call.supplied);
       for (const auto &call : body.calls) {
-        edge(call.callee, id, call.supplied);
+        const auto caller = call.deferred_to_supplier ? body.outline->supplier : id;
+        const auto &supplied = call.deferred_to_supplier ? supplier_drain_supplies(*body.outline) : call.supplied;
+        edge(call.callee, caller, supplied);
         if (!call.family) continue;
         for (const auto method : call.family->methods) {
           if (method == bodies_[call.callee].instance.method) continue;
           const auto &source = declarations_.method(method);
           if (!source.here.empty()) {
-            if (!body.unbound_replay) body.unbound_replay = &source.source->at;
+            auto &owner = bodies_.at(caller);
+            if (!owner.unbound_replay) owner.unbound_replay = &source.source->at;
             continue;
           }
-          edge(select_body(method, source.source->at, true), id, call.supplied);
+          edge(select_body(method, source.source->at, true), caller, supplied);
         }
       }
 
-      if (body.foreign_calls.empty() && !body.foreign_release) continue;
+      if (body.foreign_calls.empty() && !body.foreign_release && !body.supplier_foreign_call) continue;
       if (foreign_callers.empty()) {
         // Native code can reach the generated C entries and the live
         // synchronous descriptors of this output. No TLS accessor is exported.
@@ -3249,6 +3306,8 @@ class BodyExtraction {
       }
       for (const auto &supplied : body.foreign_calls) foreign_callers.push_back({id, supplied});
       if (body.foreign_release) foreign_callers.push_back({id, {}});
+      if (body.supplier_foreign_call)
+        foreign_callers.push_back({body.outline->supplier, supplier_drain_supplies(*body.outline)});
     }
     const auto foreign = bodies_.size();
     graph.replay_callers.resize(foreign + !foreign_callers.empty());
@@ -3330,6 +3389,7 @@ class BodyExtraction {
     scope.lexical_here = std::move(outline.lexical_here);
     CheckedOperation::SuppliedHere *supplied = nullptr;
     if (auto &here = outline.here) {
+      if (body.instance.registers_supplier_defer) supplier.instance.receives_group_defers = true;
       auto &handoff = supplier.instance.operations.at(here->call).here_arguments.at(here->slot);
       supplied = &std::get<CheckedOperation::SuppliedHere>(handoff);
       supplied->lexical_here = std::move(outline.here_sources);

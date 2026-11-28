@@ -160,6 +160,8 @@ class LLVMEmission {
   bool reads_supplier_return_ = false;
   enum SupplierReturnField : unsigned { supplier_normal, supplier_has_value, supplier_value, supplier_pending };
   enum HereReturnField : unsigned { transfer_supplier = 2, transfer_link, transfer_next };
+  std::optional<unsigned> transfer_defer_destination_;
+  llvm::StructType *group_defer_destination_ = nullptr;
   struct NamedExceptionSite {
     size_t category;
     std::string_view spelling;
@@ -192,7 +194,11 @@ class LLVMEmission {
     llvm::BasicBlock *cleanup;
     llvm::AllocaInst *head;
     std::vector<CleanupAction> actions;
+    llvm::Value *group_defer_destination = nullptr;
   };
+  enum GroupDeferDestinationField : unsigned { group_defer_head, group_defer_open };
+  // The supplier dispatches a group occurrence by its own prepared entry.
+  static constexpr uint64_t group_defer_action = std::numeric_limits<uint64_t>::max();
   llvm::StructType *cleanup_header_ = llvm::StructType::get(context_, {b_.getPtrTy(), b_.getInt64Ty()});
   Scope *scope_ = nullptr;
   Scope *native_effect_scope_ = nullptr;
@@ -998,6 +1004,9 @@ class LLVMEmission {
     if (entry.group && owned_failures_) b_.CreateStore(llvm::Constant::getNullValue(here_transfer_), activation);
     if (entry.group && supplier_return_)
       b_.CreateStore(supplier_return_, b_.CreateStructGEP(here_transfer_, activation, transfer_supplier));
+    if (program_->instances[body.instance].registers_supplier_defer)
+      b_.CreateStore(scope_->group_defer_destination,
+                     b_.CreateStructGEP(here_transfer_, activation, *transfer_defer_destination_));
     const auto &inputs = *method.scope_inputs;
     const auto first_capture = inputs.here_reception->selected.size();
     for (size_t i = 0; i < body.places.size(); ++i) {
@@ -1056,6 +1065,14 @@ class LLVMEmission {
     for (auto *argument : arguments) types.push_back(argument->getType());
     return types;
   }
+  llvm::CallInst *call_native_provider(llvm::IRBuilder<> &builder, const CheckedNativeOperation &native,
+                                       const std::vector<llvm::Value *> &arguments) {
+    const auto types = argument_types(arguments);
+    auto *status = builder.CreateCall(runtime(native_operation_name(native) + "_call", builder.getInt32Ty(), types), arguments);
+    for (size_t i = 0; i < native.inputs.size(); ++i)
+      if (types[i] == builder.getInt8Ty()) status->addParamAttr(i, llvm::Attribute::ZExt);
+    return status;
+  }
   llvm::Value *invoke_native_provider(const Expression &expr, std::vector<llvm::Value *> arguments, bool discard = false) {
     const auto &native = program_->native_operations.at(*checked_.at(&expr).native_call);
     llvm::AllocaInst *value = nullptr;
@@ -1064,10 +1081,7 @@ class LLVMEmission {
       value = slot(c_scalar_type(result), "native.call.value");
       arguments.push_back(value);
     }
-    const auto types = argument_types(arguments);
-    auto *status = b_.CreateCall(runtime(native_operation_name(native) + "_call", b_.getInt32Ty(), types), arguments);
-    for (size_t i = 0; i < native.inputs.size(); ++i)
-      if (types[i] == b_.getInt8Ty()) status->addParamAttr(i, llvm::Attribute::ZExt);
+    auto *status = call_native_provider(b_, native, arguments);
     auto *ready = block("native.call.success"), *invalid = block("native.call.invalid");
     b_.CreateCondBr(b_.CreateICmpEQ(status, b_.getInt32(static_cast<unsigned>(NativeStatus::ok))), ready, invalid);
     b_.SetInsertPoint(invalid);
@@ -1387,6 +1401,7 @@ class LLVMEmission {
     }
     if (only_native_effects) return;
     if (expr.kind == K::deferred && checked_.operations->contains(&expr)) {
+      if (here_destination_) return;
       if (expr.children.front()->kind == K::block)
         scope.actions.push_back({&expr, deferred_header()});
       else scope.actions.push_back({&expr, nullptr});
@@ -1409,14 +1424,17 @@ class LLVMEmission {
                                  operation->second.native_acquisition->constructor});
     }
   }
-  void prepare_cleanup_record(Scope &scope, llvm::Value *record, size_t action) {
-    b_.CreateStore(load(scope.head), b_.CreateStructGEP(cleanup_header_, record, 0));
+  void prepare_cleanup_record(llvm::Value *head, llvm::Value *record, uint64_t action) {
+    b_.CreateStore(b_.CreateLoad(b_.getPtrTy(), head), b_.CreateStructGEP(cleanup_header_, record, 0));
     b_.CreateStore(integer(action), b_.CreateStructGEP(cleanup_header_, record, 1));
   }
   // Both stack and heap records can become pending failure nodes after their
   // callback completes. Only heap records require backing retirement.
   llvm::StructType *deferred_header() {
     return llvm::StructType::get(context_, {cleanup_header_, b_.getInt1Ty(), outcome_});
+  }
+  llvm::StructType *group_defer_header() {
+    return llvm::StructType::get(context_, {deferred_header(), b_.getPtrTy()});
   }
   llvm::Value *deferred_record(llvm::StructType *layout, bool repeated, const Location &at) {
     llvm::Value *record;
@@ -1485,7 +1503,40 @@ class LLVMEmission {
     else if (copy.location == Location::here_context) value = b_.CreateInsertValue(value, destination, 1);
     else value = destination;
   }
-  llvm::Value *prepare_deferred_call(const Expression &expr, CleanupAction &action, bool repeated) {
+  llvm::Function *group_defer_entry(const CheckedOperation &fact, const Location &at, llvm::StructType *layout,
+                                    size_t argument_count) {
+    auto *signature = llvm::FunctionType::get(outcome_, {b_.getPtrTy()}, false);
+    auto *entry = llvm::Function::Create(signature, llvm::GlobalValue::InternalLinkage, "cod.defer.group.action", module_);
+    llvm::IRBuilder<> body(llvm::BasicBlock::Create(context_, "entry", entry));
+    auto *record = entry->getArg(0);
+    std::vector<llvm::Value *> arguments;
+    for (size_t i = 1; i <= argument_count; ++i)
+      arguments.push_back(body.CreateLoad(layout->getElementType(i), body.CreateStructGEP(layout, record, i)));
+    if (fact.callee) {
+      const auto method = program_->instances.at(*fact.callee).method;
+      body.CreateRet(body.CreateCall(methods_.at(method), arguments));
+      return entry;
+    }
+    const auto &native = program_->native_operations.at(*fact.native_call);
+    if (const auto &result = *native.contract.result.type; result != Type::void_type)
+      arguments.push_back(body.CreateAlloca(c_scalar_type(result), nullptr, "native.call.value"));
+    auto *status = call_native_provider(body, native, arguments);
+    auto *ready = llvm::BasicBlock::Create(context_, "success", entry);
+    auto *invalid = llvm::BasicBlock::Create(context_, "invalid.status", entry);
+    body.CreateCondBr(body.CreateICmpEQ(status, body.getInt32(static_cast<unsigned>(NativeStatus::ok))), ready, invalid);
+    body.SetInsertPoint(ready);
+    auto *success = llvm::Constant::getNullValue(outcome_);
+    body.CreateRet(success);
+    body.SetInsertPoint(invalid);
+    auto *failure = body.CreateInsertValue(success, integer(exception_id(ExceptionCategory::system)), 1);
+    failure = body.CreateInsertValue(failure, integer(site(at)), 2);
+    failure = body.CreateInsertValue(failure,
+        body.CreateGlobalString(location_text(at) + ": invalid native provider status"), 3);
+    body.CreateRet(failure);
+    return entry;
+  }
+  enum class DeferredStorage { activation, repeated, supplier };
+  llvm::Value *prepare_deferred_call(const Expression &expr, CleanupAction &action, DeferredStorage storage) {
     const auto &fact = checked_.at(&expr);
     std::vector<llvm::Value *> saved;
     if (fact.native_call) saved = prepare_native_provider(expr, true);
@@ -1504,13 +1555,18 @@ class LLVMEmission {
       }
     }
     if (!reachable()) return nullptr;
-    const auto copies = repeated ? repeated_call_copies(fact) : std::vector<DeferredCopy>{};
+    const bool dynamic = storage != DeferredStorage::activation;
+    const bool supplier = storage == DeferredStorage::supplier;
+    const auto copies = dynamic ? repeated_call_copies(fact) : std::vector<DeferredCopy>{};
     auto fields = argument_types(saved);
-    fields.insert(fields.begin(), deferred_header());
+    fields.insert(fields.begin(), supplier ? group_defer_header() : deferred_header());
     for (const auto &copy : copies) fields.push_back(copy.type);
     action.layout = llvm::StructType::get(context_, fields);
     action.saved_arguments = saved.size();
-    auto *record = deferred_record(action.layout, repeated, action.action->at);
+    auto *record = deferred_record(action.layout, dynamic, action.action->at);
+    if (supplier)
+      b_.CreateStore(group_defer_entry(fact, expr.at, action.layout, saved.size()),
+                     b_.CreateStructGEP(group_defer_header(), record, 1));
     for (size_t i = 0; i < copies.size(); ++i) {
       const auto &copy = copies[i];
       copy_deferred_indirection(saved[copy.argument], b_.CreateStructGEP(action.layout, record, saved.size() + 1 + i), copy);
@@ -1518,6 +1574,22 @@ class LLVMEmission {
     for (size_t i = 0; i < saved.size(); ++i)
       b_.CreateStore(saved[i], b_.CreateStructGEP(action.layout, record, i + 1));
     return record;
+  }
+  void register_supplier_defer(const Expression &expr) {
+    auto *destination = b_.CreateLoad(b_.getPtrTy(), b_.CreateStructGEP(here_transfer_, here_destination_,
+                                                                        *transfer_defer_destination_));
+    auto *open = b_.CreateLoad(b_.getInt1Ty(), b_.CreateStructGEP(group_defer_destination_, destination, group_defer_open));
+    auto *ready = block("supplier.defer.open"), *closed = block("supplier.defer.closed");
+    b_.CreateCondBr(open, ready, closed);
+    b_.SetInsertPoint(closed);
+    fail_path(ExceptionCategory::unsound_runtime_typing, expr.at);
+    b_.SetInsertPoint(ready);
+    CleanupAction action{&expr, nullptr};
+    auto *record = prepare_deferred_call(*expr.children.front(), action, DeferredStorage::supplier);
+    if (!record) return;
+    auto *head = b_.CreateLoad(b_.getPtrTy(), b_.CreateStructGEP(group_defer_destination_, destination, group_defer_head));
+    prepare_cleanup_record(head, record, group_defer_action);
+    b_.CreateStore(record, head);
   }
   void invoke_deferred_call(const Expression &expr, const CleanupAction &action, llvm::Value *record) {
     const auto &fact = checked_.at(&expr);
@@ -1906,10 +1978,13 @@ class LLVMEmission {
   }
   void drain(Scope &scope, const Location &at, bool has_deferred_actions = false) {
     b_.SetInsertPoint(scope.cleanup);
-    if (scope.actions.empty()) return;
+    if (scope.group_defer_destination)
+      b_.CreateStore(b_.getFalse(),
+                     b_.CreateStructGEP(group_defer_destination_, scope.group_defer_destination, group_defer_open));
+    else if (scope.actions.empty()) return;
     std::optional<DeferredOutcomes> failures;
     auto *next = scope.cleanup;
-    if (has_deferred_actions) {
+    if (has_deferred_actions || scope.group_defer_destination) {
       failures.emplace(empty_failures(), slot(b_.getInt64Ty(), "defer.failure.count"), slot(outcome_, "defer.fatal"));
       b_.CreateStore(integer(0), failures->count);
       b_.CreateStore(llvm::Constant::getNullValue(outcome_), failures->fatal);
@@ -1925,6 +2000,17 @@ class LLVMEmission {
     auto *action = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(cleanup_header_, record, 1));
     b_.CreateStore(previous, scope.head);
     auto *dispatch = b_.CreateSwitch(action, invalid, scope.actions.size());
+    if (scope.group_defer_destination) {
+      auto *run = block("defer.group.invoke");
+      dispatch->addCase(integer(group_defer_action), run);
+      b_.SetInsertPoint(run);
+      complete_cleanup([&] {
+        auto *entry = b_.CreateLoad(b_.getPtrTy(), b_.CreateStructGEP(group_defer_header(), record, 1));
+        auto *signature = llvm::FunctionType::get(outcome_, {b_.getPtrTy()}, false);
+        propagate(b_.CreateCall(signature, entry, {record}));
+      }, &failures.value(), record);
+      b_.CreateBr(next);
+    }
     for (size_t i = 0; i < scope.actions.size(); ++i) {
       const auto &descriptor = scope.actions[i];
       if (descriptor.action->kind == Expression::Kind::deferred) {
@@ -2058,7 +2144,7 @@ class LLVMEmission {
   void call_scope(const std::vector<const Expression *> &expressions, const Location &at,
                   bool has_deferred_actions,
                   llvm::Value *requires_return = nullptr, const Type *feedback = nullptr,
-                  llvm::Value *returns_void_at_end = nullptr) {
+                  llvm::Value *returns_void_at_end = nullptr, bool receives_group_defers = false) {
     auto *outer_native = native_effect_scope_;
     Scope scope{scope_, block("scope.cleanup"), slot(b_.getPtrTy(), "defer.head"), {}};
     Control control{control_, scope.cleanup};
@@ -2066,6 +2152,13 @@ class LLVMEmission {
     scope_ = &scope;
     native_effect_scope_ = &scope;
     b_.CreateStore(null_pointer(), scope.head);
+    if (receives_group_defers) {
+      scope.group_defer_destination = slot(group_defer_destination_, "supplier.defer.destination");
+      b_.CreateStore(scope.head,
+                     b_.CreateStructGEP(group_defer_destination_, scope.group_defer_destination, group_defer_head));
+      b_.CreateStore(b_.getTrue(),
+                     b_.CreateStructGEP(group_defer_destination_, scope.group_defer_destination, group_defer_open));
+    }
     for (const auto *expr : expressions) collect_cleanup(*expr, scope);
     const auto effects = save_effects(expressions);
     const bool supplies_value = feedback && *feedback != Type::void_type;
@@ -2193,7 +2286,7 @@ class LLVMEmission {
     // Direct declarations execute once per owning scope activation. Their
     // cleanup record is already reserved when native acquisition succeeds.
     auto *record = slot(action->layout, "native.cleanup");
-    prepare_cleanup_record(*scope_, record, std::distance(scope_->actions.begin(), action));
+    prepare_cleanup_record(scope_->head, record, std::distance(scope_->actions.begin(), action));
     b_.CreateStore(load(resource), b_.CreateStructGEP(action->layout, record, 1));
     b_.CreateStore(record, scope_->head);
     return empty_scalar();
@@ -2413,7 +2506,7 @@ class LLVMEmission {
     });
     if (action == scope_->actions.end()) throw std::logic_error("uncollected region release");
     auto *record = action->activation_record;
-    prepare_cleanup_record(*scope_, record, std::distance(scope_->actions.begin(), action));
+    prepare_cleanup_record(scope_->head, record, std::distance(scope_->actions.begin(), action));
     b_.CreateStore(owner, b_.CreateStructGEP(action->layout, record, 1));
     b_.CreateStore(record, scope_->head);
     b_.CreateStore(owner, storage_.at(holder));
@@ -2459,7 +2552,7 @@ class LLVMEmission {
     });
     if (action == scope_->actions.end()) throw std::logic_error("uncollected exception holder release");
     auto *record = action->activation_record;
-    prepare_cleanup_record(*scope_, record, std::distance(scope_->actions.begin(), action));
+    prepare_cleanup_record(scope_->head, record, std::distance(scope_->actions.begin(), action));
     b_.CreateStore(holder, b_.CreateStructGEP(action->layout, record, 1));
     b_.CreateStore(record, scope_->head);
     return empty_scalar();
@@ -2483,7 +2576,7 @@ class LLVMEmission {
       b_.CreateStore(b_.CreateLoad(b_.getInt64Ty(), resource), b_.CreateStructGEP(pair_type, pair, 1));
       auto *binding = symbols_.at(symbol);
       b_.CreateStore(b_.CreateLoad(scalar_, binding), b_.CreateStructGEP(action->layout, record, 2));
-      prepare_cleanup_record(scope, record, std::distance(scope.actions.begin(), action));
+      prepare_cleanup_record(scope.head, record, std::distance(scope.actions.begin(), action));
       auto *selected = b_.CreateInsertValue(empty_scalar(), b_.CreatePtrToInt(pair, b_.getInt64Ty()), 0);
       b_.CreateStore(selected, binding);
       b_.CreateStore(record, scope.head);
@@ -3803,14 +3896,19 @@ class LLVMEmission {
     }
     case K::try_scope: return emit_finally(expr, projection, discard);
     case K::deferred: {
+      if (here_destination_) {
+        register_supplier_defer(expr);
+        return empty_scalar();
+      }
       auto &scope = *scope_;
       const auto action = std::ranges::find(scope.actions, &expr, &CleanupAction::action);
       if (action == scope.actions.end()) throw std::logic_error("uncollected deferred action");
       const auto &body = *expr.children.front();
+      const auto storage = fact.repeated_defer ? DeferredStorage::repeated : DeferredStorage::activation;
       auto *record = body.kind == K::block ? deferred_record(action->layout, fact.repeated_defer, expr.at)
-                                          : prepare_deferred_call(body, *action, fact.repeated_defer);
+                                          : prepare_deferred_call(body, *action, storage);
       if (!record) return nullptr;
-      prepare_cleanup_record(scope, record, std::distance(scope.actions.begin(), action));
+      prepare_cleanup_record(scope.head, record, std::distance(scope.actions.begin(), action));
       b_.CreateStore(record, scope.head);
       return empty_scalar();
     }
@@ -4056,7 +4154,7 @@ class LLVMEmission {
     if (!method.regional_initializer && method.source->returns_void_at_end(Type::void_type))
       returns_void_at_end = requires_return ? b_.CreateNot(requires_return) : b_.getTrue();
     call_scope({method.source->body.get()}, method.source->at, layout.has_deferred_actions, requires_return,
-        call.here_group ? &*layout.result.type : nullptr, returns_void_at_end);
+        call.here_group ? &*layout.result.type : nullptr, returns_void_at_end, layout.receives_group_defers);
     control_ = nullptr;
     b_.SetInsertPoint(finish_);
     for (auto i = exception_parameter_slots_.rbegin(); i != exception_parameter_slots_.rend(); ++i)
@@ -4251,7 +4349,9 @@ public:
     });
     protected_outcomes_ = std::ranges::any_of(program.methods, [](const auto &method) { return method.here_group && method.instance.has_value(); });
     owned_failures_ = program.exception_types.size() > exception_categories.size() ||
-        std::ranges::any_of(program.instances, [](const auto &instance) { return instance.has_deferred_actions; });
+        std::ranges::any_of(program.instances, [](const auto &instance) {
+          return instance.has_deferred_actions || instance.receives_group_defers;
+        });
     case_scope_outcomes_ = std::ranges::any_of(program.methods, [](const auto &method) {
       return method.source->case_scan_scope && method.instance.has_value();
     });
@@ -4268,6 +4368,11 @@ public:
         // Each pending supplier return links into its own activation. The
         // backlink permits retirement when cleanup replaces an older transfer.
         transfer_fields.resize(transfer_next + 1, b_.getPtrTy());
+      }
+      if (std::ranges::any_of(program.instances, &CheckedInstance::receives_group_defers)) {
+        transfer_defer_destination_ = transfer_fields.size();
+        transfer_fields.push_back(b_.getPtrTy());
+        group_defer_destination_ = llvm::StructType::get(context_, {b_.getPtrTy(), b_.getInt1Ty()});
       }
       here_transfer_->setBody(transfer_fields);
     }
