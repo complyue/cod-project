@@ -1387,7 +1387,7 @@ class LLVMEmission {
     const auto &definition = program_->methods[instance.method];
     for (const auto &[owner, input] : instance.frame.owners) {
       if (definition.scope_inputs) {
-        prepared.push_back(owner_identity(invocation.scope_owners.at(null_target - 1 - owner), expr.at));
+        prepared.push_back(owner_identity(invocation.owner_arguments.at(null_target - 1 - owner), expr.at));
       } else {
         const auto operand = input.value();
         prepared.push_back(!current_owners.empty() && current_owners[operand]
@@ -1494,8 +1494,8 @@ class LLVMEmission {
   PreparedHereInvocation prepare_here_invocation(const Expression &expr, std::vector<llvm::Value *> prepared) {
     const auto &fact = checked_.at(&expr);
     auto *descriptor = here_arguments_.at(*fact.invokes_here);
-    for (const auto input : here_owner_inputs(fact.operand_type))
-      prepared.push_back(selected_owner(fact.argument(expr, input)));
+    for (const auto owner : fact.owner_arguments)
+      prepared.push_back(owner_identity(owner, expr.at));
     prepared.push_back(b_.CreateExtractValue(descriptor, 1));
     return {b_.CreateExtractValue(descriptor, 0), std::move(prepared)};
   }
@@ -2791,7 +2791,7 @@ class LLVMEmission {
       b_.CreateStore(pack_view(address, input), b_.CreateStructGEP(layout, record, field++));
     }
     for (const auto &[owner, input] : input_frame(method).owners) {
-      auto *identity = owner_identity(operation.scope_owners.at(null_target - 1 - owner), expr.at);
+      auto *identity = owner_identity(operation.owner_arguments.at(null_target - 1 - owner), expr.at);
       b_.CreateStore(identity, b_.CreateStructGEP(layout, record, field++));
     }
     for (const auto role : call_layouts_.at(method).allocation_owners) {

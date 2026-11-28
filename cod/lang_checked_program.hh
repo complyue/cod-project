@@ -76,13 +76,6 @@ inline ArgumentMode argument_mode(const Parameter &parameter) {
   if (parameter.declaration_kind == "ref") return ArgumentMode::borrowed_ref;
   return ArgumentMode::borrowed_read;
 }
-// A here invocation transports one owner identity per role, in first-use order.
-inline std::vector<size_t> here_owner_inputs(const Type &invocation) {
-  std::vector<size_t> inputs;
-  for (size_t i = 0; i + 1 < invocation.owners.size(); ++i)
-    if (invocation.owners[i] == inputs.size() + 1) inputs.push_back(i);
-  return inputs;
-}
 inline bool accepts_exception(const Type &source, const Type &target) {
   if (source.kind != Type::exception || target.kind != Type::exception) return false;
   return !target.identity || source == target ||
@@ -207,7 +200,8 @@ struct CheckedOperation {
   std::optional<std::vector<const Expression *>> argument_sources;
   // When labels reorder the formals, evaluate these ordinals in written order.
   std::vector<size_t> argument_order;
-  std::vector<size_t> scope_owners;
+  // Actual owner keys indexed by the selected call's private owner roles.
+  std::vector<size_t> owner_arguments;
   size_t argument_count(const Expression &expr) const {
     return argument_sources ? argument_sources->size() : expr.children.size();
   }
