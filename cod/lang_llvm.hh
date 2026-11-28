@@ -1998,8 +1998,8 @@ class LLVMEmission {
   }
   llvm::Value *group_defer_result_destination(const ResultContract &contract) {
     if (contract.owns_exception()) return completion_.result_owner;
-    if (!aggregate_value_result(contract)) return nullptr;
-    auto *layout = inline_layout(*contract.type);
+    if (!aggregate_value_result(contract) && !contract.native_borrow()) return nullptr;
+    auto *layout = contract.native_borrow() ? native_handle_pair() : inline_layout(*contract.type);
     auto *first = slot(layout, "defer.group.result");
     auto *second = slot(layout, "defer.group.result.alternate");
     // The supplier can resume its old completion after this invocation.
@@ -3906,7 +3906,7 @@ class LLVMEmission {
             // Cleanup can replace a pending return. Its selected descriptor
             // must survive until the callable commits that completion.
             auto *pair = native_handle_pair();
-            auto *pending = slot(pair, "native.pending.return");
+            auto *pending = b_.CreateAlloca(pair, nullptr, "native.pending.return");
             b_.CreateStore(b_.CreateLoad(pair, value), pending);
             value = pending;
           }

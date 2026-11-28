@@ -425,9 +425,9 @@ class BodyExtraction {
   void require_callable_body(size_t method_id, const Location &at, bool allow_omitted_void) const {
     const auto &method = this->method(method_id);
     const auto &source = *method.source;
-    const bool borrowed_result = method.result.borrowed() && !method.result.native_borrow() &&
-        !source.c_linkage && method.here.empty() && method.result.type &&
-        (declarations_.declarations_.bits_payload(*method.result.type) || reference_product(*method.result.type));
+    const bool borrowed_result = method.result.borrowed() && !source.c_linkage && method.result.type &&
+        (method.result.native_borrow() || (method.here.empty() &&
+         (declarations_.declarations_.bits_payload(*method.result.type) || reference_product(*method.result.type))));
     expect(source.body && !source.implicit_scope && !source.supplied_scope && !source.supplied_group &&
            !source.case_scan_scope && !source.symbolic && !method.interpretation &&
            !method.regional_initializer && method.operation.empty() &&
@@ -923,8 +923,9 @@ class BodyExtraction {
             return input.place == *original.place && !input.binding_slot &&
                    input.mode == (handle ? ArgumentMode::borrowed_handle : ArgumentMode::borrowed_ref);
           });
+      const bool delayed_handle = outlined.delayed_defer && handle && original.place && original.owner > first_symbol_owner;
       expect((!source.nullable || delayed_ref) &&
-             (live_view || delayed_ref || captured_product || builder || lexical_text || incoming_loan ||
+             (live_view || delayed_ref || captured_product || builder || lexical_text || incoming_loan || delayed_handle ||
               (scalar_type(source.type) && (source.value_binding || source.fixed))),
              expr.at, "seed needs an admitted lexical capture");
       if (outlined.handler && scalar_type(source.type))
@@ -1065,7 +1066,7 @@ class BodyExtraction {
       const bool bits = type && (scalar_type(*type) ||
           (inline_aggregate_type(*type) && declarations().bits_payload(*type)));
       const bool value = type && result.mode == ResultMode::value && (*type == Type::void_type || bits);
-      const bool borrowed = bits && result.borrowed() && !result.native_borrow();
+      const bool borrowed = result.native_borrow() || (bits && result.borrowed());
       const bool owned = type && (result.owns_region() ||
           (result.owns_exception() && nominal_exception(*type)));
       expect(value || borrowed || owned, site.at, "seed needs an established supported supplier result for a delayed defer");
@@ -2040,10 +2041,20 @@ class BodyExtraction {
         const auto owner = body_.instance.bindings.size() + 1;
         op.place = declare(expr.at, expr.text, native_handle_type(marker, true), true, false, true, owner).place;
       } else {
-        expect(expr.binding == "=" && expr.owner_name.empty(), expr.at,
-               "seed needs a borrowed handle declaration with an inferred owner");
+        expect(expr.binding == "=", expr.at, "seed needs a borrowed handle declaration");
         const auto &initial = operand(expr, 0);
         const auto owner = native_loan(initial, marker, expr.children.front()->at);
+        if (!expr.owner_name.empty()) {
+          size_t written_owner;
+          if (const auto *binding = find(expr.owner_name)) {
+            const auto *local = std::get_if<Local>(binding);
+            expect(local && local->place && body_.instance.bindings[local->binding].type.kind == Type::native_handle &&
+                   body_.instance.bindings[local->binding].type.owned,
+                   expr.at, "a borrowed handle declaration needs a live owning handle or a declared input owner");
+            written_owner = local->owner;
+          } else written_owner = input_owner(owner_role(expr.owner_name, expr.at));
+          if (written_owner != owner) fail(expr.at, "borrowed handle initializer has a different actual owner");
+        }
         op.place = declare(expr.at, expr.text, initial.type, true, initial.read_only, expr.fixed_binding, owner).place;
       }
       return op;
