@@ -179,6 +179,8 @@ class LLVMEmission {
   };
   std::optional<unsigned> transfer_defer_destination_;
   std::optional<unsigned> transfer_bits_;
+  std::optional<unsigned> transfer_result_;
+  enum HereResultField : unsigned { result_custody_owner, result_custody_is_region };
   llvm::StructType *group_defer_destination_ = nullptr;
   llvm::StructType *delayed_defer_observation_ = nullptr;
   llvm::StructType *delayed_defer_result_ = nullptr;
@@ -685,6 +687,40 @@ class LLVMEmission {
   llvm::Value *transfer_failure_slot(llvm::IRBuilder<> &builder, llvm::Value *transfer) {
     return builder.CreateStructGEP(outcome_, here_payload_slot(builder, transfer), failure_owner_field());
   }
+  llvm::Value *here_result_field(llvm::IRBuilder<> &builder, llvm::Value *transfer, HereResultField field) {
+    return builder.CreateStructGEP(here_transfer_, transfer, transfer_result_.value() + field);
+  }
+  void retire_transfer_payload(llvm::IRBuilder<> &builder, llvm::Value *transfer) {
+    if (owned_failures_) release_failure_owner(builder, take_pointer(builder, transfer_failure_slot(builder, transfer)));
+    if (!transfer_result_) return;
+    const auto name = "cod.here.release.result";
+    auto *function = module_.getFunction(name);
+    if (!function) {
+      auto *ptr = builder.getPtrTy();
+      function = llvm::Function::Create(llvm::FunctionType::get(builder.getVoidTy(), {ptr}, false),
+          llvm::GlobalValue::InternalLinkage, name, module_);
+      llvm::IRBuilder<> body(llvm::BasicBlock::Create(context_, "entry", function));
+      auto *node = function->getArg(0);
+      auto *owner = take_pointer(body, here_result_field(body, node, result_custody_owner));
+      auto *drop = llvm::BasicBlock::Create(context_, "dispose", function);
+      auto *region = llvm::BasicBlock::Create(context_, "region", function);
+      auto *exception = llvm::BasicBlock::Create(context_, "exception", function);
+      auto *done = llvm::BasicBlock::Create(context_, "done", function);
+      body.CreateCondBr(body.CreateIsNull(owner), done, drop);
+      body.SetInsertPoint(drop);
+      auto *kind = body.CreateLoad(body.getInt1Ty(), here_result_field(body, node, result_custody_is_region));
+      body.CreateCondBr(kind, region, exception);
+      body.SetInsertPoint(region);
+      body.CreateCall(runtime("cod_lang_region_release", body.getVoidTy(), {ptr}), {owner});
+      body.CreateBr(done);
+      body.SetInsertPoint(exception);
+      release_failure_owner(body, owner);
+      body.CreateBr(done);
+      body.SetInsertPoint(done);
+      body.CreateRetVoid();
+    }
+    builder.CreateCall(function, {transfer});
+  }
   void relink_here_transfer(llvm::IRBuilder<> &body, llvm::Value *from, llvm::Value *into,
                             unsigned backlink, unsigned following) {
     auto *function = body.GetInsertBlock()->getParent();
@@ -761,12 +797,12 @@ class LLVMEmission {
     body.SetInsertPoint(done);
   }
   void discard_transfer(llvm::Value *transfer, llvm::Value *retained) {
-    if (!owned_failures_ && !supplier_return_layout_) return;
+    if (!owned_failures_ && !supplier_return_layout_ && !transfer_result_) return;
     auto *release = block("here.release.transfer"), *done = block("here.transfer.released");
     b_.CreateCondBr(b_.CreateAnd(b_.CreateIsNotNull(transfer), b_.CreateICmpNE(transfer, retained)), release, done);
     b_.SetInsertPoint(release);
     unlink_here_transfer(b_, transfer);
-    if (owned_failures_) release_failure_owner(b_, take_pointer(b_, transfer_failure_slot(b_, transfer)));
+    retire_transfer_payload(b_, transfer);
     b_.CreateBr(done);
     b_.SetInsertPoint(done);
   }
@@ -809,6 +845,7 @@ class LLVMEmission {
       auto *into = function->getArg(1);
       body.CreateStore(body.CreateLoad(here_transfer_, from), into);
       if (owned_failures_) body.CreateStore(null_pointer(), transfer_failure_slot(body, from));
+      if (transfer_result_) body.CreateStore(null_pointer(), here_result_field(body, from, result_custody_owner));
       if (supplier_return_layout_) {
         relink_here_transfer(body, from, into, transfer_link, transfer_next);
         relink_here_transfer(body, from, into, transfer_active_link, transfer_active_next);
@@ -1114,7 +1151,7 @@ class LLVMEmission {
     auto *activation = slot(entry.activation, "here.activation");
     const auto &instance = program_->instances[body.instance];
     const auto &method = program_->methods[instance.method];
-    if (entry.group && (owned_failures_ || supplier_return_layout_))
+    if (entry.group && (owned_failures_ || supplier_return_layout_ || transfer_result_))
       b_.CreateStore(llvm::Constant::getNullValue(here_transfer_), activation);
     if (entry.group && supplier_return_layout_)
       b_.CreateStore(null_pointer(), here_active_slot(b_, entry.activation, activation));
@@ -1510,7 +1547,8 @@ class LLVMEmission {
     return outcome(empty_scalar(), integer(0), integer(0), null_pointer());
   }
   llvm::Value *consume_here_transfer(llvm::Value *result, std::span<llvm::Value *const> here_sites,
-                                     const CheckedOperation *call = nullptr) {
+                                     const CheckedOperation *call = nullptr,
+                                     llvm::Value *exception_destination = nullptr) {
     auto *target = b_.CreateExtractValue(result, 7);
     llvm::Value *matches = b_.getFalse();
     for (auto *here_site : here_sites)
@@ -1524,7 +1562,7 @@ class LLVMEmission {
     auto *cancel = block("here.cleanup.failed"), *deliver = block("here.deliver");
     b_.CreateCondBr(failed(result), cancel, deliver);
     b_.SetInsertPoint(cancel);
-    if (owned_failures_) release_failure_owner(b_, take_pointer(b_, transfer_failure_slot(b_, target)));
+    retire_transfer_payload(b_, target);
     auto *cleanup_failure = b_.CreateInsertValue(result, null_pointer(), 7);
     b_.CreateBr(join);
     b_.SetInsertPoint(deliver);
@@ -1535,7 +1573,10 @@ class LLVMEmission {
     const bool delivers_native = transfer_bits_ && call && call->borrowed_result &&
                                  call->type.kind == Type::native_handle;
     const bool delivers_bits = transfer_bits_ && call && !call->borrowed_result && inline_aggregate_type(call->type);
-    auto *call_completion = delivers_native || delivers_bits ? block("here.call.transfer") : join;
+    const bool delivers_region = transfer_result_ && call && call->type.kind == Type::region && call->type.owned;
+    const bool delivers_exception = transfer_result_ && exception_destination;
+    const bool delivers_storage = delivers_native || delivers_bits || delivers_region || delivers_exception;
+    auto *call_completion = delivers_storage ? block("here.call.transfer") : join;
     b_.CreateCondBr(b_.CreateICmpEQ(kind, b_.getInt8(static_cast<unsigned>(HereExit::return_supplier))),
                     returning, call_completion);
     b_.SetInsertPoint(returning);
@@ -1544,20 +1585,33 @@ class LLVMEmission {
       value = snapshot_return_bits(*aggregate_body_result_, here_bits(target));
     else if (transfer_bits_ && result_mode_ == ResultMode::borrowed_handle)
       value = restore_native_transfer(value, target);
+    if (transfer_result_ && completion_.result_owner) {
+      auto *owner = take_pointer(b_, here_result_field(b_, target, result_custody_owner));
+      release_result_owner(take_pointer(b_, completion_.result_owner));
+      b_.CreateStore(owner, completion_.result_owner);
+    }
     save_return(value);
     b_.CreateBr(control_->exit);
     llvm::Value *break_outcome = nullptr;
     llvm::BasicBlock *breaking = nullptr;
-    if (delivers_native || delivers_bits) {
+    if (delivers_storage) {
       b_.SetInsertPoint(call_completion);
       breaking = block("here.break.result");
       b_.CreateCondBr(b_.CreateICmpEQ(kind, b_.getInt8(static_cast<unsigned>(HereExit::break_call))), breaking, join);
       b_.SetInsertPoint(breaking);
-      auto *destination = b_.CreateExtractValue(result, 0);
-      if (delivers_native)
-        b_.CreateStore(b_.CreateLoad(native_handle_pair(), here_bits(target)), view_address(destination));
-      else b_.CreateCall(bits_transfer(call->type), {view_address(destination), here_bits(target)});
-      break_outcome = b_.CreateInsertValue(payload, destination, 0);
+      break_outcome = payload;
+      if (delivers_exception) {
+        b_.CreateStore(take_pointer(b_, here_result_field(b_, target, result_custody_owner)), exception_destination);
+      } else if (delivers_region) {
+        auto *owner = take_pointer(b_, here_result_field(b_, target, result_custody_owner));
+        break_outcome = b_.CreateInsertValue(payload, pack_address(owner), 0);
+      } else {
+        auto *value = b_.CreateExtractValue(result, 0);
+        if (delivers_native)
+          b_.CreateStore(b_.CreateLoad(native_handle_pair(), here_bits(target)), view_address(value));
+        else b_.CreateCall(bits_transfer(call->type), {view_address(value), here_bits(target)});
+        break_outcome = b_.CreateInsertValue(payload, value, 0);
+      }
       b_.CreateBr(join);
     }
     b_.SetInsertPoint(join);
@@ -1861,10 +1915,14 @@ class LLVMEmission {
         here_sites.push_back(b_.CreateExtractValue(saved.at(layout.here_index() + i), 1));
     }
     llvm::Value *result = invoke_prepared_native(methods_.at(method), saved);
-    if (!here_sites.empty()) result = consume_here_transfer(result, here_sites);
+    auto *exception_destination = layout.exception_result ? saved.at(layout.exception_result_index()) : nullptr;
+    if (!here_sites.empty()) {
+      // Deferred aggregate and native handle results are discarded.
+      const bool receives_owner = exception_destination || (fact.type.kind == Type::region && fact.type.owned);
+      result = consume_here_transfer(result, here_sites, receives_owner ? &fact : nullptr, exception_destination);
+    }
     auto *value = propagate(result);
-    if (layout.exception_result)
-      release_failure_owner(b_, take_pointer(b_, saved.at(layout.exception_result_index())));
+    if (exception_destination) release_failure_owner(b_, take_pointer(b_, exception_destination));
     else if (fact.type.kind == Type::region && fact.type.owned)
       b_.CreateCall(runtime("cod_lang_region_release", b_.getVoidTy(), {b_.getPtrTy()}), {view_address(value)});
   }
@@ -2921,7 +2979,7 @@ class LLVMEmission {
     auto *owner = slot(b_.getPtrTy(), "exception.call.result");
     std::vector<llvm::Value *> here_sites;
     auto *result = native_call(expr, methods_.at(method), method, arguments, &here_sites, {}, owner);
-    if (!here_sites.empty()) result = consume_here_transfer(result, here_sites);
+    if (!here_sites.empty()) result = consume_here_transfer(result, here_sites, &fact, owner);
     auto *value = propagate(result);
     return {value, load(owner)};
   }
@@ -4045,18 +4103,16 @@ class LLVMEmission {
     }
     case K::return_value: case K::break_value: case K::continue_value: {
       llvm::Value *value = empty_scalar();
+      llvm::Value *result_owner = nullptr;
+      const bool region_result = fact.operand_type.kind == Type::region && fact.operand_type.owned;
       if (fact.owns_exception_result) {
-        if (!completion_.result_owner) throw std::logic_error("exception return without a pending owner slot");
         const auto prepared = emit_exception_source(*expr.children.front());
         if (!reachable()) return nullptr;
-        b_.CreateStore(prepared.owner, completion_.result_owner);
+        result_owner = prepared.owner;
         value = prepared.value;
-      } else if (fact.operand_type.kind == Type::region && fact.operand_type.owned) {
-        const auto *make = expr.children.front().get();
-        while (make->kind == K::grouped) make = make->children.front().get();
-        auto *owner = construct_region(*make);
+      } else if (region_result) {
+        result_owner = construct_region(ungrouped_expression(*expr.children.front()));
         if (!reachable()) return nullptr;
-        b_.CreateStore(owner, completion_.result_owner);
       } else if (!expr.children.empty() && inline_aggregate_type(fact.operand_type) && !fact.borrowed_result) {
         const auto &source = *expr.children.front();
         auto *input = emit_expression(source, checked_.at(&source).view ? Projection::target : Projection::value);
@@ -4081,8 +4137,12 @@ class LLVMEmission {
         if (!here_destination_) throw std::logic_error("here group has no protected destination");
         clear_failure_owner();
         discard_transfer(load(completion_.transfer), here_destination_);
-        if (owned_failures_) release_failure_owner(b_, take_pointer(b_, transfer_failure_slot(b_, here_destination_)));
+        retire_transfer_payload(b_, here_destination_);
         unlink_here_transfer(b_, here_destination_);
+        if (result_owner) {
+          b_.CreateStore(result_owner, here_result_field(b_, here_destination_, result_custody_owner));
+          b_.CreateStore(b_.getInt1(region_result), here_result_field(b_, here_destination_, result_custody_is_region));
+        }
         auto *payload = outcome(value, integer(0), integer(0), null_pointer());
         b_.CreateStore(b_.getInt8(static_cast<unsigned>(*fact.here_exit)), b_.CreateStructGEP(here_transfer_, here_destination_, 0));
         b_.CreateStore(payload, b_.CreateStructGEP(here_transfer_, here_destination_, 1));
@@ -4091,7 +4151,13 @@ class LLVMEmission {
         b_.CreateStore(here_destination_, completion_.transfer);
         b_.CreateStore(b_.getInt1(*fact.here_exit == HereExit::return_supplier), completion_.has_return);
         b_.CreateStore(b_.getInt8(3), completion_.kind);
-      } else save_return(value);
+      } else {
+        if (result_owner) {
+          if (!completion_.result_owner) throw std::logic_error("owning return without a pending owner slot");
+          b_.CreateStore(result_owner, completion_.result_owner);
+        }
+        save_return(value);
+      }
       b_.CreateBr(control_->exit);
       return nullptr;
     }
@@ -4513,7 +4579,7 @@ class LLVMEmission {
     body.CreateRet(result);
     body.SetInsertPoint(forward);
     unlink_here_transfer(body, borrowed);
-    if (owned_failures_) release_failure_owner(body, take_pointer(body, transfer_failure_slot(body, borrowed)));
+    retire_transfer_payload(body, borrowed);
     body.CreateStore(body.getInt8(static_cast<unsigned>(HereExit::failure)), body.CreateStructGEP(here_transfer_, borrowed, 0));
     auto *plain_failure = body.CreateInsertValue(result, null_pointer(), 7);
     body.CreateStore(plain_failure, body.CreateStructGEP(here_transfer_, borrowed, 1));
@@ -4880,11 +4946,13 @@ public:
     std::set<size_t> used_symbols;
     std::set<size_t> here_instances;
     std::set<std::pair<Type::Kind, size_t>> protected_aggregates;
-    bool protected_native = false;
+    bool protected_native = false, protected_owner = false;
     const auto collect_operations = [&](const auto &operations) {
       for (const auto &[expr, operation] : operations) {
         if (operation.here_exit) {
-          if (operation.operand_type.kind == Type::native_handle) protected_native = true;
+          if (operation.owns_exception_result ||
+              (operation.operand_type.kind == Type::region && operation.operand_type.owned)) protected_owner = true;
+          else if (operation.operand_type.kind == Type::native_handle) protected_native = true;
           else if (!operation.borrowed_result && inline_aggregate_type(operation.operand_type))
             protected_aggregates.emplace(operation.operand_type.kind, operation.operand_type.identity);
         }
@@ -4946,6 +5014,11 @@ public:
         transfer_defer_destination_ = transfer_fields.size();
         transfer_fields.push_back(b_.getPtrTy());
         group_defer_destination_ = llvm::StructType::get(context_, {b_.getPtrTy(), b_.getInt1Ty()});
+      }
+      if (protected_owner) {
+        transfer_result_ = transfer_fields.size();
+        transfer_fields.push_back(b_.getPtrTy());
+        transfer_fields.push_back(b_.getInt1Ty());
       }
       if (protected_native || !protected_aggregates.empty()) {
         // All occurrences use the same move operation even in forwarding

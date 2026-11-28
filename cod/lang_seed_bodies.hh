@@ -1898,7 +1898,7 @@ class BodyExtraction {
     }
 
     CheckedOperation fresh_region(const Expression &expr) {
-      expect((!supplied_body() || delayed_supplier_body()) && expr.annotation && expr.initializer_block, expr.at,
+      expect(expr.annotation && expr.initializer_block, expr.at,
              "seed needs a named region with explicit root initializers");
       const auto schema = resolve_annotation(*expr.annotation, expr.at);
       const auto &roots = direct_region_roots(declarations(), schema, expr.at);
@@ -1917,6 +1917,13 @@ class BodyExtraction {
       op.operand_type = schema;
       op.region_initializers = std::move(order);
       return op;
+    }
+
+    void prepare_fresh_region_result(const Expression &written, const Type &type) {
+      const auto &make = ungrouped_expression(written);
+      expect(make.kind == Kind::make_region, make.at, "seed needs a direct fresh region return");
+      if (remember(make, fresh_region(make)).type != type)
+        fail(make.at, "constructed region does not match the declared root schema");
     }
 
     CheckedOperation bind_region(const Expression &expr) {
@@ -3143,25 +3150,31 @@ class BodyExtraction {
           const auto &result = returns ? extraction_.bodies_.at(outline.supplier).instance.result
                                        : outline.here->break_result;
           const bool borrowed = result.borrowed();
+          const bool owning = result.owns_region() || result.owns_exception();
           expect(result.type &&
-                 (borrowed ? result.native_borrow() || declarations().bits_payload(*result.type)
-                           : result.mode == ResultMode::value &&
-                             (*result.type == Type::void_type || declarations().bits_payload(*result.type))),
-                 expr.at, "seed needs a supported declared bits, borrowed or void destination for this here transfer");
+                 (owning || (borrowed ? result.native_borrow() || declarations().bits_payload(*result.type)
+                                     : result.mode == ResultMode::value &&
+                                       (*result.type == Type::void_type || declarations().bits_payload(*result.type)))),
+                 expr.at, "seed needs a supported declared result for this here transfer");
           if (expr.children.empty()) {
             expect(*result.type == Type::void_type, expr.at, "here transfer needs a value");
           } else {
             const auto &source = *expr.children.front();
-            const auto &value = operand(expr, 0);
-            if (!borrowed) takes_complete_value(source, value, *result.type);
-            else if (value.type != Type::never) {
-              const auto owner = returns ? borrowed_result_owner(result, source.at, true)
-                                         : capture_owner(outline.here->break_owner.value(), source.at);
-              check_borrowed_result(result, owner, value, source.at);
+            if (result.owns_exception()) prepare_exception_source(source, *result.type, result.read_only);
+            else if (result.owns_region()) prepare_fresh_region_result(source, *result.type);
+            else {
+              const auto &value = operand(expr, 0);
+              if (!borrowed) takes_complete_value(source, value, *result.type);
+              else if (value.type != Type::never) {
+                const auto owner = returns ? borrowed_result_owner(result, source.at, true)
+                                           : capture_owner(outline.here->break_owner.value(), source.at);
+                check_borrowed_result(result, owner, value, source.at);
+              }
             }
           }
           op = value_return(*result.type);
           op.borrowed_result = borrowed;
+          op.owns_exception_result = result.owns_exception();
           op.here_exit = returns ? HereExit::return_supplier : HereExit::break_call;
           return op;
         }
@@ -3186,10 +3199,7 @@ class BodyExtraction {
           op.owns_exception_result = true;
         } else if (result.owns_region()) {
           expect(expr.children.size() == 1, expr.at, "return needs a fresh region");
-          const auto &value = ungrouped_expression(*expr.children.front());
-          expect(value.kind == Kind::make_region, value.at, "seed needs a direct fresh region return");
-          if (remember(value, fresh_region(value)).type != *result.type)
-            fail(value.at, "constructed region does not match the declared root schema");
+          prepare_fresh_region_result(*expr.children.front(), *result.type);
         } else if (expr.children.empty()) expect(result.type == Type::void_type, expr.at, "return needs a value");
         else prepare_return(*expr.children.front(), operand(expr, 0), op);
         op.type = Type::never;
