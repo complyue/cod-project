@@ -585,6 +585,11 @@ class BodyExtraction {
     return {id, place, owner};
   }
 
+  static void require_local_name(std::span<const OwnerParameter> owners, const Location &at, const std::string &name) {
+    expect(std::ranges::find(owners, name, &OwnerParameter::name) == owners.end(),
+           at, "seed has no lexical shadow of an owner name");
+  }
+
   static Local add_input(BoundBody &body, const Parameter &parameter, const Type &type,
                          ArgumentMode mode, size_t owner, bool initializer = false) {
     const bool value = mode != ArgumentMode::borrowed_ref && mode != ArgumentMode::borrowed_ptr &&
@@ -778,6 +783,12 @@ class BodyExtraction {
       const Expression *continuation = nullptr;
       size_t next_statement = 0;
     };
+    struct PendingLocal {
+      const Expression *group;
+      size_t declarator, next_statement, child;
+
+      const Expression &declaration() const { return *group->children[declarator]; }
+    };
     std::vector<PendingReturnPattern> pending_patterns_;
     std::vector<ValueReturn> guarded_returns_;
     bool result_guarded_ = false;
@@ -869,8 +880,7 @@ class BodyExtraction {
 
     Local declare(const Location &at, const std::string &name, const Type &type, bool value,
                   bool read_only, bool fixed, size_t owner) {
-      expect(std::ranges::find(owners(), name, &OwnerParameter::name) == owners().end(),
-             at, "seed has no lexical shadow of an owner name");
+      require_local_name(owners(), at, name);
       const auto local = add_local(body_, name, type, value, read_only, fixed, owner);
       if (in_iteration() && value) body_.iteration_bindings.insert(local.binding);
       publish_local(at, name, local);
@@ -2685,6 +2695,10 @@ class BodyExtraction {
       body_.instance.bindings.at(local.binding).nullable = nullable;
       if (receiving && supplied_group() && !value && !handed_invocation_owner(owner))
         supplier_lived_receivers_.insert(local.binding);
+      return local_declaration(type, local, value);
+    }
+
+    static CheckedOperation local_declaration(const Type &type, const Local &local, bool value) {
       CheckedOperation op;
       op.binding = local.binding;
       op.type = op.operand_type = type;
@@ -3197,10 +3211,41 @@ class BodyExtraction {
       result.targets = view.targets;
     }
 
-    CheckedOperation bind_block_statements(const Expression &expr, size_t first, bool discard_iteration_result) {
+    void bind_local_declarations(const Expression &group, size_t first, std::optional<PendingLocal> *pending = nullptr) {
+      for (size_t i = first; i < group.children.size(); ++i) {
+        const auto &item = *group.children[i];
+        expect(item.kind == Kind::pointer, item.at, "seed needs an initialized local declaration");
+        if (pending && item.declaration_kind == "val" && !item.annotation &&
+            item.owner_name.empty() && !item.read_only && !item.receiving && item.children.size() == 1 &&
+            implicit_scope_call(*item.children.front())) {
+          const auto &initializer = *item.children.front();
+          require_executable_expression(initializer);
+          const auto child = call_full_scope(initializer);
+          pending->emplace(PendingLocal{&group, i, 0, child});
+          return;
+        }
+        body_.instance.operations.emplace(&item, declaration(item, group.fixed_binding));
+      }
+    }
+
+    CheckedOperation bind_block_statements(const Expression &expr, size_t first, bool discard_iteration_result,
+                                           std::optional<PendingLocal> *pending = nullptr) {
       CheckedOperation op;
       for (size_t i = first; i < expr.children.size(); ++i) {
         const auto &item = *expr.children[i];
+        const auto &statement = item.kind == Kind::return_tail ? *item.children.front() : item;
+        if (pending && statement.kind == Kind::pointer_group) {
+          require_executable_expression(item);
+          if (&statement != &item) require_executable_expression(statement);
+          bind_local_declarations(statement, 0, pending);
+          if (*pending) {
+            (*pending)->next_statement = i + 1;
+            break;
+          }
+          finish_local_group(item, statement);
+          op.type = Type::void_type;
+          continue;
+        }
         const bool intermediate = i + 1 < expr.children.size();
         const auto ordinal = pending_patterns_.size();
         if ((intermediate || discard_iteration_result) && implicit_scope_call(item)) {
@@ -3368,10 +3413,7 @@ class BodyExtraction {
         return result;
       }
       case Kind::pointer_group:
-        for (const auto &item : expr.children) {
-          expect(item->kind == Kind::pointer, item->at, "seed needs an initialized local declaration");
-          body_.instance.operations.emplace(item.get(), declaration(*item, expr.fixed_binding));
-        }
+        bind_local_declarations(expr, 0);
         return op;
       case Kind::conditional: {
         const auto &test = *expr.children.front();
@@ -3603,13 +3645,59 @@ class BodyExtraction {
       std::vector<ValueReturn> guarded_returns;
     };
 
-    static std::optional<PendingReturnBindings> collect_body(BodyExtraction &extraction, size_t id, bool executable) {
+    struct LocalContinuation {
+      PendingLocal local;
+      std::vector<LexicalScope> scopes;
+      std::map<std::string, HereFormal> here;
+      std::set<size_t> exception_holders;
+      SymbolBindings supplied;
+      std::vector<PendingReturnPattern> patterns;
+      std::vector<ValueReturn> guarded_returns;
+
+      size_t child() const { return local.child; }
+    };
+
+    using BodyBinding = std::variant<std::monostate, LocalContinuation, PendingReturnBindings>;
+
+    static BodyBinding collect_body(BodyExtraction &extraction, size_t id, bool executable) {
       Frame frame(extraction, id, executable);
-      frame.extract_body();
-      if (!executable || frame.pending_patterns_.empty()) return {};
-      return PendingReturnBindings{std::move(frame.scopes_.front()), std::move(frame.here_),
-                                   std::move(frame.exception_holders_), std::move(frame.pending_patterns_),
-                                   std::move(frame.guarded_returns_)};
+      return frame.extract_body();
+    }
+
+    static Local apply_local_result(BoundBody &body, std::span<const OwnerParameter> owners,
+                                    const LocalContinuation &continuation,
+                                    const CompletedResult &result) {
+      const auto &decl = continuation.local.declaration();
+      const auto &type = *result.contract.type;
+      expect(result.may_complete_normally && scalar_type(type), decl.children.front()->at,
+             "seed needs an independently completing scalar result for this local initializer");
+      require_local_name(owners, decl.at, decl.text);
+      const bool fixed = continuation.local.group->fixed_binding;
+      const auto local = add_local(body, decl.text, type, true, fixed, fixed, 0);
+      add_operation(body.instance, decl, local_declaration(type, local, true));
+      return local;
+    }
+
+    static BodyBinding collect_remainder(BodyExtraction &extraction, size_t id, LocalContinuation continuation,
+                                         const Local &local) {
+      Frame frame(extraction, id, true);
+      frame.scopes_ = std::move(continuation.scopes);
+      frame.here_ = std::move(continuation.here);
+      frame.exception_holders_ = std::move(continuation.exception_holders);
+      frame.supplied_ = std::move(continuation.supplied);
+      frame.pending_patterns_ = std::move(continuation.patterns);
+      frame.guarded_returns_ = std::move(continuation.guarded_returns);
+      const auto &pending = continuation.local;
+      const auto &decl = pending.declaration();
+      frame.publish_local(decl.at, decl.text, local);
+      std::optional<PendingLocal> next;
+      frame.bind_local_declarations(*pending.group, pending.declarator + 1, &next);
+      if (next) {
+        next->next_statement = pending.next_statement;
+        return frame.suspend_local_binding(*next);
+      }
+      frame.finish_local_group(*frame.form_.body->children[pending.next_statement - 1], *pending.group);
+      return frame.bind_callable_block(pending.next_statement);
     }
 
     static void apply_return_patterns(BodyExtraction &extraction, size_t id, PendingReturnBindings pending,
@@ -3651,13 +3739,13 @@ class BodyExtraction {
       return remember(body, CheckedOperation{});
     }
 
-    void extract_body() {
+    BodyBinding extract_body() {
       if (delayed_supplier_body()) {
         const auto &action = *body_.outline->delayed_defer->site;
         deferred_binding_limit_ = 0;
         if (action.children.size() == 1) extract(*action.children.front(), true);
         else try_statement(action, true);
-        return;
+        return {};
       }
       if (method_) {
         const auto parameters = method_->input_parameters();
@@ -3683,8 +3771,46 @@ class BodyExtraction {
         for (const auto &offered : body_.outline->parameters) bind_input(offered, offered.type);
       }
       const bool discard_group_result = supplied_group() && result_contract().type == Type::void_type;
+      // Only the callable body block can yield an untouched lexical remainder.
+      if (executable_ && (method_ ? !method_->product_initializer && result_contract().type.has_value()
+                                  : direct_scope_body()) &&
+          form_.body->kind == Kind::block && !form_.body->scoped && !form_.body->receiving) {
+        require_executable_expression(*form_.body);
+        scopes_.emplace_back();
+        return bind_callable_block(0);
+      }
       const auto &end = method_ && method_->product_initializer ? extract_pointer_field_initializers()
                                                                : extract(*form_.body, discard_group_result);
+      finish_body(end);
+      return take_pending_patterns();
+    }
+
+    void finish_local_group(const Expression &statement, const Expression &group) {
+      remember(group, {});
+      if (&statement != &group) remember(statement, {});
+    }
+
+    LocalContinuation suspend_local_binding(PendingLocal local) {
+      return {local, std::move(scopes_), std::move(here_), std::move(exception_holders_), std::move(supplied_),
+              std::move(pending_patterns_), std::move(guarded_returns_)};
+    }
+
+    BodyBinding bind_callable_block(size_t first) {
+      std::optional<PendingLocal> pending;
+      auto end = bind_block_statements(*form_.body, first, false, &pending);
+      if (pending) return suspend_local_binding(*pending);
+      scopes_.pop_back();
+      finish_body(remember(*form_.body, std::move(end)));
+      return take_pending_patterns();
+    }
+
+    BodyBinding take_pending_patterns() {
+      if (!executable_ || pending_patterns_.empty()) return {};
+      return PendingReturnBindings{std::move(scopes_.front()), std::move(here_), std::move(exception_holders_),
+                                   std::move(pending_patterns_), std::move(guarded_returns_)};
+    }
+
+    void finish_body(const CheckedOperation &end) {
       expect(body_.instance.frame.owners.size() == owners().size(), form_.at,
              "seed needs an input for every formal owner");
       if (body_.instance.result.type) {
@@ -3856,6 +3982,71 @@ class BodyExtraction {
     return graph;
   }
 
+  class ExecutableBinding {
+    BodyExtraction &extraction_;
+    CompletedResults results_;
+    size_t next_ = 0;
+    std::set<size_t> visited_ahead_;
+    std::vector<std::pair<size_t, Frame::PendingReturnBindings>> pending_patterns_;
+
+    const CompletedResult &result(size_t id) const {
+      return results_.at(extraction_.bodies_[id].instance.method);
+    }
+
+    void collect(size_t id) {
+      auto binding = Frame::collect_body(extraction_, id, true);
+      while (auto *continuation = std::get_if<Frame::LocalContinuation>(&binding)) {
+        const auto child = continuation->child();
+        complete_child(id, child);
+        auto &body = extraction_.bodies_[id];
+        const auto &owners = body.outline ? body.outline->owner_parameters
+                                         : extraction_.method(body.instance.method).input_owners();
+        const auto local = Frame::apply_local_result(body, owners, *continuation, result(child));
+        binding = Frame::collect_remainder(extraction_, id, std::move(*continuation), local);
+      }
+      auto *patterns = std::get_if<Frame::PendingReturnBindings>(&binding);
+      if (!patterns) return;
+      const auto &body = extraction_.bodies_[id];
+      if (std::ranges::any_of(body.value_returns, [](const ValueReturn &returned) {
+            return std::holds_alternative<ScopeResultUse>(returned.source);
+          })) {
+        pending_patterns_.emplace_back(id, std::move(*patterns));
+        return;
+      }
+      extraction_.complete_result(id, results_);
+      Frame::apply_return_patterns(extraction_, id, std::move(*patterns), result(id));
+    }
+
+    void complete_child(size_t parent, size_t id) {
+      if (id <= parent) throw std::logic_error("full-scope result dependency is not a lexical child");
+      const auto &body = extraction_.bodies_.at(id);
+      if (results_.contains(body.instance.method)) return;
+      // The driver can pull a fresh lexical child ahead of the first-visit
+      // cursor. Result completion itself has no binding operation.
+      if (id > next_ && visited_ahead_.insert(id).second) collect(id);
+      if (results_.contains(body.instance.method)) return;
+      for (const auto &returned : body.value_returns)
+        if (const auto *scope = std::get_if<ScopeResultUse>(&returned.source)) complete_child(id, scope->child);
+      results_.emplace(body.instance.method, extraction_.complete_scope_result(body, results_));
+    }
+
+  public:
+    explicit ExecutableBinding(BodyExtraction &extraction) : extraction_(extraction) {}
+
+    CompletedResults run() {
+      while (next_ < extraction_.bodies_.size()) {
+        for (; next_ < extraction_.bodies_.size(); ++next_)
+          if (!visited_ahead_.erase(next_)) collect(next_);
+        for (const auto &[id, patterns] : pending_patterns_) extraction_.complete_result(id, results_);
+        for (auto &[id, patterns] : pending_patterns_)
+          Frame::apply_return_patterns(extraction_, id, std::move(patterns), result(id));
+        // A pattern can demand another body without changing its own result.
+        pending_patterns_.clear();
+      }
+      return std::move(results_);
+    }
+  };
+
   CompletedResults extract() {
     const auto &program = declarations_.declarations_;
     expect(!program.native_entries.empty(), {declarations_.source_.modules.front().path.string()},
@@ -3864,34 +4055,7 @@ class BodyExtraction {
       for (const auto &form : module.forms())
         expect(form->kind != Form::Kind::expression, form->at, "seed has no executable module initializer");
     for (const auto &entry : program.native_entries) select_body(entry.method, program.methods[entry.method].source->at);
-    // Demand a source body once. A discovered dependency only adds its own
-    // binding work; it cannot restart a caller or publish a callee summary.
-    CompletedResults results;
-    size_t next = 0;
-    while (next < bodies_.size()) {
-      std::vector<std::pair<size_t, Frame::PendingReturnBindings>> pending;
-      for (; next < bodies_.size(); ++next) {
-        auto bindings = Frame::collect_body(*this, next, true);
-        if (!bindings) continue;
-        const auto &body = bodies_.at(next);
-        if (std::ranges::any_of(body.value_returns, [](const ValueReturn &returned) {
-              return std::holds_alternative<ScopeResultUse>(returned.source);
-            })) {
-          pending.emplace_back(next, std::move(*bindings));
-          continue;
-        }
-        complete_result(next, results);
-        Frame::apply_return_patterns(*this, next, std::move(*bindings), results.at(body.instance.method));
-      }
-      // Each dependent child has now had its first visit. Complete the
-      // recorded result dependencies before any of these fragments use them.
-      for (const auto &[id, bindings] : pending) complete_result(id, results);
-      for (auto &[id, bindings] : pending)
-        Frame::apply_return_patterns(*this, id, std::move(bindings), results.at(bodies_[id].instance.method));
-      // A fragment can discover a fresh body, but the first-visit cursor
-      // never returns to a body or changes its completed result.
-    }
-    return results;
+    return ExecutableBinding(*this).run();
   }
 
   static const ResultContract &completed_result(const BoundBody &body, const CompletedResults &results) {
