@@ -170,6 +170,7 @@ class LLVMEmission {
     std::optional<size_t> native_symbol = {};
     bool region_release = false;
     bool exception_release = false;
+    size_t saved_arguments = 0;
   };
   struct Control {
     Control *parent;
@@ -925,10 +926,13 @@ class LLVMEmission {
     if (fact.owners.size() != 1) throw std::logic_error("unchecked reference owner reached native transport");
     return owner_identity(*fact.owners.begin(), expr.at);
   }
+  static bool uses_here_activation(const CheckedOperation::SuppliedHere &body, const HereEntry &entry) {
+    return entry.group || !body.places.empty() || !body.owners.empty() || !body.lexical_here.empty();
+  }
   llvm::Value *prepare_here(const CheckedOperation::SuppliedHere &body, const Location &at) {
     const auto &entry = here_entries_.at(body.instance);
     auto *value = b_.CreateInsertValue(llvm::UndefValue::get(here_), entry.entry, 0);
-    if (!entry.group && body.places.empty() && body.owners.empty() && body.lexical_here.empty())
+    if (!uses_here_activation(body, entry))
       return b_.CreateInsertValue(value, null_pointer(), 1);
     auto *activation = slot(entry.activation, "here.activation");
     const auto &method = program_->methods[program_->instances[body.instance].method];
@@ -1322,7 +1326,7 @@ class LLVMEmission {
     if (only_native_effects) return;
     if (expr.kind == K::deferred && checked_.operations->contains(&expr)) {
       if (expr.children.front()->kind == K::block)
-        scope.actions.push_back({&expr, cleanup_header_, {}, slot(cleanup_header_, "defer.block.record")});
+        scope.actions.push_back({&expr, deferred_header()});
       else scope.actions.push_back({&expr, nullptr});
       return;
     }
@@ -1347,14 +1351,89 @@ class LLVMEmission {
     b_.CreateStore(load(scope.head), b_.CreateStructGEP(cleanup_header_, record, 0));
     b_.CreateStore(integer(action), b_.CreateStructGEP(cleanup_header_, record, 1));
   }
-  void prepare_deferred_call(const Expression &expr, CleanupAction &action) {
+  // Both stack and heap records can become pending failure nodes after their
+  // callback completes. Only heap records require backing retirement.
+  llvm::StructType *deferred_header() {
+    return llvm::StructType::get(context_, {cleanup_header_, b_.getInt1Ty(), outcome_});
+  }
+  llvm::Value *deferred_record(llvm::StructType *layout, bool repeated, const Location &at) {
+    llvm::Value *record;
+    if (repeated) {
+      auto *status = slot(b_.getInt64Ty(), "defer.record.status");
+      auto allocate = runtime("cod_lang_defer_allocate", b_.getPtrTy(), {b_.getInt64Ty(), b_.getPtrTy()});
+      record = b_.CreateCall(allocate, {llvm::ConstantExpr::getSizeOf(layout), status});
+      auto *ready = block("defer.record.ready"), *failed = block("defer.record.failed");
+      b_.CreateCondBr(b_.CreateIsNotNull(record), ready, failed);
+      b_.SetInsertPoint(failed);
+      save_abrupt(outcome(empty_scalar(), load(status), integer(site(at)), null_pointer()));
+      b_.CreateBr(control_->exit);
+      b_.SetInsertPoint(ready);
+    } else record = slot(layout, "defer.record");
+    b_.CreateStore(b_.getInt1(repeated), b_.CreateStructGEP(deferred_header(), record, 1));
+    return record;
+  }
+  void free_deferred_record(llvm::Value *record) {
+    b_.CreateCall(runtime("cod_lang_defer_free", b_.getVoidTy(), {b_.getPtrTy()}), {record});
+  }
+  void retire_deferred_record(llvm::Value *record) {
+    auto *release = block("defer.free.record"), *done = block("defer.record.retired");
+    auto *dynamic = b_.CreateLoad(b_.getInt1Ty(), b_.CreateStructGEP(deferred_header(), record, 1));
+    b_.CreateCondBr(dynamic, release, done);
+    b_.SetInsertPoint(release);
+    free_deferred_record(record);
+    b_.CreateBr(done);
+    b_.SetInsertPoint(done);
+  }
+  struct DeferredCopy {
+    enum class Location { pointer, packed_address, here_context } location;
+    size_t argument;
+    llvm::Type *type;
+  };
+  std::vector<DeferredCopy> repeated_call_copies(const CheckedOperation &fact) {
+    using Location = DeferredCopy::Location;
+    std::vector<DeferredCopy> copies;
+    if (fact.native_call) {
+      const auto &inputs = program_->native_operations.at(*fact.native_call).inputs;
+      for (size_t i = 0; i < inputs.size(); ++i) {
+        if (inputs[i].type.kind == Type::array) copies.push_back({Location::pointer, i, native_array_view_});
+        else if (inputs[i].type.kind == Type::c_type_marker) copies.push_back({Location::pointer, i, native_handle_pair()});
+      }
+    } else if (fact.callee) {
+      const auto method = program_->instances.at(*fact.callee).method;
+      for (size_t i = 0; i < fact.arguments.size(); ++i) {
+        const auto mode = fact.arguments[i].mode;
+        if (mode == ArgumentMode::borrowed_handle) copies.push_back({Location::packed_address, i, native_handle_pair()});
+        else if (mode == ArgumentMode::owning_exception) copies.push_back({Location::packed_address, i, exception_input_layout()});
+      }
+      const auto first_here = call_layouts_.at(method).here_index();
+      for (size_t i = 0; i < fact.here_arguments.size(); ++i) {
+        const auto *literal = std::get_if<CheckedOperation::SuppliedHere>(&fact.here_arguments[i]);
+        if (!literal) continue;
+        const auto &entry = here_entries_.at(literal->instance);
+        if (uses_here_activation(*literal, entry)) copies.push_back({Location::here_context, first_here + i, entry.activation});
+      }
+    }
+    return copies;
+  }
+  void copy_deferred_indirection(llvm::Value *&value, llvm::Value *destination, const DeferredCopy &copy) {
+    using Location = DeferredCopy::Location;
+    llvm::Value *source = value;
+    if (copy.location == Location::packed_address) source = view_address(value);
+    else if (copy.location == Location::here_context) source = b_.CreateExtractValue(value, 1);
+    b_.CreateStore(b_.CreateLoad(copy.type, source), destination);
+    if (copy.location == Location::packed_address)
+      value = b_.CreateInsertValue(value, b_.CreatePtrToInt(destination, b_.getInt64Ty()), 0);
+    else if (copy.location == Location::here_context) value = b_.CreateInsertValue(value, destination, 1);
+    else value = destination;
+  }
+  llvm::Value *prepare_deferred_call(const Expression &expr, CleanupAction &action, bool repeated) {
     const auto &fact = checked_.at(&expr);
     std::vector<llvm::Value *> saved;
     if (fact.native_call) saved = prepare_native_provider(expr, true);
     else {
       std::vector<llvm::Value *> current_owners;
       auto arguments = prepare_arguments(expr, nullptr, &current_owners, true);
-      if (!reachable()) return;
+      if (!reachable()) return nullptr;
       if (fact.invokes_here) {
         auto prepared = prepare_here_invocation(expr, std::move(arguments));
         saved = std::move(prepared.arguments);
@@ -1365,18 +1444,26 @@ class LLVMEmission {
         saved = prepare_native_call(expr, method, std::move(arguments), nullptr, current_owners, destination).arguments;
       }
     }
-    if (!reachable()) return;
+    if (!reachable()) return nullptr;
+    const auto copies = repeated ? repeated_call_copies(fact) : std::vector<DeferredCopy>{};
     auto fields = argument_types(saved);
-    fields.insert(fields.begin(), cleanup_header_);
+    fields.insert(fields.begin(), deferred_header());
+    for (const auto &copy : copies) fields.push_back(copy.type);
     action.layout = llvm::StructType::get(context_, fields);
-    action.activation_record = slot(action.layout, "defer.call.record");
+    action.saved_arguments = saved.size();
+    auto *record = deferred_record(action.layout, repeated, action.action->at);
+    for (size_t i = 0; i < copies.size(); ++i) {
+      const auto &copy = copies[i];
+      copy_deferred_indirection(saved[copy.argument], b_.CreateStructGEP(action.layout, record, saved.size() + 1 + i), copy);
+    }
     for (size_t i = 0; i < saved.size(); ++i)
-      b_.CreateStore(saved[i], b_.CreateStructGEP(action.layout, action.activation_record, i + 1));
+      b_.CreateStore(saved[i], b_.CreateStructGEP(action.layout, record, i + 1));
+    return record;
   }
   void invoke_deferred_call(const Expression &expr, const CleanupAction &action, llvm::Value *record) {
     const auto &fact = checked_.at(&expr);
     std::vector<llvm::Value *> saved;
-    for (unsigned i = 1; i < action.layout->getNumElements(); ++i)
+    for (size_t i = 1; i <= action.saved_arguments; ++i)
       saved.push_back(b_.CreateLoad(action.layout->getElementType(i), b_.CreateStructGEP(action.layout, record, i)));
     if (fact.native_call) {
       invoke_native_provider(expr, std::move(saved), true);
@@ -1403,31 +1490,45 @@ class LLVMEmission {
       b_.CreateCall(runtime("cod_lang_region_release", b_.getVoidTy(), {b_.getPtrTy()}), {view_address(value)});
   }
   struct DeferredOutcomes {
-    llvm::AllocaInst *failures, *count, *fatal;
+    llvm::AllocaInst *head, *tail, *count, *fatal;
   };
   llvm::Value *current_failure() {
     return outcome(empty_scalar(), load(completion_.category), load(completion_.site), load(completion_.fatal),
                    load(completion_.requested), load(completion_.available), load(completion_.cause), nullptr,
                    load(completion_.failure_owner));
   }
-  void record_deferred_failure(const DeferredOutcomes &queue) {
+  void record_deferred_failure(const DeferredOutcomes &queue, llvm::Value *record, bool repeated) {
     auto *failure = current_failure();
     b_.CreateStore(null_pointer(), completion_.failure_owner);
     auto *append = block("defer.failure.append"), *terminal = block("defer.failure.fatal");
     auto *done = block("defer.failure.saved");
     b_.CreateCondBr(b_.CreateIsNull(b_.CreateExtractValue(failure, 3)), append, terminal);
     b_.SetInsertPoint(append);
-    auto *count = load(queue.count);
-    b_.CreateStore(failure, b_.CreateInBoundsGEP(outcome_, queue.failures, count));
-    b_.CreateStore(b_.CreateAdd(count, integer(1)), queue.count);
+    b_.CreateStore(failure, b_.CreateStructGEP(deferred_header(), record, 2));
+    b_.CreateStore(null_pointer(), b_.CreateStructGEP(cleanup_header_, record, 0));
+    auto *last = load(queue.tail);
+    auto *first = block("defer.first.failure"), *link = block("defer.link.failure");
+    auto *linked = block("defer.failure.linked");
+    b_.CreateCondBr(b_.CreateIsNull(last), first, link);
+    b_.SetInsertPoint(first);
+    b_.CreateStore(record, queue.head);
+    b_.CreateBr(linked);
+    b_.SetInsertPoint(link);
+    b_.CreateStore(record, b_.CreateStructGEP(cleanup_header_, last, 0));
+    b_.CreateBr(linked);
+    b_.SetInsertPoint(linked);
+    b_.CreateStore(record, queue.tail);
+    b_.CreateStore(b_.CreateAdd(load(queue.count), integer(1)), queue.count);
     b_.CreateBr(done);
     b_.SetInsertPoint(terminal);
     release_failure_owner(b_, b_.CreateExtractValue(load(queue.fatal), failure_owner_field()));
     b_.CreateStore(failure, queue.fatal);
+    if (repeated) free_deferred_record(record);
     b_.CreateBr(done);
     b_.SetInsertPoint(done);
   }
-  void complete_cleanup(const std::function<void()> &emit, const DeferredOutcomes *deferred = nullptr) {
+  void complete_cleanup(const std::function<void()> &emit, const DeferredOutcomes *deferred = nullptr,
+                        llvm::Value *registration = nullptr, bool repeated = false) {
     // Suspend the pending completion while cleanup executes its own control flow.
     auto pending = completion_.transform([&](auto *place) { return load(place); });
     b_.CreateStore(b_.getInt8(0), completion_.kind);
@@ -1450,10 +1551,11 @@ class LLVMEmission {
       auto *record = block("defer.failure"), *nonfailure = block("defer.nonfailure");
       b_.CreateCondBr(b_.CreateICmpEQ(kind, b_.getInt8(2)), record, nonfailure);
       b_.SetInsertPoint(record);
-      record_deferred_failure(*deferred);
       if (protected_outcomes_) discard_transfer_failure(load(completion_.transfer), pending.transfer);
+      record_deferred_failure(*deferred, registration, repeated);
       b_.CreateBr(restore);
       b_.SetInsertPoint(nonfailure);
+      if (repeated) free_deferred_record(registration);
       // A return in the receiver's cleanup cannot consume its supplier's
       // pending transfer. A new transfer still has its own destination.
       llvm::Value *must_resume = b_.CreateIsNotNull(pending.fatal);
@@ -1578,13 +1680,14 @@ class LLVMEmission {
     auto *keep = block("defer.member.attach"), *release = block("defer.member.release");
     auto *step = block("defer.member.complete");
     auto *retained = load(aggregate);
+    auto *head = load(queue.head);
     b_.CreateBr(check);
     b_.SetInsertPoint(check);
-    auto *index = b_.CreatePHI(b_.getInt64Ty(), 2);
-    index->addIncoming(integer(0), retire);
-    b_.CreateCondBr(b_.CreateICmpEQ(index, count), done, test);
+    auto *node = b_.CreatePHI(b_.getPtrTy(), 2);
+    node->addIncoming(head, retire);
+    b_.CreateCondBr(b_.CreateIsNull(node), done, test);
     b_.SetInsertPoint(test);
-    auto *failure = b_.CreateLoad(outcome_, b_.CreateInBoundsGEP(outcome_, queue.failures, index));
+    auto *failure = b_.CreateLoad(outcome_, b_.CreateStructGEP(deferred_header(), node, 2));
     auto *child = b_.CreateExtractValue(failure, failure_owner_field());
     b_.CreateCondBr(b_.CreateIsNotNull(retained), keep, release);
     b_.SetInsertPoint(keep);
@@ -1594,20 +1697,22 @@ class LLVMEmission {
     release_failure_owner(b_, child);
     b_.CreateBr(step);
     b_.SetInsertPoint(step);
-    index->addIncoming(b_.CreateAdd(index, integer(1)), step);
+    auto *next = b_.CreateLoad(b_.getPtrTy(), b_.CreateStructGEP(cleanup_header_, node, 0));
+    retire_deferred_record(node);
+    node->addIncoming(next, b_.GetInsertBlock());
     b_.CreateBr(check);
     b_.SetInsertPoint(done);
   }
-  void drain(Scope &scope, const Location &at, size_t deferred_actions = 0) {
+  void drain(Scope &scope, const Location &at, bool has_deferred_actions = false) {
     b_.SetInsertPoint(scope.cleanup);
     if (scope.actions.empty()) return;
     std::optional<DeferredOutcomes> failures;
     auto *next = scope.cleanup;
-    if (deferred_actions) {
-      // A non-repeated registration contributes at most one escaping failure.
-      // Reserve the slots up front so appending after OOM cannot allocate.
-      failures.emplace(slot(llvm::ArrayType::get(outcome_, deferred_actions), "defer.failures"),
+    if (has_deferred_actions) {
+      failures.emplace(slot(b_.getPtrTy(), "defer.failures.head"), slot(b_.getPtrTy(), "defer.failures.tail"),
                        slot(b_.getInt64Ty(), "defer.failure.count"), slot(outcome_, "defer.fatal"));
+      b_.CreateStore(null_pointer(), failures->head);
+      b_.CreateStore(null_pointer(), failures->tail);
       b_.CreateStore(integer(0), failures->count);
       b_.CreateStore(llvm::Constant::getNullValue(outcome_), failures->fatal);
       next = block("defer.next");
@@ -1625,7 +1730,7 @@ class LLVMEmission {
     for (size_t i = 0; i < scope.actions.size(); ++i) {
       const auto &descriptor = scope.actions[i];
       if (descriptor.action->kind == Expression::Kind::deferred) {
-        if (!descriptor.activation_record) continue; // Preparation cannot reach registration.
+        if (!descriptor.layout) continue; // Preparation cannot reach registration.
         const auto &body = *descriptor.action->children.front();
         auto *run = block("defer.invoke");
         dispatch->addCase(integer(i), run);
@@ -1633,7 +1738,7 @@ class LLVMEmission {
         complete_cleanup([&] {
           if (body.kind == Expression::Kind::block) emit_expression(body, Projection::value, true);
           else invoke_deferred_call(body, descriptor, record);
-        }, &failures.value());
+        }, &failures.value(), record, checked_.at(descriptor.action).repeated_defer);
         b_.CreateBr(next);
         continue;
       }
@@ -1751,7 +1856,7 @@ class LLVMEmission {
     return load(result);
   }
   void call_scope(const std::vector<const Expression *> &expressions, const Location &at,
-                  size_t deferred_actions,
+                  bool has_deferred_actions,
                   llvm::Value *requires_return = nullptr, const Type *feedback = nullptr,
                   llvm::Value *returns_void_at_end = nullptr) {
     auto *outer_native = native_effect_scope_;
@@ -1793,7 +1898,7 @@ class LLVMEmission {
       b_.CreateBr(draining);
       scope.cleanup = draining;
     }
-    drain(scope, at, deferred_actions); restore_effects(effects);
+    drain(scope, at, has_deferred_actions); restore_effects(effects);
     if (lexical_allocations_) {
       auto *head = load(lexical_allocations_);
       auto *release_storage = block("storage.release"), *done = block("storage.released");
@@ -3465,11 +3570,9 @@ class LLVMEmission {
       const auto action = std::ranges::find(scope.actions, &expr, &CleanupAction::action);
       if (action == scope.actions.end()) throw std::logic_error("uncollected deferred action");
       const auto &body = *expr.children.front();
-      if (body.kind != K::block) {
-        prepare_deferred_call(body, *action);
-        if (!reachable()) return nullptr;
-      }
-      auto *record = action->activation_record;
+      auto *record = body.kind == K::block ? deferred_record(action->layout, fact.repeated_defer, expr.at)
+                                          : prepare_deferred_call(body, *action, fact.repeated_defer);
+      if (!record) return nullptr;
       prepare_cleanup_record(scope, record, std::distance(scope.actions.begin(), action));
       b_.CreateStore(record, scope.head);
       return empty_scalar();
@@ -3704,7 +3807,7 @@ class LLVMEmission {
     llvm::Value *returns_void_at_end = nullptr;
     if (!method.regional_initializer && method.source->returns_void_at_end(Type::void_type))
       returns_void_at_end = requires_return ? b_.CreateNot(requires_return) : b_.getTrue();
-    call_scope({method.source->body.get()}, method.source->at, layout.deferred_actions, requires_return,
+    call_scope({method.source->body.get()}, method.source->at, layout.has_deferred_actions, requires_return,
         call.here_group ? &*layout.result.type : nullptr, returns_void_at_end);
     control_ = nullptr;
     b_.SetInsertPoint(finish_);
@@ -3900,7 +4003,7 @@ public:
     });
     protected_outcomes_ = std::ranges::any_of(program.methods, [](const auto &method) { return method.here_group && method.instance.has_value(); });
     owned_failures_ = program.exception_types.size() > exception_categories.size() ||
-        std::ranges::any_of(program.instances, [](const auto &instance) { return instance.deferred_actions != 0; });
+        std::ranges::any_of(program.instances, [](const auto &instance) { return instance.has_deferred_actions; });
     case_scope_outcomes_ = std::ranges::any_of(program.methods, [](const auto &method) {
       return method.source->case_scan_scope && method.instance.has_value();
     });

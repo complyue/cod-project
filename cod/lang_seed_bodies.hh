@@ -135,6 +135,7 @@ class BodyExtraction {
     std::optional<HereSupply> here;
     std::optional<size_t> handler;
     std::map<size_t, Allocator> allocators = {};
+    std::optional<size_t> deferred_binding_limit = {};
 
     bool direct_scope() const { return source->implicit_scope && !source->case_scan_scope && !here && !handler; }
   };
@@ -191,6 +192,7 @@ class BodyExtraction {
     const Expression *void_exit = nullptr;
     std::vector<ValueReturn> value_returns;
     std::vector<CaseReturn> case_returns;
+    std::set<size_t> iteration_bindings;
   };
 
   const Declarations &declarations_;
@@ -514,7 +516,8 @@ class BodyExtraction {
     std::set<size_t> exception_holders_;
     size_t protected_depth_ = 0;
     bool in_iteration_ = false;
-    bool in_deferred_block_ = false;
+    std::optional<size_t> deferred_binding_limit_;
+    std::optional<SymbolBindings> before_iterations_;
     using Kind = Expression::Kind;
 
     const Binding *find(const std::string &name) const {
@@ -528,9 +531,14 @@ class BodyExtraction {
 
     Outline outline(const Form &source) const {
       Outline result{&source, id_, module_, {}, here_, {}, {}, {}, {}, {}, {}};
+      result.deferred_binding_limit = deferred_binding_limit_;
       for (const auto &scope : scopes_)
         for (const auto &[name, binding] : scope.names) result.visible.insert_or_assign(name, binding);
       return result;
+    }
+
+    const SymbolBindings &call_supplies(bool deferred) const {
+      return deferred && before_iterations_ ? *before_iterations_ : supplied_;
     }
 
     size_t storage(std::string name, const Type &type, size_t owner, bool read_only, bool borrowed,
@@ -551,6 +559,7 @@ class BodyExtraction {
       expect(std::ranges::find(owners(), name, &OwnerParameter::name) == owners().end(),
              at, "seed has no lexical shadow of an owner name");
       const auto id = body_.instance.bindings.size();
+      if (in_iteration_ && value) body_.iteration_bindings.insert(id);
       auto &binding = body_.instance.bindings.emplace_back(type, read_only, value, fixed);
       binding.requires_initialized = !value;
       const auto place = value || input ? std::optional{storage(name, type, owner, read_only, input && owner != 0, id)}
@@ -810,6 +819,9 @@ class BodyExtraction {
       auto &outlined = *body_.outline;
       const auto &supplier_body = extraction_.bodies_.at(outlined.supplier);
       const auto &supplier = supplier_body.instance;
+      expect(!outlined.deferred_binding_limit || original.binding >= *outlined.deferred_binding_limit ||
+             !supplier_body.iteration_bindings.contains(original.binding),
+             expr.at, "a deferred body cannot retain an iteration-local binding");
       const auto &source = supplier.bindings.at(original.binding);
       const bool live_view = source.type.kind == Type::array ||
           ((supplied_body() || form_.implicit_scope) && source.type.kind == Type::product &&
@@ -883,8 +895,15 @@ class BodyExtraction {
       }
       const auto *local = std::get_if<Local>(binding);
       expect(local, expr.at, "seed needs a direct lexical procedure call");
+      expect(!deferred_binding_limit_ || local->binding >= *deferred_binding_limit_ ||
+             !body_.iteration_bindings.contains(local->binding),
+             expr.at, "a deferred block cannot retain an iteration-local binding");
       auto op = place_operand(body_.instance, *local);
-      if (op.place && exception_holders_.contains(*op.place)) op.exception_owner = op.place;
+      if (op.place && exception_holders_.contains(*op.place)) {
+        op.exception_owner = op.place;
+        if (deferred_binding_limit_ && local->binding < *deferred_binding_limit_)
+          require_deferred_loan(op, expr.at);
+      }
       if (op.type.kind == Type::native_handle && op.type.owned) {
         op.type.owned = false;
         op.reborrows_native_owner = true;
@@ -946,14 +965,15 @@ class BodyExtraction {
 
     CheckedOperation::SuppliedHere supply_here(const Expression &call, const Expression &site, size_t slot,
                                                const CheckedHereContract &contract, std::optional<size_t> owner,
-                                               std::optional<Type> break_result) {
+                                               std::optional<Type> break_result, bool deferred = false) {
       expect(!body_.outline, site.at, "seed does not supply a here body from an outlined body");
       expect(bool(site.definition), site.at, "seed needs a supplied here definition");
       auto outlined = outline(*site.definition);
+      if (deferred) outlined.deferred_binding_limit = body_.instance.bindings.size();
       outlined.here = HereSupply{&call, slot, std::move(break_result), owner, {}, {}};
       const auto target = extraction_.bodies_.size();
       extraction_.add_literal(std::move(outlined), site, contract);
-      body_.replay_calls.push_back({target, supplied_});
+      body_.replay_calls.push_back({target, call_supplies(deferred)});
       return {target, {}, {}, {}};
     }
 
@@ -1075,7 +1095,7 @@ class BodyExtraction {
       return remember(source, std::move(operation));
     }
 
-    CheckedOperation provider_call(const Expression &expr, size_t id) {
+    CheckedOperation provider_call(const Expression &expr, size_t id, bool deferred = false) {
       const auto &native = declarations().native_operations.at(id);
       const auto &form = *native.contract.source;
       expect(native.has_here() == expr.has_here_body(), expr.at, "arguments do not match the C provider's here declaration");
@@ -1109,7 +1129,7 @@ class BodyExtraction {
       }
       // A native func has no independent procedure reentry. An explicit
       // supplied descriptor has its own edge regardless of callable kind.
-      if (form.kind != Form::Kind::function) body_.foreign_calls.push_back(supplied_);
+      if (form.kind != Form::Kind::function) body_.foreign_calls.push_back(call_supplies(deferred));
       if (native.has_here()) {
         const auto &contract = native.contract.here.front();
         const auto role = here_input_owner(contract, expr.at);
@@ -1165,7 +1185,7 @@ class BodyExtraction {
       return op;
     }
 
-    CheckedOperation call_local(const Expression &expr, const LocalProcedure &local, bool region_receiver) {
+    CheckedOperation call_local(const Expression &expr, const LocalProcedure &local, bool region_receiver, bool deferred) {
       auto &known = extraction_.local_definitions_.at(local.definition);
       if (!known.body) {
         known.body = extraction_.bodies_.size();
@@ -1186,7 +1206,7 @@ class BodyExtraction {
         op.arguments.push_back({ArgumentMode::value, type});
       }
       BoundCall edge{&expr, id, {}};
-      edge.supplied = supplied_;
+      edge.supplied = call_supplies(deferred);
       body_.calls.push_back(std::move(edge));
       return op;
     }
@@ -1389,7 +1409,8 @@ class BodyExtraction {
 
     void prepare_here_arguments(const Expression &call, const CheckedMethod &method,
                                 std::span<const Expression *const> actuals,
-                                const std::map<size_t, size_t> &ordinary_owners, CheckedOperation &operation) {
+                                const std::map<size_t, size_t> &ordinary_owners, CheckedOperation &operation,
+                                bool deferred) {
       for (size_t slot = 0; slot < actuals.size(); ++slot) {
         const auto &actual = ungrouped_expression(*actuals[slot]);
         const auto &contract = method.here[slot];
@@ -1401,7 +1422,7 @@ class BodyExtraction {
         }
         if (actual.kind == Kind::here_body) {
           const auto break_result = method.result.mode == ResultMode::value ? method.result.type : std::nullopt;
-          operation.here_arguments.emplace_back(supply_here(call, actual, slot, contract, owner, break_result));
+          operation.here_arguments.emplace_back(supply_here(call, actual, slot, contract, owner, break_result, deferred));
           continue;
         }
         require_executable_expression(actual);
@@ -1415,6 +1436,18 @@ class BodyExtraction {
     }
 
     enum class CallSite { value, statement, region_binding, exception_source, deferred };
+
+    void require_deferred_loan(const CheckedOperation &actual, const Location &at) const {
+      expect(!actual.binding || !body_.iteration_bindings.contains(*actual.binding), at,
+             "a deferred call cannot retain an iteration-local place");
+      if (actual.exception_owner)
+        expect(std::ranges::find(catches_, *actual.exception_owner, &ActiveCatch::place) == catches_.end(), at,
+               "a deferred call cannot retain a catch-local exception holder");
+      if (in_iteration_)
+        expect(std::ranges::none_of(actual.owners, [&](size_t owner) {
+          return is_symbol_owner(owner, declarations().symbols.size());
+        }), at, "seed needs a deferred loan whose owner remains live after the iteration");
+    }
 
     std::optional<CheckedOperation> call(const Expression &expr, CallSite site = CallSite::value) {
       const bool region_receiver = site == CallSite::region_binding;
@@ -1442,7 +1475,7 @@ class BodyExtraction {
       }
       if (!expr.intrinsic)
         if (const auto *local = std::get_if<LocalProcedure>(find(expr.text)))
-          return call_local(expr, *local, region_receiver);
+          return call_local(expr, *local, region_receiver, deferred);
       if (!expr.intrinsic && !visible_local(expr.text)) {
         if (const auto *formal = find_here(expr)) return invoke_here(expr, *formal);
         const auto primitive = names().text_primitives.find(expr.text);
@@ -1451,7 +1484,7 @@ class BodyExtraction {
           if (const auto access = text_access(primitive->second)) return read_text(expr, *access);
         }
         const auto native = names().native_operations.find(expr.text);
-        if (native != names().native_operations.end()) return provider_call(expr, native->second);
+        if (native != names().native_operations.end()) return provider_call(expr, native->second, deferred);
       }
       const auto *selected = family(expr.text);
       expect(!expr.intrinsic && !visible_local(expr.text) && selected && !selected->symbol &&
@@ -1514,6 +1547,7 @@ class BodyExtraction {
         const auto mode = argument_mode(parameter);
         const auto &source = op.argument(expr, i);
         const auto &arg = operands.empty() ? ordinary_operand(source) : *operands[i];
+        if (deferred && mode != ArgumentMode::value) require_deferred_loan(arg, source.at);
         const auto &formal = target.parameters[i];
         const auto current_symbol = source.kind == Kind::symbol && arg.view ? arg.symbol : std::nullopt;
         if (current_symbol)
@@ -1563,7 +1597,7 @@ class BodyExtraction {
       }
       const auto callee = extraction_.demand_body(method_id, expr.at, std::move(product_inputs));
       BoundCall edge{&expr, callee, {}};
-      edge.supplied = supplied_;
+      edge.supplied = call_supplies(deferred);
       if (selected->methods.size() != 1) edge.family = selected;
       for (const auto &[role, owner] : actual_owners) if (!target.input_owners()[role].read_only)
         if (const auto allocator = allocator_for(owner)) edge.owners.emplace(role, *allocator);
@@ -1588,7 +1622,7 @@ class BodyExtraction {
         op.owners.insert(actual->second);
         if (target.result.nullable()) op.targets.insert(null_target);
       }
-      prepare_here_arguments(expr, target, here_actuals, actual_owners, op);
+      prepare_here_arguments(expr, target, here_actuals, actual_owners, op, deferred);
       return op;
     }
 
@@ -2305,6 +2339,9 @@ class BodyExtraction {
       }
       if (catches_.empty()) fail(expr.at, "bare throw requires an active catch");
       const auto &caught = catches_.back();
+      expect(!deferred_binding_limit_ ||
+             body_.instance.storage.at(caught.place).binding >= *deferred_binding_limit_,
+             expr.at, "a deferred block cannot retain a catch-local exception holder");
       // The existing transfer takes the holder from this catch. A nested
       // interception would need proof that the original holder is still usable.
       expect(caught.protected_depth == protected_depth_, expr.at,
@@ -2346,7 +2383,7 @@ class BodyExtraction {
     }
 
     CheckedOperation bind_exception(const Expression &expr) {
-      expect(!in_iteration_ && !in_deferred_block_ && !supplied_body(), expr.at,
+      expect(!in_iteration_ && !deferred_binding_limit_ && !supplied_body(), expr.at,
              "seed needs a non-repeated owning exception declaration in the callable scope");
       const auto type = resolve_annotation(*expr.annotation, expr.at);
       CheckedOperation op;
@@ -2620,15 +2657,16 @@ class BodyExtraction {
       case Kind::raise: return throw_exception(expr);
       case Kind::try_scope: return try_statement(expr);
       case Kind::deferred: {
-        expect(method_ && body_.instance.result.type && !in_iteration_ && !in_deferred_block_ &&
+        expect((direct_scope_body() || (method_ && body_.instance.result.type)) && !deferred_binding_limit_ &&
                expr.children.size() == 1 && expr.binding.empty(),
-               expr.at, "seed needs a non-repeated defer without attached handlers in a declared callable");
+               expr.at, "seed needs a defer without attached handlers in a declared callable or direct full scope");
         const auto &body = *expr.children.front();
         if (body.kind == Kind::block) {
           auto supplied = supplied_;
-          in_deferred_block_ = true;
+          supplied_ = call_supplies(true);
+          deferred_binding_limit_ = body_.instance.bindings.size();
           extract(body, true);
-          in_deferred_block_ = false;
+          deferred_binding_limit_.reset();
           supplied_ = std::move(supplied);
         } else {
           expect(body.kind == Kind::call, body.at, "seed needs a direct deferred call");
@@ -2637,10 +2675,17 @@ class BodyExtraction {
             expect(invocation->callee || invocation->invokes_here ||
                    (invocation->native_call && !declarations().native_operations.at(*invocation->native_call).has_here()),
                    body.at, "seed needs a fixed CoD, here or ordinary C provider invocation for defer");
+            if (!invocation->callee)
+              for (size_t i = 0; i < invocation->arguments.size(); ++i) {
+                if (invocation->arguments[i].mode == ArgumentMode::value) continue;
+                const auto &source = invocation->argument(body, i);
+                require_deferred_loan(body_.instance.operations.at(&source), source.at);
+              }
             remember(body, std::move(*invocation));
           }
         }
-        ++body_.instance.deferred_actions;
+        op.repeated_defer = in_iteration_;
+        body_.instance.has_deferred_actions = true;
         return op;
       }
       case Kind::rebind: case Kind::transfer: return assign(expr);
@@ -2653,9 +2698,10 @@ class BodyExtraction {
         for (size_t i = 0; i < expr.children.size(); ++i) {
           const auto &item = *expr.children[i];
           const bool intermediate = i + 1 < expr.children.size();
-          if (intermediate && implicit_scope_call(item)) {
+          if ((intermediate || discard_iteration_result) && implicit_scope_call(item)) {
             require_executable_expression(item);
             call_full_scope(item);
+            op.type = Type::void_type;
             continue;
           }
           if (intermediate && item.kind == Kind::call) {
@@ -2729,12 +2775,14 @@ class BodyExtraction {
                expr.at, "seed needs an ordinary half-open scalar range");
         op.operand_type = first.type;
         scopes_.emplace_back();
-        op.place = declare(expr.at, expr.text, first.type, true, true, true, 0).place;
         const auto enclosing_iteration = std::exchange(in_iteration_, true);
         auto after_bounds = supplied_;
+        if (!enclosing_iteration) before_iterations_ = after_bounds;
+        op.place = declare(expr.at, expr.text, first.type, true, true, true, 0).place;
         extract(*expr.children[2], true);
         supplied_ = std::move(after_bounds);
         in_iteration_ = enclosing_iteration;
+        if (!enclosing_iteration) before_iterations_.reset();
         scopes_.pop_back();
         return op;
       }
