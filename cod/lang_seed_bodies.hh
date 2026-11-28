@@ -515,7 +515,7 @@ class BodyExtraction {
     std::vector<ActiveCatch> catches_;
     std::set<size_t> exception_holders_;
     size_t protected_depth_ = 0;
-    bool in_iteration_ = false;
+    bool repeated_registration_ = false;
     std::optional<size_t> deferred_binding_limit_;
     std::optional<SymbolBindings> before_iterations_;
     using Kind = Expression::Kind;
@@ -536,6 +536,8 @@ class BodyExtraction {
         for (const auto &[name, binding] : scope.names) result.visible.insert_or_assign(name, binding);
       return result;
     }
+
+    bool in_iteration() const { return before_iterations_.has_value(); }
 
     const SymbolBindings &call_supplies(bool deferred) const {
       return deferred && before_iterations_ ? *before_iterations_ : supplied_;
@@ -559,7 +561,7 @@ class BodyExtraction {
       expect(std::ranges::find(owners(), name, &OwnerParameter::name) == owners().end(),
              at, "seed has no lexical shadow of an owner name");
       const auto id = body_.instance.bindings.size();
-      if (in_iteration_ && value) body_.iteration_bindings.insert(id);
+      if (in_iteration() && value) body_.iteration_bindings.insert(id);
       auto &binding = body_.instance.bindings.emplace_back(type, read_only, value, fixed);
       binding.requires_initialized = !value;
       const auto place = value || input ? std::optional{storage(name, type, owner, read_only, input && owner != 0, id)}
@@ -1161,7 +1163,7 @@ class BodyExtraction {
         if (operand(expr, i).type != Type::uint64)
           fail(expr.children[i]->at, "text byte offset must have type UInt64");
       if (access == BuiltinOperation::text_slice) {
-        expect(!in_iteration_ && !supplied_body(), expr.at,
+        expect(!in_iteration() && !supplied_body(), expr.at,
                "seed needs a text slice owned by the enclosing full scope");
         op.view = op.read_only = true;
         op.owners.insert(0);
@@ -1443,7 +1445,7 @@ class BodyExtraction {
       if (actual.exception_owner)
         expect(std::ranges::find(catches_, *actual.exception_owner, &ActiveCatch::place) == catches_.end(), at,
                "a deferred call cannot retain a catch-local exception holder");
-      if (in_iteration_)
+      if (in_iteration())
         expect(std::ranges::none_of(actual.owners, [&](size_t owner) {
           return is_symbol_owner(owner, declarations().symbols.size());
         }), at, "seed needs a deferred loan whose owner remains live after the iteration");
@@ -1698,7 +1700,7 @@ class BodyExtraction {
       const auto id = selected_symbol(expr);
       const auto &contract = handler_contract(id, expr);
       const auto &source = *expr.definition;
-      expect(!body_.outline && !in_iteration_ && source.kind == Form::Kind::procedure && source.body &&
+      expect(!body_.outline && !in_iteration() && source.kind == Form::Kind::procedure && source.body &&
              source.owner_parameters.empty() && source.type_parameters.empty() && !source.explicit_captures &&
              source.result_type && source.result_owner.empty() && source.result_kind.empty(),
              expr.at, "seed needs a live handler in an ordinary procedure frame");
@@ -1772,7 +1774,7 @@ class BodyExtraction {
     }
 
     CheckedOperation bind_region(const Expression &expr) {
-      expect(!supplied_body() && !in_iteration_ && expr.annotation && expr.annotation->owned &&
+      expect(!supplied_body() && !in_iteration() && expr.annotation && expr.annotation->owned &&
              expr.annotation->target && expr.children.size() == 1, expr.at,
              "seed needs a fixed lexical owning region declaration");
       const auto schema = resolve_annotation(*expr.annotation->target, expr.at);
@@ -1890,7 +1892,7 @@ class BodyExtraction {
       const auto marker = resolve_annotation(*expr.annotation, expr.at);
       CheckedOperation op;
       if (expr.binding == "<-") {
-        if (in_iteration_) fail(expr.at, "a loop-body variable declaration requires a nested per-iteration {{ ... }} scope");
+        if (in_iteration()) fail(expr.at, "a loop-body variable declaration requires a nested per-iteration {{ ... }} scope");
         const auto &initializer = ungrouped_expression(*expr.children.front());
         expect(initializer.kind == Kind::make_owned_handle && initializer.annotation, initializer.at,
                "seed needs a fresh owning C handle initializer");
@@ -1918,7 +1920,7 @@ class BodyExtraction {
       op.view = true;
       op.owners.insert(owner);
       if (!owner) {
-        if (in_iteration_ && target == AggregateTarget::object) {
+        if (in_iteration() && target == AggregateTarget::object) {
           // An earlier construction can still be selected by a reference in this full scope.
           op.lexical_row_allocator = Allocator{Allocator::lexical};
         } else if (target != AggregateTarget::inline_field) {
@@ -1947,7 +1949,7 @@ class BodyExtraction {
       const auto owner = named_owner(expr.owner_name, expr.at);
       if (!owner)
         expect(declarations().bits_payload(type) ||
-               (target == AggregateTarget::object && !in_iteration_ && extraction_.reference_product(type)),
+               (target == AggregateTarget::object && !in_iteration() && extraction_.reference_product(type)),
                expr.at, "seed needs a complete braced product with an admitted allocation owner");
       auto op = aggregate_construction(type, owner, target, expr.at);
       const auto &schema = declarations().schemas.at(type.identity);
@@ -1984,7 +1986,7 @@ class BodyExtraction {
     CheckedOperation make_scalar(const Expression &expr, const Type &type) {
       const auto *initializer = expr.construction_initializer();
       expect(initializer && !initializer->children.empty() && !expr.constructor_arguments &&
-             expr.owner_name.empty() && !supplied_body() && !in_iteration_, expr.at,
+             expr.owner_name.empty() && !supplied_body() && !in_iteration(), expr.at,
              "seed needs an initialized lexical scalar construction");
       takes_value(extract(*initializer), type, initializer->at);
       CheckedOperation op;
@@ -1996,7 +1998,7 @@ class BodyExtraction {
     }
 
     CheckedOperation make_lexical_text(const Expression &expr, const Type &type, bool builder) {
-      expect(expr.owner_name.empty() && !in_iteration_ && !supplied_body(), expr.at,
+      expect(expr.owner_name.empty() && !in_iteration() && !supplied_body(), expr.at,
              "seed needs lexical text in the enclosing full scope");
       const auto count = expr.children.size();
       if (!expr.constructor_arguments || (builder ? count != 0 && count != 2 : count != 1))
@@ -2088,7 +2090,7 @@ class BodyExtraction {
       const auto owner = named_owner(expr.owner_name, expr.at);
       const auto allocator = allocator_for(owner);
       // Ordinary blocks use the enclosing full invocation's allocation owner.
-      expect(allocator && (allocator->kind != Allocator::lexical || !in_iteration_), expr.at,
+      expect(allocator && (allocator->kind != Allocator::lexical || !in_iteration()), expr.at,
              "seed needs an admitted array allocation owner");
       const auto &array = declarations().arrays.at(type.identity);
       expect(declarations().bits_payload(array.element), expr.at, "array fill requires a finite bits element");
@@ -2237,10 +2239,10 @@ class BodyExtraction {
       return op;
     }
 
-    CheckedOperation try_statement(const Expression &expr) {
+    CheckedOperation try_statement(const Expression &expr, bool discard_result = false) {
       const auto check_body = [&](const Expression &body) {
-        const auto &result = extract(body);
-        expect(result.type == Type::never || result.type == Type::void_type, body.at,
+        const auto &result = extract(body, discard_result);
+        expect(discard_result || result.type == Type::never || result.type == Type::void_type, body.at,
                "seed needs an effect-only protected body");
         return result.type == Type::never;
       };
@@ -2278,7 +2280,7 @@ class BodyExtraction {
       if (finalizer) {
         // Cleanup has its own completion. Its normal value is discarded,
         // and a terminating finalizer leaves no local continuation.
-        const auto &cleanup = extract(*finalizer);
+        const auto &cleanup = extract(*finalizer, discard_result);
         terminates = cleanup.type == Type::never || terminates;
         supplied_ = incoming;
       }
@@ -2383,7 +2385,7 @@ class BodyExtraction {
     }
 
     CheckedOperation bind_exception(const Expression &expr) {
-      expect(!in_iteration_ && !deferred_binding_limit_ && !supplied_body(), expr.at,
+      expect(!in_iteration() && !deferred_binding_limit_ && !supplied_body(), expr.at,
              "seed needs a non-repeated owning exception declaration in the callable scope");
       const auto type = resolve_annotation(*expr.annotation, expr.at);
       CheckedOperation op;
@@ -2658,14 +2660,15 @@ class BodyExtraction {
       case Kind::try_scope: return try_statement(expr);
       case Kind::deferred: {
         expect((direct_scope_body() || (method_ && body_.instance.result.type)) && !deferred_binding_limit_ &&
-               expr.children.size() == 1 && expr.binding.empty(),
-               expr.at, "seed needs a defer without attached handlers in a declared callable or direct full scope");
+               expr.binding.empty(),
+               expr.at, "seed needs a bodied defer in a declared callable or direct full scope");
         const auto &body = *expr.children.front();
         if (body.kind == Kind::block) {
           auto supplied = supplied_;
           supplied_ = call_supplies(true);
           deferred_binding_limit_ = body_.instance.bindings.size();
-          extract(body, true);
+          if (expr.children.size() == 1) extract(body, true);
+          else try_statement(expr, true);
           deferred_binding_limit_.reset();
           supplied_ = std::move(supplied);
         } else {
@@ -2684,7 +2687,7 @@ class BodyExtraction {
             remember(body, std::move(*invocation));
           }
         }
-        op.repeated_defer = in_iteration_;
+        op.repeated_defer = repeated_registration_;
         body_.instance.has_deferred_actions = true;
         return op;
       }
@@ -2770,20 +2773,28 @@ class BodyExtraction {
       }
       case Kind::range_for: {
         const auto &first = operand(expr, 0);
+        if (first.type == Type::never) return operand_result(first);
         const auto &last = operand(expr, 1);
-        expect(integral(first.type) && first.type == last.type && expr.children.size() == 3,
+        expect(integral(first.type) && (first.type == last.type || last.type == Type::never),
                expr.at, "seed needs an ordinary half-open scalar range");
+        if (last.type == Type::never) return operand_result(last);
         op.operand_type = first.type;
-        scopes_.emplace_back();
-        const auto enclosing_iteration = std::exchange(in_iteration_, true);
+        const bool outermost = !in_iteration();
         auto after_bounds = supplied_;
-        if (!enclosing_iteration) before_iterations_ = after_bounds;
+        if (outermost) before_iterations_ = after_bounds;
+        scopes_.emplace_back();
         op.place = declare(expr.at, expr.text, first.type, true, true, true, 0).place;
-        extract(*expr.children[2], true);
-        supplied_ = std::move(after_bounds);
-        in_iteration_ = enclosing_iteration;
-        if (!enclosing_iteration) before_iterations_.reset();
+        const bool enclosing_repetition = std::exchange(repeated_registration_, true);
+        const auto body_type = extract(*expr.children[2], true).type;
+        repeated_registration_ = enclosing_repetition;
         scopes_.pop_back();
+        if (expr.children.size() == 4) {
+          supplied_ = after_bounds;
+          const auto empty_type = extract(*expr.children[3], true).type;
+          if (body_type == Type::never && empty_type == Type::never) op.type = Type::never;
+        }
+        supplied_ = std::move(after_bounds);
+        if (outermost) before_iterations_.reset();
         return op;
       }
       case Kind::return_tail: {

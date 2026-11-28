@@ -1736,8 +1736,9 @@ class LLVMEmission {
         dispatch->addCase(integer(i), run);
         b_.SetInsertPoint(run);
         complete_cleanup([&] {
-          if (body.kind == Expression::Kind::block) emit_expression(body, Projection::value, true);
-          else invoke_deferred_call(body, descriptor, record);
+          if (body.kind != Expression::Kind::block) invoke_deferred_call(body, descriptor, record);
+          else if (descriptor.action->children.size() == 1) emit_expression(body, Projection::value, true);
+          else emit_finally(*descriptor.action, Projection::value, true);
         }, &failures.value(), record, checked_.at(descriptor.action).repeated_defer);
         b_.CreateBr(next);
         continue;
