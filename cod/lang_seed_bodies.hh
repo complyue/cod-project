@@ -3135,10 +3135,11 @@ class BodyExtraction {
           const bool returns = expr.kind == Kind::return_value;
           const auto result = returns && supplier_result.mode == ResultMode::value
               ? supplier_result.type : returns ? std::nullopt : outline.here->break_result;
-          expect(result && (*result == Type::void_type || scalar_type(*result)), expr.at,
-                 "seed needs a declared scalar or void destination for this here transfer");
+          expect(result && (*result == Type::void_type || scalar_type(*result) ||
+                 (inline_aggregate_type(*result) && declarations().bits_payload(*result))), expr.at,
+                 "seed needs a declared independent bits or void destination for this here transfer");
           if (expr.children.empty()) expect(*result == Type::void_type, expr.at, "here transfer needs a value");
-          else takes_value(operand(expr, 0), *result, expr.children.front()->at);
+          else takes_complete_value(*expr.children.front(), operand(expr, 0), *result);
           op = value_return(*result);
           op.here_exit = returns ? HereExit::return_supplier : HereExit::break_call;
           return op;

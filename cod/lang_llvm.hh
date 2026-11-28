@@ -167,6 +167,7 @@ class LLVMEmission {
     llvm::Value *normal, *has_value, *value;
   };
   const ResultContract *inspected_result_ = nullptr;
+  const Type *aggregate_body_result_ = nullptr;
   std::optional<ReturnObservation> observed_return_;
   llvm::StructType *supplier_return_layout_ = nullptr;
   llvm::AllocaInst *supplier_return_ = nullptr;
@@ -177,6 +178,7 @@ class LLVMEmission {
     transfer_active, transfer_active_link, transfer_active_next
   };
   std::optional<unsigned> transfer_defer_destination_;
+  std::optional<unsigned> transfer_bits_;
   llvm::StructType *group_defer_destination_ = nullptr;
   llvm::StructType *delayed_defer_observation_ = nullptr;
   llvm::StructType *delayed_defer_result_ = nullptr;
@@ -670,6 +672,15 @@ class LLVMEmission {
   }
   llvm::Value *here_payload_slot(llvm::IRBuilder<> &builder, llvm::Value *transfer) {
     return builder.CreateStructGEP(here_transfer_, transfer, 1);
+  }
+  llvm::Value *here_bits(llvm::Value *transfer) {
+    return b_.CreateStructGEP(here_transfer_, transfer, transfer_bits_.value());
+  }
+  llvm::Value *snapshot_return_bits(const Type &type, llvm::Value *source) {
+    // The selected return can remain live while another return is prepared.
+    auto *snapshot = b_.CreateAlloca(inline_layout(type), nullptr, "aggregate.pending.return");
+    b_.CreateCall(bits_transfer(type), {snapshot, source});
+    return pack_address(snapshot);
   }
   llvm::Value *transfer_failure_slot(llvm::IRBuilder<> &builder, llvm::Value *transfer) {
     return builder.CreateStructGEP(outcome_, here_payload_slot(builder, transfer), failure_owner_field());
@@ -1479,7 +1490,8 @@ class LLVMEmission {
     b_.CreateCall(runtime("cod_lang_print_" + suffix, b_.getVoidTy(), {argument->getType()}), {argument});
     return outcome(empty_scalar(), integer(0), integer(0), null_pointer());
   }
-  llvm::Value *consume_here_transfer(llvm::Value *result, std::span<llvm::Value *const> here_sites) {
+  llvm::Value *consume_here_transfer(llvm::Value *result, std::span<llvm::Value *const> here_sites,
+                                     const Type *aggregate_call_result = nullptr) {
     auto *target = b_.CreateExtractValue(result, 7);
     llvm::Value *matches = b_.getFalse();
     for (auto *here_site : here_sites)
@@ -1501,15 +1513,33 @@ class LLVMEmission {
     auto *payload = b_.CreateLoad(outcome_, here_payload_slot(b_, target));
     if (owned_failures_) b_.CreateStore(null_pointer(), transfer_failure_slot(b_, target));
     auto *returning = block("here.supplier.return");
-    b_.CreateCondBr(b_.CreateICmpEQ(kind, b_.getInt8(static_cast<unsigned>(HereExit::return_supplier))), returning, join);
+    const bool delivers_bits = transfer_bits_ && aggregate_call_result;
+    auto *call_completion = delivers_bits ? block("here.call.transfer") : join;
+    b_.CreateCondBr(b_.CreateICmpEQ(kind, b_.getInt8(static_cast<unsigned>(HereExit::return_supplier))),
+                    returning, call_completion);
     b_.SetInsertPoint(returning);
-    save_return(b_.CreateExtractValue(payload, 0));
+    auto *value = aggregate_body_result_ && transfer_bits_ ? snapshot_return_bits(*aggregate_body_result_, here_bits(target))
+                                         : b_.CreateExtractValue(payload, 0);
+    save_return(value);
     b_.CreateBr(control_->exit);
+    llvm::Value *break_outcome = nullptr;
+    llvm::BasicBlock *breaking = nullptr;
+    if (delivers_bits) {
+      b_.SetInsertPoint(call_completion);
+      breaking = block("here.break.bits");
+      b_.CreateCondBr(b_.CreateICmpEQ(kind, b_.getInt8(static_cast<unsigned>(HereExit::break_call))), breaking, join);
+      b_.SetInsertPoint(breaking);
+      auto *destination = b_.CreateExtractValue(result, 0);
+      b_.CreateCall(bits_transfer(*aggregate_call_result), {view_address(destination), here_bits(target)});
+      break_outcome = b_.CreateInsertValue(payload, destination, 0);
+      b_.CreateBr(join);
+    }
     b_.SetInsertPoint(join);
-    auto *outcome = b_.CreatePHI(outcome_, 3);
+    auto *outcome = b_.CreatePHI(outcome_, 3 + bool(breaking));
     outcome->addIncoming(result, ordinary);
     outcome->addIncoming(cleanup_failure, cancel);
-    outcome->addIncoming(payload, deliver);
+    outcome->addIncoming(payload, breaking ? call_completion : deliver);
+    if (breaking) outcome->addIncoming(break_outcome, breaking);
     return outcome;
   }
   llvm::Value *propagate(llvm::Value *result) {
@@ -1927,14 +1957,15 @@ class LLVMEmission {
     auto *head = b_.CreateLoad(b_.getPtrTy(), supplier_observation_field(supplier_pending));
     return b_.CreateCall(function, {head});
   }
-  llvm::Value *observed_value() {
+  llvm::Value *observed_value(const Type &type) {
     if (!reads_supplier_return_) return observed_return_->value;
     auto *transfer = visible_supplier_return();
     auto *base = b_.CreateLoad(scalar_, supplier_observation_field(supplier_value));
     auto *entry = b_.GetInsertBlock(), *pending = block("here.return.value"), *done = block("here.return.value.ready");
     b_.CreateCondBr(b_.CreateIsNotNull(transfer), pending, done);
     b_.SetInsertPoint(pending);
-    auto *value = b_.CreateLoad(scalar_, b_.CreateStructGEP(outcome_, here_payload_slot(b_, transfer), 0));
+    auto *value = inline_aggregate_type(type) && transfer_bits_ ? pack_address(here_bits(transfer))
+        : b_.CreateLoad(scalar_, b_.CreateStructGEP(outcome_, here_payload_slot(b_, transfer), 0));
     b_.CreateBr(done);
     b_.SetInsertPoint(done);
     auto *selected = b_.CreatePHI(scalar_, 2);
@@ -3802,7 +3833,9 @@ class LLVMEmission {
       if (!reachable()) return nullptr;
       std::vector<llvm::Value *> here_sites;
       auto *result = invoke(expr, arguments, &here_sites, current_owners);
-      if (!here_sites.empty()) result = consume_here_transfer(result, here_sites);
+      if (!here_sites.empty())
+        result = consume_here_transfer(result, here_sites,
+            !fact.borrowed_result && inline_aggregate_type(fact.type) ? &fact.type : nullptr);
       auto *value = propagate(result);
       if (!fact.view && inline_aggregate_type(fact.type)) return view_address(value);
       if (!fact.borrowed_result) return value;
@@ -3872,7 +3905,7 @@ class LLVMEmission {
       for (size_t i = 1; i < 3; ++i) {
         b_.SetInsertPoint(i == 1 ? yes : no);
         if (i == 1 && prepared_test.return_test && prepared_test.binding) {
-          auto *value = observed_value();
+          auto *value = observed_value(prepared_test.operand_type);
           if (!prepared_test.place)
             b_.CreateStore(view_address(value), bindings_.at(*prepared_test.binding).reference_slot);
           else if (inline_aggregate_type(prepared_test.operand_type))
@@ -4004,11 +4037,9 @@ class LLVMEmission {
         const auto &source = *expr.children.front();
         auto *input = emit_expression(source, checked_.at(&source).view ? Projection::target : Projection::value);
         if (!reachable()) return nullptr;
-        // A pending return may be suspended while cleanup runs. Give each
-        // prepared return its own snapshot until the final outcome is known.
-        auto *pending = b_.CreateAlloca(inline_layout(fact.operand_type), nullptr, "aggregate.pending.return");
-        b_.CreateCall(bits_transfer(fact.operand_type), {pending, input});
-        value = pack_address(pending);
+        if (fact.here_exit)
+          b_.CreateCall(bits_transfer(fact.operand_type), {here_bits(here_destination_), input});
+        else value = snapshot_return_bits(fact.operand_type, input);
       } else if (!expr.children.empty()) {
         value = emit_expression(*expr.children.front(), fact.borrowed_result ? Projection::target : Projection::value);
         if (!reachable()) return nullptr;
@@ -4478,6 +4509,7 @@ class LLVMEmission {
     exception_parameter_slots_.clear();
     result_mode_ = ResultMode::value;
     inspected_result_ = nullptr;
+    aggregate_body_result_ = nullptr;
     observed_return_.reset();
     supplier_return_ = nullptr;
     reads_supplier_return_ = false;
@@ -4563,6 +4595,7 @@ class LLVMEmission {
     begin(function, layout.storage, layout.bindings, layout.frame);
     current_group_entry_ = call.here_group ? &here_entries_.at(*method.instance) : nullptr;
     result_mode_ = layout.result.mode;
+    if (call.aggregate_destination) aggregate_body_result_ = &*layout.result.type;
     if (layout.inspects_return || layout.exposes_return_to_here) inspected_result_ = &layout.result;
     reads_supplier_return_ = layout.inspects_supplier_return;
     if (layout.exposes_return_to_here) {
@@ -4799,21 +4832,6 @@ public:
       if (case_scope_outcomes_) fields.push_back(b_.getInt1Ty());
       outcome_->setBody(fields);
     }
-    if (protected_outcomes_) {
-      std::vector<llvm::Type *> transfer_fields{b_.getInt8Ty(), outcome_};
-      if (std::ranges::any_of(program.instances, &CheckedInstance::exposes_return_to_here)) {
-        supplier_return_layout_ = llvm::StructType::get(context_, {b_.getInt1Ty(), b_.getInt1Ty(), scalar_, b_.getPtrTy()});
-        // Each pending supplier return links into its own activation. The
-        // backlink permits retirement when cleanup replaces an older transfer.
-        transfer_fields.resize(transfer_active_next + 1, b_.getPtrTy());
-      }
-      if (std::ranges::any_of(program.instances, &CheckedInstance::receives_group_defers)) {
-        transfer_defer_destination_ = transfer_fields.size();
-        transfer_fields.push_back(b_.getPtrTy());
-        group_defer_destination_ = llvm::StructType::get(context_, {b_.getPtrTy(), b_.getInt1Ty()});
-      }
-      here_transfer_->setBody(transfer_fields);
-    }
     std::vector<llvm::Type *> fields{b_.getInt64Ty(), b_.getInt32Ty()};
     if (program.exception_values) fields.push_back(exception_);
     scalar_->setBody(fields);
@@ -4839,8 +4857,11 @@ public:
     for (const auto &entry : program.native_entries) retain_method(entry.method);
     std::set<size_t> used_symbols;
     std::set<size_t> here_instances;
+    std::set<std::pair<Type::Kind, size_t>> protected_aggregates;
     const auto collect_operations = [&](const auto &operations) {
       for (const auto &[expr, operation] : operations) {
+        if (operation.here_exit && inline_aggregate_type(operation.operand_type))
+          protected_aggregates.emplace(operation.operand_type.kind, operation.operand_type.identity);
         if (operation.callee) retain_method(program.instances[*operation.callee].method);
         if (operation.delayed_supplier_defer) retain_method(program.instances[operation.delayed_supplier_defer->instance].method);
         if (operation.scoped_effect) {
@@ -4887,6 +4908,36 @@ public:
     std::unique_ptr<clang::TargetInfo> target(clang::TargetInfo::CreateTargetInfo(diagnostics, options));
     if (!target) throw std::runtime_error("cannot obtain the native target data layout");
     module_.setTargetTriple(triple); module_.setDataLayout(target->getDataLayoutString());
+    if (protected_outcomes_) {
+      std::vector<llvm::Type *> transfer_fields{b_.getInt8Ty(), outcome_};
+      if (std::ranges::any_of(program.instances, &CheckedInstance::exposes_return_to_here)) {
+        supplier_return_layout_ = llvm::StructType::get(context_, {b_.getInt1Ty(), b_.getInt1Ty(), scalar_, b_.getPtrTy()});
+        // Each pending supplier return links into its own activation. The
+        // backlink permits retirement when cleanup replaces an older transfer.
+        transfer_fields.resize(transfer_active_next + 1, b_.getPtrTy());
+      }
+      if (std::ranges::any_of(program.instances, &CheckedInstance::receives_group_defers)) {
+        transfer_defer_destination_ = transfer_fields.size();
+        transfer_fields.push_back(b_.getPtrTy());
+        group_defer_destination_ = llvm::StructType::get(context_, {b_.getPtrTy(), b_.getInt1Ty()});
+      }
+      if (!protected_aggregates.empty()) {
+        // All occurrences use the same move operation even in forwarding
+        // frames. Reserve aligned backing only in modules emitting such exits.
+        const auto &data = module_.getDataLayout();
+        uint64_t extent = 0;
+        llvm::Type *aligned = nullptr;
+        for (const auto &[kind, id] : protected_aggregates) {
+          auto *layout = inline_layout(Type{kind, {}, id});
+          extent = std::max(extent, data.getTypeAllocSize(layout).getFixedValue());
+          if (!aligned || data.getABITypeAlign(layout) > data.getABITypeAlign(aligned)) aligned = layout;
+        }
+        transfer_bits_ = transfer_fields.size();
+        transfer_fields.push_back(llvm::StructType::get(context_, {
+            llvm::ArrayType::get(aligned, 0), llvm::ArrayType::get(b_.getInt8Ty(), extent)}));
+      }
+      here_transfer_->setBody(transfer_fields);
+    }
     call_layouts_.resize(program.methods.size());
     std::map<size_t, std::set<size_t>> here_allocation_owners;
     for (size_t i = 0; i < program.methods.size(); ++i) {
