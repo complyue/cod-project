@@ -145,6 +145,11 @@ struct CheckedOperation {
   std::optional<size_t> native_call;
   bool rebind_native_handle = false;
   bool repeated_defer = false;
+  struct ReturnTest {
+    bool possible = true;
+    std::optional<std::pair<size_t, size_t>> compared_owners = {};
+  };
+  std::optional<ReturnTest> return_test = {};
   bool reborrows_native_owner = false;
   std::optional<size_t> binding;
   std::set<size_t> targets, owners;
@@ -355,6 +360,7 @@ struct CheckedInstance {
   std::map<const Expression *, CheckedOperation> operations;
   bool complete = false;
   bool has_deferred_actions = false;
+  bool inspects_return = false;
   std::vector<CheckedStorage> storage;
   std::vector<CheckedBinding> bindings;
   CheckedFrame frame;

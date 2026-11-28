@@ -150,6 +150,11 @@ class LLVMEmission {
     }
   };
   CompletionState<llvm::AllocaInst *> completion_;
+  struct ReturnObservation {
+    llvm::Value *normal, *has_value, *value;
+  };
+  const ResultContract *inspected_result_ = nullptr;
+  std::optional<ReturnObservation> observed_return_;
   struct NamedExceptionSite {
     size_t category;
     std::string_view spelling;
@@ -1572,7 +1577,25 @@ class LLVMEmission {
     if (protected_outcomes_) b_.CreateStore(null_pointer(), completion_.transfer);
     Control action{control_, block("cleanup.completed")};
     control_ = &action;
+    const auto outer_return = observed_return_;
+    if (inspected_result_ && (deferred || outer_return)) {
+      auto *returned = b_.CreateICmpEQ(pending.kind, b_.getInt8(1));
+      const bool void_result = inspected_result_->type == Type::void_type;
+      auto *has_value = void_result ? b_.getFalse() : b_.CreateAnd(returned, pending.has_return);
+      if (outer_return) {
+        // Local cleanup can prepare a replacement. Unwinding a local failure
+        // does not cancel the result suspended by an enclosing deferred entry.
+        observed_return_ = ReturnObservation{
+            b_.CreateOr(returned, outer_return->normal),
+            b_.CreateSelect(returned, has_value, outer_return->has_value),
+            b_.CreateSelect(returned, pending.value, outer_return->value)};
+      } else {
+        auto *normal = void_result ? b_.CreateOr(returned, b_.CreateIsNull(pending.kind)) : returned;
+        observed_return_ = ReturnObservation{normal, has_value, pending.value};
+      }
+    }
     emit();
+    observed_return_ = outer_return;
     if (reachable()) b_.CreateBr(action.exit);
     b_.SetInsertPoint(action.exit);
     control_ = action.parent;
@@ -3286,8 +3309,23 @@ class LLVMEmission {
     case K::case_failure:
       fail_path(ExceptionCategory::unexpected_case, expr.at);
       return nullptr;
+    case K::return_test: {
+      const auto &plan = fact.return_test.value();
+      const auto &observed = observed_return_.value();
+      auto *matches = fact.binding ? observed.has_value : observed.normal;
+      if (plan.compared_owners) {
+        const auto [result_owner, written_owner] = *plan.compared_owners;
+        auto *result = owner_identity(result_owner, expr.at);
+        auto *written = owner_identity(written_owner, expr.at);
+        matches = b_.CreateAnd(matches, b_.CreateICmpEQ(result, written));
+      }
+      return pack(matches, Type::boolean);
+    }
     case K::conditional: {
       const auto &test = *expr.children[0];
+      const auto &prepared_test = checked_.at(&test);
+      if (prepared_test.return_test && !prepared_test.return_test->possible)
+        return emit_expression(*expr.children[2], projection, discard);
       auto *condition = emit_expression(test);
       if (!reachable()) return nullptr;
       auto *yes = block("if.then"), *no = block("if.else"), *join = block("if.join");
@@ -3295,6 +3333,15 @@ class LLVMEmission {
       std::vector<std::pair<llvm::Value *, llvm::BasicBlock *>> incoming;
       for (size_t i = 1; i < 3; ++i) {
         b_.SetInsertPoint(i == 1 ? yes : no);
+        if (i == 1 && prepared_test.return_test && prepared_test.binding) {
+          auto *value = observed_return_->value;
+          if (!prepared_test.place)
+            b_.CreateStore(view_address(value), bindings_.at(*prepared_test.binding).reference_slot);
+          else if (inline_aggregate_type(prepared_test.operand_type))
+            b_.CreateCall(bits_transfer(prepared_test.operand_type),
+                          {storage_.at(*prepared_test.place), view_address(value)});
+          else store_incoming(*prepared_test.place, value);
+        }
         const auto &arm = *expr.children[i];
         auto *value = projection == Projection::value ? emit_joined_bits(expr, arm, discard)
                                                       : emit_expression(arm, projection, discard);
@@ -3813,6 +3860,8 @@ class LLVMEmission {
     exception_holder_slots_.clear();
     exception_parameter_slots_.clear();
     result_mode_ = ResultMode::value;
+    inspected_result_ = nullptr;
+    observed_return_.reset();
     allocation_capabilities_.clear();
     lexical_allocations_ = nullptr;
     size_t owner_index = frame.inputs.size();
@@ -3891,6 +3940,7 @@ class LLVMEmission {
     if (function->arg_size() != call.parameter_count()) throw std::logic_error("native body disagrees with its parameter roles");
     begin(function, layout.storage, layout.bindings, layout.frame);
     result_mode_ = layout.result.mode;
+    if (layout.inspects_return) inspected_result_ = &layout.result;
     if (layout.result.owns_region() || call.exception_result) {
       completion_.result_owner = slot(b_.getPtrTy(), "return.owner");
       b_.CreateStore(null_pointer(), completion_.result_owner);

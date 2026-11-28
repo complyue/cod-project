@@ -2239,6 +2239,52 @@ class BodyExtraction {
       return op;
     }
 
+    CheckedOperation bind_return_test(const Expression &test) {
+      if (form_.supplied_group && body_.outline && body_.outline->deferred_binding_limit)
+        implementation_gap(test.at, "seed does not transport the lexical supplier's retained return into this here group");
+      expect(deferred_binding_limit_.has_value(), test.at,
+             "'if returning' requires deferred execution in a lexical return destination");
+      CheckedOperation op;
+      op.type = Type::boolean;
+      auto &plan = op.return_test.emplace();
+      const auto &result = body_.instance.result;
+      const bool borrowed = result.mode == ResultMode::borrowed_ref || result.mode == ResultMode::borrowed_ptr;
+      expect(test.declaration_kind != "val" || test.owner_name.empty(), test.at, "a val return pattern cannot name an owner");
+      const auto owner = test.owner_name.empty() ? std::nullopt : std::optional{named_owner(test.owner_name, test.at)};
+      if (!test.binding.empty()) {
+        const bool value = test.declaration_kind == "val" ||
+            (test.declaration_kind.empty() && !owner);
+        expect(result.type.has_value(), test.at, "seed needs a completed result contract for a bound return pattern");
+        const auto mode = value ? ResultMode::value
+            : test.declaration_kind == "ptr" ? ResultMode::borrowed_ptr : ResultMode::borrowed_ref;
+        const auto type = test.annotation ? resolve_annotation(*test.annotation, test.at) : *result.type;
+        expect(!test.annotation || type != Type::void_type, test.at, "a return pattern cannot bind an explicitly void result");
+        expect(!type.owned && type.kind != Type::exception_holder, test.at, "a return pattern cannot bind ownership");
+        plan.possible = *result.type != Type::void_type && mode == result.mode && type == *result.type;
+        if (!plan.possible) return op;
+        if (value)
+          expect(scalar_type(type) || (inline_aggregate_type(type) && declarations().bits_payload(type)),
+                 test.at, "seed needs an admitted independent return value for this pattern");
+        const auto result_owner = value ? size_t{0} : named_owner(result.owner, test.at);
+        const auto selected_owner = owner.value_or(result_owner);
+        if (selected_owner != result_owner) plan.compared_owners.emplace(result_owner, selected_owner);
+        const auto local = declare(test.at, test.binding, type, value,
+                                   (test.fixed_binding && value) || test.read_only || result.read_only,
+                                   test.fixed_binding, selected_owner);
+        body_.instance.bindings.at(local.binding).nullable = mode == ResultMode::borrowed_ptr;
+        op.binding = local.binding;
+        op.place = local.place;
+        op.operand_type = type;
+      } else if (owner) {
+        plan.possible = borrowed;
+        if (!plan.possible) return op;
+        const auto result_owner = named_owner(result.owner, test.at);
+        if (*owner != result_owner) plan.compared_owners.emplace(result_owner, *owner);
+      }
+      body_.instance.inspects_return = true;
+      return op;
+    }
+
     CheckedOperation try_statement(const Expression &expr, bool discard_result = false) {
       const auto check_body = [&](const Expression &body) {
         const auto &result = extract(body, discard_result);
@@ -2739,18 +2785,27 @@ class BodyExtraction {
         }
         return op;
       case Kind::conditional: {
-        expect(operand(expr, 0).type == Type::boolean, expr.at, "conditional requires a Boolean operand");
+        const auto &test = *expr.children.front();
+        const bool returning = test.kind == Kind::return_test;
+        if (!returning)
+          expect(operand(expr, 0).type == Type::boolean, expr.at, "conditional requires a Boolean operand");
+        scopes_.emplace_back();
+        const bool possible = !returning || remember(test, bind_return_test(test)).return_test->possible;
         if (discard_iteration_result && guarded_full_scope(expr)) {
-          const auto &call = *expr.children[1];
-          require_executable_expression(call);
-          // The ignored statement result needs no callee type during extraction.
-          call_full_scope(call);
+          if (possible) {
+            const auto &call = *expr.children[1];
+            require_executable_expression(call);
+            // The ignored statement result needs no callee type during extraction.
+            call_full_scope(call);
+          }
+          scopes_.pop_back();
           extract(*expr.children[2]);
           return op;
         }
         auto after_test = supplied_;
-        scopes_.emplace_back();
-        const auto &yes = extract(*expr.children[1], discard_iteration_result);
+        CheckedOperation unselected;
+        unselected.type = Type::never;
+        const auto &yes = possible ? extract(*expr.children[1], discard_iteration_result) : unselected;
         scopes_.pop_back();
         auto after_yes = std::exchange(supplied_, std::move(after_test));
         scopes_.emplace_back();
