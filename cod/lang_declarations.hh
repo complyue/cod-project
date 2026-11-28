@@ -295,8 +295,10 @@ class ModuleBinder {
     else {
       contract.result.type = resolve_type(source.result, &receiver);
       require_ordinary_callable_type(contract.result.type, formal.at);
-      signature_type(receiver, contract.result.type, formal.at, true);
       contract.result.owner = owner_role(source.result_owner, formal.at);
+      const bool aggregate = inline_aggregate_type(contract.result.type) &&
+          program_.bits_payload(contract.result.type) && (source.result_kind == "val" || contract.result.owner);
+      if (!aggregate) signature_type(receiver, contract.result.type, formal.at, true);
       if (contract.result.owner) {
         contract.result.mode = source.result_kind == "ptr" ? ArgumentMode::borrowed_ptr : ArgumentMode::borrowed_ref;
         contract.result.read_only = source.result_const;

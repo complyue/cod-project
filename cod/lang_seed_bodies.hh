@@ -109,7 +109,8 @@ class BodyExtraction {
   using Binding = std::variant<Local, LocalProcedure, ExpiredDeferredBinding>;
   struct HereFormal {
     const CheckedHereContract *contract;
-    std::optional<size_t> owner;
+    std::optional<size_t> offer_owner;
+    std::optional<size_t> result_owner;
     size_t slot;
   };
   struct Capture {
@@ -122,7 +123,8 @@ class BodyExtraction {
     size_t slot;
     ResultContract break_result;
     std::optional<size_t> break_owner;
-    std::optional<size_t> owner;
+    std::optional<size_t> offer_owner;
+    std::optional<size_t> result_owner;
     size_t replay_edge;
     std::optional<SymbolBindings> before_supplier_iteration;
   };
@@ -317,12 +319,13 @@ class BodyExtraction {
 
   static size_t input_owner(size_t role) { return null_target - 1 - role; }
 
-  static std::optional<size_t> here_input_owner(const CheckedHereContract &contract, const Location &at) {
+  std::optional<size_t> here_input_owner(const CheckedHereContract &contract, const Location &at) const {
+    const auto &result = contract.result;
     expect(!contract.labelled && contract.here.empty() &&
            !contract.feedback && !contract.throws_root && contract.throws_categories.empty() &&
-           !contract.result.owner && contract.result.mode == ArgumentMode::value &&
-           (contract.result.type == Type::void_type || scalar_type(contract.result.type)),
-           at, "seed needs ordered here offers and an independent scalar or void result");
+           ((result.mode == ArgumentMode::value && result.type == Type::void_type) ||
+            (declarations_.declarations_.bits_payload(result.type) && (!result.owner || *result.owner))),
+           at, "seed needs ordered here offers and a supported scalar, finite-bits or void result");
     std::optional<size_t> owner;
     for (const auto &offer : contract.inputs) {
       if (offer.mode == ArgumentMode::value && !offer.owner && scalar_type(offer.type)) continue;
@@ -336,7 +339,8 @@ class BodyExtraction {
 
   static Type invocation_type(const CheckedHereContract &contract) {
     Type type{Type::procedure};
-    type.pure_callable = type.value_result = true;
+    type.pure_callable = true;
+    type.value_result = !contract.result.owner;
     for (const auto &offer : contract.inputs) {
       type.parameters.push_back(offer.type);
       type.argument_modes.push_back(offer.mode);
@@ -483,8 +487,8 @@ class BodyExtraction {
            site.at, "seed needs a here body receiving every offer in order");
     outline.parameters = site.definition->parameters;
     const std::string handed_owner = "$here.owner.0";
-    if (outline.here->owner) {
-      outline.owners.push_back(*outline.here->owner);
+    if (outline.here->offer_owner) {
+      outline.owners.push_back(*outline.here->offer_owner);
       outline.owner_parameters.push_back({handed_owner, {}, site.at, false, true});
     }
     for (size_t i = 0; i < offers.size(); ++i) {
@@ -501,7 +505,13 @@ class BodyExtraction {
         parameter.owner = handed_owner;
       } else parameter.declaration_kind = "val";
     }
-    add_outline(std::move(outline), {contract.result.type});
+    ResultContract result{contract.result.type};
+    if (contract.result.owner) {
+      result.mode = contract.result.mode == ArgumentMode::borrowed_ptr ? ResultMode::borrowed_ptr
+                                                                       : ResultMode::borrowed_ref;
+      result.read_only = contract.result.read_only;
+    }
+    add_outline(std::move(outline), std::move(result));
   }
 
   class Frame {
@@ -664,7 +674,14 @@ class BodyExtraction {
     }
 
     size_t borrowed_result_owner(const ResultContract &result, const Location &at, bool from_supplier = false) {
-      if (!delayed_supplier_body() && !from_supplier) return input_owner(owner_role(result.owner, at));
+      if (!delayed_supplier_body() && !from_supplier) {
+        if (body_.outline && body_.outline->here) {
+          const auto owner = capture_owner(body_.outline->here->result_owner.value(), at);
+          body_.instance.frame.owners.try_emplace(owner, std::nullopt);
+          return owner;
+        }
+        return input_owner(owner_role(result.owner, at));
+      }
       // Resolve the owner of the completed signature in its declaring frame.
       const auto &supplier = extraction_.bodies_.at(body_.outline->supplier).instance;
       const auto &roles = extraction_.method(supplier.method).input_owners();
@@ -784,7 +801,9 @@ class BodyExtraction {
 
     bool direct_value_call(const Expression &expr) const {
       const auto &call = ungrouped_expression(expr);
-      return call.kind == Kind::call && body_.instance.operations.at(&call).callee.has_value();
+      if (call.kind != Kind::call) return false;
+      const auto &operation = body_.instance.operations.at(&call);
+      return operation.callee || operation.invokes_here;
     }
 
     void takes_complete_value(const Expression &expr, const CheckedOperation &value, const Type &to) const {
@@ -902,11 +921,13 @@ class BodyExtraction {
       const auto &source = supplier.bindings.at(original.binding);
       const bool delayed_ref = outlined.delayed_defer && (scalar_type(source.type) ||
           (inline_aggregate_type(source.type) && declarations().bits_payload(source.type)));
-      const bool live_view = source.type.kind == Type::array ||
+      const bool feedback_loan = outlined.here && outlined.here->result_owner == original.owner &&
+          declarations().bits_payload(source.type);
+      const bool live_view = source.type.kind == Type::array || feedback_loan ||
           ((supplied_body() || form_.implicit_scope) && source.type.kind == Type::product &&
            declarations().bits_payload(source.type));
       const bool direct = outlined.direct_scope();
-      const bool local_region = (direct || outlined.delayed_defer) &&
+      const bool local_region = (direct || outlined.delayed_defer || feedback_loan) &&
           supplier.frame.region_controllers.contains(original.owner);
       std::optional<ProductPlacement> captured_product;
       if (source.fixed && extraction_.reference_product(source.type)) {
@@ -928,7 +949,7 @@ class BodyExtraction {
                    input.mode == (handle ? ArgumentMode::borrowed_handle : ArgumentMode::borrowed_ref);
           });
       const bool delayed_handle = outlined.delayed_defer && handle && original.place && original.owner > first_symbol_owner;
-      expect((!source.nullable || delayed_ref) &&
+      expect((!source.nullable || delayed_ref || feedback_loan) &&
              (live_view || delayed_ref || captured_product || builder || lexical_text || incoming_loan || delayed_handle ||
               (scalar_type(source.type) && (source.value_binding || source.fixed))),
              expr.at, "seed needs an admitted lexical capture");
@@ -936,7 +957,7 @@ class BodyExtraction {
         expect(source.read_only || (source.fixed && source.requires_initialized), expr.at,
                "seed needs a readonly scalar or fixed scalar reference capture in a live handler");
       expect(!original.owner || original.owner > first_symbol_owner ||
-             (local_region && (source.type.kind == Type::array || captured_product || delayed_ref)), expr.at,
+             (local_region && (source.type.kind == Type::array || captured_product || delayed_ref || feedback_loan)), expr.at,
              "seed has no capture of a locally owned region view");
       const auto role = null_target - 1 - capture_owner(original.owner, expr.at);
       Parameter parameter{expr.text, source.type, expr.at, false, {}};
@@ -948,7 +969,7 @@ class BodyExtraction {
       // retain the slot's declared binding access for arrays.
       if ((live_view || delayed_ref) && !source.value_binding) {
         parameter.caller_place = Parameter::CallerPlace::reference_slot;
-        if (outlined.delayed_defer || outlined.handler || (direct && source.type.kind == Type::array))
+        if (outlined.delayed_defer || outlined.handler || feedback_loan || (direct && source.type.kind == Type::array))
           parameter.fixed_binding = source.fixed;
       }
       if (captured_product) body_.input_products.emplace(input_owner(role), *captured_product);
@@ -1007,17 +1028,20 @@ class BodyExtraction {
       expect(outline.here || outline.direct_scope() || outline.delayed_defer, expr.at,
              "seed has no here formal capture in a lexical procedure");
       const auto &source = found->second;
-      std::optional<size_t> owner;
-      if (source.owner) {
-        owner = capture_owner(*source.owner, expr.at);
-        body_.instance.frame.owners.try_emplace(*owner, std::nullopt);
-      }
+      const auto capture = [&](std::optional<size_t> actual) -> std::optional<size_t> {
+        if (!actual) return {};
+        const auto owner = capture_owner(*actual, expr.at);
+        body_.instance.frame.owners.try_emplace(owner, std::nullopt);
+        return owner;
+      };
       auto rebased = *source.contract;
       for (auto &input : rebased.inputs) if (input.owner) input.owner = 1;
       const auto slot = outline.lexical_here.size();
       outline.lexical_here.push_back({expr.text, invocation_type(rebased), std::move(rebased), {}});
       outline.here_sources.push_back(source.slot);
-      return &here_.emplace(expr.text, HereFormal{source.contract, owner, slot}).first->second;
+      const auto offered = capture(source.offer_owner);
+      const auto returned = capture(source.result_owner);
+      return &here_.emplace(expr.text, HereFormal{source.contract, offered, returned, slot}).first->second;
     }
 
     CheckedOperation invoke_here(const Expression &expr, const HereFormal &formal) {
@@ -1028,6 +1052,12 @@ class BodyExtraction {
       operation.type = formal.contract->result.type;
       operation.operand_type = invocation_type(*formal.contract);
       operation.invokes_here = formal.slot;
+      if (formal.result_owner) {
+        operation.borrowed_result = operation.view = true;
+        operation.owners.insert(*formal.result_owner);
+        operation.read_only = formal.contract->result.read_only;
+        if (formal.contract->result.mode == ArgumentMode::borrowed_ptr) operation.targets.insert(null_target);
+      }
       // Ordinary here inputs have explicit attached suppliers. A forwarded
       // descriptor in a literal comes from that literal's supplier frame.
       // An externally entered frame has no such bound source.
@@ -1039,7 +1069,7 @@ class BodyExtraction {
         if (offer.mode == ArgumentMode::value) takes_value(input, offer.type, at);
         else {
           expect(input.type == offer.type && input.view, at, "here call needs the declared nominal array view");
-          if (single_owner(input, at) != formal.owner)
+          if (single_owner(input, at) != formal.offer_owner)
             fail(at, "borrowed here input has a different actual owner from its contract");
         }
         operation.arguments.push_back({offer.mode, offer.type});
@@ -1050,12 +1080,12 @@ class BodyExtraction {
     CheckedOperation::SuppliedHere supply_here(const Expression &call, const Expression &site, size_t slot,
                                                const CheckedHereContract &contract, std::optional<size_t> owner,
                                                const ResultContract &break_result, std::optional<size_t> break_owner = {},
-                                               bool deferred = false) {
+                                               std::optional<size_t> result_owner = {}, bool deferred = false) {
       expect(!body_.outline, site.at, "seed does not supply a here body from an outlined body");
       expect(bool(site.definition), site.at, "seed needs a supplied here definition");
       auto outlined = outline(*site.definition);
       if (deferred) outlined.deferred_binding_limit = body_.instance.bindings.size();
-      outlined.here = HereSupply{&call, slot, break_result, break_owner, owner, body_.replay_calls.size(),
+      outlined.here = HereSupply{&call, slot, break_result, break_owner, owner, result_owner, body_.replay_calls.size(),
                                  site.definition->supplied_group ? before_iterations_ : std::nullopt};
       const auto target = extraction_.bodies_.size();
       extraction_.add_literal(std::move(outlined), site, contract);
@@ -1252,7 +1282,7 @@ class BodyExtraction {
       }
       if (native.has_here()) {
         const auto &contract = native.contract.here.front();
-        const auto role = here_input_owner(contract, expr.at);
+        const auto role = extraction_.here_input_owner(contract, expr.at);
         expect(role.has_value(), expr.at, "native here loan needs a declared input owner");
         const auto owner = owners.find(*role - 1);
         expect(owner != owners.end(), expr.at, "native here loan needs the prepared actual owner");
@@ -1534,25 +1564,33 @@ class BodyExtraction {
       for (size_t slot = 0; slot < actuals.size(); ++slot) {
         const auto &actual = ungrouped_expression(*actuals[slot]);
         const auto &contract = method.here[slot];
-        std::optional<size_t> owner;
-        if (const auto role = here_input_owner(contract, actual.at)) {
+        const auto prepared_owner = [&](std::optional<size_t> role) -> std::optional<size_t> {
+          if (!role) return {};
           const auto prepared = ordinary_owners.find(*role - 1);
-          expect(prepared != ordinary_owners.end(), actual.at, "here loan needs a prepared actual owner");
-          owner = prepared->second;
-        }
+          expect(prepared != ordinary_owners.end(),
+                 actual.at, "here loan needs a prepared actual owner");
+          return prepared->second;
+        };
+        const auto owner = prepared_owner(extraction_.here_input_owner(contract, actual.at));
+        const auto result_owner = prepared_owner(contract.result.owner);
+        expect(!result_owner || !is_symbol_owner(*result_owner, declarations().symbols.size()),
+               actual.at, "here feedback needs an established ordinary result owner");
         if (actual.kind == Kind::here_body) {
           const auto break_owner = method.result.borrowed() ? std::optional{single_owner(operation, actual.at)}
                                                              : std::nullopt;
           operation.here_arguments.emplace_back(
-              supply_here(call, actual, slot, contract, owner, method.result, break_owner, deferred));
+              supply_here(call, actual, slot, contract, owner, method.result, break_owner, result_owner, deferred));
           continue;
         }
         require_executable_expression(actual);
         const auto *source = actual.kind == Kind::name && !visible_local(actual.text) ? find_here(actual) : nullptr;
         expect(source, actual.at, "seed needs an attached here body or an enclosing here formal");
-        expect(invocation_type(*source->contract) == invocation_type(contract), actual.at,
-               "forwarded here formal has a different invocation contract");
-        expect(source->owner == owner, actual.at, "forwarded here formal has a different actual owner");
+        expect(invocation_type(*source->contract) == invocation_type(contract) &&
+               source->contract->result.mode == contract.result.mode &&
+               source->contract->result.read_only == contract.result.read_only,
+               actual.at, "forwarded here formal has a different invocation contract");
+        expect(source->offer_owner == owner && source->result_owner == result_owner, actual.at,
+               "forwarded here formal has a different actual owner");
         operation.here_arguments.emplace_back(CheckedOperation::ForwardedHere{source->slot});
       }
     }
@@ -2882,6 +2920,19 @@ class BodyExtraction {
       return op;
     }
 
+    bool here_view_result() const {
+      if (!body_.outline || !body_.outline->here) return false;
+      const auto &contract = result_contract();
+      return contract.borrowed() || inline_aggregate_type(*contract.type);
+    }
+
+    static void preserve_view(CheckedOperation &result, const CheckedOperation &view) {
+      result.view = true;
+      result.read_only = view.read_only;
+      result.owners = view.owners;
+      result.targets = view.targets;
+    }
+
     CheckedOperation bind_block_statements(const Expression &expr, size_t first, bool discard_iteration_result) {
       CheckedOperation op;
       for (size_t i = first; i < expr.children.size(); ++i) {
@@ -2916,10 +2967,9 @@ class BodyExtraction {
             }
           }
           op.type = result.type;
-          if (!intermediate && text_type(result.type) && result.view && result.read_only && result.owners.size() == 1) {
-            op.view = op.read_only = true;
-            op.owners = result.owners;
-          }
+          if (!intermediate && result.view &&
+              ((text_type(result.type) && result.read_only && result.owners.size() == 1) || here_view_result()))
+            preserve_view(op, result);
         }
         if (op.type == Type::never) break;
       }
@@ -2945,7 +2995,8 @@ class BodyExtraction {
         op.view = true;
         op.targets.insert(null_target);
         if (!expr.owner_name.empty())
-          op.owners.insert(named_owner(expr.owner_name, expr.at, supplied_group() && !find(expr.owner_name)));
+          op.owners.insert(named_owner(expr.owner_name, expr.at, !find(expr.owner_name) &&
+              (supplied_group() || (body_.outline && body_.outline->here && expr.owner_name != "here"))));
         return op;
       case Kind::name: return name(expr);
       case Kind::symbol: case Kind::touch: return scalar_symbol(expr, selected_symbol(expr));
@@ -3084,10 +3135,17 @@ class BodyExtraction {
         const auto &completes = yes.type == Type::never ? no : yes;
         const auto &other = yes.type == Type::never ? yes : no;
         op.type = completes.type;
-        if (text_type(op.type) && completes.view && completes.read_only && completes.owners.size() == 1 &&
-            (other.type == Type::never || (other.view && other.read_only && other.owners == completes.owners))) {
-          op.view = op.read_only = true;
-          op.owners = completes.owners;
+        if (completes.view && (other.type == Type::never || (other.view && other.owners == completes.owners))) {
+          if (text_type(op.type) && completes.read_only && completes.owners.size() == 1 &&
+              (other.type == Type::never || other.read_only))
+            preserve_view(op, completes);
+          else if (here_view_result()) {
+            preserve_view(op, completes);
+            if (other.type != Type::never) {
+              op.read_only |= other.read_only;
+              op.targets.insert(other.targets.begin(), other.targets.end());
+            }
+          }
         }
         return op;
       }
@@ -3292,10 +3350,15 @@ class BodyExtraction {
         for (size_t i = 0; i < method_->here.size(); ++i) {
           const auto &formal = form_.parameters.at(i);
           const auto &contract = method_->here[i];
-          const auto role = here_input_owner(contract, form_.at);
-          expect(!role || *role <= owners().size(), formal.at, "here declaration has no established owner");
-          const auto owner = role ? std::optional{input_owner(*role - 1)} : std::nullopt;
-          expect(!find(formal.name) && here_.emplace(formal.name, HereFormal{&contract, owner, i}).second,
+          const auto bound_owner = [&](std::optional<size_t> role) -> std::optional<size_t> {
+            if (!role) return {};
+            const auto owner = input_owner(*role - 1);
+            expect(body_.instance.frame.owners.contains(owner), formal.at, "here declaration has no established owner");
+            return owner;
+          };
+          const auto owner = bound_owner(extraction_.here_input_owner(contract, form_.at));
+          const auto result_owner = bound_owner(contract.result.owner);
+          expect(!find(formal.name) && here_.emplace(formal.name, HereFormal{&contract, owner, result_owner, i}).second,
                  formal.at, "duplicate here parameter name");
         }
       } else {
@@ -3309,7 +3372,12 @@ class BodyExtraction {
         const auto &result = *body_.instance.result.type;
         if (end.type != Type::never && result != Type::void_type) {
           expect(form_.supplied_group, form_.at, "seed needs a reachable return for this result");
-          takes_value(end, result, form_.body->at);
+          const auto &tail = *form_.body->children.back();
+          const auto &value = body_.instance.operations.at(&tail);
+          const auto &contract = body_.instance.result;
+          if (contract.borrowed())
+            check_borrowed_result(contract, borrowed_result_owner(contract, tail.at), value, tail.at);
+          else takes_complete_value(tail, value, result);
         }
       } else {
         expect(end.type == Type::void_type || end.type == Type::never,
@@ -3548,7 +3616,7 @@ class BodyExtraction {
       auto &handoff = supplier.instance.operations.at(here->call).here_arguments.at(here->slot);
       supplied = &std::get<CheckedOperation::SuppliedHere>(handoff);
       supplied->lexical_here = std::move(outline.here_sources);
-      scope.here_input_owners = here->owner ? 1 : 0;
+      scope.here_input_owners = here->offer_owner ? 1 : 0;
       supplied->owners.assign(outline.owners.begin() + scope.here_input_owners, outline.owners.end());
       const auto offered = scope.parameters.size();
       std::vector<size_t> positions(offered);

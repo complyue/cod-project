@@ -627,13 +627,15 @@ class LLVMEmission {
     store_place(storage_.at(place), value, storage_formats_.at(place));
   }
   llvm::Value *view_address(llvm::Value *value) { return b_.CreateIntToPtr(b_.CreateExtractValue(value, 0), b_.getPtrTy()); }
-  llvm::Value *pack_view(llvm::Value *address, const Expression &expr, bool returned = false) {
-    const auto &fact = checked_.at(&expr);
-    const auto &type = returned ? fact.operand_type : fact.type;
+  llvm::Value *pack_view(llvm::Value *address, const Type &type) {
     // An untyped null has no target identity.
     auto *identity = b_.getInt32(type.kind == Type::null_ref ? 0u : tag(type));
     auto *value = b_.CreateInsertValue(empty_scalar(), b_.CreatePtrToInt(address, b_.getInt64Ty()), 0);
     return b_.CreateInsertValue(value, identity, 1);
+  }
+  llvm::Value *pack_view(llvm::Value *address, const Expression &expr, bool returned = false) {
+    const auto &fact = checked_.at(&expr);
+    return pack_view(address, returned ? fact.operand_type : fact.type);
   }
   llvm::Value *convert(llvm::Value *value, const Type &from, const Type &to) {
     value = unpack(value, from);
@@ -1497,16 +1499,21 @@ class LLVMEmission {
     prepared.push_back(b_.CreateExtractValue(descriptor, 1));
     return {b_.CreateExtractValue(descriptor, 0), std::move(prepared)};
   }
-  llvm::Value *invoke_prepared_here(llvm::Value *entry, std::span<llvm::Value *const> arguments) {
+  llvm::Value *invoke_prepared_here(llvm::Value *entry, std::vector<llvm::Value *> arguments,
+                                    const CheckedOperation &call) {
+    auto *destination = !call.borrowed_result && inline_aggregate_type(call.type)
+        ? slot(inline_layout(call.type), "here.call.result") : nullptr;
+    if (destination) arguments.push_back(destination);
     auto *signature = llvm::FunctionType::get(outcome_, argument_types(arguments), false);
-    return b_.CreateCall(signature, entry, llvm::ArrayRef(arguments.data(), arguments.size()));
+    llvm::Value *result = b_.CreateCall(signature, entry, arguments);
+    return destination ? b_.CreateInsertValue(result, pack_address(destination), 0) : result;
   }
   llvm::Value *invoke(const Expression &expr, const std::vector<llvm::Value *> &arguments,
                       std::vector<llvm::Value *> *here_sites = nullptr, std::span<llvm::Value *const> current_owners = {}) {
     const auto &fact = checked_.at(&expr);
     if (fact.invokes_here) {
-      const auto prepared = prepare_here_invocation(expr, arguments);
-      return invoke_prepared_here(prepared.entry, prepared.arguments);
+      auto prepared = prepare_here_invocation(expr, arguments);
+      return invoke_prepared_here(prepared.entry, std::move(prepared.arguments), fact);
     }
     if (fact.builtin == BuiltinOperation::reference_swap) return swap_builtin(arguments, BuiltinOperation::reference_swap);
     if (fact.builtin == BuiltinOperation::identity) {
@@ -1903,7 +1910,9 @@ class LLVMEmission {
       return;
     }
     if (fact.invokes_here) {
-      propagate(invoke_prepared_here(saved.front(), std::span(saved).subspan(1)));
+      auto *entry = saved.front();
+      saved.erase(saved.begin());
+      propagate(invoke_prepared_here(entry, std::move(saved), fact));
       return;
     }
     const auto method = program_->instances.at(*fact.callee).method;
@@ -2611,17 +2620,25 @@ class LLVMEmission {
     }
     collect_cleanup(*root, scope);
     const auto effects = save_effects({root});
-    llvm::Value *value = nullptr;
     if (delayed && delayed->binding == "fallback") {
       const auto count = function_->arg_size();
       emit_group_defer_clause(*delayed, function_->getArg(count - 2), function_->getArg(count - 1));
     } else if (delayed && delayed->children.size() > 1)
-      value = emit_finally(*delayed, Projection::value, true);
-    else
-      value = emit_expression(*root, Projection::value, !supplies_value);
-    if (supplies_value && reachable()) {
-      value = convert_value(value, checked_.at(root).type, result);
-      b_.CreateStore(value, completion_.value);
+      emit_finally(*delayed, Projection::value, true);
+    else {
+      const bool borrowed = supplies_value && instance.result.borrowed();
+      const bool aggregate = supplies_value && aggregate_value_result(instance.result);
+      const auto *tail = aggregate ? root->children.back().get() : nullptr;
+      const bool reads_view = tail && checked_.at(tail).view;
+      const auto projection = borrowed || reads_view ? Projection::target : Projection::value;
+      auto *value = emit_expression(*root, projection, !supplies_value);
+      if (supplies_value && reachable()) {
+        if (aggregate) {
+          if (reads_view) value = checked_address(value, *tail, tail->at);
+          save_return(snapshot_return_bits(result, value));
+        } else b_.CreateStore(borrowed ? pack_view(value, result) :
+                              convert_value(value, checked_.at(root).type, result), completion_.value);
+      }
     }
     if (reachable()) {
       if (ordinary_completion && method.source->returns_void_at_end(result)) save_return(empty_scalar());
@@ -4115,8 +4132,10 @@ class LLVMEmission {
         if (!reachable()) return nullptr;
       } else if (!expr.children.empty() && inline_aggregate_type(fact.operand_type) && !fact.borrowed_result) {
         const auto &source = *expr.children.front();
-        auto *input = emit_expression(source, checked_.at(&source).view ? Projection::target : Projection::value);
+        const bool view = checked_.at(&source).view;
+        auto *input = emit_expression(source, view ? Projection::target : Projection::value);
         if (!reachable()) return nullptr;
+        if (view) input = checked_address(input, source, source.at);
         if (fact.here_exit)
           b_.CreateCall(bits_transfer(fact.operand_type), {here_bits(here_destination_), input});
         else value = snapshot_return_bits(fact.operand_type, input);
@@ -4511,7 +4530,7 @@ class LLVMEmission {
     const auto offered = reception.offered;
     const auto places = layout.operands - reception.selected.size();
     const auto handed_owners = inputs.here_input_owners;
-    if (layout.has_result_destination() || layout.here_formals)
+    if (layout.callable_destination || layout.native_borrow_destination || layout.exception_result || layout.here_formals)
       throw std::logic_error("unexpected parameter role in supplied here body");
     // The activation starts with the transfer record. Its address identifies
     // the originating call across every forwarding receiver.
@@ -4546,6 +4565,7 @@ class LLVMEmission {
     std::vector<llvm::Type *> parameters(offered, scalar_);
     parameters.insert(parameters.end(), handed_owners, b_.getPtrTy());
     parameters.push_back(b_.getPtrTy());
+    if (layout.aggregate_destination) parameters.push_back(b_.getPtrTy());
     auto *entry = llvm::Function::Create(llvm::FunctionType::get(outcome_, parameters, false),
         llvm::GlobalValue::InternalLinkage, "cod.here.entry." + std::to_string(id), module_);
     here_entries_.emplace(id, HereEntry{entry, activation, layout.here_group, std::move(delayed_actions)});
@@ -4563,6 +4583,7 @@ class LLVMEmission {
         prepared.push_back(body.CreateLoad(b_.getPtrTy(), body.CreateStructGEP(activation, borrowed, field)));
       }
     }
+    if (layout.aggregate_destination) prepared.push_back(entry->getArg(offered + handed_owners + 1));
     const auto here_begin = layout.here_group + places + layout.owners - handed_owners;
     for (size_t i = 0; i < layout.lexical_here; ++i)
       prepared.push_back(body.CreateLoad(here_, body.CreateStructGEP(activation, borrowed, here_begin + i)));
