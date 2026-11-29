@@ -1204,7 +1204,8 @@ class Parser {
       bool result_const = false;
       std::string result_mode;
       type.target = std::make_shared<Type>(signature_type(result_const, result_mode));
-      if (result_mode == "val" && !numeric(*type.target) && *type.target != Type::boolean)
+      const bool named_procedure_result = !type.pure_callable && type.target->kind == Type::named && !type.target->target;
+      if (result_mode == "val" && !numeric(*type.target) && *type.target != Type::boolean && !named_procedure_result)
         fail(token.at, "seed translation limit: explicit val callable results require a concrete scalar type");
       type.value_result = result_mode != "ref" && result_mode != "ptr" &&
           (result_const || result_mode == "val" || numeric(*type.target) || *type.target == Type::boolean ||

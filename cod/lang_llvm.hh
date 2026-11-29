@@ -3198,7 +3198,9 @@ class LLVMEmission {
     const auto inputs = layout->getNumElements() - replay.size();
     for (unsigned field = 0; field < inputs; ++field)
       arguments.push_back(b_.CreateLoad(layout->getElementType(field), b_.CreateStructGEP(layout, record, field)));
-    if (callee->arg_size() != arguments.size()) throw std::logic_error("invalid scoped effect invocation layout");
+    const auto &call = call_layouts_.at(method);
+    auto *destination = call.aggregate_destination ? slot(value_destination_type(call, instance), "aggregate.result") : nullptr;
+    if (destination) arguments.push_back(destination);
     SavedEffects previous;
     if (expr.kind == Expression::Kind::perform) {
       auto field = inputs;
@@ -3212,9 +3214,10 @@ class LLVMEmission {
     }
     // The raw outcome returns after the selected body's cleanup has run.
     // Restore the caller before propagating any abrupt outcome.
-    auto *result = b_.CreateCall(callee, arguments);
+    auto *result = invoke_prepared_native(callee, arguments);
     restore_effects(previous);
-    return propagate(result);
+    auto *value = propagate(result);
+    return destination ? destination : value;
   }
   llvm::Value *region_address(llvm::Value *owner, llvm::Value *offset, llvm::Value *size) {
     auto address = runtime("cod_lang_region_address", b_.getPtrTy(),

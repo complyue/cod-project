@@ -3067,16 +3067,22 @@ class BodyExtraction {
       }
     }
 
+    Type bind_independent_result(const Form &source) {
+      auto result = resolve_annotation(*source.result_type, source.at);
+      const bool admitted = source.result_kind == "val" ? declarations().bits_payload(result)
+          : source.result_kind.empty() && (scalar_type(result) || result == Type::void_type);
+      expect(admitted, source.at, "seed needs a scalar, void or explicit finite-bits val result");
+      return result;
+    }
+
     CheckedOperation define_local(const Expression &expr) {
       const auto &source = *expr.definition;
       expect(!body_.outline && source.ordinary_procedure() && !source.name.empty() && source.body &&
              !source.operation && !source.c_linkage && !source.symbolic && !source.explicit_captures &&
              source.owner_parameters.empty() && source.type_parameters.empty() && source.throws_types.empty() &&
-             source.result_type && source.result_owner.empty() && source.result_kind.empty(), expr.at,
+             source.result_type && source.result_owner.empty(), expr.at,
              "seed needs a named lexical procedure with a fixed independent signature");
-      const auto result = resolve_annotation(*source.result_type, source.at);
-      expect(result == Type::void_type || scalar_type(result), source.at,
-             "seed needs a scalar or void lexical procedure result");
+      const auto result = bind_independent_result(source);
       expect(std::ranges::find(owners(), source.name, &OwnerParameter::name) == owners().end(), expr.at,
              "seed has no lexical shadow of an owner name");
       const auto definition = extraction_.local_definitions_.size();
@@ -3093,7 +3099,8 @@ class BodyExtraction {
       expect(!symbol.reference && symbol.type && symbol.type->kind == Type::procedure &&
              !symbol.type->pure_callable && symbol.type->target && !symbol.type->variadic &&
              symbol.type->owners.empty() && symbol.type->argument_modes.empty() &&
-             (scalar_type(*symbol.type->target) || *symbol.type->target == Type::void_type),
+             symbol.type->value_result &&
+             (declarations().bits_payload(*symbol.type->target) || *symbol.type->target == Type::void_type),
              expr.at, "seed needs a fixed procedure symbol with independent inputs and result");
       return *symbol.type;
     }
@@ -3104,12 +3111,12 @@ class BodyExtraction {
       const auto &source = *expr.definition;
       expect(!body_.outline && !in_iteration() && source.kind == Form::Kind::procedure && source.body &&
              source.owner_parameters.empty() && source.type_parameters.empty() && !source.explicit_captures &&
-             source.result_type && source.result_owner.empty() && source.result_kind.empty(),
+             source.result_type && source.result_owner.empty(),
              expr.at, "seed needs a live handler in an ordinary procedure frame");
       auto outlined = outline(source);
       outlined.handler = id;
       bind_independent_parameters(outlined);
-      const auto result = resolve_annotation(*source.result_type, source.at);
+      const auto result = bind_independent_result(source);
       expect(result == *contract.target && std::ranges::equal(outlined.parameters, contract.parameters, {},
                  &Parameter::type) && std::ranges::equal(source.throws_types, contract.throws_types, {},
                  [&](const Type &type) { return resolve_annotation(type, source.at); }), expr.at,
