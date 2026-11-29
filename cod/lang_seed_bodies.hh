@@ -84,12 +84,18 @@ class BodyExtraction {
   using Declarations = ModuleBinder::ModuleDeclarations;
   using SymbolBindings = BodyDependencies::Bindings;
 
+  struct PendingCallInputs {
+    std::vector<CheckedArgument> arguments;
+    std::optional<std::vector<const Expression *>> sources;
+    std::vector<size_t> order;
+  };
+
   struct BoundCall {
     const Expression *site;
     size_t callee;
     std::map<size_t, Allocator> owners;
     bool installs_handler = false;
-    std::optional<std::vector<CheckedArgument>> pending_result_arguments = {};
+    std::unique_ptr<const PendingCallInputs> pending_inputs = {};
     const CheckedFamily *family = nullptr;
     SymbolBindings supplied = {};
     std::optional<Type> result_destination = {};
@@ -2243,7 +2249,7 @@ class BodyExtraction {
       const auto callee = extraction_.bodies_.size();
       extraction_.add_outline(outline(source), {});
       BoundCall edge{&expr, callee, {}};
-      edge.pending_result_arguments.emplace();
+      edge.pending_inputs = std::make_unique<PendingCallInputs>();
       edge.supplied = supplied_;
       edge.result_destination = std::move(destination);
       body_.calls.push_back(std::move(edge));
@@ -2657,7 +2663,7 @@ class BodyExtraction {
       const bool prepared_owner = prepares_reference_owner(source, arg, mode);
       const CheckedArgument argument{mode, formal, parameter.selects_caller_ref_slot(), prepared_owner, reference};
       if (prepared_owner)
-        expect(target.result.type && !region_receiver && target.here.empty() &&
+        expect(!region_receiver && target.here.empty() &&
                !parameter.selects_caller_place() && (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref ||
                (mode == ArgumentMode::borrowed_ptr && arg.prepared_reference)),
                source.at, "seed needs a direct ordinary borrow of the prepared reference");
@@ -2680,8 +2686,6 @@ class BodyExtraction {
           expect(!body_.instance.bindings.at(*arg.binding).nullable, at,
                  "a non-null caller-place formal requires a ref slot");
         }
-        if (arg.prepared_reference)
-          expect(!deferred, at, "seed needs a synchronous call for a prepared reference");
         std::optional<size_t> owner;
         if (!prepared_owner)
           owner = materialized_exception(formal) && arg.exception_owner ? exception_storage_owner(*arg.exception_owner)
@@ -2925,7 +2929,7 @@ class BodyExtraction {
       }
       if (form_.kind == Form::Kind::function && definition.source->kind != Form::Kind::function)
         fail(expr.at, "a function cannot invoke a procedure");
-      const bool allow_omitted_void = (intermediate_statement || deferred) && result_contract().type &&
+      const bool allow_omitted_void = (deferred || (intermediate_statement && result_contract().type)) &&
           !region_receiver && !expr.has_here_body();
       if (!definition.type_parameters.empty() || std::ranges::any_of(definition.parameters, nominal_application) ||
           (definition.result.type && nominal_application(*definition.result.type))) {
@@ -2982,7 +2986,8 @@ class BodyExtraction {
       edge.owners = call_allocators(target, loans);
       if (!target.result.type) {
         if (edge.deferred_to_supplier) require_supplier_defer_arguments(expr, op);
-        edge.pending_result_arguments.emplace(std::move(op.arguments));
+        edge.pending_inputs = std::make_unique<PendingCallInputs>(
+            std::move(op.arguments), std::move(op.argument_sources), std::move(op.argument_order));
         body_.calls.push_back(std::move(edge));
         return {};
       }
@@ -9129,7 +9134,7 @@ class BodyExtraction {
       for (const auto &pending : body.case_returns)
         apply_case_return(body.instance, pending, cases.at({i, pending.site}));
       for (const auto &call : body.calls) {
-        if (call.pending_result_arguments) {
+        if (call.pending_inputs) {
           const auto target = bodies_[call.callee].instance.method;
           CheckedOperation operation;
           operation.type = results.at(target).operand_type();
@@ -9142,7 +9147,9 @@ class BodyExtraction {
           if (body.scope_feedback == call.site)
             body.instance.operations.at(body.outline->source->body.get()).type = operation.type;
           operation.callee = call.callee;
-          operation.arguments = *call.pending_result_arguments;
+          operation.arguments = call.pending_inputs->arguments;
+          operation.argument_sources = call.pending_inputs->sources;
+          operation.argument_order = call.pending_inputs->order;
           if (!body.instance.operations.emplace(call.site, std::move(operation)).second)
             throw std::logic_error("pending call already has a typed operation");
         }
