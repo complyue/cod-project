@@ -146,7 +146,6 @@ struct CheckedOperation {
   std::optional<size_t> region_holder;
   // Interpret the selected owner's word as a region controller for this operation.
   bool regional_storage = false;
-  std::optional<size_t> regional_sum_holder;
   bool allocates_scalar_field = false;
   std::vector<size_t> region_initializers;
   struct NativeAcquisition {
@@ -198,7 +197,6 @@ struct CheckedOperation {
   std::optional<size_t> here_materialization_owner;
   std::shared_ptr<const std::map<size_t, OwnerAllocator>> allocator_arguments;
   std::optional<SumConstructor> sum_constructor;
-  bool invokes_regional_initializer = false;
   bool invokes_exception_initializer = false;
   std::vector<size_t> sum_initializers;
   CasePattern case_pattern;
@@ -299,7 +297,6 @@ struct CheckedSum {
   struct Alternative {
     const SumAlternative *source;
     std::vector<CheckedSchema::Field> fields;
-    std::vector<size_t> initializers = {};
   };
   const Form *source;
   std::vector<Alternative> alternatives;
@@ -447,7 +444,7 @@ struct CheckedMethod {
   const Form *source = nullptr;
   std::string operation; // Semantic operation identity, independent of the local alias.
   size_t module = 0, interpretation = 0, definition = null_target;
-  std::optional<SumConstructor> regional_initializer;
+  std::optional<SumConstructor> sum_initializer;
   std::optional<size_t> exception_initializer;
   bool product_initializer = false;
   std::optional<size_t> family;

@@ -2923,7 +2923,7 @@ class LLVMEmission {
                                : method.source->body.get();
     const auto &at = delayed ? delayed->at : method.source->at;
     const auto &result = *instance.result.type;
-    const bool ordinary_completion = !delayed && !method.regional_initializer;
+    const bool ordinary_completion = !delayed;
     const bool supplies_value = method.here_group && result != Type::void_type;
     auto *outer_native = native_effect_scope_;
     Scope scope{scope_, block("scope.cleanup"), slot(b_.getPtrTy(), "defer.head"), {}};
@@ -4122,51 +4122,17 @@ class LLVMEmission {
     auto *element = inline_layout(shape.element);
     return b_.CreateGEP(element, array_data(view, element), index);
   }
-  llvm::Value *emit_regional_initializer(const Expression &expr, llvm::Value *destination, size_t written) {
-    using Plan = std::tuple<size_t, size_t, size_t, std::optional<size_t>>;
-    const auto &operation = checked_.at(&expr);
-    const auto constructor = *operation.sum_constructor;
-    {
-      const Plan plan = Plan{constructor.sum, constructor.alternative, *operation.regional_sum_holder, operation.callee};
-      const auto [sum, alternative, holder, callee] = plan;
-      const SumConstructor constructor{sum, alternative};
-      const auto &description = program_->sums.at(sum).alternatives.at(alternative);
-      std::vector<llvm::Value *> arguments;
-      for (size_t i = 0; i < written; ++i) {
-        auto *value = prepare_argument(expr, i);
-        if (!reachable()) return nullptr;
-        arguments.push_back(value);
-      }
-      if (!callee) throw std::logic_error("reachable regional initializer without a checked body");
-
-      // The frame uses ordinary reference slots. Their selections become
-      // relative locators only after the initializer and its cleanup return.
-      std::vector<std::pair<llvm::AllocaInst *, llvm::Value *>> edges;
-      for (size_t i = 0; i < description.fields.size(); ++i) {
-        const auto &field = description.fields[i];
-        auto *address = sum_field_address(destination, constructor, i);
-        llvm::Value *supplied = address;
-        if (field.stores_target()) {
-          auto *selection = slot(b_.getPtrTy(), "initializer.reference");
-          b_.CreateStore(null_pointer(), selection);
-          edges.emplace_back(selection, address);
-          supplied = selection;
-        }
-        auto *view = b_.CreateInsertValue(empty_scalar(), b_.CreatePtrToInt(supplied, b_.getInt64Ty()), 0);
-        arguments.push_back(b_.CreateInsertValue(view, b_.getInt32(tag(field.type)), 1));
-      }
-      const auto method = program_->instances.at(*callee).method;
-      auto *entry = methods_.at(method);
-      propagate(native_call(expr, entry, method, std::move(arguments)));
-      if (checked_.at(&expr).type == Type::never) {
-        b_.CreateUnreachable();
-        return nullptr;
-      }
-      auto *owner = load(storage_.at(holder));
-      for (const auto &[selection, field] : edges)
-        b_.CreateStore(regional_locator(owner, load(selection)), field);
-      return destination;
+  void emit_sum_initializer(const Expression &expr, llvm::Value *destination,
+                            std::vector<llvm::Value *> arguments) {
+    const auto &fact = checked_.at(&expr);
+    const auto constructor = *fact.sum_constructor;
+    const auto &alternative = program_->sums.at(constructor.sum).alternatives.at(constructor.alternative);
+    for (size_t index = 0; index < alternative.fields.size(); ++index) {
+      auto *field = sum_field_address(destination, constructor, index, fact.regional_storage);
+      arguments.push_back(pack_view(field, alternative.fields[index].type));
     }
+    const auto method = program_->instances.at(fact.callee.value()).method;
+    propagate(native_call(expr, methods_.at(method), method, std::move(arguments)));
   }
   void emit_product_initializer(const Expression &expr, llvm::Value *destination,
                                 llvm::StructType *layout, llvm::Value *region) {
@@ -4562,12 +4528,6 @@ class LLVMEmission {
       }
       return empty_scalar();
     }
-    case K::init_reserved: {
-      auto *destination = emit_expression(*expr.children.front(), Projection::target);
-      if (!reachable()) return nullptr;
-      emit_regional_initializer(expr, destination, expr.children.size() - 1);
-      return reachable() ? empty_scalar() : nullptr;
-    }
     case K::transfer: case K::rebind: {
       if (fact.rebind_native_handle) {
         auto *destination = storage_.at(*fact.place);
@@ -4690,22 +4650,6 @@ class LLVMEmission {
         if (!read) return member;
         return discard ? empty_scalar() : load_place(checked_address(member, expr, expr.at), expr);
       }
-      if (fact.regional_sum_holder) {
-        const auto &parent = *expr.children.front();
-        auto *address = emit_expression(parent, Projection::target);
-        if (!reachable()) return nullptr;
-        const auto constructor = fact.sum_constructor.value();
-        const auto field = fact.product_field.value();
-        auto *slot = sum_field_address(address, constructor, field);
-        const auto &description = program_->sums.at(constructor.sum).alternatives.at(constructor.alternative).fields.at(field);
-        llvm::Value *target = slot;
-        if (description.stores_target()) {
-          auto *owner = load(storage_.at(*fact.regional_sum_holder));
-          auto *offset = b_.CreateLoad(b_.getInt64Ty(), slot);
-          target = regional_target(owner, offset, sum_layout(description.type.identity).storage);
-        }
-        return !read ? target : discard ? empty_scalar() : load_place(target, expr);
-      }
       if (fact.sum_constructor && fact.product_field) {
         const auto &parent = *expr.children.front();
         auto *address = emit_expression(parent, Projection::target);
@@ -4771,46 +4715,43 @@ class LLVMEmission {
       return emit_attached_native_handle(expr);
     case K::make_object: {
       if (fact.operand_type.kind == Type::array) return emit_array_construction(expr, discard);
-      if (fact.regional_sum_holder) {
-        const auto constructor = fact.sum_constructor.value();
-        auto *owner = load(storage_.at(*fact.regional_sum_holder));
-        const auto &layout = sum_layout(constructor.sum);
-        auto *address = reserve_regional_row(owner, layout.storage, expr.at);
-        const auto tag = layout.alternatives.at(constructor.alternative).tag;
-        b_.CreateStore(integer(tag), b_.CreateStructGEP(layout.storage, address, 0));
-        if (fact.invokes_regional_initializer && reachable())
-          address = emit_regional_initializer(expr, address, expr.children.size());
-        if (!reachable()) return nullptr;
-        return discard ? empty_scalar() : address;
-      }
       if (fact.sum_constructor) {
         const auto constructor = *fact.sum_constructor;
         const auto &layout = sum_layout(constructor.sum, fact.regional_storage);
         auto *owner = fact.regional_storage ? selected_owner(expr) : nullptr;
-        auto *address = allocate_aggregate(expr, layout.storage, owner);
-        const auto items = expr.initializer_items();
-        const auto &alternative = program_->sums.at(constructor.sum).alternatives.at(constructor.alternative);
-        const bool positional = alternative.source->positional;
-        for (size_t i = 0; i < fact.sum_initializers.size(); ++i) {
-          const auto &item = *items[i];
-          const auto &input = positional ? item : *item.children.back();
-          const auto index = fact.sum_initializers[i];
-          const auto &member = alternative.fields.at(index);
-          const auto &type = member.type;
-          auto *field = sum_field_address(address, constructor, index, fact.regional_storage);
-          if (member.direct_text_place()) {
-            emit_text_transfer(item, field);
-            if (!reachable()) return nullptr;
-            continue;
-          }
-          const bool aggregate = inline_aggregate_type(type);
-          auto *value = emit_expression(input, aggregate ? Projection::target : Projection::value);
+        // The admitted sum ctor uses a destination in the lexical frame.
+        auto *address = expr.constructor_arguments ? storage_.at(fact.place.value())
+                                                  : allocate_aggregate(expr, layout.storage, owner);
+        if (expr.constructor_arguments) {
+          auto arguments = prepare_arguments(expr);
           if (!reachable()) return nullptr;
-          if (aggregate) b_.CreateCall(bits_transfer(type), {field, checked_address(value, input, input.at)});
-          else {
-            const auto &source = checked_.at(&input).type;
-            if (source != type) value = convert_value(value, source, type);
-            store_place(field, value, StorageFormat{type});
+          emit_sum_initializer(expr, address, std::move(arguments));
+          if (!reachable()) return nullptr;
+        } else {
+          const auto items = expr.initializer_items();
+          const auto &alternative = program_->sums.at(constructor.sum).alternatives.at(constructor.alternative);
+          const bool positional = alternative.source->positional;
+          for (size_t i = 0; i < fact.sum_initializers.size(); ++i) {
+            const auto &item = *items[i];
+            const auto &input = positional ? item : *item.children.back();
+            const auto index = fact.sum_initializers[i];
+            const auto &member = alternative.fields.at(index);
+            const auto &type = member.type;
+            auto *field = sum_field_address(address, constructor, index, fact.regional_storage);
+            if (member.direct_text_place()) {
+              emit_text_transfer(item, field);
+              if (!reachable()) return nullptr;
+              continue;
+            }
+            const bool aggregate = inline_aggregate_type(type);
+            auto *value = emit_expression(input, aggregate ? Projection::target : Projection::value);
+            if (!reachable()) return nullptr;
+            if (aggregate) b_.CreateCall(bits_transfer(type), {field, checked_address(value, input, input.at)});
+            else {
+              const auto &source = checked_.at(&input).type;
+              if (source != type) value = convert_value(value, source, type);
+              store_place(field, value, StorageFormat{type});
+            }
           }
         }
         const auto tag = layout.alternatives.at(constructor.alternative).tag;

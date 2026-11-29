@@ -57,6 +57,8 @@ class ModuleBinder {
     std::map<std::string, Type> types;
     std::map<std::string, EnumValue> enum_members;
     std::map<std::string, VisibleSumConstructor> constructors;
+    using SumInitializers = std::map<size_t, std::vector<size_t>>;
+    std::map<size_t, SumInitializers> sum_initializers;
     std::map<size_t, std::set<size_t>> generic_sum_initializers;
     bool binds_other_than_enum_member(const std::string &name) const {
       return callables.contains(name) || native_operations.contains(name) || symbols.contains(name) ||
@@ -68,7 +70,8 @@ class ModuleBinder {
       std::optional<size_t> family;
       Type type;
       std::optional<size_t> native_operation = {};
-      std::set<size_t> sum_initializers = {};
+      SumInitializers sum_initializers = {};
+      std::set<size_t> generic_sum_initializers = {};
       bool operator==(const Resource &) const = default;
     };
     struct SelectedMember {
@@ -648,9 +651,17 @@ class ModuleBinder {
     if (nature && publication_nature(resource) != nature)
       fail(form.at, "symbolic resource kind does not match its publication");
     if (resource.kind == Resource::Kind::type && resource.type.kind == Type::sum_template &&
-        !resource.sum_initializers.empty()) {
+        !resource.generic_sum_initializers.empty()) {
       auto &initializers = module_names().generic_sum_initializers[resource.type.identity];
-      initializers.insert(resource.sum_initializers.begin(), resource.sum_initializers.end());
+      initializers.insert(resource.generic_sum_initializers.begin(), resource.generic_sum_initializers.end());
+    }
+    if (resource.kind == Resource::Kind::type && resource.type.kind == Type::sum && !resource.sum_initializers.empty()) {
+      auto &initializers = module_names().sum_initializers[resource.type.identity];
+      for (const auto &[alternative, methods] : resource.sum_initializers) {
+        auto &selected = initializers[alternative];
+        for (const auto method : methods)
+          if (std::ranges::find(selected, method) == selected.end()) selected.push_back(method);
+      }
     }
     if (form.selected_members) {
       select_resource_members(resource, *form.selected_members, form.at,
@@ -788,6 +799,10 @@ class ModuleBinder {
         if (resource.type.kind == Type::sum_template) {
           const auto initializers = module_names().generic_sum_initializers.find(resource.type.identity);
           if (initializers != module_names().generic_sum_initializers.end())
+            resource.generic_sum_initializers = initializers->second;
+        } else if (resource.type.kind == Type::sum) {
+          const auto initializers = module_names().sum_initializers.find(resource.type.identity);
+          if (initializers != module_names().sum_initializers.end())
             resource.sum_initializers = initializers->second;
         }
       } else if (const auto native = module_names().native_operations.find(form->name); native != module_names().native_operations.end()) {
@@ -1022,19 +1037,25 @@ class ModuleBinder {
     program_.methods.push_back(std::move(method));
   }
 
-  std::optional<SumConstructor> regional_initializer(const Form &form) const {
+  std::optional<SumConstructor> sum_initializer(const Form &form) const {
     if (form.symbolic || form.operation) return {};
     const auto selected = module_names().constructors.find(form.name);
     if (selected == module_names().constructors.end() || selected->second.generic) return {};
     const SumConstructor constructor{selected->second.nominal, selected->second.alternative};
     const auto &sum = program_.sums.at(constructor.sum);
-    if (!sum.regional_only)
-      implementation_gap(form.at, "initializer overload on a finite-bits sum");
     if (sum.module != module_ || form.c_linkage || form.exporting || !form.body ||
-        !form.type_parameters.empty() || form.owner_parameters.size() != 1 ||
-        form.owner_parameters.front().read_only ||
+        !form.type_parameters.empty() || form.owner_parameters.size() > 1 ||
+        (form.owner_parameters.empty() ? form.result_type.has_value() || sum.regional_only
+                                      : form.owner_parameters.front().read_only) ||
         (!form.parameters.empty() && form.parameters.front().here))
-      implementation_gap(form.at, "initializer outside the local regional sum constructor profile");
+      implementation_gap(form.at, "initializer outside the defining CoD sum constructor profile");
+    if (!sum.regional_only) {
+      const auto &alternative = sum.alternatives.at(constructor.alternative);
+      if (alternative.source->positional || std::ranges::any_of(alternative.fields, [](const auto &field) {
+            return field.stores_target() || !scalar_type(field.type);
+          }))
+        implementation_gap(form.at, "sum constructors need labeled direct scalar fields in this profile");
+    }
     return constructor;
   }
 
@@ -1861,7 +1882,7 @@ class ModuleBinder {
           continue;
         }
       }
-      const auto constructor = regional_initializer(*form);
+      const auto constructor = sum_initializer(*form);
       for (const auto &parameter : form->parameters)
         if (parameter.not_init_ref && !constructor)
           implementation_gap(*parameter.not_init_ref, "not init ref outside a regional sum initializer");
@@ -1913,7 +1934,7 @@ class ModuleBinder {
       prepared.source = form;
       prepared.operation = operation;
       prepared.module = module_;
-      prepared.regional_initializer = constructor;
+      prepared.sum_initializer = constructor;
       for (const auto &p : form->type_parameters) prepared.type_parameters.push_back(p.name);
       const auto resolve_signature = [&](const Type &type) { return resolve_type(type, &prepared); };
       const bool owns_exception_result = form->result_type && form->result_type->kind == Type::exception_holder;
@@ -1935,10 +1956,9 @@ class ModuleBinder {
         implementation_gap(form->at, "a source-attachment method requires a generator result contract");
       const bool handle_result = form->result_kind == "handle";
       if (constructor) {
-        const auto &owner = form->owner_parameters.front().name;
         if (form->result_type &&
             (resolve_signature(*form->result_type) != sum_type(constructor->sum) ||
-             form->result_owner != owner || form->result_const ||
+             form->result_owner != form->owner_parameters.front().name || form->result_const ||
              (!form->result_kind.empty() && form->result_kind != "ref")))
           fail(form->at, "initializer result must be a writable reference to its sum in the destination owner");
         prepared.result.type = Type::void_type;
@@ -2010,7 +2030,7 @@ class ModuleBinder {
       if (constructor) for (const auto &field : sum_alternative(*constructor).fields) {
         if (!field.stores_target() && !scalar_type(field.type))
           implementation_gap(field.source->at, "an inline aggregate field in a regional sum initializer");
-        if ((!field.stores_target() && readonly_field(field)) ||
+        if ((!field.stores_target() && readonly_field(field) && program_.sums.at(constructor->sum).regional_only) ||
             (field.stores_target() && field.source->fixed_binding))
           implementation_gap(field.source->at, "a fixed field in a regional sum initializer");
         if (owners.contains(field.source->name))
@@ -2025,6 +2045,8 @@ class ModuleBinder {
         if (form->supplied_scope) continue; // The selected receiver supplies this signature.
         if (!parameter.owner.empty() && !owners.contains(parameter.owner)) fail(parameter.at, "unknown parameter owner '" + parameter.owner + "'");
         if (parameter.automatic_conversion) implementation_gap(parameter.at, "automatic parameter conversion contract");
+        if (constructor && (parameter.declaration_kind == "handle" || argument_mode(parameter) == ArgumentMode::owning_exception))
+          implementation_gap(parameter.at, "argument outside the direct sum initializer profile");
         if (parameter.selects_caller_ref_slot()) {
           const auto type = resolve_signature(parameter.type);
           if (type.kind != Type::array || parameter.owner.empty() || parameter.read_only || parameter.fixed_binding)
@@ -2067,10 +2089,11 @@ class ModuleBinder {
           const auto &argument = prepared.parameters.back();
           const bool independent = mode == ArgumentMode::value && scalar_type(argument) && parameter.owner.empty();
           const bool identity = mode == ArgumentMode::borrowed_ref && parameter.not_init_ref &&
-              argument == sum_type(constructor->sum) &&
+              program_.sums.at(constructor->sum).regional_only && argument == sum_type(constructor->sum) &&
+              !form->owner_parameters.empty() &&
               parameter.owner == form->owner_parameters.front().name;
           if (parameter.variadic || parameter.selects_caller_place() || (!independent && !identity))
-            implementation_gap(parameter.at, "argument outside the direct regional sum initializer profile");
+            implementation_gap(parameter.at, "argument outside the direct sum initializer profile");
         }
         if (!parameter.selects_caller_place() && text_type(prepared.parameters.back()) &&
             (mode != ArgumentMode::borrowed_ref || !parameter.read_only))
@@ -2137,6 +2160,18 @@ class ModuleBinder {
           fail(form->at, "symbolic procedure definition requires a procedure symbol");
       }
       if (form->body) prepared.definition = program_.methods.size();
+      if (constructor) {
+        auto &initializers = module_names().sum_initializers[constructor->sum][constructor->alternative];
+        for (const auto other : initializers) {
+          const auto &definition = program_.methods[other];
+          if (implies(prepared, definition) && implies(definition, prepared) &&
+              same_access(prepared, definition) && implies_owners(prepared, definition) && implies_owners(definition, prepared))
+            fail(form->at, "duplicate initializer signature for '" + form->name + "'");
+        }
+        initializers.push_back(program_.methods.size());
+        program_.methods.push_back(std::move(prepared));
+        continue;
+      }
       if (symbol) {
         const auto selection = module_names().selected_symbols.find(form->name);
         if (selection != module_names().selected_symbols.end() && !selection->second.grants_extension)
@@ -2165,20 +2200,6 @@ class ModuleBinder {
         continue;
       }
       const auto id = program_.methods.size();
-      if (constructor) {
-        auto &initializers = program_.sums.at(constructor->sum).alternatives.at(constructor->alternative).initializers;
-        for (const auto other : initializers) {
-          const auto &definition = program_.methods[other];
-          if (implies(prepared, definition) && implies(definition, prepared) &&
-              same_access(prepared, definition) && implies_owners(prepared, definition) && implies_owners(definition, prepared))
-            fail(form->at, "duplicate initializer signature for '" + form->name + "'");
-        }
-        // The alternative selects the initializer family. A bare ordinary
-        // call cannot enter a body with unbound destination fields.
-        program_.methods.push_back(std::move(prepared));
-        initializers.push_back(id);
-        continue;
-      }
       if (form->c_linkage) {
         if (!scalar_type(*prepared.result.type) && *prepared.result.type != Type::void_type)
           implementation_gap(form->at, "C entry results other than direct scalars or void");

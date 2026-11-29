@@ -429,6 +429,7 @@ struct Expression {
         (exception_placement == ExceptionPlacement::capacity || exception_placement == ExceptionPlacement::cause))
       return std::span(children).first(children.size() - 1);
     if (kind != Kind::make_object && (kind != Kind::make_region || !annotation)) return children;
+    if (kind == Kind::make_object && constructor_arguments) return children;
     const auto *block = construction_initializer();
     if (!block) return {};
     return block->children;
