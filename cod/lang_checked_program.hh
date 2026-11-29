@@ -127,7 +127,12 @@ struct CheckedOperation {
   Type type;
   Type operand_type;
   std::optional<size_t> symbol;
-  bool installs_handler = false;
+  std::optional<size_t> installs_handler;
+  struct HandlerInvocation {
+    // Without a local plan, dispatch on the pinned activation record.
+    std::optional<size_t> plan;
+  };
+  std::optional<HandlerInvocation> invokes_handler;
   bool publishes_effect = true;
   std::optional<size_t> callee;
   std::optional<size_t> place;
@@ -508,12 +513,12 @@ struct CheckedMethod {
 struct ScopedHandlerTarget {
   enum Kind { frame, family } kind;
   size_t id;
-  bool operator==(const ScopedHandlerTarget &) const = default;
 };
 
 struct ScopedHandlerPlan {
   ScopedHandlerTarget target;
   std::set<size_t> replay;
+  std::optional<size_t> ambient_callee;
 };
 
 struct CheckedSymbol {
@@ -521,7 +526,7 @@ struct CheckedSymbol {
   bool intrinsic_print = false;
   std::string name;
   std::optional<SymbolReference> reference = {};
-  std::optional<ScopedHandlerPlan> handler = {};
+  std::vector<size_t> ambient_handlers = {};
   std::optional<Location> declaration = {};
   std::optional<size_t> reference_region = {};
   bool region_resource() const { return type && type->kind == Type::region; }
@@ -606,6 +611,7 @@ struct CheckedProgram {
   std::vector<CheckedNativeEntry> native_entries;
   std::vector<CheckedNativeOperation> native_operations;
   std::vector<CheckedSymbol> symbols;
+  std::vector<ScopedHandlerPlan> handler_plans;
   std::deque<CheckedFamily> families;
   std::vector<std::unique_ptr<Expression>> scope_operands;
   std::vector<Expr> generated_here_bodies;

@@ -396,7 +396,7 @@ class BodyExtraction {
   };
   struct LexicalScope {
     std::map<std::string, Binding> names;
-    std::map<size_t, ScopedHandlerTarget> handlers;
+    std::map<size_t, size_t> handlers;
     std::set<size_t> moved_exceptions;
     // An ordinary group tracks control locally but its names belong to the enclosing scope.
     bool grouped = false;
@@ -497,7 +497,14 @@ class BodyExtraction {
   std::map<size_t, size_t> sum_initializers_;
   std::deque<BoundBody> bodies_;
   std::vector<LocalDefinition> local_definitions_;
-  std::map<size_t, ScopedHandlerTarget> installed_handlers_;
+  struct BoundHandler {
+    ScopedHandlerTarget target;
+    std::optional<size_t> ambient_callee = {};
+  };
+  std::vector<BoundHandler> handlers_;
+  std::map<std::tuple<size_t, ScopedHandlerTarget::Kind, size_t>, size_t> handler_ids_;
+  std::map<size_t, std::vector<size_t>> installed_handlers_;
+  std::map<size_t, const Location *> ambient_demands_;
   size_t generated_methods_ = 0;
 
   explicit BodyExtraction(Declarations &declarations)
@@ -818,6 +825,38 @@ class BodyExtraction {
              "seed needs one placement per owner role of an ordinary body");
     }
     return row->second;
+  }
+
+  void bind_ambient_target(size_t plan, const Location &at) {
+    auto &row = handlers_.at(plan);
+    if (row.target.kind == ScopedHandlerTarget::frame) row.ambient_callee = row.target.id;
+    else {
+      const auto &family = declarations_.declarations_.families.at(row.target.id);
+      expect(family.methods.size() == 1, at,
+             "seed needs one exact fixed method in every possible ambient handler view");
+      row.ambient_callee = demand_body(family.methods.front(), at);
+    }
+  }
+
+  void demand_ambient_handler(size_t symbol, const Location &at) {
+    if (!ambient_demands_.try_emplace(symbol, &at).second) return;
+    const auto installed = installed_handlers_.find(symbol);
+    if (installed == installed_handlers_.end()) return;
+    for (const auto plan : installed->second) bind_ambient_target(plan, at);
+  }
+
+  size_t bind_handler_plan(size_t symbol, ScopedHandlerTarget target, bool executable) {
+    const auto [row, added] = handler_ids_.try_emplace({symbol, target.kind, target.id}, handlers_.size());
+    const auto plan = row->second;
+    if (added) {
+      handlers_.push_back({target});
+      if (executable) {
+        installed_handlers_[symbol].push_back(plan);
+        if (const auto demand = ambient_demands_.find(symbol); demand != ambient_demands_.end())
+          bind_ambient_target(plan, *demand->second);
+      }
+    }
+    return plan;
   }
 
   size_t demand_direct_body(size_t method_id, const Location &at, OwnerPlacements placements) {
@@ -3215,10 +3254,7 @@ class BodyExtraction {
     }
 
     CheckedOperation publish_handler(const Expression &expr, size_t id, ScopedHandlerTarget target) {
-      if (executable_) {
-        const auto [layout, added] = extraction_.installed_handlers_.try_emplace(id, target);
-        expect(added || layout->second == target, expr.at, "seed needs one live handler layout per symbol");
-      }
+      const auto plan = extraction_.bind_handler_plan(id, target, executable_);
       if (target.kind == ScopedHandlerTarget::frame) {
         BoundCall edge{&expr, target.id, {}, true};
         edge.supplied = supplied_;
@@ -3227,16 +3263,22 @@ class BodyExtraction {
         body_.replay_families.push_back({target.id, supplied_});
         body_.handler_installations.push_back(&expr);
       }
-      scopes_.back().handlers.insert_or_assign(id, target);
+      // Ordinary groups do not restore TLS. A different installation in a
+      // nested group can invalidate an enclosing static plan after the join.
+      for (auto &scope : std::span(scopes_).first(scopes_.size() - 1)) {
+        if (const auto prior = scope.handlers.find(id); prior != scope.handlers.end() && prior->second != plan)
+          scope.handlers.erase(prior);
+      }
+      scopes_.back().handlers.insert_or_assign(id, plan);
       CheckedOperation op;
       op.symbol = id;
-      op.installs_handler = true;
+      op.installs_handler = plan;
       return op;
     }
 
     CheckedOperation install_handler(const Expression &expr) {
       const auto id = selected_symbol(expr);
-      expect(!body_.outline && !in_iteration(), expr.at,
+      expect(!in_iteration() && (!body_.outline || (!expr.definition && direct_scope_body())), expr.at,
              "seed needs a live handler in an ordinary procedure frame");
       if (!expr.definition) {
         return publish_handler(expr, id, {ScopedHandlerTarget::family, named_procedure_family(expr, id)});
@@ -3278,14 +3320,24 @@ class BodyExtraction {
       const auto &contract = handler_contract(id, expr);
       const auto active = std::ranges::find_if(scopes_.rbegin(), scopes_.rend(),
           [&](const auto &scope) { return scope.handlers.contains(id); });
-      expect(active != scopes_.rend(), expr.at, "seed needs a selected live handler in the current invocation");
-      const auto target = active->handlers.at(id);
       expect(expr.children.size() == contract.parameters.size() && !expr.has_here_body(), expr.at,
              "live handler invocation needs its declared positional arguments");
       CheckedOperation op;
       op.symbol = id;
       op.type = *contract.target;
       bind_bits_result(op.type, op);
+      op.invokes_handler.emplace();
+      if (active == scopes_.rend() || deferred_binding_limit_) {
+        if (!prepare_independent_arguments(expr, contract.parameters, op)) return op;
+        // An ambient selector may name a live activation outside this frame.
+        // It has no replay inventory until that dependency is represented.
+        if (!body_.unbound_replay) body_.unbound_replay = &expr.at;
+        if (executable_) extraction_.demand_ambient_handler(id, expr.at);
+        return op;
+      }
+      const auto plan = active->handlers.at(id);
+      op.invokes_handler->plan = plan;
+      const auto target = extraction_.handlers_.at(plan).target;
       const bool current = expr.kind == Kind::behave;
       if (target.kind == ScopedHandlerTarget::frame) {
         if (!prepare_independent_arguments(expr, contract.parameters, op)) return op;
@@ -8930,9 +8982,11 @@ class BodyExtraction {
       }
       return row->second;
     };
-    for (const auto &[symbol, target] : installed_handlers_)
+    for (const auto &row : handler_ids_) {
+      const auto target = handlers_.at(row.second).target;
       if (target.kind == ScopedHandlerTarget::frame) demand(target.id);
       else demand_family(target.id);
+    }
     std::ranges::sort(pending);
 
     for (size_t i = 0; i < pending.size(); ++i) {
@@ -9290,18 +9344,24 @@ class BodyExtraction {
     return cases;
   }
 
-  void seal(CheckedProgram &program, size_t executable, const CompletedResults &results, const CompletedCases &cases,
+  void seal(CheckedProgram &program, size_t executable, size_t emitted_plans, const CompletedResults &results,
+            const CompletedCases &cases,
             const std::vector<BodyDependencies::Requirements> &completed,
             const std::map<size_t, size_t> &family_nodes) {
     const auto replay = [&](ScopedHandlerTarget target) -> const BodyDependencies::Requirements & {
       const auto node = target.kind == ScopedHandlerTarget::frame ? target.id : family_nodes.at(target.id);
       return completed.at(node);
     };
-    for (const auto &[symbol, target] : installed_handlers_) {
-      program.symbols.at(symbol).handler = ScopedHandlerPlan{target, replay(target).replay};
+    for (const auto &[symbol, at] : ambient_demands_) {
+      const auto installed = installed_handlers_.find(symbol);
+      expect(installed != installed_handlers_.end(), *at, "seed needs a reached installation for this ambient handler");
+      program.symbols.at(symbol).ambient_handlers = installed->second;
+    }
+    for (const auto &row : std::span(handlers_).first(emitted_plans)) {
+      program.handler_plans.push_back({row.target, replay(row.target).replay, row.ambient_callee});
     }
     const auto validate_capture = [&](const Location &at, size_t id) {
-      const auto &plan = *program.symbols.at(id).handler;
+      const auto &plan = program.handler_plans.at(id);
       const auto &capture = replay(plan.target);
       if (capture.unbound_replay)
         implementation_gap(at, "seed cannot complete a live handler's replay inventory; "
@@ -9340,7 +9400,7 @@ class BodyExtraction {
       auto &body = bodies_[i];
       if (!body.instance.result.type) body.instance.result = results.at(body.instance.method).contract;
       for (const auto *site : body.handler_installations)
-        validate_capture(site->at, *body.instance.operations.at(site).symbol);
+        validate_capture(site->at, *body.instance.operations.at(site).installs_handler);
       for (const auto &returned : body.value_returns) {
         const bool void_tail = returned.site->kind == Expression::Kind::return_tail &&
             returned_type(returned, results) == Type::void_type;
@@ -9372,7 +9432,7 @@ class BodyExtraction {
         }
         auto &operation = body.instance.operations.at(call.site);
         const auto &callee = completed[call.callee];
-        if (call.installs_handler) validate_capture(call.site->at, *operation.symbol);
+        if (call.installs_handler) validate_capture(call.site->at, *operation.installs_handler);
         if (const auto &outline = bodies_[call.callee].outline; outline && !outline->here)
           prepare_local_captures(program, call, operation);
         if (callee.allocations.empty()) continue;
@@ -9396,12 +9456,13 @@ public:
     BodyExtraction extraction(declarations);
     auto early_results = extraction.extract();
     const auto executable = extraction.bodies_.size();
+    const auto emitted_plans = extraction.handlers_.size();
     const auto results = extraction.complete_results(executable, std::move(early_results));
     const auto cases = extraction.complete_case_returns(executable, results);
     const auto graph = extraction.freeze_dependencies(executable);
     const auto dependencies = graph.complete();
     auto program = std::move(declarations.declarations_);
-    extraction.seal(program, executable, results, cases, dependencies, graph.family_nodes);
+    extraction.seal(program, executable, emitted_plans, results, cases, dependencies, graph.family_nodes);
     return {std::move(declarations.source_), std::move(program)};
   }
 };

@@ -3135,7 +3135,7 @@ class LLVMEmission {
     return empty_scalar();
   }
   llvm::StructType *scoped_effect_layout(const ScopedHandlerPlan &plan) {
-    std::vector<llvm::Type *> fields;
+    std::vector<llvm::Type *> fields{b_.getInt64Ty()};
     if (plan.target.kind == ScopedHandlerTarget::frame) {
       const auto method = program_->instances.at(plan.target.id).method;
       const auto &target = program_->methods.at(method);
@@ -3151,10 +3151,11 @@ class LLVMEmission {
   }
   llvm::Value *install_scoped_effect(const Expression &expr, const CheckedOperation &operation) {
     if (!operation.publishes_effect) return empty_scalar();
-    const auto &plan = *program_->symbols.at(*operation.symbol).handler;
+    const auto id = *operation.installs_handler;
+    const auto &plan = program_->handler_plans.at(id);
     auto *layout = scoped_effect_layout(plan);
     auto *record = slot(layout, "scoped.effect.activation");
-    unsigned field = 0;
+    unsigned field = 1;
     for (size_t i = 0; i < operation.arguments.size(); ++i) {
       const auto &input = operation.argument(expr, i);
       const auto projection = operation.arguments[i].binding_slot ? Projection::slot : Projection::target;
@@ -3179,36 +3180,21 @@ class LLVMEmission {
       b_.CreateStore(saved, b_.CreateStructGEP(layout, record, field++));
     }
     if (field != layout->getNumElements()) throw std::logic_error("invalid scoped effect activation layout");
+    b_.CreateStore(integer(id), b_.CreateStructGEP(layout, record, 0));
     b_.CreateStore(record, symbols_.at(*operation.symbol));
     return empty_scalar();
   }
-  llvm::Value *invoke_scoped_effect(const Expression &expr, size_t symbol) {
-    auto *record = b_.CreateLoad(b_.getPtrTy(), symbols_.at(symbol), "scoped.effect.selected");
-    std::vector<llvm::Value *> arguments;
-    const auto &invocation = checked_.at(&expr);
-    for (size_t i = 0; i < invocation.argument_count(expr); ++i) {
-      arguments.push_back(prepare_argument(expr, i));
-      if (!reachable()) return nullptr;
-    }
-    const auto &plan = *program_->symbols.at(symbol).handler;
-    const auto &instance = program_->instances.at(invocation.callee.value());
-    const auto method = instance.method;
-    auto *callee = methods_.at(method);
-    auto *valid = block("scoped.effect.installed"), *missing = block("scoped.effect.unbound");
-    b_.CreateCondBr(b_.CreateIsNotNull(record), valid, missing);
-    b_.SetInsertPoint(missing);
-    fail_path(ExceptionCategory::unsound_runtime_typing, expr.at);
-    b_.SetInsertPoint(valid);
+  llvm::Value *apply_scoped_handler(const ScopedHandlerPlan &plan, size_t callee, bool replaying,
+                                    llvm::Value *record, std::vector<llvm::Value *> arguments,
+                                    llvm::Value *destination) {
     auto *layout = scoped_effect_layout(plan);
     const auto &replay = plan.replay;
     const auto inputs = layout->getNumElements() - replay.size();
-    for (unsigned field = 0; field < inputs; ++field)
+    for (unsigned field = 1; field < inputs; ++field)
       arguments.push_back(b_.CreateLoad(layout->getElementType(field), b_.CreateStructGEP(layout, record, field)));
-    const auto &call = call_layouts_.at(method);
-    auto *destination = call.aggregate_destination ? slot(value_destination_type(call, instance), "aggregate.result") : nullptr;
     if (destination) arguments.push_back(destination);
     SavedEffects previous;
-    if (expr.kind == Expression::Kind::perform) {
+    if (replaying) {
       auto field = inputs;
       for (const auto symbol : replay) {
         auto *binding = symbols_.at(symbol);
@@ -3220,8 +3206,48 @@ class LLVMEmission {
     }
     // The raw outcome returns after the selected body's cleanup has run.
     // Restore the caller before propagating any abrupt outcome.
-    auto *result = invoke_prepared_native(callee, arguments);
+    auto *result = invoke_prepared_native(methods_.at(program_->instances.at(callee).method), arguments);
     restore_effects(previous);
+    return result;
+  }
+  llvm::Value *invoke_scoped_effect(const Expression &expr, const CheckedOperation &invocation) {
+    const auto symbol = *invocation.symbol;
+    auto *record = b_.CreateLoad(b_.getPtrTy(), symbols_.at(symbol), "scoped.effect.selected");
+    std::vector<llvm::Value *> arguments;
+    for (size_t i = 0; i < invocation.argument_count(expr); ++i) {
+      arguments.push_back(prepare_argument(expr, i));
+      if (!reachable()) return nullptr;
+    }
+    auto *valid = block("scoped.effect.installed"), *missing = block("scoped.effect.unbound");
+    b_.CreateCondBr(b_.CreateIsNotNull(record), valid, missing);
+    b_.SetInsertPoint(missing);
+    fail_path(ExceptionCategory::unsound_runtime_typing, expr.at);
+    b_.SetInsertPoint(valid);
+    const bool replaying = expr.kind == Expression::Kind::perform;
+    auto *destination = invocation.aggregate_value() ? slot(inline_layout(invocation.type), "aggregate.result") : nullptr;
+    llvm::Value *result;
+    if (const auto id = invocation.invokes_handler->plan) {
+      result = apply_scoped_handler(program_->handler_plans.at(*id), invocation.callee.value(),
+                                    replaying, record, std::move(arguments), destination);
+    } else {
+      const auto &plans = program_->symbols.at(symbol).ambient_handlers;
+      auto *ready = block("scoped.effect.dispatched");
+      auto *ordinal = b_.CreateLoad(b_.getInt64Ty(), record, "scoped.effect.plan");
+      auto *select = b_.CreateSwitch(ordinal, missing, plans.size());
+      b_.SetInsertPoint(ready);
+      auto *outcome = b_.CreatePHI(outcome_, plans.size());
+      for (const auto id : plans) {
+        auto *entry = block("scoped.effect.invoke");
+        select->addCase(b_.getInt64(id), entry);
+        b_.SetInsertPoint(entry);
+        const auto &plan = program_->handler_plans.at(id);
+        auto *raw = apply_scoped_handler(plan, plan.ambient_callee.value(), replaying, record, arguments, destination);
+        outcome->addIncoming(raw, b_.GetInsertBlock());
+        b_.CreateBr(ready);
+      }
+      b_.SetInsertPoint(ready);
+      result = outcome;
+    }
     auto *value = propagate(result);
     return destination ? destination : value;
   }
@@ -4641,8 +4667,7 @@ class LLVMEmission {
     }
     case K::value_call: case K::call: case K::behave: case K::perform: case K::pipeline: case K::processor_composition: {
       if (fact.owns_exception_result) return discard_exception(expr);
-      if (fact.symbol && program_->symbols[*fact.symbol].handler)
-        return invoke_scoped_effect(expr, *fact.symbol);
+      if (fact.invokes_handler) return invoke_scoped_effect(expr, fact);
       if (fact.builtin == BuiltinOperation::text_size || fact.builtin == BuiltinOperation::text_byte ||
           fact.builtin == BuiltinOperation::text_slice)
         return emit_text_access(expr, fact.builtin, discard);
@@ -5815,12 +5840,15 @@ public:
         if (operation.callee) retain_method(program.instances[*operation.callee].method);
         if (operation.delayed_supplier_defer) retain_method(program.instances[operation.delayed_supplier_defer->instance].method);
         if (operation.installs_handler) {
-          const auto &plan = *program.symbols[*operation.symbol].handler;
+          const auto &plan = program.handler_plans.at(*operation.installs_handler);
           if (plan.target.kind == ScopedHandlerTarget::frame)
             retain_method(program.instances.at(plan.target.id).method);
           if (operation.publishes_effect)
             used_symbols.insert(plan.replay.begin(), plan.replay.end());
         }
+        if (operation.invokes_handler && !operation.invokes_handler->plan && operation.type != Type::never)
+          for (const auto id : program.symbols.at(*operation.symbol).ambient_handlers)
+            retain_method(program.instances.at(program.handler_plans.at(id).ambient_callee.value()).method);
         for (const auto &input : operation.here_arguments)
           if (const auto *literal = std::get_if<CheckedOperation::SuppliedHere>(&input)) {
             here_instances.insert(literal->instance);
@@ -5828,7 +5856,7 @@ public:
           }
         const bool installation = expr->kind == Expression::Kind::effect || expr->kind == Expression::Kind::procedure_effect;
         if (operation.symbol && (expr->kind == Expression::Kind::symbol || (installation && operation.publishes_effect) ||
-            program.symbols[*operation.symbol].handler))
+            operation.invokes_handler))
           used_symbols.insert(*operation.symbol);
         if (operation.symbol && installation && operation.publishes_effect && operation.type != Type::never)
           if (const auto owner = program.symbols[*operation.symbol].reference_region) used_symbols.insert(*owner);
@@ -5843,7 +5871,8 @@ public:
       llvm::GlobalVariable *slot = nullptr;
       if (used_symbols.contains(i) && symbol.type) {
         llvm::Type *layout = scalar_;
-        if (symbol.handler || symbol.region_resource()) layout = b_.getPtrTy();
+        const bool procedure = symbol.type->kind == Type::procedure && !symbol.type->pure_callable && !symbol.reference;
+        if (procedure || symbol.region_resource()) layout = b_.getPtrTy();
         else if (symbol.reference) layout = reference_effect_layout();
         slot = new llvm::GlobalVariable(module_, layout, false, llvm::GlobalValue::InternalLinkage,
             llvm::Constant::getNullValue(layout), "cod.symbol." + std::to_string(i));
