@@ -2207,16 +2207,19 @@ class BodyExtraction {
       CheckedOperation op;
       if (expr.text == "[]<-" && expr.children.size() == 3) {
         op = bind_indexed_place(expr).operation;
+        if (op.type == Type::never) return op;
         const auto &input = *expr.children[2];
-        if (implicit_scope_call(input)) prepare_scope_value(input, op.type);
-        else check_transfer_source(declarations(), op, bits_copy_operand(input), expr);
+        if (!implicit_scope_call(input))
+          return bind_write_source(declarations(), expr, std::move(op), bits_copy_operand(input));
+        prepare_scope_value(input, op.type);
         return op;
       }
       if (expr.intrinsic && expr.text == "len") {
         expect(expr.children.size() == 1, expr.at, "array length requires one operand");
         const auto &array = operand(expr, 0);
-        expect(array.view && array.type.kind == Type::array, expr.at, "array length requires an array view");
-        op.type = Type::uint64;
+        if (array.type != Type::never)
+          expect(array.view && array.type.kind == Type::array, expr.at, "array length requires an array view");
+        op.type = array.type == Type::never ? Type::never : Type::uint64;
         op.builtin = BuiltinOperation::array_length;
         return op;
       }
@@ -2768,26 +2771,31 @@ class BodyExtraction {
       return op;
     }
 
-    static void check_array_operand(const CheckedProgram &program, const CheckedOperation &value,
-                                    const Type &destination, const Location &at, bool length) {
+    enum class OperandCompletion { normal, abrupt };
+
+    static OperandCompletion check_array_operand(const CheckedProgram &program, const CheckedOperation &value,
+                                                 const Type &destination, const Location &at, bool length) {
+      if (value.type == Type::never) return OperandCompletion::abrupt;
       if (length) takes_value(value, destination, at);
       else takes_payload(program, value, destination, at);
+      return OperandCompletion::normal;
     }
 
-    std::optional<size_t> bind_array_operand(const Expression &expr, const Type &destination, bool length,
-                                             ConstructionBinding *binding) {
+    std::variant<OperandCompletion, size_t> bind_array_operand(const Expression &expr, const Type &destination,
+                                                               bool length, ConstructionBinding *binding) {
+      const bool indexed_fill = !length && ungrouped_expression(expr).kind == Kind::index;
+      if (binding && (indexed_fill || (scalar_type(destination) && scalar_recipe_site(expr)))) {
+        const auto input = bind_scalar_value(expr, binding->recipes);
+        if (const auto *pending = std::get_if<size_t>(&input)) return *pending;
+        return check_array_operand(declarations(), *std::get<const CheckedOperation *>(input),
+                                   destination, expr.at, length);
+      }
       if (scalar_type(destination) && implicit_scope_call(expr)) {
         prepare_scope_value(expr, destination);
-      } else if (binding && scalar_type(destination) && scalar_recipe_site(expr)) {
-        const auto input = bind_scalar_value(expr, binding->recipes);
-        if (const auto *ready = std::get_if<const CheckedOperation *>(&input))
-          check_array_operand(declarations(), **ready, destination, expr.at, length);
-        else return std::get<size_t>(input);
-      } else {
-        const auto &input = length ? extract(expr) : bits_copy_operand(expr, binding ? &binding->recipes : nullptr);
-        check_array_operand(declarations(), input, destination, expr.at, length);
+        return OperandCompletion::normal;
       }
-      return {};
+      const auto &input = length ? extract(expr) : bits_copy_operand(expr, binding ? &binding->recipes : nullptr);
+      return check_array_operand(declarations(), input, destination, expr.at, length);
     }
 
     CheckedOperation make(const Expression &expr, AggregateTarget target = AggregateTarget::object,
@@ -2853,15 +2861,24 @@ class BodyExtraction {
              "seed needs an admitted array allocation owner");
       const auto &array = declarations().arrays.at(type.identity);
       expect(declarations().bits_payload(array.element), expr.at, "array fill requires a finite bits element");
-      const auto length = bind_array_operand(*expr.children.front(), Type::uint64, true, binding);
-      const auto fill = bind_array_operand(*expr.children.back(), array.element, false, binding);
-      if (binding) binding->array = {length, fill};
       op.type = op.operand_type = type;
       op.view = true;
       op.owners.insert(owner);
       op.array_allocator = allocator;
-      if (allocator->kind == Allocator::input) body_.allocations.insert(allocator->place);
-      return op;
+      PendingArrayOperands pending;
+      const auto prepare = [&](const Expression &input, const Type &destination, bool length,
+                               std::optional<size_t> &request) {
+        const auto bound = bind_array_operand(input, destination, length, binding);
+        if (const auto *index = std::get_if<size_t>(&bound)) {
+          request = *index;
+          return true;
+        }
+        return std::get<OperandCompletion>(bound) == OperandCompletion::normal;
+      };
+      const bool completes = prepare(*expr.children.front(), Type::uint64, true, pending.length) &&
+                            prepare(*expr.children.back(), array.element, false, pending.fill);
+      if (binding) binding->array = pending;
+      return completes ? std::move(op) : abrupt_place(std::move(op));
     }
 
     const CheckedOperation &bits_copy_operand(const Expression &input, std::vector<OperandRecipe> *recipes = nullptr) {
@@ -2874,24 +2891,30 @@ class BodyExtraction {
       return remember(input, make(input, AggregateTarget::copy_scratch, &binding));
     }
 
+    // Retain the preparation metadata used by LLVM while dropping the
+    // result view. The selected operation cannot deliver a place.
+    static CheckedOperation abrupt_place(CheckedOperation operation = {}) {
+      operation.type = Type::never;
+      operation.view = operation.indexed_target = operation.discarded_view = false;
+      return operation;
+    }
+
+    static CheckedOperation finish_index_operand(const CheckedProgram &program, const Expression &expr,
+                                                 CheckedOperation place, const CheckedOperation &value) {
+      if (value.type == Type::never) return abrupt_place(std::move(place));
+      takes_value(value, program.arrays.at(place.operand_type.identity).index, expr.children[1]->at);
+      return place;
+    }
+
     IndexedPlace bind_indexed_place(const Expression &expr, std::vector<OperandRecipe> *recipes = nullptr) {
       const bool writing = expr.kind == Kind::call;
       confirm_intrinsic(expr, writing ? expr.text : "[]");
       const auto &array = operand(expr, 0);
+      CheckedOperation op;
+      if (writing) op.builtin = BuiltinOperation::array_transfer;
+      if (array.type == Type::never) return {abrupt_place(std::move(op)), {}};
       expect(array.view && array.type.kind == Type::array, expr.at, "indexing requires an array view");
       const auto &shape = declarations().arrays.at(array.type.identity);
-      const auto &selector = *expr.children[1];
-      std::optional<size_t> pending;
-      if (implicit_scope_call(selector)) {
-        prepare_scope_value(selector, shape.index);
-      } else if (recipes && scalar_recipe_site(selector)) {
-        const auto value = bind_scalar_value(selector, *recipes);
-        if (const auto *ready = std::get_if<const CheckedOperation *>(&value))
-          takes_value(**ready, shape.index, selector.at);
-        else pending = std::get<size_t>(value);
-      } else takes_value(extract(selector), shape.index, selector.at);
-
-      CheckedOperation op;
       op.type = shape.element;
       op.operand_type = array.type;
       op.view = op.indexed_target = true;
@@ -2900,15 +2923,20 @@ class BodyExtraction {
       op.read_only = array.read_only;
       if (writing) {
         expect(!op.read_only, expr.at, "indexed transfer needs a writable array view");
-        op.builtin = BuiltinOperation::array_transfer;
         op.read_only = true;
       }
-      return {std::move(op), pending};
-    }
 
-    static void check_index_operand(const CheckedProgram &program, const Expression &expr,
-                                    const CheckedOperation &place, const CheckedOperation &value) {
-      takes_value(value, program.arrays.at(place.operand_type.identity).index, expr.children[1]->at);
+      const auto &selector = *expr.children[1];
+      if (recipes && scalar_recipe_site(selector)) {
+        const auto value = bind_scalar_value(selector, *recipes);
+        if (const auto *pending = std::get_if<size_t>(&value)) return {std::move(op), *pending};
+        return {finish_index_operand(declarations(), expr, std::move(op), *std::get<const CheckedOperation *>(value)), {}};
+      }
+      if (implicit_scope_call(selector)) {
+        prepare_scope_value(selector, shape.index);
+        return {std::move(op), {}};
+      }
+      return {finish_index_operand(declarations(), expr, std::move(op), extract(selector)), {}};
     }
 
     BoundOperand bind_indexed_read(const Expression &expr, std::vector<OperandRecipe> &recipes) {
@@ -2968,6 +2996,12 @@ class BodyExtraction {
 
     static CheckedOperation bind_write_source(const CheckedProgram &program, const Expression &expr,
                                               CheckedOperation destination, const CheckedOperation &source) {
+      if (source.type == Type::never) {
+        if (expr.kind == Kind::rebind)
+          destination.arguments = {{ArgumentMode::borrowed_ptr, destination.type, true},
+                                   {ArgumentMode::value, Type::never}};
+        return abrupt_place(std::move(destination));
+      }
       if (expr.kind == Kind::rebind) {
         destination.discarded_view = !scalar_type(destination.type) && destination.type != Type::exception;
         return bind_reference_source(expr, std::move(destination), source);
@@ -2976,9 +3010,17 @@ class BodyExtraction {
       return destination;
     }
 
+    static CheckedOperation abrupt_write_target(const Expression &expr) {
+      CheckedOperation operation;
+      operation.arguments = {{ArgumentMode::borrowed_ptr, Type::never}};
+      operation.argument_sources.emplace(1, expr.children.front().get());
+      return abrupt_place(std::move(operation));
+    }
+
     CheckedOperation assign(const Expression &expr) {
       confirm_intrinsic(expr, expr.kind == Kind::transfer ? "<-" : "=");
       const auto &target = operand(expr, 0);
+      if (target.type == Type::never) return abrupt_write_target(expr);
       const auto &input = *expr.children[1];
       const bool scope_value = expr.kind == Kind::transfer && implicit_scope_call(input);
       const CheckedOperation *source = nullptr;
@@ -2987,7 +3029,7 @@ class BodyExtraction {
       CheckedOperation op;
       if (expr.kind == Kind::rebind) {
         if (target.type.kind != Type::native_handle)
-          return bind_reference_source(expr, reference_slot(expr, target), *source);
+          return bind_write_source(declarations(), expr, reference_slot(expr, target), *source);
         op.type = op.operand_type = target.type;
         op.view = true;
         op.owners = target.owners;
@@ -3003,8 +3045,8 @@ class BodyExtraction {
         return op;
       }
       op = transfer_target(expr, target);
-      if (scope_value) prepare_scope_value(input, target.type);
-      else check_transfer_source(declarations(), op, *source, expr);
+      if (!scope_value) return bind_write_source(declarations(), expr, std::move(op), *source);
+      prepare_scope_value(input, target.type);
       return op;
     }
 
@@ -3766,11 +3808,13 @@ class BodyExtraction {
       } else {
         confirm_intrinsic(expr, rebind ? "=" : "<-");
         const auto &target = operand(expr, 0);
-        destination = rebind ? reference_slot(expr, target) : transfer_target(expr, target);
+        destination = target.type == Type::never ? abrupt_write_target(expr)
+            : rebind ? reference_slot(expr, target) : transfer_target(expr, target);
       }
+      if (destination.type == Type::never) return &remember(expr, std::move(destination));
       const auto &input = *expr.children.back();
       std::optional<size_t> pending_input;
-      if (implicit_scope_call(input)) {
+      if (implicit_scope_call(input) && !scalar_type(destination.type)) {
         prepare_scope_value(input, destination.type);
       } else {
         BoundOperand source;
@@ -4930,7 +4974,14 @@ class BodyExtraction {
       }
     }
 
+    static void record_array_allocation(BoundBody &body, const CheckedOperation &operation) {
+      const auto &allocator = operation.array_allocator;
+      if (operation.type != Type::never && allocator && allocator->kind == Allocator::input)
+        body.allocations.insert(allocator->place);
+    }
+
     const CheckedOperation &remember(const Expression &expr, CheckedOperation op) {
+      if (expr.kind == Kind::make_object) record_array_allocation(body_, op);
       if (op.symbol) {
         if ((expr.kind == Kind::symbol || expr.kind == Kind::touch) && !supplied_.contains(*op.symbol))
           body_.incoming.insert(*op.symbol);
@@ -5063,13 +5114,12 @@ class BodyExtraction {
         else if (const auto *call = std::get_if<ScalarCall>(&recipe.inputs))
           values.push_back(complete_scalar_call(extraction, site, *call, caller, read, true));
         else if (const auto *indexed = std::get_if<IndexedPlace>(&recipe.inputs)) {
-          check_index_operand(program, site, indexed->operation, values.at(*indexed->selector).operation);
-          values.push_back({indexed->operation});
+          values.push_back({finish_index_operand(program, site, indexed->operation, values.at(*indexed->selector).operation)});
         } else if (const auto *write = std::get_if<PreparedWrite>(&recipe.inputs)) {
           auto destination = write->destination;
           if (write->selector)
-            check_index_operand(program, site, destination, values.at(*write->selector).operation);
-          if (write->input)
+            destination = finish_index_operand(program, site, std::move(destination), values.at(*write->selector).operation);
+          if (destination.type != Type::never && write->input)
             destination = bind_write_source(program, site, std::move(destination), values.at(*write->input).operation);
           values.push_back({std::move(destination)});
         } else if (const auto *field = std::get_if<ScalarField>(&recipe.inputs)) {
@@ -5077,14 +5127,17 @@ class BodyExtraction {
           values.push_back({field->write});
         } else if (const auto *construction = std::get_if<PreparedConstruction>(&recipe.inputs)) {
           const auto &operands = construction->array;
-          if (operands.length)
-            check_array_operand(program, values.at(*operands.length).operation, Type::uint64,
-                                site.children.front()->at, true);
-          if (operands.fill) {
-            const auto &element = program.arrays.at(construction->operation.type.identity).element;
-            check_array_operand(program, values.at(*operands.fill).operation, element, site.children.back()->at, false);
+          auto operation = construction->operation;
+          if (operands.length && check_array_operand(program, values.at(*operands.length).operation, Type::uint64,
+                                                     site.children.front()->at, true) == OperandCompletion::abrupt)
+            operation = abrupt_place(std::move(operation));
+          if (operation.type != Type::never && operands.fill) {
+            const auto &element = program.arrays.at(operation.operand_type.identity).element;
+            if (check_array_operand(program, values.at(*operands.fill).operation, element,
+                                    site.children.back()->at, false) == OperandCompletion::abrupt)
+              operation = abrupt_place(std::move(operation));
           }
-          values.push_back({construction->operation});
+          values.push_back({std::move(operation)});
         } else values.push_back({scalar_node(site, std::get<ScalarOperands>(recipe.inputs), read)});
       }
       return values;
@@ -5104,6 +5157,7 @@ class BodyExtraction {
         auto operation = call
             ? apply_scalar_call(extraction, body, *recipe.site, *call, std::move(values[i]))
             : std::move(values[i].operation);
+        if (std::holds_alternative<PreparedConstruction>(recipe.inputs)) record_array_allocation(body, operation);
         add_operation(body.instance, *recipe.site, std::move(operation));
       }
       if (const auto *condition = std::get_if<ConditionalStatement>(&pending.consumer))
