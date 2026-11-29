@@ -190,6 +190,7 @@ struct CheckedOperation {
   std::shared_ptr<const std::map<size_t, OwnerAllocator>> allocator_arguments;
   std::optional<SumConstructor> sum_constructor;
   bool invokes_regional_initializer = false;
+  bool invokes_exception_initializer = false;
   std::vector<size_t> sum_initializers;
   CasePattern case_pattern;
   std::vector<size_t> case_payload_fields;
@@ -432,6 +433,7 @@ struct CheckedMethod {
   std::string operation; // Semantic operation identity, independent of the local alias.
   size_t module = 0, interpretation = 0, definition = null_target;
   std::optional<SumConstructor> regional_initializer;
+  std::optional<size_t> exception_initializer;
   bool product_initializer = false;
   std::optional<size_t> family;
   std::optional<size_t> instance;
@@ -533,6 +535,7 @@ struct CheckedEnum {
 
 struct CheckedProgram {
   std::vector<CheckedExceptionCategory> exception_types = intrinsic_exception_types();
+  std::map<size_t, std::vector<size_t>> exception_initializers;
   Type exception_type(size_t category) const {
     return {Type::exception, std::string(exception_types.at(category).name), category};
   }

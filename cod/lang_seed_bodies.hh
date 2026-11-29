@@ -243,8 +243,13 @@ class BodyExtraction {
     std::optional<size_t> length;
     std::optional<size_t> fill;
   };
+  struct ExceptionInitializerOperands {
+    std::vector<BoundOperand> arguments;
+    SymbolBindings supplied;
+  };
   struct PendingFieldWrites {
     std::vector<size_t> writes;
+    std::optional<ExceptionInitializerOperands> initializer;
     std::optional<size_t> exception_placement = {};
     const char *missing_field_error = nullptr;
   };
@@ -577,7 +582,7 @@ class BodyExtraction {
          (method.here.empty() && reference_product(*method.result.type)));
     expect(source.body && !source.implicit_scope && !source.supplied_scope && !source.supplied_group &&
            !source.case_scan_scope && !source.symbolic && !method.interpretation &&
-           !method.regional_initializer && method.operation.empty() &&
+           !method.regional_initializer && !method.exception_initializer && method.operation.empty() &&
            method.type_parameters.empty() && source.captures.empty() &&
            (method.result.type ?
             borrowed_result || method.result.owns_region() ||
@@ -1934,8 +1939,9 @@ class BodyExtraction {
 
     static std::string overload_name(const Expression &expr, const CheckedMethod &first) {
       const auto &source = *first.source;
-      auto name = "'" + expr.text + "'";
-      if (source.name != expr.text) name += " (canonical " + source.at.filename() + "::" + source.name + ")";
+      const auto &written = expr.kind == Kind::make_exception ? expr.annotation->name : expr.text;
+      auto name = "'" + written + "'";
+      if (source.name != written) name += " (canonical " + source.at.filename() + "::" + source.name + ")";
       return name;
     }
 
@@ -1977,13 +1983,13 @@ class BodyExtraction {
         operands.push_back(&arg);
         types.push_back(arg.type);
       }
-      return rank_overload(extraction_, expr, family, std::move(candidates), types);
+      return rank_overload(extraction_, expr, family.methods.front(), std::move(candidates), types);
     }
 
-    static size_t rank_overload(const BodyExtraction &extraction, const Expression &expr, const CheckedFamily &family,
+    static size_t rank_overload(const BodyExtraction &extraction, const Expression &expr, size_t first_in_family,
                                 std::vector<size_t> candidates, std::span<const Type> types) {
       const auto definition = [&](size_t id) -> const CheckedMethod & { return extraction.declarations_.method(id); };
-      const auto call_name = [&] { return overload_name(expr, definition(family.methods.front())); };
+      const auto call_name = [&] { return overload_name(expr, definition(first_in_family)); };
       // A type-incompatible signature cannot change operand preparation.
       // Keep possible lossless conversions until the ordinary ranking phase.
       std::erase_if(candidates, [&](size_t id) {
@@ -1992,7 +1998,7 @@ class BodyExtraction {
       if (candidates.empty()) fail(expr.at, "no applicable method for " + call_name());
       const auto &first = definition(candidates.front());
       for (const auto id : std::span(candidates).subspan(1))
-        expect(fixed_overload_inputs(extraction, definition(id), first), expr.at,
+        expect(first.exception_initializer || fixed_overload_inputs(extraction, definition(id), first), expr.at,
                "seed needs possibly applicable overloads with common input modes, access and owner roles");
       for (const bool widening : {false, true}) {
         std::vector<size_t> applicable;
@@ -3421,22 +3427,124 @@ class BodyExtraction {
       fail(at, message + " Use '" + automatic + "' to select the matching wrapper automatically.");
     }
 
-    BoundOperand bind_exception_operand(const Expression &source, std::vector<OperandRecipe> &recipes) {
-      if (source.kind == Kind::make_exception) return bind_exception_construction(source, recipes);
+    bool discards_initializer_tail(const Expression &expr) const {
+      return expr.kind == Kind::return_tail && method_ && method_->exception_initializer;
+    }
+
+    const Type *plain_throw_initializer(const Expression &expr) const {
+      if (expr.kind != Kind::call || expr.intrinsic || expr.has_here_body() ||
+          visible_local(expr.text) || visible_here_formal(expr.text)) return nullptr;
+      const auto type = names().types.find(expr.text);
+      if (type == names().types.end() || !nominal_exception(type->second) ||
+          !declarations().exception_initializers.contains(type->second.identity)) return nullptr;
+      return &type->second;
+    }
+
+    template<typename Read>
+    static CompletedOperand complete_exception_initializer(const BodyExtraction &extraction, const Expression &expr,
+                                                             CheckedOperation op, const ExceptionInitializerOperands &input,
+                                                             Read read) {
+      const auto &program = extraction.declarations_.declarations_;
+      const auto &constructors = program.exception_initializers.at(op.operand_type.identity);
+      const auto written = expr.initializer_items();
+      auto &sources = op.argument_sources.emplace();
+      std::vector<Type> types;
+      for (size_t i = 0; i < input.arguments.size(); ++i) {
+        const auto &source = written_argument(*written[i]);
+        const auto &actual = read(input.arguments[i]);
+        types.push_back(actual.type);
+        sources.push_back(&source);
+        if (actual.type == Type::never) {
+          for (const auto &type : types) op.arguments.push_back({ArgumentMode::value, type});
+          return {abrupt_place(std::move(op))};
+        }
+      }
+
+      std::vector<size_t> candidates;
+      std::vector<size_t> order;
+      for (const auto id : constructors) {
+        const auto &method = extraction.declarations_.method(id);
+        const auto formals = method.input_parameters();
+        if (formals.size() != sources.size()) continue;
+        std::vector<size_t> positions;
+        std::vector<bool> used(formals.size());
+        bool reordered = false;
+        for (const auto &item : written) {
+          const bool named = item->kind == Kind::named_argument;
+          if (!named && reordered) break;
+          const auto parameter = named ? std::ranges::find(formals, item->text, &Parameter::name)
+                                       : formals.begin() + positions.size();
+          const auto index = static_cast<size_t>(parameter - formals.begin());
+          if (index == formals.size() || used[index]) break;
+          reordered |= index != positions.size();
+          used[index] = true;
+          positions.push_back(index);
+        }
+        if (positions.size() != sources.size()) continue;
+        if (candidates.empty()) order = std::move(positions);
+        else expect(order == positions, expr.at, "seed needs common argument positions for constructor overloads");
+        candidates.push_back(id);
+      }
+      const auto first = constructors.front();
+      if (candidates.empty())
+        fail(expr.at, "no initializer matches the written arguments for " + overload_name(expr, extraction.method(first)));
+
+      std::vector<Type> by_formal(types.size());
+      std::vector<const Expression *> operands(types.size());
+      for (size_t i = 0; i < order.size(); ++i) {
+        const auto ordinal = order[i];
+        operands[ordinal] = sources[i];
+        by_formal[ordinal] = types[i];
+        if (candidates.size() > 1 && bare_numeric_argument(*sources[i]))
+          expect(std::ranges::all_of(candidates, [&](size_t id) {
+            return extraction.method(id).parameters[ordinal] == types[i];
+          }), sources[i]->at, "seed needs completed numeric literal dispatch for this argument");
+      }
+      const auto selected = candidates.size() == 1 ? candidates.front()
+          : rank_overload(extraction, expr, first, std::move(candidates), by_formal);
+      const auto &target = extraction.method(selected);
+      for (size_t i = 0; i < order.size(); ++i) {
+        takes_value(read(input.arguments[i]), target.parameters[order[i]], sources[i]->at);
+      }
+      if (!std::ranges::is_sorted(order)) op.argument_order = std::move(order);
+      sources = std::move(operands);
+      for (const auto &type : target.parameters) op.arguments.push_back({ArgumentMode::value, type});
+      return {std::move(op), selected};
+    }
+
+    static CheckedOperation apply_exception_initializer(BodyExtraction &extraction, BoundBody &body,
+                                                         const Expression &expr,
+                                                         const ExceptionInitializerOperands &input,
+                                                         CompletedOperand completed) {
+      auto &operation = completed.operation;
+      if (completed.method && operation.type != Type::never) {
+        const auto callee = extraction.demand_body(*completed.method, expr.at);
+        BoundCall edge{&expr, callee, {}};
+        edge.supplied = input.supplied;
+        body.calls.push_back(std::move(edge));
+        operation.callee = callee;
+      }
+      return std::move(operation);
+    }
+
+    BoundOperand bind_exception_operand(const Expression &source, std::vector<OperandRecipe> &recipes,
+                                        const Type *plain_initializer = nullptr) {
+      if (source.kind == Kind::make_exception || plain_initializer)
+        return bind_exception_construction(source, recipes, plain_initializer);
       if (auto call = scalar_method_call(source, CallSite::exception_source))
         return bind_scalar_call(source, recipes, std::move(*call));
       return &exception_source(source);
     }
 
-    CheckedOperation exception_construction(const Expression &expr, ConstructionBinding *binding = nullptr) {
-      expect(expr.annotation && expr.annotation->kind == Type::named,
-             expr.at, "seed needs construction with a named exception");
-      const auto selected = names().types.find(expr.annotation->name);
-      expect(selected != names().types.end() && selected->second.kind == Type::exception, expr.at,
-             "construction needs a resolved exception category");
-      const auto &type = selected->second;
+    CheckedOperation exception_construction(const Expression &expr, ConstructionBinding *binding = nullptr,
+                                            const Type *plain_initializer = nullptr) {
+      const auto selected = plain_initializer ? names().types.end() : names().types.find(expr.annotation->name);
+      expect(plain_initializer || (selected != names().types.end() && selected->second.kind == Type::exception),
+             expr.at, "construction needs a resolved exception category");
+      const auto &type = plain_initializer ? *plain_initializer : selected->second;
       const bool wrapper = standard_wrapper(type.identity);
-      const bool yields_owner = expr.kind == Kind::make_exception;
+      const bool yields_owner = expr.kind == Kind::make_exception || plain_initializer;
+      const bool invokes_initializer = !wrapper && (expr.constructor_arguments || plain_initializer);
       using Placement = Expression::ExceptionPlacement;
       const CheckedSchema *schema = nullptr;
       if (wrapper) {
@@ -3447,18 +3555,50 @@ class BodyExtraction {
                " has no written constructor arguments or initializer fields");
       } else {
         schema = &scalar_exception_schema(declarations(), type, expr.at);
-        if (yields_owner) expect(expr.initializer_block, expr.at, "seed needs braced construction for a business exception");
       }
       CheckedOperation op;
       op.type = op.operand_type = type;
       op.owns_exception_result = yields_owner;
+      op.invokes_exception_initializer = invokes_initializer;
+      std::optional<ExceptionInitializerOperands> initializer;
+      const auto before = binding ? binding->recipes.size() : 0;
+      if (invokes_initializer) initializer.emplace();
       const auto finish = [&](bool completes) {
+        if (initializer) {
+          initializer->supplied = supplied_;
+          if (binding && binding->recipes.size() != before) {
+            std::get<PendingFieldWrites>(binding->operands).initializer = std::move(initializer);
+          } else {
+            const auto read = [](const BoundOperand &input) -> const CheckedOperation & {
+              return *std::get<const CheckedOperation *>(input);
+            };
+            auto completed = complete_exception_initializer(extraction_, expr, std::move(op), *initializer, read);
+            if (!completes) completed.method.reset();
+            op = apply_exception_initializer(extraction_, body_, expr, *initializer, std::move(completed));
+          }
+        }
         if (!completes || (!yields_owner && !binding)) {
           op.type = Type::never;
           op.owns_exception_result = false;
         }
         return std::move(op);
       };
+
+      if (initializer) {
+        const auto selected = declarations().exception_initializers.find(type.identity);
+        if (selected == declarations().exception_initializers.end())
+          fail(expr.at, "no constructor declared for " + declarations().exception_display_name(
+              type.identity, plain_initializer ? expr.text : expr.annotation->name));
+        for (const auto &item : expr.initializer_items()) {
+          expect(item->kind != Kind::named_argument || item->children.size() == 1, item->at,
+                 "seed needs a written scalar constructor argument");
+          const auto &input = written_argument(*item);
+          auto bound = binding ? bind_scalar_value(input, binding->recipes) : BoundOperand{&extract(input)};
+          initializer->arguments.push_back(bound);
+          if (const auto *known = std::get_if<const CheckedOperation *>(&bound); known && (*known)->type == Type::never)
+            return finish(false);
+        }
+      }
 
       if (yields_owner) {
         if (expr.exception_placement == Placement::cause) {
@@ -3494,7 +3634,7 @@ class BodyExtraction {
         }
       }
 
-      if (!schema) return finish(true);
+      if (!schema || initializer) return finish(true);
       const auto fields = product_initializers(*schema, expr);
       for (size_t i = 0; i < fields.size(); ++i) {
         const auto &item = *expr.initializer_items()[i];
@@ -3509,11 +3649,12 @@ class BodyExtraction {
       return finish(true);
     }
 
-    BoundOperand bind_exception_construction(const Expression &expr, std::vector<OperandRecipe> &recipes) {
+    BoundOperand bind_exception_construction(const Expression &expr, std::vector<OperandRecipe> &recipes,
+                                             const Type *plain_initializer = nullptr) {
       require_executable_expression(expr);
       const auto before = recipes.size();
       ConstructionBinding binding{recipes};
-      auto operation = exception_construction(expr, &binding);
+      auto operation = exception_construction(expr, &binding, plain_initializer);
       return finish_construction(expr, std::move(operation), std::move(binding), before);
     }
 
@@ -3564,7 +3705,7 @@ class BodyExtraction {
 
     CheckedOperation finish_throw_operand(const Expression &source, const CheckedOperation &value) const {
       auto result = abrupt_place();
-      if (source.kind != Kind::call || value.type == Type::never) return result;
+      if (source.kind != Kind::call || value.type == Type::never || value.invokes_exception_initializer) return result;
       expect(value.owns_exception_result && materialized_exception(value.type), source.at,
              "throw requires an owning exception result");
       if (!catches_.empty()) result.exception_tip_context = catches_.back().place;
@@ -3576,6 +3717,10 @@ class BodyExtraction {
       if (!expr.children.empty()) {
         const auto &source = ungrouped_expression(*expr.children.front());
         if (expr.children.size() == 1 && (source.kind == Kind::make_exception || source.kind == Kind::call)) {
+          if (const auto *initializer = plain_throw_initializer(source)) {
+            remember(source, exception_construction(source, nullptr, initializer));
+            return abrupt_place();
+          }
           if (source.kind == Kind::call) require_throw_call_cause(source);
           return finish_throw_operand(source, exception_source(source));
         }
@@ -4338,7 +4483,7 @@ class BodyExtraction {
       expect(!abrupt || methods.candidates.size() == 1, expr.at,
              "seed needs one fixed signature for an abruptly prepared call");
       const auto method = abrupt || methods.family->methods.size() == 1 ? methods.candidates.front()
-          : rank_overload(extraction, expr, *methods.family, methods.candidates, types);
+          : rank_overload(extraction, expr, methods.family->methods.front(), methods.candidates, types);
       const auto &selected = extraction.declarations_.method(method);
       if (caller == Form::Kind::function && selected.source->kind != Form::Kind::function)
         fail(expr.at, "a function cannot invoke a procedure");
@@ -4457,7 +4602,7 @@ class BodyExtraction {
     static CheckedOperation scalar_node(const Expression &expr, const ScalarOperands &operands, Read read) {
       if (expr.kind == Kind::grouped || expr.kind == Kind::block)
         return operand_result(read(operands.inputs.front()));
-      if (expr.kind == Kind::typed_expression) {
+      if (expr.kind == Kind::typed_expression || expr.kind == Kind::return_tail) {
         CheckedOperation operation;
         if (read(operands.inputs.front()).type == Type::never) operation.type = Type::never;
         return operation;
@@ -4522,7 +4667,7 @@ class BodyExtraction {
         scopes_.pop_back();
         return finish_scalar_node(expr, recipes, {{value}, 1});
       }
-      if (discarded_operand(expr)) {
+      if (discarded_operand(expr) || discards_initializer_tail(expr)) {
         const auto &written = *expr.children.front();
         const auto &operand = ungrouped_expression(written);
         if (operand.kind == Kind::make_exception) {
@@ -4831,9 +4976,10 @@ class BodyExtraction {
             require_executable_expression(item);
             std::vector<OperandRecipe> recipes;
             const auto &input = ungrouped_expression(*item.children.front());
-            if (item.kind == Kind::raise && input.kind == Kind::call) require_throw_call_cause(input);
+            const auto *initializer = item.kind == Kind::raise ? plain_throw_initializer(input) : nullptr;
+            if (item.kind == Kind::raise && input.kind == Kind::call && !initializer) require_throw_call_cause(input);
             const auto source = input.kind == Kind::make_region
-                ? bind_construction(input, AggregateTarget::object, recipes) : bind_exception_operand(input, recipes);
+                ? bind_construction(input, AggregateTarget::object, recipes) : bind_exception_operand(input, recipes, initializer);
             if (const auto *ready = std::get_if<const CheckedOperation *>(&source)) {
               op = remember(item, finish_owning_construction_use(*use, **ready));
               if (op.type == Type::never) break;
@@ -4945,7 +5091,8 @@ class BodyExtraction {
             }
           }
           std::optional<BoundOperand> value;
-          if (operand_statement(item) || (!intermediate && scalar_operator(ungrouped_expression(item))))
+          if (operand_statement(item) || (!intermediate && scalar_operator(ungrouped_expression(item))) ||
+              (discards_initializer_tail(item) && scalar_recipe_site(statement)))
             value = bind_scalar_value(item, recipes);
           else if (auto call = scalar_invocation(item)) {
             require_executable_expression(item);
@@ -5276,6 +5423,8 @@ class BodyExtraction {
         return finish_range(std::move(state));
       }
       case Kind::return_tail: {
+        if (discards_initializer_tail(expr))
+          return extract(*expr.children.front(), true).type == Type::never ? abrupt_place() : CheckedOperation{};
         expect(!supplied_group(), expr.at, "seed needs a local callable result at the tail");
         const auto &result = result_contract();
         const auto &value = ungrouped_expression(*expr.children.front());
@@ -5522,8 +5671,14 @@ class BodyExtraction {
           values.push_back({finish_value_field(program, site, field->write, values.at(field->input).operation)});
         } else if (const auto *construction = std::get_if<PreparedConstruction>(&recipe.inputs)) {
           auto operation = construction->operation;
+          std::optional<size_t> initializer;
           if (const auto *fields = std::get_if<PendingFieldWrites>(&construction->operands)) {
-            if (fields->exception_placement) {
+            if (fields->initializer) {
+              auto completed = complete_exception_initializer(extraction, site, std::move(operation), *fields->initializer, read);
+              operation = std::move(completed.operation);
+              initializer = completed.method;
+            }
+            if (operation.type != Type::never && fields->exception_placement) {
               const auto &placement = values.at(*fields->exception_placement).operation;
               const auto &written = *site.children.back();
               const bool cause = site.exception_placement == Expression::ExceptionPlacement::cause;
@@ -5570,7 +5725,7 @@ class BodyExtraction {
           }
           if (site.kind == Kind::raise) operation.type = Type::never;
           if (operation.type == Type::never) operation.owns_exception_result = false;
-          values.push_back({std::move(operation)});
+          values.push_back({std::move(operation), initializer});
         } else values.push_back({scalar_node(site, std::get<ScalarOperands>(recipe.inputs), read)});
       }
       return values;
@@ -5590,7 +5745,12 @@ class BodyExtraction {
         auto operation = call
             ? apply_scalar_call(extraction, body, *recipe.site, *call, std::move(values[i]))
             : std::move(values[i].operation);
-        if (std::holds_alternative<PreparedConstruction>(recipe.inputs)) record_array_allocation(body, operation);
+        if (const auto *construction = std::get_if<PreparedConstruction>(&recipe.inputs)) {
+          record_array_allocation(body, operation);
+          if (const auto *fields = std::get_if<PendingFieldWrites>(&construction->operands); fields && fields->initializer)
+            operation = apply_exception_initializer(extraction, body, *recipe.site, *fields->initializer,
+                                                    {std::move(operation), values[i].method});
+        }
         add_operation(body.instance, *recipe.site, std::move(operation));
       }
       if (const auto *condition = std::get_if<ConditionalStatement>(&pending.consumer))
@@ -5773,6 +5933,16 @@ class BodyExtraction {
       if (method_) {
         const auto parameters = method_->input_parameters();
         for (size_t i = 0; i < parameters.size(); ++i) bind_input(parameters[i], method_->parameters[i]);
+        if (const auto initializer = method_->exception_initializer) {
+          const auto &fields = declarations().schemas.at(*declarations().exception_types.at(*initializer).schema).fields;
+          for (const auto &field : fields) {
+            auto input = *field.source;
+            input.owner = method_->input_owners().front().name;
+            input.declaration_kind = "ref";
+            input.fixed_binding = true;
+            bind_input(input, field.type);
+          }
+        }
         for (size_t i = 0; i < method_->here.size(); ++i) {
           const auto &formal = form_.parameters.at(i);
           const auto &contract = method_->here[i];

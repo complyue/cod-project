@@ -919,6 +919,58 @@ class ModuleBinder {
     }
   }
 
+  void register_exception_initializer(const Form &form, const Type &type) {
+    const auto &schema = scalar_exception_schema(program_, type, form.at);
+    if (schema.source->at.source != form.at.source || form.c_linkage || form.exporting || !form.body ||
+        form.result_type || !form.result_owner.empty() || !form.type_parameters.empty() ||
+        !form.owner_parameters.empty() || form.explicit_captures || form.conversion ||
+        form.kind != Form::Kind::function)
+      implementation_gap(form.at, "exception initializer outside the local fixed function profile");
+
+    CheckedMethod method;
+    method.source = &form;
+    method.module = module_;
+    method.definition = program_.methods.size();
+    method.exception_initializer = type.identity;
+    method.result.type = Type::void_type;
+    if (!schema.fields.empty()) {
+      auto &inputs = method.scope_inputs.emplace();
+      inputs.parameters = form.parameters;
+      // This role carries the actual destination owner. The initializer has
+      // no independently named allocator role in this profile.
+      inputs.owners.push_back({"$exception", {}, form.at, false, true});
+    }
+
+    std::set<std::string> names;
+    for (const auto &field : schema.fields) {
+      if (readonly_field(field))
+        implementation_gap(field.source->at, "a readonly field in a business exception constructor");
+      names.insert(field.source->name);
+    }
+    for (const auto &parameter : form.parameters) {
+      auto argument = resolve_type(parameter.type);
+      if (parameter.here || parameter.variadic || parameter.automatic_conversion || parameter.not_init_ref ||
+          parameter.selects_caller_place() || argument_mode(parameter) != ArgumentMode::value || !scalar_type(argument))
+        implementation_gap(parameter.at, "exception initializer argument outside the fixed scalar value profile");
+      if (!names.insert(parameter.name).second)
+        fail(parameter.at, "duplicate initializer input or field name '" + parameter.name + "'");
+      method.parameters.push_back(std::move(argument));
+    }
+    for (const auto &written : form.throws_types) {
+      const auto failure = resolve_type(written);
+      if (failure.kind != Type::exception) fail(form.at, "throws contracts require selected exception types");
+      method.throws_types.push_back(failure);
+    }
+
+    auto &initializers = program_.exception_initializers[type.identity];
+    if (std::ranges::any_of(initializers, [&](size_t previous) {
+          return program_.methods[previous].parameters == method.parameters;
+        }))
+      fail(form.at, "duplicate initializer signature for '" + form.name + "'");
+    initializers.push_back(program_.methods.size());
+    program_.methods.push_back(std::move(method));
+  }
+
   std::optional<SumConstructor> regional_initializer(const Form &form) const {
     if (form.symbolic || form.operation) return {};
     const auto selected = module_names().constructors.find(form.name);
@@ -1713,6 +1765,13 @@ class ModuleBinder {
       definitions.push_back(form.get());
     }
     for (const auto *form : definitions) {
+      if (!form->symbolic && !form->operation) {
+        const auto type = module_names().types.find(form->name);
+        if (type != module_names().types.end() && nominal_exception(type->second)) {
+          register_exception_initializer(*form, type->second);
+          continue;
+        }
+      }
       const auto constructor = regional_initializer(*form);
       for (const auto &parameter : form->parameters)
         if (parameter.not_init_ref && !constructor)

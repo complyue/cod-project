@@ -1164,7 +1164,7 @@ class LLVMEmission {
     auto *object = cause ? reserve_region_extent(storage, size, alignment, at) : integer(0);
     auto *address = region_address(storage, object, size);
     auto *payload = b_.CreateStructGEP(layout, address, 1);
-    emit_fields(llvm::cast<llvm::StructType>(layout->getElementType(1)), payload);
+    emit_fields(llvm::cast<llvm::StructType>(layout->getElementType(1)), payload, storage);
     if (construction.exit) {
       control_ = construction.parent;
       auto *completed = reachable() ? block("exception.initialized") : nullptr;
@@ -1195,6 +1195,12 @@ class LLVMEmission {
     if (reachable()) raise_exception(prepared.value, prepared.owner);
   }
   OwnedException construct_exception(const Expression &expr, size_t category) {
+    const auto &fact = checked_.at(&expr);
+    std::vector<llvm::Value *> arguments;
+    if (fact.invokes_exception_initializer) {
+      arguments = prepare_arguments(expr);
+      if (!reachable()) return {};
+    }
     llvm::Value *capacity = integer(COD_LANG_EXCEPTION_REGION_DEFAULT);
     std::optional<PreparedExceptionCause> cause;
     using Placement = Expression::ExceptionPlacement;
@@ -1217,9 +1223,23 @@ class LLVMEmission {
       fail_path(ExceptionCategory::invalid_capacity, expr.at);
       b_.SetInsertPoint(valid);
     }
-    const auto origin = site(expr.at, NamedExceptionSite{category, expr.annotation->name});
+    if (fact.invokes_exception_initializer && !fact.callee) {
+      b_.CreateUnreachable();
+      return {};
+    }
+    const auto &spelling = expr.annotation ? expr.annotation->name : expr.text;
+    const auto origin = site(expr.at, NamedExceptionSite{category, spelling});
     return initialize_exception(expr.at, exception_layout(category), integer(category), origin,
-                                [&](llvm::StructType *layout, llvm::Value *payload) {
+                                [&](llvm::StructType *layout, llvm::Value *payload, llvm::Value *region) {
+      if (fact.invokes_exception_initializer) {
+        const auto method = program_->instances.at(*fact.callee).method;
+        const auto &fields = program_->schemas.at(*program_->exception_types.at(category).schema).fields;
+        for (unsigned i = 0; i < fields.size(); ++i)
+          arguments.push_back(pack_address(b_.CreateStructGEP(layout, payload, i)));
+        if (!fields.empty()) arguments.push_back(region);
+        propagate(invoke_prepared_native(methods_.at(method), arguments));
+        return;
+      }
       for (const auto &initializer : expr.initializer_items()) {
         const auto &input = *initializer->children.front();
         auto *value = emit_expression(input);
@@ -1244,7 +1264,7 @@ class LLVMEmission {
                                     integer(exception_id(ExceptionCategory::rethrown_error)));
     auto *layout = exception_layout(exception_id(ExceptionCategory::rethrown_error));
     const auto prepared = initialize_exception(expr.at, layout, category, site(expr.at),
-        [](llvm::StructType *, llvm::Value *) {}, nullptr, cause);
+        [](llvm::StructType *, llvm::Value *, llvm::Value *) {}, nullptr, cause);
     if (reachable()) raise_exception(prepared.value, prepared.owner);
   }
   void require(llvm::Value *condition, const Location &at, const std::string &message) {
@@ -2967,7 +2987,7 @@ class LLVMEmission {
       select->addCase(b_.getInt32(static_cast<unsigned>(NativeStatus::failure)), failed);
       b_.SetInsertPoint(failed);
       auto *native_layout = llvm::cast<llvm::StructType>(error->getAllocatedType());
-      raise_constructed_exception(expr.at, constructor.failure->identity, [&](llvm::StructType *layout, llvm::Value *payload) {
+      raise_constructed_exception(expr.at, constructor.failure->identity, [&](llvm::StructType *layout, llvm::Value *payload, llvm::Value *) {
         for (size_t i = 0; i < failure->fields.size(); ++i) {
           const auto &type = failure->fields[i].type;
           llvm::Value *value = b_.CreateLoad(c_scalar_type(type), b_.CreateStructGEP(native_layout, error, i));
@@ -3225,7 +3245,7 @@ class LLVMEmission {
       const auto source = *fact.exception_owner;
       return {load(storage_.at(source)), take_pointer(b_, exception_holder_slots_.at(source))};
     }
-    if (expr.kind == Expression::Kind::make_exception) {
+    if (expr.kind == Expression::Kind::make_exception || fact.invokes_exception_initializer) {
       auto prepared = construct_exception(expr, fact.operand_type.identity);
       if (reachable()) prepared.value = pack(prepared.value, fact.operand_type);
       return prepared;
