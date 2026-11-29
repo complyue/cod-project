@@ -2,7 +2,6 @@
 #pragma once
 
 #include "lang_declarations.hh"
-#include "lang_nominal_layouts.hh"
 
 #include <array>
 #include <numeric>
@@ -371,7 +370,7 @@ class BodyExtraction {
   size_t generated_methods_ = 0;
 
   explicit BodyExtraction(Declarations &declarations)
-      : declarations_(declarations), nominal_layouts_(declarations.declarations_),
+      : declarations_(declarations), nominal_layouts_(declarations.declarations_, declarations.members_),
         reference_targets_(singleton_reference_targets(declarations.declarations_)) {}
 
   static std::map<size_t, Type> singleton_reference_targets(const CheckedProgram &program) {

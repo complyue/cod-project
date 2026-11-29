@@ -280,7 +280,6 @@ struct CheckedSchema {
   std::optional<size_t> abstract_parent = {};
   bool lexical_builder = false;
   bool has_sum_storage = false;
-  bool layout_checked = false;
   // For realized generic products this records the defining template and canonical arguments.
   std::optional<Type> application = {};
 };

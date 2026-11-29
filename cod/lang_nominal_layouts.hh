@@ -1,58 +1,275 @@
-//===--- lang_nominal_layouts.hh - Concrete generic data layouts ----------===//
+//===--- lang_nominal_layouts.hh - Concrete nominal data layouts ----------===//
 #pragma once
 
 #include "lang_checked_program.hh"
 
+#include <tuple>
+
+namespace cod::language {
+
+template <typename Check>
+bool check_schema_part(CompilationDiagnostics *diagnostics, const Check &check) {
+  if (diagnostics && !diagnostics->continue_work()) return false;
+  try {
+    check();
+    return true;
+  } catch (const LocatedFailure &failure) {
+    if (!diagnostics) throw;
+    diagnostics->append(failure.diagnostic);
+    return false;
+  }
+}
+
+using UnavailableLayouts = std::set<std::pair<Type::Kind, size_t>>;
+
+// Complete concrete storage over bound field rows. Only inline containment
+// requires a child's completed layout. No source binder is available here.
+inline bool complete_nominal_layouts(CheckedProgram &program, size_t first_product, size_t first_sum,
+                                   UnavailableLayouts &unavailable, CompilationDiagnostics *diagnostics) {
+  struct Layout {
+    Type type;
+    const Form *source;
+    size_t pending = 0;
+    std::vector<size_t> dependents = {};
+    bool shape_ready = true;
+    bool blocked = false;
+  };
+  std::vector<Layout> layouts;
+  for (size_t id = first_product; id < program.schemas.size(); ++id)
+    layouts.push_back({Type{Type::product, {}, id}, program.schemas[id].source});
+  const auto sum_start = layouts.size();
+  for (size_t id = first_sum; id < program.sums.size(); ++id)
+    layouts.push_back({Type{Type::sum, {}, id}, program.sums[id].source});
+
+  const auto local_layout = [&](const Type &type) -> std::optional<size_t> {
+    if (type.kind == Type::product && type.identity >= first_product) return type.identity - first_product;
+    if (type.kind == Type::sum && type.identity >= first_sum) return sum_start + type.identity - first_sum;
+    return {};
+  };
+  // Only inline fields require the child's layout. Stored targets can be recursive.
+  for (size_t i = 0; i < layouts.size(); ++i) {
+    auto &layout = layouts[i];
+    program.visit_inline_fields(layout.type, [&](const auto &field) {
+      if (const auto dependency = local_layout(field.type)) {
+        ++layout.pending;
+        layouts[*dependency].dependents.push_back(i);
+      }
+    });
+  }
+  const auto block_layout = [&](size_t first) {
+    std::deque<size_t> blocked{first};
+    while (!blocked.empty()) {
+      const auto id = blocked.front();
+      blocked.pop_front();
+      auto &layout = layouts[id];
+      if (layout.blocked) continue;
+      layout.blocked = true;
+      unavailable.emplace(layout.type.kind, layout.type.identity);
+      for (const auto dependent : layout.dependents) blocked.push_back(dependent);
+    }
+  };
+  for (auto &layout : layouts)
+    layout.shape_ready = !unavailable.contains({layout.type.kind, layout.type.identity});
+  for (size_t i = 0; i < layouts.size(); ++i)
+    if (!layouts[i].shape_ready) block_layout(i);
+
+  std::deque<size_t> ready;
+  for (size_t i = 0; i < layouts.size(); ++i)
+    if (!layouts[i].blocked && !layouts[i].pending) ready.push_back(i);
+  while (!ready.empty()) {
+    const auto next = ready.front();
+    ready.pop_front();
+    const auto &layout = layouts[next];
+    if (layout.blocked) continue;
+    bool valid = true;
+    const bool member = !layout.source->type_parameters.empty();
+    program.visit_inline_fields(layout.type, [&](const auto &field) {
+      const auto &type = field.type;
+      if (type.kind != Type::product && type.kind != Type::sum) return;
+      valid &= check_schema_part(diagnostics, [&] {
+        if (program.bits_payload(type)) return;
+        if (member)
+          implementation_gap(field.source->at, layout.type.kind == Type::sum
+              ? "generic sum payload requires a finite bits value"
+              : "generic inline field requires a finite bits payload");
+        if (program.builder_type(type))
+          implementation_gap(field.source->at, "storing a lexical text builder in a data field");
+        if (type.kind == Type::product) {
+          if (layout.source->c_data) fail(field.source->at, "data \"C\" requires recursively bits-only fields");
+          implementation_gap(field.source->at, "inline field with a reference-bearing product");
+        }
+        implementation_gap(field.source->at, "inline field with a reference-bearing sum");
+      });
+    });
+    if (diagnostics && !diagnostics->complete()) return false;
+    if (layout.type.kind == Type::product) {
+      auto &schema = program.schemas[layout.type.identity];
+      for (const auto &field : schema.fields) {
+        if (!field.stores_target()) continue;
+        const auto &type = field.type;
+        if (type.kind != Type::product && !(member && type.kind == Type::sum)) continue;
+        const auto child = local_layout(type);
+        if (child && layouts[*child].blocked) continue;
+        valid &= check_schema_part(diagnostics, [&] {
+          if (member && (program.builder_type(type) || (type.kind == Type::sum && !program.bits_payload(type))))
+            implementation_gap(field.source->at, "generic reference field requires an admitted concrete target");
+          if (program.builder_type(type))
+            implementation_gap(field.source->at, "storing a lexical text builder in a data field");
+        });
+        if (diagnostics && !diagnostics->complete()) return false;
+      }
+      if (valid) {
+        bool has_sum = false;
+        bool has_enum = false;
+        program.visit_inline_fields(layout.type, [&](const auto &field) {
+          if (field.type.kind == Type::enumeration) has_enum = true;
+          if (field.type.kind == Type::sum) has_sum = true;
+          if (field.type.kind == Type::product) {
+            const auto &nested = program.schemas.at(field.type.identity);
+            has_sum |= nested.has_sum_storage;
+            has_enum |= nested.has_enum_storage;
+          }
+        });
+        if (schema.source->c_data && (has_sum || has_enum)) {
+          valid = check_schema_part(diagnostics, [&] {
+            if (has_sum)
+              implementation_gap(schema.source->at, "sum fields in a foreign record require a checked storage boundary");
+            implementation_gap(schema.source->at, "enumeration fields in a foreign record require a checked storage boundary");
+          });
+        }
+        if (valid) {
+          schema.has_sum_storage = has_sum;
+          schema.has_enum_storage = has_enum;
+        }
+      }
+    }
+    if (diagnostics && !diagnostics->complete()) return false;
+    if (!valid) {
+      block_layout(next);
+      continue;
+    }
+    for (const auto dependent : layout.dependents)
+      if (!layouts[dependent].blocked && !--layouts[dependent].pending) ready.push_back(dependent);
+  }
+  const auto unfinished_shape = [](const Layout &layout) { return layout.shape_ready && layout.pending; };
+  if (std::ranges::none_of(layouts, unfinished_shape)) return true;
+
+  // Find components using both directions of the checked inline edges.
+  // A blocked layout can still prove a cycle through its own fields.
+  struct Visit {
+    size_t id;
+    size_t next_dependent = 0;
+  };
+  std::vector<bool> visited(layouts.size());
+  std::vector<size_t> finished;
+  std::vector<Visit> visits;
+  for (size_t i = 0; i < layouts.size(); ++i) {
+    if (visited[i] || !unfinished_shape(layouts[i])) continue;
+    visited[i] = true;
+    visits.push_back({i});
+    while (!visits.empty()) {
+      auto &visit = visits.back();
+      const auto &dependents = layouts[visit.id].dependents;
+      if (visit.next_dependent == dependents.size()) {
+        finished.push_back(visit.id);
+        visits.pop_back();
+        continue;
+      }
+      const auto next = dependents[visit.next_dependent++];
+      if (visited[next] || !unfinished_shape(layouts[next])) continue;
+      visited[next] = true;
+      visits.push_back({next});
+    }
+  }
+
+  const auto earlier = [&](size_t left, size_t right) {
+    const auto &a = *layouts[left].source, &b = *layouts[right].source;
+    if (a.type_parameters.empty() != b.type_parameters.empty()) return a.type_parameters.empty();
+    if (a.at.source == b.at.source) return a.at.span.first < b.at.span.first;
+    return std::tuple{a.at.filename(), a.at.span.first} < std::tuple{b.at.filename(), b.at.span.first};
+  };
+  std::fill(visited.begin(), visited.end(), false);
+  std::vector<size_t> members, cycles;
+  for (auto it = finished.rbegin(); it != finished.rend(); ++it) {
+    if (visited[*it]) continue;
+    visited[*it] = true;
+    members.push_back(*it);
+    size_t first = *it, count = 0;
+    bool self_edge = false;
+    while (!members.empty()) {
+      const auto current = members.back();
+      members.pop_back();
+      ++count;
+      if (earlier(current, first)) first = current;
+      program.visit_inline_fields(layouts[current].type, [&](const auto &field) {
+        const auto next = local_layout(field.type);
+        if (!next || !unfinished_shape(layouts[*next])) return;
+        self_edge |= *next == current;
+        if (visited[*next]) return;
+        visited[*next] = true;
+        members.push_back(*next);
+      });
+    }
+    if (count > 1 || self_edge) cycles.push_back(first);
+  }
+  std::ranges::sort(cycles, earlier);
+  for (const auto first : cycles) {
+    const auto &cycle = *layouts[first].source;
+    check_schema_part(diagnostics, [&] {
+      fail(cycle.at, "inline fields of '" + cycle.name + "' have no finite layout");
+    });
+    if (diagnostics && !diagnostics->complete()) return false;
+    block_layout(first);
+  }
+  return true;
+}
+
+} // namespace cod::language
+
 namespace cod::language::seed {
 
-// The completed schema table is append-only. A demand either publishes all of
-// its new layouts or leaves the table untouched.
+// Expand sealed recipes to concrete field rows independently of layout.
+// A member's identity is available while its field recipe is expanding.
 class NominalLayouts {
   using Family = std::pair<Type::Kind, size_t>;
   using Key = std::pair<Family, std::vector<std::pair<Type::Kind, size_t>>>;
+
+public:
+  using Members = std::map<Key, size_t>;
+
+private:
   CheckedProgram &program_;
-  std::map<Key, size_t> completed_;
+  Members &completed_;
   static constexpr size_t expansion_limit = 128;
 
-  struct Demand {
-    std::map<Key, size_t> identities;
+  struct Expansion {
+    const Members &pending;
+    Members identities;
     std::deque<CheckedSchema> schemas;
     std::deque<CheckedSum> sums;
     std::set<Family> active_templates;
   };
 
-  const CheckedSchema &schema(Demand &demand, size_t id) const {
-    if (id < program_.schemas.size()) return program_.schemas.at(id);
-    return demand.schemas.at(id - program_.schemas.size());
-  }
-
-  bool inline_bits(const Type &type, Demand &demand, const Location &at) const {
-    if (type.kind == Type::sum && type.identity >= program_.sums.size()) {
-      const auto &layout = demand.sums.at(type.identity - program_.sums.size());
-      if (!layout.application) fail(at, "recursive inline generic sum layout");
-      return true;
-    }
-    if (type.kind != Type::product) return program_.bits_payload(type);
-    const auto &layout = schema(demand, type.identity);
-    if (!layout.layout_checked) fail(at, "recursive inline generic product layout");
-    return layout.bits;
-  }
-
-  Type finish_type(Type type, std::span<const Type> arguments, Demand &demand, const Location &at, size_t depth) {
+  Type expand_type(Type type, std::span<const Type> arguments, Expansion &draft, const Location &at, size_t depth) {
     if (type.kind == Type::parameter) return arguments[type.identity];
     if (!nominal_application(type)) return type;
     if (depth == expansion_limit) implementation_gap(at, "growing generic data layout");
     const bool sum = type.kind == Type::sum_application;
     const auto &source = *(sum ? program_.sum_templates.at(type.identity).source
                                : program_.product_templates.at(type.identity).source);
-    if (type.parameters.size() != source.type_parameters.size())
-      fail(at, "wrong number of type arguments for '" + type.name + "'");
+    if (type.parameters.size() != source.type_parameters.size()) {
+      auto name = "'" + type.name + "'";
+      if (type.name != source.name)
+        name += " (canonical " + source.at.filename() + "::" + source.name + ")";
+      fail(at, "wrong number of type arguments for " + name);
+    }
+    if (type.name != source.name) type.name = source.name;
 
     const Family family{type.kind, type.identity};
     Key key{family, {}};
     key.second.reserve(type.parameters.size());
     for (auto &argument : type.parameters) {
-      argument = finish_type(std::move(argument), arguments, demand, at, depth + 1);
+      argument = expand_type(std::move(argument), arguments, draft, at, depth + 1);
       if (!scalar_type(argument) && argument.kind != Type::product && argument.kind != Type::sum &&
           argument.kind != Type::array)
         implementation_gap(at, "generic data needs a concrete scalar or nominal type argument");
@@ -62,67 +279,90 @@ class NominalLayouts {
     const auto kind = sum ? Type::sum : Type::product;
     if (const auto found = completed_.find(key); found != completed_.end())
       return {kind, name, found->second};
-    if (const auto found = demand.identities.find(key); found != demand.identities.end())
+    if (const auto found = draft.pending.find(key); found != draft.pending.end())
+      return {kind, name, found->second};
+    if (const auto found = draft.identities.find(key); found != draft.identities.end())
       return {kind, name, found->second};
 
-    if (!demand.active_templates.insert(family).second)
+    if (!draft.active_templates.insert(family).second)
       implementation_gap(at, "recursive generic data changes its type arguments");
-    const auto id = sum ? program_.sums.size() + demand.sums.size() : program_.schemas.size() + demand.schemas.size();
-    demand.identities.emplace(std::move(key), id);
-    if (sum) finish_sum(type, demand, depth);
-    else finish_product(type, demand, depth);
-    demand.active_templates.erase(family);
+    const auto id = sum ? program_.sums.size() + draft.sums.size() : program_.schemas.size() + draft.schemas.size();
+    draft.identities.emplace(std::move(key), id);
+    if (sum) expand_sum(type, draft, depth);
+    else expand_product(type, draft, depth);
+    draft.active_templates.erase(family);
     return {kind, name, id};
   }
 
-  void finish_sum(const Type &type, Demand &demand, size_t depth) {
-    const auto &declaration = program_.sum_templates.at(type.identity);
-    auto &layout = demand.sums.emplace_back(CheckedSum{declaration.source, {}, false, declaration.module});
-    for (const auto &alternative : declaration.alternatives) {
-      auto &fields = layout.alternatives.emplace_back(CheckedSum::Alternative{alternative.source, {}}).fields;
-      for (const auto &field : alternative.fields) {
-        auto member = finish_type(field.type, type.parameters, demand, field.source->at, depth + 1);
-        if (!inline_bits(member, demand, field.source->at))
-          implementation_gap(field.source->at, "generic sum payload requires a finite bits value");
-        fields.push_back({field.source, std::move(member), field.storage});
-      }
+  void expand_fields(const Type &type, Expansion &draft, size_t depth,
+                     const std::vector<CheckedSchema::Field> &recipe, std::vector<CheckedSchema::Field> &fields) {
+    fields.reserve(recipe.size());
+    for (const auto &field : recipe) {
+      auto member = expand_type(field.type, type.parameters, draft, field.source->at, depth + 1);
+      const bool value = field.storage == PlaceKind::value;
+      if (!scalar_type(member) && member.kind != Type::product && member.kind != Type::sum &&
+          !(member.kind == Type::array && !value))
+        implementation_gap(field.source->at, type.kind == Type::sum_application
+            ? "generic sum payload requires a finite bits value"
+            : value ? "generic inline field requires a finite bits payload"
+                    : "generic reference field requires an admitted concrete target");
+      fields.push_back({field.source, std::move(member), field.storage});
     }
-    layout.application = type;
   }
 
-  void finish_product(const Type &type, Demand &demand, size_t depth) {
-    const auto &declaration = program_.product_templates.at(type.identity);
-    auto &layout = demand.schemas.emplace_back(CheckedSchema{declaration.source, {}, true});
+  void expand_sum(const Type &type, Expansion &draft, size_t depth) {
+    const auto &declaration = program_.sum_templates.at(type.identity);
+    auto &layout = draft.sums.emplace_back(CheckedSum{declaration.source, {}, false, declaration.module});
     layout.application = type;
-    layout.fields.reserve(declaration.fields.size());
-    for (const auto &field : declaration.fields) {
-      auto member = finish_type(field.type, type.parameters, demand, field.source->at, depth + 1);
-      if (field.storage == PlaceKind::value) {
-        if (!inline_bits(member, demand, field.source->at))
-          implementation_gap(field.source->at, "generic inline field requires a finite bits payload");
-      } else {
-        const bool product = member.kind == Type::product && !schema(demand, member.identity).lexical_builder;
-        const bool bits_sum = member.kind == Type::sum && inline_bits(member, demand, field.source->at);
-        if (!product && !bits_sum && member.kind != Type::array && !scalar_type(member))
-          implementation_gap(field.source->at, "generic reference field requires an admitted concrete target");
-        layout.bits = false;
-      }
-      layout.fields.push_back({field.source, std::move(member), field.storage});
+    for (const auto &alternative : declaration.alternatives) {
+      auto &fields = layout.alternatives.emplace_back(CheckedSum::Alternative{alternative.source, {}}).fields;
+      expand_fields(type, draft, depth, alternative.fields, fields);
     }
-    layout.layout_checked = true;
+  }
+
+  void expand_product(const Type &type, Expansion &draft, size_t depth) {
+    const auto &declaration = program_.product_templates.at(type.identity);
+    auto &layout = draft.schemas.emplace_back(CheckedSchema{declaration.source, {}, true});
+    layout.application = type;
+    expand_fields(type, draft, depth, declaration.fields, layout.fields);
+    layout.bits = std::ranges::none_of(layout.fields, &CheckedSchema::Field::stores_target);
   }
 
 public:
-  explicit NominalLayouts(CheckedProgram &program) : program_(program) {}
+  NominalLayouts(CheckedProgram &program, Members &completed) : program_(program), completed_(completed) {}
 
-  Type resolve(const Type &type, const Location &at) {
+  // Declaration collection stages rows together with the ordinary declarations
+  // in the current module. Only its layout pass can publish those identities.
+  Type expand(const Type &type, const Location &at, Members &pending) {
     if (!nominal_application(type)) return type;
-    Demand demand;
-    auto result = finish_type(type, {}, demand, at, 0);
-    for (auto &schema : demand.schemas) program_.schemas.push_back(std::move(schema));
-    for (auto &sum : demand.sums) program_.sums.push_back(std::move(sum));
-    completed_.merge(demand.identities);
+    Expansion draft{pending, {}, {}, {}, {}};
+    auto result = expand_type(type, {}, draft, at, 0);
+    for (auto &schema : draft.schemas) program_.schemas.push_back(std::move(schema));
+    for (auto &sum : draft.sums) program_.sums.push_back(std::move(sum));
+    pending.merge(draft.identities);
     return result;
+  }
+
+  void publish(Members &pending) { completed_.merge(pending); }
+
+  // Later users can ask only for a fresh member from the sealed recipes.
+  // Both the completed prefix and its recorded identities stay unchanged.
+  Type resolve(const Type &type, const Location &at) {
+    const auto first_product = program_.schemas.size(), first_sum = program_.sums.size();
+    Members pending;
+    try {
+      auto result = expand(type, at, pending);
+      if (!pending.empty()) {
+        UnavailableLayouts unavailable;
+        complete_nominal_layouts(program_, first_product, first_sum, unavailable, nullptr);
+        publish(pending);
+      }
+      return result;
+    } catch (...) {
+      program_.schemas.resize(first_product);
+      program_.sums.resize(first_sum);
+      throw;
+    }
   }
 };
 

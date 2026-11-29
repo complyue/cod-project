@@ -5,6 +5,7 @@
 #include "lang_scalar_operations.hh"
 #include "lang_schema_binding.hh"
 #include "lang_modules.hh"
+#include "lang_nominal_layouts.hh"
 #include "native/provider_names.h"
 
 #include <array>
@@ -23,6 +24,8 @@ namespace seed { class BodyExtraction; }
 class ModuleBinder {
 
   CheckedProgram program_;
+  seed::NominalLayouts::Members members_;
+  seed::NominalLayouts nominal_layouts_{program_, members_};
   std::vector<WarningDiagnostic> warnings_;
 
   Type exception_type(size_t category) const { return program_.exception_type(category); }
@@ -1059,20 +1062,15 @@ class ModuleBinder {
     return constructor;
   }
 
-  template <typename Check>
-  static bool check_schema_part(CompilationDiagnostics *diagnostics, const Check &check) {
-    if (diagnostics && !diagnostics->continue_work()) return false;
-    try {
-      check();
-      return true;
-    } catch (const LocatedFailure &failure) {
-      if (!diagnostics) throw;
-      diagnostics->append(failure.diagnostic);
-      return false;
-    }
+  Type expand_field_type(const Type &written, const Location &at, seed::NominalLayouts::Members &members) {
+    auto type = resolve_type(written);
+    if (!nominal_application(type)) return type;
+    type.name = written.name;
+    return nominal_layouts_.expand(type, at, members);
   }
 
-  bool resolve_sum_fields(CheckedSum &sum, CompilationDiagnostics *diagnostics) {
+  bool resolve_sum_fields(CheckedSum &sum, seed::NominalLayouts::Members &members,
+                          CompilationDiagnostics *diagnostics) {
     if (sum.source->parent_type)
       implementation_gap(sum.source->at, "sum conformance to a parent type");
     const auto &nominal = module_names().types.at(sum.source->name);
@@ -1084,7 +1082,7 @@ class ModuleBinder {
         const auto checked = check_schema_part(diagnostics, [&] {
           if (!positional && !names.insert(field.name).second)
             fail(field.at, "duplicate field '" + field.name + "' in '" + alternative.source->name.text + "'");
-          auto type = resolve_type(field.type);
+          auto type = expand_field_type(field.type, field.at, members);
           const bool self_edge = field.declaration_kind == "ref" && type == nominal;
           const bool text_place = !positional && type == Type::string &&
               (field.declaration_kind.empty() || field.declaration_kind == "val");
@@ -1104,10 +1102,10 @@ class ModuleBinder {
     return valid;
   }
 
-  void check_schema_field(CheckedSchema &schema, const Parameter &field) {
+  void check_schema_field(CheckedSchema &schema, const Parameter &field, seed::NominalLayouts::Members &members) {
     const auto storage = place_kind(field.declaration_kind.empty() || field.declaration_kind == "val",
                                     field.declaration_kind == "ref");
-    auto type = resolve_type(field.type);
+    auto type = expand_field_type(field.type, field.at, members);
     require_ordinary_callable_type(type, field.at);
     if (type.kind == Type::builder_storage) {
       if (schema.source->kind != Form::Kind::data || schema.source->c_data || schema.source->parameters.size() != 1 ||
@@ -1128,12 +1126,12 @@ class ModuleBinder {
       implementation_gap(field.at, "field representation for type '" + type_name(type) + "'");
     if (type.kind == Type::sum && storage != PlaceKind::value && !program_.bits_payload(type))
       implementation_gap(field.at, "stored references to a reference-bearing sum");
-    schema.has_enum_storage |= type.kind == Type::enumeration;
     schema.bits &= storage == PlaceKind::value && !text_place;
     schema.fields.push_back({&field, std::move(type), storage});
   }
 
-  bool check_schema_fields(CheckedSchema &schema, CompilationDiagnostics *diagnostics) {
+  bool check_schema_fields(CheckedSchema &schema, seed::NominalLayouts::Members &members,
+                           CompilationDiagnostics *diagnostics) {
     if (schema.source->native_owner_type) {
       const auto owner = resolve_type(*schema.source->native_owner_type);
       if (owner.kind != Type::c_type_marker || program_.schemas.at(owner.identity).source->native_owner_type)
@@ -1146,15 +1144,13 @@ class ModuleBinder {
       const auto checked = check_schema_part(diagnostics, [&] {
         if (!names.insert(field.name).second)
           fail(field.at, "duplicate field '" + field.name + "' in '" + schema.source->name + "'");
-        check_schema_field(schema, field);
+        check_schema_field(schema, field, members);
       });
       valid &= checked;
       if (diagnostics && !diagnostics->complete()) return false;
     }
     return valid;
   }
-
-  using UnavailableLayouts = std::set<std::pair<Type::Kind, size_t>>;
 
   Type nominal_recipe_type(Type type, const Form &definition, const Location &at) const {
     if (type.kind != Type::named) return type;
@@ -1299,10 +1295,12 @@ class ModuleBinder {
       if (!bind_product_template(program_.product_templates[id], diagnostics)) return false;
     for (size_t id = first_sum_template; id < program_.sum_templates.size(); ++id)
       if (!bind_sum_template(program_.sum_templates[id], diagnostics)) return false;
+    seed::NominalLayouts::Members members;
     UnavailableLayouts unavailable;
-    for (size_t id = first_sum; id < program_.sums.size(); ++id) {
+    const auto end_sum = program_.sums.size(), end_product = program_.schemas.size();
+    for (size_t id = first_sum; id < end_sum; ++id) {
       auto staged = program_.sums[id];
-      if (resolve_sum_fields(staged, diagnostics)) program_.sums[id] = std::move(staged);
+      if (resolve_sum_fields(staged, members, diagnostics)) program_.sums[id] = std::move(staged);
       else unavailable.emplace(Type::sum, id);
       if (diagnostics && !diagnostics->complete()) return false;
     }
@@ -1323,7 +1321,7 @@ class ModuleBinder {
       });
       if (diagnostics && !diagnostics->complete()) return false;
       draft.element_ready = check_schema_part(diagnostics, [&] {
-        auto element = resolve_type(array.element);
+        auto element = expand_field_type(array.element, array.source->at, members);
         reject_c_type_payload(element, array.source->at);
         if (element.kind == Type::procedure)
           fail(array.source->at, "callable views require lexical storage and cannot be array elements");
@@ -1333,16 +1331,16 @@ class ModuleBinder {
       });
       if (diagnostics && !diagnostics->complete()) return false;
     }
-    for (size_t id = first; id < program_.schemas.size(); ++id) {
+    for (size_t id = first; id < end_product; ++id) {
       auto staged = program_.schemas[id];
       const auto &form = *staged.source;
       const bool recoverable = form.kind == Form::Kind::data && !form.c_data && !form.parent_type;
       if (!recoverable && diagnostics && !diagnostics->continue_work()) return false;
-      if (check_schema_fields(staged, recoverable ? diagnostics : nullptr)) program_.schemas[id] = std::move(staged);
+      if (check_schema_fields(staged, members, recoverable ? diagnostics : nullptr)) program_.schemas[id] = std::move(staged);
       else unavailable.emplace(Type::product, id);
       if (diagnostics && !diagnostics->complete()) return false;
     }
-    if (!check_nominal_layouts(first, first_sum, unavailable, diagnostics)) return false;
+    if (!complete_nominal_layouts(program_, first, first_sum, unavailable, diagnostics)) return false;
     bool valid = unavailable.empty();
     for (size_t offset = 0; offset < arrays.size(); ++offset) {
       auto &draft = arrays[offset];
@@ -1361,195 +1359,8 @@ class ModuleBinder {
         program_.arrays[first_array + offset] = std::move(draft.definition);
       else valid = false;
     }
+    if (valid) nominal_layouts_.publish(members);
     return valid;
-  }
-
-  bool check_nominal_layouts(size_t first_product, size_t first_sum, UnavailableLayouts &unavailable,
-                             CompilationDiagnostics *diagnostics) {
-    struct Layout {
-      Type type;
-      const Form *source;
-      size_t pending = 0;
-      std::vector<size_t> dependents = {};
-      bool shape_ready = true;
-      bool blocked = false;
-    };
-    std::vector<Layout> layouts;
-    for (size_t id = first_product; id < program_.schemas.size(); ++id)
-      layouts.push_back({Type{Type::product, {}, id}, program_.schemas[id].source});
-    const auto sum_start = layouts.size();
-    for (size_t id = first_sum; id < program_.sums.size(); ++id)
-      layouts.push_back({Type{Type::sum, {}, id}, program_.sums[id].source});
-
-    const auto local_layout = [&](const Type &type) -> std::optional<size_t> {
-      if (type.kind == Type::product && type.identity >= first_product) return type.identity - first_product;
-      if (type.kind == Type::sum && type.identity >= first_sum) return sum_start + type.identity - first_sum;
-      return {};
-    };
-    // Only inline fields require the child's layout. Stored targets can be recursive.
-    for (size_t i = 0; i < layouts.size(); ++i) {
-      auto &layout = layouts[i];
-      program_.visit_inline_fields(layout.type, [&](const auto &field) {
-        if (const auto dependency = local_layout(field.type)) {
-          ++layout.pending;
-          layouts[*dependency].dependents.push_back(i);
-        }
-      });
-    }
-    const auto block_layout = [&](size_t first) {
-      std::deque<size_t> blocked{first};
-      while (!blocked.empty()) {
-        const auto id = blocked.front();
-        blocked.pop_front();
-        auto &layout = layouts[id];
-        if (layout.blocked) continue;
-        layout.blocked = true;
-        unavailable.emplace(layout.type.kind, layout.type.identity);
-        for (const auto dependent : layout.dependents) blocked.push_back(dependent);
-      }
-    };
-    for (auto &layout : layouts)
-      layout.shape_ready = !unavailable.contains({layout.type.kind, layout.type.identity});
-    for (size_t i = 0; i < layouts.size(); ++i)
-      if (!layouts[i].shape_ready) block_layout(i);
-
-    std::deque<size_t> ready;
-    for (size_t i = 0; i < layouts.size(); ++i)
-      if (!layouts[i].blocked && !layouts[i].pending) ready.push_back(i);
-    while (!ready.empty()) {
-      const auto next = ready.front();
-      ready.pop_front();
-      const auto &layout = layouts[next];
-      if (layout.blocked) continue;
-      bool valid = true;
-      program_.visit_inline_fields(layout.type, [&](const auto &field) {
-        const auto &type = field.type;
-        if (type.kind != Type::product && type.kind != Type::sum) return;
-        valid &= check_schema_part(diagnostics, [&] {
-          if (program_.builder_type(type))
-            implementation_gap(field.source->at, "storing a lexical text builder in a data field");
-          if (program_.bits_payload(type)) return;
-          if (type.kind == Type::product) {
-            if (layout.source->c_data) fail(field.source->at, "data \"C\" requires recursively bits-only fields");
-            implementation_gap(field.source->at, "inline field with a reference-bearing product");
-          }
-          implementation_gap(field.source->at, "inline field with a reference-bearing sum");
-        });
-      });
-      if (diagnostics && !diagnostics->complete()) return false;
-      if (layout.type.kind == Type::product) {
-        auto &schema = program_.schemas[layout.type.identity];
-        for (const auto &field : schema.fields) {
-          if (!field.stores_target() || field.type.kind != Type::product) continue;
-          const auto child = local_layout(field.type);
-          if (child && layouts[*child].blocked) continue;
-          valid &= check_schema_part(diagnostics, [&] {
-            if (program_.builder_type(field.type))
-              implementation_gap(field.source->at, "storing a lexical text builder in a data field");
-          });
-          if (diagnostics && !diagnostics->complete()) return false;
-        }
-        if (valid) {
-          bool has_sum = schema.has_sum_storage;
-          bool has_enum = schema.has_enum_storage;
-          program_.visit_inline_fields(layout.type, [&](const auto &field) {
-            if (field.type.kind == Type::sum) has_sum = true;
-            if (field.type.kind == Type::product) {
-              const auto &nested = program_.schemas.at(field.type.identity);
-              has_sum |= nested.has_sum_storage;
-              has_enum |= nested.has_enum_storage;
-            }
-          });
-          if (schema.source->c_data && (has_sum || has_enum)) {
-            valid = check_schema_part(diagnostics, [&] {
-              if (has_sum)
-                implementation_gap(schema.source->at, "sum fields in a foreign record require a checked storage boundary");
-              implementation_gap(schema.source->at, "enumeration fields in a foreign record require a checked storage boundary");
-            });
-          }
-          if (valid) {
-            schema.has_sum_storage = has_sum;
-            schema.has_enum_storage = has_enum;
-            schema.layout_checked = true;
-          }
-        }
-      }
-      if (diagnostics && !diagnostics->complete()) return false;
-      if (!valid) {
-        block_layout(next);
-        continue;
-      }
-      for (const auto dependent : layout.dependents)
-        if (!layouts[dependent].blocked && !--layouts[dependent].pending) ready.push_back(dependent);
-    }
-    const auto unfinished_shape = [](const Layout &layout) { return layout.shape_ready && layout.pending; };
-    if (std::ranges::none_of(layouts, unfinished_shape)) return true;
-
-    // Find components using both directions of the checked inline edges.
-    // A blocked layout can still prove a cycle through its own fields.
-    struct Visit {
-      size_t id;
-      size_t next_dependent = 0;
-    };
-    std::vector<bool> visited(layouts.size());
-    std::vector<size_t> finished;
-    std::vector<Visit> visits;
-    for (size_t i = 0; i < layouts.size(); ++i) {
-      if (visited[i] || !unfinished_shape(layouts[i])) continue;
-      visited[i] = true;
-      visits.push_back({i});
-      while (!visits.empty()) {
-        auto &visit = visits.back();
-        const auto &dependents = layouts[visit.id].dependents;
-        if (visit.next_dependent == dependents.size()) {
-          finished.push_back(visit.id);
-          visits.pop_back();
-          continue;
-        }
-        const auto next = dependents[visit.next_dependent++];
-        if (visited[next] || !unfinished_shape(layouts[next])) continue;
-        visited[next] = true;
-        visits.push_back({next});
-      }
-    }
-
-    const auto earlier = [&](size_t left, size_t right) {
-      return layouts[left].source->at.span.first < layouts[right].source->at.span.first;
-    };
-    std::fill(visited.begin(), visited.end(), false);
-    std::vector<size_t> members, cycles;
-    for (auto it = finished.rbegin(); it != finished.rend(); ++it) {
-      if (visited[*it]) continue;
-      visited[*it] = true;
-      members.push_back(*it);
-      size_t first = *it, count = 0;
-      bool self_edge = false;
-      while (!members.empty()) {
-        const auto current = members.back();
-        members.pop_back();
-        ++count;
-        if (earlier(current, first)) first = current;
-        program_.visit_inline_fields(layouts[current].type, [&](const auto &field) {
-          const auto next = local_layout(field.type);
-          if (!next || !unfinished_shape(layouts[*next])) return;
-          self_edge |= *next == current;
-          if (visited[*next]) return;
-          visited[*next] = true;
-          members.push_back(*next);
-        });
-      }
-      if (count > 1 || self_edge) cycles.push_back(first);
-    }
-    std::ranges::sort(cycles, earlier);
-    for (const auto first : cycles) {
-      const auto &cycle = *layouts[first].source;
-      check_schema_part(diagnostics, [&] {
-        fail(cycle.at, "inline fields of '" + cycle.name + "' have no finite layout");
-      });
-      if (diagnostics && !diagnostics->complete()) return false;
-      block_layout(first);
-    }
-    return true;
   }
 
   void check_native_array(const Type &type, bool read_only, const Location &at) const {
@@ -1936,7 +1747,12 @@ class ModuleBinder {
       prepared.module = module_;
       prepared.sum_initializer = constructor;
       for (const auto &p : form->type_parameters) prepared.type_parameters.push_back(p.name);
-      const auto resolve_signature = [&](const Type &type) { return resolve_type(type, &prepared); };
+      const auto resolve_signature = [&](const Type &type, const Location &at) {
+        auto resolved = resolve_type(type, &prepared);
+        if (!prepared.type_parameters.empty() || !nominal_application(resolved)) return resolved;
+        resolved.name = type.name;
+        return nominal_layouts_.resolve(resolved, at);
+      };
       const bool owns_exception_result = form->result_type && form->result_type->kind == Type::exception_holder;
       const bool consumes_exception = std::ranges::any_of(form->parameters, [](const auto &parameter) {
         return parameter.type.kind == Type::exception_holder;
@@ -1957,13 +1773,13 @@ class ModuleBinder {
       const bool handle_result = form->result_kind == "handle";
       if (constructor) {
         if (form->result_type &&
-            (resolve_signature(*form->result_type) != sum_type(constructor->sum) ||
+            (resolve_signature(*form->result_type, form->at) != sum_type(constructor->sum) ||
              form->result_owner != form->owner_parameters.front().name || form->result_const ||
              (!form->result_kind.empty() && form->result_kind != "ref")))
           fail(form->at, "initializer result must be a writable reference to its sum in the destination owner");
         prepared.result.type = Type::void_type;
       } else if (form->result_type) {
-        prepared.result.type = resolve_signature(owns_exception_result ? *form->result_type->target : *form->result_type);
+        prepared.result.type = resolve_signature(owns_exception_result ? *form->result_type->target : *form->result_type, form->at);
         if (handle_result) {
           if (form->kind != Form::Kind::procedure || form->symbolic || !operation.empty())
             implementation_gap(form->at, "borrowed handle results outside named CoD procedures");
@@ -1981,7 +1797,7 @@ class ModuleBinder {
               !form->type_parameters.empty())
             implementation_gap(form->at, "an owning region result outside an ordinary named CoD factory");
           if (!prepared.result.type->target) fail(form->at, "an owning region result requires a root schema");
-          const auto schema = resolve_signature(*prepared.result.type->target);
+          const auto schema = resolve_signature(*prepared.result.type->target, form->at);
           direct_region_roots(program_, schema, form->at);
           prepared.result.type = owned_region_type(schema);
           prepared.result.mode = ResultMode::owned_region;
@@ -2048,14 +1864,14 @@ class ModuleBinder {
         if (constructor && (parameter.declaration_kind == "handle" || argument_mode(parameter) == ArgumentMode::owning_exception))
           implementation_gap(parameter.at, "argument outside the direct sum initializer profile");
         if (parameter.selects_caller_ref_slot()) {
-          const auto type = resolve_signature(parameter.type);
+          const auto type = resolve_signature(parameter.type, parameter.at);
           if (type.kind != Type::array || parameter.owner.empty() || parameter.read_only || parameter.fixed_binding)
             fail(parameter.at, "ref var requires a writable owner-qualified named array binding");
           if (form->kind != Form::Kind::procedure || !operation.empty() || !form->body || here || form->symbolic ||
               form->c_linkage || prepared.result.borrowed())
             implementation_gap(parameter.at, "ref var named-array input outside an ordinary procedure with an independent result");
         } else if (parameter.selects_caller_place()) {
-          if (resolve_signature(parameter.type) != Type::string || parameter.read_only || parameter.fixed_binding)
+          if (resolve_signature(parameter.type, parameter.at) != Type::string || parameter.read_only || parameter.fixed_binding)
             fail(parameter.at, "a direct String place parameter requires writable val var storage");
           if (operation != "<-" || &parameter != &prepared.input_parameters().front() || !form->body ||
               !form->result_type || *form->result_type != Type::void_type || here || form->symbolic ||
@@ -2065,7 +1881,7 @@ class ModuleBinder {
         if (parameter.declaration_kind == "handle") {
           if (form->symbolic || !operation.empty())
             implementation_gap(parameter.at, "native handle parameters outside ordinary named CoD callables");
-          const auto marker = resolve_signature(parameter.type);
+          const auto marker = resolve_signature(parameter.type, parameter.at);
           if (marker.kind != Type::c_type_marker)
             fail(parameter.at, "handle parameter requires a 'handle type' name");
           const auto owner = std::ranges::find(prepared.input_owners(), parameter.owner, &OwnerParameter::name);
@@ -2077,13 +1893,13 @@ class ModuleBinder {
         }
         const auto mode = argument_mode(parameter);
         if (mode == ArgumentMode::owning_exception) {
-          const auto type = resolve_signature(*parameter.type.target);
+          const auto type = resolve_signature(*parameter.type.target, parameter.at);
           if (type.kind != Type::exception || parameter.variadic)
             fail(parameter.at, "a consuming exception parameter requires one exception holder");
           prepared.parameters.push_back(type);
           continue;
         }
-        prepared.parameters.push_back(resolve_signature(parameter.type));
+        prepared.parameters.push_back(resolve_signature(parameter.type, parameter.at));
         require_ordinary_callable_type(prepared.parameters.back(), parameter.at);
         if (constructor) {
           const auto &argument = prepared.parameters.back();
@@ -2321,13 +2137,16 @@ public:
     SourceProgram source_;
     std::vector<ModuleNames> modules_;
     CheckedProgram declarations_;
+    seed::NominalLayouts::Members members_;
 
     static bool implies_owners(const CheckedMethod &narrow, const CheckedMethod &broad) {
       return ModuleBinder::implies_owners(narrow, broad);
     }
 
-    ModuleDeclarations(SourceProgram source, std::vector<ModuleNames> modules, CheckedProgram declarations)
-        : source_(std::move(source)), modules_(std::move(modules)), declarations_(std::move(declarations)) {}
+    ModuleDeclarations(SourceProgram source, std::vector<ModuleNames> modules, CheckedProgram declarations,
+                       seed::NominalLayouts::Members members)
+        : source_(std::move(source)), modules_(std::move(modules)), declarations_(std::move(declarations)),
+          members_(std::move(members)) {}
 
   public:
     const SourceProgram &source() const { return source_; }
@@ -2406,7 +2225,8 @@ public:
                                                                     CompilationDiagnostics &diagnostics) {
     ModuleBinder binder;
     if (!binder.register_source_modules(source, diagnostics)) return {};
-    return ModuleDeclarations{std::move(source), std::move(binder.modules_), std::move(binder.program_)};
+    return ModuleDeclarations{std::move(source), std::move(binder.modules_), std::move(binder.program_),
+                              std::move(binder.members_)};
   }
 };
 
