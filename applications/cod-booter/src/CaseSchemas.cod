@@ -1003,7 +1003,7 @@ func prepare_borrowed_field_sum_case(source:const SourceBytes in S, nodes:const 
         array_module <- 0u64; array_type <- no_node();
     };
     ref record = make DeclaredType { kind <- 0u8; defining_module <- 0u64; identity <- no_node() };
-    val origin <- if (names[receiver].kind == formal_binding()) { names[receiver].declaration } else { receiver };
+    val origin <- if (names[receiver].kind == formal_binding()) { (names[receiver].declaration) } else { (receiver) };
     if (origin >= subject ||
         (!describe_inline_product(facts, origin, record) &&
          !describe_indexed_case_loan(nodes, names, selected, interfaces, published, receiver, used, revision, record_type(), ReferenceFormal, index, record)))

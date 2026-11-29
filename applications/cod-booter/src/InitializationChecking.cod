@@ -23,7 +23,7 @@ func invalid_initialization_flow() -> UInt8 { return 15u8; }
 func prove_initialization(code:const NativeCommands in C, plan:const NativePlan in P, result:InitializationResult in R)
     -> bool where {const owner C, const owner P, owner R} {
     val used <- plan.used;
-    val extent <- if (used >= plan.labels) { used } else { plan.labels };
+    val extent <- if (used >= plan.labels) { (used) } else { (plan.labels) };
     val spare <- intrinsic (len)(code) - used;
     if (extent >= spare) {
         result.diagnostic <- initialization_storage_exhausted();

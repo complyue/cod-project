@@ -521,6 +521,7 @@ class BodyExtraction {
     op.view = true;
     op.read_only = binding.read_only;
     op.fixed_binding = binding.fixed;
+    op.nullable_view = binding.nullable;
     if (binding.nullable) op.targets.insert(null_target);
     return op;
   }
@@ -1293,8 +1294,19 @@ class BodyExtraction {
       result.read_only = source.read_only;
       result.fixed_binding = source.fixed_binding;
       result.view = source.view;
+      result.nullable_view = source.nullable_view;
+      result.mixed_view = source.mixed_view;
       result.indexed_target = source.indexed_target;
       return result;
+    }
+
+    static CheckedOperation grouped_result(const CheckedOperation &source) {
+      if (scalar_type(source.type) && !source.nullable_view) {
+        CheckedOperation projected;
+        projected.type = source.type;
+        return projected;
+      }
+      return operand_result(source);
     }
 
     static void takes_value(const CheckedOperation &value, const Type &to, const Location &at) {
@@ -1478,7 +1490,8 @@ class BodyExtraction {
         operation.borrowed_result = operation.view = true;
         operation.owners.insert(*formal.result_owner);
         operation.read_only = formal.contract->result.read_only;
-        if (formal.contract->result.mode == ArgumentMode::borrowed_ptr) operation.targets.insert(null_target);
+        operation.nullable_view = formal.contract->result.mode == ArgumentMode::borrowed_ptr;
+        if (operation.nullable_view) operation.targets.insert(null_target);
       }
       // Ordinary here inputs have explicit attached suppliers. A forwarded
       // descriptor in a literal comes from that literal's supplier frame.
@@ -2351,7 +2364,8 @@ class BodyExtraction {
       op.borrowed_result = op.view = true;
       op.read_only = target.result.read_only;
       op.owners.insert(actual->second);
-      if (target.result.nullable()) op.targets.insert(null_target);
+      op.nullable_view = target.result.nullable();
+      if (op.nullable_view) op.targets.insert(null_target);
     }
 
     std::optional<CheckedOperation> call(const Expression &expr, CallSite site = CallSite::value) {
@@ -2869,8 +2883,7 @@ class BodyExtraction {
         const auto &placement = reference->placement;
         const bool nullable = reference->storage == PlaceKind::pointer;
         const bool null = source.type == Type::null_ref;
-        if (placement.regional && scalar_type(write.operand_type) && !null &&
-            (input.kind == Kind::grouped || !source.view)) {
+        if (placement.regional && scalar_type(write.operand_type) && !null && !source.view) {
           expect(input.kind != Kind::conditional && input.kind != Kind::case_expression, input.at,
                  "seed needs an explicit scalar value projection for this reference field initializer");
           takes_value(source, write.operand_type, input.at);
@@ -3221,7 +3234,22 @@ class BodyExtraction {
       CheckedOperation read(const Expression &expr, OperandUse use = OperandUse::expression) const {
         require_executable_expression(expr, use);
         switch (expr.kind) {
-        case Kind::grouped: return read(*expr.children.front());
+        case Kind::grouped: return grouped_result(read(*expr.children.front()));
+        case Kind::block:
+          expect(!expr.scoped && !expr.receiving && expr.children.size() == 1, expr.at,
+                 "seed needs one independently typed result in this queried block");
+          return read(*expr.children.front());
+        case Kind::conditional: {
+          const auto test = read(*expr.children.front());
+          if (test.type == Type::never) return abrupt_place();
+          expect(test.type == Type::boolean, expr.children.front()->at, "conditional requires a Boolean test");
+          const auto yes = read(*expr.children[1]);
+          const auto no = read(*expr.children[2]);
+          expect((scalar_type(yes.type) || yes.type == Type::never || yes.type == Type::null_ref) &&
+                 (scalar_type(no.type) || no.type == Type::never || no.type == Type::null_ref),
+                 expr.at, "seed needs independently typed scalar arms for this query");
+          return scalar_conditional(expr, yes, no);
+        }
         case Kind::integer: case Kind::real: return numeric_literal(expr);
         case Kind::boolean: {
           CheckedOperation result;
@@ -3241,6 +3269,7 @@ class BodyExtraction {
           CheckedOperation result;
           result.type = Type::null_ref;
           result.view = true;
+          result.nullable_view = true;
           result.targets.insert(null_target);
           if (!expr.owner_name.empty()) result.owners.insert(owner(expr.owner_name, expr.at));
           return result;
@@ -3467,6 +3496,7 @@ class BodyExtraction {
       op.type = op.operand_type = target.type;
       op.view = true;
       op.owners = target.owners;
+      op.nullable_view = target.nullable_view;
       if (target.targets.contains(null_target)) op.targets.insert(null_target);
       op.read_only = target.read_only;
       const auto &destination = body_.instance.operations.at(&ungrouped_expression(*expr.children.front()));
@@ -3615,6 +3645,17 @@ class BodyExtraction {
                "seed needs a new ref control in a single-brace group for scalar materialization");
         return materialize_here_scalar(expr, *initial, type, fixed);
       }
+      if (!value && !initial->view && scalar_type(initial->type)) {
+        expect(!receiving && !supplied_group() && (expr.owner_name.empty() || expr.owner_name == "here"),
+               expr.at, "fresh scalar reference initialization needs the enclosing lexical owner");
+        takes_value(*initial, type, input.at);
+        const auto local = declare(expr.at, expr.text, type, false, expr.read_only, fixed, 0);
+        body_.instance.bindings.at(local.binding).nullable = nullable;
+        auto op = local_declaration(type, local, false);
+        op.place = storage(expr.text, type, 0, expr.read_only, false, local.binding);
+        op.view = false;
+        return op;
+      }
       const bool null = initial && initial->type == Type::null_ref;
       if (!value && type != initial->type && !(nullable && null))
         fail(expr.at, "reference initializer does not match the declared target type");
@@ -3625,6 +3666,8 @@ class BodyExtraction {
         else if (receiving && inline_aggregate_type(type)) takes_payload(*initial, type, expr.at);
         else takes_value(*initial, type, expr.at);
       } else {
+        if (scalar_type(type) && expr.annotation && !expr.read_only && initial->read_only)
+          fail(input.at, "a readonly target cannot initialize a writable reference");
         if (initial->exception_read &&
             initial->exception_read->part == CheckedOperation::ExceptionRead::view)
           implementation_gap(input.at, initial->exception_read->last_link
@@ -4248,7 +4291,7 @@ class BodyExtraction {
 
     static void require_identity_view(const Expression &input, const CheckedOperation &value) {
       if (value.type == Type::never) return;
-      expect(input.kind != Kind::grouped && value.view && !value.mixed_view, input.at,
+      expect(value.view && !value.mixed_view, input.at,
              "reference identity needs a target view");
       single_owner(value, input.at);
     }
@@ -4350,7 +4393,8 @@ class BodyExtraction {
       op.read_only = base.read_only || (member.stores_target() ? member.readonly_target() : readonly_field(member));
       op.view = op.indexed_target = true;
       op.fixed_binding = base.read_only || member.source->fixed_binding;
-      if (member.storage == PlaceKind::pointer) op.targets.insert(null_target);
+      op.nullable_view = member.storage == PlaceKind::pointer;
+      if (op.nullable_view) op.targets.insert(null_target);
       if (base.exception_owner) op.owners.insert(exception_storage_owner(*base.exception_owner));
       else op.owners = base.owners;
       return op;
@@ -4548,7 +4592,8 @@ class BodyExtraction {
       op.read_only = base.read_only || (member.stores_target() ? member.readonly_target() : readonly_field(member));
       op.fixed_binding = base.read_only || member.source->fixed_binding;
       op.owners = base.owners;
-      if (member.storage == PlaceKind::pointer) op.targets.insert(null_target);
+      op.nullable_view = member.storage == PlaceKind::pointer;
+      if (op.nullable_view) op.targets.insert(null_target);
       return op;
     }
 
@@ -4796,6 +4841,36 @@ class BodyExtraction {
       result.read_only = view.read_only;
       result.owners = view.owners;
       result.targets = view.targets;
+      result.nullable_view = view.nullable_view;
+      result.mixed_view = view.mixed_view;
+    }
+
+    static CheckedOperation scalar_conditional(const Expression &expr, const CheckedOperation &yes,
+                                               const CheckedOperation &no) {
+      CheckedOperation result;
+      if (yes.type == Type::never || no.type == Type::never) {
+        const auto &completes = yes.type == Type::never ? no : yes;
+        result.type = completes.type;
+        if (completes.view) preserve_view(result, completes);
+        return result;
+      }
+      const auto &typed = yes.type == Type::null_ref ? no : yes;
+      const auto &other = yes.type == Type::null_ref ? yes : no;
+      const bool null_arm = other.type == Type::null_ref;
+      expect(typed.type == other.type || (null_arm && typed.view && scalar_type(typed.type)),
+             expr.at, "seed needs compatible conditional results");
+      result.type = typed.type;
+      if (typed.view && other.view && !typed.mixed_view && !other.mixed_view) {
+        expect(typed.owners.size() == 1 && (typed.owners == other.owners || (null_arm && other.owners.empty())),
+               expr.at, "conditional reference result requires one common owner");
+        preserve_view(result, typed);
+        result.read_only |= other.read_only;
+        result.nullable_view |= other.nullable_view;
+        result.targets.insert(other.targets.begin(), other.targets.end());
+      } else {
+        result.scalar_value_join = typed.view || other.view;
+      }
+      return result;
     }
 
     static bool scalar_operator(const Expression &expr) {
@@ -5181,7 +5256,8 @@ class BodyExtraction {
 
     template<typename Read>
     static CheckedOperation scalar_node(const Expression &expr, const ScalarOperands &operands, Read read) {
-      if (expr.kind == Kind::grouped || expr.kind == Kind::block)
+      if (expr.kind == Kind::grouped) return grouped_result(read(operands.inputs.front()));
+      if (expr.kind == Kind::block)
         return operand_result(read(operands.inputs.front()));
       if (expr.kind == Kind::typed_expression || expr.kind == Kind::return_tail) {
         CheckedOperation operation;
@@ -5305,8 +5381,8 @@ class BodyExtraction {
           const bool construction = construction_site(initializer);
           const bool reference = (item.declaration_kind == "ref" || item.declaration_kind == "ptr") &&
               (construction || value.kind == Kind::index);
-          const bool scalar = scalar_local &&
-              scalar_recipe_site(initializer) && (!item.annotation || !implicit_scope_call(initializer));
+          const bool scalar = (scalar_local || item.declaration_kind == "ref" || item.declaration_kind == "ptr") &&
+              scalar_recipe_site(initializer) && (!scalar_local || !item.annotation || !implicit_scope_call(initializer));
           if (reference || scalar) {
             std::vector<OperandRecipe> recipes;
             const auto value = reference && construction
@@ -5393,7 +5469,8 @@ class BodyExtraction {
       CheckedOperation result;
       result.type = value.type;
       if (final && value.view &&
-          ((text_type(value.type) && value.read_only && value.owners.size() == 1) || here_view_result()))
+          (scalar_type(value.type) || value.type == Type::null_ref ||
+           (text_type(value.type) && value.read_only && value.owners.size() == 1) || here_view_result()))
         preserve_view(result, value);
       return result;
     }
@@ -5408,7 +5485,7 @@ class BodyExtraction {
       for (auto *group = condition.returned_by->children.front().get(); group != condition.site;
            group = group->children.front().get()) {
         require_executable_expression(*group);
-        remember(*group, operand_result(result));
+        remember(*group, grouped_result(result));
       }
       const bool guarded = inferred_conditional_return(condition) &&
           (result_guarded_ || pending_patterns_.size() != condition.patterns_before);
@@ -5440,7 +5517,7 @@ class BodyExtraction {
       const auto &result = remember(site, std::move(operation));
       for (auto *group = selection.value; group != &site; group = group->children.front().get()) {
         require_executable_expression(*group);
-        remember(*group, operand_result(result));
+        remember(*group, grouped_result(result));
       }
       if (selection.local) return *selection.local;
       if (selection.operand) return operand_result(result);
@@ -5778,6 +5855,9 @@ class BodyExtraction {
         op.type = yes.type == Type::never && no.type == Type::never ? Type::never : Type::void_type;
         return op;
       }
+      if ((scalar_type(yes.type) || yes.type == Type::never || yes.type == Type::null_ref) &&
+          (scalar_type(no.type) || no.type == Type::never || no.type == Type::null_ref))
+        return scalar_conditional(expr, yes, no);
       expect(yes.type == no.type || yes.type == Type::never || no.type == Type::never,
              expr.at, "seed needs compatible conditional results");
       const auto &completes = yes.type == Type::never ? no : yes;
@@ -5877,6 +5957,7 @@ class BodyExtraction {
       case Kind::null_ref:
         op.type = Type::null_ref;
         op.view = true;
+        op.nullable_view = true;
         op.targets.insert(null_target);
         if (!expr.owner_name.empty())
           op.owners.insert(named_owner(expr.owner_name, expr.at, !find(expr.owner_name) &&
@@ -5955,7 +6036,7 @@ class BodyExtraction {
       }
       case Kind::rebind: case Kind::transfer: return assign(expr);
       case Kind::alias: return alias_scalar_place(expr);
-      case Kind::grouped: return operand_result(extract(*expr.children.front(), discard_iteration_result));
+      case Kind::grouped: return grouped_result(extract(*expr.children.front(), discard_iteration_result));
       case Kind::typed_expression: return typed_expression(expr);
       case Kind::predicate_assertion: return predicate_assertion(expr, operand(expr, 0).type);
       case Kind::block: {
@@ -6178,9 +6259,10 @@ class BodyExtraction {
     struct CompletedCaseSubject { CaseStatement selection; Type type; };
     struct CompletedCaseGuard { bool abrupt; };
     struct CompletedCaseResult { CaseResult result; };
+    struct CompletedScopeInitializer { Type type; };
     using AppliedValue = std::variant<Local, const CheckedOperation *, Type, OwningConstructionUse, CompletedConditionalTest,
                                       StatementValue, DeferredStatement, CompletedRangeBound,
-                                      CompletedCaseSubject, CompletedCaseGuard, CompletedCaseResult>;
+                                      CompletedCaseSubject, CompletedCaseGuard, CompletedCaseResult, CompletedScopeInitializer>;
 
     static const BoundCase *requested_case_result(const ValueContinuation &continuation) {
       const auto *request = std::get_if<CaseResultDemand>(&continuation.pending.consumer);
@@ -6360,7 +6442,11 @@ class BodyExtraction {
         add_operation(body.instance, decl, std::move(abrupt));
         return type;
       }
-      if (decl.declaration_kind != "val") return &body.instance.operations.at(pending.expression.back().site);
+      if (decl.declaration_kind != "val") {
+        const auto &initializer = pending.expression.back();
+        if (std::holds_alternative<ScopeResultUse>(initializer.inputs)) return CompletedScopeInitializer{type};
+        return &body.instance.operations.at(initializer.site);
+      }
       const auto &destination = local->destination ? *local->destination : type;
       expect(scalar_type(type) && scalar_type(destination) && transfers_value(type, destination),
              decl.at, "seed needs an admitted value transfer");
@@ -6449,7 +6535,12 @@ class BodyExtraction {
       }
       const auto &local = std::get<LocalDeclaration>(pending.consumer);
       const auto &decl = local.declaration();
-      if (const auto *initializer = std::get_if<const CheckedOperation *>(&applied))
+      if (const auto *scope = std::get_if<CompletedScopeInitializer>(&applied)) {
+        // The ABI adapter still owns the child invocation row.
+        CheckedOperation initializer;
+        initializer.type = scope->type;
+        frame.remember(decl, frame.declaration(decl, local.group->fixed_binding, &initializer));
+      } else if (const auto *initializer = std::get_if<const CheckedOperation *>(&applied))
         frame.remember(decl, frame.declaration(decl, local.group->fixed_binding, *initializer));
       else frame.publish_local(decl.at, decl.text, std::get<Local>(applied));
       auto next = frame.continue_local_group(local);

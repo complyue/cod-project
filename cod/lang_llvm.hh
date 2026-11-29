@@ -4182,13 +4182,7 @@ class LLVMEmission {
     case K::grouped: {
       const auto &operand = *expr.children.front();
       if (projection != Projection::value) return emit_expression(operand, projection, discard);
-      const auto source = result_source(checked_.at(&operand));
-      {
-        const Projection mode = source;
-        const auto source = mode;
-        auto *value = emit_projected_value(operand, source, discard);
-        return value;
-      }
+      return emit_projected_value(operand, result_source(checked_.at(&operand)), discard);
     }
     case K::typed_expression: {
       const auto &operand = *expr.children.front();
