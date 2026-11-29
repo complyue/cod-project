@@ -306,12 +306,15 @@ class BodyExtraction {
     size_t owner;
     bool field;
   };
+  struct TextPolicyCall {
+    const CheckedFamily *family;
+    SymbolBindings supplied;
+  };
   struct WriteOperands {
     std::variant<size_t, TextDestination> target;
     BoundOperand input;
-    const CheckedFamily *transfer_family;
+    TextPolicyCall policy;
     bool builtin;
-    SymbolBindings supplied;
   };
   struct FieldPlacement {
     std::optional<size_t> owner;
@@ -326,6 +329,12 @@ class BodyExtraction {
     CheckedOperation write;
     size_t input;
     std::optional<ReferenceField> reference;
+  };
+  struct PreparedTextInitializer {
+    size_t input, owner;
+    bool first;
+    std::optional<size_t> product_field;
+    TextPolicyCall policy;
   };
   struct PendingArrayOperands {
     std::optional<size_t> length;
@@ -388,7 +397,7 @@ class BodyExtraction {
   struct OperandRecipe {
     const Expression *site;
     std::variant<ScopeResultUse, ScalarOperands, OperandCall, IndexedPlace, FieldProjection, PreparedMembership,
-                 PreparedWrite, WriteOperands, PreparedFieldInitializer, PreparedConstruction,
+                 PreparedWrite, WriteOperands, PreparedFieldInitializer, PreparedTextInitializer, PreparedConstruction,
                  std::unique_ptr<CaseOperand>> inputs;
   };
   struct ConstructionBinding {
@@ -3310,10 +3319,21 @@ class BodyExtraction {
       fields.missing_field_error = error;
     }
 
-    bool bind_text_field(const Expression &item, size_t owner, bool first,
+    bool bind_text_field(const Expression &item, size_t owner, bool first, ConstructionBinding *binding,
                          std::optional<size_t> product_field = {}) {
       const auto &input = *item.children.back();
-      auto write = bind_text_policy(item, family("<-"), Type::string, owner, true, extract(input), first);
+      const auto *selected = family("<-");
+      const auto source = binding && scalar_recipe_site(input) ? bind_scalar_value(input, binding->recipes)
+                                                               : BoundOperand{&extract(input)};
+      if (const auto *pending = std::get_if<size_t>(&source)) {
+        const auto index = binding->recipes.size();
+        binding->recipes.push_back({&item, PreparedTextInitializer{*pending, owner, first, product_field,
+            {selected, selected ? supplied_ : SymbolBindings{}}}});
+        std::get<PendingFieldWrites>(binding->operands).writes.push_back(index);
+        return true;
+      }
+      const auto &ready = **std::get_if<const CheckedOperation *>(&source);
+      auto write = bind_text_policy(item, selected, Type::string, owner, true, ready, first);
       write.product_field = product_field;
       return remember(item, std::move(write)).type != Type::never;
     }
@@ -3355,7 +3375,7 @@ class BodyExtraction {
         const auto &item = *expr.initializer_items()[i];
         if (field.direct_text_place())
           expect(placement.owner.has_value(), item.at, "seed needs the containing owner of the direct String field");
-        const bool completes = field.direct_text_place() ? bind_text_field(item, *placement.owner, first, ordinal)
+        const bool completes = field.direct_text_place() ? bind_text_field(item, *placement.owner, first, binding, ordinal)
                                                         : bind_product_field(item, field, ordinal, placement, binding);
         if (!completes) return abrupt_place(std::move(op));
       }
@@ -3840,7 +3860,7 @@ class BodyExtraction {
           expect(first || repeated, label->at, "seed needs a single initializer for this sum field");
           op.sum_initializers.push_back(ordinal);
           if (field->direct_text_place()) {
-            if (!bind_text_field(*item, owner, first)) return abrupt_place(std::move(op));
+            if (!bind_text_field(*item, owner, first, binding)) return abrupt_place(std::move(op));
             continue;
           }
           CheckedOperation initializer;
@@ -5772,8 +5792,8 @@ class BodyExtraction {
           if (!construction_site(input)) source = bind_scalar_value(input, recipes);
           else if (rebind) source = bind_construction(input, AggregateTarget::object, recipes);
           else source = bind_payload_operand(input, recipes);
-          recipes.push_back({&expr, WriteOperands{*pending, source, selected, builtin,
-                                                  selected ? supplied_ : SymbolBindings{}}});
+          recipes.push_back({&expr, WriteOperands{*pending, source, {selected, selected ? supplied_ : SymbolBindings{}},
+                                                  builtin}});
           return recipes.size() - 1;
         }
         const auto &target = **std::get_if<const CheckedOperation *>(&bound);
@@ -5787,8 +5807,8 @@ class BodyExtraction {
                                                        *prepared, **ready, form_.kind);
               return &remember(expr, apply_text_policy(extraction_, body_, expr, selected, supplied_, std::move(completed)));
             }
-            recipes.push_back({&expr, WriteOperands{*prepared, source, selected, false,
-                                                    selected ? supplied_ : SymbolBindings{}}});
+            recipes.push_back({&expr, WriteOperands{*prepared, source, {selected, selected ? supplied_ : SymbolBindings{}},
+                                                    false}});
             return recipes.size() - 1;
           }
           if (!selected || selected->operation != "<-") confirm_intrinsic(expr, "<-");
@@ -6633,12 +6653,15 @@ class BodyExtraction {
         if (pause && !supplied_group() && result_contract().borrowed() &&
             (item.kind == Kind::return_value || item.kind == Kind::return_tail) && item.children.size() == 1) {
           const auto &input = *item.children.front();
-          if (loan_recipe_site(input) && scalar_recipe_site(input)) {
+          const bool construction = braced_construction_site(input);
+          if (construction || (loan_recipe_site(input) && scalar_recipe_site(input))) {
             require_executable_expression(item);
             const auto &contract = result_contract();
             const BorrowedReturn returned{&item, borrowed_result_owner(contract, input.at)};
             std::vector<OperandRecipe> recipes;
-            const auto value = bind_scalar_value(input, recipes);
+            const auto value = construction
+                ? bind_construction(input, AggregateTarget::object, recipes, {}, &*contract.type)
+                : bind_scalar_value(input, recipes);
             if (const auto *ready = std::get_if<const CheckedOperation *>(&value))
               op.type = bind_borrowed_return(body_, contract, returned, **ready);
             else {
@@ -7337,7 +7360,7 @@ class BodyExtraction {
         } else if (const auto *write = std::get_if<WriteOperands>(&recipe.inputs)) {
           if (const auto *prepared = std::get_if<TextDestination>(&write->target)) {
             values.push_back(complete_text_transfer(extraction, extraction.owner_facts(body), site,
-                                                   write->transfer_family, *prepared, read(write->input), caller));
+                                                   write->policy.family, *prepared, read(write->input), caller));
             continue;
           }
           const auto &target = values.at(std::get<size_t>(write->target)).operation;
@@ -7348,10 +7371,10 @@ class BodyExtraction {
           const auto &source = read(write->input);
           if (site.kind == Kind::transfer) {
             const bool field = direct_text_field(program, target);
-            if (field || product_transfer_policy(extraction, write->transfer_family, target.type)) {
+            if (field || product_transfer_policy(extraction, write->policy.family, target.type)) {
               const auto prepared = text_destination(site, target, target, field);
               values.push_back(complete_text_transfer(extraction, extraction.owner_facts(body), site,
-                                                     write->transfer_family, prepared, source, caller));
+                                                     write->policy.family, prepared, source, caller));
               continue;
             }
             expect(write->builtin, site.at, "seed needs a builtin operation without an unresolved override");
@@ -7362,6 +7385,12 @@ class BodyExtraction {
         } else if (const auto *field = std::get_if<PreparedFieldInitializer>(&recipe.inputs)) {
           values.push_back({finish_field_initializer(program, site, field->write, values.at(field->input).operation,
                                                field->reference)});
+        } else if (const auto *field = std::get_if<PreparedTextInitializer>(&recipe.inputs)) {
+          const auto &source = values.at(field->input).operation;
+          auto completed = complete_text_policy(extraction, extraction.owner_facts(body), site, field->policy.family,
+                                                 {Type::string, field->owner, true}, source, caller, field->first);
+          completed.operation.product_field = field->product_field;
+          values.push_back(std::move(completed));
         } else if (const auto *construction = std::get_if<PreparedConstruction>(&recipe.inputs)) {
           auto operation = construction->operation;
           std::optional<size_t> initializer;
@@ -7446,9 +7475,12 @@ class BodyExtraction {
         // fragment already published its original expression's row.
         if (std::holds_alternative<ScopeResultUse>(recipe.inputs) ||
             std::holds_alternative<std::unique_ptr<CaseOperand>>(recipe.inputs)) continue;
-        if (const auto *write = std::get_if<WriteOperands>(&recipe.inputs)) {
+        const TextPolicyCall *policy = nullptr;
+        if (const auto *write = std::get_if<WriteOperands>(&recipe.inputs)) policy = &write->policy;
+        else if (const auto *field = std::get_if<PreparedTextInitializer>(&recipe.inputs)) policy = &field->policy;
+        if (policy) {
           add_operation(body.instance, *recipe.site, apply_text_policy(extraction, body, *recipe.site,
-              write->transfer_family, write->supplied, std::move(values[i])));
+              policy->family, policy->supplied, std::move(values[i])));
           continue;
         }
         const auto *call = std::get_if<OperandCall>(&recipe.inputs);
