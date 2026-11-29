@@ -3270,16 +3270,26 @@ class LLVMEmission {
     b_.CreateStore(owner, storage_.at(holder));
     return empty_scalar();
   }
-  OwnedException emit_exception_source(const Expression &written) {
+  llvm::Value *exception_handoff_value(size_t holder, const Type &destination) {
+    if (const auto origin = caught_exceptions_.find(holder); origin != caught_exceptions_.end()) {
+      const auto &caught = origin->second;
+      auto *category = b_.CreateExtractValue(caught.tip, exception_category);
+      auto *compatible = catch_matches(b_, category, destination.identity);
+      return pack(b_.CreateSelect(compatible, caught.tip, caught.matched), destination);
+    }
+    return b_.CreateInsertValue(load(storage_.at(holder)), b_.getInt32(tag(destination)), 1);
+  }
+  OwnedException emit_exception_source(const Expression &written, const Type *destination = nullptr) {
     const auto &expr = ungrouped_expression(written);
     const auto &fact = checked_.at(&expr);
     if (fact.exception_owner) {
       const auto source = *fact.exception_owner;
-      return {load(storage_.at(source)), take_pointer(b_, exception_holder_slots_.at(source))};
+      auto *value = destination ? exception_handoff_value(source, *destination) : load(storage_.at(source));
+      return {value, take_pointer(b_, exception_holder_slots_.at(source))};
     }
     if (expr.kind == Expression::Kind::make_exception || fact.invokes_exception_initializer) {
       auto prepared = construct_exception(expr, fact.operand_type.identity);
-      if (reachable()) prepared.value = pack(prepared.value, fact.operand_type);
+      if (reachable()) prepared.value = pack(prepared.value, destination ? *destination : fact.operand_type);
       return prepared;
     }
     if (fact.type == Type::never) {
@@ -3296,6 +3306,8 @@ class LLVMEmission {
     auto *result = native_call(expr, methods_.at(method), method, arguments, &here_sites, current_owners, owner);
     if (!here_sites.empty()) result = consume_here_transfer(result, here_sites, &fact, owner);
     auto *value = propagate(result);
+    if (destination && *destination != fact.type)
+      value = b_.CreateInsertValue(value, b_.getInt32(tag(*destination)), 1);
     return {value, load(owner)};
   }
   llvm::Value *discard_exception(const Expression &expr) {
@@ -3309,9 +3321,10 @@ class LLVMEmission {
     if (backing != exception_backing_slots_.end()) b_.CreateStore(exception_storage(owner), backing->second);
   }
   llvm::Value *receive_exception_holder(const Expression &binding) {
-    const auto prepared = emit_exception_source(*binding.children.front());
+    const auto &fact = checked_.at(&binding);
+    const auto prepared = emit_exception_source(*binding.children.front(), &fact.operand_type);
     if (!reachable()) return nullptr;
-    const auto place = checked_.at(&binding).place.value();
+    const auto place = fact.place.value();
     auto *holder = slot(b_.getPtrTy(), "exception.owner");
     exception_holder_slots_.emplace(place, holder);
     b_.CreateStore(prepared.value, storage_.at(place));
@@ -3547,7 +3560,13 @@ class LLVMEmission {
       const auto holder = *operand.exception_owner;
       auto *layout = exception_input_layout();
       auto *input = slot(layout, "exception.input");
-      b_.CreateStore(storage_.at(holder), b_.CreateStructGEP(layout, input, 0));
+      auto *value = storage_.at(holder);
+      if (caught_exceptions_.contains(holder)) {
+        // Select at this operand. The receiving frame takes custody only at entry.
+        value = slot(scalar_, "exception.input.value");
+        b_.CreateStore(exception_handoff_value(holder, argument.type), value);
+      }
+      b_.CreateStore(value, b_.CreateStructGEP(layout, input, 0));
       b_.CreateStore(exception_holder_slots_.at(holder), b_.CreateStructGEP(layout, input, 1));
       auto *carrier = b_.CreateInsertValue(empty_scalar(), b_.CreatePtrToInt(input, b_.getInt64Ty()), 0);
       return b_.CreateInsertValue(carrier, b_.getInt32(tag(argument.type)), 1);
@@ -4520,7 +4539,7 @@ class LLVMEmission {
       llvm::Value *result_owner = nullptr;
       const bool region_result = fact.operand_type.kind == Type::region && fact.operand_type.owned;
       if (fact.owns_exception_result) {
-        const auto prepared = emit_exception_source(*expr.children.front());
+        const auto prepared = emit_exception_source(*expr.children.front(), &fact.operand_type);
         if (!reachable()) return nullptr;
         result_owner = prepared.owner;
         value = prepared.value;
@@ -5110,7 +5129,8 @@ class LLVMEmission {
         auto *owner = take_pointer(b_, owner_slot);
         b_.CreateStore(owner, holder);
         bind_exception_backing(place, owner);
-        store_incoming(place, b_.CreateLoad(scalar_, source));
+        auto *value = b_.CreateLoad(scalar_, source);
+        store_incoming(place, b_.CreateInsertValue(value, b_.getInt32(tag(storage.at(place).type)), 1));
         exception_holder_slots_.emplace(place, holder);
         exception_parameter_slots_.push_back(holder);
         continue;
@@ -5385,7 +5405,12 @@ public:
     });
     owned_failures_ = transparent_wrappers_ || program.exception_types.size() > exception_categories.size() ||
         std::ranges::any_of(program.instances, [](const auto &instance) {
-          return instance.has_deferred_actions || instance.receives_group_defers;
+          return instance.has_deferred_actions || instance.receives_group_defers || instance.result.owns_exception() ||
+              std::ranges::any_of(instance.frame.inputs, [](const auto &input) {
+                return input.mode == ArgumentMode::owning_exception;
+              }) || std::ranges::any_of(instance.operations, [](const auto &operation) {
+                return operation.first->kind == Expression::Kind::exception_binding;
+              });
         });
     case_scope_outcomes_ = std::ranges::any_of(program.methods, [](const auto &method) {
       return method.source->case_scan_scope && method.instance.has_value();

@@ -539,6 +539,11 @@ struct CheckedEnum {
 struct CheckedProgram {
   std::vector<CheckedExceptionCategory> exception_types = intrinsic_exception_types();
   std::map<size_t, std::vector<size_t>> exception_initializers;
+  bool covers_exception_type(const Type &source, const Type &destination) const {
+    return source.kind == Type::exception && destination.kind == Type::exception &&
+        (source == destination || !destination.identity ||
+         matches_failure(exception_types, source.identity, destination.identity));
+  }
   Type exception_type(size_t category) const {
     return {Type::exception, std::string(exception_types.at(category).name), category};
   }

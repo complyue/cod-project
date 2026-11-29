@@ -203,6 +203,7 @@ class BodyExtraction {
   enum class ProductPlacement { lexical, region };
   using ProductPlacements = std::map<size_t, ProductPlacement>;
   struct OrdinaryLoans {
+    std::set<size_t> consumed_exceptions;
     std::map<size_t, size_t> owners;
     ProductPlacements products;
   };
@@ -590,7 +591,7 @@ class BodyExtraction {
            method.type_parameters.empty() && source.captures.empty() &&
            (method.result.type ?
             borrowed_result || method.result.owns_region() ||
-            (method.result.owns_exception() && materialized_exception(*method.result.type)) ||
+            method.result.owns_exception() ||
             (method.result.mode == ResultMode::value &&
               (declarations_.declarations_.bits_payload(*method.result.type) || method.result.type == Type::void_type)) :
             allow_omitted_void && !source.c_linkage && method.here.empty() && method.result.mode == ResultMode::value),
@@ -1377,7 +1378,7 @@ class BodyExtraction {
       expect(!parameter.not_init_ref && !parameter.variadic && !parameter.automatic_conversion &&
              (!parameter.selects_caller_place() || slot) &&
              (mode == ArgumentMode::value ? (here_input ? extraction_.here_value_input(type) : scalar_type(type)) :
-                (mode == ArgumentMode::owning_exception && materialized_exception(type)) ||
+                (mode == ArgumentMode::owning_exception && type.kind == Type::exception) ||
                 native_handle || product_loan || (method_ && method_->product_initializer) ||
                 extraction_.ordinary_loan(parameter, mode, type)),
              parameter.at, "seed needs an admitted scalar, array, product, text or native handle formal");
@@ -1587,8 +1588,7 @@ class BodyExtraction {
           (inline_aggregate_type(*type) && declarations().bits_payload(*type)));
       const bool value = type && result.mode == ResultMode::value && (*type == Type::void_type || bits);
       const bool borrowed = result.native_borrow() || (bits && result.borrowed());
-      const bool owned = type && (result.owns_region() ||
-          (result.owns_exception() && materialized_exception(*type)));
+      const bool owned = type && (result.owns_region() || result.owns_exception());
       expect(value || borrowed || owned, site.at, "seed needs an established supported supplier result for a delayed defer");
       Outline action{group.source, group.supplier, group.module, {}, {}, {}, {}, {}, {}, {}, {}};
       action.delayed_defer = Outline::DelayedDefer{id_, &site};
@@ -1945,6 +1945,8 @@ class BodyExtraction {
             mode != argument_mode(prior)) return false;
         if (mode == ArgumentMode::value) {
           if (!scalar_type(type)) return false;
+        } else if (mode == ArgumentMode::owning_exception) {
+          if (type.kind != Type::exception || parameter.read_only != prior.read_only) return false;
         } else {
           const auto role = std::ranges::find(roles, parameter.owner, &OwnerParameter::name);
           const auto first_role = std::ranges::find(first_roles, prior.owner, &OwnerParameter::name);
@@ -1956,12 +1958,15 @@ class BodyExtraction {
       return true;
     }
 
-    static bool matches_fixed_inputs(const CheckedMethod &method, std::span<const Type> types, bool widening) {
+    static bool matches_fixed_inputs(const CheckedProgram &program, const CheckedMethod &method,
+                                     std::span<const Type> types, bool widening) {
       for (size_t i = 0; i < types.size(); ++i) {
         const auto mode = argument_mode(method.input_parameters()[i]);
         const auto &formal = method.parameters[i];
         if (types[i] == formal || (mode == ArgumentMode::borrowed_ref && widens_text(types[i], formal))) continue;
-        if (!widening || mode != ArgumentMode::value || !accepts_argument(types[i], formal, mode)) return false;
+        if (!widening) return false;
+        if (mode == ArgumentMode::owning_exception && program.covers_exception_type(types[i], formal)) continue;
+        if (mode != ArgumentMode::value || !accepts_argument(types[i], formal, mode)) return false;
       }
       return true;
     }
@@ -2025,10 +2030,11 @@ class BodyExtraction {
                                 std::vector<size_t> candidates, std::span<const Type> types) {
       const auto definition = [&](size_t id) -> const CheckedMethod & { return extraction.declarations_.method(id); };
       const auto call_name = [&] { return overload_name(expr, definition(first_in_family)); };
+      const auto &program = extraction.declarations_.declarations_;
       // A type-incompatible signature cannot change operand preparation.
       // Keep possible lossless conversions until the ordinary ranking phase.
       std::erase_if(candidates, [&](size_t id) {
-        return !matches_fixed_inputs(definition(id), types, true);
+        return !matches_fixed_inputs(program, definition(id), types, true);
       });
       if (candidates.empty()) fail(expr.at, "no applicable method for " + call_name());
       const auto &first = definition(candidates.front());
@@ -2038,15 +2044,15 @@ class BodyExtraction {
       for (const bool widening : {false, true}) {
         std::vector<size_t> applicable;
         for (const auto id : candidates)
-          if (matches_fixed_inputs(definition(id), types, widening)) applicable.push_back(id);
+          if (matches_fixed_inputs(program, definition(id), types, widening)) applicable.push_back(id);
         if (applicable.empty()) continue;
         std::optional<size_t> best;
         for (const auto id : applicable) {
           const auto &method = definition(id);
           const bool dominated = std::ranges::any_of(applicable, [&](size_t other) {
             const auto &alternative = definition(other);
-            return matches_fixed_inputs(method, alternative.parameters, widening) &&
-                   !matches_fixed_inputs(alternative, method.parameters, widening);
+            return matches_fixed_inputs(program, method, alternative.parameters, widening) &&
+                   !matches_fixed_inputs(program, alternative, method.parameters, widening);
           });
           if (dominated) continue;
           if (best)
@@ -2199,9 +2205,11 @@ class BodyExtraction {
                source.at, "seed needs a direct ordinary borrow of the current reference symbol");
       if (mode == ArgumentMode::value) takes_value(arg, formal, source.at);
       else if (mode == ArgumentMode::owning_exception) {
-        expect(single_method && ungrouped_expression(source).kind == Kind::name &&
-               arg.exception_owner && arg.type == formal && (parameter.read_only || !arg.read_only),
-               source.at, "seed needs a named exception holder of the formal's exact type and access");
+        expect(ungrouped_expression(source).kind == Kind::name && arg.exception_owner, source.at,
+               "seed needs a named exception holder for a consuming argument");
+        check_exception_source(source, arg, formal, parameter.read_only);
+        expect(loans.consumed_exceptions.insert(*arg.exception_owner).second, source.at,
+               "one call cannot consume the same exception holder twice");
       } else {
         const auto &at = source.at;
         const auto &roles = target.input_owners();
@@ -2317,8 +2325,8 @@ class BodyExtraction {
              "an owning region result requires a direct owning declaration");
       if (definition.result.owns_exception()) {
         expect((site == CallSite::exception_source || intermediate_statement || deferred) && !definition.source->c_linkage &&
-               selected->methods.size() == 1 && materialized_exception(*definition.result.type),
-               expr.at, "seed needs a direct nominal owning exception result with an owning or discarded destination");
+               definition.result.type->kind == Type::exception,
+               expr.at, "seed needs a direct owning exception result with an owning or discarded destination");
       }
       if (form_.kind == Form::Kind::function && definition.source->kind != Form::Kind::function)
         fail(expr.at, "a function cannot invoke a procedure");
@@ -3261,9 +3269,11 @@ class BodyExtraction {
         if (null && !expr.annotation) fail(expr.at, "a null ptr initializer requires a target type");
         if (null && initial->owners.empty() && !expr.owner_name.empty())
           owner = named_owner(expr.owner_name, expr.at);
-        else if (initial->exception_owner)
+        else if (initial->exception_owner && initial->type.kind == Type::exception) {
+          expect(materialized_exception(initial->type), input.at,
+                 "seed needs a materialized concrete exception for a stored loan");
           owner = exception_storage_owner(*initial->exception_owner);
-        else
+        } else
           owner = single_owner(*initial, expr.at);
         if (body_.instance.frame.exception_backings.contains(owner))
           expect(!receiving && !deferred_binding_limit_, expr.at,
@@ -3831,7 +3841,7 @@ class BodyExtraction {
     CheckedOperation finish_throw_operand(const Expression &source, const CheckedOperation &value) const {
       auto result = abrupt_place();
       if (source.kind != Kind::call || value.type == Type::never || value.invokes_exception_initializer) return result;
-      expect(value.owns_exception_result && materialized_exception(value.type), source.at,
+      expect(value.owns_exception_result && value.type.kind == Type::exception, source.at,
              "throw requires an owning exception result");
       if (!catches_.empty()) result.exception_tip_context = catches_.back().place;
       return result;
@@ -3959,10 +3969,10 @@ class BodyExtraction {
 
     void check_exception_source(const Expression &expr, const CheckedOperation &source,
                                  const Type &type, bool read_only) const {
-      expect(materialized_exception(type) && (source.type == Type::never ||
-             ((source.owns_exception_result || source.exception_owner) && source.type == type &&
-              (read_only || !source.read_only))), expr.at,
-             "seed needs an owning exception of the destination's exact nominal type and access");
+      expect(type.kind == Type::exception && (source.type == Type::never ||
+             ((source.owns_exception_result || source.exception_owner) &&
+              declarations().covers_exception_type(source.type, type) && (read_only || !source.read_only))),
+             expr.at, "seed needs an owning exception with coverage for the destination's type and access");
     }
 
     void prepare_exception_source(const Expression &expr, const Type &type, bool read_only) {
@@ -3978,6 +3988,7 @@ class BodyExtraction {
 
       CheckedOperation op;
       const auto local = declare(expr.at, expr.text, type, true, expr.read_only, true, 0);
+      op.operand_type = type;
       op.place = local.place;
       const auto place = *op.place;
       const auto origin = source.exception_owner ? exception_holders_.at(*source.exception_owner) : place;
@@ -4520,7 +4531,7 @@ class BodyExtraction {
         if (method.result.borrowed() && !scalar_type(*method.result.type)) return {};
         if (method.result.owns_exception()) {
           if ((site != CallSite::exception_source && site != CallSite::deferred) ||
-              method.source->c_linkage || !single_method || !materialized_exception(*method.result.type)) return {};
+              method.source->c_linkage || !single_method || method.result.type->kind != Type::exception) return {};
         } else if (site == CallSite::exception_source ||
                    (site != CallSite::deferred &&
                     ((!method.result.borrowed() && method.result.mode != ResultMode::value) ||
