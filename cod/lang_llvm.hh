@@ -1647,10 +1647,10 @@ class LLVMEmission {
   llvm::Value *emit_native_here(const Expression &expr) {
     const auto &fact = checked_.at(&expr);
     {
-      const auto &body = std::get<CheckedOperation::SuppliedHere>(fact.here_arguments.at(0));
       const auto &operand = *expr.children.front();
       auto *borrow = emit_expression(operand, Projection::target);
       if (!reachable()) return nullptr;
+      const auto &body = std::get<CheckedOperation::SuppliedHere>(fact.here_arguments.at(0));
       const auto &native = program_->native_operations.at(*fact.native_call);
       auto *callback = prepare_here(body, expr.at);
       auto *frame = llvm::StructType::get(context_, {here_, b_.getPtrTy(), outcome_});

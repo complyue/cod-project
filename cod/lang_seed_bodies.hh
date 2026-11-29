@@ -2412,6 +2412,10 @@ class BodyExtraction {
       return op;
     }
 
+    static bool native_handle_view(const CheckedOperation &value) {
+      return value.type.kind == Type::native_handle && !value.type.owned && value.view && value.owners.size() == 1;
+    }
+
     static size_t native_loan(const CheckedOperation &actual, const Type &marker, const Location &at) {
       if (marker.kind != Type::c_type_marker || !matches_native_handle(actual.type, marker) || actual.type.owned)
         fail(at, "expected a native handle borrow of type '" + marker.name + "'");
@@ -2590,7 +2594,7 @@ class BodyExtraction {
         const auto &input = native.inputs[i];
         const auto &actual = native.has_here() ? native_operand(expr, i, input.type, OperandUse::native_target)
                                                : provider_operand(expr, i, input);
-        if (!native.has_here() && actual.type == Type::never) return abrupt_provider_call(std::move(op));
+        if (actual.type == Type::never) return abrupt_provider_call(std::move(op));
         op.arguments.push_back(bind_provider_argument(extraction_.owner_facts(body_), input,
                                                       actual, form, *expr.children[i], owners));
       }
@@ -7879,7 +7883,8 @@ class BodyExtraction {
       if (final && value.view &&
           (scalar_type(value.type) || value.type == Type::null_ref || value.type.kind == Type::region ||
            (inline_aggregate_type(value.type) && declarations().bits_payload(value.type)) ||
-           (text_type(value.type) && value.read_only && value.owners.size() == 1) || here_view_result())) {
+           (text_type(value.type) && value.read_only && value.owners.size() == 1) ||
+           native_handle_view(value) || here_view_result())) {
         preserve_view(result, value);
         if (value.prepared_reference) result.prepared_reference = CheckedOperation::ProjectReference{};
       }
@@ -8348,7 +8353,8 @@ class BodyExtraction {
         if (text_type(op.type) && completes.read_only && completes.owners.size() == 1 &&
             (other.type == Type::never || other.read_only))
           preserve_view(op, completes);
-        else if (here_view_result()) {
+        else if (here_view_result() ||
+                 (native_handle_view(completes) && (other.type == Type::never || native_handle_view(other)))) {
           preserve_view(op, completes);
           if (other.type != Type::never) {
             op.read_only |= other.read_only;
@@ -8751,7 +8757,8 @@ class BodyExtraction {
       case Kind::effect_group: case Kind::pointer_group: case Kind::index:
         return true;
       case Kind::name:
-        return use == OperandUse::native_target || (scalar_type(op.type) && !op.nullable_view) ||
+        return use == OperandUse::native_target || native_handle_view(op) ||
+               (scalar_type(op.type) && !op.nullable_view) ||
                (op.type.kind == Type::array && !op.targets.contains(null_target));
       case Kind::symbol: case Kind::touch:
         return use == OperandUse::native_target ||
@@ -10031,7 +10038,7 @@ class BodyExtraction {
         for (const auto &arm : arms) depend(id, body_target(arm.callee));
       }
       for (const auto &[site, operation] : body.instance.operations) {
-        if (operation.native_call &&
+        if (operation.native_call && operation.type != Type::never &&
             program.native_operations.at(*operation.native_call).contract.source->kind != Form::Kind::function)
           routes.open.push_back(id);
         if (operation.native_acquisition) {
