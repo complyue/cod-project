@@ -1954,7 +1954,7 @@ class LLVMEmission {
       const auto effect = checked_.operations->find(&expr);
       if (effect != checked_.operations->end()) {
         const auto &op = effect->second;
-        if (op.native_acquisition) {
+        if (op.type != Type::never && op.native_acquisition) {
           auto *layout = llvm::StructType::get(context_, {cleanup_header_, native_handle_pair(), scalar_});
           scope.actions.push_back({&expr, layout, op.native_acquisition->constructor,
                                    slot(layout, "native.effect.record"), op.symbol});
@@ -1987,7 +1987,8 @@ class LLVMEmission {
     }
     if (expr.kind == Expression::Kind::native_handle_binding && expr.binding == "<-") {
       const auto operation = checked_.operations->find(&expr);
-      if (operation != checked_.operations->end() && operation->second.native_acquisition)
+      if (operation != checked_.operations->end() && operation->second.type != Type::never &&
+          operation->second.native_acquisition)
         scope.actions.push_back({&expr, llvm::StructType::get(context_, {cleanup_header_, b_.getInt64Ty()}),
                                  operation->second.native_acquisition->constructor});
     }
@@ -3069,32 +3070,29 @@ class LLVMEmission {
     }
     b_.CreateBr(finish_);
   }
-  bool call_native_constructor(const CheckedOperation::NativeAcquisition &plan,
-                               llvm::Value *resource, llvm::Value *parent = nullptr) {
+  std::vector<llvm::Value *> prepare_native_constructor(const CheckedOperation::NativeAcquisition &plan) {
+    const auto &expr = *plan.initializer;
+    const auto &inputs = program_->native_constructors.at(plan.constructor).inputs;
+    std::vector<llvm::Value *> arguments;
+    for (size_t i = 0; i < inputs.size(); ++i) {
+      const auto &type = inputs[i].type;
+      const auto &operand = *expr.children[i];
+      const bool handle = type.kind == Type::c_type_marker;
+      auto *value = handle ? emit_expression(operand, Projection::target) : native_scalar_argument(operand, type);
+      if (!reachable()) return {};
+      if (handle && i + 1 < inputs.size()) value = snapshot_native_handle(value);
+      arguments.push_back(value);
+    }
+    return arguments;
+  }
+
+  void invoke_native_constructor(const CheckedOperation::NativeAcquisition &plan,
+                                 std::vector<llvm::Value *> arguments, llvm::Value *resource,
+                                 llvm::Value *parent = nullptr) {
     const auto &expr = *plan.initializer;
     const auto &constructor = program_->native_constructors.at(plan.constructor);
-    std::vector<llvm::Type *> types;
-    std::vector<llvm::Value *> arguments;
-    if (parent) {
-      types.push_back(b_.getPtrTy());
-      arguments.push_back(parent);
-    }
-    for (size_t i = 0; i < constructor.inputs.size(); ++i) {
-      const auto &input = constructor.inputs[i];
-      if (input.type.kind == Type::c_type_marker) {
-        auto *value = emit_expression(*expr.children[i], Projection::target);
-        if (!reachable()) return false;
-        arguments.push_back(value);
-        types.push_back(b_.getPtrTy());
-      } else {
-        auto *value = native_scalar_argument(*expr.children[i], input.type);
-        if (!reachable()) return false;
-        arguments.push_back(value);
-        types.push_back(value->getType());
-      }
-    }
+    if (parent) arguments.insert(arguments.begin(), parent);
     arguments.push_back(resource);
-    types.push_back(b_.getPtrTy());
     llvm::AllocaInst *error = nullptr;
     const CheckedSchema *failure = nullptr;
     if (constructor.failure) {
@@ -3103,9 +3101,9 @@ class LLVMEmission {
       for (const auto &field : failure->fields) fields.push_back(c_scalar_type(field.type));
       if (fields.empty()) fields.push_back(b_.getInt8Ty());
       error = slot(llvm::StructType::get(context_, fields), "native.failure.payload");
-      types.push_back(b_.getPtrTy());
       arguments.push_back(error);
     }
+    const auto types = argument_types(arguments);
     auto *status = b_.CreateCall(runtime(native_construct_name(constructor.handle), b_.getInt32Ty(), types), arguments);
     for (size_t i = parent ? 1 : 0, end = i + constructor.inputs.size(); i < end; ++i)
       if (types[i] == b_.getInt8Ty()) status->addParamAttr(i, llvm::Attribute::ZExt);
@@ -3129,12 +3127,13 @@ class LLVMEmission {
     b_.SetInsertPoint(invalid);
     fail_path(ExceptionCategory::system, expr.at, b_.CreateGlobalString(location_text(expr.at) + ": invalid C constructor completion"));
     b_.SetInsertPoint(ready);
-    return true;
   }
-  llvm::Value *acquire_native_handle(const Expression &binding, size_t place,
-                                     const CheckedOperation::NativeAcquisition &plan) {
-    auto *resource = storage_.at(place);
-    if (!call_native_constructor(plan, resource)) return nullptr;
+  llvm::Value *acquire_native_handle(const Expression &binding, const CheckedOperation &fact) {
+    const auto &plan = *fact.native_acquisition;
+    auto arguments = prepare_native_constructor(plan);
+    if (!reachable()) return nullptr;
+    auto *resource = storage_.at(fact.place.value());
+    invoke_native_constructor(plan, std::move(arguments), resource);
     const auto action = std::ranges::find_if(scope_->actions, [&](const auto &item) {
       return item.action == &binding && item.native_constructor == plan.constructor;
     });
@@ -3597,28 +3596,29 @@ class LLVMEmission {
     return publish_resource_effect(action, owner);
   }
   llvm::Value *install_native_effect(const Expression &effect) {
-    const auto action = resource_effect_cleanup(effect);
     const auto &acquisition = *checked_.at(&effect).native_acquisition;
+    auto arguments = prepare_native_constructor(acquisition);
+    if (!reachable()) return nullptr;
+    const auto action = resource_effect_cleanup(effect);
     auto *pair_type = native_handle_pair();
     auto *pair = b_.CreateStructGEP(action->layout, action->activation_record, 1);
     auto *resource = b_.CreateStructGEP(pair_type, pair, 0);
-    if (!call_native_constructor(acquisition, resource)) return nullptr;
+    invoke_native_constructor(acquisition, std::move(arguments), resource);
     b_.CreateStore(b_.CreateLoad(b_.getInt64Ty(), resource), b_.CreateStructGEP(pair_type, pair, 1));
     auto *selected = b_.CreateInsertValue(empty_scalar(), b_.CreatePtrToInt(pair, b_.getInt64Ty()), 0);
     return publish_resource_effect(action, selected);
   }
   llvm::Value *emit_attached_native_handle(const Expression &expr) {
-    {
-      const CheckedOperation::NativeAcquisition plan = *checked_.at(&expr).native_acquisition;
-      auto *owner = plan.parent_borrow ? binding_address(*plan.parent_borrow, plan.parent_place)
-                                      : native_reborrow(load(storage_.at(*plan.parent_place)));
-      auto *pair = native_handle_pair();
-      auto *owner_word = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(pair, owner, 1));
-      auto *child = slot(pair, "native.child.borrow");
-      if (!call_native_constructor(plan, b_.CreateStructGEP(pair, child, 0), owner)) return nullptr;
-      b_.CreateStore(owner_word, b_.CreateStructGEP(pair, child, 1));
-      return child;
-    }
+    const auto &plan = *checked_.at(&expr).native_acquisition;
+    auto *owner = native_reborrow(load(storage_.at(plan.parent_place.value())));
+    auto arguments = prepare_native_constructor(plan);
+    if (!reachable()) return nullptr;
+    auto *pair = native_handle_pair();
+    auto *child = slot(pair, "native.child.borrow");
+    invoke_native_constructor(plan, std::move(arguments), b_.CreateStructGEP(pair, child, 0), owner);
+    auto *owner_word = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(pair, owner, 1));
+    b_.CreateStore(owner_word, b_.CreateStructGEP(pair, child, 1));
+    return child;
   }
   llvm::Value *catch_matches(llvm::IRBuilder<> &builder, llvm::Value *category, size_t identity) {
     if (!identity) return builder.getTrue();
@@ -5123,7 +5123,7 @@ class LLVMEmission {
         b_.CreateStore(value, storage_.at(fact.place.value()));
         return empty_scalar();
       }
-      return acquire_native_handle(expr, fact.place.value(), fact.native_acquisition.value());
+      return acquire_native_handle(expr, fact);
     }
     case K::make_borrowed_handle:
       return emit_attached_native_handle(expr);

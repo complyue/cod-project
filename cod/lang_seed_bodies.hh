@@ -3940,19 +3940,24 @@ class BodyExtraction {
       return finish_region_binding(expr, region_source(*expr.children.front()));
     }
 
-    CheckedOperation::NativeAcquisition native_acquisition(const Expression &initializer, const Type &declared) {
+    CheckedOperation bind_native_acquisition(const Expression &initializer, const Type &declared) {
       const auto constructed = resolve_annotation(*initializer.annotation, initializer.at);
       const auto id = select_native_constructor(declarations(), declared, constructed, initializer);
       const auto &constructor = declarations().native_constructors.at(id);
       expect(!constructor.retained_parent, initializer.at,
              "seed has no C handle acquisition with a retained parent");
       check_native_invocation_kind(&form_, *constructor.source, initializer.at);
+      CheckedOperation op;
+      op.native_acquisition.emplace(id, &initializer);
       std::map<size_t, size_t> owners;
       for (size_t i = 0; i < constructor.inputs.size(); ++i) {
         const auto &input = constructor.inputs[i];
         const auto &at = initializer.children[i]->at;
-        const auto &actual = native_operand(initializer, i, input.type);
-        if (input.type.kind != Type::c_type_marker) {
+        const bool handle = input.type.kind == Type::c_type_marker;
+        const auto &actual = native_operand(initializer, i, input.type,
+                                            handle ? OperandUse::native_target : OperandUse::expression);
+        if (actual.type == Type::never) return abrupt_place(std::move(op));
+        if (!handle) {
           takes_value(actual, input.type, at);
           continue;
         }
@@ -3970,7 +3975,7 @@ class BodyExtraction {
       if (initializer.kind == Kind::make_owned_handle)
         for (const auto &path : replay_paths_)
           body_.foreign_calls.push_back({false, {{}, {}, nullptr, true, false, {}, path.guard}});
-      return {id, &initializer};
+      return op;
     }
 
     void require_region_installation(const Expression &expr, size_t id) const {
@@ -4047,10 +4052,9 @@ class BodyExtraction {
       if (initializer.kind != Kind::make_owned_handle || !initializer.annotation)
         fail(initializer.at, "an owning effect for " + symbol_name(expr, symbol) + " requires fresh 'make own handle' construction");
       const auto &type = *symbol.type;
-      CheckedOperation op;
+      auto op = bind_native_acquisition(initializer, {Type::c_type_marker, type.name, type.identity});
       op.symbol = id;
       op.operand_type = type;
-      op.native_acquisition = native_acquisition(initializer, {Type::c_type_marker, type.name, type.identity});
       return op;
     }
 
@@ -4082,7 +4086,8 @@ class BodyExtraction {
     CheckedOperation attach_native_handle(const Expression &expr) {
       expect(!supplied_body() && expr.annotation, expr.at, "seed needs a direct lexical C handle attachment");
       const auto type = resolve_annotation(*expr.annotation, expr.at);
-      auto plan = native_acquisition(expr, type);
+      auto op = bind_native_acquisition(expr, type);
+      auto &plan = *op.native_acquisition;
       const auto &parent = *declarations().native_constructors.at(plan.constructor).parent;
       const auto *local = std::get_if<Local>(find(expr.owner_name));
       if (!local || !local->place)
@@ -4093,11 +4098,10 @@ class BodyExtraction {
       if (binding.read_only || const_input_owner(local->owner))
         fail(expr.at, "a readonly native handle cannot attach a child");
       plan.parent_place = local->place;
-      CheckedOperation op;
+      if (op.type == Type::never) return op;
       op.type = native_handle_type(type, false);
       op.view = true;
       op.owners.insert(local->owner);
-      op.native_acquisition = std::move(plan);
       return op;
     }
 
@@ -4111,7 +4115,8 @@ class BodyExtraction {
         const auto &initializer = ungrouped_expression(*expr.children.front());
         expect(initializer.kind == Kind::make_owned_handle && initializer.annotation, initializer.at,
                "seed needs a fresh owning C handle initializer");
-        op.native_acquisition = native_acquisition(initializer, marker);
+        op = bind_native_acquisition(initializer, marker);
+        if (op.type == Type::never) return op;
         // The low owner keys name local storage in this activation's frame.
         // They carry no allocation capability.
         const auto owner = body_.instance.bindings.size() + 1;
@@ -4119,6 +4124,7 @@ class BodyExtraction {
       } else {
         expect(expr.binding == "=", expr.at, "seed needs a borrowed handle declaration");
         const auto &initial = operand(expr, 0);
+        if (initial.type == Type::never) return operand_result(initial);
         const auto owner = native_loan(initial, marker, expr.children.front()->at);
         if (!expr.owner_name.empty()) {
           size_t written_owner;
@@ -8758,12 +8764,20 @@ class BodyExtraction {
       switch (expr.kind) {
       case Kind::integer: case Kind::real: case Kind::boolean: case Kind::string_literal:
       case Kind::block: case Kind::grouped: case Kind::conditional: case Kind::try_scope:
-      case Kind::effect_group: case Kind::pointer_group: case Kind::index:
+      case Kind::effect_group: case Kind::pointer_group: case Kind::index: case Kind::native_handle_binding:
         return true;
+      case Kind::rebind:
+        return op.rebind_native_handle;
       case Kind::name:
-        return use == OperandUse::native_target || native_handle_view(op) ||
+        return use == OperandUse::native_target || native_handle_view(op) || op.exception_owner ||
                (scalar_type(op.type) && !op.nullable_view) ||
                (op.type.kind == Type::array && !op.targets.contains(null_target));
+      case Kind::field:
+        // A named live exception supplies its own backing. Direct inline
+        // payload access adds no checked dereference after base preparation.
+        if (!op.exception_owner || !op.product_field || !nominal_exception(op.operand_type)) return false;
+        return declarations().schemas.at(*declarations().exception_types.at(op.operand_type.identity).schema)
+            .fields.at(*op.product_field).storage == PlaceKind::value;
       case Kind::symbol: case Kind::touch:
         return use == OperandUse::native_target ||
                (op.symbol && !declarations().symbols.at(*op.symbol).reference &&
@@ -8784,6 +8798,19 @@ class BodyExtraction {
     void observe_replay_completion(const Expression &expr, const CheckedOperation &op, bool prepared_defer,
                                    OperandUse use) {
       if (!replay_departures_) return;
+      if (op.native_acquisition) {
+        if (op.type == Type::never) return;
+        record_replay_departure({ReplayCompletion::fatal}, replay_paths_);
+        const auto &constructor = declarations().native_constructors.at(op.native_acquisition->constructor);
+        if (constructor.failure) {
+          // Translating COD_NATIVE_FAILURE constructs a fresh exception. Keep
+          // both failure paths of its reservation until target layout is known.
+          record_exception_departure(ExceptionCategory::region_capacity_exceeded);
+          record_exception_departure(ExceptionCategory::out_of_memory);
+          record_replay_departure({ReplayCompletion::thrown, constructor.failure->identity}, replay_paths_);
+        }
+        return;
+      }
       if (expr.kind == Kind::call && op.native_call) {
         if (prepared_defer || op.type == Type::never) return;
         // Invalid status is fatal. A here bridge can also deliver the exact
@@ -10045,7 +10072,7 @@ class BodyExtraction {
         if (operation.native_call && operation.type != Type::never &&
             program.native_operations.at(*operation.native_call).contract.source->kind != Form::Kind::function)
           routes.open.push_back(id);
-        if (operation.native_acquisition) {
+        if (operation.native_acquisition && operation.type != Type::never) {
           const auto &constructor = program.native_constructors.at(operation.native_acquisition->constructor);
           // Every successful owning acquisition registers a separate hook.
           if (!constructor.parent || constructor.source->kind != Form::Kind::function) routes.open.push_back(id);
