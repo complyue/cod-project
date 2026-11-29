@@ -6,6 +6,7 @@
 #include "runtime/cod_lang_deferred_layout.h"
 
 #include <array>
+#include <bit>
 #include <numeric>
 #include <ranges>
 #include <variant>
@@ -280,6 +281,7 @@ class BodyExtraction {
     std::map<size_t, size_t> local;
     std::vector<std::optional<size_t>> pins;
     std::vector<ReplayCompletion> suspended;
+    std::vector<size_t> iteration_inputs;
     CallCompletions::Guard guard = 0;
     bool complete_selectors = true;
     std::map<const Expression *, ReplayRegistration> registered;
@@ -1634,6 +1636,9 @@ class BodyExtraction {
       bool outermost;
       bool enclosing_repetition;
       std::optional<bool> body_terminates;
+      std::optional<std::uint64_t> count;
+      ReplayPaths inputs, nonempty;
+      std::optional<ReplayDepartures> parent_departures;
     };
     struct OperandBoundary {};
     using BlockExit = std::variant<std::monostate, ProtectedBlock, ConditionalBlock, RangeBlock, CaseBlock,
@@ -5666,7 +5671,8 @@ class BodyExtraction {
       for (auto &path : second) {
         const auto prior = std::ranges::find_if(first, [&](const ReplayPath &alternative) {
           return path.local == alternative.local && path.pins == alternative.pins &&
-              path.suspended == alternative.suspended && path.complete_selectors == alternative.complete_selectors &&
+              path.suspended == alternative.suspended && path.iteration_inputs == alternative.iteration_inputs &&
+              path.complete_selectors == alternative.complete_selectors &&
             (path.supplied == alternative.supplied ||
              (path.guard == alternative.guard && path.registered.empty() && alternative.registered.empty()));
         });
@@ -8706,25 +8712,87 @@ class BodyExtraction {
       }
     }
 
+    std::optional<std::uint64_t> range_literal(const Expression &written) const {
+      const auto &site = ungrouped_expression(written);
+      if (site.kind == Kind::integer) return body_.instance.operations.at(&site).integer;
+      if (site.kind != Kind::unary || site.text != "-") return {};
+      const auto &operation = body_.instance.operations.at(&site);
+      if (operation.builtin != BuiltinOperation::unary || operation.type != Type::integer) return {};
+      if (operation.minimum_literal) return std::uint64_t{1} << 63;
+      const auto &operand = ungrouped_expression(*site.children.front());
+      if (operand.kind == Kind::integer) return std::uint64_t{0} - body_.instance.operations.at(&operand).integer;
+      return {};
+    }
+
+    std::optional<std::uint64_t> range_count(const Expression &range, Type type) const {
+      const auto first = range_literal(*range.children[0]), last = range_literal(*range.children[1]);
+      if (!first || !last) return {};
+      const bool nonempty = type == Type::integer
+          ? std::bit_cast<std::int64_t>(*first) < std::bit_cast<std::int64_t>(*last) : *first < *last;
+      return nonempty ? *last - *first : 0;
+    }
+
+    void start_range_arm(const RangeBlock &state, bool reached) {
+      replay_paths_ = reached ? state.inputs : ReplayPaths{};
+      for (size_t i = 0; i < replay_paths_.size(); ++i) replay_paths_[i].iteration_inputs.push_back(i);
+      if (state.parent_departures) replay_departures_.emplace();
+    }
+
+    void restore_iteration_bindings(const RangeBlock &state, ReplayPaths &paths) {
+      for (auto &path : paths) {
+        const auto &entry = state.inputs.at(path.iteration_inputs.back());
+        path.iteration_inputs.pop_back();
+        // Iteration cleanup restores TLS on every exit. Keep the reached
+        // completion guard and successful registrations on this path.
+        path.supplied = entry.supplied;
+        path.local = entry.local;
+        path.complete_selectors = entry.complete_selectors;
+      }
+    }
+
+    void finish_range_arm(RangeBlock &state, bool completes) {
+      if (completes) restore_iteration_bindings(state, replay_paths_);
+      else replay_paths_.clear();
+      if (state.parent_departures)
+        for (auto &[departure, paths] : *replay_departures_) {
+          restore_iteration_bindings(state, paths);
+          add_departure(*state.parent_departures, departure, std::move(paths));
+        }
+    }
+
     RangeBlock begin_range_body(RangeSite site, CheckedOperation op) {
-      forget_replay_paths();
       const auto &expr = *site.range;
       const bool outermost = !in_iteration();
       auto after_bounds = supplied_;
+      const auto count = range_count(expr, op.operand_type);
       if (outermost) before_iterations_ = after_bounds;
       scopes_.emplace_back();
       op.place = declare(expr.at, expr.text, op.operand_type, true, true, true, 0).place;
       const bool enclosing_repetition = std::exchange(repeated_registration_, true);
-      return {site, std::move(op), std::move(after_bounds), outermost, enclosing_repetition, {}};
+      RangeBlock state{site, std::move(op), std::move(after_bounds), outermost, enclosing_repetition, {},
+                       count, std::move(replay_paths_), {}, std::exchange(replay_departures_, std::nullopt)};
+      start_range_arm(state, count != 0);
+      return state;
     }
 
     void finish_range_body(RangeBlock &state, const Type &type) {
       repeated_registration_ = state.enclosing_repetition;
       scopes_.pop_back();
       state.body_terminates = type == Type::never;
+      finish_range_arm(state, !*state.body_terminates);
+      state.nonempty = std::move(replay_paths_);
+    }
+
+    void begin_empty_range_arm(const RangeBlock &state) {
+      supplied_ = state.after_bounds;
+      start_range_arm(state, !state.count || *state.count == 0);
     }
 
     CheckedOperation finish_range(RangeBlock state, bool empty_terminates = false) {
+      if (state.site.range->children.size() == 4) finish_range_arm(state, !empty_terminates);
+      else replay_paths_ = !state.count || *state.count == 0 ? std::move(state.inputs) : ReplayPaths{};
+      replay_paths_ = join_replay_paths(std::move(state.nonempty), std::move(replay_paths_));
+      replay_departures_ = std::move(state.parent_departures);
       if (*state.body_terminates && empty_terminates) state.operation.type = Type::never;
       supplied_ = std::move(state.after_bounds);
       if (state.outermost) before_iterations_.reset();
@@ -8878,7 +8946,7 @@ class BodyExtraction {
         auto state = begin_range_body({&expr, &expr}, std::move(header));
         finish_range_body(state, extract(*expr.children[2], true).type);
         if (expr.children.size() == 4) {
-          supplied_ = state.after_bounds;
+          begin_empty_range_arm(state);
           const bool empty_terminates = extract(*expr.children[3], true).type == Type::never;
           return finish_range(std::move(state), empty_terminates);
         }
@@ -10057,7 +10125,7 @@ class BodyExtraction {
         return &remember_range(site, finish_range(std::move(state), type == Type::never));
       finish_range_body(state, type);
       if (site.range->children.size() == 3) return &remember_range(site, finish_range(std::move(state)));
-      supplied_ = state.after_bounds;
+      begin_empty_range_arm(state);
       enter_block(*site.range->children[3], true, std::move(state));
       return nullptr;
     }
