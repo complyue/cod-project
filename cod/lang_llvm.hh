@@ -3137,7 +3137,7 @@ class LLVMEmission {
   llvm::StructType *scoped_effect_layout(const CheckedInstance &instance) {
     const auto &target = program_->methods.at(instance.method);
     const auto &call = call_layouts_.at(instance.method);
-    const auto explicit_inputs = target.scope_inputs->named->explicit_parameters;
+    const auto explicit_inputs = target.scope_inputs ? target.scope_inputs->named->explicit_parameters : call.operands;
     std::vector<llvm::Type *> fields(call.operands - explicit_inputs, scalar_);
     fields.insert(fields.end(), call.owners, b_.getPtrTy());
     fields.insert(fields.end(), call.allocation_owners.size(), allocation_capability_);
@@ -4635,7 +4635,7 @@ class LLVMEmission {
     }
     case K::value_call: case K::call: case K::behave: case K::perform: case K::pipeline: case K::processor_composition: {
       if (fact.owns_exception_result) return discard_exception(expr);
-      if (fact.symbol && program_->symbols[*fact.symbol].live_scope)
+      if (fact.symbol && program_->symbols[*fact.symbol].scoped_instance)
         return invoke_scoped_effect(expr, *fact.symbol);
       if (fact.builtin == BuiltinOperation::text_size || fact.builtin == BuiltinOperation::text_byte ||
           fact.builtin == BuiltinOperation::text_slice)
@@ -5821,7 +5821,7 @@ public:
           }
         const bool installation = expr->kind == Expression::Kind::effect || expr->kind == Expression::Kind::procedure_effect;
         if (operation.symbol && (expr->kind == Expression::Kind::symbol || (installation && operation.publishes_effect) ||
-            program.symbols[*operation.symbol].live_scope))
+            program.symbols[*operation.symbol].scoped_instance))
           used_symbols.insert(*operation.symbol);
         if (operation.symbol && installation && operation.publishes_effect && operation.type != Type::never)
           if (const auto owner = program.symbols[*operation.symbol].reference_region) used_symbols.insert(*owner);
@@ -5836,7 +5836,7 @@ public:
       llvm::GlobalVariable *slot = nullptr;
       if (used_symbols.contains(i) && symbol.type) {
         llvm::Type *layout = scalar_;
-        if (symbol.live_scope || symbol.region_resource()) layout = b_.getPtrTy();
+        if (symbol.scoped_instance || symbol.region_resource()) layout = b_.getPtrTy();
         else if (symbol.reference) layout = reference_effect_layout();
         slot = new llvm::GlobalVariable(module_, layout, false, llvm::GlobalValue::InternalLinkage,
             llvm::Constant::getNullValue(layout), "cod.symbol." + std::to_string(i));

@@ -512,7 +512,6 @@ struct CheckedSymbol {
   bool intrinsic_print = false;
   std::string name;
   std::optional<SymbolReference> reference = {};
-  bool live_scope = false;
   std::optional<size_t> scoped_instance = {};
   std::optional<Location> declaration = {};
   std::optional<size_t> reference_region = {};

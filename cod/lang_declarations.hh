@@ -1845,13 +1845,13 @@ class ModuleBinder {
       if (prepared.result.type && text_type(*prepared.result.type) &&
           (prepared.result.mode != ResultMode::borrowed_ref || !prepared.result.read_only))
         fail(form->at, "text results require a readonly, non-null owner-qualified reference");
-      const bool ordinary_aggregate = prepared.result.type && inline_aggregate_type(*prepared.result.type) &&
-          !form->c_linkage && !form->symbolic &&
+      const bool direct_aggregate = prepared.result.type && inline_aggregate_type(*prepared.result.type) &&
+          !form->c_linkage &&
           !form->implicit_scope && operation.empty() && !constructor && form->type_parameters.empty();
-      const bool aggregate_value_result = ordinary_aggregate && program_.bits_payload(*prepared.result.type) &&
+      const bool aggregate_value_result = direct_aggregate && program_.bits_payload(*prepared.result.type) &&
           form->result_kind == "val" &&
           prepared.result.owner.empty();
-      const bool aggregate_borrowed_result = ordinary_aggregate && prepared.result.borrowed() &&
+      const bool aggregate_borrowed_result = direct_aggregate && !form->symbolic && prepared.result.borrowed() &&
           (program_.bits_payload(*prepared.result.type) || program_.reference_sum(*prepared.result.type));
       const bool generic_value_result = prepared.result.type &&
           (binder(prepared, *prepared.result.type) ||
@@ -1959,8 +1959,9 @@ class ModuleBinder {
           fail(parameter.at, "text parameters require a readonly, non-null owner-qualified reference");
         const auto &input = prepared.parameters.back();
         const bool aggregate_value = mode == ArgumentMode::value && parameter.owner.empty() &&
-            !form->c_linkage && !form->symbolic && !constructor && operation.empty() &&
-            (nominal_application(input) || (inline_aggregate_type(input) && program_.bits_payload(input)));
+            !form->c_linkage && !constructor && operation.empty() &&
+            ((nominal_application(input) && !form->symbolic) ||
+             (inline_aggregate_type(input) && program_.bits_payload(input)));
         if (!aggregate_value) signature_type(prepared, input, parameter.at, false, mode != ArgumentMode::value);
       }
       if (operation == "<-") {
@@ -2265,6 +2266,14 @@ public:
       const auto &names = modules_.at(module).callables;
       const auto family = names.find(spelling);
       return family == names.end() ? nullptr : &declarations_.families.at(family->second);
+    }
+
+    const CheckedFamily *procedure_family(size_t module, const std::string &spelling) const {
+      const auto &names = modules_.at(module);
+      if (const auto selection = names.selected_symbols.find(spelling);
+          selection != names.selected_symbols.end() && selection->second.identity_only) return nullptr;
+      const auto family = ModuleBinder::symbol_family(names, spelling);
+      return family ? &declarations_.families.at(*family) : nullptr;
     }
   };
 

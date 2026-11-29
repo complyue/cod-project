@@ -489,7 +489,7 @@ class BodyExtraction {
   std::map<size_t, size_t> sum_initializers_;
   std::deque<BoundBody> bodies_;
   std::vector<LocalDefinition> local_definitions_;
-  std::set<size_t> handler_layouts_;
+  std::map<size_t, size_t> installed_handlers_;
   size_t generated_methods_ = 0;
 
   explicit BodyExtraction(Declarations &declarations)
@@ -2206,23 +2206,31 @@ class BodyExtraction {
       return std::move(op);
     }
 
-    template <std::ranges::input_range Inputs>
+    template <std::ranges::random_access_range Inputs>
     bool prepare_independent_arguments(const Expression &expr, const Inputs &inputs, CheckedOperation &call) {
-      size_t i = 0;
-      for (const auto &type : inputs) {
-        const auto &source = *expr.children[i];
+      call.arguments.resize(inputs.size());
+      for (size_t written = 0; written < inputs.size(); ++written) {
+        const auto i = call.argument_order.empty() ? written : call.argument_order[written];
+        const auto &type = inputs[i];
+        const auto &source = call.argument(expr, i);
         const auto &value = inline_aggregate_type(type) ? bits_copy_operand(source) : extract(source);
         if (value.type == Type::never) {
-          call.arguments.push_back({ArgumentMode::value, Type::never});
-          call.argument_sources.emplace();
-          for (size_t reached = 0; reached <= i; ++reached)
-            call.argument_sources->push_back(expr.children[reached].get());
+          call.arguments[i] = {ArgumentMode::value, Type::never};
+          std::vector<const Expression *> sources;
+          std::vector<CheckedArgument> arguments;
+          for (size_t reached = 0; reached <= written; ++reached) {
+            const auto ordinal = call.argument_order.empty() ? reached : call.argument_order[reached];
+            sources.push_back(&call.argument(expr, ordinal));
+            arguments.push_back(std::move(call.arguments[ordinal]));
+          }
+          call.arguments = std::move(arguments);
+          call.argument_sources = std::move(sources);
+          call.argument_order.clear();
           call.type = Type::never;
           return false;
         }
         takes_complete_value(source, value, type);
-        call.arguments.push_back({ArgumentMode::value, type});
-        ++i;
+        call.arguments[i] = {ArgumentMode::value, type};
       }
       return true;
     }
@@ -2906,6 +2914,10 @@ class BodyExtraction {
       const bool region_receiver = site == CallSite::region_binding;
       const bool intermediate_statement = site == CallSite::statement;
       const bool deferred = site == CallSite::deferred;
+      if (expr.lexical_symbol_call) {
+        expect(!region_receiver, expr.at, "a fixed independent procedure call cannot supply an owning region");
+        return call_named_procedure(expr, deferred);
+      }
       CheckedOperation op;
       if (expr.text == "[]<-" && expr.children.size() == 3) {
         op = bind_indexed_place(expr).operation;
@@ -3105,11 +3117,73 @@ class BodyExtraction {
       return *symbol.type;
     }
 
+    size_t named_procedure(const Expression &expr, size_t id) const {
+      const auto &contract = handler_contract(id, expr);
+      const auto name = symbol_name(expr, declarations().symbols.at(id));
+      const auto *family = extraction_.declarations_.procedure_family(module_, expr.text);
+      if (!family || family->symbol != id) fail(expr.at, "no selected lexical procedure family for " + name);
+      if (family->methods.size() != 1 || !family->declarations.empty())
+        implementation_gap(expr.at, "seed needs a complete single-method procedure family for " + name);
+      const auto method_id = family->methods.front();
+      const auto &method = extraction_.declarations_.method(method_id);
+      const auto &source = *method.source;
+      if (!source.body || !source.symbolic || source.c_linkage || method.interpretation ||
+          !method.operation.empty() || !method.type_parameters.empty() || source.explicit_captures ||
+          !method.here.empty() || !method.input_owners().empty() ||
+          !std::ranges::all_of(method.input_parameters(), [](const Parameter &parameter) {
+               return argument_mode(parameter) == ArgumentMode::value && !parameter.variadic &&
+                   !parameter.automatic_conversion && !parameter.selects_caller_place() && !parameter.not_init_ref;
+             }))
+        implementation_gap(expr.at, "seed needs a fixed independent procedure method for " + name);
+      if (method.result.mode != ResultMode::value || method.result.type != *contract.target ||
+          method.parameters != contract.parameters || method.throws_types != contract.throws_types)
+        implementation_gap(expr.at, "selected procedure method must implement the exact contract of " + name);
+      return method_id;
+    }
+
+    CheckedOperation call_named_procedure(const Expression &expr, bool deferred) {
+      const auto method_id = named_procedure(expr, selected_symbol(expr));
+      const auto &method = extraction_.declarations_.method(method_id);
+      CheckedOperation op;
+      op.type = *method.result.type;
+      bind_bits_result(method.result, op);
+      bind_ordinary_actuals(expr, method, op);
+      if (!prepare_independent_arguments(expr, method.parameters, op)) return op;
+      const auto target = extraction_.demand_body(method_id, expr.at);
+      BoundCall edge{&expr, target, {}};
+      edge.deferred_to_supplier = deferred && supplied_group();
+      if (!edge.deferred_to_supplier) edge.supplied = call_supplies(deferred);
+      body_.calls.push_back(std::move(edge));
+      op.callee = target;
+      return op;
+    }
+
+    CheckedOperation publish_handler(const Expression &expr, size_t id, size_t callee) {
+      if (executable_) {
+        const auto [layout, added] = extraction_.installed_handlers_.try_emplace(id, callee);
+        expect(added || layout->second == callee, expr.at, "seed needs one live handler layout per symbol");
+      }
+      BoundCall edge{&expr, callee, {}, true};
+      edge.supplied = supplied_;
+      body_.calls.push_back(std::move(edge));
+      scopes_.back().handlers.insert_or_assign(id, callee);
+      CheckedOperation op;
+      op.symbol = id;
+      op.scoped_effect = callee;
+      return op;
+    }
+
     CheckedOperation install_handler(const Expression &expr) {
       const auto id = selected_symbol(expr);
+      expect(!body_.outline && !in_iteration(), expr.at,
+             "seed needs a live handler in an ordinary procedure frame");
+      if (!expr.definition) {
+        const auto method = named_procedure(expr, id);
+        return publish_handler(expr, id, extraction_.demand_body(method, expr.at));
+      }
       const auto &contract = handler_contract(id, expr);
       const auto &source = *expr.definition;
-      expect(!body_.outline && !in_iteration() && source.kind == Form::Kind::procedure && source.body &&
+      expect(source.kind == Form::Kind::procedure && source.body &&
              source.owner_parameters.empty() && source.type_parameters.empty() && !source.explicit_captures &&
              source.result_type && source.result_owner.empty(),
              expr.at, "seed needs a live handler in an ordinary procedure frame");
@@ -3121,21 +3195,9 @@ class BodyExtraction {
                  &Parameter::type) && std::ranges::equal(source.throws_types, contract.throws_types, {},
                  [&](const Type &type) { return resolve_annotation(type, source.at); }), expr.at,
              "live handler must implement the selected symbol's exact contract");
-      if (executable_) {
-        const auto added = extraction_.handler_layouts_.insert(id).second;
-        expect(added, expr.at, "seed needs one live handler layout per symbol");
-      }
-
       const auto callee = extraction_.bodies_.size();
       extraction_.add_outline(std::move(outlined), {result});
-      BoundCall edge{&expr, callee, {}, true};
-      edge.supplied = supplied_;
-      body_.calls.push_back(std::move(edge));
-      scopes_.back().handlers.emplace(id, callee);
-      CheckedOperation op;
-      op.symbol = id;
-      op.scoped_effect = callee;
-      return op;
+      return publish_handler(expr, id, callee);
     }
 
     CheckedOperation invoke_handler(const Expression &expr) {
@@ -6318,7 +6380,7 @@ class BodyExtraction {
     }
 
     std::optional<OperandCall> method_operand_call(const Expression &expr, CallSite site) const {
-      if (expr.kind != Kind::call || expr.intrinsic || expr.text == "[]<-" || expr.children.empty() ||
+      if (expr.kind != Kind::call || expr.lexical_symbol_call || expr.intrinsic || expr.text == "[]<-" || expr.children.empty() ||
           expr.has_here_body() || visible_local(expr.text) || visible_here_formal(expr.text) ||
           names().native_operations.contains(expr.text) || names().text_primitives.contains(expr.text) ||
           std::ranges::any_of(expr.children, [](const auto &argument) {
@@ -6408,7 +6470,7 @@ class BodyExtraction {
     std::optional<OperandCall> operand_invocation(const Expression &expr, bool deferred = false) {
       if (!deferred)
         if (auto ordinary = method_operand_call(expr, CallSite::value)) return ordinary;
-      if (expr.kind != Kind::call || expr.intrinsic || expr.has_here_body() || visible_local(expr.text) ||
+      if (expr.kind != Kind::call || expr.lexical_symbol_call || expr.intrinsic || expr.has_here_body() || visible_local(expr.text) ||
           std::ranges::none_of(expr.children, [&](const auto &argument) {
             return scalar_recipe_site(written_argument(*argument));
           }) || std::ranges::any_of(expr.children, [](const auto &argument) {
@@ -7582,9 +7644,7 @@ class BodyExtraction {
       case Kind::make_borrowed_handle: return attach_native_handle(expr);
       case Kind::effect: return expr.definition ? install_handler(expr) : install_effect(expr, selected_symbol(expr));
       case Kind::effect_group: return install_effect_group(expr);
-      case Kind::procedure_effect:
-        expect(expr.definition != nullptr, expr.at, "seed needs a private live handler body");
-        return install_handler(expr);
+      case Kind::procedure_effect: return install_handler(expr);
       case Kind::behave: case Kind::perform: return invoke_handler(expr);
       case Kind::index: return bind_indexed_place(expr).operation;
       case Kind::field: return field(expr, operand(expr, 0));
@@ -7806,7 +7866,7 @@ class BodyExtraction {
     }
 
     static void require_executable_expression(const Expression &expr, OperandUse use = OperandUse::expression) {
-      expect((!expr.checked_ref_argument || use == OperandUse::ordinary_argument) && !expr.spread && !expr.lexical_symbol_call &&
+      expect((!expr.checked_ref_argument || use == OperandUse::ordinary_argument) && !expr.spread &&
              (expr.definition ? expr.kind == Kind::callable || expr.kind == Kind::effect ||
                                  expr.kind == Kind::procedure_effect : expr.kind != Kind::callable) &&
              (!expr.receiving || expr.kind == Kind::block),
@@ -8768,7 +8828,7 @@ class BodyExtraction {
   }
 
   void collect_replay_edges(BodyDependencies &graph, size_t executable) {
-    if (handler_layouts_.empty()) return;
+    if (installed_handlers_.empty()) return;
     std::vector<size_t> pending;
     std::vector<bool> seen(executable);
     std::vector<BodyDependencies::ReplayEdge> foreign_callers;
@@ -8785,8 +8845,8 @@ class BodyExtraction {
       demand(callee);
     };
     const auto &program = declarations_.declarations_;
-    for (size_t id = 0; id < executable; ++id)
-      if (const auto &outline = bodies_[id].outline; outline && outline->handler) demand(id);
+    for (const auto &[symbol, target] : installed_handlers_) demand(target);
+    std::ranges::sort(pending);
 
     for (size_t i = 0; i < pending.size(); ++i) {
       const auto id = pending[i];
@@ -8997,12 +9057,7 @@ class BodyExtraction {
       else supplier.instance.receives_delayed_group_defers = true;
       if (body.instance.inspects_return) supplier.instance.inspects_return = true;
     }
-    if (outline.handler) {
-      auto &symbol = program.symbols.at(*outline.handler);
-      symbol.live_scope = true;
-      symbol.scoped_instance = id;
-      method.throws_types = symbol.type->throws_types;
-    }
+    if (outline.handler) method.throws_types = program.symbols.at(*outline.handler).type->throws_types;
     CheckedMethod::ScopeInputs scope{};
     scope.parameters = std::move(outline.parameters);
     scope.owners = std::move(outline.owner_parameters);
@@ -9136,6 +9191,10 @@ class BodyExtraction {
 
   void seal(CheckedProgram &program, size_t executable, const CompletedResults &results, const CompletedCases &cases,
             const std::vector<BodyDependencies::Requirements> &completed) {
+    for (const auto &[symbol, target] : installed_handlers_) {
+      program.symbols.at(symbol).scoped_instance = target;
+      bodies_[target].instance.scoped_replay_bindings = completed[target].replay;
+    }
     for (const auto &[method, result] : results)
       if (method < program.methods.size()) program.methods[method].result = result.contract;
     for (const auto &entry : program.native_entries)
@@ -9159,8 +9218,6 @@ class BodyExtraction {
     for (size_t i = 0; i < executable; ++i) {
       auto &body = bodies_[i];
       if (!body.instance.result.type) body.instance.result = results.at(body.instance.method).contract;
-      if (body.outline && body.outline->handler)
-        body.instance.scoped_replay_bindings = completed[i].replay;
       for (const auto &returned : body.value_returns) {
         const bool void_tail = returned.site->kind == Expression::Kind::return_tail &&
             returned_type(returned, results) == Type::void_type;
