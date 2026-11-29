@@ -5876,8 +5876,7 @@ public:
       llvm::GlobalVariable *slot = nullptr;
       if (used_symbols.contains(i) && symbol.type) {
         llvm::Type *layout = scalar_;
-        const bool procedure = symbol.type->kind == Type::procedure && !symbol.type->pure_callable && !symbol.reference;
-        if (procedure || symbol.region_resource()) layout = b_.getPtrTy();
+        if (symbol.scoped_procedure() || symbol.region_resource()) layout = b_.getPtrTy();
         else if (symbol.reference) layout = reference_effect_layout();
         slot = new llvm::GlobalVariable(module_, layout, false, llvm::GlobalValue::InternalLinkage,
             llvm::Constant::getNullValue(layout), "cod.symbol." + std::to_string(i));

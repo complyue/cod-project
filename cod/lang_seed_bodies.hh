@@ -112,6 +112,11 @@ class BodyExtraction {
     size_t family;
     SymbolBindings supplied;
   };
+  struct AmbientCurrentUse {
+    const Location *at;
+    size_t symbol;
+    SymbolBindings supplied;
+  };
   struct Local {
     size_t binding;
     std::optional<size_t> place;
@@ -467,6 +472,7 @@ class BodyExtraction {
     std::vector<BoundCall> calls;
     std::vector<ReplayCall> replay_calls;
     std::vector<ReplayFamilyUse> replay_families;
+    std::vector<AmbientCurrentUse> ambient_current_uses;
     std::vector<const Expression *> handler_installations;
     std::vector<size_t> ambient_calls;
     std::vector<SymbolBindings> foreign_calls;
@@ -3177,8 +3183,7 @@ class BodyExtraction {
 
     const Type &handler_contract(size_t id, const Expression &expr) const {
       const auto &symbol = declarations().symbols.at(id);
-      expect(!symbol.reference && symbol.type && symbol.type->kind == Type::procedure &&
-             !symbol.type->pure_callable && symbol.type->target && !symbol.type->variadic &&
+      expect(symbol.scoped_procedure() && symbol.type->target && !symbol.type->variadic &&
              symbol.type->owners.empty() && symbol.type->argument_modes.empty() &&
              symbol.type->value_result &&
              (declarations().bits_payload(*symbol.type->target) || *symbol.type->target == Type::void_type),
@@ -3356,10 +3361,12 @@ class BodyExtraction {
       bind_bits_result(op.type, op);
       op.invokes_handler.emplace();
       if (active == scopes_.rend() || deferred_binding_limit_) {
+        // The selector is read before operands can install another handler.
+        if (!supplied_.contains(id)) body_.incoming.insert(id);
         if (!prepare_handler_operands(expr, op, false)) return op;
-        // An ambient selector may name a live activation outside this frame.
-        // It has no replay inventory until that dependency is represented.
-        if (!body_.unbound_replay) body_.unbound_replay = &expr.at;
+        // Perform uses the selected activation's own bindings. Behave
+        // needs its family's requirements under the post-operand bindings.
+        if (expr.kind == Kind::behave) body_.ambient_current_uses.push_back({&expr.at, id, supplied_});
         if (executable_)
           body_.ambient_calls.push_back(extraction_.demand_ambient_handler(id, expr, operand_types(op)));
         return op;
@@ -8988,6 +8995,7 @@ class BodyExtraction {
   void collect_replay_edges(BodyDependencies &graph, size_t executable) {
     if (installed_handlers_.empty()) return;
     std::vector<size_t> pending;
+    std::vector<size_t> ambient_callers;
     std::vector<bool> seen(executable);
     std::vector<BodyDependencies::ReplayEdge> foreign_callers;
     std::vector<size_t> foreign_targets;
@@ -9033,6 +9041,7 @@ class BodyExtraction {
       // reached family contribute uses without creating executable rows.
       if (id >= executable) Frame::collect_body(*this, id, false);
       auto &body = bodies_[id];
+      if (!body.ambient_current_uses.empty()) ambient_callers.push_back(id);
       for (const auto &call : body.replay_calls) edge(call.callee, id, call.supplied);
       for (const auto &call : body.replay_families)
         demand_family(call.family).callers.push_back({id, call.supplied});
@@ -9077,8 +9086,31 @@ class BodyExtraction {
       if (body.supplier_foreign_call)
         foreign_callers.push_back({body.outline->supplier, supplier_drain_supplies(*body.outline)});
     }
+    // Include installations found in replay-only bodies. At this point
+    // every such installation's capture edge has already visited its target.
+    std::map<size_t, std::optional<ScopedHandlerTarget>> current_views;
+    if (!ambient_callers.empty())
+      for (const auto &[key, plan] : handler_ids_) {
+        const auto [view, first] = current_views.try_emplace(std::get<0>(key), handlers_.at(plan));
+        if (!first) view->second.reset();
+      }
+
     const auto foreign = bodies_.size();
     graph.replay_callers.resize(foreign + !foreign_callers.empty());
+    for (const auto id : ambient_callers) {
+      auto &body = bodies_[id];
+      for (const auto &call : body.ambient_current_uses) {
+        const auto view = current_views.find(call.symbol);
+        if (view == current_views.end() || !view->second) {
+          if (!body.unbound_replay) body.unbound_replay = call.at;
+          continue;
+        }
+        const auto target = *view->second;
+        if (target.kind == ScopedHandlerTarget::frame)
+          graph.replay_callers.at(target.id).push_back({id, call.supplied});
+        else families.at(target.id).callers.push_back({id, call.supplied});
+      }
+    }
     if (!foreign_callers.empty()) {
       for (const auto target : foreign_targets) graph.replay_callers[target].push_back({foreign, {}});
       graph.replay_callers[foreign] = std::move(foreign_callers);
@@ -9401,7 +9433,8 @@ class BodyExtraction {
       for (const auto id : plan.replay) {
         const auto &symbol = program.symbols.at(id);
         if (!symbol.type || (symbol.reference ? !program.bits_reference(symbol)
-                                              : !scalar_type(*symbol.type) && !symbol.region_resource())) {
+                                              : !scalar_type(*symbol.type) && !symbol.region_resource() &&
+                                                !symbol.scoped_procedure())) {
           const auto canonical = symbol.declaration ? symbol.declaration->filename() + "::" : "";
           implementation_gap(at, "seed needs a supported binding in live handler "
                              "replay for " + canonical + "@" + symbol.name);

@@ -534,6 +534,7 @@ struct CheckedSymbol {
   std::optional<Location> declaration = {};
   std::optional<size_t> reference_region = {};
   bool region_resource() const { return type && type->kind == Type::region; }
+  bool scoped_procedure() const { return type && type->kind == Type::procedure && !type->pure_callable && !reference; }
 };
 // Borrowed symbol inputs occupy a separate range from scope and formal owner roles.
 inline constexpr size_t first_symbol_owner = null_target / 2;
