@@ -778,18 +778,23 @@ class BodyExtraction {
         !method.sum_initializer && !method.product_initializer && !method.exception_initializer;
   }
 
-  static bool native_callback_receiver(const CheckedMethod &method) {
+  static bool tracks_receiver_exits(const CheckedMethod &method) {
     if (method.source->c_linkage || method.here.size() != 1 || !method.result.type ||
         method.result.mode != ResultMode::value ||
         (*method.result.type != Type::void_type && !scalar_type(*method.result.type))) return false;
-    bool handle = false;
     const auto parameters = method.input_parameters();
     for (size_t i = 0; i < parameters.size(); ++i) {
-      const auto mode = argument_mode(parameters[i]);
-      if (mode == ArgumentMode::borrowed_handle) handle = true;
-      else if (mode != ArgumentMode::value || !scalar_type(method.parameters[i])) return false;
+      switch (argument_mode(parameters[i])) {
+      case ArgumentMode::value:
+        if (!scalar_type(method.parameters[i])) return false;
+        break;
+      case ArgumentMode::borrowed_read: case ArgumentMode::borrowed_ref:
+      case ArgumentMode::borrowed_ptr: case ArgumentMode::borrowed_handle:
+        break;
+      default: return false;
+      }
     }
-    return handle;
+    return true;
   }
 
   const Declarations &declarations_;
@@ -1786,11 +1791,11 @@ class BodyExtraction {
 
     bool tracks_exits() const {
       return tracks_here_exits() || (method_ &&
-          (tracks_call_completions(*method_) || native_callback_receiver(*method_)));
+          (tracks_call_completions(*method_) || tracks_receiver_exits(*method_)));
     }
 
     bool tracks_deferred_exit() const {
-      return method_ && native_callback_receiver(*method_) && (!repeated_registration_ || completes_repetition_);
+      return method_ && tracks_receiver_exits(*method_) && (!repeated_registration_ || completes_repetition_);
     }
 
     bool collecting_deferred_exits() const {
@@ -3201,7 +3206,7 @@ class BodyExtraction {
           operation.here_arguments.emplace_back(
               supply_here(call, actual, slot, contract, offered, method.result, break_owner, result_owner, deferred,
                           replay_departures_ && replay_reachable() && !deferred && !deferred_binding_limit_ &&
-                          native_callback_receiver(method)));
+                          tracks_receiver_exits(method)));
           continue;
         }
         const auto source = forwarded_here(actual);
@@ -6006,7 +6011,7 @@ class BodyExtraction {
         // Record acquisition can fail after operand effects but before the
         // successful prefix acquires this occurrence.
         if (op.repeated_defer) record_exception_departure(ExceptionCategory::out_of_memory);
-        if (method_ && native_callback_receiver(*method_)) {
+        if (method_ && tracks_receiver_exits(*method_)) {
           const bool represented = body_.deferred_completions.contains(&site) || body_.deferred_handlers.contains(&site);
           std::map<size_t, size_t> registered;
           for (auto &path : replay_paths_) {
@@ -6027,20 +6032,21 @@ class BodyExtraction {
       return op;
     }
 
-    bool prepared_deferred_relay(const CheckedOperation &call) const {
-      if (!tracks_deferred_exit() ||
-          !call.callee || call.here_arguments.size() != 1) return false;
+    bool prepared_deferred_here(const CheckedOperation &call) const {
+      if (!tracks_deferred_exit()) return false;
+      if (call.invokes_here == 0) return true;
+      if (!call.callee || call.here_arguments.size() != 1) return false;
       const auto *forwarded = std::get_if<CheckedOperation::ForwardedHere>(&call.here_arguments.front());
       if (!forwarded || forwarded->input != 0) return false;
       const auto &callee = extraction_.bodies_.at(*call.callee);
-      return !callee.outline && native_callback_receiver(extraction_.method(callee.instance.method));
+      return !callee.outline && tracks_receiver_exits(extraction_.method(callee.instance.method));
     }
 
     void collect_prepared_deferred_exit(const Expression &site, const CheckedOperation &call) {
-      if (!tracks_deferred_exit() || !prepared_deferred_relay(call)) return;
+      if (!prepared_deferred_here(call)) return;
       auto entry = replay_paths_;
       auto body_exits = std::exchange(replay_departures_, ReplayDepartures{});
-      if (record_relay_completion(*site.children.front(), call)) {
+      if (record_direct_here_completion(call) || record_relay_completion(*site.children.front(), call)) {
         record_replay_departure({ReplayCompletion::normal}, replay_paths_);
         body_.deferred_completions.emplace(&site, std::move(*replay_departures_));
       }
@@ -9174,6 +9180,27 @@ class BodyExtraction {
       record_replay_departure({ReplayCompletion::fatal}, std::move(fatal));
     }
 
+    void record_receiver_handoff(CallCompletions::Subject target) {
+      record_call_failures(target);
+      record_call_failures(target, true);
+      record_here_transfer(target, CallExit::supplier_return, ReplayCompletion::supplier_return);
+      record_here_transfer(target, CallExit::supplier_break, ReplayCompletion::supplier_break);
+    }
+
+    bool record_direct_here_completion(const CheckedOperation &op) {
+      if (op.invokes_here != 0) return false;
+      if (op.type == Type::never) return true;
+      if (!method_ || !tracks_receiver_exits(*method_) ||
+          (deferred_binding_limit_ && !collecting_deferred_exits())) return false;
+      const CallCompletions::Subject target{id_, CallCompletions::Subject::formal_exit};
+      record_receiver_handoff(target);
+      record_fatal_call_exit(target);
+      // A direct invocation resumes only with feedback. An open ordinary
+      // result represents an unresolved continuation as well as failure.
+      require_exit(replay_paths_, {target, {{CallExit::normal}, {CallExit::open}}});
+      return true;
+    }
+
     bool record_relay_completion(const Expression &expr, const CheckedOperation &op) {
       if (expr.kind != Kind::call || !op.callee || op.here_arguments.size() != 1) return false;
       using Subject = CallCompletions::Subject;
@@ -9188,18 +9215,15 @@ class BodyExtraction {
         return true;
       }
       if (!method_ || (deferred_binding_limit_ && !collecting_deferred_exits()) ||
-          !native_callback_receiver(*method_) || std::get<CheckedOperation::ForwardedHere>(actual).input != 0)
+          !tracks_receiver_exits(*method_) || std::get<CheckedOperation::ForwardedHere>(actual).input != 0)
         return false;
       const auto &callee = extraction_.bodies_.at(*op.callee);
-      if (callee.outline || !native_callback_receiver(extraction_.method(callee.instance.method))) return false;
+      if (callee.outline || !tracks_receiver_exits(extraction_.method(callee.instance.method))) return false;
 
       const Subject target{*op.callee, Subject::forwarded_call_exit};
       if (!replay_reachable()) return true;
       body_.forwarded_exit_targets.insert(*op.callee);
-      record_call_failures(target);
-      record_call_failures(target, true);
-      record_here_transfer(target, CallExit::supplier_return, ReplayCompletion::supplier_return);
-      record_here_transfer(target, CallExit::supplier_break, ReplayCompletion::supplier_break);
+      record_receiver_handoff(target);
       record_fatal_call_exit(target);
       require_exit(replay_paths_, {target, {{CallExit::normal}, {CallExit::open}}});
       return true;
@@ -9285,13 +9309,10 @@ class BodyExtraction {
             record_call_failures({literal->instance});
             record_here_transfer({literal->instance}, CallExit::supplier_return, ReplayCompletion::returned);
           } else if ((!deferred_binding_limit_ || collecting_deferred_exits()) &&
-                     method_ && native_callback_receiver(*method_) &&
+                     method_ && tracks_receiver_exits(*method_) &&
                      std::get<CheckedOperation::ForwardedHere>(op.here_arguments.front()).input == 0) {
             const CallCompletions::Subject formal{id_, CallCompletions::Subject::formal_exit};
-            record_call_failures(formal);
-            record_call_failures(formal, true);
-            record_here_transfer(formal, CallExit::supplier_return, ReplayCompletion::supplier_return);
-            record_here_transfer(formal, CallExit::supplier_break, ReplayCompletion::supplier_break);
+            record_receiver_handoff(formal);
             // The provider can return normally without invoking the callback.
           } else record_open_replay_departure();
         }
@@ -9305,19 +9326,21 @@ class BodyExtraction {
           record_replay_departure({ReplayCompletion::supplier_return}, replay_paths_);
         else if (op.here_exit == HereExit::break_call)
           record_replay_departure({ReplayCompletion::supplier_break}, replay_paths_);
+        else if (expr.kind == Kind::continue_value)
+          record_replay_departure({ReplayCompletion::normal}, replay_paths_);
         if (!expr.children.empty() && (input == body_.instance.operations.end() || !scalar_type(op.operand_type)))
           record_open_replay_departure();
         return;
       }
       if (expr.kind == Kind::deferred && !supplied_group()) return;
-      // The selected descriptor and handle operands are already prepared.
+      // The selected descriptor and its operands are already prepared.
       // Its invocation contributes exits only at the receiver's drain.
-      if (prepared_defer && prepared_deferred_relay(op)) return;
+      if (prepared_defer && prepared_deferred_here(op)) return;
       if (prepared_defer && (op.invokes_here || op.callee) &&
           std::ranges::all_of(op.arguments, [](const CheckedArgument &argument) {
             return argument.mode == ArgumentMode::value && scalar_type(argument.type);
           })) return;
-      if (!prepared_defer && record_relay_completion(expr, op)) return;
+      if (!prepared_defer && (record_direct_here_completion(op) || record_relay_completion(expr, op))) return;
       // A single-brace callback can return to this invocation even if every
       // explicit successor in its ordinary body throws.
       if (std::ranges::any_of(op.here_arguments, [&](const CheckedOperation::HereArgument &argument) {
@@ -11196,9 +11219,10 @@ class BodyExtraction {
     for (size_t id = 0; id < bodies_.size(); ++id) {
       const auto &body = bodies_[id];
       generic_targets.insert(body.forwarded_exit_targets.begin(), body.forwarded_exit_targets.end());
-      if (!body.outline && native_callback_receiver(method(body.instance.method))) {
+      if (!body.outline && tracks_receiver_exits(method(body.instance.method))) {
         const Subject formal{id, Subject::formal_exit};
-        for (const auto kind : {CallExit::open, CallExit::supplier_open, CallExit::supplier_return, CallExit::supplier_break})
+        for (const auto kind : {CallExit::normal, CallExit::fatal, CallExit::open, CallExit::supplier_open,
+                                CallExit::supplier_return, CallExit::supplier_break})
           rules.push_back({{formal, {kind}}, {}});
       }
       if (!body.outline || !body.outline->here || !body.outline->here->completes_relay_exits) continue;
