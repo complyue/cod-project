@@ -63,10 +63,12 @@ inline bool eager_operation(std::string_view name) {
       name == "==" || name == "!=" || name == "<" || name == ">" || name == "<=" || name == ">=";
 }
 struct CheckedArgument {
+  enum class ReferencePreparation { operation_default, direct, checked };
   ArgumentMode mode;
   Type type;
   bool binding_slot = false;
   std::optional<size_t> current_reference_symbol = {};
+  ReferencePreparation reference = ReferencePreparation::operation_default;
   bool operator==(const CheckedArgument &) const = default;
 };
 inline ArgumentMode argument_mode(const Parameter &parameter) {
@@ -203,8 +205,6 @@ struct CheckedOperation {
   bool mixed_view = false;
   bool scalar_value_join = false;
   bool borrowed_result = false;
-  enum class CheckedRefPresence { proven, possible_absence, definite_absence };
-  CheckedRefPresence checked_ref_presence = CheckedRefPresence::proven;
   BuiltinOperation builtin = BuiltinOperation::none;
   std::string builtin_name; // Selected eager operation, independent of source spelling.
   // Destination calls select every address before checking entry-read promises.

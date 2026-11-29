@@ -879,6 +879,8 @@ class BodyExtraction {
   }
 
   class Frame : private LexicalContext {
+    enum class OperandUse { expression, ordinary_argument };
+
     BodyExtraction &extraction_;
     BoundBody &body_;
     size_t id_;
@@ -1707,8 +1709,11 @@ class BodyExtraction {
 
     std::string symbol_name(const Expression &expr, const CheckedSymbol &symbol) const {
       auto result = "symbol '@" + expr.text + "'";
-      if (symbol.declaration && symbol.name != expr.text)
-        result += " (canonical " + symbol.declaration->filename() + "::@" + symbol.name + ")";
+      if (symbol.name != expr.text) {
+        if (symbol.intrinsic_print) result += " (canonical " COD_LANG_IO_MODULE "::@" COD_LANG_PRINT_NAME ")";
+        else if (symbol.declaration)
+          result += " (canonical " + symbol.declaration->filename() + "::@" + symbol.name + ")";
+      }
       return result;
     }
 
@@ -1765,8 +1770,8 @@ class BodyExtraction {
       return op;
     }
 
-    const CheckedOperation &ordinary_operand(const Expression &source) {
-      if (source.kind != Kind::symbol) return extract(source);
+    const CheckedOperation &ordinary_operand(const Expression &source, OperandUse use = OperandUse::expression) {
+      if (source.kind != Kind::symbol) return extract(source, false, false, use);
       require_executable_expression(source);
       const auto id = selected_symbol(source);
       if (!declarations().symbols.at(id).reference)
@@ -2016,7 +2021,7 @@ class BodyExtraction {
           fail(actual.at, "seed needs a single selected declaration for this here literal");
       }
       expect(!expr.has_here_body() && std::ranges::none_of(expr.children, [](const auto &operand) {
-        return operand->spread || operand->checked_ref_argument || operand->kind == Kind::named_argument;
+        return operand->spread || operand->kind == Kind::named_argument;
       }), expr.at, "seed needs positional operands for an ordinary overload");
       const auto definition = [&](size_t id) -> const CheckedMethod & { return declarations.method(id); };
       std::vector<size_t> candidates;
@@ -2045,7 +2050,7 @@ class BodyExtraction {
       types.reserve(expr.children.size());
       operands.reserve(expr.children.size());
       for (const auto &source : expr.children) {
-        const auto &arg = ordinary_operand(*source);
+        const auto &arg = ordinary_operand(*source, OperandUse::ordinary_argument);
         operands.push_back(&arg);
         types.push_back(arg.type);
       }
@@ -2092,15 +2097,18 @@ class BodyExtraction {
       fail(expr.at, "no applicable method for " + call_name());
     }
 
-    static std::vector<const Expression *> bind_here_arguments(const Expression &call, const CheckedMethod &method,
-                                                                CheckedOperation &operation) {
+    static std::vector<const Expression *> bind_named_actuals(const Expression &call, const CheckedMethod &method,
+                                                              CheckedOperation &operation) {
       const auto written = std::span(call.children).first(call.children.size() - call.has_here_body());
       const auto &formals = method.source->parameters;
       const auto here_count = method.here.size();
       std::vector<const Expression *> actuals(formals.size());
       size_t next = 0;
       bool named_suffix = false;
-      if (call.has_here_body()) actuals[next++] = call.children.back().get();
+      if (call.has_here_body()) {
+        expect(here_count != 0, call.children.back()->at, "a here literal requires a here parameter");
+        actuals[next++] = call.children.back().get();
+      }
       for (const auto &argument : written) {
         const Expression *actual = &written_argument(*argument);
         size_t slot = next;
@@ -2117,7 +2125,8 @@ class BodyExtraction {
         if (actuals[slot]) fail(argument->at, "duplicate argument for '" + formals[slot].name + "'");
         if (actual->kind == Kind::here_body) {
           expect(slot < here_count, actual->at, "a here literal requires a here parameter");
-        } else require_executable_expression(*argument);
+        } else require_executable_expression(*argument, slot < here_count ? OperandUse::expression
+                                                                         : OperandUse::ordinary_argument);
         actuals[slot] = actual;
         if (slot == next) ++next;
         if (slot >= here_count) operation.argument_order.push_back(slot - here_count);
@@ -2132,7 +2141,9 @@ class BodyExtraction {
 
     static std::vector<const Expression *> bind_ordinary_actuals(const Expression &expr, const CheckedMethod &method,
                                                                   CheckedOperation &operation) {
-      if (!method.here.empty()) return bind_here_arguments(expr, method, operation);
+      if (!method.here.empty() || std::ranges::any_of(expr.children, [](const auto &actual) {
+            return actual->kind == Kind::named_argument;
+          })) return bind_named_actuals(expr, method, operation);
       for (const auto &argument : expr.children) {
         const auto &actual = written_argument(*argument);
         if (actual.kind == Kind::here_body) fail(actual.at, "a here literal requires a here parameter");
@@ -2245,12 +2256,28 @@ class BodyExtraction {
       return static_cast<size_t>(role - roles.begin());
     }
 
+    static CheckedArgument::ReferencePreparation ordinary_reference(const Parameter &parameter, const Expression &source,
+                                                                   const CheckedOperation &operand) {
+      using Preparation = CheckedArgument::ReferencePreparation;
+      const auto mode = argument_mode(parameter);
+      const bool selects_ref = (mode == ArgumentMode::borrowed_ref || mode == ArgumentMode::borrowed_read) &&
+                               !parameter.selects_caller_place();
+      if (const auto &check = source.checked_ref_argument) {
+        expect(selects_ref, *check, "a checked ref selection requires an ordinary ref formal");
+        expect(operand.type == Type::never || (operand.view && !operand.mixed_view), *check,
+               "a checked ref selection requires a target view");
+        if (operand.targets.contains(null_target)) return Preparation::checked;
+      }
+      return selects_ref ? Preparation::direct : Preparation::operation_default;
+    }
+
     CheckedArgument bind_ordinary_argument(const CheckedMethod &target, size_t index,
                                             const Expression &source, const CheckedOperation &arg,
                                             bool single_method, bool region_receiver, bool deferred,
                                             OrdinaryLoans &loans) {
       const auto &parameter = target.input_parameters()[index];
       const auto mode = argument_mode(parameter);
+      const auto reference = ordinary_reference(parameter, source, arg);
       if (deferred && mode != ArgumentMode::value) require_deferred_loan(arg, source.at);
       const auto &formal = target.parameters.at(index);
       const auto current_symbol = source.kind == Kind::symbol && arg.view ? arg.symbol : std::nullopt;
@@ -2272,9 +2299,11 @@ class BodyExtraction {
             reference_product_loan(declarations(), parameter, mode, formal);
         const auto ordinal = ordinary_borrow_role(declarations(), target, index, arg, at, product_loan);
         const auto &role = target.input_owners()[ordinal];
-        if (parameter.selects_caller_ref_slot()) check_slot(arg, at);
-        if (mode != ArgumentMode::borrowed_ptr && arg.targets.contains(null_target))
-          fail(at, "a non-null formal requires a present target");
+        if (parameter.selects_caller_ref_slot()) {
+          check_slot(arg, at);
+          expect(!body_.instance.bindings.at(*arg.binding).nullable, at,
+                 "a non-null caller-place formal requires a ref slot");
+        }
         const bool exception_loan = materialized_exception(formal);
         const auto owner = exception_loan && arg.exception_owner
             ? exception_storage_owner(*arg.exception_owner) : single_owner(arg, at);
@@ -2298,7 +2327,7 @@ class BodyExtraction {
                at, "seed needs a separate ordinary owner role for a current reference symbol");
         expect(inserted || first->second == owner, at, "one formal owner needs the same actual owner");
       }
-      return {mode, formal, parameter.selects_caller_ref_slot(), current_symbol};
+      return {mode, formal, parameter.selects_caller_ref_slot(), current_symbol, reference};
     }
 
     std::map<size_t, Allocator> call_allocators(const CheckedMethod &target, const OrdinaryLoans &loans) const {
@@ -2393,7 +2422,7 @@ class BodyExtraction {
         actuals.reserve(parameters.size());
         operands.reserve(parameters.size());
         for (const auto &argument : expr.children) {
-          const auto &operand = ordinary_operand(*argument);
+          const auto &operand = ordinary_operand(*argument, OperandUse::ordinary_argument);
           operands.push_back(&operand);
           actuals.push_back(operand.type);
         }
@@ -2408,7 +2437,20 @@ class BodyExtraction {
       for (size_t written = 0; written < parameters.size(); ++written) {
         const auto i = op.argument_order.empty() ? written : op.argument_order[written];
         const auto &source = op.argument(expr, i);
-        const auto &arg = operands.empty() ? ordinary_operand(source) : *operands[i];
+        const auto &arg = operands.empty() ? ordinary_operand(source, OperandUse::ordinary_argument) : *operands[i];
+        if (arg.type == Type::never) {
+          ordinary_reference(parameters[i], source, arg);
+          CheckedOperation prefix;
+          prefix.type = Type::never;
+          prefix.argument_sources.emplace();
+          for (size_t reached = 0; reached <= written; ++reached) {
+            const auto ordinal = op.argument_order.empty() ? reached : op.argument_order[reached];
+            prefix.argument_sources->push_back(&op.argument(expr, ordinal));
+            prefix.arguments.push_back(reached == written ? CheckedArgument{ArgumentMode::value, Type::never}
+                                                          : std::move(op.arguments[ordinal]));
+          }
+          return prefix;
+        }
         op.arguments[i] = bind_ordinary_argument(target, i, source, arg, selected->methods.size() == 1,
                                                  region_receiver, deferred, loans);
       }
@@ -2534,6 +2576,19 @@ class BodyExtraction {
 
     CheckedOperation invoke_handler(const Expression &expr) {
       const auto id = selected_symbol(expr);
+      const auto &symbol = declarations().symbols.at(id);
+      if (symbol.intrinsic_print) {
+        if (expr.children.size() != 1 || expr.has_here_body())
+          fail(expr.at, symbol_name(expr, symbol) + " requires one scalar argument");
+        const auto &value = operand(expr, 0);
+        if (value.type != Type::never && !numeric(value.type) && value.type != Type::boolean)
+          fail(expr.children.front()->at, symbol_name(expr, symbol) + " requires one primitive scalar argument");
+        CheckedOperation op;
+        if (value.type == Type::never) op.type = Type::never;
+        op.arguments.push_back({ArgumentMode::value, value.type});
+        op.builtin = BuiltinOperation::print;
+        return op;
+      }
       const auto &contract = handler_contract(id, expr);
       const auto active = std::ranges::find_if(scopes_.rbegin(), scopes_.rend(),
           [&](const auto &scope) { return scope.handlers.contains(id); });
@@ -3097,7 +3152,7 @@ class BodyExtraction {
           auto candidates = overload_candidates(declarations, expr, *family);
           std::vector<Type> types;
           for (const auto &actual : expr.children) {
-            operands.push_back(read(*actual));
+            operands.push_back(read(*actual, OperandUse::ordinary_argument));
             if (operands.back().type == Type::never) return abrupt_place();
             types.push_back(operands.back().type);
           }
@@ -3119,7 +3174,8 @@ class BodyExtraction {
         for (size_t written = 0; written < parameters.size(); ++written) {
           const auto i = result.argument_order.empty() ? written : result.argument_order[written];
           const auto &site = result.argument(expr, i);
-          const auto actual = single ? read(site) : operands[i];
+          const auto actual = single ? read(site, OperandUse::ordinary_argument) : operands[i];
+          ordinary_reference(parameters[i], site, actual);
           if (actual.type == Type::never) return abrupt_place();
           const auto mode = argument_mode(parameters[i]);
           const auto &formal = method.parameters[i];
@@ -3132,8 +3188,6 @@ class BodyExtraction {
                  "seed needs an ordinary scalar, product or array operand for this query loan");
           const bool product_loan = single && reference_product_loan(program(), parameters[i], mode, formal);
           const auto role = ordinary_borrow_role(program(), method, i, actual, site.at, product_loan);
-          if (mode != ArgumentMode::borrowed_ptr && actual.targets.contains(null_target))
-            fail(site.at, "a non-null formal requires a present target");
           const auto selected_owner = single_owner(actual, site.at);
           if (product_loan) {
             expect(placement(selected_owner).has_value(), site.at,
@@ -3151,8 +3205,8 @@ class BodyExtraction {
         return result;
       }
 
-      CheckedOperation read(const Expression &expr) const {
-        require_executable_expression(expr);
+      CheckedOperation read(const Expression &expr, OperandUse use = OperandUse::expression) const {
+        require_executable_expression(expr, use);
         switch (expr.kind) {
         case Kind::grouped: return read(*expr.children.front());
         case Kind::integer: case Kind::real: return numeric_literal(expr);
@@ -4792,8 +4846,7 @@ class BodyExtraction {
           expr.has_here_body() || visible_local(expr.text) || visible_here_formal(expr.text) ||
           names().native_operations.contains(expr.text) || names().text_primitives.contains(expr.text) ||
           std::ranges::any_of(expr.children, [](const auto &argument) {
-            return argument->kind == Kind::named_argument || argument->kind == Kind::here_body ||
-                argument->spread || argument->checked_ref_argument;
+            return argument->kind == Kind::named_argument || argument->kind == Kind::here_body || argument->spread;
           })) return {};
       const auto *selected = family(expr.text);
       if (!selected || selected->symbol || !selected->declarations.empty()) return {};
@@ -4850,11 +4903,13 @@ class BodyExtraction {
             return scalar_recipe_site(written_argument(*argument));
           }) || std::ranges::any_of(expr.children, [](const auto &argument) {
             const auto &actual = written_argument(*argument);
-            return actual.kind == Kind::here_body || actual.spread || actual.checked_ref_argument;
+            return actual.kind == Kind::here_body || actual.spread;
           })) return {};
       if (deferred)
         if (auto ordinary = scalar_method_call(expr, CallSite::deferred)) return ordinary;
-
+      if (std::ranges::any_of(expr.children, [](const auto &argument) {
+            return written_argument(*argument).checked_ref_argument.has_value();
+          })) return {};
       if (const auto *formal = find_here(expr)) {
         const auto &contract = *formal->contract;
         if ((deferred && supplied_group()) || std::ranges::none_of(contract.inputs, [](const auto &input) {
@@ -4999,13 +5054,20 @@ class BodyExtraction {
         const auto &argument = operation ? operation->argument(expr, i) : *expr.children[i];
         if (!operation) {
           if (exemplar && argument_mode(exemplar->input_parameters()[i]) != ArgumentMode::value) {
-            const auto &actual = ordinary_operand(argument);
+            const auto &actual = ordinary_operand(argument, OperandUse::ordinary_argument);
+            call.arguments[i] = &actual;
+            if (actual.type == Type::never) {
+              ordinary_reference(exemplar->input_parameters()[i], argument, actual);
+              call.arguments.resize(written + 1);
+              break;
+            }
             auto checked = bind_ordinary_argument(*exemplar, i, argument, actual, methods->family->methods.size() == 1,
                                                   false, deferred, prepared->loans);
             if (call.deferred_to_supplier) require_supplier_defer_argument(argument, checked);
             prepared->arguments[i] = std::move(checked);
-            call.arguments[i] = &actual;
           } else {
+            if (argument.checked_ref_argument)
+              fail(*argument.checked_ref_argument, "a checked ref selection requires an ordinary ref formal");
             call.arguments[i] = argument.kind == Kind::symbol ? BoundOperand{&ordinary_operand(argument)}
                                                              : bind_scalar_value(argument, recipes);
           }
@@ -5799,6 +5861,8 @@ class BodyExtraction {
           require_executable_expression(body);
           auto invocation = call(body, CallSite::deferred);
           if (invocation) {
+            if (invocation->type == Type::never)
+              return operand_result(remember(body, std::move(*invocation)));
             expect(invocation->callee || invocation->invokes_here ||
                    (invocation->native_call && !declarations().native_operations.at(*invocation->native_call).has_here()),
                    body.at, "seed needs a fixed CoD, here or ordinary C provider invocation for defer");
@@ -5981,8 +6045,8 @@ class BodyExtraction {
       return add_operation(body_.instance, expr, std::move(op));
     }
 
-    static void require_executable_expression(const Expression &expr) {
-      expect(!expr.checked_ref_argument && !expr.spread && !expr.lexical_symbol_call &&
+    static void require_executable_expression(const Expression &expr, OperandUse use = OperandUse::expression) {
+      expect((!expr.checked_ref_argument || use == OperandUse::ordinary_argument) && !expr.spread && !expr.lexical_symbol_call &&
              (expr.definition ? expr.kind == Kind::callable || expr.kind == Kind::effect ||
                                  expr.kind == Kind::procedure_effect : expr.kind != Kind::callable) &&
              (!expr.receiving || expr.kind == Kind::block),
@@ -5990,8 +6054,8 @@ class BodyExtraction {
     }
 
     const CheckedOperation &extract(const Expression &expr, bool discard_iteration_result = false,
-                                    bool discard_statement_guard = false) {
-      require_executable_expression(expr);
+                                    bool discard_statement_guard = false, OperandUse use = OperandUse::expression) {
+      require_executable_expression(expr, use);
       // The lexical path ends at a return independently of its pending result.
       static const CheckedOperation terminal = [] {
         CheckedOperation operation;

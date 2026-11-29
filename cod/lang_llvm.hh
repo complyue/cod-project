@@ -3543,6 +3543,11 @@ class LLVMEmission {
     }
     const auto &argument = call.arguments.at(index);
     const auto &operand = checked_.at(&child);
+    using Preparation = CheckedArgument::ReferencePreparation;
+    const auto check_selected_target = [&](llvm::Value *target) {
+      return argument.reference == Preparation::checked
+          ? checked_address(target, true, child.checked_ref_argument.value()) : target;
+    };
     if (call.invokes_here && argument.mode == ArgumentMode::value && inline_aggregate_type(argument.type)) {
       auto *source = emit_aggregate_source(child);
       if (!reachable()) return nullptr;
@@ -3557,7 +3562,7 @@ class LLVMEmission {
       if (!reachable()) return nullptr;
       if (current_owners->empty()) current_owners->resize(call.argument_count(expr));
       (*current_owners)[index] = object.storage;
-      return pack_view(object.target, argument.type);
+      return pack_view(check_selected_target(object.target), argument.type);
     }
     if (argument.mode == ArgumentMode::owning_exception) {
       if (!operand.exception_owner)
@@ -3588,11 +3593,12 @@ class LLVMEmission {
     auto *value = emit_expression(child, projection);
     if (!reachable()) return nullptr;
     if (argument.mode == ArgumentMode::value) return prepare_value(expr, index, value);
-    if ((argument.mode == ArgumentMode::borrowed_read && !call.destination_arguments) ||
-        (expr.kind == Expression::Kind::transfer && index == 0))
+    if (argument.reference == Preparation::operation_default &&
+        ((argument.mode == ArgumentMode::borrowed_read && !call.destination_arguments) ||
+         (expr.kind == Expression::Kind::transfer && index == 0)))
       value = checked_address(value, child, child.at);
     if (save_selection && argument.mode == ArgumentMode::borrowed_handle) value = snapshot_native_handle(value);
-    return pack_view(value, child);
+    return pack_view(check_selected_target(value), child);
   }
   std::vector<llvm::Value *> prepare_arguments(const Expression &expr, llvm::Value *first_place = nullptr,
                                                std::vector<llvm::Value *> *current_owners = nullptr, bool delayed = false) {
@@ -3805,17 +3811,6 @@ class LLVMEmission {
     if (abrupt) {
       if (reachable()) b_.CreateUnreachable();
       return nullptr;
-    }
-    if (expr.checked_ref_argument && projection == Projection::target && reachable()) {
-      using Presence = CheckedOperation::CheckedRefPresence;
-      {
-        const Presence presence = checked_.at(&expr).checked_ref_presence;
-        if (presence == Presence::definite_absence) {
-          fail_path(ExceptionCategory::null_pointer, *expr.checked_ref_argument);
-          return nullptr;
-        }
-        return checked_address(value, presence == Presence::possible_absence, *expr.checked_ref_argument);
-      }
     }
     return value;
   }
