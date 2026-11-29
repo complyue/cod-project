@@ -18,13 +18,13 @@ namespace cod::language::seed {
 // can request a source visit.
 struct CallCompletions {
   struct Exit {
-    enum Kind { normal, supplier_return, thrown, fatal, open } kind;
+    enum Kind { normal, supplier_return, supplier_break, thrown, supplier_thrown, fatal, open, supplier_open } kind;
     size_t category = 0;
     auto operator<=>(const Exit &) const = default;
   };
   struct Subject {
     size_t body = 0;
-    enum Kind { body_exit, attached_call_exit } kind = body_exit;
+    enum Kind { body_exit, attached_call_exit, formal_exit } kind = body_exit;
     auto operator<=>(const Subject &) const = default;
   };
   using Fact = std::pair<Subject, Exit>;
@@ -37,6 +37,12 @@ struct CallCompletions {
   struct Rule {
     Fact result;
     Guard guard = 0;
+  };
+
+  struct Attachment {
+    Subject receiver, literal, result;
+    size_t first_rule, past_rule;
+    bool group;
   };
 
   struct Completed {
@@ -62,6 +68,69 @@ struct CallCompletions {
     if (!left || !right) return 0;
     if (left == right) return left;
     return combine(left, right, false);
+  }
+
+  // Apply the frozen receiver equations at one exact attachment. The
+  // selected formal is replaced by the actual body's outcomes. Independent
+  // tests keep their existing IDs, and each dependent gate is mapped once.
+  void bind_attachments(std::span<const Attachment> attachments, std::vector<Rule> &rules) {
+    if (attachments.empty()) return;
+    std::vector<const Test *> predicates(guards_.size());
+    for (const auto &[test, guard] : tests_) predicates[guard] = &test;
+    std::vector<bool> relative(guards_.size());
+    for (Guard id = 1; id < guards_.size(); ++id) {
+      const auto &gate = guards_[id];
+      relative[id] = predicates[id] ? predicates[id]->subject.kind == Subject::formal_exit
+                                    : relative[gate.left] || relative[gate.right];
+    }
+    std::vector<Guard> pending;
+    for (const auto &attachment : attachments) {
+      std::map<Guard, Guard> bound;
+      const auto mapped = [&](Guard guard) {
+        return relative[guard] ? bound.at(guard) : guard;
+      };
+      const auto apply = [&](Guard root) {
+        if (!relative[root] || bound.contains(root)) return mapped(root);
+        pending.push_back(root);
+        while (!pending.empty()) {
+          const auto id = pending.back();
+          if (const auto *predicate = predicates[id]) {
+            auto replaced = *predicate;
+            if (replaced.subject == attachment.receiver) {
+              replaced.subject = attachment.literal;
+              // Group failures bypass receiver catches. A full-scope block
+              // supplies ordinary failures to the receiver instead.
+              std::erase_if(replaced.alternatives, [&](const Exit &exit) {
+                if (exit.kind == Exit::thrown || exit.kind == Exit::open) return attachment.group;
+                if (exit.kind == Exit::supplier_thrown || exit.kind == Exit::supplier_open) return !attachment.group;
+                return false;
+              });
+              for (auto &exit : replaced.alternatives) exit = delivered_exit(exit);
+            }
+            bound.emplace(id, test(std::move(replaced)));
+          } else {
+            const auto gate = guards_[id];
+            if (relative[gate.left] && !bound.contains(gate.left)) {
+              pending.push_back(gate.left);
+              continue;
+            }
+            if (relative[gate.right] && !bound.contains(gate.right)) {
+              pending.push_back(gate.right);
+              continue;
+            }
+            const auto left = mapped(gate.left), right = mapped(gate.right);
+            bound.emplace(id, gate.both ? both(left, right) : either(left, right));
+          }
+          pending.pop_back();
+        }
+        return mapped(root);
+      };
+      for (size_t i = attachment.first_rule; i < attachment.past_rule; ++i) {
+        const auto exit = rules[i].result.second;
+        const auto reached = apply(rules[i].guard);
+        rules.push_back({{attachment.result, delivered_exit(exit)}, reached});
+      }
+    }
   }
 
   Completed complete(std::span<const Rule> rules) const {
@@ -112,6 +181,12 @@ struct CallCompletions {
   }
 
 private:
+  static Exit delivered_exit(Exit exit) {
+    if (exit.kind == Exit::supplier_thrown) exit.kind = Exit::thrown;
+    if (exit.kind == Exit::supplier_open) exit.kind = Exit::open;
+    return exit;
+  }
+
   struct Gate {
     Guard left = 0, right = 0;
     bool both = false;
