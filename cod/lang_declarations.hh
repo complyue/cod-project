@@ -2239,6 +2239,10 @@ public:
     std::vector<ModuleNames> modules_;
     CheckedProgram declarations_;
 
+    static bool implies_owners(const CheckedMethod &narrow, const CheckedMethod &broad) {
+      return ModuleBinder::implies_owners(narrow, broad);
+    }
+
     ModuleDeclarations(SourceProgram source, std::vector<ModuleNames> modules, CheckedProgram declarations)
         : source_(std::move(source)), modules_(std::move(modules)), declarations_(std::move(declarations)) {}
 

@@ -605,7 +605,8 @@ class BodyExtraction {
          (method.here.empty() && reference_product(*method.result.type)));
     expect(source.body && !source.implicit_scope && !source.supplied_scope && !source.supplied_group &&
            !source.case_scan_scope && !source.symbolic && !method.interpretation &&
-           !method.regional_initializer && !method.exception_initializer && method.operation.empty() &&
+           !method.regional_initializer && !method.exception_initializer &&
+           (method.operation.empty() || method.operation == "<-") &&
            method.type_parameters.empty() && source.captures.empty() &&
            (method.result.type ?
             borrowed_result || method.result.owns_region() ||
@@ -618,6 +619,13 @@ class BodyExtraction {
 
   size_t demand_body(size_t method_id, const Location &at, OwnerPlacements placements = {}) {
     const auto &method = this->method(method_id);
+    if (method.operation == "<-") {
+      // The admitted transfer ABI receives a lexical field cell or record.
+      const auto &owners = method.input_owners();
+      const auto role = std::ranges::find(owners, method.input_parameters().front().owner, &OwnerParameter::name);
+      expect(role != owners.end(), at, "seed needs an input owner on a String transfer destination");
+      placements.emplace(input_owner(role - owners.begin()), OwnerPlacement::lexical);
+    }
     if (method.result.borrowed() && reference_product(*method.result.type)) {
       const auto &owners = method.input_owners();
       const auto owner = std::ranges::find(owners, method.result.owner, &OwnerParameter::name);
@@ -728,14 +736,19 @@ class BodyExtraction {
                          ArgumentMode mode, size_t owner, bool initializer = false) {
     const bool value = mode != ArgumentMode::borrowed_ref && mode != ArgumentMode::borrowed_ptr &&
                        mode != ArgumentMode::borrowed_handle;
+    const bool text_place = parameter.selects_caller_place() && !parameter.selects_caller_ref_slot() &&
+        type == Type::string;
     auto &frame = body.instance.frame;
     if (owner) frame.owners.try_emplace(owner, frame.inputs.size());
     const auto local = add_local(body, parameter.name, type, value,
-        parameter.read_only || (mode == ArgumentMode::value && parameter.fixed_binding),
-        parameter.fixed_binding || mode == ArgumentMode::borrowed_handle || type == Type::string, owner, true);
+        text_place || parameter.read_only || (mode == ArgumentMode::value && parameter.fixed_binding),
+        parameter.fixed_binding || mode == ArgumentMode::borrowed_handle || (type == Type::string && !text_place),
+        owner, true);
     // A borrowed reference slot is present even when its current target is null.
-    body.instance.bindings.at(local.binding).nullable = mode == ArgumentMode::borrowed_ptr ||
+    auto &binding = body.instance.bindings.at(local.binding);
+    binding.nullable = (mode == ArgumentMode::borrowed_ptr && !text_place) ||
         (parameter.selects_caller_ref_slot() && parameter.declaration_kind == "ptr") || initializer;
+    binding.direct_text_place = text_place;
     frame.inputs.push_back({*local.place, mode, parameter.selects_caller_place()});
     return local;
   }
@@ -813,7 +826,7 @@ class BodyExtraction {
     const bool local_region = (direct || outlined.delayed_defer || feedback_loan || receiving_loan) &&
         supplier.frame.region_controllers.contains(original.owner);
     std::optional<OwnerPlacement> captured_product;
-    if (source.fixed && reference_product(source.type)) {
+    if ((source.fixed || direct) && reference_product(source.type)) {
       const auto placement = supplier_body.input_placements.find(original.owner);
       if (local_region) captured_product = OwnerPlacement::region;
       else if ((supplying || direct) && !original.owner) captured_product = OwnerPlacement::lexical;
@@ -850,7 +863,8 @@ class BodyExtraction {
     parameter.fixed_binding = true;
     // Read a captured view from its live slot at execution. Preserve slot
     // mutability when the receiving outline has ordinary lexical access.
-    if ((live_view || delayed_ref) && !source.value_binding) {
+    const bool live_product_slot = direct && captured_product && !source.fixed;
+    if ((live_view || delayed_ref || live_product_slot) && !source.value_binding) {
       parameter.caller_place = Parameter::CallerPlace::reference_slot;
       if (outlined.delayed_defer || outlined.handler || feedback_loan || receiving_loan || direct)
         parameter.fixed_binding = source.fixed;
@@ -1384,7 +1398,7 @@ class BodyExtraction {
     static bool admits_reference(const CheckedOperation &source, const Type &type, size_t owner,
                                  bool nullable, bool read_only, const Location &at) {
       const bool null = source.type == Type::null_ref;
-      return (source.type == type || (null && nullable)) &&
+      return (source.type == type || widens_text(source.type, type) || (null && nullable)) &&
              ((null && source.owners.empty()) || owner == single_owner(source, at)) &&
              (nullable || !source.targets.contains(null_target)) &&
              (read_only || !source.read_only);
@@ -1400,6 +1414,9 @@ class BodyExtraction {
       const bool slot = parameter.selects_caller_ref_slot();
       const bool native_handle = mode == ArgumentMode::borrowed_handle && type.kind == Type::native_handle;
       const auto owner = parameter.owner.empty() ? size_t{0} : input_owner(owner_role(parameter.owner, parameter.at));
+      const bool text_destination = method_ && method_->operation == "<-" &&
+          &parameter == &method_->input_parameters().front();
+      const bool text_place = text_destination && parameter.selects_caller_place() && !slot && type == Type::string;
       const bool product_loan = reference_product_loan(declarations(), parameter, mode, type) &&
           (body_.input_placements.contains(owner) || handed_invocation_owner(owner));
       const bool here_input = body_.outline && body_.outline->here;
@@ -1408,10 +1425,10 @@ class BodyExtraction {
                ordinary_loan(declarations(), parameter, mode, type),
                parameter.at, "seed needs a synchronous exception formal with a const owner");
       expect(!parameter.not_init_ref && !parameter.variadic && !parameter.automatic_conversion &&
-             (!parameter.selects_caller_place() || slot) &&
+             (!parameter.selects_caller_place() || slot || text_place) &&
              (mode == ArgumentMode::value ? (here_input ? extraction_.here_value_input(type) : scalar_type(type)) :
                 (mode == ArgumentMode::owning_exception && type.kind == Type::exception) ||
-                native_handle || product_loan || (method_ && method_->product_initializer) ||
+                native_handle || product_loan || text_place || (method_ && method_->product_initializer) ||
                 ordinary_loan(declarations(), parameter, mode, type)),
              parameter.at, "seed needs an admitted scalar, array, product, text or native handle formal");
       expect(std::ranges::find(owners(), parameter.name, &OwnerParameter::name) == owners().end(),
@@ -2370,6 +2387,104 @@ class BodyExtraction {
       return allocators;
     }
 
+    std::optional<OrdinaryLoans> text_policy_loans(const CheckedMethod &method, size_t destination, size_t source,
+                                                   const Location &at) const {
+      OrdinaryLoans loans;
+      const auto &owners = method.input_owners();
+      const auto add = [&](size_t input, size_t actual) {
+        const auto &formal = method.input_parameters()[input];
+        const auto role = std::ranges::find(owners, formal.owner, &OwnerParameter::name);
+        expect(role != owners.end() && !role->root && !role->explicit_parameter,
+               at, "seed needs input-bound owners in this String transfer policy");
+        if (!role->read_only && !allocator_for(actual)) return false;
+        const auto ordinal = static_cast<size_t>(role - owners.begin());
+        return loans.owners.try_emplace(ordinal, actual).first->second == actual;
+      };
+      if (!add(0, destination) || !add(1, source)) return {};
+      return loans;
+    }
+
+    CheckedOperation bind_text_policy(const Expression &expr, const CheckedFamily *selected, const Type &type,
+                                      size_t destination_owner, bool field, const CheckedOperation &source,
+                                      bool initializing = false) {
+      const auto preparation = CheckedArgument::ReferencePreparation::direct;
+      CheckedOperation op;
+      op.arguments = {{field ? ArgumentMode::borrowed_ptr : ArgumentMode::borrowed_ref, type, field, {}, preparation},
+                      {ArgumentMode::borrowed_ref, source.type, false, {}, preparation}};
+      if (source.type == Type::never) {
+        op.arguments.back().mode = ArgumentMode::value;
+        return abrupt_place(std::move(op));
+      }
+      const auto &input = *expr.children.back();
+      expect(text_type(source.type) && source.read_only && !source.nullable_view,
+             input.at, "String transfer requires a readonly, non-null text target");
+      expect(owner_placement(destination_owner) == OwnerPlacement::lexical,
+             expr.at, "seed needs a lexical String destination");
+      if (!selected || selected->methods.empty()) fail(expr.at, "a String transfer requires a visible '<-' method");
+      expect(selected->declarations.empty(), expr.at, "seed needs a complete visible String transfer family");
+      const auto source_owner = single_owner(source, input.at);
+
+      std::vector<std::pair<size_t, OrdinaryLoans>> applicable;
+      for (const auto id : selected->methods) {
+        const auto &method = extraction_.method(id);
+        const auto parameters = method.input_parameters();
+        expect(parameters.size() == 2 && method.type_parameters.empty() &&
+               !std::ranges::any_of(parameters, &Parameter::variadic), expr.at,
+               "seed needs fixed String transfer signatures");
+        if (method.parameters.front() != type || parameters.front().selects_caller_place() != field ||
+            (initializing && !parameters.front().initializes_caller_place())) continue;
+        const auto &formal = method.parameters.back();
+        if (source.type != formal && !widens_text(source.type, formal) &&
+            !(source.type == Type::string && formal == Type::c_string && c_string_literal(input))) continue;
+        if (auto loans = text_policy_loans(method, destination_owner, source_owner, expr.at))
+          applicable.emplace_back(id, std::move(*loans));
+      }
+      if (applicable.empty())
+        fail(expr.at, initializing ? "no applicable init val var String transfer method" :
+                                    "no applicable String transfer method for these operands");
+
+      if (source.type == Type::string && std::ranges::any_of(applicable, [&](const auto &candidate) {
+            return extraction_.method(candidate.first).parameters.back() == Type::string;
+          })) {
+        std::erase_if(applicable, [&](const auto &candidate) {
+          return extraction_.method(candidate.first).parameters.back() == Type::c_string;
+        });
+      }
+      const auto implies = [](const CheckedMethod &narrow, const CheckedMethod &broad) {
+        return accepts_argument(narrow.parameters.back(), broad.parameters.back(), ArgumentMode::borrowed_ref) &&
+            Declarations::implies_owners(narrow, broad);
+      };
+      const std::pair<size_t, OrdinaryLoans> *winner = nullptr;
+      for (const auto &candidate : applicable) {
+        const auto &method = extraction_.method(candidate.first);
+        if (std::ranges::any_of(applicable, [&](const auto &other) {
+              const auto &alternative = extraction_.method(other.first);
+              return implies(alternative, method) && !implies(method, alternative);
+            })) continue;
+        if (winner)
+          fail(expr.at, "ambiguous String transfer methods: " +
+               location_text(extraction_.method(winner->first).source->at) + " " + location_text(method.source->at));
+        winner = &candidate;
+      }
+      if (!winner) fail(expr.at, "no unique most-specific String transfer method");
+      const auto &method = extraction_.method(winner->first);
+      if (form_.kind == Form::Kind::function && method.source->kind != Form::Kind::function)
+        fail(expr.at, "a function cannot invoke a procedure");
+      extraction_.require_callable_body(winner->first, expr.at, false);
+      const auto &loans = winner->second;
+      const auto callee = extraction_.demand_body(winner->first, expr.at);
+      BoundCall edge{&expr, callee, call_allocators(method, loans)};
+      edge.supplied = supplied_;
+      if (selected->methods.size() != 1) edge.family = selected;
+      body_.calls.push_back(std::move(edge));
+      op.callee = callee;
+      op.arguments.back().type = method.parameters.back();
+      op.owner_arguments.resize(method.input_owners().size());
+      for (const auto &[role, owner] : loans.owners) op.owner_arguments[role] = owner;
+      bind_ordinary_result(method, loans, declarations().symbols.size(), expr.at, op);
+      return op;
+    }
+
     static void bind_ordinary_result(const CheckedMethod &target, const OrdinaryLoans &loans,
                                      size_t symbols, const Location &at, CheckedOperation &op) {
       op.type = *target.result.type;
@@ -2428,6 +2543,15 @@ class BodyExtraction {
       expect(!expr.intrinsic && !visible_local(expr.text) && selected && !selected->symbol &&
              !selected->methods.empty() && selected->declarations.empty(),
              expr.at, "seed needs an unambiguous ordinary source call");
+      if (selected->operation == "<-") {
+        expect(!deferred && !expr.has_here_body() && expr.children.size() == 2 &&
+               std::ranges::none_of(expr.children, [](const auto &operand) {
+                 return operand->kind == Kind::named_argument || operand->spread;
+               }), expr.at, "seed needs positional operands for an immediate String transfer");
+        const auto &target = operand(expr, 0);
+        if (target.type == Type::never) return abrupt_write_target(expr);
+        return text_transfer(expr, target, selected, true);
+      }
       std::vector<const CheckedOperation *> operands;
       auto method_id = selected->methods.size() == 1 ? selected->methods.front() :
           select_overload(expr, *selected, operands);
@@ -2975,6 +3099,12 @@ class BodyExtraction {
     bool bind_product_field(const Expression &item, const CheckedSchema::Field &field, size_t ordinal,
                             FieldPlacement placement, ConstructionBinding *binding) {
       const auto &input = *item.children.back();
+      if (field.direct_text_place()) {
+        expect(placement.owner && !placement.regional, item.at, "seed needs a lexical direct String field");
+        auto write = bind_text_policy(item, family("<-"), field.type, *placement.owner, true, extract(input), true);
+        write.product_field = ordinal;
+        return remember(item, std::move(write)).type != Type::never;
+      }
       CheckedOperation write;
       const auto &type = field.type;
       write.type = write.operand_type = type;
@@ -3518,6 +3648,42 @@ class BodyExtraction {
       else takes_value(source, operation.type, expr.at);
     }
 
+    bool direct_text_place(const CheckedOperation &destination) const {
+      if (destination.type != Type::string) return false;
+      if (destination.binding && body_.instance.bindings.at(*destination.binding).direct_text_place) return true;
+      return destination.product_field && destination.operand_type.kind == Type::product &&
+          declarations().schemas.at(destination.operand_type.identity).fields.at(*destination.product_field).direct_text_place();
+    }
+
+    CheckedOperation text_transfer(const Expression &expr, const CheckedOperation &target,
+                                   const CheckedFamily *selected, bool explicit_call = false) {
+      const auto &destination = body_.instance.operations.at(&ungrouped_expression(*expr.children.front()));
+      const bool field = direct_text_place(destination);
+      expect(field ? !destination.fixed_binding : target.type.kind == Type::product && !target.read_only,
+             expr.children.front()->at, "String transfer requires a writable destination place");
+      const auto owner = single_owner(target, expr.children.front()->at);
+      const auto &source = operand(expr, 1);
+      if (!field && !explicit_call && source.type != Type::never && !text_type(source.type))
+        return bind_write_source(declarations(), expr, transfer_target(expr, target), source);
+      return bind_text_policy(expr, selected, target.type, owner, field, source);
+    }
+
+    std::optional<CheckedOperation> transfer_policy(const Expression &expr, const CheckedOperation &target) {
+      const auto *selected = expr.intrinsic ? nullptr : family("<-");
+      if (target.type == Type::string) {
+        const auto &destination = body_.instance.operations.at(&ungrouped_expression(*expr.children.front()));
+        if (direct_text_place(destination)) return text_transfer(expr, target, selected);
+      }
+      if (target.type.kind == Type::product && selected &&
+          std::ranges::any_of(selected->methods, [&](size_t id) {
+            return extraction_.method(id).parameters.front() == target.type;
+          })) return text_transfer(expr, target, selected);
+      // Declared transfer methods in this profile match only text places or
+      // records with text sources. Their presence leaves other builtin writes available.
+      if (!selected || selected->operation != "<-") confirm_intrinsic(expr, "<-");
+      return {};
+    }
+
     CheckedOperation reference_slot(const Expression &expr, const CheckedOperation &target) {
       CheckedOperation op;
       op.type = op.operand_type = target.type;
@@ -3532,7 +3698,8 @@ class BodyExtraction {
         const auto schema = container.kind == Type::exception
             ? *declarations().exception_types.at(container.identity).schema : container.identity;
         const auto &field = declarations().schemas.at(schema).fields.at(*destination.product_field);
-        expect(field.storage != PlaceKind::value && !destination.fixed_binding,
+        expect(field.stores_target() && !destination.fixed_binding &&
+               (!field.direct_text_place() || (container.kind == Type::product && !destination.regional_storage)),
                expr.at, "seed needs a writable stored reference field slot");
         op.regional_storage = container.kind == Type::exception || destination.regional_storage;
       } else check_slot(target, expr.at);
@@ -3573,9 +3740,11 @@ class BodyExtraction {
     }
 
     CheckedOperation assign(const Expression &expr) {
-      confirm_intrinsic(expr, expr.kind == Kind::transfer ? "<-" : "=");
+      if (expr.kind == Kind::rebind) confirm_intrinsic(expr, "=");
       const auto &target = operand(expr, 0);
       if (target.type == Type::never) return abrupt_write_target(expr);
+      if (expr.kind == Kind::transfer)
+        if (auto policy = transfer_policy(expr, target)) return std::move(*policy);
       const auto &input = *expr.children[1];
       const bool scope_value = expr.kind == Kind::transfer && implicit_scope_call(input);
       const CheckedOperation *source = nullptr;
@@ -4627,16 +4796,20 @@ class BodyExtraction {
       op.type = member.type;
       op.operand_type = type;
       op.product_field = index;
-      if (region_root) op.region_holder = base.place;
+      if (region_root) {
+        expect(!member.direct_text_place(), expr.at, "seed needs a lexical direct String field");
+        op.region_holder = base.place;
+      }
       else if (!program.bits_payload(type)) {
         const auto placement = placement_of(single_owner(base, expr.at));
-        expect(placement.has_value() && reference_product(program, type) && !member.direct_text_place(),
+        expect(placement.has_value() && reference_product(program, type),
                expr.at, "seed needs an established placement for this reference-bearing product field");
         op.regional_storage = *placement == OwnerPlacement::region;
+        expect(!op.regional_storage || !member.direct_text_place(), expr.at, "seed needs a lexical direct String field");
       }
       op.view = op.indexed_target = true;
       op.read_only = base.read_only || (member.stores_target() ? member.readonly_target() : readonly_field(member));
-      op.fixed_binding = base.read_only || member.source->fixed_binding;
+      op.fixed_binding = base.read_only || (member.direct_text_place() ? readonly_field(member) : member.source->fixed_binding);
       op.owners = base.owners;
       op.nullable_view = member.storage == PlaceKind::pointer;
       if (op.nullable_view) op.targets.insert(null_target);
@@ -5011,8 +5184,10 @@ class BodyExtraction {
         destination = std::move(place.operation);
         selector = place.selector;
       } else {
-        confirm_intrinsic(expr, rebind ? "=" : "<-");
+        if (rebind) confirm_intrinsic(expr, "=");
         const auto &target = operand(expr, 0);
+        if (!rebind && target.type != Type::never)
+          if (auto policy = transfer_policy(expr, target)) return &remember(expr, std::move(*policy));
         destination = target.type == Type::never ? abrupt_write_target(expr)
             : rebind ? reference_slot(expr, target) : transfer_target(expr, target);
       }
@@ -5045,7 +5220,7 @@ class BodyExtraction {
             return argument->kind == Kind::named_argument || argument->kind == Kind::here_body || argument->spread;
           })) return {};
       const auto *selected = family(expr.text);
-      if (!selected || selected->symbol || !selected->declarations.empty()) return {};
+      if (!selected || selected->symbol || selected->operation == "<-" || !selected->declarations.empty()) return {};
 
       ScalarMethodFamily methods{selected, {}};
       const bool single_method = selected->methods.size() == 1;

@@ -1654,7 +1654,7 @@ class LLVMEmission {
       if (definition.exception_initializer && role == definition.source->owner_parameters.size()) {
         if (!exception_region) throw std::logic_error("initializer lacks its prepared exception owner");
         prepared.push_back(exception_region);
-      } else if (definition.scope_inputs && !definition.exception_initializer) {
+      } else if ((definition.scope_inputs && !definition.exception_initializer) || !invocation.owner_arguments.empty()) {
         prepared.push_back(owner_identity(invocation.owner_arguments.at(role), expr.at));
       } else {
         const auto operand = input.value();
@@ -3590,8 +3590,7 @@ class LLVMEmission {
     if (!reachable()) return nullptr;
     if (argument.mode == ArgumentMode::value) return prepare_value(expr, index, value);
     if (argument.reference == Preparation::operation_default &&
-        ((argument.mode == ArgumentMode::borrowed_read && !call.destination_arguments) ||
-         (expr.kind == Expression::Kind::transfer && index == 0)))
+        (argument.mode == ArgumentMode::borrowed_read || (expr.kind == Expression::Kind::transfer && index == 0)))
       value = checked_address(value, child, child.at);
     if (save_selection && argument.mode == ArgumentMode::borrowed_handle) value = snapshot_native_handle(value);
     if (text_type(argument.type)) return pack_view(check_selected_target(value), argument.type);
@@ -3603,29 +3602,15 @@ class LLVMEmission {
     std::vector<llvm::Value *> arguments(fact.argument_count(expr));
     for (size_t written = 0; written < arguments.size(); ++written) {
       const auto i = fact.argument_order.empty() ? written : fact.argument_order.at(written);
-      if (first_place && i == 0) arguments[i] = pack_view(first_place, fact.argument(expr, i));
+      if (first_place && i == 0) arguments[i] = pack_view(first_place, fact.arguments.at(i).type);
       else arguments[i] = prepare_argument(expr, i, current_owners, delayed || written + 1 < arguments.size());
       if (!reachable()) return {};
     }
-    check_destination_arguments(expr, arguments);
     return arguments;
   }
   llvm::Value *emit_text_transfer(const Expression &expr, llvm::Value *destination = nullptr) {
     const auto arguments = prepare_arguments(expr, destination);
     return reachable() ? propagate(invoke(expr, arguments)) : nullptr;
-  }
-  void check_destination_arguments(const Expression &expr, const std::vector<llvm::Value *> &arguments) {
-    const auto &call = checked_.at(&expr);
-    if (!call.destination_arguments) return;
-    for (size_t i = 0; i < expr.children.size(); ++i) {
-      const auto &argument = call.arguments.at(i);
-      if (argument.mode != ArgumentMode::borrowed_read) continue;
-      auto *address = view_address(arguments[i]);
-      if (argument.binding_slot) {
-        address = b_.CreateLoad(b_.getPtrTy(), address);
-        checked_address(address, call.nullable_arguments.contains(i), expr.at);
-      } else checked_address(address, *expr.children[i], expr.at);
-    }
   }
   struct AssignmentDestination {
     llvm::Value *slot = nullptr;

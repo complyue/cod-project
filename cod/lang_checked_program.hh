@@ -206,8 +206,6 @@ struct CheckedOperation {
   bool borrowed_result = false;
   BuiltinOperation builtin = BuiltinOperation::none;
   std::string builtin_name; // Selected eager operation, independent of source spelling.
-  // Destination calls select every address before checking entry-read promises.
-  bool destination_arguments = false;
   std::vector<CheckedArgument> arguments;
   // Checked operand sources can differ from the children of the source call.
   std::optional<std::vector<const Expression *>> argument_sources;
@@ -244,7 +242,6 @@ struct CheckedOperation {
   };
   std::optional<SupplierDefer> delayed_supplier_defer;
   std::optional<HereExit> here_exit;
-  std::set<size_t> nullable_arguments;
 };
 
 struct CheckedStorage {
@@ -341,6 +338,7 @@ struct CheckedBinding {
   bool fixed;
   bool requires_initialized = false;
   bool nullable = false;
+  bool direct_text_place = false;
 };
 
 enum class ResultMode { value, borrowed_ref, borrowed_ptr, borrowed_handle, owned_region, owned_exception };
