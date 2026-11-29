@@ -245,6 +245,7 @@ class BodyExtraction {
   };
   struct PendingFieldWrites {
     std::vector<size_t> writes;
+    std::optional<size_t> exception_capacity = {};
     const char *missing_field_error = nullptr;
   };
   using ConstructionOperands = std::variant<PendingFieldWrites, PendingArrayOperands>;
@@ -881,6 +882,11 @@ class BodyExtraction {
       bool guarded;
     };
     struct ConstructedReturn { const Expression *site; Type destination; };
+    struct ExceptionUse {
+      const Expression *site;
+      const ResultContract *result = nullptr;
+      std::optional<HereExit> here_exit = {};
+    };
     struct ConditionalStatement {
       const Expression *site;
       const Expression *returned_by;
@@ -939,7 +945,7 @@ class BodyExtraction {
       const Expression &operand() const { return *site.range->children[lower ? 1 : 0]; }
     };
     struct PendingValue {
-      std::variant<LocalDeclaration, ScalarReturn, ConstructedReturn, ConditionalStatement,
+      std::variant<LocalDeclaration, ScalarReturn, ConstructedReturn, ExceptionUse, ConditionalStatement,
                    CaseStatement, CaseGuard, CaseResultDemand,
                    StatementValue, DeferredStatement, RangeBound> consumer;
       std::vector<OperandRecipe> expression;
@@ -2702,9 +2708,10 @@ class BodyExtraction {
     static void require_field_coverage(const Expression &expr, bool covered,
                                        const char *error, ConstructionBinding *binding) {
       if (covered) return;
-      if (!binding || std::get<PendingFieldWrites>(binding->operands).writes.empty())
-        implementation_gap(expr.at, error);
-      std::get<PendingFieldWrites>(binding->operands).missing_field_error = error;
+      if (!binding) implementation_gap(expr.at, error);
+      auto &fields = std::get<PendingFieldWrites>(binding->operands);
+      if (fields.writes.empty() && !fields.exception_capacity) implementation_gap(expr.at, error);
+      fields.missing_field_error = error;
     }
 
     CheckedOperation make_product(const Expression &expr, const Type &type, AggregateTarget target,
@@ -3324,46 +3331,72 @@ class BodyExtraction {
       return remember(site, std::move(result));
     }
 
-    CheckedOperation braced_exception(const Expression &expr) {
+    CheckedOperation braced_exception(const Expression &expr, ConstructionBinding *binding = nullptr) {
       expect(expr.annotation && expr.annotation->kind == Type::named,
              expr.at, "seed needs a braced construction with a named exception");
       const auto type = names().types.find(expr.annotation->name);
       expect(type != names().types.end(), expr.at, "construction needs a resolved exception category");
+      const auto &schema = scalar_exception_schema(declarations(), type->second, expr.at);
       const bool yields_owner = expr.kind == Kind::make_exception;
+      CheckedOperation op;
+      op.type = op.operand_type = type->second;
+      op.owns_exception_result = yields_owner;
+      const auto finish = [&](bool completes) {
+        if (!completes || (!yields_owner && !binding)) {
+          op.type = Type::never;
+          op.owns_exception_result = false;
+        }
+        return std::move(op);
+      };
+
       using Placement = Expression::ExceptionPlacement;
       if (yields_owner) {
         expect(expr.initializer_block && expr.exception_placement != Placement::cause,
                expr.at, "seed needs braced exception construction without a cause");
-        if (expr.exception_placement == Placement::capacity)
-          takes_value(extract(*expr.children.back()), Type::uint64, expr.children.back()->at);
+        if (expr.exception_placement == Placement::capacity) {
+          const auto &capacity = *expr.children.back();
+          const BoundOperand input = binding && scalar_recipe_site(capacity)
+              ? bind_scalar_value(capacity, binding->recipes) : BoundOperand{&extract(capacity)};
+          if (const auto *pending = std::get_if<size_t>(&input))
+            std::get<PendingFieldWrites>(binding->operands).exception_capacity = *pending;
+          else {
+            const auto &value = *std::get<const CheckedOperation *>(input);
+            if (value.type == Type::never) return finish(false);
+            takes_value(value, Type::uint64, capacity.at);
+          }
+        }
       }
-      const auto &schema = scalar_exception_schema(declarations(), type->second, expr.at);
+
       const auto fields = product_initializers(schema, expr);
-      expect(std::set(fields.begin(), fields.end()).size() == schema.fields.size(), expr.at,
-             "seed needs a complete exception payload");
       for (size_t i = 0; i < fields.size(); ++i) {
         const auto &item = *expr.initializer_items()[i];
         const auto &field = schema.fields[fields[i]];
-        const auto &value = operand(item, 0);
-        if (value.type != Type::never) takes_value(value, field.type, item.at);
         CheckedOperation write;
-        write.type = value.type == Type::never ? value.type : field.type;
-        write.operand_type = field.type;
+        write.type = write.operand_type = field.type;
         write.product_field = fields[i];
-        body_.instance.operations.emplace(&item, std::move(write));
-        if (value.type == Type::never) break;
+        if (!bind_value_field(item, std::move(write), binding)) return finish(false);
       }
-      CheckedOperation op;
-      op.type = yields_owner ? type->second : Type::never;
-      op.owns_exception_result = yields_owner;
-      op.operand_type = type->second;
-      return op;
+      require_field_coverage(expr, std::set(fields.begin(), fields.end()).size() == schema.fields.size(),
+                             "seed needs a complete exception payload", binding);
+      return finish(true);
+    }
+
+    BoundOperand bind_braced_exception(const Expression &expr, std::vector<OperandRecipe> &recipes) {
+      require_executable_expression(expr);
+      const auto before = recipes.size();
+      ConstructionBinding binding{recipes};
+      auto operation = braced_exception(expr, &binding);
+      return finish_construction(expr, std::move(operation), std::move(binding), before);
     }
 
     CheckedOperation throw_exception(const Expression &expr) {
       if (expr.annotation) return braced_exception(expr);
       if (!expr.children.empty()) {
         const auto &source = ungrouped_expression(*expr.children.front());
+        if (expr.children.size() == 1 && source.kind == Kind::make_exception) {
+          exception_source(source);
+          return abrupt_place();
+        }
         expect(expr.children.size() == 1 && source.kind == Kind::name, source.at,
                "seed needs a direct named exception holder to throw");
         const auto &value = extract(source);
@@ -3412,23 +3445,68 @@ class BodyExtraction {
       return extract(source);
     }
 
-    void prepare_exception_source(const Expression &expr, const Type &type, bool read_only) {
-      const auto &source = exception_source(expr);
-      expect((source.owns_exception_result || source.exception_owner) && source.type == type &&
-             nominal_exception(type) && (read_only || !source.read_only), expr.at,
+    void check_exception_source(const Expression &expr, const CheckedOperation &source,
+                                 const Type &type, bool read_only) const {
+      expect(nominal_exception(type) && (source.type == Type::never ||
+             ((source.owns_exception_result || source.exception_owner) && source.type == type &&
+              (read_only || !source.read_only))), expr.at,
              "seed needs an owning exception of the destination's exact nominal type and access");
     }
 
-    CheckedOperation bind_exception(const Expression &expr) {
+    void prepare_exception_source(const Expression &expr, const Type &type, bool read_only) {
+      check_exception_source(expr, exception_source(expr), type, read_only);
+    }
+
+    CheckedOperation finish_exception_binding(const Expression &expr, const CheckedOperation &source) {
       expect(!in_iteration() && !deferred_binding_limit_ && !supplied_body(), expr.at,
              "seed needs a non-repeated owning exception declaration in the callable scope");
       const auto type = resolve_annotation(*expr.annotation, expr.at);
+      check_exception_source(*expr.children.front(), source, type, expr.read_only);
+      if (source.type == Type::never) return abrupt_place();
+
       CheckedOperation op;
-      prepare_exception_source(*expr.children.front(), type, expr.read_only);
       const auto local = declare(expr.at, expr.text, type, true, expr.read_only, true, 0);
       op.place = local.place;
       exception_holders_.insert(*local.place);
       return op;
+    }
+
+    CheckedOperation bind_exception(const Expression &expr) {
+      return finish_exception_binding(expr, exception_source(*expr.children.front()));
+    }
+
+    std::optional<ExceptionUse> braced_exception_use(const Expression &expr) const {
+      if (expr.children.size() != 1 ||
+          ungrouped_expression(*expr.children.front()).kind != Kind::make_exception) return {};
+      if (expr.kind == Kind::exception_binding || expr.kind == Kind::raise) return ExceptionUse{&expr};
+      if (expr.kind == Kind::return_tail && supplied_group()) return {};
+
+      if (supplied_group() && (expr.kind == Kind::return_value || expr.kind == Kind::break_value)) {
+        const auto &outline = *body_.outline;
+        const bool returns = expr.kind == Kind::return_value;
+        const auto &result = returns ? extraction_.bodies_.at(outline.supplier).instance.result : outline.here->break_result;
+        if (result.owns_exception())
+          return ExceptionUse{&expr, &result, returns ? HereExit::return_supplier : HereExit::break_call};
+        return {};
+      }
+      if (expr.kind == Kind::return_value || expr.kind == Kind::return_tail ||
+          (supplied_group() && expr.kind == Kind::continue_value)) {
+        const auto &result = result_contract();
+        if (result.owns_exception()) return ExceptionUse{&expr, &result};
+      }
+      return {};
+    }
+
+    CheckedOperation finish_exception_use(const ExceptionUse &use, const CheckedOperation &source) {
+      const auto &expr = *use.site;
+      if (expr.kind == Kind::raise) return abrupt_place();
+      if (!use.result) return finish_exception_binding(expr, source);
+      check_exception_source(*expr.children.front(), source, *use.result->type, use.result->read_only);
+      if (source.type == Type::never) return abrupt_place();
+      auto operation = value_return(*use.result->type);
+      operation.owns_exception_result = true;
+      operation.here_exit = use.here_exit;
+      return operation;
     }
 
     CheckedOperation assert_enum(const Expression &expr, const Type &type) {
@@ -3781,14 +3859,15 @@ class BodyExtraction {
       if (expr.kind != Kind::typed_expression || expr.annotation != Type::void_type || expr.children.size() != 1)
         return false;
       const auto &operand = ungrouped_expression(*expr.children.front());
-      return operand.kind == Kind::index || transfer_expression(operand) ||
+      return operand.kind == Kind::index || operand.kind == Kind::make_exception || transfer_expression(operand) ||
           construction_rebind_site(operand) || augmented_transfer(operand) ||
           (operand.kind == Kind::call && !operand.children.empty());
     }
 
     static bool operand_statement(const Expression &expr) {
       const auto &value = ungrouped_expression(expr);
-      return value.kind == Kind::index || value.kind == Kind::predicate_assertion || transfer_expression(value) ||
+      return value.kind == Kind::index || value.kind == Kind::predicate_assertion || value.kind == Kind::make_exception ||
+          (value.kind == Kind::raise && value.annotation) || transfer_expression(value) ||
           construction_rebind_site(value) || augmented_transfer(value) || discarded_operand(value);
     }
 
@@ -3815,7 +3894,10 @@ class BodyExtraction {
     BoundOperand finish_construction(const Expression &expr, CheckedOperation construction,
                                       ConstructionBinding binding, size_t before) {
       auto &recipes = binding.recipes;
-      if (recipes.size() == before) return &remember(expr, std::move(construction));
+      if (recipes.size() == before) {
+        if (expr.kind == Kind::raise) construction.type = Type::never;
+        return &remember(expr, std::move(construction));
+      }
       construction.discarded_view = construction.view;
       recipes.push_back({&expr, PreparedConstruction{std::move(construction), std::move(binding.operands)}});
       return recipes.size() - 1;
@@ -4165,6 +4247,8 @@ class BodyExtraction {
 
     BoundOperand bind_scalar_value(const Expression &expr, std::vector<OperandRecipe> &recipes) {
       require_executable_expression(expr);
+      if (expr.kind == Kind::make_exception || (expr.kind == Kind::raise && expr.annotation))
+        return bind_braced_exception(expr, recipes);
       if (expr.kind == Kind::predicate_assertion) {
         const auto test = bind_scalar_value(*expr.children.front(), recipes);
         return finish_scalar_node(expr, recipes, {{test}, 1});
@@ -4200,6 +4284,10 @@ class BodyExtraction {
       if (discarded_operand(expr)) {
         const auto &written = *expr.children.front();
         const auto &operand = ungrouped_expression(written);
+        if (operand.kind == Kind::make_exception) {
+          const auto value = bind_braced_exception(operand, recipes);
+          return finish_scalar_node(expr, recipes, {{value}, 1});
+        }
         if (operand.kind == Kind::call && !transfer_expression(operand)) {
           auto call = scalar_invocation(operand);
           if (!call) return &extract(expr);
@@ -4497,6 +4585,21 @@ class BodyExtraction {
           pause->next_statement = i + 1;
           break;
         }
+        if (pause)
+          if (const auto use = braced_exception_use(item)) {
+            require_executable_expression(item);
+            std::vector<OperandRecipe> recipes;
+            const auto &input = ungrouped_expression(*item.children.front());
+            const auto source = bind_braced_exception(input, recipes);
+            if (const auto *ready = std::get_if<const CheckedOperation *>(&source)) {
+              op = remember(item, finish_exception_use(*use, **ready));
+              if (op.type == Type::never) break;
+              continue;
+            }
+            pause->next = PendingValue{*use, std::move(recipes)};
+            pause->next_statement = i + 1;
+            break;
+          }
         if (pause && !supplied_group() && (item.kind == Kind::return_value || item.kind == Kind::return_tail) &&
             item.children.size() == 1 && braced_construction_site(*item.children.front())) {
           const auto &contract = result_contract();
@@ -5093,7 +5196,7 @@ class BodyExtraction {
     struct CompletedCaseSubject { CaseStatement selection; Type type; };
     struct CompletedCaseGuard { bool abrupt; };
     struct CompletedCaseResult { CaseResult result; };
-    using AppliedValue = std::variant<Local, const CheckedOperation *, Type, CompletedConditionalTest,
+    using AppliedValue = std::variant<Local, const CheckedOperation *, Type, ExceptionUse, CompletedConditionalTest,
                                       StatementValue, DeferredStatement, CompletedRangeBound,
                                       CompletedCaseSubject, CompletedCaseGuard, CompletedCaseResult>;
 
@@ -5167,6 +5270,11 @@ class BodyExtraction {
         } else if (const auto *construction = std::get_if<PreparedConstruction>(&recipe.inputs)) {
           auto operation = construction->operation;
           if (const auto *fields = std::get_if<PendingFieldWrites>(&construction->operands)) {
+            if (fields->exception_capacity) {
+              const auto &capacity = values.at(*fields->exception_capacity).operation;
+              if (capacity.type == Type::never) operation = abrupt_place(std::move(operation));
+              else takes_value(capacity, Type::uint64, site.children.back()->at);
+            }
             if (std::ranges::any_of(fields->writes, [&](size_t field) {
                   return values.at(field).operation.type == Type::never;
                 }))
@@ -5185,6 +5293,8 @@ class BodyExtraction {
                 operation = abrupt_place(std::move(operation));
             }
           }
+          if (site.kind == Kind::raise) operation.type = Type::never;
+          if (operation.type == Type::never) operation.owns_exception_result = false;
           values.push_back({std::move(operation)});
         } else values.push_back({scalar_node(site, std::get<ScalarOperands>(recipe.inputs), read)});
       }
@@ -5220,6 +5330,7 @@ class BodyExtraction {
       if (const auto *returned = std::get_if<ConstructedReturn>(&pending.consumer))
         return bind_constructed_return(extraction.declarations_.declarations_, body, *returned,
                                        body.instance.operations.at(pending.expression.back().site));
+      if (const auto *use = std::get_if<ExceptionUse>(&pending.consumer)) return *use;
       const auto *local = std::get_if<LocalDeclaration>(&pending.consumer);
       if (!local) {
         const auto &contract = continuation.context.sealed_result_ ? *continuation.context.sealed_result_ : body.instance.result;
@@ -5262,6 +5373,12 @@ class BodyExtraction {
       const auto &pending = continuation.pending;
       const auto &cursor = frame.blocks_.back();
       const bool final = cursor.next_statement == cursor.block->children.size();
+      if (const auto *use = std::get_if<ExceptionUse>(&applied)) {
+        const auto &source = frame.body_.instance.operations.at(pending.expression.back().site);
+        const auto &result = frame.remember(*use->site, frame.finish_exception_use(*use, source));
+        if (final || result.type == Type::never) return frame.collect_blocks(frame.statement_result(result, final));
+        return frame.collect_blocks();
+      }
       if (const auto *range = std::get_if<CompletedRangeBound>(&applied)) {
         auto progress = frame.bind_range_bounds(range->bound, range->type);
         if (auto *pending = std::get_if<PendingValue>(&progress)) return frame.suspend_value(std::move(*pending));

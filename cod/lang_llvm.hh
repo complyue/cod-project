@@ -1664,7 +1664,8 @@ class LLVMEmission {
       scope.actions.push_back({&expr, layout, {}, slot(layout, "region.cleanup"), {}, true});
       return;
     }
-    if (expr.kind == K::exception_binding) {
+    if (expr.kind == K::exception_binding && checked_.operations->contains(&expr) &&
+        checked_.at(&expr).type != Type::never) {
       auto *layout = llvm::StructType::get(context_, {cleanup_header_, b_.getPtrTy()});
       scope.actions.push_back({&expr, layout, {}, slot(layout, "exception.cleanup"), {}, false, true});
       return;
@@ -2993,12 +2994,12 @@ class LLVMEmission {
       const auto source = *fact.exception_owner;
       return {load(storage_.at(source)), take_pointer(b_, exception_holder_slots_.at(source))};
     }
-    if (!fact.owns_exception_result) throw std::logic_error("unchecked owning exception source");
     if (expr.kind == Expression::Kind::make_exception) {
-      auto prepared = construct_braced_exception(expr, fact.type.identity);
-      if (reachable()) prepared.value = pack(prepared.value, fact.type);
+      auto prepared = construct_braced_exception(expr, fact.operand_type.identity);
+      if (reachable()) prepared.value = pack(prepared.value, fact.operand_type);
       return prepared;
     }
+    if (!fact.owns_exception_result) throw std::logic_error("unchecked owning exception source");
     const auto arguments = prepare_arguments(expr);
     if (!reachable()) return {};
     const auto method = program_->instances.at(*fact.callee).method;
@@ -4415,8 +4416,14 @@ class LLVMEmission {
       return discard ? empty_scalar() : load_place(address, expr);
     }
     case K::raise: {
-      if (expr.annotation) {
-        const auto prepared = construct_braced_exception(expr, fact.operand_type.identity);
+      const auto *construction = expr.annotation ? &expr : nullptr;
+      if (!construction && expr.children.size() == 1) {
+        const auto &source = ungrouped_expression(*expr.children.front());
+        if (source.kind == K::make_exception) construction = &source;
+      }
+      if (construction) {
+        const auto &plan = checked_.at(construction);
+        const auto prepared = construct_braced_exception(*construction, plan.operand_type.identity);
         if (reachable()) raise_exception(prepared.value, prepared.owner);
         return nullptr;
       }
