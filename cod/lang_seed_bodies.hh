@@ -1237,6 +1237,8 @@ class BodyExtraction {
       result.binding = source.binding;
       result.place = source.place;
       result.exception_owner = source.exception_owner;
+      if (source.exception_cause_read && source.exception_cause_read->part == CheckedOperation::ExceptionCauseRead::view)
+        result.exception_cause_read = source.exception_cause_read;
       result.owners = source.owners;
       result.targets = source.targets;
       result.read_only = source.read_only;
@@ -3193,6 +3195,9 @@ class BodyExtraction {
         else if (receiving && inline_aggregate_type(type)) takes_payload(*initial, type, expr.at);
         else takes_value(*initial, type, expr.at);
       } else {
+        if (initial->exception_cause_read &&
+            initial->exception_cause_read->part == CheckedOperation::ExceptionCauseRead::view)
+          implementation_gap(input.at, "storing an exception cause view");
         if (!nullable && initial->targets.contains(null_target))
           fail(expr.at, "a ref initializer requires a present target");
         if (null && !expr.annotation) fail(expr.at, "a null ptr initializer requires a target type");
@@ -3398,9 +3403,17 @@ class BodyExtraction {
 
       using Placement = Expression::ExceptionPlacement;
       if (yields_owner) {
-        expect(expr.initializer_block && expr.exception_placement != Placement::cause,
-               expr.at, "seed needs braced exception construction without a cause");
-        if (expr.exception_placement == Placement::capacity) {
+        expect(expr.initializer_block, expr.at, "seed needs braced exception construction");
+        if (expr.exception_placement == Placement::cause) {
+          const auto &cause = ungrouped_expression(*expr.children.back());
+          expect(cause.kind == Kind::name, cause.at, "seed needs a direct named owning exception as the cause");
+          const auto &source = extract(cause);
+          expect(source.exception_owner && nominal_exception(source.type), cause.at,
+                 "seed needs a direct named owning exception as the cause");
+          const auto caught = std::ranges::find(catches_, *source.exception_owner, &ActiveCatch::place);
+          expect(caught == catches_.end() || caught->protected_depth == protected_depth_, cause.at,
+                 "seed cannot consume a caught exception across an intervening protected body");
+        } else if (expr.exception_placement == Placement::capacity) {
           std::optional<size_t> pending;
           if (!bind_capacity(*expr.children.back(), binding, pending)) return finish(false);
           if (binding) std::get<PendingFieldWrites>(binding->operands).exception_capacity = pending;
@@ -3462,10 +3475,47 @@ class BodyExtraction {
       return op;
     }
 
+    static bool cause_link(const Expression &expr) {
+      const auto &site = ungrouped_expression(expr);
+      return site.kind == Kind::field && site.text == "cause";
+    }
+
+    static CheckedOperation read_exception_cause(CheckedOperation::ExceptionCauseRead read,
+                                                  CheckedOperation::ExceptionCauseRead::Part part) {
+      using Read = CheckedOperation::ExceptionCauseRead;
+      read.part = part;
+      CheckedOperation op;
+      op.type = part == Read::is_null || part == Read::is_present ? Type::boolean : Type::uint64;
+      op.exception_cause_read = std::move(read);
+      return op;
+    }
+
+    static const Expression *cause_null_test(const Expression &expr) {
+      if (expr.kind != Kind::binary || !identity_operation(expr.text)) return nullptr;
+      const auto &left = ungrouped_expression(*expr.children[0]);
+      const auto &right = ungrouped_expression(*expr.children[1]);
+      if (cause_link(left) && right.kind == Kind::null_ref && right.owner_name.empty()) return &left;
+      if (cause_link(right) && left.kind == Kind::null_ref && left.owner_name.empty()) return &right;
+      return nullptr;
+    }
+
     CheckedOperation exception_field(const Expression &expr, const CheckedOperation &base) {
       expect(expr.children.front()->kind == Kind::name && base.exception_owner && nominal_exception(base.type),
              expr.at, "seed needs a field read from a named nominal exception holder");
+      using Read = CheckedOperation::ExceptionCauseRead;
+      if (expr.text == "cause") {
+        CheckedOperation op;
+        op.type = declarations().exception_type(0);
+        op.view = op.read_only = true;
+        op.targets.insert(null_target);
+        op.exception_cause_read = Read{*base.exception_owner, &expr, Read::view};
+        return op;
+      }
       const auto &schema = scalar_exception_schema(declarations(), base.type, expr.at);
+      if ((expr.text == "category" || expr.text == "site") &&
+          std::ranges::none_of(schema.fields, [&](const auto &field) { return field.source->name == expr.text; }))
+        return read_exception_cause(Read{*base.exception_owner, nullptr, Read::view},
+                                    expr.text == "category" ? Read::category : Read::site);
       const auto index = product_field(schema, expr);
       CheckedOperation op;
       op.type = schema.fields[index].type;
@@ -3621,6 +3671,17 @@ class BodyExtraction {
 
     CheckedOperation field(const Expression &expr) {
       const auto &base = operand(expr, 0);
+      using Read = CheckedOperation::ExceptionCauseRead;
+      if (base.exception_cause_read && base.exception_cause_read->part == Read::view) {
+        if (expr.text == "cause") {
+          auto op = operand_result(base);
+          op.exception_cause_read->last_link = &expr;
+          return op;
+        }
+        expect(expr.text == "category" || expr.text == "site", expr.at,
+               "seed needs direct category or creation site inspection of the cause");
+        return read_exception_cause(*base.exception_cause_read, expr.text == "category" ? Read::category : Read::site);
+      }
       if (base.type.kind == Type::exception) return exception_field(expr, base);
       const bool region_root = base.type.kind == Type::region && base.type.owned && base.type.target && base.place;
       expect(region_root || (base.type.kind == Type::product && base.view),
@@ -4299,6 +4360,7 @@ class BodyExtraction {
 
     BoundOperand bind_scalar_value(const Expression &expr, std::vector<OperandRecipe> &recipes) {
       require_executable_expression(expr);
+      if (cause_null_test(expr)) return &extract(expr);
       if (expr.kind == Kind::make_exception || (expr.kind == Kind::raise && expr.annotation))
         return bind_braced_exception(expr, recipes);
       if (expr.kind == Kind::predicate_assertion) {
@@ -4967,7 +5029,16 @@ class BodyExtraction {
       case Kind::name: return name(expr);
       case Kind::symbol: case Kind::touch: return scalar_symbol(expr, selected_symbol(expr));
       case Kind::callable: return define_local(expr);
-      case Kind::unary: case Kind::binary: return eager(expr);
+      case Kind::binary:
+        if (const auto *cause = cause_null_test(expr)) {
+          const auto &selected = extract(*cause);
+          expect(selected.exception_cause_read && selected.exception_cause_read->part == CheckedOperation::ExceptionCauseRead::view,
+                 expr.at, "seed needs a direct exception cause for a null test");
+          return read_exception_cause(*selected.exception_cause_read, expr.text == "is"
+              ? CheckedOperation::ExceptionCauseRead::is_null : CheckedOperation::ExceptionCauseRead::is_present);
+        }
+        [[fallthrough]];
+      case Kind::unary: return eager(expr);
       case Kind::call:
         return call(expr, discard_iteration_result ? CallSite::exception_source : CallSite::value).value();
       case Kind::make_exception:

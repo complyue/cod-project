@@ -24,7 +24,7 @@ void cod_lang_callable_free(void *image);
 void *cod_lang_defer_allocate(uint64_t bytes, uint64_t *status);
 void cod_lang_defer_free(void *record);
 void *cod_lang_acquire_exception_region(uint64_t capacity, uint64_t root_size, uint64_t root_alignment);
-void *cod_lang_exception_payload(void *owner);
+void *cod_lang_exception_storage(void *owner);
 void cod_lang_release_exception_region(void *owner);
 void *cod_lang_region_acquire(uint64_t capacity);
 uint64_t cod_lang_region_reserve(void *owner, uint64_t bytes, uint64_t alignment);
@@ -33,7 +33,8 @@ uint64_t cod_lang_region_remaining(const void *owner);
 void cod_lang_region_release(void *owner);
 void *cod_lang_acquire_deferred_aggregate(uint64_t members, uint64_t *failure_category);
 void cod_lang_retain_deferred_failure(void *aggregate, uint64_t position, uint64_t category, uint64_t site,
-                                      uint64_t requested, uint64_t available, uint64_t cause, void *owner);
+                                      uint64_t requested, uint64_t available, uint64_t cause, void *owner,
+                                      uint64_t object);
 void *cod_lang_lexical_text_create(void **allocations, const void *input);
 void *cod_lang_lexical_extent_allocate(void **allocations, uint64_t bytes, uint64_t alignment);
 enum cod_text_slice_status {

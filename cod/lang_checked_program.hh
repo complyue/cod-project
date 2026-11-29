@@ -120,6 +120,13 @@ struct CheckedOperation {
   std::optional<size_t> product_field;
   bool initialize_nested_product = false;
   std::optional<size_t> exception_owner;
+  struct ExceptionCauseRead {
+    enum Part { view, is_null, is_present, category, site };
+    size_t holder;
+    const Expression *last_link;
+    Part part;
+  };
+  std::optional<ExceptionCauseRead> exception_cause_read;
   bool owns_exception_result = false;
   std::optional<size_t> region_holder;
   // Interpret the selected owner's word as a region controller for this operation.

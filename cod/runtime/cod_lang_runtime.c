@@ -138,6 +138,7 @@ struct cod_exception_owner {
 struct cod_retained_exception {
     uint64_t category, site, requested, available, cause;
     struct cod_exception_owner *owner;
+    uint64_t object;
 };
 
 struct cod_deferred_aggregate {
@@ -167,7 +168,12 @@ void *cod_lang_acquire_exception_region(uint64_t capacity, uint64_t root_size, u
     return owner;
 }
 
-void *cod_lang_exception_payload(void *handle) {
+void *cod_lang_exception_storage(void *handle) {
+    struct cod_exception_owner *owner = (struct cod_exception_owner *)handle;
+    return &owner->storage;
+}
+
+static void *exception_root(void *handle) {
     struct cod_exception_owner *owner = (struct cod_exception_owner *)handle;
     return cod_region_storage_address(&owner->storage, owner->root);
 }
@@ -196,7 +202,7 @@ void *cod_lang_acquire_deferred_aggregate(uint64_t members, uint64_t *failure_ca
         return NULL;
     }
     owner->aggregate = 1;
-    struct cod_deferred_aggregate *aggregate = (struct cod_deferred_aggregate *)cod_lang_exception_payload(owner);
+    struct cod_deferred_aggregate *aggregate = (struct cod_deferred_aggregate *)exception_root(owner);
     aggregate->retained = 0;
     aggregate->body.owner = NULL;
     aggregate->body.category = 0;
@@ -205,12 +211,13 @@ void *cod_lang_acquire_deferred_aggregate(uint64_t members, uint64_t *failure_ca
 }
 
 void cod_lang_retain_deferred_failure(void *handle, uint64_t position, uint64_t category, uint64_t site,
-                                      uint64_t requested, uint64_t available, uint64_t cause, void *owner) {
+                                      uint64_t requested, uint64_t available, uint64_t cause, void *owner,
+                                      uint64_t object) {
     // The emitter reserves the exact member array, writes it in order and
     // hands off each original region once. Position zero is the body field.
-    struct cod_deferred_aggregate *aggregate = (struct cod_deferred_aggregate *)cod_lang_exception_payload(handle);
+    struct cod_deferred_aggregate *aggregate = (struct cod_deferred_aggregate *)exception_root(handle);
     struct cod_retained_exception *entry = position ? deferred_members(aggregate) + aggregate->retained++ : &aggregate->body;
-    struct cod_retained_exception value = {category, site, requested, available, cause, (struct cod_exception_owner *)owner};
+    struct cod_retained_exception value = {category, site, requested, available, cause, owner, object};
     *entry = value;
 }
 
@@ -228,7 +235,7 @@ void cod_lang_release_exception_region(void *handle) {
         struct cod_exception_owner *owner = pending;
         pending = owner->release_next;
         if (owner->aggregate) {
-            struct cod_deferred_aggregate *aggregate = (struct cod_deferred_aggregate *)cod_lang_exception_payload(owner);
+            struct cod_deferred_aggregate *aggregate = (struct cod_deferred_aggregate *)exception_root(owner);
             for (size_t i = 0; i < aggregate->retained; ++i)
                 schedule_exception_release(&pending, deferred_members(aggregate)[i].owner);
             schedule_exception_release(&pending, aggregate->body.owner);
