@@ -1124,7 +1124,7 @@ class BodyExtraction {
       const Expression *site;
       bool guarded;
     };
-    struct ConstructedReturn { const Expression *site; Type destination; };
+    struct AggregateReturn { const Expression *site; Type destination; };
     struct BorrowedReturn { const Expression *site; size_t owner; };
     struct OwningConstructionUse {
       const Expression *site;
@@ -1193,7 +1193,7 @@ class BodyExtraction {
       const Expression &operand() const { return *site.range->children[lower ? 1 : 0]; }
     };
     struct PendingValue {
-      std::variant<LocalDeclaration, ScalarReturn, ConstructedReturn, BorrowedReturn, OwningConstructionUse, ConditionalStatement,
+      std::variant<LocalDeclaration, ScalarReturn, AggregateReturn, BorrowedReturn, OwningConstructionUse, ConditionalStatement,
                    CaseStatement, CaseGuard, CaseResultDemand,
                    StatementValue, DeferredStatement, RangeBound> consumer;
       std::vector<OperandRecipe> expression;
@@ -3769,7 +3769,7 @@ class BodyExtraction {
           expect((scalar_type(yes.type) || yes.type == Type::never || yes.type == Type::null_ref) &&
                  (scalar_type(no.type) || no.type == Type::never || no.type == Type::null_ref),
                  expr.at, "seed needs independently typed scalar arms for this query");
-          return scalar_conditional(expr, yes, no);
+          return join_bits_arms(expr, yes, no);
         }
         case Kind::integer: case Kind::real: return numeric_literal(expr);
         case Kind::boolean: {
@@ -4596,30 +4596,37 @@ class BodyExtraction {
       ++state.clause;
     }
 
-    static CheckedOperation complete_protected_result(const ProtectedBlock &state) {
+    static CheckedOperation complete_protected_result(const CheckedProgram &program, const ProtectedBlock &state) {
       CheckedOperation result;
       result.type = Type::never;
       for (const auto *arm : state.normal_arms) {
-        expect(arm->type == Type::void_type || scalar_type(arm->type), state.statement->at,
-               "seed needs void or scalar protected results");
+        const bool aggregate = inline_aggregate_type(arm->type);
+        expect(arm->type == Type::void_type || scalar_type(arm->type) || aggregate, state.statement->at,
+               "seed needs void, scalar or finite-bits aggregate protected results");
+        if (aggregate) {
+          takes_payload(program, *arm, arm->type, state.statement->at);
+          expect(!arm->mixed_view, state.statement->at, "seed needs a complete value or target for each aggregate arm");
+        }
         if (result.type == Type::never) {
           result.type = arm->type;
           if (arm->view) preserve_view(result, *arm);
+          else if (aggregate) bind_bits_result(result.type, result);
         } else {
           expect(result.type == arm->type, state.statement->at, "seed needs compatible protected results");
-          if (scalar_type(result.type)) {
+          if (scalar_type(result.type) || aggregate) {
             const bool projects_value = result.scalar_value_join;
-            result = scalar_conditional(*state.statement, result, *arm);
+            result = join_bits_arms(*state.statement, result, *arm);
             result.scalar_value_join |= projects_value;
           }
         }
       }
-      return state.finalizer_abrupt ? abrupt_place() : result;
+      if (state.finalizer_abrupt) return abrupt_place(std::move(result));
+      return result;
     }
 
     CheckedOperation protected_result(ProtectedBlock state) {
       supplied_ = std::move(state.incoming);
-      return complete_protected_result(state);
+      return complete_protected_result(declarations(), state);
     }
 
     CheckedOperation try_statement(const Expression &expr) {
@@ -5773,8 +5780,8 @@ class BodyExtraction {
       result.mixed_view = view.mixed_view;
     }
 
-    static CheckedOperation scalar_conditional(const Expression &expr, const CheckedOperation &yes,
-                                               const CheckedOperation &no) {
+    static CheckedOperation join_bits_arms(const Expression &expr, const CheckedOperation &yes,
+                                           const CheckedOperation &no) {
       CheckedOperation result;
       if (yes.type == Type::never || no.type == Type::never) {
         const auto &completes = yes.type == Type::never ? no : yes;
@@ -5795,9 +5802,8 @@ class BodyExtraction {
         result.read_only |= other.read_only;
         result.nullable_view |= other.nullable_view;
         result.targets.insert(other.targets.begin(), other.targets.end());
-      } else {
-        result.scalar_value_join = typed.view || other.view;
-      }
+      } else if (inline_aggregate_type(result.type)) bind_bits_result(result.type, result);
+      else result.scalar_value_join = typed.view || other.view;
       return result;
     }
 
@@ -6615,8 +6621,8 @@ class BodyExtraction {
       return Type::never;
     }
 
-    static Type bind_constructed_return(const CheckedProgram &program, BoundBody &body, const ConstructedReturn &returned,
-                                        const CheckedOperation &source) {
+    static Type bind_aggregate_return(const CheckedProgram &program, BoundBody &body, const AggregateReturn &returned,
+                                      const CheckedOperation &source) {
       if (source.type == Type::never) add_operation(body.instance, *returned.site, abrupt_place());
       else {
         takes_payload(program, source, returned.destination, returned.site->children.front()->at);
@@ -6648,8 +6654,10 @@ class BodyExtraction {
     CheckedOperation statement_result(const CheckedOperation &value, bool final) const {
       CheckedOperation result;
       result.type = value.type;
+      if (final && value.aggregate_value()) bind_bits_result(value.operand_type, result);
       if (final && value.view &&
           (scalar_type(value.type) || value.type == Type::null_ref ||
+           (inline_aggregate_type(value.type) && declarations().bits_payload(value.type)) ||
            (text_type(value.type) && value.read_only && value.owners.size() == 1) || here_view_result()))
         preserve_view(result, value);
       return result;
@@ -6835,16 +6843,19 @@ class BodyExtraction {
           }
         if (pause && !supplied_group() && (item.kind == Kind::return_value || item.kind == Kind::return_tail) &&
             item.children.size() == 1 &&
-            (braced_construction_site(*item.children.front()) || sum_ctor_site(*item.children.front()))) {
+            (braced_construction_site(*item.children.front()) || sum_ctor_site(*item.children.front()) ||
+             ungrouped_expression(*item.children.front()).kind == Kind::try_scope)) {
           const auto &contract = result_contract();
           if (contract.mode == ResultMode::value && contract.type && inline_aggregate_type(*contract.type)) {
             require_executable_expression(item);
-            const ConstructedReturn returned{&item, *contract.type};
+            const AggregateReturn returned{&item, *contract.type};
+            const auto &source = *item.children.front();
             std::vector<OperandRecipe> recipes;
-            const auto value = bind_construction(*item.children.front(), AggregateTarget::object, recipes,
-                                                 {}, &*contract.type);
+            const auto value = ungrouped_expression(source).kind == Kind::try_scope
+                ? bind_scalar_value(source, recipes)
+                : bind_construction(source, AggregateTarget::object, recipes, {}, &*contract.type);
             if (const auto *ready = std::get_if<const CheckedOperation *>(&value))
-              op.type = bind_constructed_return(declarations(), body_, returned, **ready);
+              op.type = bind_aggregate_return(declarations(), body_, returned, **ready);
             else {
               pause->next = PendingValue{returned, std::move(recipes)};
               pause->next_statement = i + 1;
@@ -7070,7 +7081,7 @@ class BodyExtraction {
       }
       if ((scalar_type(yes.type) || yes.type == Type::never || yes.type == Type::null_ref) &&
           (scalar_type(no.type) || no.type == Type::never || no.type == Type::null_ref))
-        return scalar_conditional(expr, yes, no);
+        return join_bits_arms(expr, yes, no);
       expect(yes.type == no.type || yes.type == Type::never || no.type == Type::never,
              expr.at, "seed needs compatible conditional results");
       const auto &completes = yes.type == Type::never ? no : yes;
@@ -7733,9 +7744,9 @@ class BodyExtraction {
       if (std::holds_alternative<StatementValue>(pending.consumer)) return CompletedStatement{type};
       if (const auto *deferred = std::get_if<DeferredStatement>(&pending.consumer)) return *deferred;
       if (const auto *range = std::get_if<RangeBound>(&pending.consumer)) return CompletedRangeBound{*range, type};
-      if (const auto *returned = std::get_if<ConstructedReturn>(&pending.consumer))
-        return bind_constructed_return(extraction.declarations_.declarations_, body, *returned,
-                                       body.instance.operations.at(pending.expression.back().site));
+      if (const auto *returned = std::get_if<AggregateReturn>(&pending.consumer))
+        return bind_aggregate_return(extraction.declarations_.declarations_, body, *returned,
+                                     body.instance.operations.at(pending.expression.back().site));
       if (const auto *returned = std::get_if<BorrowedReturn>(&pending.consumer)) {
         const auto &contract = continuation.context.sealed_result_ ? *continuation.context.sealed_result_ : body.instance.result;
         return bind_borrowed_return(body, contract, *returned, body.instance.operations.at(pending.expression.back().site));
@@ -8170,11 +8181,15 @@ class BodyExtraction {
             remember(*group, grouped_result(*statement));
           if (tail) {
             const auto &contract = result_contract();
+            const auto &source = body_.instance.operations.at(outer->children.front().get());
             CheckedOperation end;
-            if (contract.borrowed() && scalar_type(statement->type)) {
+            if (contract.borrowed() && (scalar_type(source.type) || inline_aggregate_type(source.type))) {
               const BorrowedReturn returned{outer, borrowed_result_owner(contract, outer->at)};
-              end.type = bind_borrowed_return(body_, contract, returned,
-                  body_.instance.operations.at(outer->children.front().get()));
+              end.type = bind_borrowed_return(body_, contract, returned, source);
+              return end;
+            }
+            if (contract.aggregate_value() && source.type != Type::void_type) {
+              end.type = bind_aggregate_return(declarations(), body_, {outer, *contract.type}, source);
               return end;
             }
             const bool guarded = !contract.type && (result_guarded_ || patterns_before != pending_patterns_.size());

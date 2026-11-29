@@ -3463,14 +3463,31 @@ class LLVMEmission {
     control_ = catching.parent;
   }
   llvm::Value *emit_finally(const Expression &expr, Projection projection, bool discard = false) {
+    const auto &result = checked_.at(&expr);
     const bool read = carries_value(projection);
+    const bool keeps_result = !discard && result.type != Type::never;
+    const bool aggregate = inline_aggregate_type(result.type);
+    // A value arm can name storage that is modified or released by cleanup.
+    // Keep its complete bits in this invocation until the try can deliver.
+    auto *bits = keeps_result && result.aggregate_value() ? slot(inline_layout(result.type), "try.bits") : nullptr;
+    auto *saved = keeps_result && !bits
+        ? slot(read && !aggregate ? scalar_ : static_cast<llvm::Type *>(b_.getPtrTy()), "try.value") : nullptr;
     Control guarded{control_, block("try.completed")};
     control_ = &guarded;
-    auto *saved = slot(read ? scalar_ : static_cast<llvm::Type *>(b_.getPtrTy()), "try.value");
     const auto save_arm = [&](const Expression &arm) {
-      auto *value = projection == Projection::value ? emit_joined_bits(expr, arm, discard)
-                                                    : emit_expression(arm, projection, discard);
-      if (reachable()) b_.CreateStore(read && discard ? empty_scalar() : value, saved);
+      if (!keeps_result) {
+        emit_expression(arm, Projection::value, true);
+        return;
+      }
+      if (bits) {
+        auto *source = emit_aggregate_source(arm);
+        if (reachable()) b_.CreateCall(bits_transfer(result.type), {bits, source});
+        return;
+      }
+      auto *value = aggregate ? emit_expression(arm, Projection::target)
+          : projection == Projection::value ? emit_joined_bits(expr, arm, false)
+          : emit_expression(arm, projection);
+      if (reachable()) b_.CreateStore(value, saved);
     };
     save_arm(*expr.children[0]);
     if (reachable()) b_.CreateBr(guarded.exit);
@@ -3508,10 +3525,9 @@ class LLVMEmission {
     auto *done = block("try.continue");
     b_.CreateCondBr(b_.CreateICmpEQ(load(completion_.kind), b_.getInt8(0)), done, control_->exit);
     b_.SetInsertPoint(done);
-    if (checked_.at(&expr).type == Type::never) { b_.CreateUnreachable(); return nullptr; }
-    if (read && discard) return empty_scalar();
-    auto *result = load(saved);
-    return result;
+    if (result.type == Type::never) { b_.CreateUnreachable(); return nullptr; }
+    if (discard) return read ? empty_scalar() : null_pointer();
+    return bits ? bits : load(saved);
   }
   void emit_group_defer_clause(const Expression &expr, llvm::Value *failure,
                                llvm::Value *ordinary, llvm::Value *selected) {
