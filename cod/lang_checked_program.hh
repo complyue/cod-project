@@ -302,10 +302,11 @@ struct CheckedSum {
   };
   const Form *source;
   std::vector<Alternative> alternatives;
-  bool regional_only = false;
+  bool has_reference_fields = false;
   size_t module = 0;
   bool has_text_fields = false;
   std::optional<Type> application = {};
+  bool placement_sensitive() const { return has_reference_fields || has_text_fields; }
 };
 
 struct SumTemplate {
@@ -598,14 +599,11 @@ struct CheckedProgram {
   }
   bool bits_payload(const Type &type) const {
     return scalar_type(type) ||
-        (type.kind == Type::sum && !sums.at(type.identity).regional_only && !text_sum(type)) ||
+        (type.kind == Type::sum && !sums.at(type.identity).placement_sensitive()) ||
         (type.kind == Type::product && schemas.at(type.identity).bits);
   }
-  bool regional_sum(const Type &type) const {
-    return type.kind == Type::sum && sums.at(type.identity).regional_only;
-  }
-  bool text_sum(const Type &type) const {
-    return type.kind == Type::sum && sums.at(type.identity).has_text_fields;
+  bool reference_sum(const Type &type) const {
+    return type.kind == Type::sum && sums.at(type.identity).placement_sensitive();
   }
   const Form &type_family(const Type &type) const {
     return *(type.kind == Type::sum_template ? sum_templates.at(type.identity).source

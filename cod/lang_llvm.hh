@@ -338,8 +338,9 @@ class LLVMEmission {
     for (const auto &alternative : program_->sums.at(id).alternatives) {
       std::vector<llvm::Type *> fields;
       for (const auto &field : alternative.fields) {
-        if (field.direct_text_place() && !regional) fields.push_back(b_.getPtrTy());
-        else fields.push_back(field.stores_target() ? b_.getInt64Ty() : known_inline_layout(field.type));
+        if (field.stores_target())
+          fields.push_back(regional ? static_cast<llvm::Type *>(b_.getInt64Ty()) : b_.getPtrTy());
+        else fields.push_back(known_inline_layout(field.type));
       }
       auto *payload = llvm::StructType::get(context_, fields);
       if (data.getABITypeAlign(payload) > data.getABITypeAlign(alignment_type)) alignment_type = payload;
@@ -392,7 +393,7 @@ class LLVMEmission {
   }
   const SumLayout &sum_layout(size_t id, bool regional = false) {
     ensure_inline_layout(Type{Type::sum, {}, id});
-    if (regional && program_->sums.at(id).has_text_fields) {
+    if (regional && program_->sums.at(id).placement_sensitive()) {
       auto position = regional_sum_layouts_.find(id);
       if (position == regional_sum_layouts_.end())
         position = regional_sum_layouts_.emplace(id, build_sum_layout(id, true)).first;
@@ -418,7 +419,8 @@ class LLVMEmission {
   }
   llvm::Value *sum_tag_matches(llvm::Value *storage, SumConstructor constructor) {
     const auto &layout = sum_layout(constructor.sum);
-    auto *tag = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(layout.storage, storage, 0));
+    // Both placements put the tag at the start of the object.
+    auto *tag = b_.CreateLoad(b_.getInt64Ty(), storage);
     return b_.CreateICmpEQ(tag, integer(layout.alternatives.at(constructor.alternative).tag));
   }
   std::map<std::pair<Type::Kind, size_t>, llvm::Function *> bits_transfers_;
@@ -3178,6 +3180,7 @@ class LLVMEmission {
     if (text_type(type)) return b_.getInt64Ty();
     if (type.kind == Type::product) return regional_product_layout(type.identity);
     if (type.kind == Type::array) return array_header_;
+    if (type.kind == Type::sum) return sum_layout(type.identity, true).storage;
     return inline_layout(type);
   }
   llvm::Value *regional_target(llvm::Value *owner, llvm::Value *offset, llvm::Type *layout) {
@@ -4759,7 +4762,7 @@ class LLVMEmission {
             if (member.stores_target()) {
               auto *target = emit_expression(input, Projection::target);
               if (!reachable()) return nullptr;
-              b_.CreateStore(regional_locator(owner, target), field);
+              b_.CreateStore(owner ? regional_locator(owner, target) : target, field);
               continue;
             }
             const bool aggregate = inline_aggregate_type(type);

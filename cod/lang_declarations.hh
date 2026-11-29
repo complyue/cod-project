@@ -1048,11 +1048,11 @@ class ModuleBinder {
     const auto &sum = program_.sums.at(constructor.sum);
     if (sum.module != module_ || form.c_linkage || form.exporting || !form.body ||
         !form.type_parameters.empty() || form.owner_parameters.size() > 1 ||
-        (form.owner_parameters.empty() ? form.result_type.has_value() || sum.regional_only
+        (form.owner_parameters.empty() ? form.result_type.has_value() || sum.has_reference_fields
                                       : form.owner_parameters.front().read_only) ||
         (!form.parameters.empty() && form.parameters.front().here))
       implementation_gap(form.at, "initializer outside the defining CoD sum constructor profile");
-    if (!sum.regional_only) {
+    if (!sum.has_reference_fields) {
       const auto &alternative = sum.alternatives.at(constructor.alternative);
       if (alternative.source->positional || std::ranges::any_of(alternative.fields, [](const auto &field) {
             return field.stores_target() || !scalar_type(field.type);
@@ -1089,11 +1089,9 @@ class ModuleBinder {
               (field.declaration_kind.empty() || field.declaration_kind == "val");
           if (!self_edge && ((!field.declaration_kind.empty() && field.declaration_kind != "val") ||
               (!scalar_type(type) && type.kind != Type::product && type.kind != Type::sum && !text_place)))
-            implementation_gap(field.at, "sum payload fields outside direct bits, String and same-sum regional refs or ptrs");
-          if ((text_place && sum.regional_only) || (self_edge && sum.has_text_fields))
-            implementation_gap(field.at, "a regional sum with a direct String field");
+            implementation_gap(field.at, "sum payload fields outside direct bits, String and same-sum refs or ptrs");
           alternative.fields.push_back({&field, std::move(type), place_kind(!self_edge, field.declaration_kind == "ref")});
-          sum.regional_only |= self_edge;
+          sum.has_reference_fields |= self_edge;
           sum.has_text_fields |= text_place;
         });
         valid &= checked;
@@ -1820,8 +1818,7 @@ class ModuleBinder {
           form->result_kind == "val" &&
           prepared.result.owner.empty();
       const bool aggregate_borrowed_result = ordinary_aggregate && prepared.result.borrowed() &&
-          (program_.bits_payload(*prepared.result.type) || program_.text_sum(*prepared.result.type) ||
-           program_.regional_sum(*prepared.result.type));
+          (program_.bits_payload(*prepared.result.type) || program_.reference_sum(*prepared.result.type));
       const bool generic_value_result = prepared.result.type &&
           (binder(prepared, *prepared.result.type) ||
            (nominal_application(*prepared.result.type) && form->result_kind == "val")) &&
@@ -1848,7 +1845,7 @@ class ModuleBinder {
       if (constructor) for (const auto &field : sum_alternative(*constructor).fields) {
         if (!field.stores_target() && !scalar_type(field.type))
           implementation_gap(field.source->at, "an inline aggregate field in a regional sum initializer");
-        if ((!field.stores_target() && readonly_field(field) && program_.sums.at(constructor->sum).regional_only) ||
+        if ((!field.stores_target() && readonly_field(field) && program_.sums.at(constructor->sum).has_reference_fields) ||
             (field.stores_target() && field.source->fixed_binding))
           implementation_gap(field.source->at, "a fixed field in a regional sum initializer");
         if (owners.contains(field.source->name))
@@ -1907,7 +1904,7 @@ class ModuleBinder {
           const auto &argument = prepared.parameters.back();
           const bool independent = mode == ArgumentMode::value && scalar_type(argument) && parameter.owner.empty();
           const bool identity = mode == ArgumentMode::borrowed_ref && parameter.not_init_ref &&
-              program_.sums.at(constructor->sum).regional_only && argument == sum_type(constructor->sum) &&
+              program_.sums.at(constructor->sum).has_reference_fields && argument == sum_type(constructor->sum) &&
               !form->owner_parameters.empty() &&
               parameter.owner == form->owner_parameters.front().name;
           if (parameter.variadic || parameter.selects_caller_place() || (!independent && !identity))
