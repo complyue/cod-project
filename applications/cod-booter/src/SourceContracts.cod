@@ -1,5 +1,6 @@
 using "./Deque.cod" { deque, push_back, pop_back };
-using "./CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { BitsConstruction, LexicalProductReference, LexicalSumReference, LexicalSumRebind } };
+using "./CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { BitsConstruction, FixedReferenceRecordConstruction,
+    LexicalProductReference, LexicalSumReference, LexicalSumRebind } };
 using "./ParserStorage.cod" {
     CallableSites, inspect_callable, is_scope_block, inspect_invocation, DirectCallSites,
     InvocationSyntax { OrdinaryInvocation }, CallableSyntax { ModuleCallable }, LocalMode { ValueLocal, ReferenceLocal },
@@ -12,7 +13,8 @@ using "./ParserStorage.cod" ExprPayload {
     NameReference, BooleanLiteral, IntegerLiteral, Negation, Conjunction, Disjunction, Parenthesized,
     Transfer, ComparisonExpression, ArithmeticExpression, DiscardedExpression, FieldSelection, IndexSelection,
     ArrayLength, Conditional, ReturningCondition, BlockSyntax, ScopeSyntax, BlockItem, ArgumentItem, ReturnVoid, ReturnValue, LocalBinding, TextLiteral,
-    RangeHeader, RangeLoop, AnnotatedBinding, Call, EmptyCall, NamedConstruction, BracedInitializer, ReserveStorage, InitializerTransfer, AugmentedTransfer,
+    RangeHeader, RangeLoop, AnnotatedBinding, Call, EmptyCall, NamedConstruction, BracedInitializer, ReserveStorage,
+    InitializerTransfer, InitializerRebind, AugmentedTransfer,
     ProtectedBlock, CatchClause, CatchHandler, CatchBinding,
     CaseExpression, CaseArm, ConstructorCasePattern, ReferenceCasePattern, CaseValueReceiver, CheckedTypeAssertion,
     HereInvocation, HereSupply, HereReceiver, ContinueValue, BreakVoid, Formal, BindSymbolEffect
@@ -33,7 +35,7 @@ using "./ParserStorage.cod" {
     LogicalSyntax { LogicalAnd, LogicalOr, LogicalNot },
     RhsEvaluation { ConditionalRhs }
 };
-using "./NameResolution.cod" { NameBindings, NameWork, callable_binding, formal_binding, builtin_u8 };
+using "./NameResolution.cod" { NameBindings, NameWork, callable_binding, formal_binding, builtin_u8, record_initializer_label };
 using "./NativeDeclarations.cod" {
     SuppliedViews, forwarded_predicate_call,
     SuppliedView { ReadonlyTextPredicate, ReadonlyTextPredicateBody, CheckedReadonlyReader, CheckedProductWriter,
@@ -526,6 +528,9 @@ func checked_function_operation(nodes:const ExprNodes in N, names:const NameBind
             LexicalProductReference -> true;
             LexicalSumReference -> true;
             LexicalSumRebind -> true;
+            # The construction and its operands have been checked in this
+            # scope. The record borrows existing storage and adds no cleanup.
+            FixedReferenceRecordConstruction { val owner_site <-, } -> owner_site == names[at].scope;
             _ -> false
         })) return true;
     return case nodes[at] of {
@@ -557,6 +562,11 @@ func checked_function_operation(nodes:const ExprNodes in N, names:const NameBind
             BracedInitializer -> true;
             ReserveStorage -> true;
             InitializerTransfer -> names[at].kind == 0u8;
+            # The enclosing construction accounts for the checked field.
+            # Its RHS is still collected at its own sites.
+            InitializerRebind { val operands <-, } ->
+                operands.destination.index < at &&
+                names[operands.destination.index].kind == record_initializer_label();
             CaseExpression -> true;
             CaseArm -> true;
             ConstructorCasePattern -> true;

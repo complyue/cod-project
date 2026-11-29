@@ -3389,6 +3389,8 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
             # declaration checking also writes aggregate and supplied views.
             # Initialization phases fill ready command, graph and flag tables
             # through ordinary loans. Each table was checked independently.
+            # The object compiler also borrows the supplied-view table while
+            # writing its four work tables and two initialized records.
             # An independent index may accompany two initialized products
             # under one owner. The result promises no particular field write.
             indexed_product_outputs <- result_kind == builtin_u64() && readonly_arrays != 0u64 &&
@@ -3423,7 +3425,7 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
                                                 (writable_arrays == 2u64 && readonly_bytes))))) ||
                 (!reads_record && result_kind == builtin_bool() && readonly_bytes && writable_records == 2u64 &&
                     ((readonly_arrays == 4u64 && writable_arrays == 5u64) ||
-                     (readonly_arrays == 6u64 && writable_arrays == 4u64 && writable_record_array))) ||
+                     (readonly_arrays >= 6u64 && writable_arrays == 4u64 && writable_record_array))) ||
                 (!value_parameters && !reads_record && result_kind == builtin_bool() && readonly_arrays == 0u64 &&
                     writable_arrays == 1u64 && writable_record_array && writable_records == 2u64) ||
                 (!reads_record && result_kind == builtin_void() && readonly_arrays == 1u64 && writable_arrays == 0u64 &&
