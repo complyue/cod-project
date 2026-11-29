@@ -282,6 +282,7 @@ class BodyExtraction {
   struct FixedOperandCall {
     CheckedOperation operation;
     const CheckedHereContract *here = nullptr;
+    bool complete_provider_inputs = false;
   };
   struct OperandCall {
     std::variant<OperandMethodFamily, FixedOperandCall> target;
@@ -295,6 +296,9 @@ class BodyExtraction {
   };
   struct FieldProjection {
     size_t base;
+  };
+  struct CStringAssertion {
+    size_t input;
   };
   struct PreparedWrite {
     CheckedOperation destination;
@@ -406,7 +410,8 @@ class BodyExtraction {
   };
   struct OperandRecipe {
     const Expression *site;
-    std::variant<ScopeResultUse, ScalarOperands, OperandCall, IndexedPlace, FieldProjection, PreparedMembership,
+    std::variant<ScopeResultUse, ScalarOperands, OperandCall, IndexedPlace, FieldProjection, CStringAssertion,
+                 PreparedMembership,
                  PreparedWrite, WriteOperands, PreparedFieldInitializer, PreparedTextInitializer, PreparedConstruction,
                  PreparedTextOperation,
                  std::unique_ptr<CaseOperand>> inputs;
@@ -1905,13 +1910,13 @@ class BodyExtraction {
       return single_owner(actual, at);
     }
 
-    void bind_native_owner(std::map<size_t, size_t> &owners, size_t role, size_t owner, const Location &at) const {
+    static void bind_native_owner(std::map<size_t, size_t> &owners, size_t role, size_t owner, size_t symbols,
+                                  const Location &at) {
       const auto [first, inserted] = owners.emplace(role, owner);
       if (inserted) return;
       // Each operand selects its own live descriptor. The symbol ID does not
       // certify the equality of the selected owner words.
-      expect(!is_symbol_owner(first->second, declarations().symbols.size()) &&
-             !is_symbol_owner(owner, declarations().symbols.size()), at,
+      expect(!is_symbol_owner(first->second, symbols) && !is_symbol_owner(owner, symbols), at,
              "seed needs separate C owner roles for dynamic handle loans");
       if (first->second != owner) fail(at, "C arguments for one owner need the same actual owner");
     }
@@ -2014,18 +2019,34 @@ class BodyExtraction {
       else body.foreign_calls.push_back(supplied);
     }
 
-    CheckedArgument bind_provider_loan(const CheckedNativeInput &input, const CheckedOperation &actual,
-                                       const Form &form, const Location &at, std::map<size_t, size_t> &owners) {
+    static CheckedArgument bind_provider_argument(const OwnerFacts &facts, const CheckedNativeInput &input,
+                                                  const CheckedOperation &actual, const Form &form,
+                                                  const Expression &source, std::map<size_t, size_t> &owners) {
+      const auto &at = source.at;
+      if (!input.owner) {
+        takes_value(actual, input.type, at);
+        return {ArgumentMode::value, input.type};
+      }
       const bool handle = input.type.kind == Type::c_type_marker;
-      if (!handle)
-        expect(actual.type == input.type && (input.type.kind == Type::array || (text_type(input.type) && actual.read_only)),
+      if (!handle) {
+        const bool text = text_type(input.type) && actual.read_only &&
+            (actual.type == input.type || widens_text(actual.type, input.type) ||
+             (actual.type == Type::string && input.type == Type::c_string && c_string_literal(source)));
+        expect(text || (input.type.kind == Type::array && actual.type == input.type),
                at, "C provider needs a loan of the declared type and access");
+      }
       const auto owner = handle ? native_loan(actual, input.type, at) : single_owner(actual, at);
       const auto &role = form.owner_parameters.at(*input.owner);
-      if (!role.read_only && (actual.read_only || (handle ? const_input_owner(owner) : !allocator_for(owner))))
+      if (!role.read_only && (actual.read_only || (handle ? facts.const_input_owner(owner) : !facts.allocator_for(owner))))
         fail(at, "readonly loan cannot supply a writable C provider owner");
-      bind_native_owner(owners, *input.owner, owner, at);
+      bind_native_owner(owners, *input.owner, owner, facts.symbols, at);
       return {handle ? ArgumentMode::borrowed_handle : ArgumentMode::borrowed_ref, actual.type};
+    }
+
+    static CheckedOperation abrupt_provider_call(CheckedOperation operation) {
+      // Earlier inputs still prepare through the provider's ordinary ABI.
+      bind_bits_result(operation.type, operation);
+      return abrupt_place(std::move(operation));
     }
 
     CheckedOperation provider_call(const Expression &expr, size_t id, bool deferred = false) {
@@ -2035,14 +2056,10 @@ class BodyExtraction {
       std::map<size_t, size_t> owners;
       for (size_t i = 0; i < native.inputs.size(); ++i) {
         const auto &input = native.inputs[i];
-        const auto &at = expr.children[i]->at;
         const auto &actual = native_operand(expr, i, input.type);
-        if (!input.owner) {
-          takes_value(actual, input.type, at);
-          op.arguments.push_back({ArgumentMode::value, input.type});
-          continue;
-        }
-        op.arguments.push_back(bind_provider_loan(input, actual, form, at, owners));
+        if (!native.has_here() && actual.type == Type::never) return abrupt_provider_call(std::move(op));
+        op.arguments.push_back(bind_provider_argument(extraction_.owner_facts(body_), input,
+                                                      actual, form, *expr.children[i], owners));
       }
       record_foreign_call(body_, form.kind, deferred && supplied_group(), call_supplies(deferred));
       if (native.has_here()) {
@@ -3142,7 +3159,7 @@ class BodyExtraction {
           fail(at, "readonly handle cannot supply a writable C constructor argument");
         if (!constructor.source->owner_parameters.at(*input.owner).read_only && const_input_owner(owner))
           fail(at, "const owner cannot supply a writable C constructor owner");
-        bind_native_owner(owners, *input.owner, owner, at);
+        bind_native_owner(owners, *input.owner, owner, declarations().symbols.size(), at);
       }
       if (constructor.source->kind != Form::Kind::function) body_.foreign_calls.push_back(supplied_);
       // Release reentry occurs in the owning drain, not at acquisition.
@@ -5348,7 +5365,11 @@ class BodyExtraction {
       }
       expect(type == Type::c_string, expr.at,
              "seed supports enum, void and CString result assertions");
-      auto op = operand_result(operand(expr, 0));
+      return finish_c_string_assertion(expr, operand(expr, 0));
+    }
+
+    static CheckedOperation finish_c_string_assertion(const Expression &expr, const CheckedOperation &text) {
+      auto op = operand_result(text);
       if (op.type == Type::never) return op;
       expect(text_type(op.type) && op.view && op.read_only && op.owners.size() == 1,
              expr.at, "seed needs a readonly String loan for a CString assertion");
@@ -5758,6 +5779,18 @@ class BodyExtraction {
           (expr.kind == Kind::call && expr.text == "[]<-" && expr.children.size() == 3);
     }
 
+    bool c_string_assertion_site(const Expression &expr) const {
+      if (expr.kind != Kind::typed_expression || !expr.annotation) return false;
+      const auto &written = *expr.annotation;
+      if (written == Type::c_string) return true;
+      if (written.kind != Type::named || !written.parameters.empty()) return false;
+      const auto selected = names().types.find(written.name);
+      const bool alias = selected != names().types.end() && selected->second == Type::c_string;
+      const bool formal = method_ && std::ranges::find(method_->source->type_parameters, written.name, &TypeParameter::name) !=
+          method_->source->type_parameters.end();
+      return (alias || formal) && resolve_annotation(written, expr.at) == Type::c_string;
+    }
+
     static bool augmented_transfer(const Expression &expr) {
       return expr.kind == Kind::block && augmented_transfer_token(expr.text);
     }
@@ -5766,7 +5799,8 @@ class BodyExtraction {
       if (expr.kind != Kind::typed_expression || expr.annotation != Type::void_type || expr.children.size() != 1)
         return false;
       const auto &operand = ungrouped_expression(*expr.children.front());
-      return operand.kind == Kind::index || pending_field_site(operand) || operand.kind == Kind::make_exception ||
+      return operand.kind == Kind::index || pending_field_site(operand) || c_string_assertion_site(operand) ||
+          operand.kind == Kind::make_exception ||
           transfer_expression(operand) ||
           constructor_operands(operand) || sum_ctor_site(operand) || rebind_recipe_site(operand) || augmented_transfer(operand) ||
           (operand.kind == Kind::binary && identity_operation(operand.text)) ||
@@ -5775,7 +5809,7 @@ class BodyExtraction {
 
     bool operand_statement(const Expression &expr) const {
       const auto &value = ungrouped_expression(expr);
-      return value.kind == Kind::index || pending_field_site(value) ||
+      return value.kind == Kind::index || pending_field_site(value) || c_string_assertion_site(value) ||
           value.kind == Kind::predicate_assertion || value.kind == Kind::make_exception ||
           (value.kind == Kind::raise && value.annotation) || transfer_expression(value) ||
           constructor_operands(value) || sum_ctor_site(value) || rebind_recipe_site(value) ||
@@ -5795,7 +5829,8 @@ class BodyExtraction {
 
     bool loan_recipe_site(const Expression &expr) const {
       const auto &value = ungrouped_expression(expr);
-      return value.kind == Kind::call || pending_field_site(value) || constructor_operands(value);
+      return value.kind == Kind::call || pending_field_site(value) || constructor_operands(value) ||
+          c_string_assertion_site(value);
     }
 
     static bool braced_construction_site(const Expression &expr) {
@@ -6034,14 +6069,15 @@ class BodyExtraction {
       const auto selected = names().native_operations.find(expr.text);
       if (selected == names().native_operations.end() || names().text_primitives.contains(expr.text)) return {};
       const auto &native = declarations().native_operations.at(selected->second);
-      if (native.has_here() || std::ranges::none_of(native.inputs, [](const auto &input) {
-            return !input.owner && scalar_type(input.type);
+      if (native.has_here() || std::ranges::none_of(native.inputs, [&](const auto &input) {
+            return input.owner ? !deferred && text_type(input.type) : scalar_type(input.type);
           }) || std::ranges::any_of(native.inputs, [](const auto &input) {
             return !input.owner && !scalar_type(input.type);
           }) || std::ranges::any_of(expr.children, [](const auto &input) {
             return input->kind == Kind::named_argument;
           })) return {};
       auto operation = provider_invocation(expr, selected->second);
+      if (!deferred) return OperandCall{FixedOperandCall{std::move(operation), nullptr, true}, {}, {}};
       for (const auto &input : native.inputs) {
         const auto mode = !input.owner ? ArgumentMode::value
             : input.type.kind == Type::c_type_marker ? ArgumentMode::borrowed_handle : ArgumentMode::borrowed_ref;
@@ -6090,6 +6126,18 @@ class BodyExtraction {
                                                   Form::Kind caller, Read read, bool pending) {
       if (const auto *fixed = std::get_if<FixedOperandCall>(&call.target)) {
         const auto &operation = fixed->operation;
+        if (fixed->complete_provider_inputs) {
+          const auto &native = extraction.declarations_.declarations_.native_operations.at(*operation.native_call);
+          auto completed = operation;
+          std::map<size_t, size_t> owners;
+          for (size_t i = 0; i < call.arguments.size(); ++i) {
+            const auto &actual = read(call.arguments[i]);
+            if (actual.type == Type::never) return {abrupt_provider_call(std::move(completed))};
+            completed.arguments.push_back(bind_provider_argument(facts, native.inputs[i], actual,
+                                                                 *native.contract.source, *expr.children[i], owners));
+          }
+          return {std::move(completed)};
+        }
         for (size_t written = 0; written < call.arguments.size(); ++written) {
           const auto i = written_formal(&operation, written);
           if (std::holds_alternative<size_t>(call.arguments[written]))
@@ -6177,7 +6225,7 @@ class BodyExtraction {
     static CheckedOperation apply_operand_call(BodyExtraction &extraction, BoundBody &body, const Expression &expr,
                                               const OperandCall &call, CompletedOperand completed) {
       auto &operation = completed.operation;
-      if (operation.native_call) {
+      if (operation.native_call && operation.type != Type::never) {
         const auto &native = extraction.declarations_.declarations_.native_operations.at(*operation.native_call);
         record_foreign_call(body, native.contract.source->kind, call.deferred_to_supplier, call.supplied);
       }
@@ -6216,6 +6264,17 @@ class BodyExtraction {
       for (size_t written = 0; written < call.arguments.size(); ++written) {
         const auto i = methods ? methods->formal(written) : written_formal(operation, written);
         const auto &argument = methods ? methods->argument(expr, i) : operation->argument(expr, i);
+        if (native && fixed->complete_provider_inputs) {
+          const auto &input = native->inputs[i];
+          const auto actual = !input.owner || (text_type(input.type) && scalar_recipe_site(argument))
+              ? bind_scalar_value(argument, recipes) : BoundOperand{&native_operand(expr, i, input.type)};
+          call.arguments[written] = actual;
+          if (const auto *ready = std::get_if<const CheckedOperation *>(&actual); ready && (*ready)->type == Type::never) {
+            call.arguments.resize(written + 1);
+            break;
+          }
+          continue;
+        }
         if (!operation) {
           if (exemplar && argument_mode(exemplar->input_parameters()[i]) != ArgumentMode::value && methods->complete_loans) {
             const bool nested = loan_recipe_site(argument);
@@ -6250,7 +6309,8 @@ class BodyExtraction {
           if (native) {
             const auto &input = native->inputs[i];
             actual = &native_operand(expr, i, input.type);
-            formal = bind_provider_loan(input, *actual, *native->contract.source, argument.at, owners);
+            formal = bind_provider_argument(extraction_.owner_facts(body_), input, *actual,
+                                            *native->contract.source, argument, owners);
           } else {
             const auto owner = formal.mode == ArgumentMode::value ? size_t{0}
                 : operation->owner_arguments.at(here->owners[i] - 1);
@@ -6320,6 +6380,13 @@ class BodyExtraction {
     BoundOperand bind_scalar_value(const Expression &expr, std::vector<OperandRecipe> &recipes,
                                    OperandUse use = OperandUse::expression) {
       require_executable_expression(expr, use);
+      if (c_string_assertion_site(expr)) {
+        const auto input = bind_scalar_value(*expr.children.front(), recipes);
+        if (const auto *ready = std::get_if<const CheckedOperation *>(&input))
+          return &remember(expr, finish_c_string_assertion(expr, **ready));
+        recipes.push_back({&expr, CStringAssertion{std::get<size_t>(input)}});
+        return recipes.size() - 1;
+      }
       if (expr.kind == Kind::binary && identity_operation(expr.text)) {
         if (const auto *input = null_test_operand(expr)) {
           const auto selected = bind_scalar_value(*input, recipes);
@@ -7444,6 +7511,8 @@ class BodyExtraction {
         } else if (const auto *field = std::get_if<FieldProjection>(&recipe.inputs)) {
           const auto &base = values.at(field->base).operation;
           values.push_back({stored_field(program, extraction.owner_facts(body), site, base)});
+        } else if (const auto *text = std::get_if<CStringAssertion>(&recipe.inputs)) {
+          values.push_back({finish_c_string_assertion(site, values.at(text->input).operation)});
         } else if (const auto *write = std::get_if<PreparedWrite>(&recipe.inputs)) {
           auto destination = write->destination;
           if (write->selector)
