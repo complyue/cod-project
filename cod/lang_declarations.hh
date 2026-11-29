@@ -1774,8 +1774,7 @@ class ModuleBinder {
       });
       if ((owns_exception_result || consumes_exception) &&
           (form->c_linkage || form->symbolic || !operation.empty() || (here && consumes_exception) || constructor ||
-           !form->type_parameters.empty() || !form->owner_parameters.empty() ||
-           !form->body))
+           !form->type_parameters.empty() || !form->body))
         implementation_gap(form->at, "owning exception signature outside an ordinary named CoD callable");
       for (const auto &parameter : form->parameters) {
         if (!parameter.here) break;

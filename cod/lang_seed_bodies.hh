@@ -245,7 +245,7 @@ class BodyExtraction {
   };
   struct PendingFieldWrites {
     std::vector<size_t> writes;
-    std::optional<size_t> exception_capacity = {};
+    std::optional<size_t> exception_placement = {};
     const char *missing_field_error = nullptr;
   };
   struct PendingRegionRoots {
@@ -2759,7 +2759,7 @@ class BodyExtraction {
       if (covered) return;
       if (!binding) implementation_gap(expr.at, error);
       auto &fields = std::get<PendingFieldWrites>(binding->operands);
-      if (fields.writes.empty() && !fields.exception_capacity) implementation_gap(expr.at, error);
+      if (fields.writes.empty() && !fields.exception_placement) implementation_gap(expr.at, error);
       fields.missing_field_error = error;
     }
 
@@ -3383,6 +3383,22 @@ class BodyExtraction {
       return remember(site, std::move(result));
     }
 
+    static bool exception_cause_completes(const CheckedOperation &source, const Location &at) {
+      if (source.type == Type::never) return false;
+      expect(nominal_exception(source.type) && (source.exception_owner || source.owns_exception_result),
+             at, "seed needs a nominal owning exception as the cause");
+      return true;
+    }
+
+    BoundOperand bind_exception_cause(const Expression &cause, ConstructionBinding *binding) {
+      if (binding) {
+        if (cause.kind == Kind::make_exception) return bind_braced_exception(cause, binding->recipes);
+        if (auto call = scalar_method_call(cause, CallSite::exception_source))
+          return bind_scalar_call(cause, binding->recipes, std::move(*call));
+      }
+      return &exception_source(cause);
+    }
+
     CheckedOperation braced_exception(const Expression &expr, ConstructionBinding *binding = nullptr) {
       expect(expr.annotation && expr.annotation->kind == Type::named,
              expr.at, "seed needs a braced construction with a named exception");
@@ -3406,17 +3422,22 @@ class BodyExtraction {
         expect(expr.initializer_block, expr.at, "seed needs braced exception construction");
         if (expr.exception_placement == Placement::cause) {
           const auto &cause = ungrouped_expression(*expr.children.back());
-          expect(cause.kind == Kind::name, cause.at, "seed needs a direct named owning exception as the cause");
-          const auto &source = extract(cause);
-          expect(source.exception_owner && nominal_exception(source.type), cause.at,
-                 "seed needs a direct named owning exception as the cause");
-          const auto caught = std::ranges::find(catches_, *source.exception_owner, &ActiveCatch::place);
-          expect(caught == catches_.end() || caught->protected_depth == protected_depth_, cause.at,
-                 "seed cannot consume a caught exception across an intervening protected body");
+          const auto prepared = bind_exception_cause(cause, binding);
+          if (const auto *pending = std::get_if<size_t>(&prepared)) {
+            std::get<PendingFieldWrites>(binding->operands).exception_placement = *pending;
+          } else {
+            const auto &source = *std::get<const CheckedOperation *>(prepared);
+            if (!exception_cause_completes(source, cause.at)) return finish(false);
+            if (source.exception_owner) {
+              const auto caught = std::ranges::find(catches_, *source.exception_owner, &ActiveCatch::place);
+              expect(caught == catches_.end() || caught->protected_depth == protected_depth_, cause.at,
+                     "seed cannot consume a caught exception across an intervening protected body");
+            }
+          }
         } else if (expr.exception_placement == Placement::capacity) {
           std::optional<size_t> pending;
           if (!bind_capacity(*expr.children.back(), binding, pending)) return finish(false);
-          if (binding) std::get<PendingFieldWrites>(binding->operands).exception_capacity = pending;
+          if (binding) std::get<PendingFieldWrites>(binding->operands).exception_placement = pending;
         }
       }
 
@@ -4069,7 +4090,7 @@ class BodyExtraction {
       return &remember(expr, std::move(destination));
     }
 
-    std::optional<ScalarCall> scalar_method_call(const Expression &expr, bool deferred) const {
+    std::optional<ScalarCall> scalar_method_call(const Expression &expr, CallSite site) const {
       if (expr.kind != Kind::call || expr.intrinsic || expr.text == "[]<-" || expr.children.empty() ||
           expr.has_here_body() || visible_local(expr.text) || visible_here_formal(expr.text) ||
           names().native_operations.contains(expr.text) || names().text_primitives.contains(expr.text) ||
@@ -4090,11 +4111,13 @@ class BodyExtraction {
         if (parameters.size() != expr.children.size()) continue;
         if (!method.type_parameters.empty() || method.interpretation || method.scope_inputs || !method.result.type) return {};
         if (method.result.borrowed() && !scalar_type(*method.result.type)) return {};
-        if (deferred) {
-          if (method.result.owns_exception() && (method.source->c_linkage || !single_method ||
-                                               !nominal_exception(*method.result.type))) return {};
-        } else if ((!method.result.borrowed() && method.result.mode != ResultMode::value) ||
-                   (!scalar_type(*method.result.type) && *method.result.type != Type::void_type)) return {};
+        if (method.result.owns_exception()) {
+          if ((site != CallSite::exception_source && site != CallSite::deferred) ||
+              method.source->c_linkage || !single_method || !nominal_exception(*method.result.type)) return {};
+        } else if (site == CallSite::exception_source ||
+                   (site != CallSite::deferred &&
+                    ((!method.result.borrowed() && method.result.mode != ResultMode::value) ||
+                     (!scalar_type(*method.result.type) && *method.result.type != Type::void_type)))) return {};
         if (!single_method && !fixed_overload_inputs(extraction_, method, first ? *first : method)) return {};
         for (size_t i = 0; i < parameters.size(); ++i) {
           const auto &parameter = parameters[i];
@@ -4124,7 +4147,7 @@ class BodyExtraction {
 
     std::optional<ScalarCall> scalar_invocation(const Expression &expr, bool deferred = false) {
       if (!deferred)
-        if (auto ordinary = scalar_method_call(expr, false)) return ordinary;
+        if (auto ordinary = scalar_method_call(expr, CallSite::value)) return ordinary;
       if (expr.kind != Kind::call || expr.intrinsic || expr.has_here_body() || visible_local(expr.text) ||
           std::ranges::none_of(expr.children, [](const auto &argument) {
             return scalar_recipe_site(written_argument(*argument));
@@ -4133,7 +4156,7 @@ class BodyExtraction {
             return actual.kind == Kind::here_body || actual.spread || actual.checked_ref_argument;
           })) return {};
       if (deferred)
-        if (auto ordinary = scalar_method_call(expr, true)) return ordinary;
+        if (auto ordinary = scalar_method_call(expr, CallSite::deferred)) return ordinary;
 
       if (const auto *formal = find_here(expr)) {
         const auto &contract = *formal->contract;
@@ -5394,10 +5417,12 @@ class BodyExtraction {
         } else if (const auto *construction = std::get_if<PreparedConstruction>(&recipe.inputs)) {
           auto operation = construction->operation;
           if (const auto *fields = std::get_if<PendingFieldWrites>(&construction->operands)) {
-            if (fields->exception_capacity) {
-              const auto &capacity = values.at(*fields->exception_capacity).operation;
-              if (!capacity_completes(capacity, site.children.back()->at))
-                operation = abrupt_place(std::move(operation));
+            if (fields->exception_placement) {
+              const auto &placement = values.at(*fields->exception_placement).operation;
+              const auto &at = site.children.back()->at;
+              const bool completes = site.exception_placement == Expression::ExceptionPlacement::cause
+                  ? exception_cause_completes(placement, at) : capacity_completes(placement, at);
+              if (!completes) operation = abrupt_place(std::move(operation));
             }
             if (std::ranges::any_of(fields->writes, [&](size_t field) {
                   return values.at(field).operation.type == Type::never;

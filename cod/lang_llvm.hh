@@ -1012,22 +1012,20 @@ class LLVMEmission {
   struct OwnedException {
     llvm::Value *value{}, *owner{};
   };
+  struct PreparedExceptionCause {
+    llvm::Value *owner, *object;
+    llvm::AllocaInst *holder = nullptr;
+  };
   template <typename Initialize>
   OwnedException initialize_exception(const Location &at, size_t category, std::uint64_t origin,
                                       const Initialize &emit_fields, llvm::Value *capacity,
-                                      std::optional<size_t> named_cause = {}) {
+                                      std::optional<PreparedExceptionCause> cause = {}) {
     auto *layout = exception_layout(category);
     auto *size = llvm::ConstantExpr::getSizeOf(layout);
     const auto alignment = module_.getDataLayout().getABITypeAlign(layout).value();
-    llvm::Value *owner, *storage;
-    llvm::Value *object = integer(0), *cause = integer(0);
-    llvm::AllocaInst *source_holder = nullptr;
-    if (named_cause) {
-      source_holder = exception_holder_slots_.at(*named_cause);
-      owner = load(source_holder);
-      cause = b_.CreateAdd(exception_object_offset(*named_cause), integer(1));
-      storage = exception_storage(owner);
-      object = reserve_region_extent(storage, size, alignment, at);
+    llvm::Value *owner;
+    if (cause) {
+      owner = cause->owner;
     } else {
       auto *allocate = block("exception.allocate"), *insufficient = block("exception.capacity");
       b_.CreateCondBr(b_.CreateICmpULE(size, capacity), allocate, insufficient);
@@ -1043,19 +1041,19 @@ class LLVMEmission {
       b_.SetInsertPoint(unavailable);
       fail_path(ExceptionCategory::out_of_memory, at);
       b_.SetInsertPoint(initialize);
-      storage = exception_storage(owner);
     }
 
+    auto *source_holder = cause ? cause->holder : nullptr;
+    // A temporary supplies cleanup as soon as it arrives. A named source
+    // retains custody until publication, including through failed reservation.
+    Control construction{control_, source_holder ? nullptr : block("exception.abandoned")};
+    if (construction.exit) control_ = &construction;
+    auto *storage = exception_storage(owner);
+    auto *object = cause ? reserve_region_extent(storage, size, alignment, at) : integer(0);
     auto *address = region_address(storage, object, size);
     auto *payload = b_.CreateStructGEP(layout, address, 1);
-    auto *payload_layout = llvm::cast<llvm::StructType>(layout->getElementType(1));
-    if (source_holder) {
-      emit_fields(payload_layout, payload);
-      if (!reachable()) return {};
-    } else {
-      Control construction{control_, block("exception.abandoned")};
-      control_ = &construction;
-      emit_fields(payload_layout, payload);
+    emit_fields(llvm::cast<llvm::StructType>(layout->getElementType(1)), payload);
+    if (construction.exit) {
       control_ = construction.parent;
       auto *completed = reachable() ? block("exception.initialized") : nullptr;
       if (completed) b_.CreateBr(completed);
@@ -1065,11 +1063,13 @@ class LLVMEmission {
       if (!completed) return {};
       b_.SetInsertPoint(completed);
     }
+    if (!reachable()) return {};
 
     auto *header = b_.CreateStructGEP(layout, address, 0);
     b_.CreateStore(integer(category), b_.CreateStructGEP(exception_header_, header, 0));
     b_.CreateStore(integer(origin), b_.CreateStructGEP(exception_header_, header, 1));
-    b_.CreateStore(cause, b_.CreateStructGEP(exception_header_, header, 2));
+    auto *link = cause ? b_.CreateAdd(cause->object, integer(1)) : integer(0);
+    b_.CreateStore(link, b_.CreateStructGEP(exception_header_, header, 2));
     // The original holder remains readable during field preparation.
     if (source_holder) b_.CreateStore(null_pointer(), source_holder);
     auto *value = b_.CreateInsertValue(llvm::Constant::getNullValue(exception_), integer(category), exception_category);
@@ -1083,10 +1083,18 @@ class LLVMEmission {
   }
   OwnedException construct_braced_exception(const Expression &expr, size_t category) {
     llvm::Value *capacity = integer(COD_LANG_EXCEPTION_REGION_DEFAULT);
-    std::optional<size_t> named_cause;
+    std::optional<PreparedExceptionCause> cause;
     if (expr.exception_placement == Expression::ExceptionPlacement::cause) {
       const auto &source = ungrouped_expression(*expr.children.back());
-      named_cause = checked_.at(&source).exception_owner.value();
+      if (const auto named = checked_.at(&source).exception_owner) {
+        auto *holder = exception_holder_slots_.at(*named);
+        cause = PreparedExceptionCause{load(holder), exception_object_offset(*named), holder};
+      } else {
+        const auto temporary = emit_exception_source(source);
+        if (!reachable()) return {};
+        auto *value = unpack(temporary.value, program_->exception_type(0));
+        cause = PreparedExceptionCause{temporary.owner, b_.CreateExtractValue(value, exception_object)};
+      }
     } else if (expr.exception_placement == Expression::ExceptionPlacement::capacity) {
       const auto &input = *expr.children.back();
       auto *prepared = emit_expression(input);
@@ -1109,7 +1117,7 @@ class LLVMEmission {
         assign_place(b_.CreateStructGEP(layout, payload, index), convert_result(*initializer, input, value),
                      *initializer, &CheckedOperation::operand_type);
       }
-    }, capacity, named_cause);
+    }, capacity, cause);
   }
   void require(llvm::Value *condition, const Location &at, const std::string &message) {
     auto *good = block("numeric.valid"), *bad = block("numeric.failure");
@@ -3086,13 +3094,18 @@ class LLVMEmission {
       if (reachable()) prepared.value = pack(prepared.value, fact.operand_type);
       return prepared;
     }
+    if (fact.type == Type::never) {
+      emit_expression(expr);
+      return {};
+    }
     if (!fact.owns_exception_result) throw std::logic_error("unchecked owning exception source");
-    const auto arguments = prepare_arguments(expr);
+    std::vector<llvm::Value *> current_owners;
+    const auto arguments = prepare_arguments(expr, nullptr, &current_owners);
     if (!reachable()) return {};
     const auto method = program_->instances.at(*fact.callee).method;
     auto *owner = slot(b_.getPtrTy(), "exception.call.result");
     std::vector<llvm::Value *> here_sites;
-    auto *result = native_call(expr, methods_.at(method), method, arguments, &here_sites, {}, owner);
+    auto *result = native_call(expr, methods_.at(method), method, arguments, &here_sites, current_owners, owner);
     if (!here_sites.empty()) result = consume_here_transfer(result, here_sites, &fact, owner);
     auto *value = propagate(result);
     return {value, load(owner)};
