@@ -1035,14 +1035,15 @@ class ModuleBinder {
     const auto &nominal = module_names().types.at(sum.source->name);
     bool valid = true;
     for (auto &alternative : sum.alternatives) {
+      const bool positional = alternative.source->positional;
       std::set<std::string> names;
       for (const auto &field : alternative.source->fields) {
         const auto checked = check_schema_part(diagnostics, [&] {
-          if (!names.insert(field.name).second)
+          if (!positional && !names.insert(field.name).second)
             fail(field.at, "duplicate field '" + field.name + "' in '" + alternative.source->name.text + "'");
           auto type = resolve_type(field.type);
           const bool self_edge = field.declaration_kind == "ref" && type == nominal;
-          const bool text_place = type == Type::string &&
+          const bool text_place = !positional && type == Type::string &&
               (field.declaration_kind.empty() || field.declaration_kind == "val");
           if (!self_edge && ((!field.declaration_kind.empty() && field.declaration_kind != "val") ||
               (!scalar_type(type) && type.kind != Type::product && type.kind != Type::sum && !text_place)))

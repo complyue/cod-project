@@ -4759,11 +4759,13 @@ class LLVMEmission {
         auto *owner = fact.regional_storage ? selected_owner(expr) : nullptr;
         auto *address = allocate_aggregate(expr, layout.storage, owner);
         const auto items = expr.initializer_items();
+        const auto &alternative = program_->sums.at(constructor.sum).alternatives.at(constructor.alternative);
+        const bool positional = alternative.source->positional;
         for (size_t i = 0; i < fact.sum_initializers.size(); ++i) {
           const auto &item = *items[i];
-          const auto &input = *item.children.back();
+          const auto &input = positional ? item : *item.children.back();
           const auto index = fact.sum_initializers[i];
-          const auto &member = program_->sums.at(constructor.sum).alternatives.at(constructor.alternative).fields.at(index);
+          const auto &member = alternative.fields.at(index);
           const auto &type = member.type;
           auto *field = sum_field_address(address, constructor, index, fact.regional_storage);
           if (member.direct_text_place()) {
@@ -4775,7 +4777,11 @@ class LLVMEmission {
           auto *value = emit_expression(input, aggregate ? Projection::target : Projection::value);
           if (!reachable()) return nullptr;
           if (aggregate) b_.CreateCall(bits_transfer(type), {field, checked_address(value, input, input.at)});
-          else assign_place(field, convert_result(item, input, value), item, &CheckedOperation::operand_type);
+          else {
+            const auto &source = checked_.at(&input).type;
+            if (source != type) value = convert_value(value, source, type);
+            store_place(field, value, StorageFormat{type});
+          }
         }
         const auto tag = layout.alternatives.at(constructor.alternative).tag;
         b_.CreateStore(integer(tag), b_.CreateStructGEP(layout.storage, address, 0));

@@ -182,24 +182,38 @@ struct CaseField {
 template <typename Resolve>
 std::vector<CaseField> bind_case_fields(const CheckedProgram &program, const Expression &arm,
                                       const CheckedSum::Alternative &alternative, Resolve resolve) {
+  const auto &header = *arm.receiving;
+  const bool positional = alternative.source->positional;
+  if (!header.items.empty() && (header.shape == ReceivingHeader::Shape::ordered) != positional)
+    fail(arm.at, positional ? "positional sum fields require positional case receivers" :
+                             "labeled sum fields require labeled case receivers");
+  if (positional && header.items.size() != alternative.fields.size())
+    fail(arm.at, "a positional case reception must account for every field");
+
   std::vector<CaseField> result;
-  for (const auto &item : arm.receiving->items) {
-    const auto found = std::ranges::find_if(alternative.fields, [&](const auto &field) {
-      return field.source->name == item.selector;
-    });
-    if (found == alternative.fields.end())
-      fail(item.at, "unknown field '" + item.selector + "' of '" + alternative.source->name.text + "'");
-    const auto type = item.annotation ? resolve(*item.annotation) : found->type;
-    const auto ordinal = static_cast<size_t>(found - alternative.fields.begin());
-    if (found->direct_text_place()) {
+  for (size_t index = 0; index < header.items.size(); ++index) {
+    const auto &item = header.items[index];
+    if (item.skipped) continue;
+    size_t ordinal = index;
+    if (!positional) {
+      const auto found = std::ranges::find_if(alternative.fields, [&](const auto &field) {
+        return field.source->name == item.selector;
+      });
+      if (found == alternative.fields.end())
+        fail(item.at, "unknown field '" + item.selector + "' of '" + alternative.source->name.text + "'");
+      ordinal = static_cast<size_t>(found - alternative.fields.begin());
+    }
+    const auto &field = alternative.fields[ordinal];
+    const auto type = item.annotation ? resolve(*item.annotation) : field.type;
+    if (field.direct_text_place()) {
       if (item.declaration_kind != "ref" || item.operation != "=" || type != Type::string)
         implementation_gap(item.at, "a direct String payload needs a fresh String reference reception");
       result.push_back({ordinal, type, true});
       continue;
     }
-    if (item.declaration_kind != "val" || item.operation != "<-" || !item.owner.empty())
+    if (item.declaration_kind != "val" || (!positional && item.operation != "<-") || !item.owner.empty())
       implementation_gap(item.at, "sum case reception outside a fresh direct bits value");
-    bits_payload_type(program, found->type, type, item.at);
+    bits_payload_type(program, field.type, type, item.at);
     result.push_back({ordinal, type, item.read_only || item.fixed_binding});
   }
   return result;

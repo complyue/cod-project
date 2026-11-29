@@ -265,6 +265,7 @@ class BodyExtraction {
   };
   struct PendingFieldWrites {
     std::vector<size_t> writes;
+    std::vector<std::pair<size_t, size_t>> positional_operands;
     std::optional<ExceptionInitializerOperands> initializer;
     std::optional<size_t> exception_placement = {};
     const char *missing_field_error = nullptr;
@@ -3519,6 +3520,36 @@ class BodyExtraction {
       return type;
     }
 
+    CheckedOperation bind_positional_sum(const Expression &expr, const CheckedSum::Alternative &alternative,
+                                         CheckedOperation operation, ConstructionBinding *binding) {
+      const auto items = expr.initializer_items();
+      expect(expr.construction_initializer()->initializer_syntax != Expression::InitializerSyntax::statements,
+             expr.at, "positional sum initializers use comma-separated operands");
+      expect(items.size() == alternative.fields.size(), expr.at,
+             "a positional sum initializer needs one operand per field");
+      for (size_t ordinal = 0; ordinal < items.size(); ++ordinal) {
+        const auto &item = *items[ordinal];
+        expect(!item.initializer_field_label(), item.at, "a positional sum initializer cannot name a field");
+        const auto &type = alternative.fields[ordinal].type;
+        expect(declarations().bits_payload(type), item.at, "seed needs a finite-bits positional field");
+        BoundOperand source;
+        if (binding && scalar_type(type) && scalar_recipe_site(item))
+          source = bind_scalar_value(item, binding->recipes);
+        else if (inline_aggregate_type(type))
+          source = binding ? bind_payload_operand(item, binding->recipes) : BoundOperand{&bits_copy_operand(item)};
+        else source = &extract(item);
+        operation.sum_initializers.push_back(ordinal);
+        if (const auto *pending = std::get_if<size_t>(&source)) {
+          std::get<PendingFieldWrites>(binding->operands).positional_operands.emplace_back(ordinal, *pending);
+          continue;
+        }
+        const auto &ready = *std::get<const CheckedOperation *>(source);
+        if (ready.type == Type::never) return abrupt_place(std::move(operation));
+        takes_complete_value(item, ready, type);
+      }
+      return operation;
+    }
+
     CheckedOperation make(const Expression &expr, AggregateTarget target = AggregateTarget::object,
                           ConstructionBinding *binding = nullptr, const std::string &contextual_owner = {}) {
       CheckedOperation op;
@@ -3540,6 +3571,8 @@ class BodyExtraction {
                  expr.at, "seed needs a placed destination for a sum with direct String fields");
         op = aggregate_construction(Type{Type::sum, sum.source->name, selected.sum}, owner, target, expr.at);
         op.sum_constructor = selected;
+        if (arm.source->positional)
+          return bind_positional_sum(expr, arm, std::move(op), binding);
         std::set<size_t> supplied;
         for (const auto &item : expr.initializer_items()) {
           const auto *label = item->initializer_field_label();
@@ -3564,6 +3597,9 @@ class BodyExtraction {
                                "sum construction has a field without an initializer", binding);
         return op;
       }
+      if (const auto *initializer = expr.construction_initializer();
+          initializer && initializer->initializer_syntax == Expression::InitializerSyntax::comma_list)
+        fail(initializer->at, "a comma-separated make-by-init list requires a positional sum alternative");
       const auto type = construction_type(expr);
       if (scalar_type(type)) return make_scalar(expr, type);
       const bool builder = declarations().builder_type(type);
@@ -4956,7 +4992,7 @@ class BodyExtraction {
           const auto &field = alternative.fields.at(saved.field);
           const bool text = field.direct_text_place();
           const auto owner = text ? single_owner(*scan.view, receiver.at) : 0;
-          const auto &written_owner = arm.receiving->items[i].owner;
+          const auto &written_owner = receiver.owner_name;
           if (text && !written_owner.empty() && named_owner(written_owner, receiver.at) != owner)
             fail(receiver.at, "String reception requires the subject's actual owner");
           const auto local = declare(receiver.at, receiver.text, saved.type, !text, saved.read_only,
@@ -6673,6 +6709,18 @@ class BodyExtraction {
                   return values.at(field).operation.type == Type::never;
                 }))
               operation = abrupt_place(std::move(operation));
+            if (operation.type != Type::never && !fields->positional_operands.empty()) {
+              const auto constructor = *operation.sum_constructor;
+              const auto &alternative = program.sums.at(constructor.sum).alternatives.at(constructor.alternative);
+              for (const auto &[ordinal, input] : fields->positional_operands) {
+                const auto &source = values.at(input).operation;
+                if (source.type == Type::never) {
+                  operation = abrupt_place(std::move(operation));
+                  break;
+                }
+                takes_payload(program, source, alternative.fields[ordinal].type, site.initializer_items()[ordinal]->at);
+              }
+            }
             if (operation.type != Type::never && fields->missing_field_error)
               implementation_gap(site.at, fields->missing_field_error);
           } else if (const auto *region = std::get_if<PendingRegionRoots>(&construction->operands)) {

@@ -374,6 +374,7 @@ struct Expression {
                     exception_binding, make_exception, rethrow, case_expression, case_arm, string_literal,
                     case_break, case_fallthrough, case_failure, empty_pack, syntax_error };
   enum class ExceptionPlacement { default_region, capacity, cause, catch_tip };
+  enum class InitializerSyntax { single_or_empty, statements, comma_list };
   Kind kind;
   Location at;
   std::string text;
@@ -402,6 +403,7 @@ struct Expression {
   std::vector<std::unique_ptr<Expression>> case_bindings;
   std::unique_ptr<PipelineEndpoints> endpoints = {};
   bool initializer_block = false;
+  InitializerSyntax initializer_syntax = InitializerSyntax::single_or_empty;
   SourceSpan span = {};
   bool constructor_arguments = false;
   bool construction_type_query = false;
@@ -487,6 +489,7 @@ struct ReceivingItem {
   std::string declaration_kind, owner, operation, selector;
   std::optional<Type> annotation;
   bool fixed_binding = false, read_only = false;
+  bool skipped = false;
 };
 struct ReceivingHeader {
   enum class Shape { ordered, single, labelled } shape;
@@ -521,6 +524,7 @@ struct SumAlternative {
   Token name;
   std::vector<Parameter> fields;
   SourceSpan span;
+  bool positional;
 };
 struct Form {
   enum class Kind { symbol, symbol_from, function, procedure, data, sum_data, region_definition, array, unit, using_units, global,
@@ -995,16 +999,40 @@ class Parser {
     return fields;
   }
 
+  bool starts_labeled_sum_fields() const {
+    size_t next = 1;
+    if (tokens_[cursor_ + next].kind == TokenKind::multiline_string) ++next;
+    if (is("const", next)) ++next;
+    if (is("val", next) || is("ref", next) || is("ptr", next)) ++next;
+    return tokens_[cursor_ + next].kind == TokenKind::identifier && is(":", next + 1);
+  }
+
+  std::vector<Parameter> parse_positional_sum_fields() {
+    std::vector<Parameter> fields;
+    expect("{");
+    while (!take("}")) {
+      skip_member_doclet();
+      const auto at = peek().at;
+      auto type = parse_type();
+      if (type == Type::void_type) fail(at, "a positional sum field must have a value type");
+      fields.push_back({{}, std::move(type), at, false, {}});
+      if (!is("}")) expect(",");
+    }
+    return fields;
+  }
+
   void parse_sum_alternatives(Form &form) {
     do {
       skip_member_doclet();
       auto name = ordinary_name();
       const auto first = name.at.span.first;
-      auto fields = parse_data_fields();
+      if (!is("{")) fail(peek().at, "expected a sum payload in braces");
+      const bool positional = !is("}", 1) && !starts_labeled_sum_fields();
+      auto fields = positional ? parse_positional_sum_fields() : parse_data_fields();
       const auto past = tokens_[cursor_ - 1].at.span.past;
-      form.sum_alternatives.push_back({std::move(name), std::move(fields), {first, past}});
+      form.sum_alternatives.push_back({std::move(name), std::move(fields), {first, past}, positional});
     } while (take("|"));
-    expect(";");
+    take(";");
   }
 
   Token ordinary_name(bool lexical_value = false) {
@@ -1630,7 +1658,7 @@ class Parser {
     ReceivingItem item{name.text, name.at, std::move(kind), {}, {}, {}, {}, fixed};
     if (take(":")) {
       item.read_only = take("const");
-      if (!item.read_only || (!is("=") && !is("<-") && !is(",") && !is(")") && !is("in")))
+      if (!item.read_only || (!is("=") && !is("<-") && !is(",") && !is(")") && !is("}") && !is("in")))
         item.annotation = parse_type();
     }
     if (take("in")) item.owner = ordinary_name().text;
@@ -1658,6 +1686,7 @@ class Parser {
   static void validate_receivers(const ReceivingHeader &header) {
     std::map<std::string, bool> names;
     for (const auto &item : header.items) {
+      if (item.skipped) continue;
       const bool fresh = item.operation.empty() || !item.declaration_kind.empty();
       if (const auto [found, inserted] = names.emplace(item.name, fresh); !inserted && (fresh || found->second))
         fail(item.at, "conflicting receiving destination '" + item.name + "'");
@@ -1889,14 +1918,31 @@ class Parser {
   }
   void case_reception(Expression &arm) {
     ReceivingHeader reception;
-    labelled_receiving(reception);
+    reception.shape = ReceivingHeader::Shape::labelled;
+    expect("{");
+    while (!take("}")) {
+      ReceivingItem item;
+      if (is("_") && (is(",", 1) || is("}", 1))) {
+        item.at = expect("_").at;
+        item.skipped = true;
+      } else item = receiving_item(false, false);
+      const auto shape = item.operation.empty() ? ReceivingHeader::Shape::ordered : ReceivingHeader::Shape::labelled;
+      if (reception.items.empty()) reception.shape = shape;
+      if (reception.shape != shape) fail(item.at, "cannot mix positional and labeled case receivers");
+      if (shape == ReceivingHeader::Shape::labelled)
+        item.selector = is(",") || is("}") ? item.name : ordinary_name().text;
+      reception.items.push_back(std::move(item));
+      if (!is("}")) expect(",");
+    }
     validate_receivers(reception);
     for (const auto &item : reception.items) {
+      if (item.skipped) continue;
       auto binding = make(Expression::Kind::pointer, Token{TokenKind::identifier, item.name, item.at});
       binding->annotation = item.annotation;
       binding->declaration_kind = item.declaration_kind;
       binding->fixed_binding = item.fixed_binding;
       binding->read_only = item.read_only;
+      binding->owner_name = item.owner;
       arm.case_bindings.push_back(std::move(binding));
     }
     arm.receiving = std::make_shared<ReceivingHeader>(std::move(reception));
@@ -2125,7 +2171,7 @@ class Parser {
         if (expr->constructor_arguments) return expr;
         if (!is("{")) return expr;
         expr->initializer_block = true;
-        expr->children.push_back(block(true));
+        expr->children.push_back(block(true, true));
         return expr;
       }
       field_initializers(*expr);
@@ -2551,9 +2597,9 @@ class Parser {
     }
     return left;
   }
-  Expr block(bool initializer = false) {
+  Expr block(bool initializer = false, bool allow_positional = false) {
     const ParseEntry entry(recursion_, peek().at, "a block");
-    return finish(block_impl(initializer));
+    return finish(block_impl(initializer, allow_positional));
   }
   bool starts_block_item() const {
     switch (peek().kind) {
@@ -2566,7 +2612,7 @@ class Parser {
       return false;
     }
   }
-  Expr block_impl(bool initializer) {
+  Expr block_impl(bool initializer, bool allow_positional) {
     auto result = make(Expression::Kind::block, expect("{"));
     result->scoped = is("{") && peek().at.span.first == result->at.span.past;
     if (initializer && result->scoped) fail(result->at, "use an ordinary initializer block after make");
@@ -2591,7 +2637,23 @@ class Parser {
         record_fault({peek().at, "unterminated scope"});
         return result;
       }
-      if (take(";") || is("}")) continue;
+      if (allow_positional && result->children.size() == 1 && take(",")) {
+        if (result->children.front()->initializer_field_label())
+          fail(result->children.front()->at, "labeled initializer writes require a block");
+        result->initializer_syntax = Expression::InitializerSyntax::comma_list;
+        while (!is("}") && peek().kind != TokenKind::end) {
+          if (starts_field_initializer()) fail(peek().at, "a positional initializer cannot name a field");
+          result->children.push_back(initializer_operand());
+          if (!take(",")) break;
+        }
+        expect("}");
+        return result;
+      }
+      if (take(";")) {
+        if (allow_positional) result->initializer_syntax = Expression::InitializerSyntax::statements;
+        continue;
+      }
+      if (is("}")) continue;
       if (!initializer &&
           (result->children.back()->ordinary_braced_if() || result->children.back()->braced_ref_group()) &&
           starts_block_item()) continue;
