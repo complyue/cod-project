@@ -3451,7 +3451,9 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
             # A planner can return a status or a site index while filling one
             # finite-bits row table from its checked source workspaces.
             row_plan <- result_kind == builtin_u64() && readonly_arrays != 0u64 &&
-                writable_arrays == 1u64 && writable_record_array && writable_records == 0u64;
+                writable_arrays == 1u64 && writable_record_array &&
+                (writable_records == 0u64 ||
+                 (writable_records == 1u64 && !reads_record && readonly_bytes && readonly_arrays > 1u64));
             # Text completion updates already initialized outcome and view
             # tables. It publishes no result value or scalar place effect.
             table_updates <- result_kind == builtin_void() && !reads_record && readonly_arrays != 0u64 &&
@@ -3478,8 +3480,13 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
                 };
                 return
             };
-            publication_signature <- (scalar_loans == 1u64 && result_kind == builtin_bool() && !reads_record &&
-                writable_record_array &&
+            # Measuring and staging selections borrow the parse and tables.
+            # Staging additionally writes the checked selection prefix.
+            publication_signature <- (scalar_loans == 1u64 && result_kind == builtin_bool() && reads_record &&
+                readonly_arrays > 1u64 && writable_records == 1u64 &&
+                (writable_arrays == 0u64 ||
+                 (readonly_bytes && writable_arrays == 1u64 && writable_sum_array))) ||
+                (scalar_loans == 1u64 && result_kind == builtin_bool() && !reads_record && writable_record_array &&
                 ((readonly_arrays != 0u64 && writable_arrays == 1u64 && writable_records == 0u64) ||
                  (readonly_bytes && writable_arrays == 2u64 && writable_records == 1u64 &&
                     (readonly_arrays == 5u64 || (readonly_arrays == 8u64 && writable_sum_array))))) ||

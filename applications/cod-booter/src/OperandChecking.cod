@@ -1968,7 +1968,12 @@ func receipt_loan_signature(nodes:const ExprNodes in N, links:const NameWork in 
                                 return false
                         }
                     } else {
-                        if (owner_constraint_syntax(nodes, facts[parameter].owner) != ReadonlyOwnerConstraint)
+                        # A readonly array view can share the writable owner
+                        # of another loan. Actual owner access is checked at
+                        # each written argument, separately from target access.
+                        if (owner_constraint_syntax(nodes, facts[parameter].owner) != ReadonlyOwnerConstraint &&
+                            !(scoped_procedure && mixed_aggregate_loan && kind == source_array_loan() &&
+                              owner_constraint_syntax(nodes, facts[parameter].owner) == WritableOwnerConstraint))
                             return false
                     }
                 }
