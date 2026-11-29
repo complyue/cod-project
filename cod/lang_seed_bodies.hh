@@ -262,6 +262,12 @@ class BodyExtraction {
     std::map<size_t, CallCompletions::Guard> unresolved_supplies = {};
   };
 
+  struct ReplayCleanup {
+    const Expression *action = nullptr;
+    bool opaque = false;
+    auto operator<=>(const ReplayCleanup &) const = default;
+  };
+
   struct ReplayPath {
     SymbolBindings supplied;
     std::map<size_t, size_t> local;
@@ -270,6 +276,7 @@ class BodyExtraction {
     CallCompletions::Guard guard = 0;
     bool complete_selectors = true;
     std::map<const Expression *, ReplayRegistration> registered;
+    ReplayCleanup cleanup = {};
 
     std::optional<size_t> selected(size_t symbol) const {
       const auto found = local.find(symbol);
@@ -716,6 +723,7 @@ class BodyExtraction {
     std::map<const Expression *, std::vector<DrainArrival>> drain_inputs;
     bool drain_inputs_complete = false;
     std::optional<ReplayDepartures> completions;
+    std::map<const Expression *, ReplayDepartures> deferred_completions;
     std::optional<CallCompletions::Guard> unrepresented_completion;
     SymbolBindings installed_selectors;
     std::optional<Outline> outline;
@@ -1587,6 +1595,7 @@ class BodyExtraction {
       NamedArmResult named_result = NamedArmResult::none;
       ReplayPaths registration_paths = {};
       std::optional<ProtectedReplay> replay = {};
+      bool completes_defer = false;
     };
     struct ConditionalBlock {
       ConditionalStatement statement;
@@ -1741,12 +1750,23 @@ class BodyExtraction {
           (tracks_call_completions(*method_) || native_callback_receiver(*method_)));
     }
 
+    bool tracks_deferred_exit(const Expression &site) const {
+      return method_ && native_callback_receiver(*method_) && site.binding != "fallback" && !in_iteration();
+    }
+
+    bool collecting_deferred_exits() const {
+      return replay_defer_block_ && tracks_deferred_exit(*replay_defer_block_);
+    }
+
+    void record_unrepresented_completion(CallCompletions::Guard reached) {
+      auto &prior = body_.unrepresented_completion;
+      prior = prior ? extraction_.completion_guards_.either(*prior, reached) : reached;
+    }
+
     void record_unrepresented_completion() {
       if (!tracks_exits()) return;
-      if (const auto reached = reaching_guard()) {
-        auto &prior = body_.unrepresented_completion;
-        prior = prior ? extraction_.completion_guards_.either(*prior, *reached) : *reached;
-      }
+      if (collecting_deferred_exits()) record_open_replay_departure();
+      else if (const auto reached = reaching_guard()) record_unrepresented_completion(*reached);
     }
 
     void record_symbol_need(size_t symbol) {
@@ -5624,6 +5644,7 @@ class BodyExtraction {
         const auto prior = std::ranges::find_if(first, [&](const ReplayPath &alternative) {
           return path.local == alternative.local && path.pins == alternative.pins &&
               path.suspended == alternative.suspended && path.complete_selectors == alternative.complete_selectors &&
+              path.cleanup == alternative.cleanup &&
             (path.supplied == alternative.supplied ||
              (path.guard == alternative.guard && path.registered.empty() && alternative.registered.empty()));
         });
@@ -5772,21 +5793,26 @@ class BodyExtraction {
     const Expression &enter_protected_clause(ProtectedBlock &state) {
       const auto &clause = *state.statement->children[state.clause];
       const bool deferred = state.statement->kind == Kind::deferred;
-      if (!state.replay)
+      if (!state.replay) {
         state.replay.emplace(ProtectedReplay{std::exchange(replay_departures_, std::nullopt), {}, {}});
-      if (deferred) forget_replay_paths();
-      else replay_departures_.emplace();
+        if (deferred) {
+          state.completes_defer = tracks_deferred_exit(*state.statement);
+          forget_replay_paths();
+        }
+      }
+      if (!deferred || state.completes_defer) replay_departures_.emplace();
+      else forget_replay_paths();
       if (state.clause == 0) {
         if (state.statement->children.size() > 1) ++protected_depth_;
         return clause;
       }
       supplied_ = state.incoming;
       if (clause.kind == Kind::block) {
-        if (!deferred) replay_paths_ = suspend_replay_arrivals(*state.replay);
+        if (!deferred || state.completes_defer) replay_paths_ = suspend_replay_arrivals(*state.replay);
         return clause;
       }
       enter_catch(clause);
-      if (!deferred)
+      if (!deferred || state.completes_defer)
         replay_paths_ = catch_replay_arrivals(*state.replay, body_.instance.operations.at(&clause).type.identity);
       return *clause.children.front();
     }
@@ -5794,11 +5820,11 @@ class BodyExtraction {
     void leave_protected_clause(ProtectedBlock &state, const CheckedOperation &result, bool discard_result = false) {
       const auto &clause = *state.statement->children[state.clause];
       const bool handler = state.clause != 0 && clause.kind != Kind::block;
-      if (!discard_result) {
+      if (!discard_result || state.completes_defer) {
         auto &replay = *state.replay;
         if (state.clause == 0 || handler) {
           if (result.type != Type::never) {
-            state.normal_arms.push_back(&result);
+            if (!discard_result) state.normal_arms.push_back(&result);
             replay.normal = join_replay_paths(std::move(replay.normal), std::move(replay_paths_));
           }
           if (handler) add_departures(replay.outgoing, std::move(*replay_departures_));
@@ -5868,6 +5894,15 @@ class BodyExtraction {
       return complete_protected_result(declarations(), state);
     }
 
+    void finish_deferred_exits(ProtectedBlock &state) {
+      auto &replay = *state.replay;
+      replay_departures_ = std::move(replay.parent);
+      if (!state.completes_defer) return;
+      add_departures(replay.outgoing, std::move(replay.arrivals));
+      add_departure(replay.outgoing, {ReplayCompletion::normal}, std::move(replay.normal));
+      body_.deferred_completions.emplace(state.statement, std::move(replay.outgoing));
+    }
+
     CheckedOperation try_statement(const Expression &expr) {
       const bool deferred = expr.kind == Kind::deferred;
       ProtectedBlock state{&expr, supplied_, first_protected_clause(expr)};
@@ -5877,7 +5912,7 @@ class BodyExtraction {
         leave_protected_clause(state, result, deferred);
       }
       if (!deferred) return protected_result(std::move(state));
-      replay_departures_ = std::move(state.replay->parent);
+      finish_deferred_exits(state);
       return {};
     }
 
@@ -5898,17 +5933,50 @@ class BodyExtraction {
       else {
         op.repeated_defer = repeated_registration_;
         body_.instance.has_deferred_actions = true;
-        record_unrepresented_completion();
+        if (method_ && native_callback_receiver(*method_)) {
+          const bool represented = body_.deferred_completions.contains(&site);
+          for (auto &path : replay_paths_) {
+            if (represented && !path.cleanup.action && !path.cleanup.opaque) path.cleanup.action = &site;
+            else {
+              path.cleanup = {nullptr, true};
+              record_unrepresented_completion(path.guard);
+            }
+          }
+        } else record_unrepresented_completion();
         if (tracks_defer_inputs() && !in_iteration())
           for (auto &path : replay_paths_) path.registered.insert_or_assign(&site, ReplayRegistration{path.guard});
       }
       return op;
     }
 
+    bool prepared_deferred_relay(const CheckedOperation &call) const {
+      if (!method_ || !native_callback_receiver(*method_) || in_iteration() ||
+          !call.callee || call.here_arguments.size() != 1) return false;
+      const auto *forwarded = std::get_if<CheckedOperation::ForwardedHere>(&call.here_arguments.front());
+      if (!forwarded || forwarded->input != 0) return false;
+      const auto &callee = extraction_.bodies_.at(*call.callee);
+      return !callee.outline && native_callback_receiver(extraction_.method(callee.instance.method));
+    }
+
+    void collect_prepared_deferred_exit(const Expression &site, const CheckedOperation &call) {
+      if (!tracks_deferred_exit(site) || !prepared_deferred_relay(call)) return;
+      auto entry = replay_paths_;
+      auto body_exits = std::exchange(replay_departures_, ReplayDepartures{});
+      if (record_relay_completion(*site.children.front(), call)) {
+        record_replay_departure({ReplayCompletion::normal}, replay_paths_);
+        body_.deferred_completions.emplace(&site, std::move(*replay_departures_));
+      }
+      replay_departures_ = std::move(body_exits);
+      replay_paths_ = std::move(entry);
+    }
+
     CheckedOperation finish_deferred_call(const Expression &site, const CheckedOperation &prepared) {
       CheckedOperation result;
       if (prepared.type == Type::never) result.type = Type::never;
-      else result = deferred_registration(site);
+      else {
+        collect_prepared_deferred_exit(site, prepared);
+        result = deferred_registration(site);
+      }
       return remember(site, std::move(result));
     }
 
@@ -8705,7 +8773,8 @@ class BodyExtraction {
                      body.at, "seed needs a direct supplier-deferred call without here operands");
               require_supplier_defer_arguments(body, *invocation);
             }
-            remember(body, std::move(*invocation), true);
+            const auto &prepared = remember(body, std::move(*invocation), true);
+            collect_prepared_deferred_exit(expr, prepared);
           }
         }
         return deferred_registration(expr);
@@ -8935,8 +9004,9 @@ class BodyExtraction {
         require_exit(replay_paths_, {target, {{CallExit::normal}, {CallExit::supplier_break}, {CallExit::open}}});
         return true;
       }
-      if (!method_ || deferred_binding_limit_ || !native_callback_receiver(*method_) ||
-          std::get<CheckedOperation::ForwardedHere>(actual).input != 0) return false;
+      if (!method_ || (deferred_binding_limit_ && !collecting_deferred_exits()) ||
+          !native_callback_receiver(*method_) || std::get<CheckedOperation::ForwardedHere>(actual).input != 0)
+        return false;
       const auto &callee = extraction_.bodies_.at(*op.callee);
       if (callee.outline || !native_callback_receiver(extraction_.method(callee.instance.method))) return false;
 
@@ -9031,7 +9101,8 @@ class BodyExtraction {
           if (const auto *literal = std::get_if<CheckedOperation::SuppliedHere>(&op.here_arguments.front())) {
             record_call_failures({literal->instance});
             record_here_transfer({literal->instance}, CallExit::supplier_return, ReplayCompletion::returned);
-          } else if (!deferred_binding_limit_ && method_ && native_callback_receiver(*method_) &&
+          } else if ((!deferred_binding_limit_ || collecting_deferred_exits()) &&
+                     method_ && native_callback_receiver(*method_) &&
                      std::get<CheckedOperation::ForwardedHere>(op.here_arguments.front()).input == 0) {
             const CallCompletions::Subject formal{id_, CallCompletions::Subject::formal_exit};
             record_call_failures(formal);
@@ -9060,6 +9131,9 @@ class BodyExtraction {
           record_exception_departure(ExceptionCategory::out_of_memory);
         return;
       }
+      // The selected descriptor and handle operands are already prepared.
+      // Its invocation contributes exits only at the receiver's drain.
+      if (prepared_defer && prepared_deferred_relay(op)) return;
       if (prepared_defer && (op.invokes_here || op.callee) &&
           std::ranges::all_of(op.arguments, [](const CheckedArgument &argument) {
             return argument.mode == ArgumentMode::value && scalar_type(argument.type);
@@ -9803,7 +9877,7 @@ class BodyExtraction {
       }
       const auto &statement = *state.statement;
       if (deferred) {
-        replay_departures_ = std::move(state.replay->parent);
+        finish_deferred_exits(state);
         if (!state.registration_supplies) return nullptr;
         discarded_defer_block_ = nullptr;
         deferred_binding_limit_.reset();
@@ -10476,15 +10550,88 @@ class BodyExtraction {
     }
   }
 
+  template<typename Use>
+  void visit_completion_exits(const ReplayDepartures &departures, const SymbolBindings &categories, Use use) {
+    const auto types = std::span(declarations_.declarations_.exception_types);
+    for (const auto &[exit, paths] : departures) {
+      if (exit.call_failure()) {
+        const auto kind = exit.failure_kind();
+        for (const auto category : categories) {
+          if (std::ranges::any_of(exit.prior_catches, [&](size_t prior) {
+                return matches_failure(types, category, prior);
+              })) continue;
+          const auto fact = completion_guards_.test({exit.source, {{kind, category}}});
+          for (const auto &path : paths)
+            use(path, CallExit{kind, category}, false, completion_guards_.both(path.guard, fact));
+        }
+        continue;
+      }
+      const auto outcome = exit.kind == ReplayCompletion::thrown ? CallExit{CallExit::thrown, exit.category}
+          : exit.kind == ReplayCompletion::open ? CallExit{CallExit::open}
+          : exit.kind == ReplayCompletion::supplier_open ? CallExit{CallExit::supplier_open}
+          : exit.kind == ReplayCompletion::fatal ? CallExit{CallExit::fatal}
+          : exit.kind == ReplayCompletion::supplier_return ? CallExit{CallExit::supplier_return}
+          : exit.kind == ReplayCompletion::supplier_break ? CallExit{CallExit::supplier_break}
+          : CallExit{CallExit::normal};
+      for (const auto &path : paths)
+        use(path, outcome, exit.kind == ReplayCompletion::returned, path.guard);
+    }
+  }
+
+  struct DeferredExit {
+    CallExit outcome;
+    bool returns;
+    CallCompletions::Guard reached;
+  };
+
+  static bool protected_supplier_exit(CallExit exit) {
+    return exit.kind == CallExit::supplier_return || exit.kind == CallExit::supplier_break ||
+        exit.kind == CallExit::supplier_thrown || exit.kind == CallExit::supplier_open;
+  }
+
+  template<typename Publish>
+  static void finish_single_defer(CallExit pending, const DeferredExit &action, Publish publish) {
+    switch (action.outcome.kind) {
+    case CallExit::normal:
+      publish(action.returns && pending.kind != CallExit::fatal && !protected_supplier_exit(pending)
+                  ? action.outcome : pending);
+      break;
+    case CallExit::thrown:
+      // An ordinary escaping action failure is queued. For a single
+      // residual the aggregate extent is representable, but allocation
+      // can still fail. A fatal incoming completion takes precedence.
+      if (pending.kind == CallExit::fatal) publish(pending);
+      else {
+        publish({CallExit::thrown, deferred_aggregate_id});
+        publish({CallExit::thrown, exception_id(ExceptionCategory::out_of_memory)});
+      }
+      break;
+    case CallExit::open:
+      publish(action.outcome);
+      publish(pending);
+      break;
+    default:
+      // Fatal exits and protected supplier transfers keep their own kind.
+      publish(action.outcome);
+    }
+  }
+
   CallCompletions::Completed complete_call_exits() {
     SymbolBindings categories;
-    for (const auto &body : bodies_)
-      if (const auto &exits = body.completions)
-        for (const auto &[exit, paths] : *exits)
-          if (exit.kind == ReplayCompletion::thrown) categories.insert(exit.category);
+    const auto add_categories = [&](const ReplayDepartures &departures) {
+      for (const auto &[exit, paths] : departures)
+        if (exit.kind == ReplayCompletion::thrown) categories.insert(exit.category);
+    };
+    for (const auto &body : bodies_) {
+      if (body.completions) add_categories(*body.completions);
+      for (const auto &[site, departures] : body.deferred_completions) add_categories(departures);
+      if (!body.deferred_completions.empty()) {
+        categories.insert(deferred_aggregate_id);
+        categories.insert(exception_id(ExceptionCategory::out_of_memory));
+      }
+    }
 
     std::vector<CallCompletions::Rule> rules;
-    const auto types = std::span(declarations_.declarations_.exception_types);
     std::vector<size_t> body_rules;
     body_rules.reserve(bodies_.size() + 1);
     for (size_t id = 0; id < bodies_.size(); ++id) {
@@ -10496,33 +10643,27 @@ class BodyExtraction {
         rules.push_back({{{id}, {CallExit::open}}, {}});
         continue;
       }
-      if (const auto pending = bodies_[id].unrepresented_completion) {
+      if (const auto pending = body.unrepresented_completion) {
         rules.push_back({{{id}, {CallExit::normal}}, *pending});
         rules.push_back({{{id}, {CallExit::open}}, *pending});
       }
-      for (const auto &[exit, paths] : *exits) {
-        if (exit.call_failure()) {
-          const auto kind = exit.failure_kind();
-          for (const auto category : categories) {
-            if (std::ranges::any_of(exit.prior_catches, [&](size_t prior) {
-                  return matches_failure(types, category, prior);
-                })) continue;
-            for (const auto &path : paths) {
-              const auto fact = completion_guards_.test({exit.source, {{kind, category}}});
-              rules.push_back({{{id}, {kind, category}}, completion_guards_.both(path.guard, fact)});
-            }
-          }
-        } else {
-          const auto outcome = exit.kind == ReplayCompletion::thrown ? CallExit{CallExit::thrown, exit.category}
-              : exit.kind == ReplayCompletion::open ? CallExit{CallExit::open}
-              : exit.kind == ReplayCompletion::supplier_open ? CallExit{CallExit::supplier_open}
-              : exit.kind == ReplayCompletion::fatal ? CallExit{CallExit::fatal}
-              : exit.kind == ReplayCompletion::supplier_return ? CallExit{CallExit::supplier_return}
-              : exit.kind == ReplayCompletion::supplier_break ? CallExit{CallExit::supplier_break}
-              : CallExit{CallExit::normal};
-          for (const auto &path : paths) rules.push_back({{{id}, outcome}, path.guard});
-        }
+      std::map<const Expression *, std::vector<DeferredExit>> actions;
+      for (const auto &[site, departures] : body.deferred_completions) {
+        auto &action = actions[site];
+        visit_completion_exits(departures, categories, [&](const auto &, CallExit outcome, bool returns, auto reached) {
+          action.push_back({outcome, returns, reached});
+        });
       }
+      visit_completion_exits(*exits, categories, [&](const ReplayPath &path, CallExit outcome, bool, auto reached) {
+        if (!path.cleanup.action) {
+          rules.push_back({{{id}, outcome}, reached});
+          return;
+        }
+        for (const auto &action : actions.at(path.cleanup.action)) {
+          const auto guard = completion_guards_.both(reached, action.reached);
+          finish_single_defer(outcome, action, [&](CallExit final) { rules.push_back({{{id}, final}, guard}); });
+        }
+      });
     }
     body_rules.push_back(rules.size());
 
