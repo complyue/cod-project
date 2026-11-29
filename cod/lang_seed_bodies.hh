@@ -1415,7 +1415,7 @@ class BodyExtraction {
   }
 
   class Frame : private LexicalContext {
-    enum class OperandUse { expression, ordinary_argument };
+    enum class OperandUse { expression, ordinary_argument, native_target };
 
     BodyExtraction &extraction_;
     BoundBody &body_;
@@ -2445,9 +2445,11 @@ class BodyExtraction {
         implementation_gap(expr.at, "seed needs an owning native handle " + symbol_name(expr, symbol));
     }
 
-    const CheckedOperation &native_operand(const Expression &expr, size_t index, const Type &formal) {
+    const CheckedOperation &native_operand(const Expression &expr, size_t index, const Type &formal,
+                                           OperandUse use = OperandUse::expression) {
       const auto &source = *expr.children.at(index);
-      if (formal.kind != Type::c_type_marker || source.kind != Kind::symbol) return extract(source);
+      if (formal.kind != Type::c_type_marker || source.kind != Kind::symbol)
+        return extract(source, false, false, use);
       const auto id = selected_symbol(source);
       require_owning_symbol(source, id);
       const auto &symbol = declarations().symbols.at(id);
@@ -2458,7 +2460,16 @@ class BodyExtraction {
       op.type = native_handle_type(*symbol.type, false);
       op.view = true;
       op.owners.insert(symbol_owner_key(id));
-      return remember(source, std::move(op));
+      return remember(source, std::move(op), false, use);
+    }
+
+    const CheckedOperation &provider_operand(const Expression &expr, size_t index, const CheckedNativeInput &input) {
+      const auto use = input.owner ? OperandUse::native_target : OperandUse::expression;
+      const auto &actual = native_operand(expr, index, input.type, use);
+      // The array loan checks presence before preparation of the next operand.
+      if (actual.type != Type::never && input.type.kind == Type::array && actual.targets.contains(null_target))
+        record_exception_departure(ExceptionCategory::null_pointer);
+      return actual;
     }
 
     const Type &reference_target(const Expression &expr, size_t id) const {
@@ -2564,7 +2575,8 @@ class BodyExtraction {
       std::map<size_t, size_t> owners;
       for (size_t i = 0; i < native.inputs.size(); ++i) {
         const auto &input = native.inputs[i];
-        const auto &actual = native_operand(expr, i, input.type);
+        const auto &actual = native.has_here() ? native_operand(expr, i, input.type)
+                                               : provider_operand(expr, i, input);
         if (!native.has_here() && actual.type == Type::never) return abrupt_provider_call(std::move(op));
         op.arguments.push_back(bind_provider_argument(extraction_.owner_facts(body_), input,
                                                       actual, form, *expr.children[i], owners));
@@ -7459,7 +7471,7 @@ class BodyExtraction {
         if (native && fixed->complete_provider_inputs) {
           const auto &input = native->inputs[i];
           const auto actual = !input.owner || (text_type(input.type) && scalar_recipe_site(argument))
-              ? bind_scalar_value(argument, recipes) : BoundOperand{&native_operand(expr, i, input.type)};
+              ? bind_scalar_value(argument, recipes) : BoundOperand{&provider_operand(expr, i, input)};
           call.arguments[written] = actual;
           if (const auto *ready = std::get_if<const CheckedOperation *>(&actual); ready && (*ready)->type == Type::never) {
             call.arguments.resize(written + 1);
@@ -7507,7 +7519,7 @@ class BodyExtraction {
           const CheckedOperation *actual;
           if (native) {
             const auto &input = native->inputs[i];
-            actual = &native_operand(expr, i, input.type);
+            actual = &provider_operand(expr, i, input);
             formal = bind_provider_argument(extraction_.owner_facts(body_), input, *actual,
                                             *native->contract.source, argument, owners);
           } else {
@@ -8397,7 +8409,7 @@ class BodyExtraction {
     }
 
     CheckedOperation operation(const Expression &expr, bool discard_iteration_result,
-                               bool discard_statement_guard) {
+                               bool discard_statement_guard, OperandUse use) {
       CheckedOperation op;
       switch (expr.kind) {
       case Kind::integer: case Kind::real: return numeric_literal(expr);
@@ -8501,7 +8513,9 @@ class BodyExtraction {
       }
       case Kind::rebind: case Kind::transfer: return assign(expr);
       case Kind::alias: return alias_scalar_place(expr);
-      case Kind::grouped: return grouped_result(extract(*expr.children.front(), discard_iteration_result));
+      case Kind::grouped:
+        return grouped_result(extract(*expr.children.front(), discard_iteration_result, false,
+                                      use == OperandUse::native_target ? use : OperandUse::expression));
       case Kind::typed_expression: return typed_expression(expr);
       case Kind::predicate_assertion: return predicate_assertion(expr, operand(expr, 0).type);
       case Kind::block: {
@@ -8712,18 +8726,19 @@ class BodyExtraction {
 
     // These operations add no exceptional edge beyond those of their
     // already prepared operands. Other operations keep an open completion.
-    bool replay_has_no_extra_exit(const Expression &expr, const CheckedOperation &op) const {
+    bool replay_has_no_extra_exit(const Expression &expr, const CheckedOperation &op, OperandUse use) const {
       switch (expr.kind) {
-      case Kind::integer: case Kind::real: case Kind::boolean:
+      case Kind::integer: case Kind::real: case Kind::boolean: case Kind::string_literal:
       case Kind::block: case Kind::grouped: case Kind::conditional: case Kind::try_scope:
       case Kind::effect_group: case Kind::pointer_group: case Kind::index:
         return true;
       case Kind::name:
-        return (scalar_type(op.type) && !op.nullable_view) ||
+        return use == OperandUse::native_target || (scalar_type(op.type) && !op.nullable_view) ||
                (op.type.kind == Type::array && !op.targets.contains(null_target));
       case Kind::symbol: case Kind::touch:
-        return op.symbol && !declarations().symbols.at(*op.symbol).reference &&
-               (expr.kind == Kind::touch || scalar_type(op.type));
+        return use == OperandUse::native_target ||
+               (op.symbol && !declarations().symbols.at(*op.symbol).reference &&
+                (expr.kind == Kind::touch || scalar_type(op.type)));
       case Kind::pointer:
         return scalar_type(op.type) && !op.view;
       case Kind::binary:
@@ -8737,8 +8752,17 @@ class BodyExtraction {
       }
     }
 
-    void observe_replay_completion(const Expression &expr, const CheckedOperation &op, bool prepared_defer) {
+    void observe_replay_completion(const Expression &expr, const CheckedOperation &op, bool prepared_defer,
+                                   OperandUse use) {
       if (!replay_departures_) return;
+      if (expr.kind == Kind::call && op.native_call &&
+          !declarations().native_operations.at(*op.native_call).has_here()) {
+        // The ordinary C ABI reports an invalid status as fatal. Preparation
+        // exits have already been recorded at the corresponding operand.
+        if (!prepared_defer && op.type != Type::never)
+          record_replay_departure({ReplayCompletion::fatal}, replay_paths_);
+        return;
+      }
       if (expr.kind == Kind::deferred && !supplied_group()) {
         if (op.type != Type::never && op.repeated_defer)
           record_exception_departure(ExceptionCategory::out_of_memory);
@@ -8808,11 +8832,12 @@ class BodyExtraction {
         }
         return;
       }
-      if (!replay_has_no_extra_exit(expr, op)) record_open_replay_departure();
+      if (!replay_has_no_extra_exit(expr, op, use)) record_open_replay_departure();
     }
 
-    const CheckedOperation &remember(const Expression &expr, CheckedOperation op, bool prepared_defer = false) {
-      observe_replay_completion(expr, op, prepared_defer);
+    const CheckedOperation &remember(const Expression &expr, CheckedOperation op, bool prepared_defer = false,
+                                     OperandUse use = OperandUse::expression) {
+      observe_replay_completion(expr, op, prepared_defer, use);
       if (expr.kind == Kind::make_object) record_extent_allocation(body_, op);
       if (op.symbol) {
         if (expr.kind == Kind::symbol || expr.kind == Kind::touch) record_symbol_need(*op.symbol);
@@ -8881,7 +8906,7 @@ class BodyExtraction {
         return terminal;
       }
       if (record_pending_return(expr)) return terminal;
-      return remember(expr, operation(expr, discard_iteration_result, discard_statement_guard));
+      return remember(expr, operation(expr, discard_iteration_result, discard_statement_guard, use), false, use);
     }
 
   public:
