@@ -341,8 +341,13 @@ class BodyExtraction {
     std::optional<size_t> fill;
   };
   struct PendingTextOperands {
-    // The ready prefix has already contributed its builder bits.
-    std::array<std::optional<BoundOperand>, 2> pieces;
+    // The ready prefix has already been checked.
+    std::array<std::optional<BoundOperand>, 3> inputs;
+  };
+  struct PreparedTextOperation {
+    CheckedOperation operation;
+    PendingTextOperands operands;
+    bool lexical_slice;
   };
   struct InitializerOperands {
     std::vector<size_t> candidates, order;
@@ -403,6 +408,7 @@ class BodyExtraction {
     const Expression *site;
     std::variant<ScopeResultUse, ScalarOperands, OperandCall, IndexedPlace, FieldProjection, PreparedMembership,
                  PreparedWrite, WriteOperands, PreparedFieldInitializer, PreparedTextInitializer, PreparedConstruction,
+                 PreparedTextOperation,
                  std::unique_ptr<CaseOperand>> inputs;
   };
   struct ConstructionBinding {
@@ -2060,39 +2066,67 @@ class BodyExtraction {
       return text_type(type) || program.builder_type(type);
     }
 
-    CheckedOperation read_text(const Expression &expr, BuiltinOperation access) {
-      CheckedOperation op;
-      op.type = text_access_result(access, expr);
-      op.builtin = access;
-      const auto &text = operand(expr, 0);
-      if (!text_type(text.type)) fail(expr.children.front()->at, "text access requires a readable String");
-      single_owner(text, expr.children.front()->at);
-      for (size_t i = 1; i < expr.children.size(); ++i)
-        if (operand(expr, i).type != Type::uint64)
-          fail(expr.children[i]->at, "text byte offset must have type UInt64");
-      if (access == BuiltinOperation::text_slice) {
-        expect(!in_iteration() && !supplied_body(), expr.at,
-               "seed needs a text slice owned by the enclosing full scope");
-        op.view = op.read_only = true;
-        op.owners.insert(0);
-        op.text_allocation = CheckedOperation::TextAllocation{CheckedOperation::TextAllocation::text_slice};
-      }
-      return op;
+    std::optional<BuiltinOperation> selected_text_operation(const std::string &name) const {
+      const auto primitive = names().text_primitives.find(name);
+      if (primitive == names().text_primitives.end()) return {};
+      if (primitive->second == COD_LANG_BUILDER_APPEND_EXPORT) return BuiltinOperation::builder_append;
+      return text_access(primitive->second);
     }
 
-    CheckedOperation append_text(const Expression &expr) {
-      expect(expr.children.size() == 2 && !expr.has_here_body(), expr.at,
-             "text append requires a builder and one text piece");
-      const auto &target = operand(expr, 0);
-      const auto owner = single_owner(target, expr.children[0]->at);
-      if (!declarations().builder_type(target.type) || target.read_only || const_input_owner(owner))
-        fail(expr.children[0]->at, "text append requires writable builder and owner access");
-      const auto &piece = operand(expr, 1);
-      if (!text_piece(declarations(), piece.type)) fail(expr.children[1]->at, "text append requires a text piece");
-      single_owner(piece, expr.children[1]->at);
-      CheckedOperation op;
-      op.builtin = BuiltinOperation::builder_append;
-      return op;
+    std::optional<BuiltinOperation> text_operation_site(const Expression &expr) const {
+      if (expr.kind != Kind::call || expr.intrinsic) return {};
+      const auto selected = selected_text_operation(expr.text);
+      if (!selected || visible_local(expr.text) || visible_here_formal(expr.text)) return {};
+      return selected;
+    }
+
+    static void check_text_operation_input(const CheckedProgram &program, const OwnerFacts &facts,
+                                           BuiltinOperation builtin, const Location &at, size_t index,
+                                           const CheckedOperation &input) {
+      if (builtin == BuiltinOperation::builder_append) {
+        if (index == 0) {
+          const auto owner = single_owner(input, at);
+          if (!program.builder_type(input.type) || input.read_only || facts.const_input_owner(owner))
+            fail(at, "text append requires writable builder and owner access");
+        } else {
+          if (!text_piece(program, input.type)) fail(at, "text append requires a text piece");
+          single_owner(input, at);
+        }
+      } else if (index == 0) {
+        if (!text_type(input.type)) fail(at, "text access requires a readable String");
+        single_owner(input, at);
+      } else if (input.type != Type::uint64) {
+        fail(at, "text byte offset must have type UInt64");
+      }
+    }
+
+    static void finish_text_operation(const Expression &expr, CheckedOperation &op, bool lexical_slice) {
+      if (op.type == Type::never || op.builtin != BuiltinOperation::text_slice) return;
+      expect(lexical_slice, expr.at, "seed needs a text slice owned by the enclosing full scope");
+      op.view = op.read_only = true;
+      op.owners.insert(0);
+      op.text_allocation = CheckedOperation::TextAllocation{CheckedOperation::TextAllocation::text_slice};
+    }
+
+    std::variant<CheckedOperation, size_t> bind_text_operation(const Expression &expr, BuiltinOperation builtin,
+                                                              std::vector<OperandRecipe> *recipes = nullptr) {
+      PreparedTextOperation operation{{}, {}, !in_iteration() && !supplied_body()};
+      auto &op = operation.operation;
+      op.builtin = builtin;
+      if (builtin == BuiltinOperation::builder_append)
+        expect(expr.children.size() == 2 && !expr.has_here_body(), expr.at,
+               "text append requires a builder and one text piece");
+      else op.type = text_access_result(builtin, expr);
+      if (bind_text_operands(expr, op, operation.operands, recipes,
+          [&](size_t i, const CheckedOperation &input) {
+            check_text_operation_input(declarations(), extraction_.owner_facts(body_), builtin,
+                                       expr.children[i]->at, i, input);
+          })) {
+        recipes->push_back({&expr, std::move(operation)});
+        return recipes->size() - 1;
+      }
+      finish_text_operation(expr, op, operation.lexical_slice);
+      return std::move(op);
     }
 
     CheckedOperation call_local(const Expression &expr, const LocalProcedure &local, bool region_receiver, bool deferred) {
@@ -2762,11 +2796,8 @@ class BodyExtraction {
           return call_local(expr, *local, region_receiver, deferred);
       if (!expr.intrinsic && !visible_local(expr.text)) {
         if (const auto *formal = find_here(expr)) return invoke_here(expr, *formal);
-        const auto primitive = names().text_primitives.find(expr.text);
-        if (primitive != names().text_primitives.end()) {
-          if (primitive->second == COD_LANG_BUILDER_APPEND_EXPORT) return append_text(expr);
-          if (const auto access = text_access(primitive->second)) return read_text(expr, *access);
-        }
+        if (const auto builtin = selected_text_operation(expr.text))
+          return std::get<CheckedOperation>(bind_text_operation(expr, *builtin));
         const auto native = names().native_operations.find(expr.text);
         if (native != names().native_operations.end()) return provider_call(expr, native->second, deferred);
       }
@@ -3416,6 +3447,40 @@ class BodyExtraction {
       return op;
     }
 
+    template<typename Check>
+    bool bind_text_operands(const Expression &expr, CheckedOperation &op, PendingTextOperands &operands,
+                            std::vector<OperandRecipe> *recipes, Check check) {
+      bool pending = false;
+      for (size_t i = 0; i < expr.children.size(); ++i) {
+        const auto &input = *expr.children[i];
+        const auto source = recipes && scalar_recipe_site(input) ? bind_scalar_value(input, *recipes)
+                                                                 : BoundOperand{&operand(expr, i)};
+        pending |= std::holds_alternative<size_t>(source);
+        if (pending) operands.inputs[i] = source;
+        if (const auto *ready = std::get_if<const CheckedOperation *>(&source)) {
+          if ((*ready)->type == Type::never) {
+            if (!pending) op = abrupt_place(std::move(op));
+            break;
+          }
+          if (!pending) check(i, **ready);
+        }
+      }
+      return pending;
+    }
+
+    template<typename Read, typename Check>
+    static void complete_text_operands(CheckedOperation &op, const PendingTextOperands &operands, Read read, Check check) {
+      for (size_t i = 0; i < operands.inputs.size(); ++i) {
+        if (!operands.inputs[i]) continue;
+        const auto &input = read(*operands.inputs[i]);
+        if (input.type == Type::never) {
+          op = abrupt_place(std::move(op));
+          return;
+        }
+        check(i, input);
+      }
+    }
+
     static void check_text_piece(const CheckedProgram &program, const Location &at, size_t index,
                                  const CheckedOperation &piece, CheckedOperation::TextAllocation &allocation) {
       if (!text_piece(program, piece.type)) fail(at, "text construction requires a text piece");
@@ -3424,6 +3489,7 @@ class BodyExtraction {
     }
 
     static void finish_text_allocation(const Expression &expr, CheckedOperation &operation) {
+      if (operation.type == Type::never) return;
       using Allocation = CheckedOperation::TextAllocation;
       auto &plan = *operation.text_allocation;
       if (plan.kind == Allocation::text && plan.builder_inputs) {
@@ -3456,22 +3522,11 @@ class BodyExtraction {
       auto &plan = op.text_allocation.emplace(builder ? Allocation::builder : Allocation::text);
       if (owner) op.extent_allocator = allocator;
       PendingTextOperands operands;
-      bool pending = false;
-      for (size_t i = 0; i < count; ++i) {
-        const auto &input = *expr.children[i];
-        const auto source = binding && scalar_recipe_site(input) ? bind_scalar_value(input, binding->recipes)
-                                                                 : BoundOperand{&operand(expr, i)};
-        pending |= std::holds_alternative<size_t>(source);
-        if (pending) operands.pieces[i] = source;
-        if (const auto *ready = std::get_if<const CheckedOperation *>(&source)) {
-          if ((*ready)->type == Type::never) {
-            if (!pending) return abrupt_place(std::move(op));
-            break;
-          }
-          if (!pending) check_text_piece(declarations(), input.at, i, **ready, plan);
-        }
-      }
-      if (pending) binding->operands = std::move(operands);
+      if (bind_text_operands(expr, op, operands, binding ? &binding->recipes : nullptr,
+          [&](size_t i, const CheckedOperation &piece) {
+            check_text_piece(declarations(), expr.children[i]->at, i, piece, plan);
+          }))
+        binding->operands = std::move(operands);
       else finish_text_allocation(expr, op);
       return op;
     }
@@ -5724,7 +5779,7 @@ class BodyExtraction {
           value.kind == Kind::predicate_assertion || value.kind == Kind::make_exception ||
           (value.kind == Kind::raise && value.annotation) || transfer_expression(value) ||
           constructor_operands(value) || sum_ctor_site(value) || rebind_recipe_site(value) ||
-          augmented_transfer(value) || discarded_operand(value);
+          augmented_transfer(value) || discarded_operand(value) || text_operation_site(value).has_value();
     }
 
     bool scalar_recipe_site(const Expression &expr) const {
@@ -6335,7 +6390,7 @@ class BodyExtraction {
           const auto value = bind_exception_construction(operand, recipes);
           return finish_scalar_node(expr, recipes, {{value}, 1});
         }
-        if (operand.kind == Kind::call && !transfer_expression(operand)) {
+        if (operand.kind == Kind::call && !transfer_expression(operand) && !text_operation_site(operand)) {
           auto call = operand_invocation(operand);
           if (!call) return &extract(expr);
           require_executable_expression(operand);
@@ -6344,6 +6399,11 @@ class BodyExtraction {
         }
         const auto value = bind_scalar_value(written, recipes);
         return finish_scalar_node(expr, recipes, {{value}, 1});
+      }
+      if (const auto builtin = text_operation_site(expr)) {
+        auto operation = bind_text_operation(expr, *builtin, &recipes);
+        if (const auto *pending = std::get_if<size_t>(&operation)) return *pending;
+        return &remember(expr, std::move(std::get<CheckedOperation>(operation)));
       }
       if (auto call = operand_invocation(expr)) return bind_operand_call(expr, recipes, std::move(*call));
       const bool grouped = expr.kind == Kind::grouped;
@@ -7425,6 +7485,14 @@ class BodyExtraction {
                                                  {Type::string, field->owner, true}, source, caller, field->first);
           completed.operation.product_field = field->product_field;
           values.push_back(std::move(completed));
+        } else if (const auto *text = std::get_if<PreparedTextOperation>(&recipe.inputs)) {
+          auto operation = text->operation;
+          const auto facts = extraction.owner_facts(body);
+          complete_text_operands(operation, text->operands, read, [&](size_t i, const CheckedOperation &input) {
+            check_text_operation_input(program, facts, text->operation.builtin, site.children[i]->at, i, input);
+          });
+          finish_text_operation(site, operation, text->lexical_slice);
+          values.push_back({std::move(operation)});
         } else if (const auto *construction = std::get_if<PreparedConstruction>(&recipe.inputs)) {
           auto operation = construction->operation;
           std::optional<size_t> initializer;
@@ -7480,16 +7548,10 @@ class BodyExtraction {
                 expect(region->complete, site.at, "seed needs an initializer for each region root");
             }
           } else if (const auto *text = std::get_if<PendingTextOperands>(&construction->operands)) {
-            for (size_t i = 0; i < text->pieces.size(); ++i) {
-              if (!text->pieces[i]) continue;
-              const auto &piece = read(*text->pieces[i]);
-              if (piece.type == Type::never) {
-                operation = abrupt_place(std::move(operation));
-                break;
-              }
+            complete_text_operands(operation, *text, read, [&](size_t i, const CheckedOperation &piece) {
               check_text_piece(program, site.children[i]->at, i, piece, *operation.text_allocation);
-            }
-            if (operation.type != Type::never) finish_text_allocation(site, operation);
+            });
+            finish_text_allocation(site, operation);
           } else {
             const auto &operands = std::get<PendingArrayOperands>(construction->operands);
             if (operands.length && check_array_operand(program, values.at(*operands.length).operation, Type::uint64,
