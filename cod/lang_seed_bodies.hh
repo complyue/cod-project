@@ -340,6 +340,10 @@ class BodyExtraction {
     std::optional<size_t> length;
     std::optional<size_t> fill;
   };
+  struct PendingTextOperands {
+    // The ready prefix has already contributed its builder bits.
+    std::array<std::optional<BoundOperand>, 2> pieces;
+  };
   struct InitializerOperands {
     std::vector<size_t> candidates, order;
     std::vector<BoundOperand> arguments;
@@ -358,7 +362,8 @@ class BodyExtraction {
     std::vector<std::pair<size_t, size_t>> roots;
     bool complete = false;
   };
-  using ConstructionOperands = std::variant<PendingFieldWrites, PendingArrayOperands, PendingRegionRoots>;
+  using ConstructionOperands = std::variant<PendingFieldWrites, PendingArrayOperands, PendingRegionRoots,
+                                            PendingTextOperands>;
   struct PreparedConstruction {
     CheckedOperation operation;
     ConstructionOperands operands;
@@ -2051,8 +2056,8 @@ class BodyExtraction {
       return op;
     }
 
-    bool text_piece(const Type &type) const {
-      return text_type(type) || declarations().builder_type(type);
+    static bool text_piece(const CheckedProgram &program, const Type &type) {
+      return text_type(type) || program.builder_type(type);
     }
 
     CheckedOperation read_text(const Expression &expr, BuiltinOperation access) {
@@ -2083,7 +2088,7 @@ class BodyExtraction {
       if (!declarations().builder_type(target.type) || target.read_only || const_input_owner(owner))
         fail(expr.children[0]->at, "text append requires writable builder and owner access");
       const auto &piece = operand(expr, 1);
-      if (!text_piece(piece.type)) fail(expr.children[1]->at, "text append requires a text piece");
+      if (!text_piece(declarations(), piece.type)) fail(expr.children[1]->at, "text append requires a text piece");
       single_owner(piece, expr.children[1]->at);
       CheckedOperation op;
       op.builtin = BuiltinOperation::builder_append;
@@ -3411,8 +3416,24 @@ class BodyExtraction {
       return op;
     }
 
+    static void check_text_piece(const CheckedProgram &program, const Location &at, size_t index,
+                                 const CheckedOperation &piece, CheckedOperation::TextAllocation &allocation) {
+      if (!text_piece(program, piece.type)) fail(at, "text construction requires a text piece");
+      single_owner(piece, at);
+      if (program.builder_type(piece.type)) allocation.builder_inputs |= 1u << index;
+    }
+
+    static void finish_text_allocation(const Expression &expr, CheckedOperation &operation) {
+      using Allocation = CheckedOperation::TextAllocation;
+      auto &plan = *operation.text_allocation;
+      if (plan.kind == Allocation::text && plan.builder_inputs) {
+        expect(!operation.regional_storage, expr.at, "seed needs a lexical destination for a builder snapshot");
+        plan.kind = Allocation::builder_snapshot;
+      }
+    }
+
     CheckedOperation make_text(const Expression &expr, const Type &type, bool builder,
-                               const std::string &contextual_owner) {
+                               const std::string &contextual_owner, ConstructionBinding *binding) {
       expect((!builder || expr.owner_name.empty() || expr.owner_name == "here") &&
              !in_iteration() && !supplied_body(), expr.at, "seed needs text in an admitted allocation scope");
       const auto &written_owner = !builder && expr.owner_name.empty() ? contextual_owner : expr.owner_name;
@@ -3434,17 +3455,24 @@ class BodyExtraction {
       op.regional_storage = *placement == OwnerPlacement::region;
       auto &plan = op.text_allocation.emplace(builder ? Allocation::builder : Allocation::text);
       if (owner) op.extent_allocator = allocator;
+      PendingTextOperands operands;
+      bool pending = false;
       for (size_t i = 0; i < count; ++i) {
-        const auto &piece = operand(expr, i);
-        if (piece.type == Type::never) return abrupt_place(std::move(op));
-        if (!text_piece(piece.type)) fail(expr.children[i]->at, "text construction requires a text piece");
-        single_owner(piece, expr.children[i]->at);
-        if (declarations().builder_type(piece.type)) plan.builder_inputs |= 1u << i;
+        const auto &input = *expr.children[i];
+        const auto source = binding && scalar_recipe_site(input) ? bind_scalar_value(input, binding->recipes)
+                                                                 : BoundOperand{&operand(expr, i)};
+        pending |= std::holds_alternative<size_t>(source);
+        if (pending) operands.pieces[i] = source;
+        if (const auto *ready = std::get_if<const CheckedOperation *>(&source)) {
+          if ((*ready)->type == Type::never) {
+            if (!pending) return abrupt_place(std::move(op));
+            break;
+          }
+          if (!pending) check_text_piece(declarations(), input.at, i, **ready, plan);
+        }
       }
-      if (!builder && plan.builder_inputs) {
-        expect(!op.regional_storage, expr.at, "seed needs a lexical destination for a builder snapshot");
-        plan.kind = Allocation::builder_snapshot;
-      }
+      if (pending) binding->operands = std::move(operands);
+      else finish_text_allocation(expr, op);
       return op;
     }
 
@@ -3881,7 +3909,7 @@ class BodyExtraction {
       const auto type = construction_type(expr);
       if (scalar_type(type)) return make_scalar(expr, type);
       const bool builder = declarations().builder_type(type);
-      if (builder || type == Type::string) return make_text(expr, type, builder, contextual_owner);
+      if (builder || type == Type::string) return make_text(expr, type, builder, contextual_owner, binding);
       if (type.kind == Type::product) {
         const auto &schema = declarations().schemas.at(type.identity);
         if (schema.application)
@@ -5685,7 +5713,7 @@ class BodyExtraction {
       const auto &operand = ungrouped_expression(*expr.children.front());
       return operand.kind == Kind::index || pending_field_site(operand) || operand.kind == Kind::make_exception ||
           transfer_expression(operand) ||
-          sum_ctor_site(operand) || rebind_recipe_site(operand) || augmented_transfer(operand) ||
+          constructor_operands(operand) || sum_ctor_site(operand) || rebind_recipe_site(operand) || augmented_transfer(operand) ||
           (operand.kind == Kind::binary && identity_operation(operand.text)) ||
           (operand.kind == Kind::call && !operand.children.empty());
     }
@@ -5695,7 +5723,8 @@ class BodyExtraction {
       return value.kind == Kind::index || pending_field_site(value) ||
           value.kind == Kind::predicate_assertion || value.kind == Kind::make_exception ||
           (value.kind == Kind::raise && value.annotation) || transfer_expression(value) ||
-          sum_ctor_site(value) || rebind_recipe_site(value) || augmented_transfer(value) || discarded_operand(value);
+          constructor_operands(value) || sum_ctor_site(value) || rebind_recipe_site(value) ||
+          augmented_transfer(value) || discarded_operand(value);
     }
 
     bool scalar_recipe_site(const Expression &expr) const {
@@ -5711,11 +5740,15 @@ class BodyExtraction {
 
     bool loan_recipe_site(const Expression &expr) const {
       const auto &value = ungrouped_expression(expr);
-      return value.kind == Kind::call || pending_field_site(value);
+      return value.kind == Kind::call || pending_field_site(value) || constructor_operands(value);
     }
 
     static bool braced_construction_site(const Expression &expr) {
       return expr.kind == Kind::make_object && expr.initializer_block && !expr.constructor_arguments;
+    }
+
+    static bool constructor_operands(const Expression &expr) {
+      return expr.kind == Kind::make_object && expr.constructor_arguments && !expr.children.empty();
     }
 
     bool sum_ctor_site(const Expression &expr) const {
@@ -5723,8 +5756,7 @@ class BodyExtraction {
     }
 
     bool construction_site(const Expression &expr) const {
-      return braced_construction_site(expr) || sum_ctor_site(expr) ||
-          (expr.kind == Kind::make_object && expr.constructor_arguments && expr.children.size() == 2);
+      return braced_construction_site(expr) || sum_ctor_site(expr) || constructor_operands(expr);
     }
 
     bool rebind_recipe_site(const Expression &expr) const {
@@ -5746,8 +5778,8 @@ class BodyExtraction {
 
     BoundOperand bind_construction(const Expression &expr, AggregateTarget target,
                                     std::vector<OperandRecipe> &recipes, const std::string &contextual_owner = {},
-                                    const Type *destination = nullptr) {
-      require_executable_expression(expr);
+                                    const Type *destination = nullptr, OperandUse use = OperandUse::expression) {
+      require_executable_expression(expr, use);
       const auto before = recipes.size();
       ConstructionBinding binding{recipes};
       auto construction = expr.kind == Kind::make_region ? fresh_region(expr, &binding)
@@ -5763,7 +5795,8 @@ class BodyExtraction {
       }
       if (auto call = method_operand_call(input, CallSite::value))
         return bind_operand_call(input, recipes, std::move(*call));
-      if (sum_ctor_site(input)) return bind_construction(input, AggregateTarget::object, recipes);
+      if (constructor_operands(input) || sum_ctor_site(input))
+        return bind_construction(input, AggregateTarget::object, recipes);
       if (braced_construction_site(input)) {
         const auto target = input.owner_name.empty() ? AggregateTarget::copy_scratch : AggregateTarget::object;
         return bind_construction(input, target, recipes);
@@ -6282,7 +6315,8 @@ class BodyExtraction {
         return recipes.size() - 1;
       }
       if (expr.kind == Kind::index) return bind_indexed_read(expr, recipes);
-      if (sum_ctor_site(expr)) return bind_construction(expr, AggregateTarget::object, recipes);
+      if (constructor_operands(expr) || sum_ctor_site(expr))
+        return bind_construction(expr, AggregateTarget::object, recipes, {}, nullptr, use);
       if (transfer_expression(expr) || rebind_recipe_site(expr)) return bind_write(expr, recipes);
       if (augmented_transfer(expr)) {
         expect(!expr.scoped && !expr.receiving && expr.children.size() == 2 &&
@@ -6653,7 +6687,7 @@ class BodyExtraction {
         if (pause && !supplied_group() && result_contract().borrowed() &&
             (item.kind == Kind::return_value || item.kind == Kind::return_tail) && item.children.size() == 1) {
           const auto &input = *item.children.front();
-          const bool construction = braced_construction_site(input);
+          const bool construction = braced_construction_site(input) || constructor_operands(input);
           if (construction || (loan_recipe_site(input) && scalar_recipe_site(input))) {
             require_executable_expression(item);
             const auto &contract = result_contract();
@@ -7445,6 +7479,17 @@ class BodyExtraction {
               if (operation.type != Type::never)
                 expect(region->complete, site.at, "seed needs an initializer for each region root");
             }
+          } else if (const auto *text = std::get_if<PendingTextOperands>(&construction->operands)) {
+            for (size_t i = 0; i < text->pieces.size(); ++i) {
+              if (!text->pieces[i]) continue;
+              const auto &piece = read(*text->pieces[i]);
+              if (piece.type == Type::never) {
+                operation = abrupt_place(std::move(operation));
+                break;
+              }
+              check_text_piece(program, site.children[i]->at, i, piece, *operation.text_allocation);
+            }
+            if (operation.type != Type::never) finish_text_allocation(site, operation);
           } else {
             const auto &operands = std::get<PendingArrayOperands>(construction->operands);
             if (operands.length && check_array_operand(program, values.at(*operands.length).operation, Type::uint64,
