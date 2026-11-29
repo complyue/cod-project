@@ -131,6 +131,12 @@ struct CheckedOperation {
   struct HandlerInvocation {
     // Without a local plan, dispatch on the pinned activation record.
     std::optional<size_t> plan;
+    struct Adaptation { size_t argument; Type target; };
+    struct Arm {
+      size_t plan, callee;
+      std::vector<Adaptation> adaptations;
+    };
+    std::vector<Arm> arms;
   };
   std::optional<HandlerInvocation> invokes_handler;
   bool publishes_effect = true;
@@ -518,7 +524,6 @@ struct ScopedHandlerTarget {
 struct ScopedHandlerPlan {
   ScopedHandlerTarget target;
   std::set<size_t> replay;
-  std::optional<size_t> ambient_callee;
 };
 
 struct CheckedSymbol {
@@ -526,7 +531,6 @@ struct CheckedSymbol {
   bool intrinsic_print = false;
   std::string name;
   std::optional<SymbolReference> reference = {};
-  std::vector<size_t> ambient_handlers = {};
   std::optional<Location> declaration = {};
   std::optional<size_t> reference_region = {};
   bool region_resource() const { return type && type->kind == Type::region; }

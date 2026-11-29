@@ -3230,18 +3230,23 @@ class LLVMEmission {
       result = apply_scoped_handler(program_->handler_plans.at(*id), invocation.callee.value(),
                                     replaying, record, std::move(arguments), destination);
     } else {
-      const auto &plans = program_->symbols.at(symbol).ambient_handlers;
+      const auto &arms = invocation.invokes_handler->arms;
       auto *ready = block("scoped.effect.dispatched");
       auto *ordinal = b_.CreateLoad(b_.getInt64Ty(), record, "scoped.effect.plan");
-      auto *select = b_.CreateSwitch(ordinal, missing, plans.size());
+      auto *select = b_.CreateSwitch(ordinal, missing, arms.size());
       b_.SetInsertPoint(ready);
-      auto *outcome = b_.CreatePHI(outcome_, plans.size());
-      for (const auto id : plans) {
+      auto *outcome = b_.CreatePHI(outcome_, arms.size());
+      for (const auto &arm : arms) {
         auto *entry = block("scoped.effect.invoke");
-        select->addCase(b_.getInt64(id), entry);
+        select->addCase(b_.getInt64(arm.plan), entry);
         b_.SetInsertPoint(entry);
-        const auto &plan = program_->handler_plans.at(id);
-        auto *raw = apply_scoped_handler(plan, plan.ambient_callee.value(), replaying, record, arguments, destination);
+        auto adapted = arguments;
+        for (const auto &conversion : arm.adaptations) {
+          auto &value = adapted.at(conversion.argument);
+          value = convert_value(value, invocation.arguments.at(conversion.argument).type, conversion.target);
+        }
+        const auto &plan = program_->handler_plans.at(arm.plan);
+        auto *raw = apply_scoped_handler(plan, arm.callee, replaying, record, std::move(adapted), destination);
         outcome->addIncoming(raw, b_.GetInsertBlock());
         b_.CreateBr(ready);
       }
@@ -5846,9 +5851,9 @@ public:
           if (operation.publishes_effect)
             used_symbols.insert(plan.replay.begin(), plan.replay.end());
         }
-        if (operation.invokes_handler && !operation.invokes_handler->plan && operation.type != Type::never)
-          for (const auto id : program.symbols.at(*operation.symbol).ambient_handlers)
-            retain_method(program.instances.at(program.handler_plans.at(id).ambient_callee.value()).method);
+        if (operation.invokes_handler)
+          for (const auto &arm : operation.invokes_handler->arms)
+            retain_method(program.instances.at(arm.callee).method);
         for (const auto &input : operation.here_arguments)
           if (const auto *literal = std::get_if<CheckedOperation::SuppliedHere>(&input)) {
             here_instances.insert(literal->instance);

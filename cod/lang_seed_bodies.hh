@@ -468,6 +468,7 @@ class BodyExtraction {
     std::vector<ReplayCall> replay_calls;
     std::vector<ReplayFamilyUse> replay_families;
     std::vector<const Expression *> handler_installations;
+    std::vector<size_t> ambient_calls;
     std::vector<SymbolBindings> foreign_calls;
     SymbolBindings incoming;
     std::optional<Outline> outline;
@@ -497,14 +498,16 @@ class BodyExtraction {
   std::map<size_t, size_t> sum_initializers_;
   std::deque<BoundBody> bodies_;
   std::vector<LocalDefinition> local_definitions_;
-  struct BoundHandler {
-    ScopedHandlerTarget target;
-    std::optional<size_t> ambient_callee = {};
+  struct AmbientCall {
+    const Expression *site;
+    std::vector<Type> operands;
+    std::vector<CheckedOperation::HandlerInvocation::Arm> arms = {};
   };
-  std::vector<BoundHandler> handlers_;
+  std::vector<ScopedHandlerTarget> handlers_;
   std::map<std::tuple<size_t, ScopedHandlerTarget::Kind, size_t>, size_t> handler_ids_;
   std::map<size_t, std::vector<size_t>> installed_handlers_;
-  std::map<size_t, const Location *> ambient_demands_;
+  std::map<size_t, std::vector<size_t>> ambient_demands_;
+  std::vector<AmbientCall> ambient_calls_;
   size_t generated_methods_ = 0;
 
   explicit BodyExtraction(Declarations &declarations)
@@ -827,33 +830,51 @@ class BodyExtraction {
     return row->second;
   }
 
-  void bind_ambient_target(size_t plan, const Location &at) {
-    auto &row = handlers_.at(plan);
-    if (row.target.kind == ScopedHandlerTarget::frame) row.ambient_callee = row.target.id;
-    else {
-      const auto &family = declarations_.declarations_.families.at(row.target.id);
-      expect(family.methods.size() == 1, at,
-             "seed needs one exact fixed method in every possible ambient handler view");
-      row.ambient_callee = demand_body(family.methods.front(), at);
+  void bind_ambient_target(size_t call, size_t plan) {
+    auto &row = ambient_calls_.at(call);
+    const auto target = handlers_.at(plan);
+    const auto &site = *row.site;
+    const auto adapt = [&](CheckedOperation::HandlerInvocation::Arm &arm, size_t ordinal, const Type &formal) {
+      const auto &actual = row.operands.at(ordinal);
+      if (actual == formal) return;
+      expect(scalar_type(actual) && scalar_type(formal) && transfers_value(actual, formal),
+             site.children.at(ordinal)->at, "seed needs a total value adaptation for this ambient handler");
+      arm.adaptations.push_back({ordinal, formal});
+    };
+    if (target.kind == ScopedHandlerTarget::frame) {
+      const auto &formals = bodies_.at(target.id).outline->parameters;
+      CheckedOperation::HandlerInvocation::Arm arm{plan, target.id, {}};
+      for (size_t i = 0; i < formals.size(); ++i) adapt(arm, i, formals[i].type);
+      row.arms.push_back(std::move(arm));
+    } else {
+      const auto &family = declarations_.declarations_.families.at(target.id);
+      const auto method_id = Frame::select_ambient_method(declarations_, site, family, row.operands);
+      const auto &formals = method(method_id).parameters;
+      CheckedOperation::HandlerInvocation::Arm arm{plan, demand_body(method_id, site.at), {}};
+      for (size_t i = 0; i < formals.size(); ++i) adapt(arm, i, formals[i]);
+      row.arms.push_back(std::move(arm));
     }
   }
 
-  void demand_ambient_handler(size_t symbol, const Location &at) {
-    if (!ambient_demands_.try_emplace(symbol, &at).second) return;
+  size_t demand_ambient_handler(size_t symbol, const Expression &site, std::vector<Type> operands) {
+    const auto call = ambient_calls_.size();
+    ambient_calls_.push_back({&site, std::move(operands)});
+    ambient_demands_[symbol].push_back(call);
     const auto installed = installed_handlers_.find(symbol);
-    if (installed == installed_handlers_.end()) return;
-    for (const auto plan : installed->second) bind_ambient_target(plan, at);
+    if (installed != installed_handlers_.end())
+      for (const auto plan : installed->second) bind_ambient_target(call, plan);
+    return call;
   }
 
   size_t bind_handler_plan(size_t symbol, ScopedHandlerTarget target, bool executable) {
     const auto [row, added] = handler_ids_.try_emplace({symbol, target.kind, target.id}, handlers_.size());
     const auto plan = row->second;
     if (added) {
-      handlers_.push_back({target});
+      handlers_.push_back(target);
       if (executable) {
         installed_handlers_[symbol].push_back(plan);
         if (const auto demand = ambient_demands_.find(symbol); demand != ambient_demands_.end())
-          bind_ambient_target(plan, *demand->second);
+          for (const auto call : demand->second) bind_ambient_target(call, plan);
       }
     }
     return plan;
@@ -3195,43 +3216,48 @@ class BodyExtraction {
       return *family_id;
     }
 
+    bool prepare_handler_operands(const Expression &expr, CheckedOperation &op, bool overloaded) {
+      for (const auto &source : expr.children) {
+        if (overloaded)
+          expect(!bare_numeric_argument(*source), source->at,
+                 "seed needs an explicit numeric type for this procedure overload argument");
+        const auto &value = bits_copy_operand(*source);
+        op.arguments.push_back({ArgumentMode::value, value.type});
+        if (value.type == Type::never) {
+          // Keep only the reached preparation, with no formal storage.
+          op.type = Type::never;
+          op.argument_sources.emplace();
+          for (const auto &reached : std::span(expr.children).first(op.arguments.size()))
+            op.argument_sources->push_back(reached.get());
+          return false;
+        }
+        takes_complete_value(*source, value, value.type);
+      }
+      return true;
+    }
+
+    static std::vector<Type> operand_types(const CheckedOperation &operation) {
+      std::vector<Type> types;
+      types.reserve(operation.arguments.size());
+      for (const auto &argument : operation.arguments) types.push_back(argument.type);
+      return types;
+    }
+
     std::optional<size_t> prepare_procedure_call(const Expression &expr, const CheckedFamily &family,
-                                                 CheckedOperation &op, bool lexical) {
+                                                 CheckedOperation &op) {
       const auto first = family.methods.front();
       if (family.methods.size() == 1) {
         const auto &method = extraction_.declarations_.method(first);
-        if (lexical) bind_ordinary_actuals(expr, method, op);
+        if (expr.lexical_symbol_call) bind_ordinary_actuals(expr, method, op);
         if (!prepare_independent_arguments(expr, method.parameters, op)) return {};
         return first;
       }
 
       auto candidates = overload_candidates(extraction_.declarations_, expr, family);
-      std::vector<Type> types;
-      std::vector<const CheckedOperation *> values;
-      for (const auto &source : expr.children) {
-        expect(!bare_numeric_argument(*source), source->at,
-               "seed needs an explicit numeric type for this procedure overload argument");
-        const auto &value = bits_copy_operand(*source);
-        types.push_back(value.type);
-        values.push_back(&value);
-        if (value.type == Type::never) {
-          op.type = Type::never;
-          op.argument_sources.emplace();
-          for (size_t i = 0; i < types.size(); ++i) {
-            // All admitted value adaptations are infallible. An unreachable
-            // call needs the reached operand effects, with no formal storage.
-            op.arguments.push_back({ArgumentMode::value, types[i]});
-            op.argument_sources->push_back(expr.children[i].get());
-          }
-          return {};
-        }
-      }
-      const auto selected = rank_overload(extraction_.declarations_, expr, first, std::move(candidates), types);
+      if (!prepare_handler_operands(expr, op, true)) return {};
+      const auto selected = rank_overload(extraction_.declarations_, expr, first, std::move(candidates), operand_types(op));
       const auto &formals = extraction_.declarations_.method(selected).parameters;
-      for (size_t i = 0; i < formals.size(); ++i) {
-        takes_complete_value(*expr.children[i], *values[i], formals[i]);
-        op.arguments.push_back({ArgumentMode::value, formals[i]});
-      }
+      for (size_t i = 0; i < formals.size(); ++i) op.arguments[i].type = formals[i];
       return selected;
     }
 
@@ -3241,7 +3267,7 @@ class BodyExtraction {
       CheckedOperation op;
       op.type = *declarations().symbols.at(symbol).type->target;
       bind_bits_result(op.type, op);
-      const auto method = prepare_procedure_call(expr, declarations().families.at(family), op, true);
+      const auto method = prepare_procedure_call(expr, declarations().families.at(family), op);
       if (!method) return op;
       const auto target = extraction_.demand_body(*method, expr.at);
       BoundCall edge{&expr, target, {}};
@@ -3320,31 +3346,34 @@ class BodyExtraction {
       const auto &contract = handler_contract(id, expr);
       const auto active = std::ranges::find_if(scopes_.rbegin(), scopes_.rend(),
           [&](const auto &scope) { return scope.handlers.contains(id); });
-      expect(expr.children.size() == contract.parameters.size() && !expr.has_here_body(), expr.at,
-             "live handler invocation needs its declared positional arguments");
+      expect(expr.children.size() == contract.parameters.size() && !expr.has_here_body() &&
+             std::ranges::none_of(expr.children, [](const auto &source) {
+               return source->spread || source->kind == Kind::named_argument;
+             }), expr.at, "live handler invocation needs its declared positional arguments");
       CheckedOperation op;
       op.symbol = id;
       op.type = *contract.target;
       bind_bits_result(op.type, op);
       op.invokes_handler.emplace();
       if (active == scopes_.rend() || deferred_binding_limit_) {
-        if (!prepare_independent_arguments(expr, contract.parameters, op)) return op;
+        if (!prepare_handler_operands(expr, op, false)) return op;
         // An ambient selector may name a live activation outside this frame.
         // It has no replay inventory until that dependency is represented.
         if (!body_.unbound_replay) body_.unbound_replay = &expr.at;
-        if (executable_) extraction_.demand_ambient_handler(id, expr.at);
+        if (executable_)
+          body_.ambient_calls.push_back(extraction_.demand_ambient_handler(id, expr, operand_types(op)));
         return op;
       }
       const auto plan = active->handlers.at(id);
       op.invokes_handler->plan = plan;
-      const auto target = extraction_.handlers_.at(plan).target;
+      const auto target = extraction_.handlers_.at(plan);
       const bool current = expr.kind == Kind::behave;
       if (target.kind == ScopedHandlerTarget::frame) {
         if (!prepare_independent_arguments(expr, contract.parameters, op)) return op;
         op.callee = target.id;
         if (current) body_.replay_calls.push_back({target.id, supplied_});
       } else {
-        const auto method = prepare_procedure_call(expr, declarations().families.at(target.id), op, false);
+        const auto method = prepare_procedure_call(expr, declarations().families.at(target.id), op);
         if (!method) return op;
         op.callee = extraction_.demand_body(*method, expr.at);
         if (current) body_.replay_families.push_back({target.id, supplied_});
@@ -8028,6 +8057,15 @@ class BodyExtraction {
     }
 
   public:
+    static size_t select_ambient_method(const Declarations &declarations, const Expression &expr,
+                                        const CheckedFamily &family, std::span<const Type> operands) {
+      if (family.methods.size() > 1)
+        for (const auto &source : expr.children)
+          expect(!bare_numeric_argument(*source), source->at,
+                 "seed needs an explicit numeric type for this procedure overload argument");
+      return rank_overload(declarations, expr, family.methods.front(), family.methods, operands);
+    }
+
     struct PendingReturnBindings {
       LexicalScope inputs;
       std::map<std::string, HereFormal> here;
@@ -8983,7 +9021,7 @@ class BodyExtraction {
       return row->second;
     };
     for (const auto &row : handler_ids_) {
-      const auto target = handlers_.at(row.second).target;
+      const auto target = handlers_.at(row.second);
       if (target.kind == ScopedHandlerTarget::frame) demand(target.id);
       else demand_family(target.id);
     }
@@ -9352,14 +9390,8 @@ class BodyExtraction {
       const auto node = target.kind == ScopedHandlerTarget::frame ? target.id : family_nodes.at(target.id);
       return completed.at(node);
     };
-    for (const auto &[symbol, at] : ambient_demands_) {
-      const auto installed = installed_handlers_.find(symbol);
-      expect(installed != installed_handlers_.end(), *at, "seed needs a reached installation for this ambient handler");
-      program.symbols.at(symbol).ambient_handlers = installed->second;
-    }
-    for (const auto &row : std::span(handlers_).first(emitted_plans)) {
-      program.handler_plans.push_back({row.target, replay(row.target).replay, row.ambient_callee});
-    }
+    for (const auto target : std::span(handlers_).first(emitted_plans))
+      program.handler_plans.push_back({target, replay(target).replay});
     const auto validate_capture = [&](const Location &at, size_t id) {
       const auto &plan = program.handler_plans.at(id);
       const auto &capture = replay(plan.target);
@@ -9399,6 +9431,11 @@ class BodyExtraction {
     for (size_t i = 0; i < executable; ++i) {
       auto &body = bodies_[i];
       if (!body.instance.result.type) body.instance.result = results.at(body.instance.method).contract;
+      for (const auto id : body.ambient_calls) {
+        auto &call = ambient_calls_.at(id);
+        expect(!call.arms.empty(), call.site->at, "seed needs a reached installation for this ambient handler");
+        body.instance.operations.at(call.site).invokes_handler->arms = std::move(call.arms);
+      }
       for (const auto *site : body.handler_installations)
         validate_capture(site->at, *body.instance.operations.at(site).installs_handler);
       for (const auto &returned : body.value_returns) {
