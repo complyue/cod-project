@@ -830,8 +830,7 @@ class BodyExtraction {
       std::vector<ScalarRecipe> expression;
     };
     struct BlockPause {
-      std::optional<PendingValue> value;
-      const Expression *nested = nullptr;
+      std::variant<std::monostate, PendingValue, const Expression *, ConditionalStatement> next;
       size_t next_statement = 0;
     };
     struct ProtectedBlock {
@@ -840,10 +839,26 @@ class BodyExtraction {
       size_t clause = 0;
       bool terminates = false;
     };
+    struct ConditionalBlock {
+      ConditionalStatement statement;
+      SymbolBindings supplies;
+      const Expression *outer_return_operand;
+      const CheckedOperation *then_result = nullptr;
+    };
+    struct RangeBlock {
+      const Expression *statement;
+      CheckedOperation operation;
+      SymbolBindings after_bounds;
+      bool outermost;
+      bool enclosing_repetition;
+      std::optional<bool> body_terminates;
+    };
+    using BlockExit = std::variant<std::monostate, ProtectedBlock, ConditionalBlock, RangeBlock>;
     struct BlockCursor {
       const Expression *block;
       size_t next_statement = 0;
-      std::optional<ProtectedBlock> protected_block = {};
+      bool discard_result;
+      BlockExit exit;
     };
     std::vector<BlockCursor> blocks_;
     std::vector<PendingReturnPattern> pending_patterns_;
@@ -3622,27 +3637,42 @@ class BodyExtraction {
       return result;
     }
 
-    CheckedOperation collect_conditional_statement(ConditionalStatement condition, bool final) {
+    bool inferred_conditional_return(const ConditionalStatement &condition) const {
+      return condition.returned_by && condition.returned_by->kind == Kind::return_value && !result_contract().type;
+    }
+
+    CheckedOperation finish_conditional_statement(const ConditionalStatement &condition, const CheckedOperation &result,
+                                                   bool final) {
+      if (!condition.returned_by) return statement_result(result, final);
+      for (auto *group = condition.returned_by->children.front().get(); group != condition.site;
+           group = group->children.front().get()) {
+        require_executable_expression(*group);
+        remember(*group, operand_result(result));
+      }
+      const bool guarded = inferred_conditional_return(condition) &&
+          (result_guarded_ || pending_patterns_.size() != condition.patterns_before);
+      CheckedOperation end;
+      end.type = bind_scalar_return(body_, {condition.returned_by, guarded}, result.type, guarded_returns_);
+      return end;
+    }
+
+    CheckedOperation collect_conditional_statement(const ConditionalStatement &condition, bool final) {
       const auto &statement = *condition.site;
-      const bool inferred = condition.returned_by && condition.returned_by->kind == Kind::return_value &&
-          !result_contract().type;
       const auto *previous_operand = return_operand_;
-      if (inferred) return_operand_ = &statement;
+      if (inferred_conditional_return(condition)) return_operand_ = &statement;
       const auto &result = remember(statement, bind_conditional_arms(statement, false, condition.discard_result,
                                                                      condition.discard_guard));
       return_operand_ = previous_operand;
-      if (condition.returned_by) {
-        for (auto *group = condition.returned_by->children.front().get(); group != condition.site;
-             group = group->children.front().get()) {
-          require_executable_expression(*group);
-          remember(*group, operand_result(result));
-        }
-        const bool guarded = inferred && (result_guarded_ || pending_patterns_.size() != condition.patterns_before);
-        CheckedOperation end;
-        end.type = bind_scalar_return(body_, {condition.returned_by, guarded}, result.type, guarded_returns_);
-        return end;
-      }
-      return statement_result(result, final);
+      return finish_conditional_statement(condition, result, final);
+    }
+
+    static bool ordinary_block(const Expression &expr) {
+      return expr.kind == Kind::block && !expr.scoped && !expr.receiving && !augmented_transfer(expr);
+    }
+
+    static bool resumable_arms(const Expression &expr) {
+      return expr.kind == Kind::conditional && expr.children.front()->kind != Kind::return_test &&
+          ordinary_block(*expr.children[1]) && ordinary_block(*expr.children[2]);
     }
 
     CheckedOperation bind_block_statements(const Expression &expr, size_t first, bool discard_iteration_result,
@@ -3650,9 +3680,9 @@ class BodyExtraction {
       CheckedOperation op;
       for (size_t i = first; i < expr.children.size(); ++i) {
         const auto &item = *expr.children[i];
-        if (pause && ((item.kind == Kind::block && !item.scoped && !item.receiving && !augmented_transfer(item)) ||
+        if (pause && (ordinary_block(item) || item.kind == Kind::range_for ||
                       (item.kind == Kind::try_scope && item.binding != "fallback"))) {
-          pause->nested = &item;
+          pause->next = &item;
           pause->next_statement = i + 1;
           break;
         }
@@ -3660,8 +3690,10 @@ class BodyExtraction {
         if (pause && statement.kind == Kind::pointer_group) {
           require_executable_expression(item);
           if (&statement != &item) require_executable_expression(statement);
-          bind_local_declarations(statement, 0, &pause->value);
-          if (pause->value) {
+          std::optional<PendingValue> pending;
+          bind_local_declarations(statement, 0, &pending);
+          if (pending) {
+            pause->next = std::move(*pending);
             pause->next_statement = i + 1;
             break;
           }
@@ -3683,33 +3715,38 @@ class BodyExtraction {
           if (const auto *ready = std::get_if<const CheckedOperation *>(&value))
             op.type = bind_scalar_return(body_, returned, (*ready)->type, guarded_returns_);
           else {
-            pause->value.emplace(PendingValue{returned, std::move(recipes)});
+            pause->next = PendingValue{returned, std::move(recipes)};
             pause->next_statement = i + 1;
           }
           break;
         }
         const bool intermediate = i + 1 < expr.children.size();
         const auto &conditional = returned ? ungrouped_expression(*returned) : item;
-        if (pause && conditional.kind == Kind::conditional && scalar_recipe_site(*conditional.children.front())) {
+        const bool suspendable_arms = pause && resumable_arms(conditional);
+        const bool scalar_test = pause && conditional.kind == Kind::conditional &&
+            scalar_recipe_site(*conditional.children.front());
+        if (suspendable_arms || scalar_test) {
           require_executable_expression(item);
           if (&conditional != &item) require_executable_expression(conditional);
           const ConditionalStatement condition{
               &conditional, returned ? &item : nullptr, pending_patterns_.size(),
               !returned && (discard_iteration_result || (intermediate && guarded_full_scope(item))),
               !returned && intermediate && item.braced_if_with_empty_alternative()};
-          const bool inferred = returned && item.kind == Kind::return_value && !result_contract().type;
           const auto *previous_operand = return_operand_;
-          if (inferred) return_operand_ = &conditional;
+          if (inferred_conditional_return(condition)) return_operand_ = &conditional;
           std::vector<ScalarRecipe> recipes;
-          const auto test = bind_scalar_value(*conditional.children.front(), recipes);
+          const ScalarOperand test = scalar_test ? bind_scalar_value(*conditional.children.front(), recipes)
+                                                 : &operand(conditional, 0);
           return_operand_ = previous_operand;
           if (const auto *ready = std::get_if<const CheckedOperation *>(&test)) {
             require_boolean_condition(conditional, (*ready)->type);
-            op = collect_conditional_statement(condition, !intermediate);
-            if (op.type == Type::never) break;
-            continue;
-          }
-          pause->value.emplace(PendingValue{condition, std::move(recipes)});
+            if (!suspendable_arms) {
+              op = collect_conditional_statement(condition, !intermediate);
+              if (op.type == Type::never) break;
+              continue;
+            }
+            pause->next = condition;
+          } else pause->next = PendingValue{condition, std::move(recipes)};
           pause->next_statement = i + 1;
           break;
         }
@@ -3727,7 +3764,7 @@ class BodyExtraction {
               if (op.type == Type::never) break;
               continue;
             }
-            pause->value.emplace(PendingValue{StatementValue{}, std::move(recipes)});
+            pause->next = PendingValue{StatementValue{}, std::move(recipes)};
             pause->next_statement = i + 1;
             break;
           }
@@ -3800,10 +3837,16 @@ class BodyExtraction {
       scopes_.emplace_back();
       const auto &no = extract(*expr.children[2], discard_result);
       scopes_.pop_back();
+      return join_conditional_arms(expr, yes, no, std::move(after_yes), discard_result || discard_guard);
+    }
+
+    CheckedOperation join_conditional_arms(const Expression &expr, const CheckedOperation &yes,
+                                           const CheckedOperation &no, SymbolBindings after_yes, bool discard_result) {
       if (no.type == Type::never) supplied_ = std::move(after_yes);
       else if (yes.type != Type::never)
         std::erase_if(supplied_, [&](size_t symbol) { return !after_yes.contains(symbol); });
-      if (discard_result || discard_guard) {
+      CheckedOperation op;
+      if (discard_result) {
         op.type = yes.type == Type::never && no.type == Type::never ? Type::never : Type::void_type;
         return op;
       }
@@ -3825,6 +3868,41 @@ class BodyExtraction {
         }
       }
       return op;
+    }
+
+    CheckedOperation prepare_range_bounds(const Expression &expr) {
+      const auto &first = operand(expr, 0);
+      if (first.type == Type::never) return operand_result(first);
+      const auto &last = operand(expr, 1);
+      expect(integral(first.type) && (first.type == last.type || last.type == Type::never),
+             expr.at, "seed needs an ordinary half-open scalar range");
+      if (last.type == Type::never) return operand_result(last);
+      CheckedOperation op;
+      op.operand_type = first.type;
+      return op;
+    }
+
+    RangeBlock begin_range_body(const Expression &expr, CheckedOperation op) {
+      const bool outermost = !in_iteration();
+      auto after_bounds = supplied_;
+      if (outermost) before_iterations_ = after_bounds;
+      scopes_.emplace_back();
+      op.place = declare(expr.at, expr.text, op.operand_type, true, true, true, 0).place;
+      const bool enclosing_repetition = std::exchange(repeated_registration_, true);
+      return {&expr, std::move(op), std::move(after_bounds), outermost, enclosing_repetition, {}};
+    }
+
+    void finish_range_body(RangeBlock &state, const Type &type) {
+      repeated_registration_ = state.enclosing_repetition;
+      scopes_.pop_back();
+      state.body_terminates = type == Type::never;
+    }
+
+    CheckedOperation finish_range(RangeBlock state, bool empty_terminates = false) {
+      if (*state.body_terminates && empty_terminates) state.operation.type = Type::never;
+      supplied_ = std::move(state.after_bounds);
+      if (state.outermost) before_iterations_.reset();
+      return std::move(state.operation);
     }
 
     CheckedOperation operation(const Expression &expr, bool discard_iteration_result,
@@ -3959,30 +4037,16 @@ class BodyExtraction {
         return bind_conditional_arms(expr, returning, discard_iteration_result, discard_statement_guard);
       }
       case Kind::range_for: {
-        const auto &first = operand(expr, 0);
-        if (first.type == Type::never) return operand_result(first);
-        const auto &last = operand(expr, 1);
-        expect(integral(first.type) && (first.type == last.type || last.type == Type::never),
-               expr.at, "seed needs an ordinary half-open scalar range");
-        if (last.type == Type::never) return operand_result(last);
-        op.operand_type = first.type;
-        const bool outermost = !in_iteration();
-        auto after_bounds = supplied_;
-        if (outermost) before_iterations_ = after_bounds;
-        scopes_.emplace_back();
-        op.place = declare(expr.at, expr.text, first.type, true, true, true, 0).place;
-        const bool enclosing_repetition = std::exchange(repeated_registration_, true);
-        const auto body_type = extract(*expr.children[2], true).type;
-        repeated_registration_ = enclosing_repetition;
-        scopes_.pop_back();
+        auto header = prepare_range_bounds(expr);
+        if (header.type == Type::never) return header;
+        auto state = begin_range_body(expr, std::move(header));
+        finish_range_body(state, extract(*expr.children[2], true).type);
         if (expr.children.size() == 4) {
-          supplied_ = after_bounds;
-          const auto empty_type = extract(*expr.children[3], true).type;
-          if (body_type == Type::never && empty_type == Type::never) op.type = Type::never;
+          supplied_ = state.after_bounds;
+          const bool empty_terminates = extract(*expr.children[3], true).type == Type::never;
+          return finish_range(std::move(state), empty_terminates);
         }
-        supplied_ = std::move(after_bounds);
-        if (outermost) before_iterations_.reset();
-        return op;
+        return finish_range(std::move(state));
       }
       case Kind::return_tail: {
         expect(!supplied_group(), expr.at, "seed needs a local callable result at the tail");
@@ -4141,6 +4205,9 @@ class BodyExtraction {
       std::vector<ActiveCatch> catches;
       std::set<size_t> exception_holders;
       size_t protected_depth;
+      bool repeated_registration;
+      std::optional<SymbolBindings> before_iterations;
+      const Expression *return_operand;
       SymbolBindings supplied;
       std::vector<PendingReturnPattern> patterns;
       std::vector<ValueReturn> guarded_returns;
@@ -4229,6 +4296,9 @@ class BodyExtraction {
       frame.catches_ = std::move(continuation.catches);
       frame.exception_holders_ = std::move(continuation.exception_holders);
       frame.protected_depth_ = continuation.protected_depth;
+      frame.repeated_registration_ = continuation.repeated_registration;
+      frame.before_iterations_ = std::move(continuation.before_iterations);
+      frame.return_operand_ = continuation.return_operand;
       frame.supplied_ = std::move(continuation.supplied);
       frame.pending_patterns_ = std::move(continuation.patterns);
       frame.guarded_returns_ = std::move(continuation.guarded_returns);
@@ -4247,6 +4317,10 @@ class BodyExtraction {
         return frame.collect_blocks();
       }
       if (const auto *condition = std::get_if<ConditionalStatement>(&applied)) {
+        if (resumable_arms(*condition->site)) {
+          frame.enter_conditional_block(*condition);
+          return frame.collect_blocks();
+        }
         auto end = frame.collect_conditional_statement(*condition, final);
         if (final || end.type == Type::never) return frame.collect_blocks(std::move(end));
         return frame.collect_blocks();
@@ -4351,20 +4425,21 @@ class BodyExtraction {
 
     ValueContinuation suspend_value(PendingValue pending) {
       return {std::move(pending), std::move(blocks_), std::move(scopes_), std::move(here_), std::move(catches_),
-              std::move(exception_holders_), protected_depth_, std::move(supplied_),
+              std::move(exception_holders_), protected_depth_, repeated_registration_, std::move(before_iterations_),
+              return_operand_, std::move(supplied_),
               std::move(pending_patterns_), std::move(guarded_returns_)};
     }
 
-    void enter_block(const Expression &block, std::optional<ProtectedBlock> after = {}) {
+    void enter_block(const Expression &block, bool discard_result = false, BlockExit exit = {}) {
       require_executable_expression(block);
       expect(!block.scoped && !block.receiving, block.at, "seed needs an ordinary lexical block");
       scopes_.emplace_back();
-      blocks_.push_back({&block, 0, std::move(after)});
+      blocks_.push_back({&block, 0, discard_result, std::move(exit)});
     }
 
     void enter_protected_block(ProtectedBlock state) {
       const auto &block = enter_protected_clause(state);
-      enter_block(block, std::move(state));
+      enter_block(block, false, std::move(state));
     }
 
     const CheckedOperation *finish_protected_block(ProtectedBlock state, const Expression &block, const Type &type) {
@@ -4377,19 +4452,75 @@ class BodyExtraction {
       return &remember(statement, protected_result(std::move(state)));
     }
 
+    void enter_conditional_block(ConditionalStatement condition) {
+      const auto *outer = return_operand_;
+      if (inferred_conditional_return(condition)) return_operand_ = condition.site;
+      enter_block(*condition.site->children[1], condition.discard_result, ConditionalBlock{condition, supplied_, outer});
+    }
+
+    std::optional<CheckedOperation> finish_conditional_block(ConditionalBlock state, const CheckedOperation &arm,
+                                                            bool final) {
+      const auto condition = state.statement;
+      const auto &statement = *condition.site;
+      if (!state.then_result) {
+        state.then_result = &arm;
+        // Start the alternate arm with the supplies established by the test.
+        state.supplies = std::exchange(supplied_, std::move(state.supplies));
+        enter_block(*statement.children[2], condition.discard_result, std::move(state));
+        return {};
+      }
+      return_operand_ = state.outer_return_operand;
+      const auto &result = remember(statement, join_conditional_arms(statement, *state.then_result, arm,
+          std::move(state.supplies), condition.discard_result || condition.discard_guard));
+      return finish_conditional_statement(condition, result, final);
+    }
+
+    const CheckedOperation *finish_range_block(RangeBlock state, const Type &type) {
+      const auto &statement = *state.statement;
+      if (state.body_terminates.has_value())
+        return &remember(statement, finish_range(std::move(state), type == Type::never));
+      finish_range_body(state, type);
+      if (statement.children.size() == 3) return &remember(statement, finish_range(std::move(state)));
+      supplied_ = state.after_bounds;
+      enter_block(*statement.children[3], true, std::move(state));
+      return nullptr;
+    }
+
+    std::optional<CheckedOperation> finish_nested_block(BlockCursor &finished, const CheckedOperation &result, bool final) {
+      const CheckedOperation *statement = &result;
+      if (auto *condition = std::get_if<ConditionalBlock>(&finished.exit))
+        return finish_conditional_block(std::move(*condition), result, final);
+      if (auto *range = std::get_if<RangeBlock>(&finished.exit))
+        statement = finish_range_block(std::move(*range), result.type);
+      else if (auto *state = std::get_if<ProtectedBlock>(&finished.exit))
+        statement = finish_protected_block(std::move(*state), *finished.block, result.type);
+      if (statement) return statement_result(*statement, final);
+      return {};
+    }
+
     BodyBinding collect_blocks(std::optional<CheckedOperation> end = {}) {
       while (true) {
         auto &active = blocks_.back();
         if (!end) {
           BlockPause pause;
-          auto result = bind_block_statements(*active.block, active.next_statement, false, &pause);
-          if (pause.value || pause.nested) active.next_statement = pause.next_statement;
-          if (pause.value) return suspend_value(std::move(*pause.value));
-          if (const auto *nested = pause.nested) {
+          auto result = bind_block_statements(*active.block, active.next_statement, active.discard_result, &pause);
+          if (!std::holds_alternative<std::monostate>(pause.next)) active.next_statement = pause.next_statement;
+          if (auto *pending = std::get_if<PendingValue>(&pause.next)) return suspend_value(std::move(*pending));
+          if (const auto *conditional = std::get_if<ConditionalStatement>(&pause.next)) {
+            enter_conditional_block(*conditional);
+            continue;
+          }
+          if (const auto *site = std::get_if<const Expression *>(&pause.next)) {
+            const auto *nested = *site;
             if (nested->kind == Kind::try_scope) {
               require_executable_expression(*nested);
               enter_protected_block({nested, supplied_});
-            } else enter_block(*nested);
+            } else if (nested->kind == Kind::range_for) {
+              require_executable_expression(*nested);
+              auto header = prepare_range_bounds(*nested);
+              if (header.type == Type::never) end = statement_result(remember(*nested, std::move(header)), false);
+              else enter_block(*nested->children[2], true, begin_range_body(*nested, std::move(header)));
+            } else enter_block(*nested, active.discard_result);
             continue;
           }
           end = std::move(result);
@@ -4398,19 +4529,15 @@ class BodyExtraction {
         auto finished = std::move(active);
         blocks_.pop_back();
         scopes_.pop_back();
-        const auto *result = &remember(*finished.block, std::move(*end));
-        end.reset();
-        if (finished.protected_block) {
-          result = finish_protected_block(std::move(*finished.protected_block), *finished.block, result->type);
-          if (!result) continue;
-        }
+        const auto &result = remember(*finished.block, std::move(*end));
         if (blocks_.empty()) {
-          finish_body(*result);
+          finish_body(result);
           return take_pending_patterns();
         }
         const auto &parent = blocks_.back();
         const bool final = parent.next_statement == parent.block->children.size();
-        if (final || result->type == Type::never) end = statement_result(*result, final);
+        end = finish_nested_block(finished, result, final);
+        if (end && !final && end->type != Type::never) end.reset();
       }
     }
 
