@@ -1811,14 +1811,8 @@ class Parser {
     return finish(std::move(label));
   }
 
-  Expr exception_construction(const Token &token) {
+  Expr finish_exception_construction(Expr expr) {
     needs_source_form_check_ = true;
-    auto expr = make(Expression::Kind::make_exception, token);
-    const auto object = ordinary_name();
-    expr->annotation = Type{Type::named, object.text};
-    expr->constructor_arguments = is("(");
-    if (expr->constructor_arguments) arguments(*expr, false);
-
     Expr placement;
     if (take("in")) {
       expr->exception_placement = Expression::ExceptionPlacement::capacity;
@@ -1830,7 +1824,8 @@ class Parser {
       expect(")");
     } else if (take("from")) {
       expr->exception_placement = Expression::ExceptionPlacement::cause;
-      placement = expression(0, HereAttachment::initializer_operand);
+      const auto attachment = expr->constructor_arguments ? HereAttachment::immediate : HereAttachment::initializer_operand;
+      placement = expression(0, attachment);
     }
     if (is("in") || is("from")) fail(peek().at, "an exception construction has at most one placement clause");
     if (!expr->constructor_arguments) {
@@ -1839,6 +1834,14 @@ class Parser {
     }
     if (placement) expr->children.push_back(std::move(placement));
     return expr;
+  }
+
+  Expr exception_construction(const Token &token) {
+    auto expr = make(Expression::Kind::make_exception, token);
+    expr->annotation = Type{Type::named, ordinary_name().text};
+    expr->constructor_arguments = is("(");
+    if (expr->constructor_arguments) arguments(*expr, false);
+    return finish_exception_construction(std::move(expr));
   }
 
   Expr region_construction(const Token &token) {
@@ -2183,30 +2186,23 @@ class Parser {
       if (peek().kind == TokenKind::identifier && is("{", 1)) {
         expr->annotation = parse_type();
         field_initializers(*expr);
+      } else if (peek().kind == TokenKind::identifier && is("in", 1)) {
+        expr->children.push_back(exception_construction(token));
       } else if (!is(";") && !is("}")) {
         auto value = expression();
-        if (take("from")) {
-          auto cause = expression(0, value->kind == Expression::Kind::name ? HereAttachment::initializer_operand : HereAttachment::immediate);
-          const bool fields = value->kind == Expression::Kind::name && is("{");
-          const bool constructor = value->kind == Expression::Kind::call && !value->intrinsic && !value->has_here_body();
-          if (fields || constructor) {
-            needs_source_form_check_ = true;
-            auto constructed = make(Expression::Kind::make_exception, token);
-            constructed->annotation = Type{Type::named, value->text};
-            constructed->initializer_block = fields;
-            constructed->constructor_arguments = constructor;
-            constructed->exception_placement = Expression::ExceptionPlacement::cause;
-            if (fields) field_initializers(*constructed);
-            else constructed->children = std::move(value->children);
-            constructed->children.push_back(std::move(cause));
-            expr->children.push_back(std::move(constructed));
-            return expr;
-          }
-          expr->children.push_back(std::move(value));
-          expr->children.push_back(std::move(cause));
-        } else {
-          expr->children.push_back(std::move(value));
+        if (is("from") || is("in")) {
+          const bool fields = value->kind == Expression::Kind::name;
+          const bool constructor = value->kind == Expression::Kind::call && !value->intrinsic &&
+                                   !value->lexical_symbol_call && !value->has_here_body();
+          if (!fields && !constructor)
+            fail(peek().at, "exception placement requires a named construction");
+          auto constructed = make(Expression::Kind::make_exception, token);
+          constructed->annotation = Type{Type::named, value->text};
+          constructed->constructor_arguments = constructor;
+          if (constructor) constructed->children = std::move(value->children);
+          value = finish_exception_construction(std::move(constructed));
         }
+        expr->children.push_back(std::move(value));
       }
       return expr;
     }
