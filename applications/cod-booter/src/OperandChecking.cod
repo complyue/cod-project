@@ -156,7 +156,7 @@ using "./NativeDeclarations.cod" { completed_niladic_source_kind, has_prepared_n
 using "./NativeDeclarations.cod" { prepared_workspace_loans, workspace_sum_output };
 using "./NativeDeclarations.cod" SuppliedView {
     ImportedArrayLengthCall, ImportedSourceTextCall, ImportedTextWriterCall, BoundReferenceSymbol, PreparedTextInstallation,
-    SuppliedArrayView, PreparedNativeLoanCall, PreparedNativeOperand,
+    SuppliedArrayView, PreparedNativeLoanCall, PreparedNativeOperand, NativeHereForward,
     OrdinaryHereBody, OrdinaryHereReceiver, OrdinaryHereCall, OrdinaryHereArgument,
     OrdinaryHereLabel, OrdinaryHereWrapper, OrdinaryHereInvocation,
     ReadonlyByteRead, PreparedArrayConstruction, PreparedGenericConstruction, BoundGenericCall, ArraySlotFormal, IndexedArrayDestination,
@@ -2916,6 +2916,20 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             contract.result_identity)
     };
     if (names[callee].kind == c_operation()) {
+        if (source_only && at < intrinsic (len)(views)) {
+            case views[at] of {
+                NativeHereForward { val supplier <-, val actual_owner <-, } -> {
+                    if (facts[supplier].kind == never_result()) {
+                        set_result(facts, at, never_result());
+                        return 0u8
+                    };
+                    if (facts[supplier].kind != source_handle_loan() || facts[supplier].owner != actual_owner)
+                        return unproved_owner();
+                    return remember_native_result(facts, at, links[at].value_kind, links[at].value_module, links[at].value_identity)
+                };
+                _ -> {}
+            }
+        };
         if (links[at].expects_here != 0u8)
             return check_prepared_here_call(nodes, links, facts, at, used, revision);
         val provider <- names[callee].declaration;

@@ -263,6 +263,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: the selected declaration has no parameter with this label\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 175)
         fputs(": error: too many arguments for the selected declaration\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 25)
+        fputs(": error: native access does not satisfy the declared loan contract\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 66)
         fputs(": error: here receiver count does not match the selected callback signature\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 67)
@@ -270,7 +272,7 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
     else if (diagnostic->stage == 3 && diagnostic->code == 68)
         fputs(": error: native here completion requires a u8 value\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 69)
-        fputs(": error: the selected C provider requires a trailing here body\n", stderr);
+        fputs(": error: the selected C provider needs a here argument supported by this compiler command\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 70)
         fputs(": error: a function cannot invoke a procedure\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 72)
