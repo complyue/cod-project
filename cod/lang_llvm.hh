@@ -3695,17 +3695,27 @@ class LLVMEmission {
     auto *base = region_address(owner, integer(0), llvm::ConstantExpr::getSizeOf(layout));
     return {b_.CreateStructGEP(layout, base, *fact.product_field), owner};
   }
-  SelectedPlace select_reference_symbol(const Expression &written, size_t id) {
-    const auto &expr = ungrouped_expression(written);
+  SelectedPlace prepare_reference(const Expression &source) {
+    if (!checked_.at(&source).prepared_reference) {
+      auto *target = emit_expression(source, Projection::target);
+      return reachable() ? SelectedPlace{target, selected_owner(source)} : SelectedPlace{};
+    }
+    const auto &expr = ungrouped_expression(source);
     const auto &fact = checked_.at(&expr);
+    if (const auto *call = std::get_if<CheckedOperation::BorrowedCallOwner>(&fact.prepared_reference.value())) {
+      std::vector<llvm::Value *> owners;
+      auto *value = emit_ordinary_call(expr, owners);
+      return reachable() ? SelectedPlace{view_address(value), owners.at(call->operand)} : SelectedPlace{};
+    }
     if (expr.kind == Expression::Kind::block) {
       const std::span<const Expr> items(expr.children);
       sequence(items.first(items.size() - 1), Projection::value, true);
-      return reachable() ? select_reference_symbol(*items.back(), id) : SelectedPlace{};
+      return reachable() ? prepare_reference(*items.back()) : SelectedPlace{};
     }
-    if (expr.kind == Expression::Kind::field && fact.operand_type.kind != Type::region_schema) {
+    if (expr.kind == Expression::Kind::field) {
+      if (fact.operand_type.kind == Type::region_schema) return select_region_root(expr);
       const auto &parent = *expr.children.front();
-      const auto selected = select_reference_symbol(parent, id);
+      const auto selected = prepare_reference(parent);
       if (!reachable()) return {};
       auto *base = checked_address(selected.address, parent, parent.at);
       if (fact.sum_constructor)
@@ -3713,16 +3723,9 @@ class LLVMEmission {
       auto *layout = product_layout(fact.operand_type.identity);
       return {b_.CreateStructGEP(layout, base, *fact.product_field), selected.owner};
     }
-    if (program_->symbols.at(id).region_resource()) return select_region_root(written);
-    auto *binding = symbols_.at(id);
+    auto *binding = symbols_.at(fact.symbol.value());
     auto *selected = b_.CreateLoad(binding->getValueType(), binding, "effect.reference.selected");
     return {view_address(b_.CreateExtractValue(selected, 0)), b_.CreateExtractValue(selected, 1)};
-  }
-  SelectedPlace prepare_reference(const Expression &source) {
-    if (const auto symbol = checked_.at(&source).prepared_reference_symbol)
-      return select_reference_symbol(source, *symbol);
-    auto *target = emit_expression(source, Projection::target);
-    return reachable() ? SelectedPlace{target, selected_owner(source)} : SelectedPlace{};
   }
   llvm::Value *prepare_value(const Expression &expr, size_t index, llvm::Value *value) {
     const auto &context = checked_;
@@ -3749,17 +3752,17 @@ class LLVMEmission {
       return argument.reference == Preparation::checked
           ? checked_address(target, true, child.checked_ref_argument.value()) : target;
     };
-    if (const auto symbol = argument.current_reference_symbol) {
+    if (argument.prepares_reference_owner) {
       if (!current_owners) throw std::logic_error("current reference argument lacks owner preparation");
       // Both projections must survive preparation of all later operands.
       if (current_owners->empty()) current_owners->resize(call.argument_count(expr));
-      if (operand.prepared_reference_symbol) {
-        const auto selected = select_reference_symbol(child, *symbol);
+      if (operand.prepared_reference) {
+        const auto selected = prepare_reference(child);
         if (!reachable()) return nullptr;
         (*current_owners)[index] = selected.owner;
         return pack_view(check_selected_target(selected.address), child);
       }
-      auto *binding = symbols_.at(*symbol);
+      auto *binding = symbols_.at(operand.symbol.value());
       auto *selected = b_.CreateLoad(binding->getValueType(), binding, "effect.current.argument");
       (*current_owners)[index] = b_.CreateExtractValue(selected, 1, "effect.argument.owner");
       return b_.CreateExtractValue(selected, 0, "effect.argument.selection");
@@ -3881,6 +3884,14 @@ class LLVMEmission {
     }
     if (!reachable()) return {};
     return arguments;
+  }
+  llvm::Value *emit_ordinary_call(const Expression &expr, std::vector<llvm::Value *> &owners) {
+    const auto arguments = prepare_arguments(expr, nullptr, &owners);
+    if (!reachable()) return nullptr;
+    std::vector<llvm::Value *> here_sites;
+    auto *result = invoke(expr, arguments, &here_sites, owners);
+    if (!here_sites.empty()) result = consume_here_transfer(result, here_sites, &checked_.at(&expr));
+    return propagate(result);
   }
   llvm::Value *emit_reference_identity(const Expression &expr, bool discard) {
     const auto &fact = checked_.at(&expr);
@@ -4652,12 +4663,8 @@ class LLVMEmission {
         return pack(length, Type::uint64);
       }
       std::vector<llvm::Value *> current_owners;
-      const auto arguments = prepare_arguments(expr, nullptr, &current_owners);
+      auto *value = emit_ordinary_call(expr, current_owners);
       if (!reachable()) return nullptr;
-      std::vector<llvm::Value *> here_sites;
-      auto *result = invoke(expr, arguments, &here_sites, current_owners);
-      if (!here_sites.empty()) result = consume_here_transfer(result, here_sites, &fact);
-      auto *value = propagate(result);
       if (!fact.view && inline_aggregate_type(fact.type)) return view_address(value);
       if (!fact.borrowed_result) return value;
       auto *address = view_address(value);

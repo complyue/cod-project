@@ -262,6 +262,8 @@ class BodyExtraction {
   struct OrdinaryLoans {
     std::set<size_t> consumed_holders;
     std::map<size_t, size_t> owners;
+    // A role can use the actual owner prepared with a specific input instead.
+    std::map<size_t, size_t> prepared_owners;
     OwnerPlacements placements;
   };
   struct PreparedMethodLoans {
@@ -1500,7 +1502,7 @@ class BodyExtraction {
       result.place = source.place;
       result.exception_owner = source.exception_owner;
       result.region_holder = source.region_holder;
-      result.prepared_reference_symbol = source.prepared_reference_symbol;
+      if (source.prepared_reference) result.prepared_reference = CheckedOperation::ProjectReference{};
       if (source.type.kind == Type::region && !source.type.owned) result.symbol = source.symbol;
       if (source.exception_read && source.exception_read->part == CheckedOperation::ExceptionRead::view)
         result.exception_read = source.exception_read;
@@ -2021,7 +2023,7 @@ class BodyExtraction {
         op.type = *symbol.type;
         op.view = symbol.region_resource() || reference;
         if (reference) {
-          op.prepared_reference_symbol = id;
+          op.prepared_reference = CheckedOperation::ProjectReference{};
           op.indexed_target = true;
           op.read_only = symbol.reference->read_only;
           op.nullable_view = symbol.reference->nullable;
@@ -2589,23 +2591,32 @@ class BodyExtraction {
     }
 
     struct OrdinaryLoan {
-      size_t role, owner;
+      size_t role, operand;
+      std::optional<size_t> owner;
       bool aggregate;
     };
 
-    static std::optional<size_t> current_reference_symbol(const Expression &source, const CheckedOperation &arg,
-                                                           ArgumentMode mode) {
-      if (mode == ArgumentMode::value) return {};
-      if (arg.prepared_reference_symbol) return arg.prepared_reference_symbol;
-      return source.kind == Kind::symbol && arg.view ? arg.symbol : std::nullopt;
+    static bool prepares_reference_owner(const Expression &source, const CheckedOperation &arg, ArgumentMode mode) {
+      return mode != ArgumentMode::value &&
+          (arg.prepared_reference || (source.kind == Kind::symbol && arg.view && arg.symbol));
+    }
+
+    static void record_prepared_owner(OrdinaryLoans &loans, size_t role, size_t operand, const Location &at) {
+      expect(!loans.owners.contains(role) && loans.prepared_owners.try_emplace(role, operand).second,
+             at, "seed needs a separate ordinary owner role for a prepared reference");
     }
 
     static void record_ordinary_owner(const CheckedProgram &program, const CheckedMethod &target, const OwnerFacts &facts,
                                       OrdinaryLoan loan, const CheckedArgument &argument, bool deferred,
                                       const Location &at, OrdinaryLoans &loans) {
+      if (!loan.owner) {
+        expect(!loan.aggregate, at, "seed needs an admitted actual placement for an aggregate loan");
+        record_prepared_owner(loans, loan.role, loan.operand, at);
+        return;
+      }
       const auto &role = target.input_owners()[loan.role];
-      const auto owner = loan.owner;
       const bool exception_loan = materialized_exception(argument.type);
+      const auto owner = *loan.owner;
       if (exception_loan || facts.frame.exception_backings.contains(owner))
         expect(!deferred && !target.source->c_linkage && role.read_only &&
                target.here.empty() && !target.result.borrowed(),
@@ -2626,9 +2637,11 @@ class BodyExtraction {
         if (const auto placement = facts.owner_placement(owner))
           loans.placements.emplace(input_owner(loan.role), *placement);
       }
+      expect(!loans.prepared_owners.contains(loan.role), at,
+             "seed needs a separate ordinary owner role for a prepared reference");
       const auto [first, inserted] = loans.owners.emplace(loan.role, owner);
-      expect(inserted || (!argument.current_reference_symbol && !is_symbol_owner(first->second, facts.symbols)),
-             at, "seed needs a separate ordinary owner role for a current reference symbol");
+      expect(inserted || !is_symbol_owner(first->second, facts.symbols), at,
+             "seed needs a separate ordinary owner role for a current reference symbol");
       expect(inserted || first->second == owner, at, "one formal owner needs the same actual owner");
     }
 
@@ -2641,13 +2654,13 @@ class BodyExtraction {
       const auto reference = ordinary_reference(parameter, source, arg);
       if (deferred && mode != ArgumentMode::value) require_deferred_loan(arg, source.at);
       const auto &formal = target.parameters.at(index);
-      const auto current_symbol = current_reference_symbol(source, arg, mode);
-      const CheckedArgument argument{mode, formal, parameter.selects_caller_ref_slot(), current_symbol, reference};
-      if (current_symbol)
+      const bool prepared_owner = prepares_reference_owner(source, arg, mode);
+      const CheckedArgument argument{mode, formal, parameter.selects_caller_ref_slot(), prepared_owner, reference};
+      if (prepared_owner)
         expect(target.result.type && !region_receiver && target.here.empty() &&
                !parameter.selects_caller_place() && (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref ||
-               (mode == ArgumentMode::borrowed_ptr && arg.prepared_reference_symbol)),
-               source.at, "seed needs a direct ordinary borrow of the current reference symbol");
+               (mode == ArgumentMode::borrowed_ptr && arg.prepared_reference)),
+               source.at, "seed needs a direct ordinary borrow of the prepared reference");
       if (mode == ArgumentMode::value) takes_value(arg, formal, source.at);
       else if (mode == ArgumentMode::owning_exception) {
         expect(ungrouped_expression(source).kind == Kind::name && arg.exception_owner, source.at,
@@ -2667,14 +2680,14 @@ class BodyExtraction {
           expect(!body_.instance.bindings.at(*arg.binding).nullable, at,
                  "a non-null caller-place formal requires a ref slot");
         }
-        const bool exception_loan = materialized_exception(formal);
-        if (arg.prepared_reference_symbol)
-          expect(!deferred, at, "seed needs a synchronous call for a newly selected symbolic loan");
-        const auto owner = arg.prepared_reference_symbol ? symbol_owner_key(*arg.prepared_reference_symbol)
-            : exception_loan && arg.exception_owner
-            ? exception_storage_owner(*arg.exception_owner) : single_owner(arg, at);
-        record_ordinary_owner(declarations(), target, extraction_.owner_facts(body_), {ordinal, owner, aggregate_loan},
-                              argument, deferred, at, loans);
+        if (arg.prepared_reference)
+          expect(!deferred, at, "seed needs a synchronous call for a prepared reference");
+        std::optional<size_t> owner;
+        if (!prepared_owner)
+          owner = materialized_exception(formal) && arg.exception_owner ? exception_storage_owner(*arg.exception_owner)
+                                                                        : single_owner(arg, at);
+        record_ordinary_owner(declarations(), target, extraction_.owner_facts(body_),
+                              {ordinal, index, owner, aggregate_loan}, argument, deferred, at, loans);
       }
       return argument;
     }
@@ -2789,7 +2802,7 @@ class BodyExtraction {
       op.arguments.back().type = method.parameters.back();
       op.owner_arguments.resize(method.input_owners().size());
       for (const auto &[role, owner] : loans.owners) op.owner_arguments[role] = owner;
-      bind_ordinary_result(method, loans, facts.symbols, expr.at, op);
+      bind_ordinary_result(extraction.declarations_.declarations_, method, loans, expr.at, op);
       auto allocators = call_allocators(method, facts, loans);
       return {std::move(op), winner->first,
               std::make_unique<CompletedCallOwners>(CompletedCallOwners{std::move(loans.placements), std::move(allocators)})};
@@ -2827,8 +2840,8 @@ class BodyExtraction {
       if (result.mode == ResultMode::value && result.type) bind_bits_result(*result.type, operation);
     }
 
-    static void bind_ordinary_result(const CheckedMethod &target, const OrdinaryLoans &loans,
-                                     size_t symbols, const Location &at, CheckedOperation &op) {
+    static void bind_ordinary_result(const CheckedProgram &program, const CheckedMethod &target,
+                                     const OrdinaryLoans &loans, const Location &at, CheckedOperation &op) {
       op.type = *target.result.type;
       bind_bits_result(target.result, op);
       op.owns_exception_result = target.result.owns_exception();
@@ -2836,12 +2849,19 @@ class BodyExtraction {
       if (!target.result.borrowed()) return;
       const auto &roles = target.input_owners();
       const auto role = std::ranges::find(roles, target.result.owner, &OwnerParameter::name);
-      const auto actual = loans.owners.find(static_cast<size_t>(role - roles.begin()));
-      expect(actual != loans.owners.end() && !is_symbol_owner(actual->second, symbols),
-             at, "seed needs an established ordinary result owner");
+      const auto ordinal = static_cast<size_t>(role - roles.begin());
+      if (const auto prepared = loans.prepared_owners.find(ordinal); prepared != loans.prepared_owners.end()) {
+        expect(program.bits_payload(op.type) && target.here.empty() && !target.source->c_linkage,
+               at, "seed needs an ordinary finite-bits result for a prepared reference owner");
+        op.prepared_reference = CheckedOperation::BorrowedCallOwner{prepared->second};
+      } else {
+        const auto actual = loans.owners.find(ordinal);
+        expect(actual != loans.owners.end() && !is_symbol_owner(actual->second, program.symbols.size()),
+               at, "seed needs an established ordinary result owner");
+        op.owners.insert(actual->second);
+      }
       op.borrowed_result = op.view = true;
       op.read_only = target.result.read_only;
-      op.owners.insert(actual->second);
       op.nullable_view = target.result.nullable();
       if (op.nullable_view) op.targets.insert(null_target);
     }
@@ -2968,7 +2988,7 @@ class BodyExtraction {
       }
       body_.calls.push_back(std::move(edge));
       op.callee = callee;
-      bind_ordinary_result(target, loans, declarations().symbols.size(), expr.at, op);
+      bind_ordinary_result(declarations(), target, loans, expr.at, op);
       prepare_here_arguments(expr, target, here_actuals, loans.owners, op, deferred);
       return op;
     }
@@ -3297,7 +3317,7 @@ class BodyExtraction {
                    (view.type == *symbol.type || (view.type == Type::null_ref && symbol.reference->nullable)) &&
                    (symbol.reference->read_only || !view.read_only), source.at,
                    "reference effect requires its declared type and access");
-            if (!symbol.reference_region && !view.prepared_reference_symbol) {
+            if (!symbol.reference_region && !view.prepared_reference) {
               expect(view.type != Type::null_ref || !view.owners.empty(), source.at,
                      "a null reference effect needs an explicit owner");
               single_owner(view, source.at);
@@ -3879,6 +3899,13 @@ class BodyExtraction {
                  "seed needs an ordinary scalar, product or array operand for this query loan");
           const bool aggregate_loan = single && reference_aggregate_loan(program(), parameters[i], mode, formal);
           const auto role = ordinary_borrow_role(program(), method, i, actual, site, aggregate_loan);
+          if (actual.prepared_reference) {
+            expect(!aggregate_loan && here.empty(), site.at, "seed needs an ordinary prepared query loan");
+            record_prepared_owner(loans, role, i, site.at);
+            continue;
+          }
+          expect(!loans.prepared_owners.contains(role), site.at,
+                 "seed needs a separate ordinary owner role for a prepared reference");
           const auto selected_owner = single_owner(actual, site.at);
           if (aggregate_loan) {
             expect(placement(selected_owner).has_value(), site.at,
@@ -3891,7 +3918,7 @@ class BodyExtraction {
         }
         expect(method.result.type && !nominal_application(*method.result.type),
                expr.at, "seed needs an independently declared result for a call type query");
-        bind_ordinary_result(method, loans, program().symbols.size(), expr.at, result);
+        bind_ordinary_result(program(), method, loans, expr.at, result);
         check_receptions(method, here, loans);
         return result;
       }
@@ -4607,9 +4634,9 @@ class BodyExtraction {
         if (null && !expr.annotation) fail(expr.at, "a null ptr initializer requires a target type");
         if (null && initial->owners.empty() && !expr.owner_name.empty())
           owner = named_owner(expr.owner_name, expr.at);
-        else if (initial->prepared_reference_symbol) {
+        else if (initial->prepared_reference) {
           expect(!receiving && !in_iteration() && expr.owner_name.empty(), input.at,
-                 "seed needs a lexical binding for a newly selected symbolic loan");
+                 "seed needs a lexical binding for a prepared reference");
           owner = body_.instance.bindings.size() + 1;
           body_.instance.frame.saved_reference_owners.insert(owner);
         }
@@ -5327,7 +5354,7 @@ class BodyExtraction {
       if (value.type == Type::never) return;
       expect(value.view && !value.mixed_view, input.at,
              "reference identity needs a target view");
-      if (!value.prepared_reference_symbol) single_owner(value, input.at);
+      if (!value.prepared_reference) single_owner(value, input.at);
     }
 
     template<typename Read>
@@ -5721,7 +5748,7 @@ class BodyExtraction {
       op.fixed_binding = base.read_only ||
           (member.storage == PlaceKind::value ? readonly_field(member) : member.source->fixed_binding);
       op.owners = base.owners;
-      if (!sum.placement_sensitive()) op.prepared_reference_symbol = base.prepared_reference_symbol;
+      if (!sum.placement_sensitive() && base.prepared_reference) op.prepared_reference = CheckedOperation::ProjectReference{};
       op.nullable_view = member.storage == PlaceKind::pointer;
       if (op.nullable_view) op.targets.insert(null_target);
       return op;
@@ -5745,14 +5772,14 @@ class BodyExtraction {
       if (region_root) {
         expect(!member.direct_text_place(), expr.at, "seed needs a lexical direct String field");
         op.region_holder = base.place;
-        if (!base.type.owned) op.prepared_reference_symbol = base.symbol;
+        if (!base.type.owned) op.prepared_reference = CheckedOperation::ProjectReference{};
       }
       else if (!program.bits_payload(type)) {
         const auto placement = placement_of(single_owner(base, expr.at));
         expect(placement.has_value() && reference_product(program, type),
                expr.at, "seed needs an established placement for this reference-bearing product field");
         op.regional_storage = *placement == OwnerPlacement::region;
-      } else op.prepared_reference_symbol = base.prepared_reference_symbol;
+      } else if (base.prepared_reference) op.prepared_reference = CheckedOperation::ProjectReference{};
       op.view = op.indexed_target = true;
       op.read_only = base.read_only || (member.stores_target() ? member.readonly_target() : readonly_field(member));
       op.fixed_binding = base.read_only || (member.direct_text_place() ? readonly_field(member) : member.source->fixed_binding);
@@ -6412,17 +6439,17 @@ class BodyExtraction {
         bind_consuming_region(source, actual, type, formal.read_only, loans);
         return {mode, type};
       }
-      const auto current_symbol = current_reference_symbol(source, actual, mode);
-      if (current_symbol)
+      const bool prepared_owner = prepares_reference_owner(source, actual, mode);
+      if (prepared_owner)
         expect(mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref ||
-               (mode == ArgumentMode::borrowed_ptr && actual.prepared_reference_symbol),
-               source.at, "seed needs a direct ordinary borrow of the current reference symbol");
+               (mode == ArgumentMode::borrowed_ptr && actual.prepared_reference),
+               source.at, "seed needs a direct ordinary borrow of the prepared reference");
       const bool aggregate_loan = reference_aggregate_loan(program, formal, mode, type);
       const auto ordinal = ordinary_borrow_role(program, target, index, actual, source, aggregate_loan);
-      const auto owner = actual.prepared_reference_symbol ? symbol_owner_key(*actual.prepared_reference_symbol)
-                                                       : single_owner(actual, source.at);
-      const CheckedArgument argument{mode, type, false, current_symbol, reference};
-      record_ordinary_owner(program, target, facts, {ordinal, owner, aggregate_loan}, argument, false, source.at, loans);
+      const CheckedArgument argument{mode, type, false, prepared_owner, reference};
+      const auto owner = prepared_owner ? std::nullopt : std::optional{single_owner(actual, source.at)};
+      record_ordinary_owner(program, target, facts, {ordinal, index, owner, aggregate_loan},
+                            argument, false, source.at, loans);
       return argument;
     }
 
@@ -6518,7 +6545,7 @@ class BodyExtraction {
       if (abrupt) return {std::move(operation)};
       const OrdinaryLoans no_loans;
       const auto &loans = completed_loans ? *completed_loans : prepared ? prepared->loans : no_loans;
-      bind_ordinary_result(selected, loans, facts.symbols, expr.at, operation);
+      bind_ordinary_result(extraction.declarations_.declarations_, selected, loans, expr.at, operation);
       std::unique_ptr<CompletedCallOwners> owners;
       if (completed_loans) {
         auto allocators = call_allocators(selected, facts, loans);
@@ -6943,7 +6970,7 @@ class BodyExtraction {
            (inline_aggregate_type(value.type) && declarations().bits_payload(value.type)) ||
            (text_type(value.type) && value.read_only && value.owners.size() == 1) || here_view_result())) {
         preserve_view(result, value);
-        result.prepared_reference_symbol = value.prepared_reference_symbol;
+        if (value.prepared_reference) result.prepared_reference = CheckedOperation::ProjectReference{};
       }
       return result;
     }

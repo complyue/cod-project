@@ -67,7 +67,7 @@ struct CheckedArgument {
   ArgumentMode mode;
   Type type;
   bool binding_slot = false;
-  std::optional<size_t> current_reference_symbol = {};
+  bool prepares_reference_owner = false;
   ReferencePreparation reference = ReferencePreparation::operation_default;
   bool operator==(const CheckedArgument &) const = default;
 };
@@ -145,8 +145,10 @@ struct CheckedOperation {
   std::optional<ExceptionRead> exception_read;
   bool owns_exception_result = false;
   std::optional<size_t> region_holder;
-  // This projection prepares the current symbolic target and its owner together.
-  std::optional<size_t> prepared_reference_symbol;
+  struct ProjectReference {};
+  // Retain this prepared operand's actual owner when the call returns normally.
+  struct BorrowedCallOwner { size_t operand; };
+  std::optional<std::variant<ProjectReference, BorrowedCallOwner>> prepared_reference;
   // Interpret the selected owner's word as a region controller for this operation.
   bool regional_storage = false;
   bool allocates_scalar_field = false;
