@@ -236,9 +236,19 @@ class BodyExtraction {
     std::optional<size_t> selector;
     std::optional<size_t> input;
   };
-  struct PreparedValueField {
+  struct FieldPlacement {
+    std::optional<size_t> owner;
+    bool regional;
+  };
+  struct ReferenceField {
+    FieldPlacement placement;
+    PlaceKind storage;
+    bool read_only;
+  };
+  struct PreparedFieldInitializer {
     CheckedOperation write;
     size_t input;
+    std::optional<ReferenceField> reference;
   };
   struct PendingArrayOperands {
     std::optional<size_t> length;
@@ -298,7 +308,7 @@ class BodyExtraction {
   struct OperandRecipe {
     const Expression *site;
     std::variant<ScopeResultUse, ScalarOperands, ScalarCall, IndexedPlace,
-                 PreparedWrite, PreparedValueField, PreparedConstruction, std::unique_ptr<CaseOperand>> inputs;
+                 PreparedWrite, PreparedFieldInitializer, PreparedConstruction, std::unique_ptr<CaseOperand>> inputs;
   };
   struct ConstructionBinding {
     std::vector<OperandRecipe> &recipes;
@@ -2765,35 +2775,57 @@ class BodyExtraction {
       return op;
     }
 
-    static CheckedOperation finish_value_field(const CheckedProgram &program, const Expression &item,
-                                               CheckedOperation write, const CheckedOperation &source) {
-      if (source.type == Type::never) write.type = Type::never;
-      else if (!write.initialize_nested_product) {
-        const auto &input = *item.children.back();
-        if (write.product_field && !inline_aggregate_type(write.operand_type))
+    static CheckedOperation finish_field_initializer(const CheckedProgram &program, const Expression &item,
+                                               CheckedOperation write, const CheckedOperation &source,
+                                               const std::optional<ReferenceField> &reference) {
+      if (source.type == Type::never) return abrupt_place(std::move(write));
+      if (write.initialize_nested_product) return write;
+
+      const auto &input = *item.children.back();
+      if (reference) {
+        const auto &placement = reference->placement;
+        const bool nullable = reference->storage == PlaceKind::pointer;
+        const bool null = source.type == Type::null_ref;
+        if (placement.regional && scalar_type(write.operand_type) && !null &&
+            (input.kind == Kind::grouped || !source.view)) {
+          expect(input.kind != Kind::conditional && input.kind != Kind::case_expression, input.at,
+                 "seed needs an explicit scalar value projection for this reference field initializer");
           takes_value(source, write.operand_type, input.at);
-        else takes_payload(program, source, write.operand_type, write.product_field ? input.at : item.at);
-      }
+          write.allocates_scalar_field = true;
+        } else {
+          expect((null && nullable && source.owners.empty()) ||
+                 (placement.owner && admits_reference(source, write.operand_type, *placement.owner, nullable,
+                                                      reference->read_only, input.at)),
+                 input.at, "reference field initializer must preserve type, owner and target access");
+        }
+      } else if (write.product_field && !inline_aggregate_type(write.operand_type))
+        takes_value(source, write.operand_type, input.at);
+      else takes_payload(program, source, write.operand_type, write.product_field ? input.at : item.at);
       return write;
     }
 
-    BoundOperand bind_inline_product(const Expression &input, const Type &type, ConstructionBinding *parent) {
-      if (!parent) return &remember(input, make_product(input, type, AggregateTarget::inline_field));
+    BoundOperand bind_inline_product(const Expression &input, const Type &type, ConstructionBinding *parent,
+                                     std::optional<FieldPlacement> placement) {
+      if (!parent) return &remember(input, make_product(input, type, AggregateTarget::inline_field, nullptr, placement));
       ConstructionBinding child{parent->recipes};
       const auto before = child.recipes.size();
-      auto operation = make_product(input, type, AggregateTarget::inline_field, &child);
+      auto operation = make_product(input, type, AggregateTarget::inline_field, &child, placement);
       return finish_construction(input, std::move(operation), std::move(child), before);
     }
 
-    bool bind_value_field(const Expression &item, CheckedOperation write, ConstructionBinding *binding) {
+    bool bind_field_initializer(const Expression &item, CheckedOperation write, ConstructionBinding *binding,
+                          std::optional<ReferenceField> reference = {}) {
       const auto &input = *item.children.back();
       const auto &type = write.operand_type;
       BoundOperand source;
-      if (write.initialize_nested_product) source = bind_inline_product(input, type, binding);
+      if (write.initialize_nested_product)
+        source = bind_inline_product(input, type, binding, reference ? std::optional{reference->placement} : std::nullopt);
+      else if (reference && (!reference->placement.regional || !scalar_type(type))) source = &extract(input);
       else if (binding && scalar_type(type) && scalar_recipe_site(input))
         source = bind_scalar_value(input, binding->recipes);
       else if (scalar_type(type) && implicit_scope_call(input)) {
         prepare_scope_value(input, type);
+        write.allocates_scalar_field = reference.has_value();
         remember(item, std::move(write));
         return true;
       } else if (inline_aggregate_type(type)) {
@@ -2802,14 +2834,15 @@ class BodyExtraction {
 
       if (const auto *pending = std::get_if<size_t>(&source)) {
         const auto index = binding->recipes.size();
-        binding->recipes.push_back({&item, PreparedValueField{std::move(write), *pending}});
+        binding->recipes.push_back({&item, PreparedFieldInitializer{std::move(write), *pending, reference}});
         std::get<PendingFieldWrites>(binding->operands).writes.push_back(index);
         return true;
       }
       const auto &ready = *std::get<const CheckedOperation *>(source);
-      if (ready.type != Type::never && write.product_field && !write.initialize_nested_product && inline_aggregate_type(type))
+      if (!reference && ready.type != Type::never && write.product_field &&
+          !write.initialize_nested_product && inline_aggregate_type(type))
         takes_complete_value(input, ready, type);
-      else write = finish_value_field(declarations(), item, std::move(write), ready);
+      else write = finish_field_initializer(declarations(), item, std::move(write), ready, reference);
       return remember(item, std::move(write)).type != Type::never;
     }
 
@@ -2822,45 +2855,41 @@ class BodyExtraction {
       fields.missing_field_error = error;
     }
 
+    bool bind_product_field(const Expression &item, const CheckedSchema::Field &field, size_t ordinal,
+                            FieldPlacement placement, ConstructionBinding *binding) {
+      const auto &input = *item.children.back();
+      CheckedOperation write;
+      const auto &type = field.type;
+      write.type = write.operand_type = type;
+      write.product_field = ordinal;
+      const bool reference = field.storage != PlaceKind::value;
+      if (!reference) expect(declarations().bits_payload(type), item.at,
+                             "seed needs an inline bits field in a braced product initializer");
+      write.initialize_nested_product = (!reference || placement.regional) && type.kind == Type::product &&
+          input.kind == Kind::make_object && input.owner_name.empty() && input.initializer_block;
+      return bind_field_initializer(item, std::move(write), binding,
+          reference ? std::optional{ReferenceField{placement, field.storage, field.readonly_target()}} : std::nullopt);
+    }
+
     CheckedOperation make_product(const Expression &expr, const Type &type, AggregateTarget target,
-                                  ConstructionBinding *binding = nullptr) {
+                                  ConstructionBinding *binding = nullptr, std::optional<FieldPlacement> inline_placement = {}) {
       expect(expr.kind == Kind::make_object && expr.annotation &&
              !expr.construction_type_query && !expr.constructor_arguments &&
              expr.initializer_block && resolve_annotation(*expr.annotation, expr.at) == type,
              expr.at, "seed needs a complete braced product initializer");
       const auto owner = named_owner(expr.owner_name, expr.at, false, true);
-      if (!owner)
+      if (!owner && !inline_placement)
         expect(declarations().bits_payload(type) ||
                (target == AggregateTarget::object && !in_iteration() && extraction_.reference_product(type)),
                expr.at, "seed needs a complete braced product with an admitted allocation owner");
       auto op = aggregate_construction(type, owner, target, expr.at);
       const auto &schema = declarations().schemas.at(type.identity);
       const auto order = product_initializers(schema, expr);
+      const auto placement = inline_placement.value_or(FieldPlacement{owner, op.regional_storage});
       for (size_t i = 0; i < order.size(); ++i) {
-        const auto &item = *expr.initializer_items()[i];
-        const auto &field = schema.fields[order[i]];
-        const auto &input = *item.children.back();
-        CheckedOperation write;
-        write.type = write.operand_type = field.type;
-        write.product_field = order[i];
-        if (field.storage != PlaceKind::value) {
-          const auto &source = extract(input);
-          if (source.type == Type::never) {
-            write.type = Type::never;
-            remember(item, std::move(write));
-            return abrupt_place(std::move(op));
-          }
-          expect(admits_reference(source, field.type, owner, field.storage == PlaceKind::pointer,
-                                  field.readonly_target(), input.at),
-                 input.at, "reference field initializer must preserve type, owner and target access");
-          remember(item, std::move(write));
-        } else {
-          expect(declarations().bits_payload(field.type), item.at,
-                 "seed needs an inline bits field in a braced product initializer");
-          write.initialize_nested_product = field.type.kind == Type::product && input.kind == Kind::make_object &&
-              input.owner_name.empty() && input.initializer_block;
-          if (!bind_value_field(item, std::move(write), binding)) return abrupt_place(std::move(op));
-        }
+        const auto ordinal = order[i];
+        if (!bind_product_field(*expr.initializer_items()[i], schema.fields[ordinal], ordinal, placement, binding))
+          return abrupt_place(std::move(op));
       }
       require_field_coverage(expr, std::set(order.begin(), order.end()).size() == schema.fields.size(),
                              "seed needs an initializer for each product field", binding);
@@ -2978,7 +3007,7 @@ class BodyExtraction {
           CheckedOperation initializer;
           initializer.operand_type = field->type;
           op.sum_initializers.push_back(ordinal);
-          if (!bind_value_field(*item, std::move(initializer), binding)) return abrupt_place(std::move(op));
+          if (!bind_field_initializer(*item, std::move(initializer), binding)) return abrupt_place(std::move(op));
         }
         require_field_coverage(expr, supplied.size() == arm.fields.size(),
                                "sum construction has a field without an initializer", binding);
@@ -3723,6 +3752,7 @@ class BodyExtraction {
 
       if (initializer && !prepare_exception_initializer(expr, binding, *initializer)) return finish(false);
 
+      FieldPlacement placement{{}, true};
       if (yields_owner) {
         if (expr.exception_placement == Placement::cause) {
           const auto &written = *expr.children.back();
@@ -3740,6 +3770,7 @@ class BodyExtraction {
               const auto caught = std::ranges::find(catches_, *source.exception_owner, &ActiveCatch::place);
               expect(caught == catches_.end() || caught->protected_depth == protected_depth_, cause.at,
                      "seed cannot consume a caught exception across an intervening protected body");
+              placement.owner = exception_backing_key(exception_holders_.at(*source.exception_owner));
             }
           }
         } else if (expr.exception_placement == Placement::catch_tip) {
@@ -3760,23 +3791,9 @@ class BodyExtraction {
       if (!schema || initializer) return finish(true);
       const auto fields = product_initializers(*schema, expr);
       for (size_t i = 0; i < fields.size(); ++i) {
-        const auto &item = *expr.initializer_items()[i];
-        const auto &field = schema->fields[fields[i]];
-        const auto &input = *item.children.back();
-        CheckedOperation write;
-        write.type = write.operand_type = field.type;
-        write.product_field = fields[i];
-        write.initialize_nested_product = field.type.kind == Type::product &&
-            input.kind == Kind::make_object && input.owner_name.empty() && input.initializer_block;
-        if (field.storage == PlaceKind::pointer && input.kind == Kind::null_ref && input.owner_name.empty()) {
-          extract(input);
-          remember(item, std::move(write));
-          continue;
-        }
-        if (field.stores_target())
-          expect(write.initialize_nested_product, input.at,
-                 "seed needs a braced product made in the exception field's owner or null for a pointer field");
-        if (!bind_value_field(item, std::move(write), binding)) return finish(false);
+        const auto ordinal = fields[i];
+        if (!bind_product_field(*expr.initializer_items()[i], schema->fields[ordinal], ordinal, placement, binding))
+          return finish(false);
       }
       require_field_coverage(expr, std::set(fields.begin(), fields.end()).size() == schema->fields.size(),
                              "seed needs a complete exception payload", binding);
@@ -3908,9 +3925,13 @@ class BodyExtraction {
       return op;
     }
 
+    size_t exception_backing_key(size_t origin) const {
+      return body_.instance.storage.at(origin).binding + 1;
+    }
+
     size_t exception_storage_owner(size_t holder) {
       holder = exception_holders_.at(holder);
-      const auto owner = body_.instance.storage.at(holder).binding + 1;
+      const auto owner = exception_backing_key(holder);
       body_.instance.frame.exception_backings.try_emplace(owner, holder);
       return owner;
     }
@@ -5830,8 +5851,9 @@ class BodyExtraction {
           if (destination.type != Type::never && write->input)
             destination = bind_write_source(program, site, std::move(destination), values.at(*write->input).operation);
           values.push_back({std::move(destination)});
-        } else if (const auto *field = std::get_if<PreparedValueField>(&recipe.inputs)) {
-          values.push_back({finish_value_field(program, site, field->write, values.at(field->input).operation)});
+        } else if (const auto *field = std::get_if<PreparedFieldInitializer>(&recipe.inputs)) {
+          values.push_back({finish_field_initializer(program, site, field->write, values.at(field->input).operation,
+                                               field->reference)});
         } else if (const auto *construction = std::get_if<PreparedConstruction>(&recipe.inputs)) {
           auto operation = construction->operation;
           std::optional<size_t> initializer;

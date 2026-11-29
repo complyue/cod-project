@@ -3141,6 +3141,11 @@ class LLVMEmission {
                                b_.CreatePtrToInt(base, b_.getInt64Ty()));
     return b_.CreateSelect(b_.CreateIsNull(address), integer(UINT64_MAX), offset);
   }
+  llvm::Type *regional_field_target_layout(const Type &type) {
+    if (type.kind == Type::product) return regional_product_layout(type.identity);
+    if (type.kind == Type::array) return array_header_;
+    return inline_layout(type);
+  }
   llvm::Value *regional_target(llvm::Value *owner, llvm::Value *offset, llvm::Type *layout) {
     auto *entry = b_.GetInsertBlock();
     auto *present = block("region.field.present"), *join = block("region.field.target");
@@ -4620,9 +4625,9 @@ class LLVMEmission {
         const auto &field = fields[*fact.product_field];
         if (projection != Projection::slot && field.stores_target())
           member = regional_target(object.storage, b_.CreateLoad(b_.getInt64Ty(), member),
-                                   regional_product_layout(field.type.identity));
+                                   regional_field_target_layout(field.type));
         if (!read) return member;
-        return discard ? empty_scalar() : load_place(member, expr);
+        return discard ? empty_scalar() : load_place(checked_address(member, expr, expr.at), expr);
       }
       if (fact.regional_sum_holder) {
         const auto &parent = *expr.children.front();
@@ -4655,14 +4660,7 @@ class LLVMEmission {
           if (fact.regional_storage) {
             auto *owner = selected_owner(expr);
             auto *offset = b_.CreateLoad(b_.getInt64Ty(), slot);
-            // A named array edge selects its header. Indexing uses that
-            // header's existing backing and length.
-            llvm::Type *target_layout = array_header_;
-            if (description.type.kind == Type::product)
-              target_layout = regional_product_layout(description.type.identity);
-            else if (description.type.kind != Type::array)
-              target_layout = inline_layout(description.type);
-            field = regional_target(owner, offset, target_layout);
+            field = regional_target(owner, offset, regional_field_target_layout(description.type));
           } else field = b_.CreateLoad(b_.getPtrTy(), slot);
         }
         if (!read) return field;
@@ -4860,26 +4858,22 @@ class LLVMEmission {
           b_.CreateStore(regional_locator(regional_owner, target), slot);
           continue;
         }
-        const bool preparations = write.allocates_scalar_field;
-        [&](bool fresh) -> llvm::Value * {
-          llvm::Value *offset;
-          if (fresh) {
-            auto *scalar = native_type(member.type);
-            const auto &data = module_.getDataLayout();
-            auto *bytes = integer(data.getTypeAllocSize(scalar).getFixedValue());
-            offset = reserve_region_extent(regional_owner, bytes, data.getABITypeAlign(scalar).value(), initializer->at);
-            auto *value = emit_expression(input);
-            if (!reachable()) return nullptr;
-            auto *target = region_address(regional_owner, offset, bytes);
-            assign_place(target, convert_result(*initializer, input, value), *initializer, &CheckedOperation::operand_type);
-          } else {
-            auto *target = emit_expression(input, Projection::target);
-            if (!reachable()) return nullptr;
-            offset = regional_locator(regional_owner, target);
-          }
-          b_.CreateStore(offset, slot);
-          return b_.getTrue();
-        }(preparations);
+        llvm::Value *offset;
+        if (write.allocates_scalar_field) {
+          auto *scalar = native_type(member.type);
+          const auto &data = module_.getDataLayout();
+          auto *bytes = integer(data.getTypeAllocSize(scalar).getFixedValue());
+          offset = reserve_region_extent(regional_owner, bytes, data.getABITypeAlign(scalar).value(), initializer->at);
+          auto *value = emit_expression(input);
+          if (!reachable()) return;
+          auto *target = region_address(regional_owner, offset, bytes);
+          assign_place(target, convert_result(*initializer, input, value), *initializer, &CheckedOperation::operand_type);
+        } else {
+          auto *target = emit_expression(input, Projection::target);
+          if (!reachable()) return;
+          offset = regional_locator(regional_owner, target);
+        }
+        b_.CreateStore(offset, slot);
       } else if (member.direct_text_place()) {
         emit_text_transfer(*initializer, b_.CreateStructGEP(layout, address, index));
       } else if (write.initialize_nested_product) {
