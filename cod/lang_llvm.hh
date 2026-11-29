@@ -1653,7 +1653,7 @@ class LLVMEmission {
     }
     if (only_native_effects) return;
     if (expr.kind == K::deferred && checked_.operations->contains(&expr)) {
-      if (here_destination_) return;
+      if (here_destination_ || checked_.at(&expr).type == Type::never) return;
       if (expr.children.front()->kind == K::block)
         scope.actions.push_back({&expr, deferred_header()});
       else scope.actions.push_back({&expr, nullptr});
@@ -4447,6 +4447,8 @@ class LLVMEmission {
     }
     case K::try_scope: return emit_finally(expr, projection, discard);
     case K::deferred: {
+      if (fact.type == Type::never)
+        return emit_expression(*expr.children.front(), Projection::value, true);
       if (here_destination_) {
         register_supplier_defer(expr, fact);
         return empty_scalar();

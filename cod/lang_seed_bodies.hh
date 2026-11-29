@@ -3040,6 +3040,7 @@ class BodyExtraction {
       const auto &input = *expr.children.front();
       const bool scope_value = value && expr.annotation && implicit_scope_call(input);
       const auto *initial = initializer ? initializer : scope_value ? nullptr : &operand(expr, 0);
+      if (initial && initial->type == Type::never) return operand_result(*initial);
       const auto type = expr.annotation ? resolve_annotation(*expr.annotation, expr.at) : initial->type;
       const bool receiving = bool(expr.receiving);
       if (receiving && !value && initial->binding && body_.instance.bindings.at(*initial->binding).value_binding) {
@@ -3233,6 +3234,13 @@ class BodyExtraction {
         body_.instance.has_deferred_actions = true;
       }
       return op;
+    }
+
+    CheckedOperation finish_deferred_call(const Expression &site, const CheckedOperation &prepared) {
+      CheckedOperation result;
+      if (prepared.type == Type::never) result.type = Type::never;
+      else result = deferred_registration();
+      return remember(site, std::move(result));
     }
 
     CheckedOperation braced_exception(const Expression &expr) {
@@ -3693,7 +3701,8 @@ class BodyExtraction {
         return false;
       const auto &operand = ungrouped_expression(*expr.children.front());
       return operand.kind == Kind::index || transfer_expression(operand) ||
-          construction_rebind_site(operand) || augmented_transfer(operand);
+          construction_rebind_site(operand) || augmented_transfer(operand) ||
+          (operand.kind == Kind::call && !operand.children.empty());
     }
 
     static bool operand_statement(const Expression &expr) {
@@ -3899,15 +3908,21 @@ class BodyExtraction {
       types.reserve(call.arguments.size());
       for (size_t i = 0; i < call.arguments.size(); ++i) {
         const auto &type = read(call.arguments[i]).type;
+        types.push_back(type);
+        if (type == Type::never) break;
         const auto &source = *expr.children[i];
         if (pending && bare_numeric_argument(source)) {
           expect(std::ranges::all_of(methods.candidates, [&](size_t id) {
             return extraction.declarations_.method(id).parameters[i] == type;
           }), source.at, "seed needs completed numeric literal dispatch for this argument");
         }
-        types.push_back(type);
       }
-      const auto method = methods.family->methods.size() == 1 ? methods.candidates.front()
+      const bool abrupt = types.back() == Type::never;
+      // An incomplete argument list cannot select an overload. The known
+      // fixed signature still governs preparation of the reached prefix.
+      expect(!abrupt || methods.candidates.size() == 1, expr.at,
+             "seed needs one fixed signature for an abruptly prepared call");
+      const auto method = abrupt || methods.family->methods.size() == 1 ? methods.candidates.front()
           : rank_overload(extraction, expr, *methods.family, methods.candidates, types);
       const auto &selected = extraction.declarations_.method(method);
       if (caller == Form::Kind::function && selected.source->kind != Form::Kind::function)
@@ -3915,18 +3930,24 @@ class BodyExtraction {
 
       CheckedOperation operation;
       const OrdinaryLoans no_loans;
-      bind_ordinary_result(selected, prepared ? prepared->loans : no_loans,
-                           extraction.declarations_.declarations_.symbols.size(), expr.at, operation);
+      if (abrupt) {
+        operation.type = Type::never;
+        operation.argument_sources.emplace();
+        for (size_t i = 0; i < types.size(); ++i) operation.argument_sources->push_back(expr.children[i].get());
+      } else {
+        bind_ordinary_result(selected, prepared ? prepared->loans : no_loans,
+                             extraction.declarations_.declarations_.symbols.size(), expr.at, operation);
+      }
       for (size_t i = 0; i < types.size(); ++i) {
         if (prepared && prepared->arguments[i]) {
           operation.arguments.push_back(*prepared->arguments[i]);
           continue;
         }
         const auto &formal = selected.parameters[i];
-        takes_value(read(call.arguments[i]), formal, expr.children[i]->at);
+        if (types[i] != Type::never) takes_value(read(call.arguments[i]), formal, expr.children[i]->at);
         operation.arguments.push_back({ArgumentMode::value, formal});
       }
-      return {std::move(operation), method};
+      return {std::move(operation), abrupt ? std::nullopt : std::optional{method}};
     }
 
     static CheckedOperation apply_scalar_call(BodyExtraction &extraction, BoundBody &body, const Expression &expr,
@@ -4021,7 +4042,11 @@ class BodyExtraction {
     static CheckedOperation scalar_node(const Expression &expr, const ScalarOperands &operands, Read read) {
       if (expr.kind == Kind::grouped || expr.kind == Kind::block)
         return operand_result(read(operands.inputs.front()));
-      if (expr.kind == Kind::typed_expression) return {};
+      if (expr.kind == Kind::typed_expression) {
+        CheckedOperation operation;
+        if (read(operands.inputs.front()).type == Type::never) operation.type = Type::never;
+        return operation;
+      }
       if (short_circuit(expr))
         return logical_operation(expr, read(operands.inputs[0]).type, read(operands.inputs[1]).type);
       std::vector<Type> types;
@@ -4074,7 +4099,16 @@ class BodyExtraction {
         return finish_scalar_node(expr, recipes, {{value}, 1});
       }
       if (discarded_operand(expr)) {
-        const auto value = bind_scalar_value(*expr.children.front(), recipes);
+        const auto &written = *expr.children.front();
+        const auto &operand = ungrouped_expression(written);
+        if (operand.kind == Kind::call && !transfer_expression(operand)) {
+          auto call = scalar_invocation(operand);
+          if (!call) return &extract(expr);
+          require_executable_expression(operand);
+          const auto value = bind_scalar_call(operand, recipes, std::move(*call));
+          return finish_scalar_node(expr, recipes, {{value}, 1});
+        }
+        const auto value = bind_scalar_value(written, recipes);
         return finish_scalar_node(expr, recipes, {{value}, 1});
       }
       if (auto call = scalar_invocation(expr)) return bind_scalar_call(expr, recipes, std::move(*call));
@@ -4098,7 +4132,7 @@ class BodyExtraction {
       return finish_scalar_node(expr, recipes, std::move(operands));
     }
 
-    using LocalProgress = std::variant<std::monostate, PendingValue, CaseStatement>;
+    using LocalProgress = std::variant<Type, PendingValue, CaseStatement>;
 
     LocalProgress bind_local_declarations(const Expression &group, size_t first, bool resumable = false) {
       for (size_t i = first; i < group.children.size(); ++i) {
@@ -4128,9 +4162,10 @@ class BodyExtraction {
             }
           }
         }
-        body_.instance.operations.emplace(&item, declaration(item, group.fixed_binding, ready));
+        if (remember(item, declaration(item, group.fixed_binding, ready)).type == Type::never)
+          return Type{Type::never};
       }
-      return {};
+      return Type{Type::void_type};
     }
 
     bool scalar_value_return(const Expression &expr) const {
@@ -4143,13 +4178,18 @@ class BodyExtraction {
     static Type bind_scalar_return(BoundBody &body, const ResultContract &contract, ScalarReturn returned, const Type &type,
                                    std::vector<ValueReturn> &guarded_returns) {
       const auto &expr = *returned.site;
+      if (type == Type::never) {
+        CheckedOperation abrupt;
+        abrupt.type = Type::never;
+        return add_operation(body.instance, expr, std::move(abrupt)).type;
+      }
       if (!contract.type) {
         if (expr.kind == Kind::return_tail && type == Type::void_type)
           return add_operation(body.instance, expr, {}).type;
         auto &returns = returned.guarded ? guarded_returns : body.value_returns;
         returns.push_back({&expr, type});
       } else {
-        if (expr.kind == Kind::return_tail && (type == Type::void_type || type == Type::never)) {
+        if (expr.kind == Kind::return_tail && type == Type::void_type) {
           CheckedOperation operation;
           operation.type = type;
           return add_operation(body.instance, expr, std::move(operation)).type;
@@ -4321,14 +4361,15 @@ class BodyExtraction {
           require_executable_expression(item);
           if (&statement != &item) require_executable_expression(statement);
           auto progress = bind_local_declarations(statement, 0, true);
-          if (!std::holds_alternative<std::monostate>(progress)) {
-            std::visit([&](auto &next) { pause->next = std::move(next); }, progress);
-            pause->next_statement = i + 1;
-            break;
+          if (const auto *completed = std::get_if<Type>(&progress)) {
+            op.type = finish_local_group(item, statement, *completed).type;
+            if (op.type == Type::never) break;
+            continue;
           }
-          finish_local_group(item, statement);
-          op.type = Type::void_type;
-          continue;
+          if (auto *pending = std::get_if<PendingValue>(&progress)) pause->next = std::move(*pending);
+          else pause->next = std::move(std::get<CaseStatement>(progress));
+          pause->next_statement = i + 1;
+          break;
         }
         if (pause && !supplied_group() && (item.kind == Kind::return_value || item.kind == Kind::return_tail) &&
             item.children.size() == 1 && braced_construction_site(*item.children.front())) {
@@ -4417,8 +4458,10 @@ class BodyExtraction {
               require_executable_expression(item);
               require_defer_registration(item);
               require_executable_expression(invocation);
-              if (std::holds_alternative<const CheckedOperation *>(bind_scalar_call(invocation, recipes, std::move(*call), true))) {
-                op.type = remember(item, deferred_registration()).type;
+              const auto prepared = bind_scalar_call(invocation, recipes, std::move(*call), true);
+              if (const auto *ready = std::get_if<const CheckedOperation *>(&prepared)) {
+                op = finish_deferred_call(item, **ready);
+                if (op.type == Type::never) break;
                 continue;
               }
               pause->next = PendingValue{DeferredStatement{&item}, std::move(recipes)};
@@ -4721,7 +4764,7 @@ class BodyExtraction {
         return result;
       }
       case Kind::pointer_group:
-        bind_local_declarations(expr, 0);
+        op.type = std::get<Type>(bind_local_declarations(expr, 0));
         return op;
       case Kind::conditional: {
         const auto &test = *expr.children.front();
@@ -4951,9 +4994,6 @@ class BodyExtraction {
         if (const auto *ready = std::get_if<const CheckedOperation *>(&operand)) return **ready;
         return values.at(std::get<size_t>(operand)).operation;
       };
-      const auto *range = std::get_if<RangeBound>(&pending.consumer);
-      const auto *selection = std::get_if<CaseStatement>(&pending.consumer);
-      const auto *guard = std::get_if<CaseGuard>(&pending.consumer);
       for (const auto &recipe : pending.expression) {
         const auto &site = *recipe.site;
         if (const auto *scope = std::get_if<ScopeResultUse>(&recipe.inputs)) {
@@ -4962,13 +5002,7 @@ class BodyExtraction {
           operand.type = results.at(method).operand_type();
           const bool initializer = pending.expression.size() == 1 &&
               std::holds_alternative<LocalDeclaration>(pending.consumer);
-          const bool abrupt_bound = range && operand.type == Type::never &&
-              &ungrouped_expression(range->operand()) == &site;
-          const bool abrupt_subject = selection && operand.type == Type::never &&
-              &ungrouped_expression(selection->subject()) == &site;
-          const bool abrupt_guard = guard && operand.type == Type::never &&
-              &ungrouped_expression(guard->expression()) == &site;
-          expect(scalar_type(operand.type) || abrupt_bound || abrupt_subject || abrupt_guard, site.at, initializer
+          expect(scalar_type(operand.type) || operand.type == Type::never, site.at, initializer
                  ? "seed needs an independently completing scalar result for this local initializer"
                  : "seed needs an independently completing scalar result for this operand");
           values.push_back({std::move(operand)});
@@ -5043,6 +5077,12 @@ class BodyExtraction {
       }
 
       const auto &decl = local->declaration();
+      if (type == Type::never) {
+        CheckedOperation abrupt;
+        abrupt.type = type;
+        add_operation(body.instance, decl, std::move(abrupt));
+        return type;
+      }
       if (decl.declaration_kind != "val") return &body.instance.operations.at(pending.expression.back().site);
       const auto &destination = local->destination ? *local->destination : type;
       expect(scalar_type(type) && scalar_type(destination) && transfers_value(type, destination),
@@ -5063,6 +5103,8 @@ class BodyExtraction {
       frame.guarded_returns_ = std::move(continuation.guarded_returns);
       frame.return_patterns_ = std::move(continuation.return_patterns);
       if (const auto *end = std::get_if<Type>(&applied)) {
+        if (const auto *local = std::get_if<LocalDeclaration>(&continuation.pending.consumer))
+          return frame.collect_blocks(frame.finish_local_group(frame.local_group_statement(), *local->group, *end));
         CheckedOperation operation;
         operation.type = *end;
         return frame.collect_blocks(std::move(operation));
@@ -5076,7 +5118,9 @@ class BodyExtraction {
         return frame.collect_blocks(frame.start_range(range->bound.site, std::move(std::get<CheckedOperation>(progress))));
       }
       if (const auto *deferred = std::get_if<DeferredStatement>(&applied)) {
-        frame.remember(*deferred->site, frame.deferred_registration());
+        const auto &call = frame.body_.instance.operations.at(deferred->site->children.front().get());
+        auto result = frame.finish_deferred_call(*deferred->site, call);
+        if (result.type == Type::never) return frame.collect_blocks(std::move(result));
         return frame.collect_blocks();
       }
       if (std::holds_alternative<StatementValue>(applied)) {
@@ -5127,6 +5171,8 @@ class BodyExtraction {
       if (auto *waiting = std::get_if<PendingValue>(&next)) return frame.suspend_value(std::move(*waiting));
       if (const auto *selection = std::get_if<CaseStatement>(&next))
         return finish_case(frame.prepare_case_statement(*selection, final));
+      if (std::get<Type>(next) == Type::never)
+        return frame.collect_blocks(frame.body_.instance.operations.at(local.group));
       return frame.collect_blocks();
     }
 
@@ -5216,11 +5262,11 @@ class BodyExtraction {
       return take_pending_patterns();
     }
 
-    void finish_local_group(const Expression &statement, const Expression &group, Type type = Type::void_type) {
+    const CheckedOperation &finish_local_group(const Expression &statement, const Expression &group, const Type &type) {
       CheckedOperation end;
-      end.type = std::move(type);
-      remember(group, end);
-      if (&statement != &group) remember(statement, std::move(end));
+      end.type = type;
+      if (&statement != &group) remember(group, end);
+      return remember(statement, std::move(end));
     }
 
     const Expression &local_group_statement() const {
@@ -5230,7 +5276,7 @@ class BodyExtraction {
 
     LocalProgress continue_local_group(const LocalDeclaration &local) {
       auto next = bind_local_declarations(*local.group, local.declarator + 1, true);
-      if (std::holds_alternative<std::monostate>(next)) finish_local_group(local_group_statement(), *local.group);
+      if (const auto *type = std::get_if<Type>(&next)) finish_local_group(local_group_statement(), *local.group, *type);
       return next;
     }
 
@@ -5323,19 +5369,17 @@ class BodyExtraction {
       while (const auto *local = std::get_if<LocalDeclaration>(&progress)) {
         const auto &decl = local->declaration();
         const auto &initializer = body_.instance.operations.at(decl.children.front().get());
-        if (initializer.type == Type::never) {
-          CheckedOperation abrupt;
-          abrupt.type = Type::never;
-          remember(decl, abrupt);
-          finish_local_group(local_group_statement(), *local->group, Type::never);
-          end = std::move(abrupt);
+        if (remember(decl, declaration(decl, local->group->fixed_binding, &initializer)).type == Type::never) {
+          end = finish_local_group(local_group_statement(), *local->group, Type::never);
           return {};
         }
-        remember(decl, declaration(decl, local->group->fixed_binding, &initializer));
         auto next = continue_local_group(*local);
         if (auto *pending = std::get_if<PendingValue>(&next)) return std::move(*pending);
         const auto *selection = std::get_if<CaseStatement>(&next);
-        if (!selection) return {};
+        if (!selection) {
+          if (std::get<Type>(next) == Type::never) end = body_.instance.operations.at(local->group);
+          return {};
+        }
         progress = prepare_case_statement(*selection, final);
       }
       if (auto *pending = std::get_if<PendingValue>(&progress)) return std::move(*pending);
