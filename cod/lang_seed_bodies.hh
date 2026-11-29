@@ -245,7 +245,7 @@ class BodyExtraction {
 
   struct ReplayCompletion {
     enum Kind { normal, returned, supplier_return, supplier_break,
-                thrown, fatal, open, supplier_open, called, supplier_called } kind;
+                thrown, deferred_input, fatal, open, supplier_open, called, supplier_called } kind;
     size_t category = 0;
     CallCompletions::Subject source = {};
     std::vector<size_t> prior_catches = {};
@@ -296,6 +296,15 @@ class BodyExtraction {
   using ReplayPaths = std::vector<ReplayPath>;
 
   using ReplayDepartures = std::map<ReplayCompletion, ReplayPaths>;
+
+  struct BodylessDeferredReplay {
+    struct Clause {
+      size_t category;
+      ReplayDepartures exits;
+    };
+    std::vector<Clause> clauses;
+    std::optional<ReplayDepartures> finalizer;
+  };
 
   struct ProtectedReplay {
     std::optional<ReplayDepartures> parent;
@@ -635,7 +644,10 @@ class BodyExtraction {
     // An ordinary group tracks control locally but its names belong to the enclosing scope.
     bool grouped = false;
   };
-  struct ActiveCatch { size_t place, protected_depth; };
+  struct ActiveCatch {
+    size_t place, protected_depth;
+    bool deferred_input = false;
+  };
   struct LexicalContext {
     std::vector<LexicalScope> scopes_{1};
     std::map<std::string, HereFormal> here_;
@@ -731,6 +743,7 @@ class BodyExtraction {
     bool drain_inputs_complete = false;
     std::optional<ReplayDepartures> completions;
     std::map<const Expression *, ReplayDepartures> deferred_completions;
+    std::map<const Expression *, BodylessDeferredReplay> deferred_handlers;
     std::vector<CleanupStep> cleanup_steps;
     std::optional<CallCompletions::Guard> unrepresented_completion;
     SymbolBindings installed_selectors;
@@ -1604,6 +1617,8 @@ class BodyExtraction {
       ReplayPaths registration_paths = {};
       std::optional<ProtectedReplay> replay = {};
       bool completes_defer = false;
+      std::optional<BodylessDeferredReplay> bodyless = {};
+      ReplayPaths bodyless_entry = {};
     };
     struct ConditionalBlock {
       ConditionalStatement statement;
@@ -1758,12 +1773,12 @@ class BodyExtraction {
           (tracks_call_completions(*method_) || native_callback_receiver(*method_)));
     }
 
-    bool tracks_deferred_exit(const Expression &site) const {
-      return method_ && native_callback_receiver(*method_) && site.binding != "fallback" && !repeated_registration_;
+    bool tracks_deferred_exit() const {
+      return method_ && native_callback_receiver(*method_) && !repeated_registration_;
     }
 
     bool collecting_deferred_exits() const {
-      return replay_defer_block_ && tracks_deferred_exit(*replay_defer_block_);
+      return replay_defer_block_ && tracks_deferred_exit();
     }
 
     void record_unrepresented_completion(CallCompletions::Guard reached) {
@@ -5808,12 +5823,26 @@ class BodyExtraction {
       if (!state.replay) {
         state.replay.emplace(ProtectedReplay{std::exchange(replay_departures_, std::nullopt), {}, {}});
         if (deferred) {
-          state.completes_defer = tracks_deferred_exit(*state.statement);
+          state.completes_defer = tracks_deferred_exit();
           forget_replay_paths();
+          if (state.completes_defer && state.statement->binding == "fallback") {
+            state.bodyless.emplace();
+            state.bodyless_entry = replay_paths_;
+          }
         }
       }
       if (!deferred || state.completes_defer) replay_departures_.emplace();
       else forget_replay_paths();
+      if (state.bodyless) {
+        // A bodyless clause starts with its own matched incoming occurrence.
+        // No outcome of a sibling clause is an input to this visit.
+        supplied_ = state.incoming;
+        replay_paths_ = state.bodyless_entry;
+        if (clause.kind == Kind::block) return clause;
+        enter_catch(clause);
+        catches_.back().deferred_input = true;
+        return *clause.children.front();
+      }
       if (state.clause == 0) {
         if (state.statement->children.size() > 1) ++protected_depth_;
         return clause;
@@ -5832,7 +5861,14 @@ class BodyExtraction {
     void leave_protected_clause(ProtectedBlock &state, const CheckedOperation &result, bool discard_result = false) {
       const auto &clause = *state.statement->children[state.clause];
       const bool handler = state.clause != 0 && clause.kind != Kind::block;
-      if (!discard_result || state.completes_defer) {
+      if (state.bodyless) {
+        auto exits = std::move(*replay_departures_);
+        if (result.type != Type::never)
+          add_departure(exits, {ReplayCompletion::normal}, std::move(replay_paths_));
+        if (handler)
+          state.bodyless->clauses.push_back({body_.instance.operations.at(&clause).type.identity, std::move(exits)});
+        else state.bodyless->finalizer = std::move(exits);
+      } else if (!discard_result || state.completes_defer) {
         auto &replay = *state.replay;
         if (state.clause == 0 || handler) {
           if (result.type != Type::never) {
@@ -5910,6 +5946,10 @@ class BodyExtraction {
       auto &replay = *state.replay;
       replay_departures_ = std::move(replay.parent);
       if (!state.completes_defer) return;
+      if (state.bodyless) {
+        body_.deferred_handlers.emplace(state.statement, std::move(*state.bodyless));
+        return;
+      }
       add_departures(replay.outgoing, std::move(replay.arrivals));
       add_departure(replay.outgoing, {ReplayCompletion::normal}, std::move(replay.normal));
       body_.deferred_completions.emplace(state.statement, std::move(replay.outgoing));
@@ -5946,7 +5986,7 @@ class BodyExtraction {
         op.repeated_defer = repeated_registration_;
         body_.instance.has_deferred_actions = true;
         if (method_ && native_callback_receiver(*method_)) {
-          const bool represented = body_.deferred_completions.contains(&site);
+          const bool represented = body_.deferred_completions.contains(&site) || body_.deferred_handlers.contains(&site);
           std::map<size_t, size_t> registered;
           for (auto &path : replay_paths_) {
             if (!represented) {
@@ -5976,7 +6016,7 @@ class BodyExtraction {
     }
 
     void collect_prepared_deferred_exit(const Expression &site, const CheckedOperation &call) {
-      if (!tracks_deferred_exit(site) || !prepared_deferred_relay(call)) return;
+      if (!tracks_deferred_exit() || !prepared_deferred_relay(call)) return;
       auto entry = replay_paths_;
       auto body_exits = std::exchange(replay_departures_, ReplayDepartures{});
       if (record_relay_completion(*site.children.front(), call)) {
@@ -9186,6 +9226,11 @@ class BodyExtraction {
         }
         return;
       }
+      if (expr.kind == Kind::raise && !expr.annotation && !catches_.empty() &&
+          catches_.back().deferred_input && op.exception_owner == catches_.back().place) {
+        record_replay_departure({ReplayCompletion::deferred_input}, replay_paths_);
+        return;
+      }
       if (expr.kind == Kind::raise && expr.annotation && nominal_exception(op.operand_type) &&
           !op.invokes_exception_initializer && expr.initializer_items().empty() &&
           expr.exception_placement == Expression::ExceptionPlacement::default_region) {
@@ -10583,7 +10628,8 @@ class BodyExtraction {
         }
         continue;
       }
-      const auto outcome = exit.kind == ReplayCompletion::thrown ? CallExit{CallExit::thrown, exit.category}
+      const auto outcome = exit.kind == ReplayCompletion::thrown || exit.kind == ReplayCompletion::deferred_input
+          ? CallExit{CallExit::thrown, exit.category}
           : exit.kind == ReplayCompletion::open ? CallExit{CallExit::open}
           : exit.kind == ReplayCompletion::supplier_open ? CallExit{CallExit::supplier_open}
           : exit.kind == ReplayCompletion::fatal ? CallExit{CallExit::fatal}
@@ -10611,18 +10657,19 @@ class BodyExtraction {
     bool residual = false;
     bool fatal = false;
     bool opaque = false;
+    std::vector<size_t> queued = {};
     auto operator<=>(const DrainOutcome &) const = default;
   };
 
-  template<typename Continue>
-  static void apply_deferred_exit(DrainOutcome state, const DeferredExit &action, Continue proceed) {
+  static DrainOutcome apply_deferred_exit(DrainOutcome state, const DeferredExit &action, bool keep_categories) {
     switch (action.outcome.kind) {
     case CallExit::normal:
       if (action.returns && state.pending.kind != CallExit::fatal && !protected_supplier_exit(state.pending))
         state.pending = action.outcome;
       break;
     case CallExit::thrown:
-      state.residual = true;
+      if (keep_categories) state.queued.push_back(action.outcome.category);
+      else state.residual = true;
       break;
     case CallExit::fatal:
       state.fatal = true;
@@ -10637,19 +10684,91 @@ class BodyExtraction {
       state.pending = action.outcome;
       break;
     }
-    proceed(state);
+    return state;
+  }
+
+  using DrainArrivals = std::map<DrainOutcome, CallCompletions::Guard>;
+
+  void join_drain_arrival(DrainArrivals &arrivals, DrainOutcome state, CallCompletions::Guard reached) {
+    const auto [row, added] = arrivals.try_emplace(std::move(state), reached);
+    if (!added) row->second = completion_guards_.either(row->second, reached);
+  }
+
+  struct DeferredHandlerExits {
+    struct Clause {
+      size_t category;
+      std::vector<DeferredExit> exits;
+    };
+    std::vector<Clause> clauses;
+    std::optional<std::vector<DeferredExit>> finalizer;
+  };
+
+  template<typename Continue>
+  void visit_bodyless_defer(DrainOutcome state, CallCompletions::Guard reached,
+                            const DeferredHandlerExits &handler, bool keep_categories, Continue proceed) {
+    const auto types = std::span(declarations_.declarations_.exception_types);
+    auto incoming = std::exchange(state.queued, {});
+    std::vector<size_t> unmatched;
+    DrainArrivals active;
+    active.emplace(std::move(state), reached);
+    for (const auto category : incoming) {
+      if (standard_wrapper(category)) {
+        // This category does not identify the original matched object.
+        unmatched.push_back(category);
+        DrainArrivals open;
+        for (const auto &[before, guard] : active) {
+          auto next = before;
+          next.opaque = true;
+          join_drain_arrival(open, std::move(next), guard);
+        }
+        active = std::move(open);
+        continue;
+      }
+      const auto clause = std::ranges::find_if(handler.clauses, [&](const auto &candidate) {
+        return matches_failure(types, category, candidate.category);
+      });
+      if (clause == handler.clauses.end()) {
+        unmatched.push_back(category);
+        continue;
+      }
+      DrainArrivals next;
+      for (const auto &[before, guard] : active)
+        for (auto exit : clause->exits) {
+          if (exit.outcome.kind == CallExit::thrown && exit.outcome.category == 0)
+            exit.outcome.category = category;
+          join_drain_arrival(next, apply_deferred_exit(before, exit, keep_categories),
+                             completion_guards_.both(guard, exit.reached));
+        }
+      active = std::move(next);
+    }
+    for (const auto &[before, guard] : active) {
+      auto joined = before;
+      if (keep_categories) joined.queued.insert(joined.queued.begin(), unmatched.begin(), unmatched.end());
+      else joined.residual |= !unmatched.empty();
+      if (!handler.finalizer) proceed(std::move(joined), guard);
+      else
+        for (const auto &exit : *handler.finalizer)
+          proceed(apply_deferred_exit(joined, exit, keep_categories), completion_guards_.both(guard, exit.reached));
+    }
+  }
+
+  static size_t max_deferred_members(const BoundBody &body) {
+    // Each fixed entry can add one failure. Matching a member removes it
+    // before the handler can append its replacement.
+    return body.deferred_completions.size() + body.deferred_handlers.size();
   }
 
   template<typename Publish>
   void complete_deferred_exits(const BoundBody &body, const SymbolBindings &categories, Publish publish) {
-    const bool extent_fits = cod_lang_deferred_extent_fits(body.deferred_completions.size());
+    const bool extent_fits = cod_lang_deferred_extent_fits(max_deferred_members(body));
     const auto finish = [&](const DrainOutcome &state, CallCompletions::Guard reached) {
       if (state.fatal) {
         publish(CallExit{CallExit::fatal}, reached);
         return;
       }
       if (state.opaque) publish(CallExit{CallExit::open}, reached);
-      if (!state.residual || state.pending.kind == CallExit::fatal) publish(state.pending, reached);
+      if ((!state.residual && state.queued.empty()) || state.pending.kind == CallExit::fatal)
+        publish(state.pending, reached);
       else {
         publish(CallExit{CallExit::thrown, deferred_aggregate_id}, reached);
         publish(CallExit{CallExit::thrown, exception_id(ExceptionCategory::out_of_memory)}, reached);
@@ -10658,25 +10777,48 @@ class BodyExtraction {
       }
     };
 
+    // Keep FIFO categories only while an earlier bodyless handler can
+    // inspect them. Other drains retain just the presence of a residual.
+    std::vector<bool> observes_queue(body.cleanup_steps.size() + 1);
+    const auto observes = [&](size_t history) {
+      return history != opaque_cleanup && observes_queue[history];
+    };
+    for (size_t i = 0; i < body.cleanup_steps.size(); ++i) {
+      const auto &step = body.cleanup_steps[i];
+      if (const auto *choice = std::get_if<CleanupChoice>(&step))
+        observes_queue[i + 1] = std::ranges::any_of(*choice, [&](const auto &path) { return observes(path.history); });
+      else {
+        const auto &action = std::get<CleanupAction>(step);
+        observes_queue[i + 1] = body.deferred_handlers.contains(action.site) || observes(action.earlier);
+      }
+    }
+
     // History edges point to earlier successful registrations. Join equal
     // pending states before sending them to the older actions they share.
-    std::vector<std::map<DrainOutcome, CallCompletions::Guard>> arriving(body.cleanup_steps.size() + 1);
+    std::vector<DrainArrivals> arriving(body.cleanup_steps.size() + 1);
     const auto enter = [&](size_t history, DrainOutcome state, CallCompletions::Guard reached) {
-      if (history == 0) {
-        finish(state, reached);
-      } else if (history == opaque_cleanup) {
+      if (!observes(history) && !state.queued.empty()) {
+        state.residual = true;
+        state.queued.clear();
+      }
+      if (history == 0) finish(state, reached);
+      else if (history == opaque_cleanup) {
         state.opaque = true;
         finish(state, reached);
-      } else {
-        const auto [row, added] = arriving.at(history).try_emplace(state, reached);
-        if (!added) row->second = completion_guards_.either(row->second, reached);
-      }
+      } else join_drain_arrival(arriving.at(history), std::move(state), reached);
     };
-
     visit_completion_exits(*body.completions, categories,
         [&](const ReplayPath &path, CallExit exit, bool, auto reached) { enter(path.cleanup, {exit}, reached); });
 
+    const auto complete = [&](const ReplayDepartures &raw) {
+      std::vector<DeferredExit> result;
+      visit_completion_exits(raw, categories, [&](const auto &, CallExit outcome, bool returns, auto reached) {
+        result.push_back({outcome, returns, reached});
+      });
+      return result;
+    };
     std::map<const Expression *, std::vector<DeferredExit>> actions;
+    std::map<const Expression *, DeferredHandlerExits> handlers;
     for (size_t history = body.cleanup_steps.size(); history != 0; --history) {
       if (arriving[history].empty()) continue;
       const auto &step = body.cleanup_steps[history - 1];
@@ -10687,17 +10829,26 @@ class BodyExtraction {
         continue;
       }
       const auto &registered = std::get<CleanupAction>(step);
-      const auto [row, added] = actions.try_emplace(registered.site);
-      if (added)
-        visit_completion_exits(body.deferred_completions.at(registered.site), categories,
-            [&](const auto &, CallExit outcome, bool returns, auto reached) {
-              row->second.push_back({outcome, returns, reached});
-            });
-      for (const auto &[state, reached] : arriving[history])
-        for (const auto &action : row->second) {
-          const auto guard = completion_guards_.both(reached, action.reached);
-          apply_deferred_exit(state, action, [&](DrainOutcome next) { enter(registered.earlier, next, guard); });
+      const bool keep_categories = observes(registered.earlier);
+      const auto proceed = [&](DrainOutcome state, CallCompletions::Guard guard) {
+        enter(registered.earlier, std::move(state), guard);
+      };
+      if (const auto handler = body.deferred_handlers.find(registered.site); handler != body.deferred_handlers.end()) {
+        const auto [row, added] = handlers.try_emplace(registered.site);
+        if (added) {
+          for (const auto &clause : handler->second.clauses)
+            row->second.clauses.push_back({clause.category, complete(clause.exits)});
+          if (handler->second.finalizer) row->second.finalizer = complete(*handler->second.finalizer);
         }
+        for (const auto &[state, reached] : arriving[history])
+          visit_bodyless_defer(state, reached, row->second, keep_categories, proceed);
+      } else {
+        const auto [row, added] = actions.try_emplace(registered.site);
+        if (added) row->second = complete(body.deferred_completions.at(registered.site));
+        for (const auto &[state, reached] : arriving[history])
+          for (const auto &action : row->second)
+            proceed(apply_deferred_exit(state, action, keep_categories), completion_guards_.both(reached, action.reached));
+      }
     }
   }
 
@@ -10710,10 +10861,14 @@ class BodyExtraction {
     for (const auto &body : bodies_) {
       if (body.completions) add_categories(*body.completions);
       for (const auto &[site, departures] : body.deferred_completions) add_categories(departures);
-      if (!body.deferred_completions.empty()) {
+      for (const auto &[site, handler] : body.deferred_handlers) {
+        for (const auto &clause : handler.clauses) add_categories(clause.exits);
+        if (handler.finalizer) add_categories(*handler.finalizer);
+      }
+      if (const auto members = max_deferred_members(body)) {
         categories.insert(deferred_aggregate_id);
         categories.insert(exception_id(ExceptionCategory::out_of_memory));
-        if (!cod_lang_deferred_extent_fits(body.deferred_completions.size()))
+        if (!cod_lang_deferred_extent_fits(members))
           categories.insert(exception_id(ExceptionCategory::invalid_capacity));
       }
     }
