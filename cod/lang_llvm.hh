@@ -524,10 +524,10 @@ class LLVMEmission {
     b_.SetInsertPoint(ready);
     return storage;
   }
-  llvm::Value *allocate_array(llvm::Value *capability, llvm::Value *bytes, std::uint64_t alignment, const Location &at) {
+  llvm::Value *allocate_extent(llvm::Value *capability, llvm::Value *bytes, std::uint64_t alignment, const Location &at) {
     auto *regional = b_.CreateExtractValue(capability, 0);
     auto *backing = b_.CreateExtractValue(capability, 1);
-    auto *region = block("array.region"), *lexical = block("array.lexical"), *ready = block("array.allocation.ready");
+    auto *region = block("extent.region"), *lexical = block("extent.lexical"), *ready = block("extent.ready");
     b_.CreateCondBr(regional, region, lexical);
     b_.SetInsertPoint(region);
     auto *offset = reserve_region_extent(backing, bytes, alignment, at);
@@ -540,10 +540,10 @@ class LLVMEmission {
     auto *lexical_predecessor = b_.GetInsertBlock();
     b_.CreateBr(ready);
     b_.SetInsertPoint(ready);
-    auto *array = b_.CreatePHI(b_.getPtrTy(), 2);
-    array->addIncoming(regional_storage, regional_predecessor);
-    array->addIncoming(lexical_storage, lexical_predecessor);
-    return array;
+    auto *storage = b_.CreatePHI(b_.getPtrTy(), 2);
+    storage->addIncoming(regional_storage, regional_predecessor);
+    storage->addIncoming(lexical_storage, lexical_predecessor);
+    return storage;
   }
   llvm::Value *emit_array_construction(const Expression &expr, bool discard) {
     const auto &length = *expr.children.front();
@@ -552,7 +552,7 @@ class LLVMEmission {
     if (!reachable()) return nullptr;
 
     const auto &fact = checked_.at(&expr);
-    const auto &allocator = fact.array_allocator.value();
+    const auto &allocator = fact.extent_allocator.value();
     const auto &array = program_->arrays.at(fact.operand_type.identity);
     const StorageFormat length_format{checked_.at(&length).type};
     const StorageFormat fill_format{checked_.at(&fill).type};
@@ -583,7 +583,7 @@ class LLVMEmission {
     fail_path(ExceptionCategory::out_of_memory, expr.at);
     b_.SetInsertPoint(fits);
     auto *bytes = b_.CreateAdd(integer(prefix), b_.CreateMul(count, integer(stride)));
-    auto *storage = allocate_array(capability, bytes, alignment.value(), expr.at);
+    auto *storage = allocate_extent(capability, bytes, alignment.value(), expr.at);
     auto *ready = b_.GetInsertBlock();
     auto *data = b_.CreateGEP(b_.getInt8Ty(), storage, integer(prefix));
     auto *value = aggregate ? fill_value : fill_format.kind == Type::enumeration ? unpack(fill_value, array.element)
@@ -1796,10 +1796,6 @@ class LLVMEmission {
       auto *right = view_address(arguments[1]);
       auto *equal = b_.CreateAnd(b_.CreateICmpEQ(left_owner, right_owner),
           b_.CreateICmpEQ(left, right));
-      const auto &a = checked_.at(expr.children[0].get()).type;
-      const auto &b = checked_.at(expr.children[1].get()).type;
-      if (a != b && (a.kind == Type::product || b.kind == Type::product))
-        equal = b_.CreateAnd(equal, b_.CreateIsNull(left));
       if (expr.text == "is not") equal = b_.CreateNot(equal);
       return outcome(pack(equal, Type::boolean), integer(0), integer(0), null_pointer());
     }
@@ -4690,7 +4686,7 @@ class LLVMEmission {
     case K::make_borrowed_handle:
       return emit_attached_native_handle(expr);
     case K::make_object: {
-      if (fact.array_allocator) return emit_array_construction(expr, discard);
+      if (fact.operand_type.kind == Type::array) return emit_array_construction(expr, discard);
       if (fact.regional_sum_holder) {
         const auto constructor = fact.sum_constructor.value();
         auto *owner = load(storage_.at(*fact.regional_sum_holder));
@@ -4763,7 +4759,15 @@ class LLVMEmission {
         if (!reachable()) return nullptr;
         return discard ? empty_scalar() : address;
       }
-      auto *address = storage_.at(*fact.place);
+      llvm::Value *address;
+      auto *layout = native_type(fact.operand_type);
+      if (fact.extent_allocator) {
+        const auto &data = module_.getDataLayout();
+        address = allocate_extent(allocation_capability(*fact.extent_allocator),
+                                 integer(data.getTypeAllocSize(layout).getFixedValue()),
+                                 data.getABITypeAlign(layout).value(), expr.at);
+      } else if (fact.regional_storage) address = reserve_regional_row(selected_owner(expr), layout, expr.at);
+      else address = storage_.at(*fact.place);
       if (const auto *initializer = expr.construction_initializer()) {
         auto *value = emit_expression(*initializer);
         if (!reachable()) return nullptr;
@@ -5374,6 +5378,7 @@ public:
         const auto &fact = operation.second;
         using Allocator = CheckedOperation::OwnerAllocator;
         return fact.lexical_allocation || fact.here_materialization_owner ||
+            (fact.extent_allocator && fact.extent_allocator->kind == Allocator::lexical) ||
             (fact.lexical_row_allocator && fact.lexical_row_allocator->kind == Allocator::lexical) ||
             (fact.delayed_supplier_defer && std::ranges::any_of(fact.delayed_supplier_defer->allocators,
                 [](const auto &allocator) { return allocator.kind == Allocator::lexical; }));

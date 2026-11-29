@@ -187,7 +187,7 @@ struct CheckedOperation {
     size_t place = 0;
     auto operator<=>(const OwnerAllocator &) const = default;
   };
-  std::optional<OwnerAllocator> array_allocator;
+  std::optional<OwnerAllocator> extent_allocator;
   std::optional<OwnerAllocator> lexical_row_allocator;
   std::optional<size_t> here_materialization_owner;
   std::shared_ptr<const std::map<size_t, OwnerAllocator>> allocator_arguments;

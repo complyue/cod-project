@@ -2979,16 +2979,29 @@ class BodyExtraction {
     }
 
     CheckedOperation make_scalar(const Expression &expr, const Type &type) {
-      const auto *initializer = expr.construction_initializer();
-      expect(initializer && !initializer->children.empty() && !expr.constructor_arguments &&
-             (expr.owner_name.empty() || expr.owner_name == "here") && !supplied_body() && !in_iteration(), expr.at,
-             "seed needs an initialized lexical scalar construction");
-      takes_value(extract(*initializer), type, initializer->at);
+      expect(!expr.constructor_arguments && (!supplied_body() || delayed_supplier_body()),
+             expr.at, "seed needs a scalar reservation or make by init with an admitted owner");
+      const auto owner = named_owner(expr.owner_name, expr.at, false, true);
       CheckedOperation op;
       op.type = op.operand_type = type;
-      op.place = storage("$scalar", type, 0, false, false);
       op.view = true;
-      op.owners.insert(0);
+      op.owners.insert(owner);
+      if (!owner && !in_iteration()) {
+        op.place = storage("$scalar", type, owner, false, false);
+      } else if (body_.instance.frame.exception_backings.contains(owner)) {
+        op.regional_storage = true;
+      } else {
+        op.extent_allocator = allocator_for(owner);
+        expect(op.extent_allocator.has_value(), expr.at, "scalar construction requires a writable allocation owner");
+      }
+      if (expr.initializer_block) {
+        const auto *initializer = expr.construction_initializer();
+        expect(initializer && !initializer->children.empty(), expr.at,
+               "a scalar initializer block must produce a value");
+        const auto &input = extract(*initializer);
+        if (input.type == Type::never) return abrupt_place(std::move(op));
+        takes_value(input, type, initializer->at);
+      }
       return op;
     }
 
@@ -3238,6 +3251,10 @@ class BodyExtraction {
           return product_field_operand(program(), expr, base, placement);
         }
         case Kind::unary: case Kind::binary: {
+          if (expr.kind == Kind::binary && identity_operation(expr.text)) {
+            if (const auto *source = null_test_operand(expr)) return null_test_result(*source, read(*source));
+            return identity_pair(expr, [&](const Expression &source) { return read(source); });
+          }
           const auto first = read(*expr.children.front());
           if (first.type == Type::never) return abrupt_place();
           if (short_circuit(expr)) return logical_operation(expr, first.type, read(*expr.children.back()).type);
@@ -3345,7 +3362,7 @@ class BodyExtraction {
       op.type = op.operand_type = type;
       op.view = true;
       op.owners.insert(owner);
-      op.array_allocator = allocator;
+      op.extent_allocator = allocator;
       PendingArrayOperands pending;
       const auto prepare = [&](const Expression &input, const Type &destination, bool length,
                                std::optional<size_t> &request) {
@@ -3580,6 +3597,19 @@ class BodyExtraction {
       if (initial && initial->type == Type::never) return operand_result(*initial);
       const auto type = expr.annotation ? resolve_annotation(*expr.annotation, expr.at) : initial->type;
       const bool receiving = bool(expr.receiving);
+      if (value && initial && scalar_type(initial->type) && input.kind == Kind::make_object &&
+          !input.initializer_block && !input.constructor_arguments) {
+        expect(type == initial->type && initial->place && initial->owners.contains(0) && !receiving,
+               expr.at, "a scalar val reservation needs its exact type and a fixed local lexical place");
+        require_local_name(owners(), expr.at, expr.text);
+        auto &place = body_.instance.storage.at(*initial->place);
+        auto &binding = body_.instance.bindings.at(place.binding);
+        place.name = expr.text;
+        place.read_only = binding.read_only = binding.fixed = fixed;
+        const Local local{place.binding, initial->place, 0};
+        publish_local(expr.at, expr.text, local);
+        return local_declaration(type, local, true);
+      }
       if (receiving && !value && initial->binding && body_.instance.bindings.at(*initial->binding).value_binding) {
         expect(!nullable && supplied_group(), expr.at,
                "seed needs a new ref control in a single-brace group for scalar materialization");
@@ -4207,12 +4237,56 @@ class BodyExtraction {
 
     static const Expression *null_test_operand(const Expression &expr) {
       if (expr.kind != Kind::binary || !identity_operation(expr.text)) return nullptr;
-      const auto &left = ungrouped_expression(*expr.children[0]);
-      const auto &right = ungrouped_expression(*expr.children[1]);
-      const auto is_place = [](const Expression &site) { return site.kind == Kind::name || site.kind == Kind::field; };
-      if (is_place(left) && right.kind == Kind::null_ref && right.owner_name.empty()) return &left;
-      if (is_place(right) && left.kind == Kind::null_ref && left.owner_name.empty()) return &right;
+      const auto bare_null = [](const Expression &operand) {
+        const auto &site = ungrouped_expression(operand);
+        return site.kind == Kind::null_ref && site.owner_name.empty();
+      };
+      const bool left = bare_null(*expr.children[0]), right = bare_null(*expr.children[1]);
+      if (left != right) return expr.children[left ? 1 : 0].get();
       return nullptr;
+    }
+
+    static void require_identity_view(const Expression &input, const CheckedOperation &value) {
+      if (value.type == Type::never) return;
+      expect(input.kind != Kind::grouped && value.view && !value.mixed_view, input.at,
+             "reference identity needs a target view");
+      single_owner(value, input.at);
+    }
+
+    template<typename Read>
+    static CheckedOperation identity_pair(const Expression &expr, Read read) {
+      CheckedOperation op;
+      op.builtin = BuiltinOperation::identity;
+      const auto prepare = [&](const Expression &source) {
+        const auto &operand = read(source);
+        require_identity_view(source, operand);
+        if (operand.type == Type::never) {
+          op.arguments.push_back({ArgumentMode::value, Type::never});
+          return false;
+        }
+        expect(scalar_type(operand.type) || operand.type == Type::null_ref, source.at,
+               "seed needs a scalar reference or qualified null for this identity comparison");
+        op.arguments.push_back({ArgumentMode::borrowed_ptr, operand.type});
+        return true;
+      };
+      if (!prepare(*expr.children[0])) {
+        op.argument_sources.emplace(1, expr.children[0].get());
+        op.type = Type::never;
+      } else {
+        op.type = prepare(*expr.children[1]) ? Type::boolean : Type::never;
+      }
+      return op;
+    }
+
+    static CheckedOperation null_test_result(const Expression &input, const CheckedOperation &selected) {
+      require_identity_view(input, selected);
+      CheckedOperation op;
+      const bool abrupt = selected.type == Type::never;
+      op.type = abrupt ? Type::never : Type::boolean;
+      op.builtin = BuiltinOperation::null_test;
+      op.argument_sources.emplace(1, &input);
+      op.arguments.push_back({abrupt ? ArgumentMode::value : ArgumentMode::borrowed_ptr, selected.type});
+      return op;
     }
 
     CheckedOperation bind_null_test(const Expression &expr, const Expression &input) {
@@ -4220,15 +4294,12 @@ class BodyExtraction {
       using Read = CheckedOperation::ExceptionRead;
       if (selected.exception_read && selected.exception_read->part == Read::view)
         return read_exception_cause(*selected.exception_read, expr.text == "is" ? Read::is_null : Read::is_present);
-      expect(selected.type == Type::never ||
-             (selected.view && selected.owners.size() == 1 && selected.targets.contains(null_target)),
-             expr.at, "seed needs a nullable reference place with an established owner for a null test");
-      CheckedOperation op;
-      op.type = selected.type == Type::never ? Type::never : Type::boolean;
-      op.builtin = BuiltinOperation::null_test;
-      op.argument_sources.emplace(1, &input);
-      op.arguments.push_back({ArgumentMode::borrowed_ptr, selected.type});
-      return op;
+      return null_test_result(input, selected);
+    }
+
+    CheckedOperation bind_reference_identity(const Expression &expr) {
+      if (const auto *input = null_test_operand(expr)) return bind_null_test(expr, *input);
+      return identity_pair(expr, [&](const Expression &input) -> const CheckedOperation & { return extract(input); });
     }
 
     size_t exception_backing_key(size_t origin) const {
@@ -5142,7 +5213,7 @@ class BodyExtraction {
 
     BoundOperand bind_scalar_value(const Expression &expr, std::vector<OperandRecipe> &recipes) {
       require_executable_expression(expr);
-      if (null_test_operand(expr)) return &extract(expr);
+      if (expr.kind == Kind::binary && identity_operation(expr.text)) return &extract(expr);
       if (expr.kind == Kind::make_exception || (expr.kind == Kind::raise && expr.annotation))
         return bind_exception_construction(expr, recipes);
       if (expr.kind == Kind::predicate_assertion) {
@@ -5815,7 +5886,7 @@ class BodyExtraction {
       case Kind::symbol: case Kind::touch: return scalar_symbol(expr, selected_symbol(expr));
       case Kind::callable: return define_local(expr);
       case Kind::binary:
-        if (const auto *input = null_test_operand(expr)) return bind_null_test(expr, *input);
+        if (identity_operation(expr.text)) return bind_reference_identity(expr);
         [[fallthrough]];
       case Kind::unary: return eager(expr);
       case Kind::call:
@@ -6025,14 +6096,17 @@ class BodyExtraction {
       }
     }
 
-    static void record_array_allocation(BoundBody &body, const CheckedOperation &operation) {
-      const auto &allocator = operation.array_allocator;
-      if (operation.type != Type::never && allocator && allocator->kind == Allocator::input)
+    static void record_extent_allocation(BoundBody &body, const CheckedOperation &operation) {
+      const auto &allocator = operation.extent_allocator;
+      // Arrays prepare the length and fill before allocation. A scalar
+      // reserves before running its initializer, even if the latter throws.
+      if (allocator && allocator->kind == Allocator::input &&
+          (operation.type != Type::never || scalar_type(operation.operand_type)))
         body.allocations.insert(allocator->place);
     }
 
     const CheckedOperation &remember(const Expression &expr, CheckedOperation op) {
-      if (expr.kind == Kind::make_object) record_array_allocation(body_, op);
+      if (expr.kind == Kind::make_object) record_extent_allocation(body_, op);
       if (op.symbol) {
         if ((expr.kind == Kind::symbol || expr.kind == Kind::touch) && !supplied_.contains(*op.symbol))
           body_.incoming.insert(*op.symbol);
@@ -6253,7 +6327,7 @@ class BodyExtraction {
             ? apply_scalar_call(extraction, body, *recipe.site, *call, std::move(values[i]))
             : std::move(values[i].operation);
         if (const auto *construction = std::get_if<PreparedConstruction>(&recipe.inputs)) {
-          record_array_allocation(body, operation);
+          record_extent_allocation(body, operation);
           if (const auto *fields = std::get_if<PendingFieldWrites>(&construction->operands); fields && fields->initializer)
             operation = apply_exception_initializer(extraction, body, *recipe.site, *fields->initializer,
                                                     {std::move(operation), values[i].method});
