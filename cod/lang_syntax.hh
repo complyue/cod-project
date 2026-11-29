@@ -378,7 +378,7 @@ struct Expression {
                     try_scope, handler, raise, return_value, deferred, make_region, touch, effect_group, transfer,
                     augmented_transfer, procedure_effect, predicate_assertion,
                     pointer_group, pointer, bare_ref_slot, init_reserved, rebind, region_binding, callable, alias, capture_owner,
-                    here_body, named_argument, break_value, continue_value, typed_expression, return_tail,
+                    here_body, named_argument, break_value, continue_value, typed_expression, membership, return_tail,
                     processor_composition, pipeline, here_binding, make_object, native_handle_binding, make_owned_handle, make_borrowed_handle,
                     exception_binding, make_exception, rethrow, case_expression, case_arm, string_literal,
                     case_break, case_fallthrough, case_failure, empty_pack, syntax_error };
@@ -624,7 +624,7 @@ inline constexpr int unary_precedence = 9;
 inline int binary_precedence(std::string_view op) {
   if (op == "||") return 3;
   if (op == "&&") return 4;
-  if (op == "==" || op == "!=" || identity_operation(op)) return 5;
+  if (op == "==" || op == "!=" || op == "isa" || identity_operation(op)) return 5;
   if (op == "<" || op == ">" || op == "<=" || op == ">=") return 6;
   if (op == "+" || op == "-" || op == "++") return 7;
   if (op == "*" || op == "/" || op == "%") return 8;
@@ -633,7 +633,7 @@ inline int binary_precedence(std::string_view op) {
 
 inline std::string_view infix_spelling(const Token &token) {
   if (token.kind == TokenKind::punctuation ||
-      (token.kind == TokenKind::identifier && token.text == "is"))
+      (token.kind == TokenKind::identifier && (token.text == "is" || token.text == "isa")))
     return token.text;
   if (token.kind != TokenKind::identifier) return {};
   if (token.text == "and") return "&&";
@@ -661,7 +661,7 @@ inline bool explicit_query_intrinsic_name(std::string_view name) {
 }
 
 inline bool expression_keyword(std::string_view name) {
-  return name == "true" || name == "false" || name == "null" || name == "is" || name == "not" ||
+  return name == "true" || name == "false" || name == "null" || name == "is" || name == "isa" || name == "not" ||
          name == "for" || name == "case" || name == "var" || name == "effect" ||
          name == "perform" || name == "behave" || name == "if" || name == "procedure" ||
          name == "function" || name == "func" || name == "proc" || name == "global" || name == "symbol" ||
@@ -2553,6 +2553,13 @@ class Parser {
       if (precedence < minimum) break;
       auto op = tokens_[cursor_++];
       op.text = spelling;
+      if (op.text == "isa") {
+        auto test = make(Expression::Kind::membership, op);
+        test->children.push_back(std::move(left));
+        test->annotation = parse_type();
+        left = finish(std::move(test));
+        continue;
+      }
       if (op.text == "is" && take("not")) op.text = "is not";
       auto binary = make(Expression::Kind::binary, op);
       binary->children.push_back(std::move(left));

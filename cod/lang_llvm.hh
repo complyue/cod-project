@@ -409,6 +409,11 @@ class LLVMEmission {
     auto *payload = b_.CreateStructGEP(layout.storage, storage, 1);
     return b_.CreateStructGEP(layout.alternatives.at(constructor.alternative).payload, payload, field);
   }
+  llvm::Value *sum_tag_matches(llvm::Value *storage, SumConstructor constructor) {
+    const auto &layout = sum_layout(constructor.sum);
+    auto *tag = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(layout.storage, storage, 0));
+    return b_.CreateICmpEQ(tag, integer(layout.alternatives.at(constructor.alternative).tag));
+  }
   std::map<std::pair<Type::Kind, size_t>, llvm::Function *> bits_transfers_;
   std::vector<Type> pending_bits_transfers_;
   llvm::Function *bits_transfer(const Type &type) {
@@ -3904,6 +3909,30 @@ class LLVMEmission {
   llvm::Value *pack_address(llvm::Value *address) {
     return b_.CreateInsertValue(empty_scalar(), b_.CreatePtrToInt(address, b_.getInt64Ty()), 0);
   }
+  llvm::Value *emit_membership(const Expression &expr, const CheckedOperation &test, bool discard) {
+    const auto &operand = *expr.children.front();
+    const auto &source = checked_.at(&operand);
+    auto *target = emit_expression(operand, source.view ? Projection::target : Projection::value);
+    if (!reachable()) return nullptr;
+    if (discard) return empty_scalar();
+    const bool nullable = source.targets.contains(null_target);
+    if (!test.sum_constructor) {
+      return pack(test.integer && nullable ? b_.CreateIsNotNull(target) : b_.getInt1(test.integer), Type::boolean);
+    }
+    if (!nullable) return pack(sum_tag_matches(target, *test.sum_constructor), Type::boolean);
+
+    auto *start = b_.GetInsertBlock();
+    auto *present = block("membership.present"), *done = block("membership.done");
+    b_.CreateCondBr(b_.CreateIsNull(target), done, present);
+    b_.SetInsertPoint(present);
+    auto *matches = sum_tag_matches(target, *test.sum_constructor);
+    b_.CreateBr(done);
+    b_.SetInsertPoint(done);
+    auto *result = b_.CreatePHI(b_.getInt1Ty(), 2);
+    result->addIncoming(b_.getFalse(), start);
+    result->addIncoming(matches, present);
+    return pack(result, Type::boolean);
+  }
   llvm::Value *emit_case(const Expression &expr, const Type &subject_type, bool borrowed, bool may_be_null,
                          bool reaches_end, bool result_view, bool projects, Projection projection, bool discard) {
     using K = Expression::Kind;
@@ -3947,11 +3976,7 @@ class LLVMEmission {
           b_.SetInsertPoint(present);
         }
         if (pattern.constructor) {
-          const auto constructor = *pattern.constructor;
-          const auto &layout = sum_layout(constructor.sum, regional);
-          auto *tag = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(layout.storage, selected, 0));
-          auto *code = integer(layout.alternatives.at(constructor.alternative).tag);
-          b_.CreateCondBr(b_.CreateICmpEQ(tag, code), selected_arm, next);
+          b_.CreateCondBr(sum_tag_matches(selected, *pattern.constructor), selected_arm, next);
         } else {
           auto *payload = borrowed ? load_place(selected, subject) : selected;
           auto *bits = unpack(payload, subject_type);
@@ -3975,6 +4000,10 @@ class LLVMEmission {
               ? regional_target(selected_owner(subject), b_.CreateLoad(b_.getInt64Ty(), field), b_.getInt64Ty())
               : b_.CreateLoad(b_.getPtrTy(), field);
           b_.CreateStore(target, bindings_.at(*binding.binding).reference_slot);
+          continue;
+        }
+        if (binding.view) {
+          b_.CreateStore(field, bindings_.at(*binding.binding).reference_slot);
           continue;
         }
         if (inline_aggregate_type(binding.operand_type)) {
@@ -4223,6 +4252,7 @@ class LLVMEmission {
     }
     if (fact.scoped_effect) return install_scoped_effect(expr, fact);
     switch (expr.kind) {
+    case K::membership: return emit_membership(expr, fact, discard);
     case K::grouped: {
       const auto &operand = *expr.children.front();
       if (projection != Projection::value) return emit_expression(operand, projection, discard);

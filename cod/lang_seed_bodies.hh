@@ -203,6 +203,11 @@ class BodyExtraction {
     std::array<BoundOperand, 2> inputs;
     size_t count;
   };
+  using MembershipTarget = std::variant<Type, VisibleSumConstructor>;
+  struct PreparedMembership {
+    MembershipTarget target;
+    size_t operand;
+  };
   enum class OwnerPlacement { lexical, region };
   using OwnerPlacements = std::map<size_t, OwnerPlacement>;
   struct OrdinaryLoans {
@@ -313,7 +318,7 @@ class BodyExtraction {
   };
   struct OperandRecipe {
     const Expression *site;
-    std::variant<ScopeResultUse, ScalarOperands, ScalarCall, IndexedPlace,
+    std::variant<ScopeResultUse, ScalarOperands, ScalarCall, IndexedPlace, PreparedMembership,
                  PreparedWrite, PreparedFieldInitializer, PreparedConstruction, std::unique_ptr<CaseOperand>> inputs;
   };
   struct ConstructionBinding {
@@ -4643,6 +4648,42 @@ class BodyExtraction {
       return nullptr;
     }
 
+    MembershipTarget bind_membership_target(const Expression &expr) {
+      const auto &written = *expr.annotation;
+      if (written.kind == Type::named && written.parameters.empty()) {
+        if (method_ && std::ranges::find(method_->source->type_parameters, written.name, &TypeParameter::name) !=
+                       method_->source->type_parameters.end())
+          return resolve_annotation(written, expr.at);
+        const auto constructor = names().constructors.find(written.name);
+        if (constructor != names().constructors.end()) {
+          expect(!names().types.contains(written.name), expr.at,
+                 "seed needs an unambiguous type or data constructor for 'isa'");
+          return constructor->second;
+        }
+      }
+      return resolve_annotation(written, expr.at);
+    }
+
+    static CheckedOperation finish_membership(const CheckedProgram &program, const Expression &expr,
+                                              const MembershipTarget &target, const CheckedOperation &source) {
+      CheckedOperation op;
+      op.type = source.type == Type::never ? Type::never : Type::boolean;
+      if (source.type == Type::never || source.type == Type::null_ref) return op;
+      const auto &type = source.type;
+      expect(!source.mixed_view && (scalar_type(type) || inline_aggregate_type(type) ||
+             type.kind == Type::array || text_type(type)), expr.at,
+             "seed needs an established operand type for this 'isa' test");
+      if (const auto *constructor = std::get_if<VisibleSumConstructor>(&target)) {
+        op.sum_constructor = program.sum_constructor(*constructor, type);
+      } else {
+        const auto &required = std::get<Type>(target);
+        expect(type != Type::string || required != Type::c_string, expr.at,
+               "seed needs a statically known text type for 'isa CString'");
+        op.integer = program.conforms_to(type, required) || widens_text(type, required);
+      }
+      return op;
+    }
+
     static void require_identity_view(const Expression &input, const CheckedOperation &value) {
       if (value.type == Type::never) return;
       expect(value.view && !value.mixed_view, input.at,
@@ -4922,15 +4963,20 @@ class BodyExtraction {
         return read_exception_cause(*base.exception_read, expr.text == "category" ? Read::category : Read::site);
       }
       if (base.type.kind == Type::exception) return exception_field(expr, base);
-      if (declarations().text_sum(base.type)) return text_sum_field(expr, base);
+      if (base.type.kind == Type::sum) return ordinary_sum_field(expr, base);
       return product_field_operand(declarations(), expr, base, [&](size_t owner) { return owner_placement(owner); });
     }
 
-    CheckedOperation text_sum_field(const Expression &expr, const CheckedOperation &base) const {
-      const auto placement = owner_placement(single_owner(base, expr.at));
-      expect(placement.has_value(), expr.at, "seed needs an established placement for this sum field");
+    CheckedOperation ordinary_sum_field(const Expression &expr, const CheckedOperation &base) const {
+      expect(base.view && (declarations().bits_payload(base.type) || declarations().text_sum(base.type)),
+             expr.at, "seed needs a borrowed sum with an admitted field layout");
       const auto &sum = declarations().sums.at(base.type.identity);
       CheckedOperation op;
+      if (sum.has_text_fields) {
+        const auto placement = owner_placement(single_owner(base, expr.at));
+        expect(placement.has_value(), expr.at, "seed needs an established placement for this sum field");
+        op.regional_storage = *placement == OwnerPlacement::region;
+      }
       for (size_t alternative = 0; alternative < sum.alternatives.size(); ++alternative) {
         const auto &fields = sum.alternatives[alternative].fields;
         const auto field = std::ranges::find_if(fields, [&](const auto &member) {
@@ -4945,7 +4991,6 @@ class BodyExtraction {
       const auto &member = sum_field(op);
       op.type = member.type;
       op.operand_type = base.type;
-      op.regional_storage = *placement == OwnerPlacement::region;
       op.view = op.indexed_target = true;
       op.read_only = base.read_only || member.direct_text_place() || readonly_field(member);
       op.fixed_binding = base.read_only || readonly_field(member);
@@ -5042,14 +5087,19 @@ class BodyExtraction {
           const auto &receiver = *arm.case_bindings.at(i);
           const auto &saved = receiving[i];
           const auto &field = alternative.fields.at(saved.field);
-          const bool text = field.direct_text_place();
-          const auto owner = text ? single_owner(*scan.view, receiver.at) : 0;
+          if (saved.reference) {
+            expect(scan.view, receiver.at, "seed needs an addressable sum subject for a ref field receiver");
+            if (!saved.read_only && scan.view->read_only)
+              fail(receiver.at, "a readonly sum subject cannot supply a writable ref receiver");
+          }
+          const auto owner = saved.reference ? single_owner(*scan.view, receiver.at) : 0;
           const auto &written_owner = receiver.owner_name;
-          if (text && !written_owner.empty() && named_owner(written_owner, receiver.at) != owner)
-            fail(receiver.at, "String reception requires the subject's actual owner");
-          const auto local = declare(receiver.at, receiver.text, saved.type, !text, saved.read_only,
+          if (saved.reference && !written_owner.empty() && named_owner(written_owner, receiver.at) != owner)
+            fail(receiver.at, field.direct_text_place() ? "String reception requires the subject's actual owner" :
+                                                         "sum field reception requires the subject's actual owner");
+          const auto local = declare(receiver.at, receiver.text, saved.type, !saved.reference, saved.read_only,
                                      receiver.fixed_binding, owner);
-          auto binding = text ? place_operand(body_.instance, local) : CheckedOperation{};
+          auto binding = saved.reference ? place_operand(body_.instance, local) : CheckedOperation{};
           binding.place = local.place;
           binding.type = saved.type;
           binding.operand_type = field.type;
@@ -5306,7 +5356,7 @@ class BodyExtraction {
 
     static bool scalar_recipe_site(const Expression &expr) {
       const auto &value = ungrouped_expression(expr);
-      return value.kind == Kind::case_expression || scalar_operator(value) ||
+      return value.kind == Kind::case_expression || value.kind == Kind::membership || scalar_operator(value) ||
           implicit_scope_call(value) || operand_statement(value) ||
           (value.kind == Kind::call && !value.children.empty());
     }
@@ -5696,6 +5746,16 @@ class BodyExtraction {
     BoundOperand bind_scalar_value(const Expression &expr, std::vector<OperandRecipe> &recipes) {
       require_executable_expression(expr);
       if (expr.kind == Kind::binary && identity_operation(expr.text)) return &extract(expr);
+      if (expr.kind == Kind::membership) {
+        auto target = bind_membership_target(expr);
+        const auto &subject = *expr.children.front();
+        const auto input = bind_scalar_value(subject, recipes);
+        if (const auto *pending = std::get_if<size_t>(&input)) {
+          recipes.push_back({&expr, PreparedMembership{std::move(target), *pending}});
+          return recipes.size() - 1;
+        }
+        return &remember(expr, finish_membership(declarations(), expr, target, *std::get<const CheckedOperation *>(input)));
+      }
       if (expr.kind == Kind::make_exception || (expr.kind == Kind::raise && expr.annotation))
         return bind_exception_construction(expr, recipes);
       if (expr.kind == Kind::predicate_assertion) {
@@ -6378,6 +6438,10 @@ class BodyExtraction {
       case Kind::name: return name(expr);
       case Kind::symbol: case Kind::touch: return scalar_symbol(expr, selected_symbol(expr));
       case Kind::callable: return define_local(expr);
+      case Kind::membership: {
+        const auto target = bind_membership_target(expr);
+        return finish_membership(declarations(), expr, target, operand(expr, 0));
+      }
       case Kind::binary:
         if (identity_operation(expr.text)) return bind_reference_identity(expr);
         [[fallthrough]];
@@ -6732,6 +6796,8 @@ class BodyExtraction {
           values.push_back({body.instance.operations.at(&site)});
         else if (const auto *call = std::get_if<ScalarCall>(&recipe.inputs))
           values.push_back(complete_scalar_call(extraction, site, *call, caller, read, true));
+        else if (const auto *test = std::get_if<PreparedMembership>(&recipe.inputs))
+          values.push_back({finish_membership(program, site, test->target, values.at(test->operand).operation)});
         else if (const auto *indexed = std::get_if<IndexedPlace>(&recipe.inputs)) {
           values.push_back({finish_index_operand(program, site, indexed->operation, values.at(*indexed->selector).operation)});
         } else if (const auto *write = std::get_if<PreparedWrite>(&recipe.inputs)) {

@@ -185,6 +185,7 @@ struct CaseField {
   size_t field;
   Type type;
   bool read_only;
+  bool reference = false;
 };
 
 template <typename Resolve>
@@ -216,7 +217,15 @@ std::vector<CaseField> bind_case_fields(const CheckedProgram &program, const Exp
     if (field.direct_text_place()) {
       if (item.declaration_kind != "ref" || item.operation != "=" || type != Type::string)
         implementation_gap(item.at, "a direct String payload needs a fresh String reference reception");
-      result.push_back({ordinal, type, true});
+      result.push_back({ordinal, type, true, true});
+      continue;
+    }
+    if (item.declaration_kind == "ref" && (positional || item.operation == "=")) {
+      if (field.stores_target() || type != field.type || !program.bits_payload(type))
+        implementation_gap(item.at, "a borrowed sum field receiver needs the exact direct bits type");
+      if (readonly_field(field) && !item.read_only)
+        fail(item.at, "a readonly sum field cannot supply a writable ref receiver");
+      result.push_back({ordinal, type, item.read_only, true});
       continue;
     }
     if (item.declaration_kind != "val" || (!positional && item.operation != "<-") || !item.owner.empty())
