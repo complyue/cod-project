@@ -3,6 +3,7 @@
 
 #include "lang_declarations.hh"
 #include "lang_seed_exits.hh"
+#include "runtime/cod_lang_deferred_layout.h"
 
 #include <array>
 #include <numeric>
@@ -262,11 +263,17 @@ class BodyExtraction {
     std::map<size_t, CallCompletions::Guard> unresolved_supplies = {};
   };
 
-  struct ReplayCleanup {
-    const Expression *action = nullptr;
-    bool opaque = false;
-    auto operator<=>(const ReplayCleanup &) const = default;
+  static constexpr size_t opaque_cleanup = null_target;
+  struct CleanupAction {
+    const Expression *site;
+    size_t earlier;
   };
+  struct CleanupAlternative {
+    size_t history;
+    CallCompletions::Guard reached;
+  };
+  using CleanupChoice = std::array<CleanupAlternative, 2>;
+  using CleanupStep = std::variant<CleanupAction, CleanupChoice>;
 
   struct ReplayPath {
     SymbolBindings supplied;
@@ -276,7 +283,7 @@ class BodyExtraction {
     CallCompletions::Guard guard = 0;
     bool complete_selectors = true;
     std::map<const Expression *, ReplayRegistration> registered;
-    ReplayCleanup cleanup = {};
+    size_t cleanup = 0;
 
     std::optional<size_t> selected(size_t symbol) const {
       const auto found = local.find(symbol);
@@ -724,6 +731,7 @@ class BodyExtraction {
     bool drain_inputs_complete = false;
     std::optional<ReplayDepartures> completions;
     std::map<const Expression *, ReplayDepartures> deferred_completions;
+    std::vector<CleanupStep> cleanup_steps;
     std::optional<CallCompletions::Guard> unrepresented_completion;
     SymbolBindings installed_selectors;
     std::optional<Outline> outline;
@@ -1751,7 +1759,7 @@ class BodyExtraction {
     }
 
     bool tracks_deferred_exit(const Expression &site) const {
-      return method_ && native_callback_receiver(*method_) && site.binding != "fallback" && !in_iteration();
+      return method_ && native_callback_receiver(*method_) && site.binding != "fallback" && !repeated_registration_;
     }
 
     bool collecting_deferred_exits() const {
@@ -5644,12 +5652,16 @@ class BodyExtraction {
         const auto prior = std::ranges::find_if(first, [&](const ReplayPath &alternative) {
           return path.local == alternative.local && path.pins == alternative.pins &&
               path.suspended == alternative.suspended && path.complete_selectors == alternative.complete_selectors &&
-              path.cleanup == alternative.cleanup &&
             (path.supplied == alternative.supplied ||
              (path.guard == alternative.guard && path.registered.empty() && alternative.registered.empty()));
         });
         if (prior == first.end()) first.push_back(std::move(path));
         else {
+          if (prior->cleanup != path.cleanup) {
+            body_.cleanup_steps.emplace_back(CleanupChoice{
+                CleanupAlternative{prior->cleanup, prior->guard}, CleanupAlternative{path.cleanup, path.guard}});
+            prior->cleanup = body_.cleanup_steps.size();
+          }
           if (prior->guard == path.guard)
             std::erase_if(prior->supplied, [&](size_t symbol) { return !path.supplied.contains(symbol); });
           else prior->guard = extraction_.completion_guards_.either(prior->guard, path.guard);
@@ -5935,12 +5947,17 @@ class BodyExtraction {
         body_.instance.has_deferred_actions = true;
         if (method_ && native_callback_receiver(*method_)) {
           const bool represented = body_.deferred_completions.contains(&site);
+          std::map<size_t, size_t> registered;
           for (auto &path : replay_paths_) {
-            if (represented && !path.cleanup.action && !path.cleanup.opaque) path.cleanup.action = &site;
-            else {
-              path.cleanup = {nullptr, true};
+            if (!represented) {
+              path.cleanup = opaque_cleanup;
               record_unrepresented_completion(path.guard);
+              continue;
             }
+            if (path.cleanup == opaque_cleanup) continue;
+            const auto [step, added] = registered.try_emplace(path.cleanup, body_.cleanup_steps.size() + 1);
+            if (added) body_.cleanup_steps.emplace_back(CleanupAction{&site, path.cleanup});
+            path.cleanup = step->second;
           }
         } else record_unrepresented_completion();
         if (tracks_defer_inputs() && !in_iteration())
@@ -10589,30 +10606,98 @@ class BodyExtraction {
         exit.kind == CallExit::supplier_thrown || exit.kind == CallExit::supplier_open;
   }
 
-  template<typename Publish>
-  static void finish_single_defer(CallExit pending, const DeferredExit &action, Publish publish) {
+  struct DrainOutcome {
+    CallExit pending;
+    bool residual = false;
+    bool fatal = false;
+    bool opaque = false;
+    auto operator<=>(const DrainOutcome &) const = default;
+  };
+
+  template<typename Continue>
+  static void apply_deferred_exit(DrainOutcome state, const DeferredExit &action, Continue proceed) {
     switch (action.outcome.kind) {
     case CallExit::normal:
-      publish(action.returns && pending.kind != CallExit::fatal && !protected_supplier_exit(pending)
-                  ? action.outcome : pending);
+      if (action.returns && state.pending.kind != CallExit::fatal && !protected_supplier_exit(state.pending))
+        state.pending = action.outcome;
       break;
     case CallExit::thrown:
-      // An ordinary escaping action failure is queued. For a single
-      // residual the aggregate extent is representable, but allocation
-      // can still fail. A fatal incoming completion takes precedence.
-      if (pending.kind == CallExit::fatal) publish(pending);
-      else {
-        publish({CallExit::thrown, deferred_aggregate_id});
-        publish({CallExit::thrown, exception_id(ExceptionCategory::out_of_memory)});
-      }
+      state.residual = true;
+      break;
+    case CallExit::fatal:
+      state.fatal = true;
       break;
     case CallExit::open:
-      publish(action.outcome);
-      publish(pending);
+      // A later action cannot establish that an unknown earlier action
+      // left no queued failure or supplier transfer.
+      state.opaque = true;
       break;
     default:
-      // Fatal exits and protected supplier transfers keep their own kind.
-      publish(action.outcome);
+      // A new protected supplier transfer replaces the pending completion.
+      state.pending = action.outcome;
+      break;
+    }
+    proceed(state);
+  }
+
+  template<typename Publish>
+  void complete_deferred_exits(const BoundBody &body, const SymbolBindings &categories, Publish publish) {
+    const bool extent_fits = cod_lang_deferred_extent_fits(body.deferred_completions.size());
+    const auto finish = [&](const DrainOutcome &state, CallCompletions::Guard reached) {
+      if (state.fatal) {
+        publish(CallExit{CallExit::fatal}, reached);
+        return;
+      }
+      if (state.opaque) publish(CallExit{CallExit::open}, reached);
+      if (!state.residual || state.pending.kind == CallExit::fatal) publish(state.pending, reached);
+      else {
+        publish(CallExit{CallExit::thrown, deferred_aggregate_id}, reached);
+        publish(CallExit{CallExit::thrown, exception_id(ExceptionCategory::out_of_memory)}, reached);
+        if (!extent_fits)
+          publish(CallExit{CallExit::thrown, exception_id(ExceptionCategory::invalid_capacity)}, reached);
+      }
+    };
+
+    // History edges point to earlier successful registrations. Join equal
+    // pending states before sending them to the older actions they share.
+    std::vector<std::map<DrainOutcome, CallCompletions::Guard>> arriving(body.cleanup_steps.size() + 1);
+    const auto enter = [&](size_t history, DrainOutcome state, CallCompletions::Guard reached) {
+      if (history == 0) {
+        finish(state, reached);
+      } else if (history == opaque_cleanup) {
+        state.opaque = true;
+        finish(state, reached);
+      } else {
+        const auto [row, added] = arriving.at(history).try_emplace(state, reached);
+        if (!added) row->second = completion_guards_.either(row->second, reached);
+      }
+    };
+
+    visit_completion_exits(*body.completions, categories,
+        [&](const ReplayPath &path, CallExit exit, bool, auto reached) { enter(path.cleanup, {exit}, reached); });
+
+    std::map<const Expression *, std::vector<DeferredExit>> actions;
+    for (size_t history = body.cleanup_steps.size(); history != 0; --history) {
+      if (arriving[history].empty()) continue;
+      const auto &step = body.cleanup_steps[history - 1];
+      if (const auto *choice = std::get_if<CleanupChoice>(&step)) {
+        for (const auto &alternative : *choice)
+          for (const auto &[state, reached] : arriving[history])
+            enter(alternative.history, state, completion_guards_.both(reached, alternative.reached));
+        continue;
+      }
+      const auto &registered = std::get<CleanupAction>(step);
+      const auto [row, added] = actions.try_emplace(registered.site);
+      if (added)
+        visit_completion_exits(body.deferred_completions.at(registered.site), categories,
+            [&](const auto &, CallExit outcome, bool returns, auto reached) {
+              row->second.push_back({outcome, returns, reached});
+            });
+      for (const auto &[state, reached] : arriving[history])
+        for (const auto &action : row->second) {
+          const auto guard = completion_guards_.both(reached, action.reached);
+          apply_deferred_exit(state, action, [&](DrainOutcome next) { enter(registered.earlier, next, guard); });
+        }
     }
   }
 
@@ -10628,6 +10713,8 @@ class BodyExtraction {
       if (!body.deferred_completions.empty()) {
         categories.insert(deferred_aggregate_id);
         categories.insert(exception_id(ExceptionCategory::out_of_memory));
+        if (!cod_lang_deferred_extent_fits(body.deferred_completions.size()))
+          categories.insert(exception_id(ExceptionCategory::invalid_capacity));
       }
     }
 
@@ -10647,23 +10734,13 @@ class BodyExtraction {
         rules.push_back({{{id}, {CallExit::normal}}, *pending});
         rules.push_back({{{id}, {CallExit::open}}, *pending});
       }
-      std::map<const Expression *, std::vector<DeferredExit>> actions;
-      for (const auto &[site, departures] : body.deferred_completions) {
-        auto &action = actions[site];
-        visit_completion_exits(departures, categories, [&](const auto &, CallExit outcome, bool returns, auto reached) {
-          action.push_back({outcome, returns, reached});
-        });
-      }
-      visit_completion_exits(*exits, categories, [&](const ReplayPath &path, CallExit outcome, bool, auto reached) {
-        if (!path.cleanup.action) {
-          rules.push_back({{{id}, outcome}, reached});
-          return;
-        }
-        for (const auto &action : actions.at(path.cleanup.action)) {
-          const auto guard = completion_guards_.both(reached, action.reached);
-          finish_single_defer(outcome, action, [&](CallExit final) { rules.push_back({{{id}, final}, guard}); });
-        }
-      });
+      const auto publish = [&](CallExit outcome, CallCompletions::Guard reached) {
+        rules.push_back({{{id}, outcome}, reached});
+      };
+      if (body.cleanup_steps.empty())
+        visit_completion_exits(*exits, categories,
+            [&](const auto &, CallExit outcome, bool, auto reached) { publish(outcome, reached); });
+      else complete_deferred_exits(body, categories, publish);
     }
     body_rules.push_back(rules.size());
 

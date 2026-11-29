@@ -1,4 +1,5 @@
 #include "cod_lang_runtime.h"
+#include "cod_lang_deferred_layout.h"
 
 #include "../../include/cod_region_storage.h"
 #include "../../include/cod_utf8.h"
@@ -138,17 +139,6 @@ struct cod_exception_owner {
     int aggregate;
 };
 
-struct cod_retained_exception {
-    uint64_t category, site, requested, available, cause;
-    struct cod_exception_owner *owner;
-    uint64_t object;
-};
-
-struct cod_deferred_aggregate {
-    size_t retained;
-    struct cod_retained_exception body;
-};
-
 void *cod_lang_acquire_exception_region(uint64_t capacity, uint64_t root_size, uint64_t root_alignment) {
     if (capacity > PTRDIFF_MAX || root_size > capacity || root_alignment > SIZE_MAX)
         return NULL;
@@ -199,7 +189,7 @@ static struct cod_retained_exception *deferred_members(struct cod_deferred_aggre
 
 void *cod_lang_acquire_deferred_aggregate(uint64_t members, uint64_t *failure_category) {
     const size_t header = sizeof(struct cod_deferred_aggregate);
-    if (members > ((size_t)PTRDIFF_MAX - header) / sizeof(struct cod_retained_exception)) {
+    if (!cod_lang_deferred_extent_fits(members)) {
         *failure_category = COD_EXCEPTION_invalid_capacity;
         return NULL;
     }
