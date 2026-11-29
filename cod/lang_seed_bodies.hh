@@ -408,8 +408,10 @@ class BodyExtraction {
     std::variant<const CheckedOperation *, std::vector<OperandRecipe>> subject;
     LexicalContext context;
   };
+  enum class NamedArmResult { none, region, exception };
   struct TryOperand {
     LexicalContext context;
+    NamedArmResult named_result;
   };
   struct OperandRecipe {
     const Expression *site;
@@ -1185,6 +1187,7 @@ class BodyExtraction {
     struct TrySite {
       const Expression *statement;
       const Expression *attempt;
+      NamedArmResult named_result;
     };
     struct RangeBound {
       RangeSite site;
@@ -1212,6 +1215,7 @@ class BodyExtraction {
       std::optional<SymbolBindings> registration_supplies = {};
       const Expression *outer_statement = nullptr;
       size_t patterns_before = 0;
+      NamedArmResult named_result = NamedArmResult::none;
     };
     struct ConditionalBlock {
       ConditionalStatement statement;
@@ -2613,9 +2617,7 @@ class BodyExtraction {
       else if (mode == ArgumentMode::owning_exception) {
         expect(ungrouped_expression(source).kind == Kind::name && arg.exception_owner, source.at,
                "seed needs a named exception holder for a consuming argument");
-        check_exception_source(source, arg, formal, parameter.read_only);
-        expect(loans.consumed_exceptions.insert(*arg.exception_owner).second, source.at,
-               "one call cannot consume the same exception holder twice");
+        bind_consuming_exception(declarations(), source, arg, formal, parameter.read_only, loans);
       } else {
         const auto &at = source.at;
         const bool aggregate_loan = single_method && !target.source->c_linkage &&
@@ -3119,9 +3121,11 @@ class BodyExtraction {
       return op;
     }
 
-    static void require_region_result(const Expression &make, const CheckedOperation &value, const Type &type) {
-      if (value.type != Type::never && value.type != type)
-        fail(make.at, "constructed region does not match the declared root schema");
+    static void require_region_result(const Expression &source, const CheckedOperation &value, const Type &type,
+                                      bool read_only = false) {
+      if (value.type == Type::never) return;
+      expect(value.type == type, source.at, "constructed region does not match the declared root schema");
+      expect(!value.read_only || read_only, source.at, "owning region handoff cannot grant writable access");
     }
 
     void prepare_fresh_region_result(const Expression &written, const Type &type) {
@@ -3135,7 +3139,7 @@ class BodyExtraction {
              expr.annotation->target && expr.children.size() == 1, expr.at,
              "seed needs a fixed lexical owning region declaration");
       const auto schema = resolve_annotation(*expr.annotation->target, expr.at);
-      require_region_result(*expr.children.front(), value, owned_region_type(schema));
+      require_region_result(*expr.children.front(), value, owned_region_type(schema), expr.read_only);
       if (value.type == Type::never) return abrupt_place();
 
       CheckedOperation op;
@@ -4908,9 +4912,14 @@ class BodyExtraction {
 
     BoundOperand bind_exception_operand(const Expression &source, std::vector<OperandRecipe> &recipes,
                                         const Type *plain_initializer = nullptr) {
+      if (source.kind == Kind::grouped) {
+        require_executable_expression(source);
+        const auto value = bind_exception_operand(*source.children.front(), recipes, plain_initializer);
+        return finish_scalar_node(source, recipes, {{value}, 1});
+      }
       if (source.kind == Kind::make_exception || plain_initializer)
         return bind_exception_construction(source, recipes, plain_initializer);
-      if (source.kind == Kind::try_scope) return bind_scalar_value(source, recipes);
+      if (source.kind == Kind::try_scope) return bind_try_operand(source, recipes, NamedArmResult::exception);
       if (auto call = method_operand_call(source, CallSite::exception_source))
         return bind_operand_call(source, recipes, std::move(*call));
       return &exception_source(source);
@@ -5283,12 +5292,26 @@ class BodyExtraction {
       return extract(source);
     }
 
-    void check_exception_source(const Expression &expr, const CheckedOperation &source,
-                                 const Type &type, bool read_only) const {
+    static void check_exception_source(const CheckedProgram &program, const Expression &expr,
+                                       const CheckedOperation &source, const Type &type, bool read_only) {
       expect(type.kind == Type::exception && (source.type == Type::never ||
              ((source.owns_exception_result || source.exception_owner) &&
-              declarations().covers_exception_type(source.type, type) && (read_only || !source.read_only))),
+              program.covers_exception_type(source.type, type) && (read_only || !source.read_only))),
              expr.at, "seed needs an owning exception with coverage for the destination's type and access");
+    }
+
+    void check_exception_source(const Expression &expr, const CheckedOperation &source,
+                                 const Type &type, bool read_only) const {
+      check_exception_source(declarations(), expr, source, type, read_only);
+    }
+
+    static void bind_consuming_exception(const CheckedProgram &program, const Expression &expr,
+                                         const CheckedOperation &source, const Type &type, bool read_only,
+                                         OrdinaryLoans &loans) {
+      check_exception_source(program, expr, source, type, read_only);
+      if (source.exception_owner)
+        expect(loans.consumed_exceptions.insert(*source.exception_owner).second, expr.at,
+               "one call cannot consume the same exception holder twice");
     }
 
     void prepare_exception_source(const Expression &expr, const Type &type, bool read_only) {
@@ -5323,7 +5346,7 @@ class BodyExtraction {
       const bool region = kind == Kind::make_region;
       const bool protected_result = kind == Kind::try_scope;
       if (expr.kind == Kind::raise && kind == Kind::call) return OwningOperandUse{&expr};
-      if (!region && kind != Kind::make_exception && !protected_result) return {};
+      if (!region && kind != Kind::make_exception && !protected_result && kind != Kind::call) return {};
       if ((region || protected_result) && expr.kind == Kind::region_binding)
         return OwningOperandUse{&expr};
       if (!region && (expr.kind == Kind::exception_binding || expr.kind == Kind::raise))
@@ -5366,9 +5389,10 @@ class BodyExtraction {
       return operation;
     }
 
-    std::optional<BoundOperand> bind_protected_owner(const Expression &expr, std::vector<OperandRecipe> &recipes) {
+    std::optional<BoundOperand> bind_protected_owner(const Expression &expr, std::vector<OperandRecipe> &recipes,
+                                                      NamedArmResult named_result) {
       if (expr.kind == Kind::grouped) {
-        const auto input = bind_protected_owner(*expr.children.front(), recipes);
+        const auto input = bind_protected_owner(*expr.children.front(), recipes, named_result);
         if (!input) return {};
         require_executable_expression(expr);
         return finish_scalar_node(expr, recipes, {{*input}, 1});
@@ -5377,6 +5401,24 @@ class BodyExtraction {
         return bind_construction(expr, AggregateTarget::object, recipes);
       if (expr.kind == Kind::make_exception)
         return bind_exception_operand(expr, recipes);
+      if (expr.kind == Kind::name && named_result != NamedArmResult::none) {
+        const auto *local = std::get_if<Local>(find(expr.text));
+        if (!local || !local->place) return {};
+        const bool exception = named_result == NamedArmResult::exception;
+        if (exception) {
+          if (!exception_holders_.contains(*local->place)) return {};
+        } else {
+          const auto &controllers = body_.instance.frame.region_controllers;
+          const auto controller = controllers.find(local->owner);
+          if (controller == controllers.end() || controller->second != *local->place) return {};
+        }
+        require_executable_expression(expr);
+        auto value = name(expr);
+        value.view = false;
+        if (exception) value.owns_exception_result = true;
+        else value.region_holder = local->place;
+        return &remember(expr, std::move(value));
+      }
       if (expr.kind != Kind::call || expr.intrinsic || visible_local(expr.text) || visible_here_formal(expr.text) ||
           names().native_operations.contains(expr.text)) return {};
       const auto *selected = family(expr.text);
@@ -6097,16 +6139,21 @@ class BodyExtraction {
       }
       const auto parameters = first->input_parameters();
       bool borrowed_input = false, dependent_scalar = false, nested_loan = false;
-      bool plain_call = single_method && site == CallSite::value && !first->source->c_linkage;
+      bool plain_call = single_method && site != CallSite::deferred && !first->source->c_linkage;
       for (size_t i = 0; i < parameters.size(); ++i) {
         const auto &argument = methods.argument(expr, i);
         const auto mode = argument_mode(parameters[i]);
         if (mode == ArgumentMode::value) dependent_scalar |= scalar_recipe_site(argument);
         else {
           borrowed_input = true;
-          plain_call &= !parameters[i].selects_caller_place() && mode != ArgumentMode::borrowed_handle &&
-              mode != ArgumentMode::owning_exception && !materialized_exception(first->parameters[i]);
-          nested_loan |= loan_recipe_site(argument);
+          if (mode == ArgumentMode::owning_exception) {
+            const auto kind = ungrouped_expression(argument).kind;
+            nested_loan |= kind == Kind::make_exception || kind == Kind::try_scope || kind == Kind::call;
+          } else {
+            plain_call &= !parameters[i].selects_caller_place() && mode != ArgumentMode::borrowed_handle &&
+                !materialized_exception(first->parameters[i]);
+            nested_loan |= loan_recipe_site(argument);
+          }
         }
       }
       if (borrowed_input) {
@@ -6185,6 +6232,10 @@ class BodyExtraction {
       const auto &formal = target.input_parameters()[index];
       const auto mode = argument_mode(formal);
       const auto &type = target.parameters[index];
+      if (mode == ArgumentMode::owning_exception) {
+        bind_consuming_exception(program, source, actual, type, formal.read_only, loans);
+        return {mode, type};
+      }
       const auto reference = ordinary_reference(formal, source, actual);
       const auto current_symbol = source.kind == Kind::symbol && actual.view ? actual.symbol : std::nullopt;
       if (current_symbol)
@@ -6355,9 +6406,12 @@ class BodyExtraction {
         }
         if (!operation) {
           if (exemplar && argument_mode(exemplar->input_parameters()[i]) != ArgumentMode::value && methods->complete_loans) {
-            const bool nested = loan_recipe_site(argument);
-            call.arguments[written] = nested ? bind_scalar_value(argument, recipes, OperandUse::ordinary_argument)
-                                             : BoundOperand{&ordinary_operand(argument, OperandUse::ordinary_argument)};
+            if (argument_mode(exemplar->input_parameters()[i]) == ArgumentMode::owning_exception)
+              call.arguments[written] = bind_exception_operand(argument, recipes);
+            else
+              call.arguments[written] = loan_recipe_site(argument)
+                  ? bind_scalar_value(argument, recipes, OperandUse::ordinary_argument)
+                  : BoundOperand{&ordinary_operand(argument, OperandUse::ordinary_argument)};
           } else if (prepared && argument_mode(exemplar->input_parameters()[i]) != ArgumentMode::value) {
             const auto &actual = ordinary_operand(argument, OperandUse::ordinary_argument);
             call.arguments[written] = &actual;
@@ -6504,10 +6558,7 @@ class BodyExtraction {
         recipes.push_back({&expr, std::move(selection)});
         return recipes.size() - 1;
       }
-      if (expr.kind == Kind::try_scope) {
-        recipes.push_back({&expr, std::make_unique<TryOperand>(TryOperand{*this})});
-        return recipes.size() - 1;
-      }
+      if (expr.kind == Kind::try_scope) return bind_try_operand(expr, recipes);
       if (implicit_scope_call(expr)) {
         recipes.push_back({&expr, ScopeResultUse{call_full_scope(expr)}});
         return recipes.size() - 1;
@@ -6579,6 +6630,13 @@ class BodyExtraction {
     }
 
     using LocalProgress = std::variant<Type, PendingValue, CaseStatement>;
+
+    BoundOperand bind_try_operand(const Expression &site, std::vector<OperandRecipe> &recipes,
+                                   NamedArmResult named_result = NamedArmResult::none) {
+      require_executable_expression(site);
+      recipes.push_back({&site, std::make_unique<TryOperand>(TryOperand{*this, named_result})});
+      return recipes.size() - 1;
+    }
 
     LocalProgress bind_local_declarations(const Expression &group, size_t first, bool resumable = false) {
       for (size_t i = first; i < group.children.size(); ++i) {
@@ -6695,12 +6753,12 @@ class BodyExtraction {
       CheckedOperation result;
       result.type = value.type;
       if (final && value.aggregate_value()) bind_bits_result(value.operand_type, result);
-      if (final && value.owns_exception_result) {
-        result.owns_exception_result = true;
+      if (final && (value.owns_exception_result || value.type.kind == Type::region)) {
+        result.owns_exception_result = value.owns_exception_result;
         result.read_only = value.read_only;
       }
       if (final && value.view &&
-          (scalar_type(value.type) || value.type == Type::null_ref ||
+          (scalar_type(value.type) || value.type == Type::null_ref || value.type.kind == Type::region ||
            (inline_aggregate_type(value.type) && declarations().bits_payload(value.type)) ||
            (text_type(value.type) && value.read_only && value.owners.size() == 1) || here_view_result()))
         preserve_view(result, value);
@@ -6826,6 +6884,13 @@ class BodyExtraction {
           !direct_scope_body() || result_contract().type.has_value();
     }
 
+    const ProtectedBlock *protected_result_arm() const {
+      const auto *arm = std::get_if<ProtectedBlock>(&blocks_.back().exit);
+      if (!arm || arm->statement->kind != Kind::try_scope) return nullptr;
+      const auto &clause = *arm->statement->children.at(arm->clause);
+      return arm->clause == 0 || clause.kind == Kind::handler ? arm : nullptr;
+    }
+
     CheckedOperation bind_block_statements(const Expression &expr, size_t first, bool discard_iteration_result,
                                            BlockPause *pause = nullptr) {
       CheckedOperation op;
@@ -6834,6 +6899,8 @@ class BodyExtraction {
         require_return_destination(item);
         const auto &statement = item.kind == Kind::return_tail ? *item.children.front() : item;
         const bool procedure_statement = form_.ordinary_procedure() && &expr == form_.body.get();
+        const bool intermediate = i + 1 < expr.children.size();
+        const auto *result_arm = pause && !intermediate && !discard_iteration_result ? protected_result_arm() : nullptr;
         if (pause) {
           const auto &expression = ungrouped_expression(statement);
           if (expression.kind == Kind::range_for) {
@@ -6842,7 +6909,12 @@ class BodyExtraction {
             break;
           }
           if (expression.kind == Kind::try_scope && expression.binding != "fallback") {
-            pause->next = TrySite{&item, &expression};
+            auto named_result = result_arm ? result_arm->named_result : NamedArmResult::none;
+            if (item.kind == Kind::return_tail) {
+              if (result_contract().owns_exception()) named_result = NamedArmResult::exception;
+              if (result_contract().owns_region()) named_result = NamedArmResult::region;
+            }
+            pause->next = TrySite{&item, &expression, named_result};
             pause->next_statement = i + 1;
             break;
           }
@@ -6874,8 +6946,9 @@ class BodyExtraction {
             const auto &input = ungrouped_expression(*item.children.front());
             const auto *initializer = item.kind == Kind::raise ? plain_throw_initializer(input) : nullptr;
             if (item.kind == Kind::raise && input.kind == Kind::call && !initializer) require_throw_call_cause(input);
-            const auto source = input.kind == Kind::try_scope ? bind_scalar_value(input, recipes)
-                : input.kind == Kind::make_region ? bind_construction(input, AggregateTarget::object, recipes)
+            const bool region = item.kind == Kind::region_binding || (use->result && use->result->owns_region());
+            const auto source = input.kind == Kind::make_region ? bind_construction(input, AggregateTarget::object, recipes)
+                : input.kind == Kind::try_scope && region ? bind_try_operand(input, recipes, NamedArmResult::region)
                 : bind_exception_operand(input, recipes, initializer);
             if (const auto *ready = std::get_if<const CheckedOperation *>(&source)) {
               op = remember(item, finish_owning_operand_use(*use, **ready));
@@ -6956,7 +7029,6 @@ class BodyExtraction {
           }
           break;
         }
-        const bool intermediate = i + 1 < expr.children.size();
         const auto &conditional = returned ? ungrouped_expression(*returned) : item;
         const bool suspendable_arms = pause && resumable_arms(conditional);
         const bool scalar_test = pause && conditional.kind == Kind::conditional &&
@@ -7015,13 +7087,7 @@ class BodyExtraction {
           }
           std::optional<BoundOperand> value;
           const auto &operand = ungrouped_expression(item);
-          if (!intermediate && !discard_iteration_result) {
-            const auto *protected_arm = std::get_if<ProtectedBlock>(&blocks_.back().exit);
-            if (protected_arm && protected_arm->statement->kind == Kind::try_scope &&
-                (protected_arm->clause == 0 ||
-                 protected_arm->statement->children[protected_arm->clause]->kind == Kind::handler))
-              value = bind_protected_owner(item, recipes);
-          }
+          if (result_arm) value = bind_protected_owner(item, recipes, result_arm->named_result);
           const bool scope_value = !intermediate && !discard_iteration_result && !procedure_statement &&
               !(supplied_group() && &expr == form_.body.get()) && implicit_scope_call(operand);
           if (!value) {
@@ -7590,7 +7656,9 @@ class BodyExtraction {
       Frame frame(extraction, id, true);
       static_cast<LexicalContext &>(frame) = std::move(operand.context);
       frame.blocks_.push_back({&site, site.children.size(), false, OperandBoundary{}});
-      frame.enter_protected_block({&site, frame.supplied_});
+      ProtectedBlock state{&site, frame.supplied_};
+      state.named_result = operand.named_result;
+      frame.enter_protected_block(std::move(state));
       return frame.collect_blocks();
     }
 
@@ -8294,6 +8362,7 @@ class BodyExtraction {
             ProtectedBlock state{attempt->attempt, supplied_};
             state.outer_statement = attempt->statement;
             state.patterns_before = pending_patterns_.size();
+            state.named_result = attempt->named_result;
             enter_protected_block(std::move(state));
             continue;
           }

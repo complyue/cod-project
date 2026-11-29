@@ -2806,8 +2806,7 @@ class LLVMEmission {
         auto *destroy = block("region.release");
         dispatch->addCase(integer(i), destroy);
         b_.SetInsertPoint(destroy);
-        auto *owner = b_.CreateLoad(b_.getPtrTy(), b_.CreateStructGEP(descriptor.layout, record, 1));
-        b_.CreateCall(runtime("cod_lang_region_release", b_.getVoidTy(), {b_.getPtrTy()}), {owner});
+        release_result_owner(take_pointer(b_, b_.CreateStructGEP(descriptor.layout, record, 1)), true);
         b_.CreateBr(next);
         continue;
       }
@@ -3287,14 +3286,18 @@ class LLVMEmission {
     auto *value = emit_expression(source);
     return reachable() ? view_address(value) : nullptr;
   }
+  auto region_cleanup(size_t holder) {
+    const auto action = std::ranges::find_if(scope_->actions, [&](const auto &entry) {
+      return entry.region_release && checked_.at(entry.action).region_holder == holder;
+    });
+    if (action == scope_->actions.end()) throw std::logic_error("uncollected region release");
+    return action;
+  }
   llvm::Value *acquire_region(const Expression &binding) {
     auto *owner = emit_region_source(*binding.children.front());
     if (!reachable()) return nullptr;
     const auto holder = checked_.at(&binding).region_holder.value();
-    const auto action = std::ranges::find_if(scope_->actions, [&](const auto &entry) {
-      return entry.region_release && entry.action == &binding;
-    });
-    if (action == scope_->actions.end()) throw std::logic_error("uncollected region release");
+    const auto action = region_cleanup(holder);
     auto *record = action->activation_record;
     prepare_cleanup_record(scope_->head, record, std::distance(scope_->actions.begin(), action));
     b_.CreateStore(owner, b_.CreateStructGEP(action->layout, record, 1));
@@ -3338,10 +3341,8 @@ class LLVMEmission {
     }
     if (expr.kind == Expression::Kind::try_scope) {
       auto *owner = slot(b_.getPtrTy(), "exception.try.result");
-      auto *value = emit_finally(expr, Projection::value, false, owner);
+      auto *value = emit_finally(expr, Projection::value, false, owner, destination);
       if (!reachable()) return {};
-      if (destination && *destination != fact.type)
-        value = b_.CreateInsertValue(value, b_.getInt32(tag(*destination)), 1);
       return {value, take_pointer(b_, owner)};
     }
     std::vector<llvm::Value *> current_owners;
@@ -3478,7 +3479,7 @@ class LLVMEmission {
     control_ = catching.parent;
   }
   llvm::Value *emit_finally(const Expression &expr, Projection projection, bool discard = false,
-                            llvm::Value *exception_destination = nullptr) {
+                            llvm::Value *exception_destination = nullptr, const Type *exception_type = nullptr) {
     const auto &result = checked_.at(&expr);
     const bool read = carries_value(projection);
     const bool keeps_result = !discard && result.type != Type::never;
@@ -3499,7 +3500,8 @@ class LLVMEmission {
           auto *owner = emit_region_source(arm);
           if (reachable()) b_.CreateStore(owner, pending_owner);
         } else {
-          const auto prepared = emit_exception_source(arm, &result.operand_type);
+          const auto *destination = exception_type ? exception_type : &result.operand_type;
+          const auto prepared = emit_exception_source(arm, destination);
           if (reachable()) {
             b_.CreateStore(prepared.owner, pending_owner);
             if (saved) b_.CreateStore(prepared.value, saved);
@@ -3619,7 +3621,8 @@ class LLVMEmission {
     return view ? checked_address(input, expr, expr.at) : input;
   }
   llvm::Value *prepare_argument(const Expression &expr, size_t index,
-                                std::vector<llvm::Value *> *current_owners = nullptr, bool save_selection = false) {
+                                std::vector<llvm::Value *> *current_owners = nullptr, bool save_selection = false,
+                                llvm::AllocaInst *temporary_owner = nullptr) {
     const auto &call = checked_.at(&expr);
     const auto &child = call.argument(expr, index);
     if (const auto symbol = call.arguments.at(index).current_reference_symbol) {
@@ -3655,19 +3658,31 @@ class LLVMEmission {
       return pack_view(check_selected_target(object.target), argument.type);
     }
     if (argument.mode == ArgumentMode::owning_exception) {
-      if (!operand.exception_owner)
-        throw std::logic_error("an owning exception argument lacks its checked holder");
-      const auto holder = *operand.exception_owner;
       auto *layout = exception_input_layout();
       auto *input = slot(layout, "exception.input");
-      auto *value = storage_.at(holder);
-      if (caught_exceptions_.contains(holder)) {
-        // Select at this operand. The receiving frame takes custody only at entry.
+      llvm::AllocaInst *value;
+      llvm::Value *owner;
+      if (temporary_owner) {
+        const auto prepared = emit_exception_source(child, &argument.type);
+        if (!reachable()) return nullptr;
         value = slot(scalar_, "exception.input.value");
-        b_.CreateStore(exception_handoff_value(holder, argument.type), value);
+        b_.CreateStore(prepared.value, value);
+        b_.CreateStore(prepared.owner, temporary_owner);
+        owner = temporary_owner;
+      } else {
+        if (!operand.exception_owner)
+          throw std::logic_error("an owning exception argument lacks its checked holder");
+        const auto holder = *operand.exception_owner;
+        value = storage_.at(holder);
+        if (caught_exceptions_.contains(holder)) {
+          // Select at this operand. The receiving frame takes custody only at entry.
+          value = slot(scalar_, "exception.input.value");
+          b_.CreateStore(exception_handoff_value(holder, argument.type), value);
+        }
+        owner = exception_holder_slots_.at(holder);
       }
       b_.CreateStore(value, b_.CreateStructGEP(layout, input, 0));
-      b_.CreateStore(exception_holder_slots_.at(holder), b_.CreateStructGEP(layout, input, 1));
+      b_.CreateStore(owner, b_.CreateStructGEP(layout, input, 1));
       auto *carrier = b_.CreateInsertValue(empty_scalar(), b_.CreatePtrToInt(input, b_.getInt64Ty()), 0);
       return b_.CreateInsertValue(carrier, b_.getInt32(tag(argument.type)), 1);
     }
@@ -3694,12 +3709,43 @@ class LLVMEmission {
                                                std::vector<llvm::Value *> *current_owners = nullptr, bool delayed = false) {
     const auto &fact = checked_.at(&expr);
     std::vector<llvm::Value *> arguments(fact.argument_count(expr));
+    std::vector<llvm::AllocaInst *> temporary_owners;
+    Control preparing{control_, nullptr};
+    for (size_t i = 0; i < arguments.size(); ++i) {
+      if (fact.arguments.at(i).mode != ArgumentMode::owning_exception ||
+          checked_.at(&fact.argument(expr, i)).exception_owner) continue;
+      if (delayed) throw std::logic_error("deferred call has a temporary owning argument");
+      if (temporary_owners.empty()) {
+        temporary_owners.resize(arguments.size());
+        preparing.exit = block("arguments.abandoned");
+      }
+      auto *owner = slot(b_.getPtrTy(), "exception.argument.owner");
+      b_.CreateStore(null_pointer(), owner);
+      temporary_owners[i] = owner;
+    }
+    if (preparing.exit) control_ = &preparing;
     for (size_t written = 0; written < arguments.size(); ++written) {
       const auto i = fact.argument_order.empty() ? written : fact.argument_order.at(written);
       if (first_place && i == 0) arguments[i] = pack_view(first_place, fact.arguments.at(i).type);
-      else arguments[i] = prepare_argument(expr, i, current_owners, delayed || written + 1 < arguments.size());
-      if (!reachable()) return {};
+      else arguments[i] = prepare_argument(expr, i, current_owners, delayed || written + 1 < arguments.size(),
+                                          temporary_owners.empty() ? nullptr : temporary_owners[i]);
+      if (!reachable()) break;
     }
+    if (preparing.exit) {
+      auto *ready = reachable() ? block("arguments.ready") : nullptr;
+      if (ready) b_.CreateBr(ready);
+      b_.SetInsertPoint(preparing.exit);
+      control_ = preparing.parent;
+      // Only freshly prepared owners belong to this failed call. Named
+      // argument descriptors still refer to the caller's live holders.
+      for (size_t written = arguments.size(); written > 0; --written) {
+        const auto i = fact.argument_order.empty() ? written - 1 : fact.argument_order.at(written - 1);
+        if (auto *owner = temporary_owners[i]) release_failure_owner(b_, take_pointer(b_, owner));
+      }
+      b_.CreateBr(control_->exit);
+      if (ready) b_.SetInsertPoint(ready);
+    }
+    if (!reachable()) return {};
     return arguments;
   }
   llvm::Value *emit_reference_identity(const Expression &expr, bool discard) {
@@ -4404,6 +4450,15 @@ class LLVMEmission {
       return pack(llvm::ConstantFP::get(native_type(fact.type), text), fact.type);
     }
     case K::name: {
+      if (fact.region_holder) {
+        // Moving custody leaves the backing address used by earlier loans intact.
+        const auto action = region_cleanup(*fact.region_holder);
+        auto *custody = b_.CreateStructGEP(action->layout, action->activation_record, 1);
+        auto *owner = take_pointer(b_, custody);
+        if (!discard) return pack_address(owner);
+        release_result_owner(owner, true);
+        return empty_scalar();
+      }
       if (projection == Projection::slot) return binding_slot(*fact.binding);
       auto *address = fact.regional_storage && fact.type == Type::string
           ? regional_target(selected_owner(expr), b_.CreateLoad(b_.getInt64Ty(), binding_slot(*fact.binding)), b_.getInt64Ty())
