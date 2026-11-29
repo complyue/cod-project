@@ -4726,7 +4726,8 @@ class LLVMEmission {
         release_result_owner(owner, true);
         return empty_scalar();
       }
-      if (projection == Projection::slot) return binding_slot(*fact.binding);
+      if (projection == Projection::slot)
+        return fact.type.kind == Type::native_handle ? binding_address(*fact.binding, fact.place) : binding_slot(*fact.binding);
       auto *address = fact.regional_storage && fact.type == Type::string
           ? regional_target(selected_owner(expr), b_.CreateLoad(b_.getInt64Ty(), binding_slot(*fact.binding)), b_.getInt64Ty())
           : binding_address(*fact.binding, fact.place);
@@ -4938,7 +4939,7 @@ class LLVMEmission {
     }
     case K::transfer: case K::rebind: {
       if (fact.rebind_native_handle) {
-        auto *destination = storage_.at(*fact.place);
+        auto *destination = emit_expression(*expr.children.front(), Projection::slot);
         auto *source = emit_expression(*expr.children[1], Projection::target);
         if (!reachable()) return nullptr;
         auto *selection = b_.CreateLoad(native_handle_pair(), source);
@@ -5566,12 +5567,18 @@ class LLVMEmission {
     }
     bindings_.clear();
     for (const auto &binding : bindings) bindings_.push_back({binding.value_binding});
-    for (size_t i = 0; i < frame.inputs.size(); ++i) if (frame.inputs[i].binding_slot)
-      bindings_.at(storage.at(frame.inputs[i].place).binding).reference_slot = view_address(arguments_[i]);
+    for (size_t i = 0; i < frame.inputs.size(); ++i) if (frame.inputs[i].binding_slot) {
+      const auto &place = storage.at(frame.inputs[i].place);
+      auto &binding = bindings_.at(place.binding);
+      const auto address = view_address(arguments_[i]);
+      // A native handle slot stores the entire two-word selection inline.
+      if (place.type.kind == Type::native_handle) binding.direct_place = address;
+      else binding.reference_slot = address;
+    }
     for (size_t i = 0; i < bindings.size(); ++i) {
       auto &binding = bindings_[i];
       const auto &declaration = bindings[i];
-      if (!binding.reference_slot && !declaration.value_binding)
+      if (!binding.reference_slot && !binding.direct_place && !declaration.value_binding)
         binding.reference_slot = slot(b_.getPtrTy(), "reference.target");
     }
     for (size_t i = 0; i < arguments_.size(); ++i) {

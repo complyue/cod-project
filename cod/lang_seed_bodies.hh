@@ -1287,7 +1287,7 @@ class BodyExtraction {
             (inline_aggregate_type(type) && program.bits_payload(type)));
   }
 
-  size_t capture_owner(BoundBody &body, size_t actual, const Location &at, bool native_attachment_owner = false) {
+  size_t capture_owner(BoundBody &body, size_t actual, const Location &at, bool native_loan = false) {
     auto &outline = *body.outline;
     const auto known = std::ranges::find(outline.owners, std::optional{actual});
     const auto role = static_cast<size_t>(known - outline.owners.begin());
@@ -1302,14 +1302,14 @@ class BodyExtraction {
     const auto controller = supplier.frame.region_controllers.find(actual);
     const bool regional = controller != supplier.frame.region_controllers.end();
     const bool saved_loan = supplier.frame.saved_reference_owners.contains(actual);
-    const bool read_only = !native_attachment_owner && (saved_loan ||
-        (regional ? supplier.storage.at(controller->second).read_only :
-         actual && owners.at(null_target - 1 - actual).read_only));
+    const bool read_only = saved_loan || (regional ? supplier.storage.at(controller->second).read_only :
+        native_loan ? owner_facts(provider).const_input_owner(actual) :
+        actual && owners.at(null_target - 1 - actual).read_only);
     outline.owners.push_back(actual);
     outline.owner_parameters.push_back({"$scope.owner." + std::to_string(role), {}, at, false, read_only});
     if (outline.direct_scope() || outline.delayed_defer) {
       body.instance.frame.owners.try_emplace(owner, std::nullopt);
-      if (!read_only && !native_attachment_owner) {
+      if (!read_only && !native_loan) {
         const auto allocator = regional ? Allocator{Allocator::region, controller->second} : actual
             ? Allocator{Allocator::input, null_target - 1 - actual} : Allocator{Allocator::lexical};
         outline.allocators.emplace(role, allocator);
@@ -1356,7 +1356,9 @@ class BodyExtraction {
         captured_aggregate = placement->second;
     }
     const bool direct_aggregate = direct && captured_aggregate.has_value();
-    const bool native_attachment_owner = (direct || outlined.here) && source.type.kind == Type::native_handle &&
+    const bool native_lexical_loan = (direct || outlined.here) && source.type.kind == Type::native_handle &&
+        original.place && !is_symbol_owner(original.owner, declarations_.declarations_.symbols.size());
+    const bool native_attachment_owner = native_lexical_loan &&
         (source.type.owned || original.native_attachment_owner);
     const bool handle = source.type.kind == Type::native_handle && (!source.type.owned || native_attachment_owner);
     const bool text = text_type(source.type) && source.read_only;
@@ -1375,18 +1377,18 @@ class BodyExtraction {
     const bool delayed_handle = outlined.delayed_defer && handle && original.place && original.owner > first_symbol_owner;
     expect((!source.nullable || delayed_ref || feedback_loan || receiving_loan || direct_bits || direct_aggregate) &&
            (live_view || delayed_ref || captured_aggregate || builder || lexical_text || incoming_loan || delayed_handle ||
-            native_attachment_owner ||
+            native_lexical_loan ||
             (scalar_type(source.type) && (source.value_binding || source.fixed))),
            expr.at, "seed needs an admitted lexical capture");
     if (outlined.handler && scalar_type(source.type))
       expect(source.read_only || (source.fixed && source.requires_initialized), expr.at,
              "seed needs a readonly scalar or fixed scalar reference capture in a live handler");
-    expect(!original.owner || original.owner > first_symbol_owner || native_attachment_owner ||
+    expect(!original.owner || original.owner > first_symbol_owner || native_lexical_loan ||
            (local_region && (source.type.kind == Type::array || captured_aggregate || delayed_ref || feedback_loan || receiving_loan || direct_bits)) ||
            (saved_reference && (direct_bits || delayed_ref || feedback_loan || receiving_loan ||
                                (outlined.handler && scalar_type(source.type)))), expr.at,
            "seed needs an admitted capture of a local owner");
-    const auto role = null_target - 1 - capture_owner(body, original.owner, expr.at, native_attachment_owner);
+    const auto role = null_target - 1 - capture_owner(body, original.owner, expr.at, native_lexical_loan);
     Parameter parameter{expr.text, handle ? native_handle_type(source.type, false) : source.type, expr.at, false, {}};
     parameter.declaration_kind = handle ? "handle" : source.nullable ? "ptr" : "ref";
     parameter.owner = outlined.owner_parameters.at(role).name;
@@ -1395,9 +1397,10 @@ class BodyExtraction {
     // Read a captured view from its live slot at execution. Preserve slot
     // mutability when the receiving outline has ordinary lexical access.
     const bool live_aggregate_slot = direct_aggregate && !source.fixed;
-    if ((live_view || delayed_ref || live_aggregate_slot) && !source.value_binding) {
+    const bool live_handle_slot = native_lexical_loan && !source.fixed;
+    if (live_handle_slot || ((live_view || delayed_ref || live_aggregate_slot) && !source.value_binding)) {
       parameter.caller_place = Parameter::CallerPlace::reference_slot;
-      if (outlined.delayed_defer || outlined.handler || feedback_loan || receiving_loan || direct)
+      if (live_handle_slot || outlined.delayed_defer || outlined.handler || feedback_loan || receiving_loan || direct)
         parameter.fixed_binding = source.fixed;
     }
     if (captured_aggregate) body.input_placements.emplace(input_owner(role), *captured_aggregate);
@@ -1800,6 +1803,19 @@ class BodyExtraction {
       return actual;
     }
 
+    std::optional<std::pair<size_t, size_t>> outer_owner_role(const std::string &name) const {
+      for (auto id = id_; const auto &outline = extraction_.bodies_.at(id).outline;) {
+        const auto supplier = outline->supplier;
+        const auto &parameters = extraction_.input_owners(extraction_.bodies_.at(supplier));
+        const auto found = std::ranges::find(parameters, name, &OwnerParameter::name);
+        if (found != parameters.end() && !found->root && !found->explicit_parameter)
+          return std::pair{supplier, input_owner(found - parameters.begin())};
+        if (!forwards_outer_inputs(*outline)) break;
+        id = supplier;
+      }
+      return {};
+    }
+
     void require_unmoved_exception(size_t holder, const Location &at) const {
       expect(std::ranges::none_of(scopes_, [&](const auto &scope) { return scope.moved_exceptions.contains(holder); }),
              at, "exception holder has been moved");
@@ -1835,15 +1851,7 @@ class BodyExtraction {
                  controllers.at(local->owner) == local->place, at, "seed needs an owning region or an input owner");
           return capture_outer_owner(visible->supplier, local->owner, at);
         }
-        for (auto id = id_; const auto &outline = extraction_.bodies_.at(id).outline;) {
-          const auto supplier = outline->supplier;
-          const auto &parameters = extraction_.input_owners(extraction_.bodies_.at(supplier));
-          const auto found = std::ranges::find(parameters, name, &OwnerParameter::name);
-          if (found != parameters.end() && !found->root && !found->explicit_parameter)
-            return capture_outer_owner(supplier, input_owner(found - parameters.begin()), at);
-          if (!forwards_outer_inputs(*outline)) break;
-          id = supplier;
-        }
+        if (const auto role = outer_owner_role(name)) return capture_outer_owner(role->first, role->second, at);
       }
       return input_owner(owner_role(name, at));
     }
@@ -4120,6 +4128,38 @@ class BodyExtraction {
       return remember(placement, std::move(operand), false, OperandUse::native_target);
     }
 
+    std::optional<size_t> established_native_owner(const Expression &expr) const {
+      const auto &name = expr.owner_name;
+      const auto lexical_owner = [&](const Binding &binding, const CheckedInstance &frame) {
+        const auto *local = std::get_if<Local>(&binding);
+        expect(local && local->place && frame.bindings[local->binding].type.kind == Type::native_handle &&
+               (frame.bindings[local->binding].type.owned || local->native_attachment_owner),
+               expr.at, "a borrowed handle declaration needs a live owning handle or a declared input owner");
+        return local->owner;
+      };
+      if (const auto *binding = find(name)) return lexical_owner(*binding, body_.instance);
+      if (body_.outline && forwards_outer_inputs(*body_.outline)) {
+        std::optional<std::pair<size_t, size_t>> owner;
+        if (const auto outer = lookup_outer(name, &Outline::visible)) {
+          const auto &frame = extraction_.bodies_.at(outer->supplier).instance;
+          owner = std::pair{outer->supplier, lexical_owner(outer->value, frame)};
+        } else owner = outer_owner_role(name);
+        if (owner) {
+          // The initializer established the actual owner. This annotation
+          // checks that mapping without adding another capture.
+          auto [supplier, actual] = *owner;
+          for (const auto id : capture_path(supplier)) {
+            const auto &roles = extraction_.bodies_.at(id).outline->owners;
+            const auto found = std::ranges::find(roles, std::optional{actual});
+            if (found == roles.end()) return {};
+            actual = input_owner(found - roles.begin());
+          }
+          return actual;
+        }
+      }
+      return input_owner(owner_role(name, expr.at));
+    }
+
     CheckedOperation bind_native_handle(const Expression &expr) {
       expect(!delayed_supplier_body() && expr.annotation && expr.children.size() == 1, expr.at,
              "seed needs a lexical C handle declaration in an independent full scope");
@@ -4142,17 +4182,8 @@ class BodyExtraction {
         const auto &initial = operand(expr, 0);
         if (initial.type == Type::never) return operand_result(initial);
         const auto owner = native_loan(initial, marker, expr.children.front()->at);
-        if (!expr.owner_name.empty()) {
-          size_t written_owner;
-          if (const auto *binding = find(expr.owner_name)) {
-            const auto *local = std::get_if<Local>(binding);
-            expect(local && local->place && body_.instance.bindings[local->binding].type.kind == Type::native_handle &&
-                   (body_.instance.bindings[local->binding].type.owned || local->native_attachment_owner),
-                   expr.at, "a borrowed handle declaration needs a live owning handle or a declared input owner");
-            written_owner = local->owner;
-          } else written_owner = input_owner(owner_role(expr.owner_name, expr.at));
-          if (written_owner != owner) fail(expr.at, "borrowed handle initializer has a different actual owner");
-        }
+        if (!expr.owner_name.empty() && established_native_owner(expr) != owner)
+          fail(expr.at, "borrowed handle initializer has a different actual owner");
         op.place = declare(expr.at, expr.text, initial.type, true, initial.read_only, expr.fixed_binding, owner).place;
       }
       return op;
@@ -5194,11 +5225,12 @@ class BodyExtraction {
         expect(ungrouped_expression(*expr.children.front()).kind == Kind::name && target.place &&
                !target.reborrows_native_owner && !target.fixed_binding, expr.at,
                "seed needs a mutable lexical borrowed handle binding");
+        op.rebind_native_handle = true;
+        op.place = target.place;
+        if (source->type == Type::never) return abrupt_place(std::move(op));
         expect(source->type == target.type && single_owner(*source, input.at) == single_owner(target, expr.at) &&
                (target.read_only || !source->read_only), input.at,
                "borrowed handle rebinding must preserve nominal type, actual owner and target access");
-        op.rebind_native_handle = true;
-        op.place = target.place;
         op.read_only = target.read_only;
         return op;
       }
