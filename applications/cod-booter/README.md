@@ -662,6 +662,8 @@ The workspace contracts for `CaseSchemas.prepare_constructor_cases` and `Declara
 
 The source commands apply a completed workspace interface to the `collect_here_objects` call in `ModuleLowering`. It borrows the parse result and the readonly syntax and checking tables, writes the initialized `HereObjectSites` table, and returns an independent `UInt64`. The defining visit checks the body and entered dependencies before publishing, including the bounds and lexical allocation outcomes. Callers prepare their own loans under the actual owners and distinguish failures in operand preparation from failures after entry.
 
+Both source commands check `ModuleCompiler`'s calls to `analyze_bound_operands` and `analyze_bound_completion` using completed workspace interfaces. The first call takes writable `OperandFacts` and `CallOwners` tables. When it returns true, the second call borrows `OperandFacts` readonly and takes a writable `CompletionSites` table. Both can update the initialized diagnostic record. The first remaining diagnostic when checking the unchanged CLI source is at the subsequent `lower_native_module` call.
+
 On unchanged `ModuleGraph.cod`, both source commands check `prepare_module_calls`, `prepare_constructor_cases` and `check_declared_expressions`. The first remaining diagnostic is at the call to `NativeDiagnostics.report_graph_rejection` in `compile_graph_unit`. Its imported signature combines a writable diagnostic handle and run table, readonly source and path tables, and a nominal `CompilerStatus` result. Completion of the actual `@followDependency` body remains open.
 
 ### Readonly queries

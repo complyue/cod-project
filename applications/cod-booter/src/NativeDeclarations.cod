@@ -3419,7 +3419,8 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
                      (writable_arrays == 1u64 && writable_record_array && writable_records <= 1u64))) ||
                 (!reads_record && result_kind == builtin_bool() && readonly_arrays > 1u64 && writable_records == 1u64 &&
                     (writable_arrays == 0u64 ||
-                     (writable_arrays == 1u64 && writable_record_array && (readonly_bytes || readonly_arrays == 4u64)))) ||
+                     (writable_record_array && (writable_arrays == 1u64 ||
+                                                (writable_arrays == 2u64 && readonly_bytes))))) ||
                 (!reads_record && result_kind == builtin_bool() && readonly_bytes && writable_records == 2u64 &&
                     ((readonly_arrays == 4u64 && writable_arrays == 5u64) ||
                      (readonly_arrays == 6u64 && writable_arrays == 4u64 && writable_record_array))) ||
@@ -3431,10 +3432,8 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
                 (adjacent_arrays || (writable_record_array && readonly_bytes))) ||
                 (!reads_record && writable_records == 1u64 &&
                     ((writable_arrays == 1u64 && writable_enum_array && readonly_arrays >= 4u64) ||
-                     (writable_arrays == 2u64 && writable_record_array &&
-                        ((readonly_arrays == 5u64 &&
-                            (readonly_bytes || (result_kind == builtin_bool() && writable_sum_array))) ||
-                         (readonly_arrays == 6u64 && readonly_bytes && result_kind == builtin_bool()))) ||
+                     (writable_arrays == 2u64 && writable_record_array && readonly_arrays == 5u64 &&
+                        (if (result_kind == builtin_bool()) { writable_sum_array } else { readonly_bytes })) ||
                      (writable_arrays == 4u64 && readonly_arrays >= 2u64))) ||
                 (writable_flag_array && readonly_arrays != 0u64) ||
                 (!value_parameters && !reads_record && readonly_arrays == 1u64 && readonly_bytes &&
