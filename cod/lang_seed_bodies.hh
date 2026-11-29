@@ -42,6 +42,8 @@ struct BodyDependencies {
     std::map<size_t, size_t> local = {};
     const Location *at = nullptr;
     bool opaque = false;
+    // An absent local plan denotes inheritance only in a complete context.
+    bool complete_selectors = false;
   };
   struct ReplayEdge {
     size_t caller;
@@ -93,7 +95,7 @@ struct BodyDependencies {
               possible = false;
               break;
             }
-          } else if (input.opaque || selector_writes[edge.caller].contains(test.symbol)) {
+          } else if (input.opaque || (!input.complete_selectors && selector_writes[edge.caller].contains(test.symbol))) {
             unknown = true;
           } else if (!add_test(term, test)) {
             possible = false;
@@ -155,6 +157,33 @@ class BodyExtraction {
   using Declarations = ModuleBinder::ModuleDeclarations;
   using SymbolBindings = BodyDependencies::Bindings;
   using ReplayInput = BodyDependencies::ReplayInput;
+  using ReplayInputs = std::vector<ReplayInput>;
+
+  struct ReplayPath {
+    SymbolBindings supplied;
+    std::map<size_t, size_t> local;
+    std::vector<std::optional<size_t>> pins;
+
+    std::optional<size_t> selected(size_t symbol) const {
+      const auto found = local.find(symbol);
+      return found == local.end() ? std::nullopt : std::optional{found->second};
+    }
+    ReplayInput input(const Location &at) const { return {supplied, local, &at, false, true}; }
+  };
+  using ReplayPaths = std::optional<std::vector<ReplayPath>>;
+
+  static ReplayPaths join_replay_paths(ReplayPaths first, ReplayPaths second) {
+    if (!first || !second) return {};
+    for (auto &path : *second) {
+      const auto prior = std::ranges::find_if(*first, [&](const ReplayPath &alternative) {
+        return path.local == alternative.local && path.pins == alternative.pins;
+      });
+      if (prior == first->end()) first->push_back(std::move(path));
+      else std::erase_if(prior->supplied, [&](size_t symbol) { return !path.supplied.contains(symbol); });
+    }
+    return first;
+  }
+
 
   struct PendingCallInputs {
     std::vector<CheckedArgument> arguments;
@@ -170,21 +199,22 @@ class BodyExtraction {
     std::unique_ptr<const PendingCallInputs> pending_inputs = {};
     const CheckedFamily *family = nullptr;
     std::optional<size_t> symbolic_family = {};
-    ReplayInput replay = {};
+    ReplayInputs replay = {};
     std::optional<Type> result_destination = {};
     bool deferred_to_supplier = false;
   };
   struct ReplayCall {
     size_t callee;
-    ReplayInput replay;
+    ReplayInputs replay;
   };
   struct ReplayFamilyUse {
     size_t family;
-    ReplayInput replay;
+    ReplayInputs replay;
   };
   struct AmbientCurrentUse {
     const Location *at;
     size_t symbol;
+    std::optional<size_t> local_plan;
     ReplayInput replay;
   };
   struct Local {
@@ -379,7 +409,7 @@ class BodyExtraction {
   struct OperandCall {
     std::variant<OperandMethodFamily, FixedOperandCall> target;
     std::vector<BoundOperand> arguments; // In written evaluation order.
-    ReplayInput replay;
+    ReplayInputs replay;
     bool deferred_to_supplier = false;
   };
   struct IndexedPlace {
@@ -404,7 +434,7 @@ class BodyExtraction {
   };
   struct TextPolicyCall {
     const CheckedFamily *family;
-    ReplayInput replay;
+    ReplayInputs replay;
   };
   struct WriteOperands {
     std::variant<size_t, TextDestination> target;
@@ -449,7 +479,7 @@ class BodyExtraction {
     std::vector<size_t> candidates, order;
     std::vector<BoundOperand> arguments;
     std::optional<PreparedMethodLoans> prepared_loans;
-    ReplayInput replay;
+    ReplayInputs replay;
   };
   struct PendingFieldWrites {
     std::vector<size_t> writes;
@@ -481,6 +511,7 @@ class BodyExtraction {
     std::vector<LexicalScope> scopes_{1};
     std::map<std::string, HereFormal> here_;
     SymbolBindings supplied_;
+    ReplayPaths replay_paths_ = std::vector{ReplayPath{}};
     std::vector<ActiveCatch> catches_;
     // A direct move preserves the originating place for the backing.
     std::map<size_t, size_t> exception_holders_;
@@ -578,6 +609,7 @@ class BodyExtraction {
   struct AmbientCall {
     const Expression *site;
     std::vector<Type> operands;
+    std::optional<std::set<size_t>> local_plans;
     std::vector<CheckedOperation::HandlerInvocation::Arm> arms = {};
   };
   std::vector<ScopedHandlerTarget> handlers_;
@@ -909,6 +941,7 @@ class BodyExtraction {
 
   void bind_ambient_target(size_t call, size_t plan) {
     auto &row = ambient_calls_.at(call);
+    if (row.local_plans && !row.local_plans->contains(plan)) return;
     const auto target = handlers_.at(plan);
     const auto &site = *row.site;
     const auto adapt = [&](CheckedOperation::HandlerInvocation::Arm &arm, size_t ordinal, const Type &formal) {
@@ -933,9 +966,10 @@ class BodyExtraction {
     }
   }
 
-  size_t demand_ambient_handler(size_t symbol, const Expression &site, std::vector<Type> operands) {
+  size_t demand_ambient_handler(size_t symbol, const Expression &site, std::vector<Type> operands,
+                                std::optional<std::set<size_t>> local_plans) {
     const auto call = ambient_calls_.size();
-    ambient_calls_.push_back({&site, std::move(operands)});
+    ambient_calls_.push_back({&site, std::move(operands), std::move(local_plans)});
     ambient_demands_[symbol].push_back(call);
     const auto installed = installed_handlers_.find(symbol);
     if (installed != installed_handlers_.end())
@@ -1375,12 +1409,14 @@ class BodyExtraction {
       const Expression *outer_statement = nullptr;
       size_t patterns_before = 0;
       NamedArmResult named_result = NamedArmResult::none;
+      ReplayPaths registration_paths = {};
     };
     struct ConditionalBlock {
       ConditionalStatement statement;
       SymbolBindings supplies;
       const Expression *outer_return_operand;
       const CheckedOperation *then_result = nullptr;
+      ReplayPaths paths;
     };
     struct RangeBlock {
       RangeSite site;
@@ -1483,6 +1519,32 @@ class BodyExtraction {
           for (const auto &[symbol, plan] : scope.handlers)
             if (input.supplied.contains(symbol)) input.local.insert_or_assign(symbol, plan);
       return input;
+    }
+
+    ReplayInputs replay_inputs(const Location &at, bool deferred = false) const {
+      if (!replay_paths_ || deferred || deferred_binding_limit_) return {replay_input(at, deferred)};
+      ReplayInputs inputs;
+      for (const auto &path : *replay_paths_) inputs.push_back(path.input(at));
+      return inputs;
+    }
+
+    bool replay_supplied(size_t symbol) const {
+      if (!replay_paths_) return supplied_.contains(symbol);
+      return std::ranges::all_of(*replay_paths_, [&](const ReplayPath &path) { return path.supplied.contains(symbol); });
+    }
+
+    std::optional<size_t> established_handler(size_t symbol) const {
+      if (deferred_binding_limit_) return {};
+      if (replay_paths_ && !replay_paths_->empty()) {
+        const auto plan = replay_paths_->front().selected(symbol);
+        if (plan && std::ranges::all_of(*replay_paths_, [&](const ReplayPath &path) {
+            return path.selected(symbol) == plan;
+          })) return plan;
+        return {};
+      }
+      for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope)
+        if (const auto found = scope->handlers.find(symbol); found != scope->handlers.end()) return found->second;
+      return {};
     }
 
     size_t storage(std::string name, const Type &type, size_t owner, bool read_only, bool borrowed,
@@ -2005,7 +2067,7 @@ class BodyExtraction {
       const auto target = extraction_.bodies_.size();
       extraction_.add_literal(std::move(outlined), site, contract, offer_owners);
       // A supplied body's receiver can change the selector before invoking it.
-      body_.replay_calls.push_back({target, {call_supplies(deferred), {}, &call.at, true}});
+      body_.replay_calls.push_back({target, {{call_supplies(deferred), {}, &call.at, true}}});
       return {target, {}, {}, {}};
     }
 
@@ -2072,14 +2134,23 @@ class BodyExtraction {
       return op;
     }
 
+    void join_logical_replay(const Expression &expr, ReplayPaths skip, const Type &right) {
+      const auto literal = boolean_literal(*expr.children.front());
+      if (literal == (expr.text == "&&")) return;
+      replay_paths_ = literal || right == Type::never
+          ? std::move(skip) : join_replay_paths(std::move(skip), std::move(replay_paths_));
+    }
+
     CheckedOperation eager(const Expression &expr) {
       if (short_circuit(expr)) {
         expect(expr.children.size() == 2, expr.at, "logical operations require two inputs");
         const auto &left = operand(expr, 0);
         if (left.type == Type::never) return abrupt_bits_result(Type::boolean);
         auto after_left = supplied_;
+        auto skip = replay_paths_;
         const auto &right = operand(expr, 1);
         supplied_ = std::move(after_left);
+        join_logical_replay(expr, std::move(skip), right.type);
         return logical_operation(expr, left.type, right.type);
       }
       std::vector<Type> types;
@@ -2409,7 +2480,7 @@ class BodyExtraction {
       if (!prepare_independent_arguments(expr, inputs, op)) return op;
       op.callee = id;
       BoundCall edge{&expr, id, {}};
-      edge.replay = replay_input(expr.at, deferred);
+      edge.replay = replay_inputs(expr.at, deferred);
       body_.calls.push_back(std::move(edge));
       return op;
     }
@@ -2436,7 +2507,7 @@ class BodyExtraction {
       extraction_.add_outline(outline(source), {});
       BoundCall edge{&expr, callee, {}};
       edge.pending_inputs = std::make_unique<PendingCallInputs>();
-      edge.replay = replay_input(expr.at);
+      edge.replay = replay_inputs(expr.at);
       edge.result_destination = std::move(destination);
       body_.calls.push_back(std::move(edge));
       return callee;
@@ -3009,7 +3080,7 @@ class BodyExtraction {
     }
 
     static CheckedOperation apply_text_policy(BodyExtraction &extraction, BoundBody &body, const Expression &expr,
-                                              const CheckedFamily *family, const ReplayInput &replay,
+                                              const CheckedFamily *family, const ReplayInputs &replay,
                                               CompletedOperand completed) {
       if (completed.method) {
         const auto callee = extraction.demand_direct_body(*completed.method, expr.at, completed.owners->placements);
@@ -3027,7 +3098,7 @@ class BodyExtraction {
                                       bool initializing = false) {
       auto completed = complete_text_policy(extraction_, extraction_.owner_facts(body_), expr, selected,
           {type, destination_owner, field}, source, form_.kind, initializing);
-      return apply_text_policy(extraction_, body_, expr, selected, replay_input(expr.at), std::move(completed));
+      return apply_text_policy(extraction_, body_, expr, selected, replay_inputs(expr.at), std::move(completed));
     }
 
     static void bind_bits_result(const Type &type, CheckedOperation &operation) {
@@ -3181,7 +3252,7 @@ class BodyExtraction {
       const auto callee = extraction_.demand_direct_body(method_id, expr.at, std::move(loans.placements));
       BoundCall edge{&expr, callee, {}};
       edge.deferred_to_supplier = deferred && supplied_group();
-      if (!edge.deferred_to_supplier) edge.replay = replay_input(expr.at, deferred);
+      if (!edge.deferred_to_supplier) edge.replay = replay_inputs(expr.at, deferred);
       if (selected->methods.size() != 1) edge.family = selected;
       edge.owners = call_allocators(target, loans);
       if (!target.result.type) {
@@ -3358,7 +3429,7 @@ class BodyExtraction {
       const auto target = extraction_.demand_body(*method, expr.at);
       BoundCall edge{&expr, target, {}};
       edge.deferred_to_supplier = deferred && supplied_group();
-      if (!edge.deferred_to_supplier) edge.replay = replay_input(expr.at, deferred);
+      if (!edge.deferred_to_supplier) edge.replay = replay_inputs(expr.at, deferred);
       edge.symbolic_family = family;
       body_.calls.push_back(std::move(edge));
       op.callee = target;
@@ -3370,10 +3441,10 @@ class BodyExtraction {
       const auto plan = extraction_.bind_handler_plan(id, target, executable_);
       if (target.kind == ScopedHandlerTarget::frame) {
         BoundCall edge{&expr, target.id, {}, true};
-        edge.replay = replay_input(expr.at);
+        edge.replay = replay_inputs(expr.at);
         body_.calls.push_back(std::move(edge));
       } else {
-        body_.replay_families.push_back({target.id, replay_input(expr.at)});
+        body_.replay_families.push_back({target.id, replay_inputs(expr.at)});
         body_.handler_installations.push_back(&expr);
       }
       // Ordinary groups do not restore TLS. A different installation in a
@@ -3431,8 +3502,7 @@ class BodyExtraction {
         return op;
       }
       const auto &contract = handler_contract(id, expr);
-      const auto active = std::ranges::find_if(scopes_.rbegin(), scopes_.rend(),
-          [&](const auto &scope) { return scope.handlers.contains(id); });
+      const auto plan = established_handler(id);
       expect(expr.children.size() == contract.parameters.size() && !expr.has_here_body() &&
              std::ranges::none_of(expr.children, [](const auto &source) {
                return source->spread || source->kind == Kind::named_argument;
@@ -3442,30 +3512,46 @@ class BodyExtraction {
       op.type = *contract.target;
       bind_bits_result(op.type, op);
       op.invokes_handler.emplace();
-      if (active == scopes_.rend() || deferred_binding_limit_) {
-        // The selector is read before operands can install another handler.
-        if (!supplied_.contains(id)) body_.incoming.insert(id);
-        if (!prepare_handler_operands(expr, op, false)) return op;
-        // Perform uses the selected activation's own bindings. Behave
-        // needs its family's requirements under the post-operand bindings.
-        if (expr.kind == Kind::behave) body_.ambient_current_uses.push_back({&expr.at, id, replay_input(expr.at)});
-        if (executable_)
-          body_.ambient_calls.push_back(extraction_.demand_ambient_handler(id, expr, operand_types(op)));
+      if (!plan) {
+        // Keep the pre-operand choice with each path through preparation.
+        if (!replay_supplied(id)) body_.incoming.insert(id);
+        const bool tracked = replay_paths_ && !deferred_binding_limit_;
+        if (tracked)
+          for (auto &path : *replay_paths_) path.pins.push_back(path.selected(id));
+        const bool prepared = prepare_handler_operands(expr, op, false);
+        std::optional<std::set<size_t>> local_plans;
+        if (tracked && replay_paths_) {
+          local_plans.emplace();
+          for (auto &path : *replay_paths_) {
+            const auto selected = path.pins.back();
+            path.pins.pop_back();
+            if (!selected) local_plans.reset();
+            else if (local_plans) local_plans->insert(*selected);
+            if (prepared && expr.kind == Kind::behave)
+              body_.ambient_current_uses.push_back({&expr.at, id, selected, path.input(expr.at)});
+          }
+          if (replay_paths_->size() > 1)
+            replay_paths_ = join_replay_paths(std::vector<ReplayPath>{}, std::move(replay_paths_));
+        } else if (prepared && expr.kind == Kind::behave) {
+          body_.ambient_current_uses.push_back({&expr.at, id, {}, replay_input(expr.at)});
+        }
+        if (prepared && executable_)
+          body_.ambient_calls.push_back(extraction_.demand_ambient_handler(
+              id, expr, operand_types(op), std::move(local_plans)));
         return op;
       }
-      const auto plan = active->handlers.at(id);
-      op.invokes_handler->plan = plan;
-      const auto target = extraction_.handlers_.at(plan);
+      op.invokes_handler->plan = *plan;
+      const auto target = extraction_.handlers_.at(*plan);
       const bool current = expr.kind == Kind::behave;
       if (target.kind == ScopedHandlerTarget::frame) {
         if (!prepare_independent_arguments(expr, contract.parameters, op)) return op;
         op.callee = target.id;
-        if (current) body_.replay_calls.push_back({target.id, replay_input(expr.at)});
+        if (current) body_.replay_calls.push_back({target.id, replay_inputs(expr.at)});
       } else {
         const auto method = prepare_procedure_call(expr, declarations().families.at(target.id), op);
         if (!method) return op;
         op.callee = extraction_.demand_body(*method, expr.at);
-        if (current) body_.replay_families.push_back({target.id, replay_input(expr.at)});
+        if (current) body_.replay_families.push_back({target.id, replay_inputs(expr.at)});
       }
       return op;
     }
@@ -3901,7 +3987,7 @@ class BodyExtraction {
       if (const auto *pending = std::get_if<size_t>(&source)) {
         const auto index = binding->recipes.size();
         binding->recipes.push_back({&item, PreparedTextInitializer{*pending, owner, first, product_field,
-            {selected, selected ? replay_input(item.at) : ReplayInput{}}}});
+            {selected, selected ? replay_inputs(item.at) : ReplayInputs{}}}});
         std::get<PendingFieldWrites>(binding->operands).writes.push_back(index);
         return true;
       }
@@ -4080,7 +4166,7 @@ class BodyExtraction {
       op.owner_arguments.push_back(owner);
       BoundCall edge{&expr, *op.callee, {}};
       if (const auto allocator = allocator_for(owner)) edge.owners.emplace(0, *allocator);
-      edge.replay = replay_input(expr.at);
+      edge.replay = replay_inputs(expr.at);
       body_.calls.push_back(std::move(edge));
       return op;
     }
@@ -4709,7 +4795,7 @@ class BodyExtraction {
         const auto &source = operand(expr, 1);
         auto completed = complete_text_transfer(extraction_, extraction_.owner_facts(body_), expr, selected,
                                                  *prepared, source, form_.kind);
-        return apply_text_policy(extraction_, body_, expr, selected, replay_input(expr.at), std::move(completed));
+        return apply_text_policy(extraction_, body_, expr, selected, replay_inputs(expr.at), std::move(completed));
       }
       // Declared transfer methods in this profile match only text places or
       // records with text sources. Their presence leaves other builtin writes available.
@@ -5165,6 +5251,7 @@ class BodyExtraction {
     }
 
     CheckedOperation try_statement(const Expression &expr) {
+      replay_paths_.reset();
       const bool deferred = expr.kind == Kind::deferred;
       ProtectedBlock state{&expr, supplied_, first_protected_clause(expr)};
       while (state.clause < expr.children.size()) {
@@ -5418,7 +5505,7 @@ class BodyExtraction {
       auto call = plan_initializer(expr, constructors);
       const auto before = binding ? binding->recipes.size() : 0;
       prepare_initializer(expr, binding, call);
-      call.replay = replay_input(expr.at);
+      call.replay = replay_inputs(expr.at);
       if (binding && binding->recipes.size() != before) {
         std::get<PendingFieldWrites>(binding->operands).initializer = std::move(call);
         return operation;
@@ -5474,7 +5561,7 @@ class BodyExtraction {
       if (invokes_initializer) initializer = plan_exception_initializer(expr, type);
       const auto finish = [&](bool completes) {
         if (initializer) {
-          initializer->replay = replay_input(expr.at);
+          initializer->replay = replay_inputs(expr.at);
           if (binding && binding->recipes.size() != before) {
             std::get<PendingFieldWrites>(binding->operands).initializer = std::move(initializer);
           } else {
@@ -6292,6 +6379,7 @@ class BodyExtraction {
     }
 
     CheckedOperation check_case(const Expression &expr, const CheckedOperation &subject) {
+      replay_paths_.reset();
       const auto input = bind_case(expr, subject);
       const auto result = extraction_.complete_case(input, {});
       return apply_case(body_.instance, input, result);
@@ -6571,7 +6659,7 @@ class BodyExtraction {
           if (!construction_site(input)) source = bind_scalar_value(input, recipes);
           else if (rebind) source = bind_construction(input, AggregateTarget::object, recipes);
           else source = bind_payload_operand(input, recipes);
-          recipes.push_back({&expr, WriteOperands{*pending, source, {selected, selected ? replay_input(expr.at) : ReplayInput{}},
+          recipes.push_back({&expr, WriteOperands{*pending, source, {selected, selected ? replay_inputs(expr.at) : ReplayInputs{}},
                                                   builtin}});
           return recipes.size() - 1;
         }
@@ -6584,9 +6672,9 @@ class BodyExtraction {
             if (const auto *ready = std::get_if<const CheckedOperation *>(&source)) {
               auto completed = complete_text_transfer(extraction_, extraction_.owner_facts(body_), expr, selected,
                                                        *prepared, **ready, form_.kind);
-              return &remember(expr, apply_text_policy(extraction_, body_, expr, selected, replay_input(expr.at), std::move(completed)));
+              return &remember(expr, apply_text_policy(extraction_, body_, expr, selected, replay_inputs(expr.at), std::move(completed)));
             }
-            recipes.push_back({&expr, WriteOperands{*prepared, source, {selected, selected ? replay_input(expr.at) : ReplayInput{}},
+            recipes.push_back({&expr, WriteOperands{*prepared, source, {selected, selected ? replay_inputs(expr.at) : ReplayInputs{}},
                                                     false}});
             return recipes.size() - 1;
           }
@@ -6902,7 +6990,9 @@ class BodyExtraction {
       auto &operation = completed.operation;
       if (operation.native_call && operation.type != Type::never) {
         const auto &native = extraction.declarations_.declarations_.native_operations.at(*operation.native_call);
-        record_foreign_call(body, native.contract.source->kind, call.deferred_to_supplier, call.replay.supplied);
+        if (call.deferred_to_supplier) record_foreign_call(body, native.contract.source->kind, true, {});
+        else for (const auto &path : call.replay)
+          record_foreign_call(body, native.contract.source->kind, false, path.supplied);
       }
       if (!completed.method) return std::move(operation);
       const auto &methods = std::get<OperandMethodFamily>(call.target);
@@ -7009,7 +7099,7 @@ class BodyExtraction {
       }
       if (prepared) prepared->allocators = call_allocators(*exemplar, prepared->loans);
       if (operation && call.deferred_to_supplier) require_supplier_defer_arguments(expr, *operation);
-      if (!call.deferred_to_supplier) call.replay = replay_input(expr.at, deferred);
+      if (!call.deferred_to_supplier) call.replay = replay_inputs(expr.at, deferred);
       if (std::ranges::any_of(call.arguments, [](const auto &operand) { return std::holds_alternative<size_t>(operand); })) {
         recipes.push_back({&expr, std::move(call)});
         return recipes.size() - 1;
@@ -7097,6 +7187,7 @@ class BodyExtraction {
         return finish_scalar_node(expr, recipes, {{test}, 1});
       }
       if (expr.kind == Kind::case_expression) {
+        replay_paths_.reset();
         std::vector<OperandRecipe> subject_recipes;
         const auto subject = bind_case_subject(expr, subject_recipes);
         auto selection = std::make_unique<CaseOperand>();
@@ -7162,13 +7253,18 @@ class BodyExtraction {
       if (short_circuit(expr)) {
         expect(operands.count == 2, expr.at, "logical operations require two inputs");
         operands.inputs[0] = bind_scalar_value(*expr.children[0], recipes);
-        if (const auto *left = std::get_if<const CheckedOperation *>(&operands.inputs[0]);
-            left && (*left)->type == Type::never)
+        const auto *left = std::get_if<const CheckedOperation *>(&operands.inputs[0]);
+        if (left && (*left)->type == Type::never)
           return &remember(expr, abrupt_bits_result(Type::boolean));
         auto after_left = supplied_;
+        auto skip = replay_paths_;
+        if (!left) replay_paths_.reset();
         operands.inputs[1] = bind_scalar_value(*expr.children[1], recipes);
         // A possible right operand cannot supply a binding after the join.
         supplied_ = std::move(after_left);
+        const auto *right = std::get_if<const CheckedOperation *>(&operands.inputs[1]);
+        if (left && right) join_logical_replay(expr, std::move(skip), (*right)->type);
+        else replay_paths_.reset();
       } else {
         expect(operands.count && operands.count <= operands.inputs.size(), expr.at,
                "seed needs a unary or binary scalar operand");
@@ -7183,6 +7279,7 @@ class BodyExtraction {
 
     BoundOperand bind_try_operand(const Expression &site, std::vector<OperandRecipe> &recipes,
                                    NamedArmResult named_result = NamedArmResult::none) {
+      replay_paths_.reset();
       require_executable_expression(site);
       recipes.push_back({&site, std::make_unique<TryOperand>(TryOperand{*this, named_result})});
       return recipes.size() - 1;
@@ -7415,6 +7512,7 @@ class BodyExtraction {
     }
 
     CaseProgress prepare_case_statement(const CaseStatement &selection, bool final) {
+      replay_paths_.reset();
       require_executable_expression(*selection.site);
       std::vector<OperandRecipe> recipes;
       const auto subject = bind_case_subject(*selection.site, recipes);
@@ -7723,13 +7821,16 @@ class BodyExtraction {
         return op;
       }
       auto after_test = supplied_;
+      auto before_arms = replay_paths_;
       const auto &yes = possible ? extract(*expr.children[1], discard_result) : unselected_arm();
       scopes_.pop_back();
       auto after_yes = std::exchange(supplied_, std::move(after_test));
+      auto yes_paths = std::exchange(replay_paths_, std::move(before_arms));
       enter_group(*expr.children[2]);
       const auto &no = extract(*expr.children[2], discard_result);
       scopes_.pop_back();
-      return join_conditional_arms(expr, yes, no, std::move(after_yes), discard_result || discard_guard);
+      return join_conditional_arms(expr, yes, no, std::move(after_yes), std::move(yes_paths),
+                                   discard_result || discard_guard);
     }
 
     static const CheckedOperation &unselected_arm() {
@@ -7742,10 +7843,15 @@ class BodyExtraction {
     }
 
     CheckedOperation join_conditional_arms(const Expression &expr, const CheckedOperation &yes,
-                                           const CheckedOperation &no, SymbolBindings after_yes, bool discard_result) {
-      if (no.type == Type::never) supplied_ = std::move(after_yes);
-      else if (yes.type != Type::never)
+                                           const CheckedOperation &no, SymbolBindings after_yes,
+                                           ReplayPaths yes_paths, bool discard_result) {
+      if (no.type == Type::never) {
+        supplied_ = std::move(after_yes);
+        replay_paths_ = std::move(yes_paths);
+      } else if (yes.type != Type::never) {
         std::erase_if(supplied_, [&](size_t symbol) { return !after_yes.contains(symbol); });
+        replay_paths_ = join_replay_paths(std::move(yes_paths), std::move(replay_paths_));
+      }
       CheckedOperation op;
       if (discard_result) {
         op.type = yes.type == Type::never && no.type == Type::never ? Type::never : Type::void_type;
@@ -7813,6 +7919,7 @@ class BodyExtraction {
     }
 
     RangeBlock begin_range_body(RangeSite site, CheckedOperation op) {
+      replay_paths_.reset();
       const auto &expr = *site.range;
       const bool outermost = !in_iteration();
       auto after_bounds = supplied_;
@@ -7902,11 +8009,13 @@ class BodyExtraction {
         if (supplied_group() && body.kind == Kind::block) return supply_delayed_defer(expr);
         if (body.kind == Kind::block) {
           auto supplied = supplied_;
+          auto paths = std::move(replay_paths_);
           supplied_ = call_supplies(true);
           deferred_binding_limit_ = body_.instance.bindings.size();
           try_statement(expr);
           deferred_binding_limit_.reset();
           supplied_ = std::move(supplied);
+          replay_paths_ = std::move(paths);
         } else {
           expect(body.kind == Kind::call, body.at, "seed needs a direct deferred call");
           require_executable_expression(body);
@@ -8089,13 +8198,18 @@ class BodyExtraction {
     const CheckedOperation &remember(const Expression &expr, CheckedOperation op) {
       if (expr.kind == Kind::make_object) record_extent_allocation(body_, op);
       if (op.symbol) {
-        if ((expr.kind == Kind::symbol || expr.kind == Kind::touch) && !supplied_.contains(*op.symbol))
+        if ((expr.kind == Kind::symbol || expr.kind == Kind::touch) && !replay_supplied(*op.symbol))
           body_.incoming.insert(*op.symbol);
         if ((expr.kind == Kind::effect || expr.kind == Kind::procedure_effect) &&
             op.publishes_effect && op.type != Type::never) {
           const auto owner = declarations().symbols.at(*op.symbol).reference_region;
-          if (owner && !supplied_.contains(*owner)) body_.incoming.insert(*owner);
+          if (owner && !replay_supplied(*owner)) body_.incoming.insert(*owner);
           supplied_.insert(*op.symbol);
+          if (replay_paths_)
+            for (auto &path : *replay_paths_) {
+              path.supplied.insert(*op.symbol);
+              if (op.installs_handler) path.local.insert_or_assign(*op.symbol, *op.installs_handler);
+            }
         }
       }
       if (op.view && !scalar_type(op.type) && op.type != Type::exception)
@@ -8701,6 +8815,7 @@ class BodyExtraction {
     }
 
     void enter_protected_block(ProtectedBlock state) {
+      replay_paths_.reset();
       const auto &block = enter_protected_clause(state);
       const bool deferred = state.statement->kind == Kind::deferred;
       if (deferred && direct_scope_body() && !result_contract().type) discarded_defer_block_ = &block;
@@ -8718,6 +8833,7 @@ class BodyExtraction {
       deferred_binding_limit_ = body_.instance.bindings.size();
       ProtectedBlock state{&statement, supplied_, first_protected_clause(statement)};
       state.registration_supplies.emplace(std::move(after_registration));
+      state.registration_paths = std::move(replay_paths_);
       enter_protected_block(std::move(state));
     }
 
@@ -8734,6 +8850,7 @@ class BodyExtraction {
         discarded_defer_block_ = nullptr;
         deferred_binding_limit_.reset();
         supplied_ = std::move(*state.registration_supplies);
+        replay_paths_ = std::move(state.registration_paths);
         return &remember(statement, deferred_registration());
       }
       return &remember(statement, protected_result(std::move(state)));
@@ -8742,7 +8859,7 @@ class BodyExtraction {
     void enter_conditional_block(ConditionalStatement condition) {
       const auto *outer = return_operand_;
       if (inferred_conditional_return(condition)) return_operand_ = condition.site;
-      ConditionalBlock state{condition, supplied_, outer};
+      ConditionalBlock state{condition, supplied_, outer, nullptr, replay_paths_};
       const auto &test = *condition.site->children.front();
       if (test.kind == Kind::return_test) {
         require_executable_expression(test);
@@ -8808,12 +8925,13 @@ class BodyExtraction {
         state.then_result = &arm;
         // Start the alternate arm with the supplies established by the test.
         state.supplies = std::exchange(supplied_, std::move(state.supplies));
+        state.paths = std::exchange(replay_paths_, std::move(state.paths));
         enter_block(*statement.children[2], condition.discard_result, std::move(state));
         return {};
       }
       return_operand_ = state.outer_return_operand;
       const auto &result = remember(statement, join_conditional_arms(statement, *state.then_result, arm,
-          std::move(state.supplies), condition.discard_result || condition.discard_guard));
+          std::move(state.supplies), std::move(state.paths), condition.discard_result || condition.discard_guard));
       return finish_conditional_statement(condition, result, final);
     }
 
@@ -9071,7 +9189,7 @@ class BodyExtraction {
     const auto &site = *outline.here;
     // The supplier's iteration effects end before its full-scope drain.
     if (site.before_supplier_iteration) return *site.before_supplier_iteration;
-    return bodies_.at(outline.supplier).replay_calls.at(site.replay_edge).replay.supplied;
+    return bodies_.at(outline.supplier).replay_calls.at(site.replay_edge).replay.at(0).supplied;
   }
 
   void collect_replay_edges(BodyDependencies &graph, size_t executable) {
@@ -9124,9 +9242,10 @@ class BodyExtraction {
       if (id >= executable) Frame::collect_body(*this, id, false);
       auto &body = bodies_[id];
       if (!body.ambient_current_uses.empty()) ambient_callers.push_back(id);
-      for (const auto &call : body.replay_calls) edge(call.callee, id, call.replay);
+      for (const auto &call : body.replay_calls)
+        for (const auto &path : call.replay) edge(call.callee, id, path);
       for (const auto &call : body.replay_families)
-        demand_family(call.family).callers.push_back({id, call.replay});
+        for (const auto &path : call.replay) demand_family(call.family).callers.push_back({id, path});
       for (const auto *site : body.instance.delayed_group_sites) {
         const auto &action = *body.instance.operations.at(site).delayed_supplier_defer;
         edge(action.instance, body.outline->supplier,
@@ -9134,13 +9253,16 @@ class BodyExtraction {
       }
       for (const auto &call : body.calls) {
         const auto caller = call.deferred_to_supplier ? body.outline->supplier : id;
-        const auto input = call.deferred_to_supplier
-            ? ReplayInput{supplier_drain_supplies(*body.outline), {}, &call.site->at, true} : call.replay;
+        ReplayInputs drain;
+        if (call.deferred_to_supplier)
+          drain.push_back({supplier_drain_supplies(*body.outline), {}, &call.site->at, true});
+        const auto &inputs = call.deferred_to_supplier ? drain : call.replay;
         if (call.symbolic_family) {
-          demand_family(*call.symbolic_family).callers.push_back({caller, input});
+          for (const auto &input : inputs)
+            demand_family(*call.symbolic_family).callers.push_back({caller, input});
           continue;
         }
-        edge(call.callee, caller, input);
+        for (const auto &input : inputs) edge(call.callee, caller, input);
         if (!call.family) continue;
         const auto &selected = method(bodies_[call.callee].instance.method);
         for (const auto member : call.family->methods) {
@@ -9151,7 +9273,9 @@ class BodyExtraction {
             if (!owner.unbound_replay) owner.unbound_replay = &source.source->at;
             continue;
           }
-          edge(select_body(member, source.source->at, true), caller, input);
+          if (inputs.empty()) continue;
+          const auto target = select_body(member, source.source->at, true);
+          for (const auto &input : inputs) edge(target, caller, input);
         }
       }
 
@@ -9182,20 +9306,27 @@ class BodyExtraction {
     for (const auto id : ambient_callers) {
       auto &body = bodies_[id];
       for (const auto &call : body.ambient_current_uses) {
-        const auto view = current_views.find(call.symbol);
-        if (view == current_views.end() ||
-            (view->second.size() > 1 && body.installed_selectors.contains(call.symbol))) {
-          if (!body.unbound_replay) body.unbound_replay = call.at;
-          continue;
-        }
-        for (const auto ordinal : view->second) {
+        const auto add_view = [&](size_t ordinal, std::optional<ReplaySelector> guard = {}) {
           const auto target = handlers_.at(ordinal);
-          BodyDependencies::ReplayEdge edge{id, call.replay};
-          if (view->second.size() > 1) edge.selector = ReplaySelector{call.symbol, ordinal};
+          BodyDependencies::ReplayEdge edge{id, call.replay, guard};
           if (target.kind == ScopedHandlerTarget::frame)
             graph.replay_callers.at(target.id).push_back(std::move(edge));
           else families.at(target.id).callers.push_back(std::move(edge));
+        };
+        if (call.local_plan) {
+          add_view(*call.local_plan);
+          continue;
         }
+        const auto view = current_views.find(call.symbol);
+        if (view == current_views.end() ||
+            (view->second.size() > 1 && !call.replay.complete_selectors &&
+             body.installed_selectors.contains(call.symbol))) {
+          if (!body.unbound_replay) body.unbound_replay = call.at;
+          continue;
+        }
+        const bool dynamic_view = view->second.size() > 1;
+        for (const auto ordinal : view->second)
+          add_view(ordinal, dynamic_view ? std::optional{ReplaySelector{call.symbol, ordinal}} : std::nullopt);
       }
     }
     if (!foreign_callers.empty()) {
