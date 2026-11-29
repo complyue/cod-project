@@ -373,7 +373,7 @@ struct Expression {
                     processor_composition, pipeline, here_binding, make_object, native_handle_binding, make_owned_handle, make_borrowed_handle,
                     exception_binding, make_exception, rethrow, case_expression, case_arm, string_literal,
                     case_break, case_fallthrough, case_failure, empty_pack, syntax_error };
-  enum class ExceptionPlacement { default_region, capacity, cause };
+  enum class ExceptionPlacement { default_region, capacity, cause, catch_tip };
   Kind kind;
   Location at;
   std::string text;
@@ -414,7 +414,8 @@ struct Expression {
         ? children[index].get() : nullptr;
   }
   std::span<const std::unique_ptr<Expression>> initializer_items() const {
-    if (kind == Kind::make_exception && initializer_block && exception_placement != ExceptionPlacement::default_region)
+    if (kind == Kind::make_exception &&
+        (exception_placement == ExceptionPlacement::capacity || exception_placement == ExceptionPlacement::cause))
       return std::span(children).first(children.size() - 1);
     if (kind != Kind::make_object && (kind != Kind::make_region || !annotation)) return children;
     const auto *block = construction_initializer();
@@ -2159,6 +2160,17 @@ class Parser {
       if (!deferred && expr->children.size() == 1) fail(token.at, "try requires catch, finally, or both");
       return expr;
     }
+    if (is("rethrow") && is("(", 2) && tokens_[cursor_ + 1].kind == TokenKind::identifier) {
+      expect("rethrow");
+      auto expr = make(Expression::Kind::raise, token);
+      auto construction = exception_construction(token);
+      if (construction->exception_placement == Expression::ExceptionPlacement::capacity)
+        fail(construction->at, "constructor rethrow requires a cause in an existing region");
+      if (construction->exception_placement == Expression::ExceptionPlacement::default_region)
+        construction->exception_placement = Expression::ExceptionPlacement::catch_tip;
+      expr->children.push_back(std::move(construction));
+      return expr;
+    }
     if (is("rethrow") && (is("from", 1) || is(";", 1) || is("}", 1))) {
       expect("rethrow");
       needs_source_form_check_ = true;
@@ -2175,13 +2187,17 @@ class Parser {
         auto value = expression();
         if (take("from")) {
           auto cause = expression(0, value->kind == Expression::Kind::name ? HereAttachment::initializer_operand : HereAttachment::immediate);
-          if (value->kind == Expression::Kind::name && is("{")) {
+          const bool fields = value->kind == Expression::Kind::name && is("{");
+          const bool constructor = value->kind == Expression::Kind::call && !value->intrinsic && !value->has_here_body();
+          if (fields || constructor) {
             needs_source_form_check_ = true;
             auto constructed = make(Expression::Kind::make_exception, token);
             constructed->annotation = Type{Type::named, value->text};
-            constructed->initializer_block = true;
+            constructed->initializer_block = fields;
+            constructed->constructor_arguments = constructor;
             constructed->exception_placement = Expression::ExceptionPlacement::cause;
-            field_initializers(*constructed);
+            if (fields) field_initializers(*constructed);
+            else constructed->children = std::move(value->children);
             constructed->children.push_back(std::move(cause));
             expr->children.push_back(std::move(constructed));
             return expr;

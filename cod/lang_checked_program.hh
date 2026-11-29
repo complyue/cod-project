@@ -538,7 +538,10 @@ struct CheckedProgram {
   }
   std::string exception_display_name(size_t category, std::string_view spelling = {}) const {
     const auto &type = exception_types.at(category);
-    if (!type.schema) return std::string(type.name);
+    if (!type.schema) {
+      if (spelling.empty() || spelling == type.name) return std::string(type.name);
+      return std::string(spelling) + " (canonical " COD_LANG_EXCEPTION_MODULE "::" + std::string(type.name) + ")";
+    }
     const auto &definition = *schemas.at(*type.schema).source;
     const auto canonical = definition.at.filename() + "::" + std::string(type.name);
     if (spelling.empty()) return canonical;

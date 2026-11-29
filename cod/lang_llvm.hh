@@ -681,7 +681,9 @@ class LLVMEmission {
     return b_.CreateCall(runtime("cod_lang_exception_storage", b_.getPtrTy(), {b_.getPtrTy()}), {owner});
   }
   llvm::StructType *exception_layout(size_t category) {
-    return llvm::StructType::get(context_, {exception_header_, product_layout(*program_->exception_types.at(category).schema)});
+    auto *payload = standard_wrapper(category)
+        ? llvm::StructType::get(context_) : product_layout(*program_->exception_types.at(category).schema);
+    return llvm::StructType::get(context_, {exception_header_, payload});
   }
   llvm::Value *failure_owner(llvm::Value *outcome) {
     return b_.CreateExtractValue(outcome, {failure_location_field(), 0});
@@ -1192,13 +1194,18 @@ class LLVMEmission {
                                                integer(COD_LANG_EXCEPTION_REGION_DEFAULT));
     if (reachable()) raise_exception(prepared.value, prepared.owner);
   }
-  OwnedException construct_braced_exception(const Expression &expr, size_t category) {
+  OwnedException construct_exception(const Expression &expr, size_t category) {
     llvm::Value *capacity = integer(COD_LANG_EXCEPTION_REGION_DEFAULT);
     std::optional<PreparedExceptionCause> cause;
-    if (expr.exception_placement == Expression::ExceptionPlacement::cause) {
+    using Placement = Expression::ExceptionPlacement;
+    if (expr.exception_placement == Placement::cause) {
       cause = prepare_exception_cause(*expr.children.back(), checked_.at(&expr).exception_tip_context);
       if (!reachable()) return {};
-    } else if (expr.exception_placement == Expression::ExceptionPlacement::capacity) {
+    } else if (expr.exception_placement == Placement::catch_tip) {
+      const auto source = *checked_.at(&expr).exception_tip_context;
+      cause = named_exception_cause(source, {});
+      cause->value = caught_exceptions_.at(source).tip;
+    } else if (expr.exception_placement == Placement::capacity) {
       const auto &input = *expr.children.back();
       auto *prepared = emit_expression(input);
       if (!reachable()) return {};
@@ -1235,7 +1242,7 @@ class LLVMEmission {
         checked = b_.CreateOr(checked, b_.CreateICmpEQ(seen, integer(category)));
     auto *category = b_.CreateSelect(checked, integer(exception_id(ExceptionCategory::rethrown_exception)),
                                     integer(exception_id(ExceptionCategory::rethrown_error)));
-    auto *layout = llvm::StructType::get(context_, {exception_header_, llvm::StructType::get(context_)});
+    auto *layout = exception_layout(exception_id(ExceptionCategory::rethrown_error));
     const auto prepared = initialize_exception(expr.at, layout, category, site(expr.at),
         [](llvm::StructType *, llvm::Value *) {}, nullptr, cause);
     if (reachable()) raise_exception(prepared.value, prepared.owner);
@@ -3219,7 +3226,7 @@ class LLVMEmission {
       return {load(storage_.at(source)), take_pointer(b_, exception_holder_slots_.at(source))};
     }
     if (expr.kind == Expression::Kind::make_exception) {
-      auto prepared = construct_braced_exception(expr, fact.operand_type.identity);
+      auto prepared = construct_exception(expr, fact.operand_type.identity);
       if (reachable()) prepared.value = pack(prepared.value, fact.operand_type);
       return prepared;
     }
@@ -4679,30 +4686,19 @@ class LLVMEmission {
       }
       if (construction) {
         const auto &plan = checked_.at(construction);
-        const auto prepared = construct_braced_exception(*construction, plan.operand_type.identity);
+        const auto prepared = construct_exception(*construction, plan.operand_type.identity);
         if (reachable()) raise_exception(prepared.value, prepared.owner);
         return nullptr;
       }
-      llvm::Value *value = fact.place ? load(storage_.at(*fact.place)) : emit_expression(*expr.children[0]);
-      if (!reachable()) return nullptr;
-      value = unpack(value, program_->exception_type(0));
-      if (expr.children.size() == 2) {
-        auto *cause = emit_expression(*expr.children[1]);
-        if (!reachable()) return nullptr;
-        cause = unpack(cause, program_->exception_type(0));
-        auto *status = slot(b_.getInt64Ty(), "exception.chain.status");
-        b_.CreateStore(integer(0), status);
-        std::vector<llvm::Value *> operands;
-        for (unsigned i = 0; i < 5; ++i) operands.push_back(b_.CreateExtractValue(cause, i));
-        operands.push_back(status);
-        auto types = std::vector<llvm::Type *>(5, b_.getInt64Ty()); types.push_back(b_.getPtrTy());
-        auto *handle = b_.CreateCall(runtime("cod_lang_exception_chain", b_.getInt64Ty(), types), operands);
-        auto *ready = block("exception.chained"), *failed = block("exception.chain.failed");
-        b_.CreateCondBr(b_.CreateICmpEQ(load(status), integer(0)), ready, failed);
-        b_.SetInsertPoint(failed); fail_path(ExceptionCategory::out_of_memory, expr.at);
-        b_.SetInsertPoint(ready);
-        value = b_.CreateInsertValue(value, handle, 4);
+      if (!fact.place) {
+        const auto prepared = emit_exception_source(*expr.children.front());
+        if (reachable()) {
+          auto *value = unpack(prepared.value, program_->exception_type(0));
+          raise_exception(select_exception_tip(value, prepared.owner, fact.exception_tip_context), prepared.owner);
+        }
+        return nullptr;
       }
+      auto *value = unpack(load(storage_.at(*fact.place)), program_->exception_type(0));
       auto *holder = owned_failures_ && fact.exception_owner
           ? exception_holder_slots_.at(*fact.exception_owner) : nullptr;
       auto *owner = holder ? load(holder) : nullptr;
@@ -5153,7 +5149,7 @@ class LLVMEmission {
       const auto first_nominal = exception_categories.size();
       auto *select = b_.CreateSwitch(category, intrinsic, program_->exception_types.size() - first_nominal);
       auto report = runtime("cod_lang_uncaught_nominal", b_.getVoidTy(), {b_.getPtrTy(), b_.getInt64Ty()});
-      if (!named_exception_site_ && first_nominal < program_->exception_types.size()) {
+      if (!named_exception_site_ && (transparent_wrappers_ || first_nominal < program_->exception_types.size())) {
         auto *type = llvm::FunctionType::get(b_.getPtrTy(), {b_.getInt64Ty(), b_.getInt64Ty()}, false);
         named_exception_site_ = llvm::Function::Create(type, llvm::GlobalValue::InternalLinkage,
                                                        "cod.exception.named_site", module_);
@@ -5169,6 +5165,17 @@ class LLVMEmission {
         b_.CreateUnreachable();
       }
       b_.SetInsertPoint(intrinsic);
+      if (transparent_wrappers_) {
+        // Explicit wrappers carry the written type name at their construction
+        // site. An automatic wrapper uses the intrinsic diagnostic.
+        auto *used_name = b_.CreateCall(named_exception_site_, {category, where});
+        auto *named = block("uncaught.named"), *unnamed = block("uncaught.unnamed");
+        b_.CreateCondBr(b_.CreateIsNotNull(used_name), named, unnamed);
+        b_.SetInsertPoint(named);
+        b_.CreateCall(report, {used_name, where});
+        b_.CreateUnreachable();
+        b_.SetInsertPoint(unnamed);
+      }
     }
     b_.CreateCall(runtime("cod_lang_uncaught", b_.getVoidTy(), std::vector<llvm::Type *>(5, b_.getInt64Ty())),
         {category, where, load(completion_.requested), load(completion_.available), load(completion_.cause)});
@@ -5265,7 +5272,11 @@ public:
     protected_outcomes_ = std::ranges::any_of(program.methods, [](const auto &method) { return method.here_group && method.instance.has_value(); });
     transparent_wrappers_ = std::ranges::any_of(program.instances, [](const auto &instance) {
       return std::ranges::any_of(instance.operations, [](const auto &operation) {
-        return operation.first->kind == Expression::Kind::rethrow;
+        using Kind = Expression::Kind;
+        const auto kind = operation.first->kind;
+        const auto &type = operation.second.operand_type;
+        return kind == Kind::rethrow || ((kind == Kind::make_exception || kind == Kind::raise) &&
+            type.kind == Type::exception && standard_wrapper(type.identity));
       });
     });
     owned_failures_ = transparent_wrappers_ || program.exception_types.size() > exception_categories.size() ||

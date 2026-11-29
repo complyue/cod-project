@@ -370,7 +370,8 @@ class BodyExtraction {
   }
 
   static const CheckedOperation &add_operation(CheckedInstance &instance, const Expression &expr, CheckedOperation op) {
-    if (op.exception_tip_context) instance.exception_comparison_contexts.insert(*op.exception_tip_context);
+    if (op.exception_tip_context && expr.exception_placement != Expression::ExceptionPlacement::catch_tip)
+      instance.exception_comparison_contexts.insert(*op.exception_tip_context);
     const auto [row, first] = instance.operations.emplace(&expr, std::move(op));
     if (!first) throw std::logic_error("seed produced an operation twice");
     return row->second;
@@ -580,7 +581,7 @@ class BodyExtraction {
            method.type_parameters.empty() && source.captures.empty() &&
            (method.result.type ?
             borrowed_result || method.result.owns_region() ||
-            (method.result.owns_exception() && nominal_exception(*method.result.type)) ||
+            (method.result.owns_exception() && materialized_exception(*method.result.type)) ||
             (method.result.mode == ResultMode::value &&
               (declarations_.declarations_.bits_payload(*method.result.type) || method.result.type == Type::void_type)) :
             allow_omitted_void && !source.c_linkage && method.here.empty() && method.result.mode == ResultMode::value),
@@ -1339,7 +1340,7 @@ class BodyExtraction {
       expect(!parameter.not_init_ref && !parameter.variadic && !parameter.automatic_conversion &&
              (!parameter.selects_caller_place() || slot) &&
              (mode == ArgumentMode::value ? (here_input ? extraction_.here_value_input(type) : scalar_type(type)) :
-                (mode == ArgumentMode::owning_exception && nominal_exception(type)) ||
+                (mode == ArgumentMode::owning_exception && materialized_exception(type)) ||
                 native_handle || product_loan || (method_ && method_->product_initializer) ||
                 extraction_.ordinary_loan(parameter, mode, type)),
              parameter.at, "seed needs an admitted scalar, array, product, text or native handle formal");
@@ -1547,7 +1548,7 @@ class BodyExtraction {
       const bool value = type && result.mode == ResultMode::value && (*type == Type::void_type || bits);
       const bool borrowed = result.native_borrow() || (bits && result.borrowed());
       const bool owned = type && (result.owns_region() ||
-          (result.owns_exception() && nominal_exception(*type)));
+          (result.owns_exception() && materialized_exception(*type)));
       expect(value || borrowed || owned, site.at, "seed needs an established supported supplier result for a delayed defer");
       Outline action{group.source, group.supplier, group.module, {}, {}, {}, {}, {}, {}, {}, {}};
       action.delayed_defer = Outline::DelayedDefer{id_, &site};
@@ -2267,7 +2268,7 @@ class BodyExtraction {
              "an owning region result requires a direct owning declaration");
       if (definition.result.owns_exception()) {
         expect((site == CallSite::exception_source || intermediate_statement || deferred) && !definition.source->c_linkage &&
-               selected->methods.size() == 1 && nominal_exception(*definition.result.type),
+               selected->methods.size() == 1 && materialized_exception(*definition.result.type),
                expr.at, "seed needs a direct nominal owning exception result with an owning or discarded destination");
       }
       if (form_.kind == Form::Kind::function && definition.source->kind != Form::Kind::function)
@@ -3395,24 +3396,61 @@ class BodyExtraction {
       return true;
     }
 
-    BoundOperand bind_exception_cause(const Expression &cause, ConstructionBinding *binding) {
-      if (binding) {
-        if (cause.kind == Kind::make_exception) return bind_braced_exception(cause, binding->recipes);
-        if (auto call = scalar_method_call(cause, CallSite::exception_source))
-          return bind_scalar_call(cause, binding->recipes, std::move(*call));
+    static void require_wrapper_cause_type(const CheckedProgram &program, const Expression &construction,
+                                           const Type &wrapper, const Type &cause, const Location &at,
+                                           const Expression *written = nullptr, std::string_view implicit = {}) {
+      if (!standard_wrapper(wrapper.identity) || cause.kind != Type::exception) return;
+      const bool required = program.exception_types.at(wrapper.identity).checked;
+      const bool known = cause.identity != 0;
+      const bool checked = program.exception_types.at(cause.identity).checked;
+      if (known && checked == required) return;
+
+      const auto name = program.exception_display_name(wrapper.identity, construction.annotation->name);
+      const std::string requirement = required ? "a checked cause" : "an unchecked cause";
+      std::string operand(implicit);
+      if (written) {
+        const auto &span = written->span;
+        if (written->at.source && span.first < span.past)
+          operand = written->at.source->bytes().substr(span.first, span.past - span.first);
+        else operand = written->text;
       }
-      return &exception_source(cause);
+      const auto automatic = operand.empty() ? std::string("rethrow;") : "rethrow from " + operand + ";";
+      std::string message = known
+          ? name + " requires " + requirement + ", but the cause is declared " + (checked ? "checked." : "unchecked.")
+          : "cannot establish " + requirement + " for " + name + " from the declared Exception type.";
+      fail(at, message + " Use '" + automatic + "' to select the matching wrapper automatically.");
     }
 
-    CheckedOperation braced_exception(const Expression &expr, ConstructionBinding *binding = nullptr) {
+    BoundOperand bind_exception_operand(const Expression &source, std::vector<OperandRecipe> &recipes) {
+      if (source.kind == Kind::make_exception) return bind_exception_construction(source, recipes);
+      if (auto call = scalar_method_call(source, CallSite::exception_source))
+        return bind_scalar_call(source, recipes, std::move(*call));
+      return &exception_source(source);
+    }
+
+    CheckedOperation exception_construction(const Expression &expr, ConstructionBinding *binding = nullptr) {
       expect(expr.annotation && expr.annotation->kind == Type::named,
-             expr.at, "seed needs a braced construction with a named exception");
-      const auto type = names().types.find(expr.annotation->name);
-      expect(type != names().types.end(), expr.at, "construction needs a resolved exception category");
-      const auto &schema = scalar_exception_schema(declarations(), type->second, expr.at);
+             expr.at, "seed needs construction with a named exception");
+      const auto selected = names().types.find(expr.annotation->name);
+      expect(selected != names().types.end() && selected->second.kind == Type::exception, expr.at,
+             "construction needs a resolved exception category");
+      const auto &type = selected->second;
+      const bool wrapper = standard_wrapper(type.identity);
       const bool yields_owner = expr.kind == Kind::make_exception;
+      using Placement = Expression::ExceptionPlacement;
+      const CheckedSchema *schema = nullptr;
+      if (wrapper) {
+        if (expr.exception_placement != Placement::cause && expr.exception_placement != Placement::catch_tip)
+          fail(expr.at, declarations().exception_display_name(type.identity, expr.annotation->name) + " requires a cause");
+        if (!expr.initializer_items().empty())
+          fail(expr.initializer_items().front()->at, declarations().exception_display_name(type.identity, expr.annotation->name) +
+               " has no written constructor arguments or initializer fields");
+      } else {
+        schema = &scalar_exception_schema(declarations(), type, expr.at);
+        if (yields_owner) expect(expr.initializer_block, expr.at, "seed needs braced construction for a business exception");
+      }
       CheckedOperation op;
-      op.type = op.operand_type = type->second;
+      op.type = op.operand_type = type;
       op.owns_exception_result = yields_owner;
       const auto finish = [&](bool completes) {
         if (!completes || (!yields_owner && !binding)) {
@@ -3422,17 +3460,18 @@ class BodyExtraction {
         return std::move(op);
       };
 
-      using Placement = Expression::ExceptionPlacement;
       if (yields_owner) {
-        expect(expr.initializer_block, expr.at, "seed needs braced exception construction");
         if (expr.exception_placement == Placement::cause) {
-          const auto &cause = ungrouped_expression(*expr.children.back());
+          const auto &written = *expr.children.back();
+          const auto &cause = ungrouped_expression(written);
           if (!catches_.empty()) op.exception_tip_context = catches_.back().place;
-          const auto prepared = bind_exception_cause(cause, binding);
+          const auto prepared = binding ? bind_exception_operand(cause, binding->recipes)
+                                        : BoundOperand{&exception_source(cause)};
           if (const auto *pending = std::get_if<size_t>(&prepared)) {
             std::get<PendingFieldWrites>(binding->operands).exception_placement = *pending;
           } else {
             const auto &source = *std::get<const CheckedOperation *>(prepared);
+            require_wrapper_cause_type(declarations(), expr, type, source.type, written.at, &written);
             if (!exception_cause_completes(source, cause.at)) return finish(false);
             if (source.exception_owner) {
               const auto caught = std::ranges::find(catches_, *source.exception_owner, &ActiveCatch::place);
@@ -3440,6 +3479,14 @@ class BodyExtraction {
                      "seed cannot consume a caught exception across an intervening protected body");
             }
           }
+        } else if (expr.exception_placement == Placement::catch_tip) {
+          if (catches_.empty()) fail(expr.at, "constructor rethrow without an explicit cause requires an active catch");
+          const auto &caught = catches_.back();
+          require_current_catch_transfer(caught, expr.at);
+          const auto &source = body_.instance.storage.at(caught.place);
+          require_wrapper_cause_type(declarations(), expr, type, source.type, expr.at, nullptr, source.name);
+          expect(materialized_exception(source.type), expr.at, "seed needs a materialized caught exception for rethrow");
+          op.exception_tip_context = caught.place;
         } else if (expr.exception_placement == Placement::capacity) {
           std::optional<size_t> pending;
           if (!bind_capacity(*expr.children.back(), binding, pending)) return finish(false);
@@ -3447,25 +3494,26 @@ class BodyExtraction {
         }
       }
 
-      const auto fields = product_initializers(schema, expr);
+      if (!schema) return finish(true);
+      const auto fields = product_initializers(*schema, expr);
       for (size_t i = 0; i < fields.size(); ++i) {
         const auto &item = *expr.initializer_items()[i];
-        const auto &field = schema.fields[fields[i]];
+        const auto &field = schema->fields[fields[i]];
         CheckedOperation write;
         write.type = write.operand_type = field.type;
         write.product_field = fields[i];
         if (!bind_value_field(item, std::move(write), binding)) return finish(false);
       }
-      require_field_coverage(expr, std::set(fields.begin(), fields.end()).size() == schema.fields.size(),
+      require_field_coverage(expr, std::set(fields.begin(), fields.end()).size() == schema->fields.size(),
                              "seed needs a complete exception payload", binding);
       return finish(true);
     }
 
-    BoundOperand bind_braced_exception(const Expression &expr, std::vector<OperandRecipe> &recipes) {
+    BoundOperand bind_exception_construction(const Expression &expr, std::vector<OperandRecipe> &recipes) {
       require_executable_expression(expr);
       const auto before = recipes.size();
       ConstructionBinding binding{recipes};
-      auto operation = braced_exception(expr, &binding);
+      auto operation = exception_construction(expr, &binding);
       return finish_construction(expr, std::move(operation), std::move(binding), before);
     }
 
@@ -3505,13 +3553,31 @@ class BodyExtraction {
       return operation;
     }
 
+    void require_throw_call_cause(const Expression &source) const {
+      if (visible_local(source.text) || visible_here_formal(source.text) || family(source.text) ||
+          names().native_operations.contains(source.text) || names().text_primitives.contains(source.text)) return;
+      const auto selected = names().types.find(source.text);
+      if (selected != names().types.end() && selected->second.kind == Type::exception &&
+          standard_wrapper(selected->second.identity))
+        fail(source.at, declarations().exception_display_name(selected->second.identity, source.text) + " requires a cause");
+    }
+
+    CheckedOperation finish_throw_operand(const Expression &source, const CheckedOperation &value) const {
+      auto result = abrupt_place();
+      if (source.kind != Kind::call || value.type == Type::never) return result;
+      expect(value.owns_exception_result && materialized_exception(value.type), source.at,
+             "throw requires an owning exception result");
+      if (!catches_.empty()) result.exception_tip_context = catches_.back().place;
+      return result;
+    }
+
     CheckedOperation throw_exception(const Expression &expr) {
-      if (expr.annotation) return braced_exception(expr);
+      if (expr.annotation) return exception_construction(expr);
       if (!expr.children.empty()) {
         const auto &source = ungrouped_expression(*expr.children.front());
-        if (expr.children.size() == 1 && source.kind == Kind::make_exception) {
-          exception_source(source);
-          return abrupt_place();
+        if (expr.children.size() == 1 && (source.kind == Kind::make_exception || source.kind == Kind::call)) {
+          if (source.kind == Kind::call) require_throw_call_cause(source);
+          return finish_throw_operand(source, exception_source(source));
         }
         expect(expr.children.size() == 1 && source.kind == Kind::name, source.at,
                "seed needs a direct named exception holder to throw");
@@ -3586,14 +3652,14 @@ class BodyExtraction {
       const auto &source = ungrouped_expression(expr);
       require_executable_expression(source);
       if (source.kind == Kind::call) return remember(source, call(source, CallSite::exception_source).value());
-      if (source.kind == Kind::make_exception) return remember(source, braced_exception(source));
+      if (source.kind == Kind::make_exception) return remember(source, exception_construction(source));
       expect(source.kind == Kind::name, source.at, "seed needs a direct exception holder or factory");
       return extract(source);
     }
 
     void check_exception_source(const Expression &expr, const CheckedOperation &source,
                                  const Type &type, bool read_only) const {
-      expect(nominal_exception(type) && (source.type == Type::never ||
+      expect(materialized_exception(type) && (source.type == Type::never ||
              ((source.owns_exception_result || source.exception_owner) && source.type == type &&
               (read_only || !source.read_only))), expr.at,
              "seed needs an owning exception of the destination's exact nominal type and access");
@@ -3625,6 +3691,7 @@ class BodyExtraction {
       if (expr.children.size() != 1) return {};
       const auto kind = ungrouped_expression(*expr.children.front()).kind;
       const bool region = kind == Kind::make_region;
+      if (expr.kind == Kind::raise && kind == Kind::call) return OwningConstructionUse{&expr};
       if (!region && kind != Kind::make_exception) return {};
       if (region ? expr.kind == Kind::region_binding
                  : expr.kind == Kind::exception_binding || expr.kind == Kind::raise)
@@ -3652,7 +3719,8 @@ class BodyExtraction {
 
     CheckedOperation finish_owning_construction_use(const OwningConstructionUse &use, const CheckedOperation &source) {
       const auto &expr = *use.site;
-      if (expr.kind == Kind::raise) return abrupt_place();
+      if (expr.kind == Kind::raise)
+        return finish_throw_operand(ungrouped_expression(*expr.children.front()), source);
       if (expr.kind == Kind::region_binding) return finish_region_binding(expr, source);
       if (!use.result) return finish_exception_binding(expr, source);
       if (use.result->owns_region()) require_region_result(*expr.children.front(), source, *use.result->type);
@@ -4149,7 +4217,7 @@ class BodyExtraction {
         if (method.result.borrowed() && !scalar_type(*method.result.type)) return {};
         if (method.result.owns_exception()) {
           if ((site != CallSite::exception_source && site != CallSite::deferred) ||
-              method.source->c_linkage || !single_method || !nominal_exception(*method.result.type)) return {};
+              method.source->c_linkage || !single_method || !materialized_exception(*method.result.type)) return {};
         } else if (site == CallSite::exception_source ||
                    (site != CallSite::deferred &&
                     ((!method.result.borrowed() && method.result.mode != ResultMode::value) ||
@@ -4421,7 +4489,7 @@ class BodyExtraction {
       require_executable_expression(expr);
       if (exception_null_test(expr)) return &extract(expr);
       if (expr.kind == Kind::make_exception || (expr.kind == Kind::raise && expr.annotation))
-        return bind_braced_exception(expr, recipes);
+        return bind_exception_construction(expr, recipes);
       if (expr.kind == Kind::predicate_assertion) {
         const auto test = bind_scalar_value(*expr.children.front(), recipes);
         return finish_scalar_node(expr, recipes, {{test}, 1});
@@ -4458,7 +4526,7 @@ class BodyExtraction {
         const auto &written = *expr.children.front();
         const auto &operand = ungrouped_expression(written);
         if (operand.kind == Kind::make_exception) {
-          const auto value = bind_braced_exception(operand, recipes);
+          const auto value = bind_exception_construction(operand, recipes);
           return finish_scalar_node(expr, recipes, {{value}, 1});
         }
         if (operand.kind == Kind::call && !transfer_expression(operand)) {
@@ -4763,8 +4831,9 @@ class BodyExtraction {
             require_executable_expression(item);
             std::vector<OperandRecipe> recipes;
             const auto &input = ungrouped_expression(*item.children.front());
+            if (item.kind == Kind::raise && input.kind == Kind::call) require_throw_call_cause(input);
             const auto source = input.kind == Kind::make_region
-                ? bind_construction(input, AggregateTarget::object, recipes) : bind_braced_exception(input, recipes);
+                ? bind_construction(input, AggregateTarget::object, recipes) : bind_exception_operand(input, recipes);
             if (const auto *ready = std::get_if<const CheckedOperation *>(&source)) {
               op = remember(item, finish_owning_construction_use(*use, **ready));
               if (op.type == Type::never) break;
@@ -5102,7 +5171,7 @@ class BodyExtraction {
         return call(expr, discard_iteration_result ? CallSite::exception_source : CallSite::value).value();
       case Kind::make_exception:
         expect(discard_iteration_result, expr.at, "seed needs an owning or discarded exception destination");
-        return braced_exception(expr);
+        return exception_construction(expr);
       case Kind::make_object: return make(expr);
       case Kind::region_binding: return bind_region(expr);
       case Kind::exception_binding: return bind_exception(expr);
@@ -5456,9 +5525,10 @@ class BodyExtraction {
           if (const auto *fields = std::get_if<PendingFieldWrites>(&construction->operands)) {
             if (fields->exception_placement) {
               const auto &placement = values.at(*fields->exception_placement).operation;
-              const auto &at = site.children.back()->at;
-              const bool completes = site.exception_placement == Expression::ExceptionPlacement::cause
-                  ? exception_cause_completes(placement, at) : capacity_completes(placement, at);
+              const auto &written = *site.children.back();
+              const bool cause = site.exception_placement == Expression::ExceptionPlacement::cause;
+              if (cause) require_wrapper_cause_type(program, site, operation.operand_type, placement.type, written.at, &written);
+              const bool completes = cause ? exception_cause_completes(placement, written.at) : capacity_completes(placement, written.at);
               if (!completes) operation = abrupt_place(std::move(operation));
             }
             if (std::ranges::any_of(fields->writes, [&](size_t field) {
