@@ -1126,7 +1126,7 @@ class BodyExtraction {
     };
     struct AggregateReturn { const Expression *site; Type destination; };
     struct BorrowedReturn { const Expression *site; size_t owner; };
-    struct OwningConstructionUse {
+    struct OwningOperandUse {
       const Expression *site;
       const ResultContract *result = nullptr;
       std::optional<HereExit> here_exit = {};
@@ -1193,7 +1193,7 @@ class BodyExtraction {
       const Expression &operand() const { return *site.range->children[lower ? 1 : 0]; }
     };
     struct PendingValue {
-      std::variant<LocalDeclaration, ScalarReturn, AggregateReturn, BorrowedReturn, OwningConstructionUse, ConditionalStatement,
+      std::variant<LocalDeclaration, ScalarReturn, AggregateReturn, BorrowedReturn, OwningOperandUse, ConditionalStatement,
                    CaseStatement, CaseGuard, CaseResultDemand,
                    StatementValue, DeferredStatement, RangeBound> consumer;
       std::vector<OperandRecipe> expression;
@@ -1499,6 +1499,7 @@ class BodyExtraction {
       result.nullable_view = source.nullable_view;
       result.mixed_view = source.mixed_view;
       result.indexed_target = source.indexed_target;
+      result.owns_exception_result = source.owns_exception_result;
       return result;
     }
 
@@ -4600,19 +4601,29 @@ class BodyExtraction {
       CheckedOperation result;
       result.type = Type::never;
       for (const auto *arm : state.normal_arms) {
+        const bool owning_region = arm->type.kind == Type::region && arm->type.owned && !arm->view;
+        const bool owning_exception = arm->type.kind == Type::exception && arm->owns_exception_result;
+        const bool owning = owning_region || owning_exception;
         const bool aggregate = inline_aggregate_type(arm->type);
-        expect(arm->type == Type::void_type || scalar_type(arm->type) || aggregate, state.statement->at,
-               "seed needs void, scalar or finite-bits aggregate protected results");
+        expect(arm->type == Type::void_type || scalar_type(arm->type) || aggregate || owning, state.statement->at,
+               "seed needs void, bits or a prepared owning protected result");
         if (aggregate) {
           takes_payload(program, *arm, arm->type, state.statement->at);
           expect(!arm->mixed_view, state.statement->at, "seed needs a complete value or target for each aggregate arm");
         }
         if (result.type == Type::never) {
           result.type = arm->type;
-          if (arm->view) preserve_view(result, *arm);
+          if (owning) {
+            // Retain the disposer when a normal arm prepares an owner
+            // and the completed finalizer makes the entire try abrupt.
+            result.operand_type = arm->type;
+            result.owns_exception_result = owning_exception;
+            result.read_only = arm->read_only;
+          } else if (arm->view) preserve_view(result, *arm);
           else if (aggregate) bind_bits_result(result.type, result);
         } else {
           expect(result.type == arm->type, state.statement->at, "seed needs compatible protected results");
+          if (owning) result.read_only |= arm->read_only;
           if (scalar_type(result.type) || aggregate) {
             const bool projects_value = result.scalar_value_join;
             result = join_bits_arms(*state.statement, result, *arm);
@@ -4899,6 +4910,7 @@ class BodyExtraction {
                                         const Type *plain_initializer = nullptr) {
       if (source.kind == Kind::make_exception || plain_initializer)
         return bind_exception_construction(source, recipes, plain_initializer);
+      if (source.kind == Kind::try_scope) return bind_scalar_value(source, recipes);
       if (auto call = method_operand_call(source, CallSite::exception_source))
         return bind_operand_call(source, recipes, std::move(*call));
       return &exception_source(source);
@@ -5059,7 +5071,8 @@ class BodyExtraction {
 
     CheckedOperation finish_throw_operand(const Expression &source, const CheckedOperation &value) const {
       auto result = abrupt_place();
-      if (source.kind != Kind::call || value.type == Type::never || value.invokes_exception_initializer) return result;
+      if ((source.kind != Kind::call && source.kind != Kind::try_scope) ||
+          value.type == Type::never || value.invokes_exception_initializer) return result;
       expect(value.owns_exception_result && value.type.kind == Type::exception, source.at,
              "throw requires an owning exception result");
       if (!catches_.empty()) result.exception_tip_context = catches_.back().place;
@@ -5304,18 +5317,21 @@ class BodyExtraction {
       return finish_exception_binding(expr, exception_source(*expr.children.front()));
     }
 
-    std::optional<OwningConstructionUse> owning_construction_use(const Expression &expr) const {
+    std::optional<OwningOperandUse> owning_operand_use(const Expression &expr) const {
       if (expr.children.size() != 1) return {};
       const auto kind = ungrouped_expression(*expr.children.front()).kind;
       const bool region = kind == Kind::make_region;
-      if (expr.kind == Kind::raise && kind == Kind::call) return OwningConstructionUse{&expr};
-      if (!region && kind != Kind::make_exception) return {};
-      if (region ? expr.kind == Kind::region_binding
-                 : expr.kind == Kind::exception_binding || expr.kind == Kind::raise)
-        return OwningConstructionUse{&expr};
+      const bool protected_result = kind == Kind::try_scope;
+      if (expr.kind == Kind::raise && kind == Kind::call) return OwningOperandUse{&expr};
+      if (!region && kind != Kind::make_exception && !protected_result) return {};
+      if ((region || protected_result) && expr.kind == Kind::region_binding)
+        return OwningOperandUse{&expr};
+      if (!region && (expr.kind == Kind::exception_binding || expr.kind == Kind::raise))
+        return OwningOperandUse{&expr};
       if (expr.kind == Kind::return_tail && supplied_group()) return {};
 
       const auto matches = [&](const ResultContract &result) {
+        if (protected_result) return result.owns_region() || result.owns_exception();
         return region ? result.owns_region() : result.owns_exception();
       };
       if (supplied_group() && (expr.kind == Kind::return_value || expr.kind == Kind::break_value)) {
@@ -5323,33 +5339,55 @@ class BodyExtraction {
         const bool returns = expr.kind == Kind::return_value;
         const auto &result = returns ? extraction_.bodies_.at(outline.supplier).instance.result : outline.here->break_result;
         if (matches(result))
-          return OwningConstructionUse{&expr, &result, returns ? HereExit::return_supplier : HereExit::break_call};
+          return OwningOperandUse{&expr, &result, returns ? HereExit::return_supplier : HereExit::break_call};
         return {};
       }
       if (expr.kind == Kind::return_value || expr.kind == Kind::return_tail ||
           (supplied_group() && expr.kind == Kind::continue_value)) {
         const auto &result = result_contract();
-        if (matches(result)) return OwningConstructionUse{&expr, &result};
+        if (matches(result)) return OwningOperandUse{&expr, &result};
       }
       return {};
     }
 
-    CheckedOperation finish_owning_construction_use(const OwningConstructionUse &use, const CheckedOperation &source) {
+    CheckedOperation finish_owning_operand_use(const OwningOperandUse &use, const CheckedOperation &source) {
       const auto &expr = *use.site;
       if (expr.kind == Kind::raise)
         return finish_throw_operand(ungrouped_expression(*expr.children.front()), source);
       if (expr.kind == Kind::region_binding) return finish_region_binding(expr, source);
       if (!use.result) return finish_exception_binding(expr, source);
+      if (source.type == Type::never) return abrupt_place();
       if (use.result->owns_region()) require_region_result(*expr.children.front(), source, *use.result->type);
-      else {
+      else
         check_exception_source(*expr.children.front(), source, *use.result->type, use.result->read_only);
-        if (source.type == Type::never) return abrupt_place();
-      }
-      // A region transfer still uses the region emitter for an abrupt constructor.
       auto operation = value_return(*use.result->type);
       operation.owns_exception_result = use.result->owns_exception();
       operation.here_exit = use.here_exit;
       return operation;
+    }
+
+    std::optional<BoundOperand> bind_protected_owner(const Expression &expr, std::vector<OperandRecipe> &recipes) {
+      if (expr.kind == Kind::grouped) {
+        const auto input = bind_protected_owner(*expr.children.front(), recipes);
+        if (!input) return {};
+        require_executable_expression(expr);
+        return finish_scalar_node(expr, recipes, {{*input}, 1});
+      }
+      if (expr.kind == Kind::make_region)
+        return bind_construction(expr, AggregateTarget::object, recipes);
+      if (expr.kind == Kind::make_exception)
+        return bind_exception_operand(expr, recipes);
+      if (expr.kind != Kind::call || expr.intrinsic || visible_local(expr.text) || visible_here_formal(expr.text) ||
+          names().native_operations.contains(expr.text)) return {};
+      const auto *selected = family(expr.text);
+      if (!selected || selected->methods.size() != 1) return {};
+      const auto &result = extraction_.declarations_.method(selected->methods.front()).result;
+      if (!result.owns_region() && !result.owns_exception()) return {};
+      require_executable_expression(expr);
+      const auto site = result.owns_region() ? CallSite::region_binding : CallSite::exception_source;
+      if (auto pending = method_operand_call(expr, site))
+        return bind_operand_call(expr, recipes, std::move(*pending));
+      return &remember(expr, call(expr, site).value());
     }
 
     CheckedOperation assert_enum(const Expression &expr, const Type &type) {
@@ -6027,6 +6065,8 @@ class BodyExtraction {
         if (method.result.owns_exception()) {
           if ((site != CallSite::exception_source && site != CallSite::deferred) ||
               method.source->c_linkage || !single_method || method.result.type->kind != Type::exception) return {};
+        } else if (site == CallSite::region_binding) {
+          if (!single_method || !method.result.owns_region() || method.source->c_linkage) return {};
         } else {
           if (site == CallSite::exception_source) return {};
           if (site != CallSite::deferred && !method.result.borrowed()) {
@@ -6655,6 +6695,10 @@ class BodyExtraction {
       CheckedOperation result;
       result.type = value.type;
       if (final && value.aggregate_value()) bind_bits_result(value.operand_type, result);
+      if (final && value.owns_exception_result) {
+        result.owns_exception_result = true;
+        result.read_only = value.read_only;
+      }
       if (final && value.view &&
           (scalar_type(value.type) || value.type == Type::null_ref ||
            (inline_aggregate_type(value.type) && declarations().bits_payload(value.type)) ||
@@ -6824,16 +6868,17 @@ class BodyExtraction {
           break;
         }
         if (pause)
-          if (const auto use = owning_construction_use(item)) {
+          if (const auto use = owning_operand_use(item)) {
             require_executable_expression(item);
             std::vector<OperandRecipe> recipes;
             const auto &input = ungrouped_expression(*item.children.front());
             const auto *initializer = item.kind == Kind::raise ? plain_throw_initializer(input) : nullptr;
             if (item.kind == Kind::raise && input.kind == Kind::call && !initializer) require_throw_call_cause(input);
-            const auto source = input.kind == Kind::make_region
-                ? bind_construction(input, AggregateTarget::object, recipes) : bind_exception_operand(input, recipes, initializer);
+            const auto source = input.kind == Kind::try_scope ? bind_scalar_value(input, recipes)
+                : input.kind == Kind::make_region ? bind_construction(input, AggregateTarget::object, recipes)
+                : bind_exception_operand(input, recipes, initializer);
             if (const auto *ready = std::get_if<const CheckedOperation *>(&source)) {
-              op = remember(item, finish_owning_construction_use(*use, **ready));
+              op = remember(item, finish_owning_operand_use(*use, **ready));
               if (op.type == Type::never) break;
               continue;
             }
@@ -6970,14 +7015,23 @@ class BodyExtraction {
           }
           std::optional<BoundOperand> value;
           const auto &operand = ungrouped_expression(item);
+          if (!intermediate && !discard_iteration_result) {
+            const auto *protected_arm = std::get_if<ProtectedBlock>(&blocks_.back().exit);
+            if (protected_arm && protected_arm->statement->kind == Kind::try_scope &&
+                (protected_arm->clause == 0 ||
+                 protected_arm->statement->children[protected_arm->clause]->kind == Kind::handler))
+              value = bind_protected_owner(item, recipes);
+          }
           const bool scope_value = !intermediate && !discard_iteration_result && !procedure_statement &&
               !(supplied_group() && &expr == form_.body.get()) && implicit_scope_call(operand);
-          if (operand_statement(item) || (!intermediate && scalar_operator(operand)) || scope_value ||
-              (discards_initializer_tail(item) && scalar_recipe_site(statement)))
-            value = bind_scalar_value(item, recipes);
-          else if (auto call = operand_invocation(item)) {
-            require_executable_expression(item);
-            value = bind_operand_call(item, recipes, std::move(*call));
+          if (!value) {
+            if (operand_statement(item) || (!intermediate && scalar_operator(operand)) || scope_value ||
+                (discards_initializer_tail(item) && scalar_recipe_site(statement)))
+              value = bind_scalar_value(item, recipes);
+            else if (auto call = operand_invocation(item)) {
+              require_executable_expression(item);
+              value = bind_operand_call(item, recipes, std::move(*call));
+            }
           }
           if (value) {
             if (const auto *ready = std::get_if<const CheckedOperation *>(&*value)) {
@@ -7499,7 +7553,7 @@ class BodyExtraction {
     struct CompletedCaseResult { CaseResult result; };
     struct CompletedScopeInitializer { Type type; };
     struct CompletedStatement { Type type; };
-    using AppliedValue = std::variant<Local, const CheckedOperation *, Type, OwningConstructionUse, CompletedConditionalTest,
+    using AppliedValue = std::variant<Local, const CheckedOperation *, Type, OwningOperandUse, CompletedConditionalTest,
                                       CompletedStatement, DeferredStatement, CompletedRangeBound,
                                       CompletedCaseSubject, CompletedCaseGuard, CompletedCaseResult, CompletedScopeInitializer>;
 
@@ -7751,7 +7805,7 @@ class BodyExtraction {
         const auto &contract = continuation.context.sealed_result_ ? *continuation.context.sealed_result_ : body.instance.result;
         return bind_borrowed_return(body, contract, *returned, body.instance.operations.at(pending.expression.back().site));
       }
-      if (const auto *use = std::get_if<OwningConstructionUse>(&pending.consumer)) return *use;
+      if (const auto *use = std::get_if<OwningOperandUse>(&pending.consumer)) return *use;
       const auto *local = std::get_if<LocalDeclaration>(&pending.consumer);
       if (!local) {
         const auto &contract = continuation.context.sealed_result_ ? *continuation.context.sealed_result_ : body.instance.result;
@@ -7802,9 +7856,9 @@ class BodyExtraction {
       const auto &pending = continuation.pending;
       const auto &cursor = frame.blocks_.back();
       const bool final = cursor.next_statement == cursor.block->children.size();
-      if (const auto *use = std::get_if<OwningConstructionUse>(&applied)) {
+      if (const auto *use = std::get_if<OwningOperandUse>(&applied)) {
         const auto &source = frame.body_.instance.operations.at(pending.expression.back().site);
-        const auto &result = frame.remember(*use->site, frame.finish_owning_construction_use(*use, source));
+        const auto &result = frame.remember(*use->site, frame.finish_owning_operand_use(*use, source));
         if (final || result.type == Type::never) return frame.collect_blocks(frame.statement_result(result, final));
         return frame.collect_blocks();
       }
@@ -8183,6 +8237,8 @@ class BodyExtraction {
             const auto &contract = result_contract();
             const auto &source = body_.instance.operations.at(outer->children.front().get());
             CheckedOperation end;
+            if (const auto use = owning_operand_use(*outer))
+              return remember(*outer, finish_owning_operand_use(*use, source));
             if (contract.borrowed() && (scalar_type(source.type) || inline_aggregate_type(source.type))) {
               const BorrowedReturn returned{outer, borrowed_result_owner(contract, outer->at)};
               end.type = bind_borrowed_return(body_, contract, returned, source);

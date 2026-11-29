@@ -695,11 +695,14 @@ class LLVMEmission {
   void release_failure_owner(llvm::IRBuilder<> &builder, llvm::Value *owner) {
     if (owner) builder.CreateCall(runtime("cod_lang_release_exception_region", builder.getVoidTy(), {builder.getPtrTy()}), {owner});
   }
-  void release_result_owner(llvm::Value *owner) {
+  void release_result_owner(llvm::Value *owner, bool region) {
     if (!owner) return;
-    if (result_mode_ == ResultMode::owned_region)
+    if (region)
       b_.CreateCall(runtime("cod_lang_region_release", b_.getVoidTy(), {b_.getPtrTy()}), {owner});
     else release_failure_owner(b_, owner);
+  }
+  void release_result_owner(llvm::Value *owner) {
+    release_result_owner(owner, result_mode_ == ResultMode::owned_region);
   }
   llvm::Value *exception_storage(llvm::Value *owner) {
     return b_.CreateCall(runtime("cod_lang_exception_storage", b_.getPtrTy(), {b_.getPtrTy()}), {owner});
@@ -3278,17 +3281,14 @@ class LLVMEmission {
 
     return owner;
   }
+  llvm::Value *emit_region_source(const Expression &written) {
+    const auto &source = ungrouped_expression(written);
+    if (source.kind == Expression::Kind::make_region) return construct_region(source);
+    auto *value = emit_expression(source);
+    return reachable() ? view_address(value) : nullptr;
+  }
   llvm::Value *acquire_region(const Expression &binding) {
-    const auto *initializer = binding.children.front().get();
-    while (initializer->kind == Expression::Kind::grouped) initializer = initializer->children.front().get();
-    llvm::Value *owner;
-    if (initializer->kind == Expression::Kind::make_region) {
-      owner = construct_region(*initializer);
-    } else {
-      auto *result = emit_expression(*initializer);
-      if (!reachable()) return nullptr;
-      owner = b_.CreateIntToPtr(b_.CreateExtractValue(result, 0), b_.getPtrTy());
-    }
+    auto *owner = emit_region_source(*binding.children.front());
     if (!reachable()) return nullptr;
     const auto holder = checked_.at(&binding).region_holder.value();
     const auto action = std::ranges::find_if(scope_->actions, [&](const auto &entry) {
@@ -3329,6 +3329,21 @@ class LLVMEmission {
       return {};
     }
     if (!fact.owns_exception_result) throw std::logic_error("unchecked owning exception source");
+    if (expr.kind == Expression::Kind::block) {
+      for (const auto &item : std::span(expr.children).first(expr.children.size() - 1)) {
+        emit_expression(*item, Projection::value, true);
+        if (!reachable()) return {};
+      }
+      return emit_exception_source(*expr.children.back(), destination);
+    }
+    if (expr.kind == Expression::Kind::try_scope) {
+      auto *owner = slot(b_.getPtrTy(), "exception.try.result");
+      auto *value = emit_finally(expr, Projection::value, false, owner);
+      if (!reachable()) return {};
+      if (destination && *destination != fact.type)
+        value = b_.CreateInsertValue(value, b_.getInt32(tag(*destination)), 1);
+      return {value, take_pointer(b_, owner)};
+    }
     std::vector<llvm::Value *> current_owners;
     const auto arguments = prepare_arguments(expr, nullptr, &current_owners);
     if (!reachable()) return {};
@@ -3462,7 +3477,8 @@ class LLVMEmission {
     caught_exceptions_.erase(place);
     control_ = catching.parent;
   }
-  llvm::Value *emit_finally(const Expression &expr, Projection projection, bool discard = false) {
+  llvm::Value *emit_finally(const Expression &expr, Projection projection, bool discard = false,
+                            llvm::Value *exception_destination = nullptr) {
     const auto &result = checked_.at(&expr);
     const bool read = carries_value(projection);
     const bool keeps_result = !discard && result.type != Type::never;
@@ -3470,11 +3486,27 @@ class LLVMEmission {
     // A value arm can name storage that is modified or released by cleanup.
     // Keep its complete bits in this invocation until the try can deliver.
     auto *bits = keeps_result && result.aggregate_value() ? slot(inline_layout(result.type), "try.bits") : nullptr;
-    auto *saved = keeps_result && !bits
+    const bool region = result.operand_type.kind == Type::region && result.operand_type.owned;
+    auto *pending_owner = region || result.owns_exception_result ? slot(b_.getPtrTy(), "try.owner") : nullptr;
+    if (pending_owner) b_.CreateStore(null_pointer(), pending_owner);
+    auto *saved = keeps_result && !bits && !region
         ? slot(read && !aggregate ? scalar_ : static_cast<llvm::Type *>(b_.getPtrTy()), "try.value") : nullptr;
     Control guarded{control_, block("try.completed")};
     control_ = &guarded;
     const auto save_arm = [&](const Expression &arm) {
+      if (pending_owner) {
+        if (region) {
+          auto *owner = emit_region_source(arm);
+          if (reachable()) b_.CreateStore(owner, pending_owner);
+        } else {
+          const auto prepared = emit_exception_source(arm, &result.operand_type);
+          if (reachable()) {
+            b_.CreateStore(prepared.owner, pending_owner);
+            if (saved) b_.CreateStore(prepared.value, saved);
+          }
+        }
+        return;
+      }
       if (!keeps_result) {
         emit_expression(arm, Projection::value, true);
         return;
@@ -3523,10 +3555,21 @@ class LLVMEmission {
     b_.SetInsertPoint(handled);
     if (finalizer) complete_cleanup([&] { emit_expression(*finalizer); });
     auto *done = block("try.continue");
-    b_.CreateCondBr(b_.CreateICmpEQ(load(completion_.kind), b_.getInt8(0)), done, control_->exit);
+    auto *normal = b_.CreateICmpEQ(load(completion_.kind), b_.getInt8(0));
+    llvm::Value *owner = nullptr;
+    if (pending_owner) {
+      owner = take_pointer(b_, pending_owner);
+      release_result_owner(keeps_result ? b_.CreateSelect(normal, null_pointer(), owner) : owner, region);
+    }
+    b_.CreateCondBr(normal, done, control_->exit);
     b_.SetInsertPoint(done);
     if (result.type == Type::never) { b_.CreateUnreachable(); return nullptr; }
     if (discard) return read ? empty_scalar() : null_pointer();
+    if (region) return pack_address(owner);
+    if (pending_owner) {
+      if (!exception_destination) throw std::logic_error("owning exception try has no destination");
+      b_.CreateStore(owner, exception_destination);
+    }
     return bits ? bits : load(saved);
   }
   void emit_group_defer_clause(const Expression &expr, llvm::Value *failure,
@@ -4297,7 +4340,8 @@ class LLVMEmission {
         const auto &input = ungrouped_expression(operand);
         const auto &result = checked_.at(&input);
         if (result.owns_exception_result) return discard_exception(input);
-        emit_expression(input, result_source(result));
+        const bool discards_owner = result.type.kind == Type::region && result.type.owned;
+        emit_expression(input, result_source(result), discards_owner);
         return reachable() ? empty_scalar() : nullptr;
       }
     }
@@ -4619,7 +4663,7 @@ class LLVMEmission {
         result_owner = prepared.owner;
         value = prepared.value;
       } else if (region_result) {
-        result_owner = construct_region(ungrouped_expression(*expr.children.front()));
+        result_owner = emit_region_source(*expr.children.front());
         if (!reachable()) return nullptr;
       } else if (!expr.children.empty() && inline_aggregate_type(fact.operand_type) && !fact.borrowed_result) {
         const auto &source = *expr.children.front();
@@ -4747,6 +4791,13 @@ class LLVMEmission {
     }
     case K::region_binding:
       return acquire_region(expr);
+    case K::make_region: {
+      auto *owner = construct_region(expr);
+      if (!reachable()) return nullptr;
+      if (!discard) return pack_address(owner);
+      release_result_owner(owner, true);
+      return empty_scalar();
+    }
     case K::exception_binding:
       return receive_exception_holder(expr);
     case K::make_exception:
@@ -4907,7 +4958,7 @@ class LLVMEmission {
       raise_exception(value, owner);
       return nullptr;
     }
-    case K::try_scope: return emit_finally(expr, projection, discard);
+    case K::try_scope: return emit_finally(expr, projection, discard || fact.owns_exception_result);
     case K::deferred: {
       if (fact.type == Type::never)
         return emit_expression(*expr.children.front(), Projection::value, true);
