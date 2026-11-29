@@ -1174,6 +1174,10 @@ class BodyExtraction {
       const Expression *statement;
       const Expression *range;
     };
+    struct TrySite {
+      const Expression *statement;
+      const Expression *attempt;
+    };
     struct RangeBound {
       RangeSite site;
       std::optional<Type> lower;
@@ -1187,7 +1191,8 @@ class BodyExtraction {
       std::vector<OperandRecipe> expression;
     };
     struct BlockPause {
-      std::variant<std::monostate, PendingValue, const Expression *, ConditionalStatement, RangeSite, CaseStatement> next;
+      std::variant<std::monostate, PendingValue, const Expression *, ConditionalStatement, RangeSite, TrySite,
+                   CaseStatement> next;
       size_t next_statement = 0;
     };
     struct ProtectedBlock {
@@ -1196,6 +1201,7 @@ class BodyExtraction {
       size_t clause = 0;
       bool terminates = false;
       std::optional<SymbolBindings> registration_supplies = {};
+      const Expression *outer_statement = nullptr;
     };
     struct ConditionalBlock {
       ConditionalStatement statement;
@@ -6752,10 +6758,14 @@ class BodyExtraction {
             pause->next_statement = i + 1;
             break;
           }
+          if (expression.kind == Kind::try_scope && expression.binding != "fallback") {
+            pause->next = TrySite{&item, &expression};
+            pause->next_statement = i + 1;
+            break;
+          }
         }
         if (pause && (ordinary_block(item) ||
-                      (item.kind == Kind::deferred && item.children.front()->kind == Kind::block && !supplied_group()) ||
-                      (item.kind == Kind::try_scope && item.binding != "fallback"))) {
+                      (item.kind == Kind::deferred && item.children.front()->kind == Kind::block && !supplied_group()))) {
           pause->next = &item;
           pause->next_statement = i + 1;
           break;
@@ -7981,7 +7991,8 @@ class BodyExtraction {
         supplied_ = std::move(*state.registration_supplies);
         return &remember(statement, deferred_registration());
       }
-      return &remember(statement, protected_result(std::move(state)));
+      const auto &outer = state.outer_statement ? *state.outer_statement : statement;
+      return &remember_wrapped_statement(outer, statement, protected_result(std::move(state)));
     }
 
     void enter_conditional_block(ConditionalStatement condition) {
@@ -8062,14 +8073,19 @@ class BodyExtraction {
       return finish_conditional_statement(condition, result, final);
     }
 
-    const CheckedOperation &remember_range(RangeSite site, CheckedOperation op) {
-      const auto &range = remember(*site.range, std::move(op));
-      for (auto *wrapper = site.statement; wrapper != site.range; wrapper = wrapper->children.front().get()) {
+    const CheckedOperation &remember_wrapped_statement(const Expression &statement, const Expression &inner,
+                                                       CheckedOperation op) {
+      const auto &result = remember(inner, std::move(op));
+      for (auto *wrapper = &statement; wrapper != &inner; wrapper = wrapper->children.front().get()) {
         CheckedOperation outer;
-        outer.type = range.type;
+        outer.type = result.type;
         remember(*wrapper, std::move(outer));
       }
-      return body_.instance.operations.at(site.statement);
+      return body_.instance.operations.at(&statement);
+    }
+
+    const CheckedOperation &remember_range(RangeSite site, CheckedOperation op) {
+      return remember_wrapped_statement(*site.statement, *site.range, std::move(op));
     }
 
     std::optional<CheckedOperation> start_range(RangeSite site, CheckedOperation header) {
@@ -8128,12 +8144,19 @@ class BodyExtraction {
             end = start_range(*range, std::move(std::get<CheckedOperation>(progress)));
             continue;
           }
+          if (const auto *attempt = std::get_if<TrySite>(&pause.next)) {
+            for (auto *site = attempt->statement; ; site = site->children.front().get()) {
+              require_executable_expression(*site);
+              if (site == attempt->attempt) break;
+            }
+            ProtectedBlock state{attempt->attempt, supplied_};
+            state.outer_statement = attempt->statement;
+            enter_protected_block(std::move(state));
+            continue;
+          }
           if (const auto *site = std::get_if<const Expression *>(&pause.next)) {
             const auto *nested = *site;
-            if (nested->kind == Kind::try_scope) {
-              require_executable_expression(*nested);
-              enter_protected_block({nested, supplied_});
-            } else if (nested->kind == Kind::deferred) {
+            if (nested->kind == Kind::deferred) {
               require_executable_expression(*nested);
               enter_deferred_block(*nested);
             } else enter_block(*nested, active.discard_result);
