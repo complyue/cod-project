@@ -3467,8 +3467,13 @@ class LLVMEmission {
     Control guarded{control_, block("try.completed")};
     control_ = &guarded;
     auto *saved = slot(read ? scalar_ : static_cast<llvm::Type *>(b_.getPtrTy()), "try.value");
-    auto *value = emit_expression(*expr.children[0], projection, discard);
-    if (reachable()) { b_.CreateStore(read && discard ? empty_scalar() : value, saved); b_.CreateBr(guarded.exit); }
+    const auto save_arm = [&](const Expression &arm) {
+      auto *value = projection == Projection::value ? emit_joined_bits(expr, arm, discard)
+                                                    : emit_expression(arm, projection, discard);
+      if (reachable()) b_.CreateStore(read && discard ? empty_scalar() : value, saved);
+    };
+    save_arm(*expr.children[0]);
+    if (reachable()) b_.CreateBr(guarded.exit);
     b_.SetInsertPoint(guarded.exit);
     control_ = guarded.parent;
     auto *handled = block("try.handled"), *dispatch = block("catch.dispatch");
@@ -3493,8 +3498,7 @@ class LLVMEmission {
       b_.SetInsertPoint(selected);
       auto *owner = owned_failures_ ? take_pointer(b_, completion_.failure_owner) : nullptr;
       emit_selected_catch(handler, ordinary, tip, owner, handled, [&] {
-        auto *result = emit_expression(*handler.children.front(), projection, discard);
-        if (reachable()) b_.CreateStore(read && discard ? empty_scalar() : result, saved);
+        save_arm(*handler.children.front());
       });
       b_.SetInsertPoint(next);
     }
@@ -3504,8 +3508,8 @@ class LLVMEmission {
     auto *done = block("try.continue");
     b_.CreateCondBr(b_.CreateICmpEQ(load(completion_.kind), b_.getInt8(0)), done, control_->exit);
     b_.SetInsertPoint(done);
-    if (read && discard) return empty_scalar();
     if (checked_.at(&expr).type == Type::never) { b_.CreateUnreachable(); return nullptr; }
+    if (read && discard) return empty_scalar();
     auto *result = load(saved);
     return result;
   }

@@ -408,13 +408,21 @@ class BodyExtraction {
     std::variant<const CheckedOperation *, std::vector<OperandRecipe>> subject;
     LexicalContext context;
   };
+  struct TryOperand {
+    LexicalContext context;
+  };
   struct OperandRecipe {
     const Expression *site;
     std::variant<ScopeResultUse, ScalarOperands, OperandCall, IndexedPlace, FieldProjection, CStringAssertion,
                  PreparedMembership,
                  PreparedWrite, WriteOperands, PreparedFieldInitializer, PreparedTextInitializer, PreparedConstruction,
                  PreparedTextOperation,
-                 std::unique_ptr<CaseOperand>> inputs;
+                 std::unique_ptr<CaseOperand>, std::unique_ptr<TryOperand>> inputs;
+
+    bool lexical_fragment() const {
+      return std::holds_alternative<std::unique_ptr<CaseOperand>>(inputs) ||
+          std::holds_alternative<std::unique_ptr<TryOperand>>(inputs);
+    }
   };
   struct ConstructionBinding {
     std::vector<OperandRecipe> &recipes;
@@ -1199,9 +1207,11 @@ class BodyExtraction {
       const Expression *statement;
       SymbolBindings incoming;
       size_t clause = 0;
-      bool terminates = false;
+      std::vector<const CheckedOperation *> normal_arms = {};
+      bool finalizer_abrupt = false;
       std::optional<SymbolBindings> registration_supplies = {};
       const Expression *outer_statement = nullptr;
+      size_t patterns_before = 0;
     };
     struct ConditionalBlock {
       ConditionalStatement statement;
@@ -1217,9 +1227,9 @@ class BodyExtraction {
       bool enclosing_repetition;
       std::optional<bool> body_terminates;
     };
-    struct CaseOperandBoundary {};
+    struct OperandBoundary {};
     using BlockExit = std::variant<std::monostate, ProtectedBlock, ConditionalBlock, RangeBlock, CaseBlock,
-                                   CaseOperandBoundary>;
+                                   OperandBoundary>;
     struct BlockCursor {
       const Expression *block;
       size_t next_statement = 0;
@@ -4572,29 +4582,44 @@ class BodyExtraction {
       return *clause.children.front();
     }
 
-    void leave_protected_clause(ProtectedBlock &state, const Expression &body, const Type &type,
-                                 bool discard_result = false) {
+    void leave_protected_clause(ProtectedBlock &state, const CheckedOperation &result, bool discard_result = false) {
       const auto &clause = *state.statement->children[state.clause];
       const bool handler = state.clause != 0 && clause.kind != Kind::block;
-      if (state.clause == 0 || handler)
-        expect(discard_result || type == Type::never || type == Type::void_type, body.at,
-               "seed needs an effect-only protected body");
-      const bool terminates = type == Type::never;
+      if (!discard_result) {
+        if (state.clause == 0 || handler) {
+          if (result.type != Type::never) state.normal_arms.push_back(&result);
+        } else state.finalizer_abrupt = result.type == Type::never;
+      }
       if (state.clause == 0) {
         if (state.statement->children.size() > 1) --protected_depth_;
-        state.terminates = terminates;
-      } else if (handler) {
-        leave_catch();
-        state.terminates &= terminates;
-      } else state.terminates |= terminates;
+      } else if (handler) leave_catch();
       ++state.clause;
+    }
+
+    static CheckedOperation complete_protected_result(const ProtectedBlock &state) {
+      CheckedOperation result;
+      result.type = Type::never;
+      for (const auto *arm : state.normal_arms) {
+        expect(arm->type == Type::void_type || scalar_type(arm->type), state.statement->at,
+               "seed needs void or scalar protected results");
+        if (result.type == Type::never) {
+          result.type = arm->type;
+          if (arm->view) preserve_view(result, *arm);
+        } else {
+          expect(result.type == arm->type, state.statement->at, "seed needs compatible protected results");
+          if (scalar_type(result.type)) {
+            const bool projects_value = result.scalar_value_join;
+            result = scalar_conditional(*state.statement, result, *arm);
+            result.scalar_value_join |= projects_value;
+          }
+        }
+      }
+      return state.finalizer_abrupt ? abrupt_place() : result;
     }
 
     CheckedOperation protected_result(ProtectedBlock state) {
       supplied_ = std::move(state.incoming);
-      CheckedOperation op;
-      if (state.terminates) op.type = Type::never;
-      return op;
+      return complete_protected_result(state);
     }
 
     CheckedOperation try_statement(const Expression &expr) {
@@ -4603,9 +4628,9 @@ class BodyExtraction {
       while (state.clause < expr.children.size()) {
         const auto &body = enter_protected_clause(state);
         const auto &result = deferred ? extract_discarded_defer(body) : extract(body);
-        leave_protected_clause(state, body, result.type, deferred);
+        leave_protected_clause(state, result, deferred);
       }
-      return protected_result(std::move(state));
+      return deferred ? CheckedOperation{} : protected_result(std::move(state));
     }
 
     void require_defer_registration(const Expression &expr) const {
@@ -5806,7 +5831,7 @@ class BodyExtraction {
         return false;
       const auto &operand = ungrouped_expression(*expr.children.front());
       return operand.kind == Kind::index || pending_field_site(operand) || c_string_assertion_site(operand) ||
-          operand.kind == Kind::make_exception ||
+          operand.kind == Kind::make_exception || operand.kind == Kind::try_scope ||
           transfer_expression(operand) ||
           constructor_operands(operand) || sum_ctor_site(operand) || rebind_recipe_site(operand) || augmented_transfer(operand) ||
           (operand.kind == Kind::binary && identity_operation(operand.text)) ||
@@ -5824,7 +5849,8 @@ class BodyExtraction {
 
     bool scalar_recipe_site(const Expression &expr) const {
       const auto &value = ungrouped_expression(expr);
-      return value.kind == Kind::case_expression || value.kind == Kind::membership || scalar_operator(value) ||
+      return value.kind == Kind::case_expression || value.kind == Kind::try_scope || value.kind == Kind::membership ||
+          scalar_operator(value) ||
           implicit_scope_call(value) || operand_statement(value) ||
           (value.kind == Kind::call && !value.children.empty());
     }
@@ -5836,7 +5862,7 @@ class BodyExtraction {
     bool loan_recipe_site(const Expression &expr) const {
       const auto &value = ungrouped_expression(expr);
       return value.kind == Kind::call || pending_field_site(value) || constructor_operands(value) ||
-          c_string_assertion_site(value);
+          c_string_assertion_site(value) || value.kind == Kind::try_scope;
     }
 
     static bool braced_construction_site(const Expression &expr) {
@@ -6432,6 +6458,10 @@ class BodyExtraction {
         recipes.push_back({&expr, std::move(selection)});
         return recipes.size() - 1;
       }
+      if (expr.kind == Kind::try_scope) {
+        recipes.push_back({&expr, std::make_unique<TryOperand>(TryOperand{*this})});
+        return recipes.size() - 1;
+      }
       if (implicit_scope_call(expr)) {
         recipes.push_back({&expr, ScopeResultUse{call_full_scope(expr)}});
         return recipes.size() - 1;
@@ -6751,6 +6781,7 @@ class BodyExtraction {
         const auto &item = *expr.children[i];
         require_return_destination(item);
         const auto &statement = item.kind == Kind::return_tail ? *item.children.front() : item;
+        const bool procedure_statement = form_.ordinary_procedure() && &expr == form_.body.get();
         if (pause) {
           const auto &expression = ungrouped_expression(statement);
           if (expression.kind == Kind::range_for) {
@@ -6927,7 +6958,10 @@ class BodyExtraction {
             }
           }
           std::optional<BoundOperand> value;
-          if (operand_statement(item) || (!intermediate && scalar_operator(ungrouped_expression(item))) ||
+          const auto &operand = ungrouped_expression(item);
+          const bool scope_value = !intermediate && !discard_iteration_result && !procedure_statement &&
+              !(supplied_group() && &expr == form_.body.get()) && implicit_scope_call(operand);
+          if (operand_statement(item) || (!intermediate && scalar_operator(operand)) || scope_value ||
               (discards_initializer_tail(item) && scalar_recipe_site(statement)))
             value = bind_scalar_value(item, recipes);
           else if (auto call = operand_invocation(item)) {
@@ -6946,7 +6980,6 @@ class BodyExtraction {
           }
         }
         const auto ordinal = pending_patterns_.size();
-        const bool procedure_statement = form_.ordinary_procedure() && &expr == form_.body.get();
         if ((intermediate || discard_iteration_result || procedure_statement) && implicit_scope_call(item)) {
           require_executable_expression(item);
           call_full_scope(item);
@@ -7444,18 +7477,19 @@ class BodyExtraction {
       std::optional<ReturnPatternCursor> return_patterns;
     };
 
-    struct FinishedCaseOperand {
+    struct FinishedOperandBlock {
       std::vector<ValueReturn> guarded_returns;
     };
-    using BodyBinding = std::variant<std::monostate, ValueContinuation, PendingReturnBindings, FinishedCaseOperand>;
+    using BodyBinding = std::variant<std::monostate, ValueContinuation, PendingReturnBindings, FinishedOperandBlock>;
     struct CompletedRangeBound { RangeBound bound; Type type; };
     struct CompletedConditionalTest { bool abrupt; };
     struct CompletedCaseSubject { CaseStatement selection; Type type; };
     struct CompletedCaseGuard { bool abrupt; };
     struct CompletedCaseResult { CaseResult result; };
     struct CompletedScopeInitializer { Type type; };
+    struct CompletedStatement { Type type; };
     using AppliedValue = std::variant<Local, const CheckedOperation *, Type, OwningConstructionUse, CompletedConditionalTest,
-                                      StatementValue, DeferredStatement, CompletedRangeBound,
+                                      CompletedStatement, DeferredStatement, CompletedRangeBound,
                                       CompletedCaseSubject, CompletedCaseGuard, CompletedCaseResult, CompletedScopeInitializer>;
 
     static const BoundCase *requested_case_result(const ValueContinuation &continuation) {
@@ -7474,7 +7508,7 @@ class BodyExtraction {
       static_cast<LexicalContext &>(frame) = std::move(operand.context);
       // Finish at the case result within the original invocation. The
       // boundary has no source statements or lexical scope of its own.
-      frame.blocks_.push_back({&site, site.children.size(), false, CaseOperandBoundary{}});
+      frame.blocks_.push_back({&site, site.children.size(), false, OperandBoundary{}});
       const CaseStatement selection{&site, &site, nullptr, 0, {}, true};
       if (auto *recipes = std::get_if<std::vector<OperandRecipe>>(&operand.subject))
         return frame.suspend_value(PendingValue{selection, std::move(*recipes)});
@@ -7484,6 +7518,15 @@ class BodyExtraction {
       if (auto waiting = frame.advance_case(frame.collect_case_statement(selection, subject, true), true, end))
         return frame.suspend_value(std::move(*waiting));
       return frame.collect_blocks(std::move(end));
+    }
+
+    static BodyBinding collect_try_operand(BodyExtraction &extraction, size_t id, const Expression &site,
+                                           TryOperand operand) {
+      Frame frame(extraction, id, true);
+      static_cast<LexicalContext &>(frame) = std::move(operand.context);
+      frame.blocks_.push_back({&site, site.children.size(), false, OperandBoundary{}});
+      frame.enter_protected_block({&site, frame.supplied_});
+      return frame.collect_blocks();
     }
 
     static std::vector<CompletedOperand> complete_operand_recipes(const BodyExtraction &extraction, const BoundBody &body,
@@ -7504,13 +7547,15 @@ class BodyExtraction {
           operand.type = results.at(method).operand_type();
           const bool initializer = pending.expression.size() == 1 &&
               std::holds_alternative<LocalDeclaration>(pending.consumer);
-          expect(scalar_type(operand.type) || operand.type == Type::never, site.at, initializer
+          const bool void_statement = operand.type == Type::void_type &&
+              std::holds_alternative<StatementValue>(pending.consumer);
+          expect(scalar_type(operand.type) || operand.type == Type::never || void_statement, site.at, initializer
                  ? "seed needs an independently completing scalar result for this local initializer"
                  : "seed needs an independently completing scalar result for this operand");
           values.push_back({std::move(operand)});
           continue;
         }
-        if (std::holds_alternative<std::unique_ptr<CaseOperand>>(recipe.inputs))
+        if (recipe.lexical_fragment())
           values.push_back({body.instance.operations.at(&site)});
         else if (const auto *call = std::get_if<OperandCall>(&recipe.inputs))
           values.push_back(complete_operand_call(extraction, extraction.owner_facts(body), site, *call, caller, read, true));
@@ -7657,10 +7702,8 @@ class BodyExtraction {
       const auto type = values.back().operation.type;
       for (size_t i = 0; i < pending.expression.size(); ++i) {
         const auto &recipe = pending.expression[i];
-        // Scope operands get their call rows in the ABI adapter. The case
-        // fragment already published its original expression's row.
-        if (std::holds_alternative<ScopeResultUse>(recipe.inputs) ||
-            std::holds_alternative<std::unique_ptr<CaseOperand>>(recipe.inputs)) continue;
+        // The ABI adapter and lexical fragments own these operation rows.
+        if (std::holds_alternative<ScopeResultUse>(recipe.inputs) || recipe.lexical_fragment()) continue;
         const TextPolicyCall *policy = nullptr;
         if (const auto *write = std::get_if<WriteOperands>(&recipe.inputs)) policy = &write->policy;
         else if (const auto *field = std::get_if<PreparedTextInitializer>(&recipe.inputs)) policy = &field->policy;
@@ -7687,7 +7730,7 @@ class BodyExtraction {
         return CompletedCaseSubject{*selection, type};
       if (const auto *guard = std::get_if<CaseGuard>(&pending.consumer))
         return CompletedCaseGuard{check_case_guard(guard->expression(), type)};
-      if (std::holds_alternative<StatementValue>(pending.consumer)) return StatementValue{};
+      if (std::holds_alternative<StatementValue>(pending.consumer)) return CompletedStatement{type};
       if (const auto *deferred = std::get_if<DeferredStatement>(&pending.consumer)) return *deferred;
       if (const auto *range = std::get_if<RangeBound>(&pending.consumer)) return CompletedRangeBound{*range, type};
       if (const auto *returned = std::get_if<ConstructedReturn>(&pending.consumer))
@@ -7765,10 +7808,15 @@ class BodyExtraction {
         if (result.type == Type::never) return frame.collect_blocks(std::move(result));
         return frame.collect_blocks();
       }
-      if (std::holds_alternative<StatementValue>(applied)) {
-        const auto &operation = frame.body_.instance.operations.at(pending.expression.back().site);
-        if (final || operation.type == Type::never)
+      if (const auto *statement = std::get_if<CompletedStatement>(&applied)) {
+        if (final || statement->type == Type::never) {
+          const auto &value = pending.expression.back();
+          CheckedOperation scope_result;
+          scope_result.type = statement->type;
+          const auto &operation = std::holds_alternative<ScopeResultUse>(value.inputs) ? scope_result
+              : frame.body_.instance.operations.at(value.site);
           return frame.collect_blocks(frame.statement_result(operation, final));
+        }
         return frame.collect_blocks();
       }
       if (const auto *test = std::get_if<CompletedConditionalTest>(&applied)) {
@@ -7976,9 +8024,9 @@ class BodyExtraction {
       enter_protected_block(std::move(state));
     }
 
-    const CheckedOperation *finish_protected_block(ProtectedBlock state, const Expression &block, const Type &type) {
+    const CheckedOperation *finish_protected_block(ProtectedBlock state, const CheckedOperation &result) {
       const bool deferred = state.statement->kind == Kind::deferred;
-      leave_protected_clause(state, block, type, deferred);
+      leave_protected_clause(state, result, deferred);
       if (state.clause < state.statement->children.size()) {
         enter_protected_block(std::move(state));
         return nullptr;
@@ -7991,8 +8039,7 @@ class BodyExtraction {
         supplied_ = std::move(*state.registration_supplies);
         return &remember(statement, deferred_registration());
       }
-      const auto &outer = state.outer_statement ? *state.outer_statement : statement;
-      return &remember_wrapped_statement(outer, statement, protected_result(std::move(state)));
+      return &remember(statement, protected_result(std::move(state)));
     }
 
     void enter_conditional_block(ConditionalStatement condition) {
@@ -8111,8 +8158,32 @@ class BodyExtraction {
         return finish_conditional_block(std::move(*condition), result, final);
       if (auto *range = std::get_if<RangeBlock>(&finished.exit))
         statement = finish_range_block(std::move(*range), result.type);
-      else if (auto *state = std::get_if<ProtectedBlock>(&finished.exit))
-        statement = finish_protected_block(std::move(*state), *finished.block, result.type);
+      else if (auto *state = std::get_if<ProtectedBlock>(&finished.exit)) {
+        const auto *outer = state->outer_statement;
+        const auto *attempt = state->statement;
+        const auto patterns_before = state->patterns_before;
+        statement = finish_protected_block(std::move(*state), result);
+        if (statement && outer && outer != attempt) {
+          const bool tail = outer->kind == Kind::return_tail;
+          for (auto *group = tail ? outer->children.front().get() : outer;
+               group != attempt; group = group->children.front().get())
+            remember(*group, grouped_result(*statement));
+          if (tail) {
+            const auto &contract = result_contract();
+            CheckedOperation end;
+            if (contract.borrowed() && scalar_type(statement->type)) {
+              const BorrowedReturn returned{outer, borrowed_result_owner(contract, outer->at)};
+              end.type = bind_borrowed_return(body_, contract, returned,
+                  body_.instance.operations.at(outer->children.front().get()));
+              return end;
+            }
+            const bool guarded = !contract.type && (result_guarded_ || patterns_before != pending_patterns_.size());
+            end.type = bind_scalar_return(body_, contract, {outer, guarded}, statement->type, guarded_returns_);
+            return end;
+          }
+          statement = &body_.instance.operations.at(outer);
+        }
+      }
       if (statement) return statement_result(*statement, final);
       return {};
     }
@@ -8151,6 +8222,7 @@ class BodyExtraction {
             }
             ProtectedBlock state{attempt->attempt, supplied_};
             state.outer_statement = attempt->statement;
+            state.patterns_before = pending_patterns_.size();
             enter_protected_block(std::move(state));
             continue;
           }
@@ -8167,10 +8239,10 @@ class BodyExtraction {
 
         auto finished = std::move(active);
         blocks_.pop_back();
-        if (std::holds_alternative<CaseOperandBoundary>(finished.exit)) {
+        if (std::holds_alternative<OperandBoundary>(finished.exit)) {
           expect(pending_patterns_.empty(), finished.block->at,
-                 "seed needs an independent result contract for a return pattern in a case operand");
-          return FinishedCaseOperand{std::move(guarded_returns_)};
+                 "seed needs an independent result contract for a return pattern in a case or try operand");
+          return FinishedOperandBlock{std::move(guarded_returns_)};
         }
         scopes_.pop_back();
         if (blocks_.empty() && return_patterns_) {
@@ -8185,7 +8257,7 @@ class BodyExtraction {
         const auto &result = remember(*finished.block, std::move(*end));
         if (blocks_.empty()) {
           if (auto *action = std::get_if<ProtectedBlock>(&finished.exit)) {
-            finish_protected_block(std::move(*action), *finished.block, result.type);
+            finish_protected_block(std::move(*action), result);
             if (blocks_.empty()) return {};
             end.reset();
             continue;
@@ -8421,14 +8493,20 @@ class BodyExtraction {
         for (auto &recipe : pending.expression) {
           if (const auto *scope = std::get_if<ScopeResultUse>(&recipe.inputs)) {
             complete_child(id, scope->child);
-          } else if (auto *selection = std::get_if<std::unique_ptr<CaseOperand>>(&recipe.inputs)) {
-            auto fragment = Frame::collect_case_operand(extraction_, id, *recipe.site, std::move(**selection));
-            selection->reset();
-            auto bound = resume_values(id, std::move(fragment));
-            auto &returns = std::get<Frame::FinishedCaseOperand>(bound).guarded_returns;
-            continuation->guarded_returns.insert(continuation->guarded_returns.end(),
-                std::make_move_iterator(returns.begin()), std::make_move_iterator(returns.end()));
+            continue;
           }
+          Frame::BodyBinding fragment;
+          if (auto *selection = std::get_if<std::unique_ptr<CaseOperand>>(&recipe.inputs)) {
+            fragment = Frame::collect_case_operand(extraction_, id, *recipe.site, std::move(**selection));
+            selection->reset();
+          } else if (auto *attempt = std::get_if<std::unique_ptr<TryOperand>>(&recipe.inputs)) {
+            fragment = Frame::collect_try_operand(extraction_, id, *recipe.site, std::move(**attempt));
+            attempt->reset();
+          } else continue;
+          auto bound = resume_values(id, std::move(fragment));
+          auto &returns = std::get<Frame::FinishedOperandBlock>(bound).guarded_returns;
+          continuation->guarded_returns.insert(continuation->guarded_returns.end(),
+              std::make_move_iterator(returns.begin()), std::make_move_iterator(returns.end()));
         }
         auto &body = extraction_.bodies_[id];
         const auto &caller = body.outline ? *body.outline->source : *extraction_.method(body.instance.method).source;
