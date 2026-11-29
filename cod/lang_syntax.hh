@@ -586,6 +586,7 @@ struct Form {
   std::vector<OwnerParameter> owner_parameters;
   std::shared_ptr<SymbolOwner> symbol_owner;
   std::optional<SymbolReference> symbol_reference;
+  std::optional<Token> reference_region;
   std::string result_owner;
   bool result_const = false;
   std::string result_kind;
@@ -2356,8 +2357,6 @@ class Parser {
         expect(",");
       } while (true);
       if (group->children.size() == 1) return std::move(group->children.front());
-      for (const auto &binding : group->children)
-        if (binding->binding != "=") fail(binding->at, "a grouped effect currently requires object-reference '=' bindings");
       return group;
     }
     if (take("touch")) return make(Expression::Kind::touch, name(TokenKind::symbol));
@@ -3103,6 +3102,13 @@ public:
         const bool read_only = take("const");
         form->result_type = parse_type();
         expect("in");
+        if (peek().kind == TokenKind::symbol) {
+          form->reference_region = name(TokenKind::symbol);
+          form->symbol_reference = SymbolReference{nullable, read_only};
+          expect(";");
+          append(std::move(form));
+          return;
+        }
         const auto selected = ordinary_name();
         expect("where"); expect("{");
         const bool const_owner = take("const");

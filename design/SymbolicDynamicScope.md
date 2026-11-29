@@ -386,7 +386,7 @@ check_reference();
 
 ### Explicit ref and ptr symbols backed by a region symbol
 
-H-482 selects these declaration forms; they are design syntax, not current parser/runtime support:
+H-482 selects these declaration forms. See [trusted seed translation coverage](../applications/cod-booter/README.md#trusted-source-and-the-seed) for the supported subset.
 
 ```cod
 region symbol @arena:State;

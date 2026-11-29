@@ -2900,6 +2900,48 @@ class LLVMEmission {
     if (effect.publishes_effect) b_.CreateStore(value, symbols_.at(*effect.symbol));
     return empty_scalar();
   }
+  llvm::StructType *reference_effect_layout() {
+    return llvm::StructType::get(context_, {scalar_, b_.getPtrTy()});
+  }
+  llvm::Value *reference_effect_value(llvm::Value *target, llvm::Value *owner) {
+    auto *value = b_.CreateInsertValue(llvm::PoisonValue::get(reference_effect_layout()), target, 0);
+    return b_.CreateInsertValue(value, owner, 1);
+  }
+  llvm::Value *prepare_effect_value(const Expression &effect, const CheckedOperation &fact) {
+    const auto &source = *effect.children.front();
+    const auto &symbol = program_->symbols.at(*fact.symbol);
+    if (symbol.reference) {
+      auto *target = emit_expression(source, Projection::target);
+      if (!reachable()) return nullptr;
+      auto *prepared = pack_view(target, source);
+      if (symbol.reference_region) return prepared;
+      auto *owner = selected_owner(source);
+      return reference_effect_value(prepared, owner);
+    }
+    auto *value = emit_expression(source);
+    return reachable() ? convert_result(effect, source, value) : nullptr;
+  }
+  llvm::Value *complete_effect_value(const CheckedOperation &fact, llvm::Value *target) {
+    const auto region = program_->symbols.at(*fact.symbol).reference_region;
+    if (!fact.publishes_effect || !region) return target;
+    // The trusted input's target belongs to this selector at publication.
+    // This is also the actual owner of a prepared null.
+    auto *selector = symbols_.at(*region);
+    auto *owner = b_.CreateLoad(selector->getValueType(), selector, "effect.reference.owner");
+    return reference_effect_value(target, owner);
+  }
+  llvm::Value *emit_effect_group(const Expression &group) {
+    std::vector<std::pair<const CheckedOperation *, llvm::Value *>> prepared;
+    for (const auto &member : group.children) {
+      const auto &operation = checked_.at(member.get());
+      auto *value = prepare_effect_value(*member, operation);
+      if (!reachable()) return nullptr;
+      prepared.emplace_back(&operation, value);
+    }
+    for (auto &[operation, value] : prepared) value = complete_effect_value(*operation, value);
+    for (const auto &[operation, value] : prepared) finish_effect(*operation, value);
+    return empty_scalar();
+  }
   llvm::Value *iteration(const Expression &expr, bool discard) {
     Scope resources{nullptr, nullptr, nullptr, {}};
     collect_cleanup(expr, resources, true);
@@ -3653,6 +3695,22 @@ class LLVMEmission {
     auto *base = region_address(owner, integer(0), llvm::ConstantExpr::getSizeOf(layout));
     return {b_.CreateStructGEP(layout, base, *fact.product_field), owner};
   }
+  SelectedPlace select_regional_reference(const Expression &written, size_t id) {
+    const auto &expr = ungrouped_expression(written);
+    const auto &fact = checked_.at(&expr);
+    if (expr.kind == Expression::Kind::field && fact.operand_type.kind == Type::product) {
+      const auto &parent = *expr.children.front();
+      const auto selected = select_regional_reference(parent, id);
+      if (!reachable()) return {};
+      auto *base = checked_address(selected.address, parent, parent.at);
+      auto *layout = product_layout(fact.operand_type.identity);
+      return {b_.CreateStructGEP(layout, base, *fact.product_field), selected.owner};
+    }
+    if (program_->symbols.at(id).region_resource()) return select_region_root(written);
+    auto *binding = symbols_.at(id);
+    auto *selected = b_.CreateLoad(binding->getValueType(), binding, "effect.reference.selected");
+    return {view_address(b_.CreateExtractValue(selected, 0)), b_.CreateExtractValue(selected, 1)};
+  }
   llvm::Value *prepare_value(const Expression &expr, size_t index, llvm::Value *value) {
     const auto &context = checked_;
     const auto &call = context.at(&expr);
@@ -3671,21 +3729,6 @@ class LLVMEmission {
                                 llvm::AllocaInst *temporary_owner = nullptr) {
     const auto &call = checked_.at(&expr);
     const auto &child = call.argument(expr, index);
-    if (const auto symbol = call.arguments.at(index).current_reference_symbol) {
-      if (!current_owners) throw std::logic_error("current reference argument lacks owner preparation");
-      // Both projections must survive preparation of all later operands.
-      if (current_owners->empty()) current_owners->resize(call.argument_count(expr));
-      if (program_->symbols.at(*symbol).region_resource()) {
-        const auto selected = select_region_root(child);
-        if (!reachable()) return nullptr;
-        (*current_owners)[index] = selected.owner;
-        return pack_view(selected.address, child);
-      }
-      auto *binding = symbols_.at(*symbol);
-      auto *selected = b_.CreateLoad(binding->getValueType(), binding, "effect.current.argument");
-      (*current_owners)[index] = b_.CreateExtractValue(selected, 1, "effect.argument.owner");
-      return b_.CreateExtractValue(selected, 0, "effect.argument.selection");
-    }
     const auto &argument = call.arguments.at(index);
     const auto &operand = checked_.at(&child);
     using Preparation = CheckedArgument::ReferencePreparation;
@@ -3693,6 +3736,21 @@ class LLVMEmission {
       return argument.reference == Preparation::checked
           ? checked_address(target, true, child.checked_ref_argument.value()) : target;
     };
+    if (const auto symbol = argument.current_reference_symbol) {
+      if (!current_owners) throw std::logic_error("current reference argument lacks owner preparation");
+      // Both projections must survive preparation of all later operands.
+      if (current_owners->empty()) current_owners->resize(call.argument_count(expr));
+      if (operand.regional_reference_symbol) {
+        const auto selected = select_regional_reference(child, *symbol);
+        if (!reachable()) return nullptr;
+        (*current_owners)[index] = selected.owner;
+        return pack_view(check_selected_target(selected.address), child);
+      }
+      auto *binding = symbols_.at(*symbol);
+      auto *selected = b_.CreateLoad(binding->getValueType(), binding, "effect.current.argument");
+      (*current_owners)[index] = b_.CreateExtractValue(selected, 1, "effect.argument.owner");
+      return b_.CreateExtractValue(selected, 0, "effect.argument.selection");
+    }
     if (call.invokes_here && argument.mode == ArgumentMode::value && inline_aggregate_type(argument.type)) {
       auto *source = emit_aggregate_source(child);
       if (!reachable()) return nullptr;
@@ -3815,7 +3873,8 @@ class LLVMEmission {
     const auto &fact = checked_.at(&expr);
     const auto prepare = [&](size_t index) -> SelectedPlace {
       const auto &input = fact.argument(expr, index);
-      if (checked_.at(&input).projected_region_symbol) return select_region_root(input);
+      if (const auto symbol = checked_.at(&input).regional_reference_symbol)
+        return select_regional_reference(input, *symbol);
       auto *value = prepare_argument(expr, index);
       if (!reachable()) return {};
       return {view_address(value), selected_owner(input)};
@@ -3920,7 +3979,8 @@ class LLVMEmission {
       return emit_expression(*declaration.children.front(), Projection::value, true);
     if (const auto owner = region_loan_owner_slots_.find(*binding.binding + 1);
         owner != region_loan_owner_slots_.end()) {
-      const auto saved = select_region_root(*declaration.children.front());
+      const auto &source = *declaration.children.front();
+      const auto saved = select_regional_reference(source, checked_.at(&source).regional_reference_symbol.value());
       if (!reachable()) return nullptr;
       b_.CreateStore(saved.owner, owner->second);
       b_.CreateStore(saved.address, binding_slot(*binding.binding));
@@ -4472,6 +4532,7 @@ class LLVMEmission {
       auto *value = b_.CreateLoad(binding->getValueType(), binding, "effect.current");
       if (program_->symbols.at(*fact.symbol).reference) {
         auto *address = view_address(b_.CreateExtractValue(value, 0, "effect.selection"));
+        if (read) address = checked_address(address, expr, expr.at);
         if (read && discard) return empty_scalar();
         return read ? load_place(address, expr) : address;
       }
@@ -4481,20 +4542,11 @@ class LLVMEmission {
     case K::effect: {
       if (fact.native_acquisition) return install_native_effect(expr);
       if (program_->symbols.at(*fact.symbol).region_resource()) return install_region_effect(expr);
-      auto *binding = symbols_.at(*fact.symbol);
-      if (program_->symbols.at(*fact.symbol).reference) {
-        const auto &source = *expr.children.front();
-        auto *target = emit_expression(source, Projection::target);
-        if (!reachable()) return nullptr;
-        auto *view = b_.CreateInsertValue(llvm::PoisonValue::get(binding->getValueType()), pack_view(target, source), 0);
-        view = b_.CreateInsertValue(view, selected_owner(source), 1);
-        b_.CreateStore(view, binding);
-        return empty_scalar();
-      }
-      auto *value = emit_expression(*expr.children.front());
+      auto *value = prepare_effect_value(expr, fact);
       if (!reachable()) return nullptr;
-      return finish_effect(fact, convert_result(expr, *expr.children.front(), value));
+      return finish_effect(fact, complete_effect_value(fact, value));
     }
+    case K::effect_group: return emit_effect_group(expr);
     case K::integer: case K::boolean:
       return pack(llvm::ConstantInt::get(llvm::cast<llvm::IntegerType>(native_type(fact.type)), fact.integer), fact.type);
     case K::string_literal: {
@@ -5758,6 +5810,8 @@ public:
         if (operation.symbol && (expr->kind == Expression::Kind::symbol || (installation && operation.publishes_effect) ||
             program.symbols[*operation.symbol].live_scope))
           used_symbols.insert(*operation.symbol);
+        if (operation.symbol && installation && operation.publishes_effect && operation.type != Type::never)
+          if (const auto owner = program.symbols[*operation.symbol].reference_region) used_symbols.insert(*owner);
       }
     };
     for (size_t i = 0; i < pending_methods.size(); ++i) {
@@ -5770,7 +5824,7 @@ public:
       if (used_symbols.contains(i) && symbol.type) {
         llvm::Type *layout = scalar_;
         if (symbol.live_scope || symbol.region_resource()) layout = b_.getPtrTy();
-        else if (symbol.reference) layout = llvm::StructType::get(context_, {scalar_, b_.getPtrTy()});
+        else if (symbol.reference) layout = reference_effect_layout();
         slot = new llvm::GlobalVariable(module_, layout, false, llvm::GlobalValue::InternalLinkage,
             llvm::Constant::getNullValue(layout), "cod.symbol." + std::to_string(i));
         slot->setThreadLocalMode(llvm::GlobalVariable::GeneralDynamicTLSModel);

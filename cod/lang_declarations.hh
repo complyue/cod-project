@@ -1611,6 +1611,7 @@ class ModuleBinder {
     }
     if (!register_nominal_types(source, diagnostics)) return false;
     std::vector<const Form *> definitions;
+    std::vector<std::pair<size_t, const Token *>> region_references;
     for (const auto &form : forms) {
       if (source.dependencies.contains(form.get())) continue;
       if (form->c_linkage && !form->body) {
@@ -1665,6 +1666,9 @@ class ModuleBinder {
           auto root = resolve_type(*type.target);
           direct_region_roots(program_, root, form->at);
           type.target = std::make_shared<Type>(std::move(root));
+        } else if (form->reference_region) {
+          if (!program_.bits_payload(type))
+            implementation_gap(form->at, "region reference symbol outside a finite bits target type");
         } else {
           CheckedMethod contract; contract.source = form.get();
           signature_type(contract, type, form->at, false, form->symbol_reference.has_value());
@@ -1674,6 +1678,7 @@ class ModuleBinder {
           fail(form->at, "duplicate symbol binding '" + form->name + "'");
         program_.symbols.push_back({type, false, form->name, form->symbol_reference});
         program_.symbols.back().declaration = form->at;
+        if (form->reference_region) region_references.emplace_back(symbol, &*form->reference_region);
         if (type.kind == Type::procedure && !type.pure_callable && !form->symbol_reference)
           module_names().families.emplace(symbol, register_family(symbol, form->at, {}));
         continue;
@@ -1681,6 +1686,18 @@ class ModuleBinder {
       if (form->kind != Form::Kind::function && form->kind != Form::Kind::procedure)
         implementation_gap(form->at, "module declaration or selection '" + form->name + "'");
       definitions.push_back(form.get());
+    }
+    for (const auto &[id, written] : region_references) {
+      const auto owner = module_names().symbols.find(written->text);
+      if (owner == module_names().symbols.end()) fail(written->at, "unknown region symbol '@" + written->text + "'");
+      const auto &selected = program_.symbols.at(owner->second);
+      if (!selected.region_resource()) {
+        auto message = "expected a region symbol for owner '@" + written->text + "'";
+        if (selected.name != written->text && selected.declaration)
+          message += " (canonical " + selected.declaration->filename() + "::@" + selected.name + ")";
+        fail(written->at, std::move(message));
+      }
+      program_.symbols.at(id).reference_region = owner->second;
     }
     for (const auto *form : definitions) {
       if (!form->symbolic && !form->operation) {

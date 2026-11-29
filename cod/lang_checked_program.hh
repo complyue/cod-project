@@ -145,7 +145,7 @@ struct CheckedOperation {
   std::optional<ExceptionRead> exception_read;
   bool owns_exception_result = false;
   std::optional<size_t> region_holder;
-  std::optional<size_t> projected_region_symbol;
+  std::optional<size_t> regional_reference_symbol;
   // Interpret the selected owner's word as a region controller for this operation.
   bool regional_storage = false;
   bool allocates_scalar_field = false;
@@ -511,6 +511,7 @@ struct CheckedSymbol {
   bool live_scope = false;
   std::optional<size_t> scoped_instance = {};
   std::optional<Location> declaration = {};
+  std::optional<size_t> reference_region = {};
   bool region_resource() const { return type && type->kind == Type::region; }
 };
 // Borrowed symbol inputs occupy a separate range from scope and formal owner roles.
