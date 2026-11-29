@@ -40,7 +40,12 @@ inline constexpr size_t error_root_id = COD_LANG_ERROR_ROOT_ID;
 inline constexpr size_t deferred_aggregate_id = exception_id(ExceptionCategory::unhandled_defer);
 constexpr bool concrete_failure(size_t category) { return category != 0 && category != error_root_id; }
 constexpr bool nominal_failure(size_t category) { return category >= exception_categories.size(); }
-constexpr bool owning_failure(size_t category) { return nominal_failure(category) || category == deferred_aggregate_id; }
+constexpr bool standard_wrapper(size_t category) {
+  return category == exception_id(ExceptionCategory::rethrown_exception) ||
+         category == exception_id(ExceptionCategory::rethrown_error);
+}
+constexpr bool materialized_failure(size_t category) { return nominal_failure(category) || standard_wrapper(category); }
+constexpr bool owning_failure(size_t category) { return materialized_failure(category) || category == deferred_aggregate_id; }
 
 struct CheckedExceptionCategory {
   std::string_view name;

@@ -370,6 +370,7 @@ class BodyExtraction {
   }
 
   static const CheckedOperation &add_operation(CheckedInstance &instance, const Expression &expr, CheckedOperation op) {
+    if (op.exception_tip_context) instance.exception_comparison_contexts.insert(*op.exception_tip_context);
     const auto [row, first] = instance.operations.emplace(&expr, std::move(op));
     if (!first) throw std::logic_error("seed produced an operation twice");
     return row->second;
@@ -1237,8 +1238,8 @@ class BodyExtraction {
       result.binding = source.binding;
       result.place = source.place;
       result.exception_owner = source.exception_owner;
-      if (source.exception_cause_read && source.exception_cause_read->part == CheckedOperation::ExceptionCauseRead::view)
-        result.exception_cause_read = source.exception_cause_read;
+      if (source.exception_read && source.exception_read->part == CheckedOperation::ExceptionRead::view)
+        result.exception_read = source.exception_read;
       result.owners = source.owners;
       result.targets = source.targets;
       result.read_only = source.read_only;
@@ -3195,9 +3196,10 @@ class BodyExtraction {
         else if (receiving && inline_aggregate_type(type)) takes_payload(*initial, type, expr.at);
         else takes_value(*initial, type, expr.at);
       } else {
-        if (initial->exception_cause_read &&
-            initial->exception_cause_read->part == CheckedOperation::ExceptionCauseRead::view)
-          implementation_gap(input.at, "storing an exception cause view");
+        if (initial->exception_read &&
+            initial->exception_read->part == CheckedOperation::ExceptionRead::view)
+          implementation_gap(input.at, initial->exception_read->last_link
+              ? "storing an exception cause view" : "storing an exception tip view");
         if (!nullable && initial->targets.contains(null_target))
           fail(expr.at, "a ref initializer requires a present target");
         if (null && !expr.annotation) fail(expr.at, "a null ptr initializer requires a target type");
@@ -3286,17 +3288,20 @@ class BodyExtraction {
     }
 
     void enter_catch(const Expression &handler) {
-      expect(handler.kind == Kind::handler && handler.annotation && handler.annotation->kind == Type::named,
-             handler.at, "seed needs a named exception catch");
-      const auto type = names().types.find(handler.annotation->name);
-      expect(type != names().types.end() && type->second.kind == Type::exception, handler.at,
-             "catch needs a resolved exception category");
-      if (nominal_exception(type->second)) scalar_exception_schema(declarations(), type->second, handler.at);
+      expect(handler.kind == Kind::handler, handler.at, "seed needs a named exception catch");
+      auto type = declarations().exception_type(0);
+      if (handler.annotation) {
+        const auto selected = names().types.find(handler.annotation->name);
+        expect(handler.annotation->kind == Type::named && selected != names().types.end() &&
+               selected->second.kind == Type::exception, handler.at, "catch needs a resolved exception category");
+        type = selected->second;
+      }
+      if (nominal_exception(type)) scalar_exception_schema(declarations(), type, handler.at);
       scopes_.emplace_back();
-      const auto local = declare(handler.at, handler.text, type->second, true, handler.read_only, true, 0);
+      const auto local = declare(handler.at, handler.text, type, true, handler.read_only, true, 0);
       exception_holders_.insert(*local.place);
       CheckedOperation receipt;
-      receipt.type = type->second;
+      receipt.type = type;
       receipt.place = local.place;
       body_.instance.operations.emplace(&handler, std::move(receipt));
       catches_.push_back({*local.place, protected_depth_});
@@ -3385,8 +3390,8 @@ class BodyExtraction {
 
     static bool exception_cause_completes(const CheckedOperation &source, const Location &at) {
       if (source.type == Type::never) return false;
-      expect(nominal_exception(source.type) && (source.exception_owner || source.owns_exception_result),
-             at, "seed needs a nominal owning exception as the cause");
+      expect(materialized_exception(source.type) && (source.exception_owner || source.owns_exception_result),
+             at, "seed needs a materialized owning exception as the cause");
       return true;
     }
 
@@ -3422,6 +3427,7 @@ class BodyExtraction {
         expect(expr.initializer_block, expr.at, "seed needs braced exception construction");
         if (expr.exception_placement == Placement::cause) {
           const auto &cause = ungrouped_expression(*expr.children.back());
+          if (!catches_.empty()) op.exception_tip_context = catches_.back().place;
           const auto prepared = bind_exception_cause(cause, binding);
           if (const auto *pending = std::get_if<size_t>(&prepared)) {
             std::get<PendingFieldWrites>(binding->operands).exception_placement = *pending;
@@ -3463,6 +3469,42 @@ class BodyExtraction {
       return finish_construction(expr, std::move(operation), std::move(binding), before);
     }
 
+    CheckedOperation forward_exception(size_t holder, bool select_tip) const {
+      auto operation = abrupt_place();
+      operation.place = operation.exception_owner = holder;
+      if (select_tip && !catches_.empty()) operation.exception_tip_context = catches_.back().place;
+      return operation;
+    }
+
+    void require_current_catch_transfer(const ActiveCatch &caught, const Location &at) const {
+      expect(!deferred_binding_limit_ ||
+             body_.instance.storage.at(caught.place).binding >= *deferred_binding_limit_,
+             at, "a deferred block cannot retain a catch-local exception holder");
+      expect(caught.protected_depth == protected_depth_, at,
+             "seed cannot transfer a caught exception across an intervening protected body");
+    }
+
+    CheckedOperation rethrow_exception(const Expression &expr) {
+      if (expr.children.empty()) {
+        expect(!catches_.empty(), expr.at, "bare rethrow requires an active catch");
+        const auto &caught = catches_.back();
+        require_current_catch_transfer(caught, expr.at);
+        expect(materialized_exception(body_.instance.storage.at(caught.place).type), expr.at,
+               "seed needs a materialized caught exception for rethrow");
+        return forward_exception(caught.place, false);
+      }
+      const auto &operand = *expr.children.front();
+      const auto &cause = exception_source(operand);
+      if (!exception_cause_completes(cause, operand.at)) return abrupt_place();
+      if (cause.exception_owner) {
+        const auto caught = std::ranges::find(catches_, *cause.exception_owner, &ActiveCatch::place);
+        if (caught != catches_.end()) require_current_catch_transfer(*caught, operand.at);
+      }
+      auto operation = abrupt_place();
+      if (!catches_.empty()) operation.exception_tip_context = catches_.back().place;
+      return operation;
+    }
+
     CheckedOperation throw_exception(const Expression &expr) {
       if (expr.annotation) return braced_exception(expr);
       if (!expr.children.empty()) {
@@ -3474,72 +3516,65 @@ class BodyExtraction {
         expect(expr.children.size() == 1 && source.kind == Kind::name, source.at,
                "seed needs a direct named exception holder to throw");
         const auto &value = extract(source);
-        expect(value.exception_owner && nominal_exception(value.type), source.at,
-               "seed needs a nominal exception holder to throw");
-        CheckedOperation op;
-        op.type = Type::never;
-        op.place = op.exception_owner = value.exception_owner;
-        return op;
+        expect(value.exception_owner && value.type.kind == Type::exception, source.at,
+               "seed needs a named exception holder to throw");
+        return forward_exception(*value.exception_owner, true);
       }
       if (catches_.empty()) fail(expr.at, "bare throw requires an active catch");
       const auto &caught = catches_.back();
-      expect(!deferred_binding_limit_ ||
-             body_.instance.storage.at(caught.place).binding >= *deferred_binding_limit_,
-             expr.at, "a deferred block cannot retain a catch-local exception holder");
-      // The existing transfer takes the holder from this catch. A nested
-      // interception would need proof that the original holder is still usable.
-      expect(caught.protected_depth == protected_depth_, expr.at,
-             "seed cannot transfer a caught exception across an intervening protected body");
-      CheckedOperation op;
-      op.type = Type::never;
-      op.place = op.exception_owner = caught.place;
-      return op;
+      require_current_catch_transfer(caught, expr.at);
+      return forward_exception(caught.place, false);
     }
 
-    static bool cause_link(const Expression &expr) {
+    static bool exception_projection(const Expression &expr) {
       const auto &site = ungrouped_expression(expr);
-      return site.kind == Kind::field && site.text == "cause";
+      return site.kind == Kind::field && (site.text == "cause" || site.text == "tip");
     }
 
-    static CheckedOperation read_exception_cause(CheckedOperation::ExceptionCauseRead read,
-                                                  CheckedOperation::ExceptionCauseRead::Part part) {
-      using Read = CheckedOperation::ExceptionCauseRead;
+    static CheckedOperation read_exception_cause(CheckedOperation::ExceptionRead read,
+                                                  CheckedOperation::ExceptionRead::Part part) {
+      using Read = CheckedOperation::ExceptionRead;
       read.part = part;
       CheckedOperation op;
       op.type = part == Read::is_null || part == Read::is_present ? Type::boolean : Type::uint64;
-      op.exception_cause_read = std::move(read);
+      op.exception_read = std::move(read);
       return op;
     }
 
-    static const Expression *cause_null_test(const Expression &expr) {
+    static const Expression *exception_null_test(const Expression &expr) {
       if (expr.kind != Kind::binary || !identity_operation(expr.text)) return nullptr;
       const auto &left = ungrouped_expression(*expr.children[0]);
       const auto &right = ungrouped_expression(*expr.children[1]);
-      if (cause_link(left) && right.kind == Kind::null_ref && right.owner_name.empty()) return &left;
-      if (cause_link(right) && left.kind == Kind::null_ref && left.owner_name.empty()) return &right;
+      if (exception_projection(left) && right.kind == Kind::null_ref && right.owner_name.empty()) return &left;
+      if (exception_projection(right) && left.kind == Kind::null_ref && left.owner_name.empty()) return &right;
       return nullptr;
     }
 
     CheckedOperation exception_field(const Expression &expr, const CheckedOperation &base) {
-      expect(expr.children.front()->kind == Kind::name && base.exception_owner && nominal_exception(base.type),
-             expr.at, "seed needs a field read from a named nominal exception holder");
-      using Read = CheckedOperation::ExceptionCauseRead;
-      if (expr.text == "cause") {
+      expect(ungrouped_expression(*expr.children.front()).kind == Kind::name && base.exception_owner,
+             expr.at, "seed needs a named exception holder for inspection");
+      using Read = CheckedOperation::ExceptionRead;
+      if (expr.text == "cause" || expr.text == "tip") {
+        const bool tip = expr.text == "tip";
+        expect(!tip || std::ranges::find(catches_, *base.exception_owner, &ActiveCatch::place) != catches_.end(),
+               expr.at, "the exception tip belongs to a catch binding");
         CheckedOperation op;
         op.type = declarations().exception_type(0);
         op.view = op.read_only = true;
-        op.targets.insert(null_target);
-        op.exception_cause_read = Read{*base.exception_owner, &expr, Read::view};
+        if (!tip) op.targets.insert(null_target);
+        op.exception_read = Read{*base.exception_owner, tip ? nullptr : &expr, Read::view, tip};
         return op;
       }
-      const auto &schema = scalar_exception_schema(declarations(), base.type, expr.at);
+      const auto *schema = nominal_exception(base.type)
+          ? &scalar_exception_schema(declarations(), base.type, expr.at) : nullptr;
       if ((expr.text == "category" || expr.text == "site") &&
-          std::ranges::none_of(schema.fields, [&](const auto &field) { return field.source->name == expr.text; }))
+          (!schema || std::ranges::none_of(schema->fields, [&](const auto &field) { return field.source->name == expr.text; })))
         return read_exception_cause(Read{*base.exception_owner, nullptr, Read::view},
                                     expr.text == "category" ? Read::category : Read::site);
-      const auto index = product_field(schema, expr);
+      expect(schema, expr.at, "seed needs a nominal payload or a direct exception projection");
+      const auto index = product_field(*schema, expr);
       CheckedOperation op;
-      op.type = schema.fields[index].type;
+      op.type = schema->fields[index].type;
       op.operand_type = base.type;
       op.product_field = index;
       op.exception_owner = base.exception_owner;
@@ -3692,16 +3727,17 @@ class BodyExtraction {
 
     CheckedOperation field(const Expression &expr) {
       const auto &base = operand(expr, 0);
-      using Read = CheckedOperation::ExceptionCauseRead;
-      if (base.exception_cause_read && base.exception_cause_read->part == Read::view) {
+      using Read = CheckedOperation::ExceptionRead;
+      if (base.exception_read && base.exception_read->part == Read::view) {
         if (expr.text == "cause") {
           auto op = operand_result(base);
-          op.exception_cause_read->last_link = &expr;
+          op.exception_read->last_link = &expr;
+          op.targets.insert(null_target);
           return op;
         }
         expect(expr.text == "category" || expr.text == "site", expr.at,
                "seed needs direct category or creation site inspection of the cause");
-        return read_exception_cause(*base.exception_cause_read, expr.text == "category" ? Read::category : Read::site);
+        return read_exception_cause(*base.exception_read, expr.text == "category" ? Read::category : Read::site);
       }
       if (base.type.kind == Type::exception) return exception_field(expr, base);
       const bool region_root = base.type.kind == Type::region && base.type.owned && base.type.target && base.place;
@@ -4383,7 +4419,7 @@ class BodyExtraction {
 
     BoundOperand bind_scalar_value(const Expression &expr, std::vector<OperandRecipe> &recipes) {
       require_executable_expression(expr);
-      if (cause_null_test(expr)) return &extract(expr);
+      if (exception_null_test(expr)) return &extract(expr);
       if (expr.kind == Kind::make_exception || (expr.kind == Kind::raise && expr.annotation))
         return bind_braced_exception(expr, recipes);
       if (expr.kind == Kind::predicate_assertion) {
@@ -5053,12 +5089,12 @@ class BodyExtraction {
       case Kind::symbol: case Kind::touch: return scalar_symbol(expr, selected_symbol(expr));
       case Kind::callable: return define_local(expr);
       case Kind::binary:
-        if (const auto *cause = cause_null_test(expr)) {
+        if (const auto *cause = exception_null_test(expr)) {
           const auto &selected = extract(*cause);
-          expect(selected.exception_cause_read && selected.exception_cause_read->part == CheckedOperation::ExceptionCauseRead::view,
+          expect(selected.exception_read && selected.exception_read->part == CheckedOperation::ExceptionRead::view,
                  expr.at, "seed needs a direct exception cause for a null test");
-          return read_exception_cause(*selected.exception_cause_read, expr.text == "is"
-              ? CheckedOperation::ExceptionCauseRead::is_null : CheckedOperation::ExceptionCauseRead::is_present);
+          return read_exception_cause(*selected.exception_read, expr.text == "is"
+              ? CheckedOperation::ExceptionRead::is_null : CheckedOperation::ExceptionRead::is_present);
         }
         [[fallthrough]];
       case Kind::unary: return eager(expr);
@@ -5087,6 +5123,7 @@ class BodyExtraction {
         op.type = Type::never;
         return op;
       case Kind::raise: return throw_exception(expr);
+      case Kind::rethrow: return rethrow_exception(expr);
       case Kind::try_scope: return try_statement(expr);
       case Kind::deferred: {
         require_defer_registration(expr);

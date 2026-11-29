@@ -76,6 +76,7 @@ class LLVMEmission {
   llvm::StructType *here_transfer_ = llvm::StructType::create(context_, "cod.here.transfer");
   bool protected_outcomes_ = false;
   bool owned_failures_ = false;
+  bool transparent_wrappers_ = false;
   bool case_scope_outcomes_ = false;
   llvm::AllocaInst *case_scan_request_ = nullptr;
   unsigned case_scan_field() const { return 7 + protected_outcomes_ + owned_failures_; }
@@ -126,6 +127,7 @@ class LLVMEmission {
   // Operation facts belong to the selected body's frozen frame.
   struct BoundOperations {
     const std::map<const Expression *, CheckedOperation> *operations;
+    const std::set<size_t> *exception_comparison_contexts = nullptr;
     const CheckedOperation &at(const Expression *expression) const { return operations->at(expression); }
   };
   BoundOperations checked_{};
@@ -146,6 +148,10 @@ class LLVMEmission {
   llvm::AllocaInst *lexical_allocations_ = nullptr;
   bool owns_lexical_allocations_ = false;
   std::map<size_t, llvm::AllocaInst *> exception_holder_slots_;
+  struct CaughtException {
+    llvm::Value *matched, *tip, *owner;
+  };
+  std::map<size_t, CaughtException> caught_exceptions_;
   std::vector<llvm::AllocaInst *> exception_parameter_slots_;
   ResultMode result_mode_ = ResultMode::value;
   std::vector<llvm::Value *> here_arguments_;
@@ -686,35 +692,125 @@ class LLVMEmission {
   llvm::Value *exception_object_offset(size_t holder) {
     return b_.CreateExtractValue(unpack(load(storage_.at(holder)), program_->exception_type(0)), exception_object);
   }
-  llvm::Value *read_exception_cause(const Expression &expr, const CheckedOperation::ExceptionCauseRead &read,
-                                   bool discard) {
-    using Read = CheckedOperation::ExceptionCauseRead;
-    auto *storage = exception_storage(load(exception_holder_slots_.at(read.holder)));
-    auto *size = llvm::ConstantExpr::getSizeOf(exception_header_);
-    auto *header = region_address(storage, exception_object_offset(read.holder), size);
-    std::vector<const Expression *> links;
-    for (auto *link = read.last_link; link; ) {
-      links.push_back(link);
+  llvm::Value *is_standard_wrapper(llvm::IRBuilder<> &builder, llvm::Value *category) {
+    return builder.CreateOr(
+        builder.CreateICmpEQ(category, integer(exception_id(ExceptionCategory::rethrown_exception))),
+        builder.CreateICmpEQ(category, integer(exception_id(ExceptionCategory::rethrown_error))));
+  }
+  llvm::Value *select_exception_tip(llvm::Value *value, llvm::Value *owner, std::optional<size_t> context) {
+    if (!transparent_wrappers_ || !context || !owner) return value;
+    const auto &caught = caught_exceptions_.at(*context);
+    auto *matched = b_.CreateExtractValue(caught.matched, exception_object);
+    auto *object = b_.CreateExtractValue(value, exception_object);
+    auto *same = b_.CreateAnd(b_.CreateIsNotNull(owner),
+        b_.CreateAnd(b_.CreateICmpEQ(owner, caught.owner), b_.CreateICmpEQ(object, matched)));
+    return b_.CreateSelect(same, caught.tip, value);
+  }
+  llvm::Value *unwrap_exception(llvm::Value *tip, llvm::Value *owner) {
+    if (!transparent_wrappers_) return tip;
+    auto *walker = module_.getFunction("cod.exception.unwrap");
+    if (!walker) {
+      auto *signature = llvm::FunctionType::get(exception_, {exception_, b_.getPtrTy()}, false);
+      walker = llvm::Function::Create(signature, llvm::GlobalValue::InternalLinkage, "cod.exception.unwrap", module_);
+      auto *entry = llvm::BasicBlock::Create(context_, "entry", walker);
+      auto *begin = llvm::BasicBlock::Create(context_, "begin", walker);
+      auto *follow = llvm::BasicBlock::Create(context_, "follow", walker);
+      auto *done = llvm::BasicBlock::Create(context_, "done", walker);
+      llvm::IRBuilder<> body(entry);
+      auto *incoming = walker->getArg(0);
+      body.CreateCondBr(is_standard_wrapper(body, body.CreateExtractValue(incoming, exception_category)), begin, done);
+      body.SetInsertPoint(begin);
+      auto *storage = body.CreateCall(runtime("cod_lang_exception_storage", body.getPtrTy(), {body.getPtrTy()}),
+                                     {walker->getArg(1)});
+      auto address = runtime("cod_lang_region_address", body.getPtrTy(),
+          {body.getPtrTy(), body.getInt64Ty(), body.getInt64Ty()});
+      auto *size = llvm::ConstantExpr::getSizeOf(exception_header_);
+      auto *initial = body.CreateCall(address, {storage, body.CreateExtractValue(incoming, exception_object), size});
+      body.CreateBr(follow);
+      body.SetInsertPoint(follow);
+      auto *header = body.CreatePHI(body.getPtrTy(), 2);
+      header->addIncoming(initial, begin);
+      auto *link = body.CreateLoad(body.getInt64Ty(), body.CreateStructGEP(exception_header_, header, 2));
+      auto *next = body.CreateSub(link, integer(1));
+      auto *target = body.CreateCall(address, {storage, next, size});
+      auto *category = body.CreateLoad(body.getInt64Ty(), body.CreateStructGEP(exception_header_, target, 0));
+      auto *site = body.CreateLoad(body.getInt64Ty(), body.CreateStructGEP(exception_header_, target, 1));
+      auto *matched = body.CreateInsertValue(llvm::Constant::getNullValue(exception_), category, exception_category);
+      matched = body.CreateInsertValue(matched, site, exception_site);
+      matched = body.CreateInsertValue(matched, next, exception_object);
+      header->addIncoming(target, follow);
+      body.CreateCondBr(is_standard_wrapper(body, category), follow, done);
+      body.SetInsertPoint(done);
+      auto *result = body.CreatePHI(exception_, 2);
+      result->addIncoming(incoming, entry);
+      result->addIncoming(matched, follow);
+      body.CreateRet(result);
+    }
+    return b_.CreateCall(walker, {tip, owner});
+  }
+  struct ExceptionLink {
+    llvm::Value *storage, *target;
+  };
+  llvm::Value *next_exception_link(llvm::Value *storage, llvm::Value *header) {
+    auto *next = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(exception_header_, header, 2));
+    // An absent link maps to an out-of-range offset and the address accessor returns null.
+    return region_address(storage, b_.CreateSub(next, integer(1)), llvm::ConstantExpr::getSizeOf(exception_header_));
+  }
+  ExceptionLink first_exception_link(size_t holder, llvm::Value *value) {
+    if (!owned_failures_) return {null_pointer(), null_pointer()};
+    auto *category = b_.CreateExtractValue(value, exception_category);
+    auto *layout = b_.CreateICmpUGE(category, integer(exception_categories.size()));
+    if (transparent_wrappers_) layout = b_.CreateOr(layout, is_standard_wrapper(b_, category));
+    auto *origin = b_.GetInsertBlock(), *record = block("exception.record"), *join = block("exception.first.cause");
+    b_.CreateCondBr(layout, record, join);
+    b_.SetInsertPoint(record);
+    auto *storage = exception_storage(load(exception_holder_slots_.at(holder)));
+    auto *offset = b_.CreateExtractValue(value, exception_object);
+    auto *header = region_address(storage, offset, llvm::ConstantExpr::getSizeOf(exception_header_));
+    auto *target = next_exception_link(storage, header);
+    b_.CreateBr(join);
+    b_.SetInsertPoint(join);
+    auto *selected_storage = b_.CreatePHI(b_.getPtrTy(), 2);
+    selected_storage->addIncoming(null_pointer(), origin);
+    selected_storage->addIncoming(storage, record);
+    auto *selected_target = b_.CreatePHI(b_.getPtrTy(), 2);
+    selected_target->addIncoming(null_pointer(), origin);
+    selected_target->addIncoming(target, record);
+    return {selected_storage, selected_target};
+  }
+  llvm::Value *read_exception(const Expression &expr, const CheckedOperation::ExceptionRead &read, bool discard) {
+    using Read = CheckedOperation::ExceptionRead;
+    if (!read.last_link) {
+      if (discard) return empty_scalar();
+      if (read.part == Read::view) return storage_.at(read.holder);
+      if (read.part == Read::is_null || read.part == Read::is_present)
+        return pack(b_.getInt1(read.part == Read::is_present), Type::boolean);
+    }
+    auto *value = read.tip ? caught_exceptions_.at(read.holder).tip
+                           : unpack(load(storage_.at(read.holder)), program_->exception_type(0));
+    if (!read.last_link) {
+      return pack(b_.CreateExtractValue(value, read.part == Read::category ? exception_category : exception_site), Type::uint64);
+    }
+    auto [storage, target] = first_exception_link(read.holder, value);
+    // The first link is handled above. Each later link dereferences the preceding, nullable target.
+    std::vector<const Expression *> through;
+    for (auto *link = read.last_link; ; ) {
       const auto &parent = ungrouped_expression(*link->children.front());
-      link = parent.kind == Expression::Kind::field ? &parent : nullptr;
+      if (parent.kind != Expression::Kind::field || parent.text != "cause") break;
+      through.push_back(link);
+      link = &parent;
     }
-    bool nullable = false;
-    for (auto link = links.rbegin(); link != links.rend(); ++link) {
-      header = checked_address(header, nullable, (*link)->at);
-      auto *next = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(exception_header_, header, 2));
-      // Zero denotes no cause. The region accessor rejects the resulting out-of-range offset.
-      header = region_address(storage, b_.CreateSub(next, integer(1)), size);
-      nullable = true;
-    }
-    if (read.part == Read::view) return discard ? empty_scalar() : header;
+    for (auto link = through.rbegin(); link != through.rend(); ++link)
+      target = next_exception_link(storage, checked_address(target, true, (*link)->at));
+    if (read.part == Read::view) return discard ? empty_scalar() : target;
     if (read.part == Read::is_null || read.part == Read::is_present) {
       if (discard) return empty_scalar();
-      return pack(read.part == Read::is_null ? b_.CreateIsNull(header) : b_.CreateIsNotNull(header), Type::boolean);
+      return pack(read.part == Read::is_null ? b_.CreateIsNull(target) : b_.CreateIsNotNull(target), Type::boolean);
     }
-    header = checked_address(header, nullable, expr.at);
+    target = checked_address(target, true, expr.at);
     if (discard) return empty_scalar();
     const unsigned field = read.part == Read::category ? 0 : 1;
-    return pack(b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(exception_header_, header, field)), Type::uint64);
+    return pack(b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(exception_header_, target, field)), Type::uint64);
   }
   llvm::StructType *exception_input_layout() {
     return llvm::StructType::get(context_, {b_.getPtrTy(), b_.getPtrTy()});
@@ -1013,14 +1109,28 @@ class LLVMEmission {
     llvm::Value *value{}, *owner{};
   };
   struct PreparedExceptionCause {
-    llvm::Value *owner, *object;
+    llvm::Value *owner, *value;
     llvm::AllocaInst *holder = nullptr;
   };
+  PreparedExceptionCause named_exception_cause(size_t source, std::optional<size_t> context) {
+    auto *holder = exception_holder_slots_.at(source);
+    auto *owner = load(holder);
+    auto *value = unpack(load(storage_.at(source)), program_->exception_type(0));
+    return {owner, select_exception_tip(value, owner, context), holder};
+  }
+  PreparedExceptionCause prepare_exception_cause(const Expression &written, std::optional<size_t> context) {
+    const auto &source = ungrouped_expression(written);
+    if (const auto named = checked_.at(&source).exception_owner)
+      return named_exception_cause(*named, context);
+    const auto temporary = emit_exception_source(source);
+    if (!reachable()) return {};
+    auto *value = unpack(temporary.value, program_->exception_type(0));
+    return {temporary.owner, select_exception_tip(value, temporary.owner, context)};
+  }
   template <typename Initialize>
-  OwnedException initialize_exception(const Location &at, size_t category, std::uint64_t origin,
-                                      const Initialize &emit_fields, llvm::Value *capacity,
+  OwnedException initialize_exception(const Location &at, llvm::StructType *layout, llvm::Value *category,
+                                      std::uint64_t origin, const Initialize &emit_fields, llvm::Value *capacity,
                                       std::optional<PreparedExceptionCause> cause = {}) {
-    auto *layout = exception_layout(category);
     auto *size = llvm::ConstantExpr::getSizeOf(layout);
     const auto alignment = module_.getDataLayout().getABITypeAlign(layout).value();
     llvm::Value *owner;
@@ -1066,35 +1176,28 @@ class LLVMEmission {
     if (!reachable()) return {};
 
     auto *header = b_.CreateStructGEP(layout, address, 0);
-    b_.CreateStore(integer(category), b_.CreateStructGEP(exception_header_, header, 0));
+    b_.CreateStore(category, b_.CreateStructGEP(exception_header_, header, 0));
     b_.CreateStore(integer(origin), b_.CreateStructGEP(exception_header_, header, 1));
-    auto *link = cause ? b_.CreateAdd(cause->object, integer(1)) : integer(0);
+    auto *link = cause ? b_.CreateAdd(b_.CreateExtractValue(cause->value, exception_object), integer(1)) : integer(0);
     b_.CreateStore(link, b_.CreateStructGEP(exception_header_, header, 2));
     // The original holder remains readable during field preparation.
     if (source_holder) b_.CreateStore(null_pointer(), source_holder);
-    auto *value = b_.CreateInsertValue(llvm::Constant::getNullValue(exception_), integer(category), exception_category);
+    auto *value = b_.CreateInsertValue(llvm::Constant::getNullValue(exception_), category, exception_category);
     value = b_.CreateInsertValue(value, integer(origin), exception_site);
     return {b_.CreateInsertValue(value, object, exception_object), owner};
   }
   template <typename Initialize>
   void raise_constructed_exception(const Location &at, size_t category, const Initialize &emit_fields) {
-    const auto prepared = initialize_exception(at, category, site(at), emit_fields, integer(COD_LANG_EXCEPTION_REGION_DEFAULT));
+    const auto prepared = initialize_exception(at, exception_layout(category), integer(category), site(at), emit_fields,
+                                               integer(COD_LANG_EXCEPTION_REGION_DEFAULT));
     if (reachable()) raise_exception(prepared.value, prepared.owner);
   }
   OwnedException construct_braced_exception(const Expression &expr, size_t category) {
     llvm::Value *capacity = integer(COD_LANG_EXCEPTION_REGION_DEFAULT);
     std::optional<PreparedExceptionCause> cause;
     if (expr.exception_placement == Expression::ExceptionPlacement::cause) {
-      const auto &source = ungrouped_expression(*expr.children.back());
-      if (const auto named = checked_.at(&source).exception_owner) {
-        auto *holder = exception_holder_slots_.at(*named);
-        cause = PreparedExceptionCause{load(holder), exception_object_offset(*named), holder};
-      } else {
-        const auto temporary = emit_exception_source(source);
-        if (!reachable()) return {};
-        auto *value = unpack(temporary.value, program_->exception_type(0));
-        cause = PreparedExceptionCause{temporary.owner, b_.CreateExtractValue(value, exception_object)};
-      }
+      cause = prepare_exception_cause(*expr.children.back(), checked_.at(&expr).exception_tip_context);
+      if (!reachable()) return {};
     } else if (expr.exception_placement == Expression::ExceptionPlacement::capacity) {
       const auto &input = *expr.children.back();
       auto *prepared = emit_expression(input);
@@ -1108,7 +1211,8 @@ class LLVMEmission {
       b_.SetInsertPoint(valid);
     }
     const auto origin = site(expr.at, NamedExceptionSite{category, expr.annotation->name});
-    return initialize_exception(expr.at, category, origin, [&](llvm::StructType *layout, llvm::Value *payload) {
+    return initialize_exception(expr.at, exception_layout(category), integer(category), origin,
+                                [&](llvm::StructType *layout, llvm::Value *payload) {
       for (const auto &initializer : expr.initializer_items()) {
         const auto &input = *initializer->children.front();
         auto *value = emit_expression(input);
@@ -1118,6 +1222,23 @@ class LLVMEmission {
                      *initializer, &CheckedOperation::operand_type);
       }
     }, capacity, cause);
+  }
+  void emit_rethrow(const Expression &expr, const CheckedOperation &fact) {
+    auto cause = expr.children.empty() ? named_exception_cause(*fact.place, fact.exception_tip_context)
+                                       : prepare_exception_cause(*expr.children.front(), fact.exception_tip_context);
+    if (!reachable()) return;
+    if (expr.children.empty()) cause.value = caught_exceptions_.at(*fact.place).tip;
+    auto *seen = b_.CreateExtractValue(cause.value, exception_category);
+    llvm::Value *checked = b_.getFalse();
+    for (size_t category = 1; category < program_->exception_types.size(); ++category)
+      if (materialized_failure(category) && program_->exception_types[category].checked)
+        checked = b_.CreateOr(checked, b_.CreateICmpEQ(seen, integer(category)));
+    auto *category = b_.CreateSelect(checked, integer(exception_id(ExceptionCategory::rethrown_exception)),
+                                    integer(exception_id(ExceptionCategory::rethrown_error)));
+    auto *layout = llvm::StructType::get(context_, {exception_header_, llvm::StructType::get(context_)});
+    const auto prepared = initialize_exception(expr.at, layout, category, site(expr.at),
+        [](llvm::StructType *, llvm::Value *) {}, nullptr, cause);
+    if (reachable()) raise_exception(prepared.value, prepared.owner);
   }
   void require(llvm::Value *condition, const Location &at, const std::string &message) {
     auto *good = block("numeric.valid"), *bad = block("numeric.failure");
@@ -2300,30 +2421,34 @@ class LLVMEmission {
     complete_cleanup(emit, &queue, node);
     b_.CreateBr(step);
   }
-  void emit_deferred_catch(const Expression &handler, llvm::Value *failure, llvm::BasicBlock *done) {
-    llvm::Value *caught = llvm::UndefValue::get(exception_);
+  llvm::Value *deferred_exception(llvm::Value *failure) {
+    llvm::Value *value = llvm::UndefValue::get(exception_);
     unsigned index = 0;
     for (const unsigned field : {1u, 2u, 4u, 5u, 6u})
-      caught = b_.CreateInsertValue(caught, b_.CreateExtractValue(failure, field), index++);
-    caught = b_.CreateInsertValue(caught, failure_object(failure), exception_object);
-    auto *owner = failure_owner(failure);
-    emit_selected_catch(handler, pack(caught, checked_.at(&handler).type), owner, done, [&] {
+      value = b_.CreateInsertValue(value, b_.CreateExtractValue(failure, field), index++);
+    return b_.CreateInsertValue(value, failure_object(failure), exception_object);
+  }
+  void emit_deferred_catch(const Expression &handler, llvm::Value *ordinary, llvm::Value *tip,
+                           llvm::Value *owner, llvm::BasicBlock *done) {
+    emit_selected_catch(handler, ordinary, tip, owner, done, [&] {
       emit_expression(*handler.children.front(), Projection::value, true);
     });
   }
   void emit_deferred_handlers(const Expression &expr, const DeferredOutcomes &queue, llvm::Value *registration) {
     const auto clauses = deferred_clauses(expr);
     visit_deferred_failures(queue, [&](auto *failure, auto *node, auto *step) {
-      auto *category = b_.CreateExtractValue(failure, 1);
+      auto *tip = deferred_exception(failure);
+      auto *owner = failure_owner(failure);
+      auto *ordinary = unwrap_exception(tip, owner);
       for (const auto &clause : clauses.catches) {
         const auto &handler = *clause;
         const auto &fact = checked_.at(&handler);
         auto *match = block("defer.catch.selected"), *miss = block("defer.catch.unmatched");
-        b_.CreateCondBr(catch_matches(category, fact.type.identity), match, miss);
+        b_.CreateCondBr(catch_matches(ordinary, tip, fact.type.identity), match, miss);
         b_.SetInsertPoint(match);
         complete_deferred_match(queue, node, step, [&] {
           auto *handled = block("defer.catch.handled");
-          emit_deferred_catch(handler, failure, handled);
+          emit_deferred_catch(handler, ordinary, tip, owner, handled);
           b_.SetInsertPoint(handled);
         });
         b_.SetInsertPoint(miss);
@@ -2347,7 +2472,7 @@ class LLVMEmission {
     return b_.CreateSelect(b_.CreateICmpEQ(view_address(load(completion_.value)), first), second, first);
   }
   void apply_group_defer(const ResultContract &contract, llvm::Value *record, llvm::Value *destination,
-                         llvm::Value *failure = nullptr, llvm::Value *selected = nullptr) {
+                         llvm::Value *failure = nullptr, llvm::Value *ordinary = nullptr, llvm::Value *selected = nullptr) {
     llvm::Value *observation = llvm::Constant::getNullValue(delayed_defer_observation_);
     if (observed_return_) {
       observation = b_.CreateInsertValue(observation, observed_return_->normal, 0);
@@ -2359,7 +2484,7 @@ class LLVMEmission {
     auto *entry = b_.CreateLoad(b_.getPtrTy(), b_.CreateStructGEP(group_defer_header(), record, 1));
     std::vector<llvm::Value *> arguments{record, observation};
     if (destination) arguments.push_back(destination);
-    if (failure) arguments.insert(arguments.end(), {failure, selected});
+    if (failure) arguments.insert(arguments.end(), {failure, ordinary, selected});
     auto *signature = llvm::FunctionType::get(delayed_defer_result_, argument_types(arguments), false);
     auto *result = b_.CreateCall(signature, entry, arguments);
     auto *value = propagate(b_.CreateExtractValue(result, 0));
@@ -2376,16 +2501,19 @@ class LLVMEmission {
                                  llvm::Value *registration) {
     auto *header = group_defer_handler_header();
     auto *selector = b_.CreateLoad(b_.getPtrTy(), b_.CreateStructGEP(header, registration, 1));
-    auto *signature = llvm::FunctionType::get(b_.getInt32Ty(), {b_.getInt64Ty()}, false);
+    auto *signature = llvm::FunctionType::get(b_.getInt32Ty(), {b_.getInt64Ty(), b_.getInt64Ty()}, false);
     auto *no_match = b_.getInt32(no_deferred_clause);
     visit_deferred_failures(queue, [&](auto *failure, auto *node, auto *step) {
-      auto *clause = b_.CreateCall(signature, selector, {b_.CreateExtractValue(failure, 1)});
+      auto *tip = deferred_exception(failure);
+      auto *ordinary = unwrap_exception(tip, failure_owner(failure));
+      auto *clause = b_.CreateCall(signature, selector, {
+          b_.CreateExtractValue(ordinary, exception_category), b_.CreateExtractValue(tip, exception_category)});
       auto *match = block("defer.group.selected"), *miss = block("defer.group.unmatched");
       b_.CreateCondBr(b_.CreateICmpNE(clause, no_match), match, miss);
       b_.SetInsertPoint(match);
       auto *destination = group_defer_result_destination(contract);
       complete_deferred_match(queue, node, step, [&] {
-        apply_group_defer(contract, registration, destination, failure, clause);
+        apply_group_defer(contract, registration, destination, failure, ordinary, clause);
       });
       b_.SetInsertPoint(miss);
     });
@@ -2395,7 +2523,8 @@ class LLVMEmission {
     b_.SetInsertPoint(finalize);
     auto *destination = group_defer_result_destination(contract);
     complete_cleanup([&] {
-      apply_group_defer(contract, registration, destination, llvm::Constant::getNullValue(outcome_), no_match);
+      apply_group_defer(contract, registration, destination, llvm::Constant::getNullValue(outcome_),
+                        llvm::Constant::getNullValue(exception_), no_match);
     }, &queue, registration);
     b_.CreateBr(done);
     b_.SetInsertPoint(retire);
@@ -2727,7 +2856,7 @@ class LLVMEmission {
     const auto effects = save_effects({root});
     if (delayed && delayed->binding == "fallback") {
       const auto count = function_->arg_size();
-      emit_group_defer_clause(*delayed, function_->getArg(count - 2), function_->getArg(count - 1));
+      emit_group_defer_clause(*delayed, function_->getArg(count - 3), function_->getArg(count - 2), function_->getArg(count - 1));
     } else if (delayed && delayed->children.size() > 1)
       emit_finally(*delayed, Projection::value, true);
     else {
@@ -3182,11 +3311,19 @@ class LLVMEmission {
         matched = builder.CreateOr(matched, builder.CreateICmpEQ(category, integer(i)));
     return matched;
   }
-  llvm::Value *catch_matches(llvm::Value *category, size_t identity) { return catch_matches(b_, category, identity); }
-  void emit_selected_catch(const Expression &handler, llvm::Value *caught, llvm::Value *owner,
+  llvm::Value *catch_matches(llvm::Value *ordinary, llvm::Value *tip, size_t identity) {
+    return catch_matches(b_, b_.CreateExtractValue(standard_wrapper(identity) ? tip : ordinary, exception_category), identity);
+  }
+  void emit_selected_catch(const Expression &handler, llvm::Value *ordinary, llvm::Value *tip, llvm::Value *owner,
                            llvm::BasicBlock *done, const std::function<void()> &emit) {
-    const auto place = *checked_.at(&handler).place;
-    b_.CreateStore(caught, storage_.at(place));
+    const auto &fact = checked_.at(&handler);
+    const auto place = *fact.place;
+    auto *matched = standard_wrapper(fact.type.identity) ? tip : ordinary;
+    b_.CreateStore(pack(matched, fact.type), storage_.at(place));
+    caught_exceptions_.emplace(place, CaughtException{matched, tip, owner});
+    const bool pin = transparent_wrappers_ && checked_.exception_comparison_contexts->contains(place);
+    if (pin)
+      b_.CreateCall(runtime("cod_lang_pin_exception_identity", b_.getVoidTy(), {b_.getPtrTy()}), {owner});
     const auto pending_transfer = suspend_transfer(protected_outcomes_ ? take_pointer(b_, completion_.transfer) : nullptr);
     llvm::AllocaInst *holder = nullptr;
     if (owned_failures_) {
@@ -3206,10 +3343,13 @@ class LLVMEmission {
     if (protected_outcomes_ || owned_failures_) {
       b_.SetInsertPoint(catching.exit);
       if (holder) release_failure_owner(b_, take_pointer(b_, holder));
+      if (pin)
+        b_.CreateCall(runtime("cod_lang_unpin_exception_identity", b_.getVoidTy(), {b_.getPtrTy()}), {owner});
       finish_suspended_transfer(pending_transfer);
       b_.CreateBr(done);
     }
     if (holder) exception_holder_slots_.erase(place);
+    caught_exceptions_.erase(place);
     control_ = catching.parent;
   }
   llvm::Value *emit_finally(const Expression &expr, Projection projection, bool discard = false) {
@@ -3226,6 +3366,11 @@ class LLVMEmission {
     b_.CreateCondBr(catchable, dispatch, handled);
     b_.SetInsertPoint(dispatch);
     const Expression *finalizer = nullptr;
+    llvm::Value *tip = nullptr, *ordinary = nullptr;
+    if (expr.children.size() > 1 && expr.children[1]->kind != Expression::Kind::block) {
+      tip = active_exception();
+      ordinary = unwrap_exception(tip, owned_failures_ ? load(completion_.failure_owner) : nullptr);
+    }
     for (size_t i = 1; i < expr.children.size(); ++i) {
       const auto &handler = *expr.children[i];
       if (handler.kind == Expression::Kind::block) {
@@ -3234,11 +3379,10 @@ class LLVMEmission {
       }
       const auto &fact = checked_.at(&handler);
       auto *selected = block("catch.selected"), *next = block("catch.next");
-      b_.CreateCondBr(catch_matches(load(completion_.category), fact.type.identity), selected, next);
+      b_.CreateCondBr(catch_matches(ordinary, tip, fact.type.identity), selected, next);
       b_.SetInsertPoint(selected);
-      auto *caught = pack(active_exception(), fact.type);
       auto *owner = owned_failures_ ? take_pointer(b_, completion_.failure_owner) : nullptr;
-      emit_selected_catch(handler, caught, owner, handled, [&] {
+      emit_selected_catch(handler, ordinary, tip, owner, handled, [&] {
         auto *result = emit_expression(*handler.children.front(), projection, discard);
         if (reachable()) b_.CreateStore(read && discard ? empty_scalar() : result, saved);
       });
@@ -3255,15 +3399,18 @@ class LLVMEmission {
     auto *result = load(saved);
     return result;
   }
-  void emit_group_defer_clause(const Expression &expr, llvm::Value *failure, llvm::Value *selected) {
+  void emit_group_defer_clause(const Expression &expr, llvm::Value *failure,
+                               llvm::Value *ordinary, llvm::Value *selected) {
     const auto clauses = deferred_clauses(expr);
+    auto *tip = deferred_exception(failure);
+    auto *owner = failure_owner(failure);
     auto *joined = block("defer.clause.complete");
     auto *dispatch = b_.CreateSwitch(selected, joined, clauses.catches.size() + bool(clauses.finalizer));
     for (unsigned i = 0; i < clauses.catches.size(); ++i) {
       auto *entry = block("defer.clause");
       dispatch->addCase(b_.getInt32(i), entry);
       b_.SetInsertPoint(entry);
-      emit_deferred_catch(*clauses.catches[i], failure, joined);
+      emit_deferred_catch(*clauses.catches[i], ordinary, tip, owner, joined);
     }
     if (clauses.finalizer) {
       auto *entry = block("defer.finally");
@@ -3871,7 +4018,7 @@ class LLVMEmission {
     const bool read = carries_value(projection);
     using K = Expression::Kind;
     const auto &fact = checked_.at(&expr);
-    if (fact.exception_cause_read) return read_exception_cause(expr, *fact.exception_cause_read, discard);
+    if (fact.exception_read) return read_exception(expr, *fact.exception_read, discard);
     if (expr.kind == K::call && (checked_.at(&expr).builtin == BuiltinOperation::array_transfer)) {
       const auto &operation = checked_.at(&expr);
       const bool builtin = operation.builtin == BuiltinOperation::array_transfer;
@@ -4521,6 +4668,9 @@ class LLVMEmission {
       if (!read) return address;
       return discard ? empty_scalar() : load_place(address, expr);
     }
+    case K::rethrow:
+      emit_rethrow(expr, fact);
+      return nullptr;
     case K::raise: {
       const auto *construction = expr.annotation ? &expr : nullptr;
       if (!construction && expr.children.size() == 1) {
@@ -4553,8 +4703,12 @@ class LLVMEmission {
         b_.SetInsertPoint(ready);
         value = b_.CreateInsertValue(value, handle, 4);
       }
-      auto *owner = owned_failures_ && fact.exception_owner
-          ? take_pointer(b_, exception_holder_slots_.at(*fact.exception_owner)) : nullptr;
+      auto *holder = owned_failures_ && fact.exception_owner
+          ? exception_holder_slots_.at(*fact.exception_owner) : nullptr;
+      auto *owner = holder ? load(holder) : nullptr;
+      if (expr.children.empty()) value = caught_exceptions_.at(*fact.place).tip;
+      else value = select_exception_tip(value, owner, fact.exception_tip_context);
+      if (holder) b_.CreateStore(null_pointer(), holder);
       raise_exception(value, owner);
       return nullptr;
     }
@@ -4644,7 +4798,7 @@ class LLVMEmission {
     if (delayed_defer) {
       parameters.push_back(delayed_defer_observation_);
       if (delayed_defer->binding == "fallback")
-        parameters.insert(parameters.end(), {outcome_, b_.getInt32Ty()});
+        parameters.insert(parameters.end(), {outcome_, exception_, b_.getInt32Ty()});
     }
     return llvm::Function::Create(llvm::FunctionType::get(delayed_defer ? delayed_defer_result_ : outcome_, parameters, false),
         llvm::GlobalValue::InternalLinkage, name, module_);
@@ -4655,7 +4809,7 @@ class LLVMEmission {
     const auto &layout = call_layouts_.at(method);
     std::vector<llvm::Type *> parameters{b_.getPtrTy(), delayed_defer_observation_};
     if (layout.has_result_destination()) parameters.push_back(b_.getPtrTy());
-    if (handler) parameters.insert(parameters.end(), {outcome_, b_.getInt32Ty()});
+    if (handler) parameters.insert(parameters.end(), {outcome_, exception_, b_.getInt32Ty()});
     auto *signature = llvm::FunctionType::get(delayed_defer_result_, parameters, false);
     auto *entry = llvm::Function::Create(signature, llvm::GlobalValue::InternalLinkage, "cod.defer.group.block", module_);
     llvm::IRBuilder<> body(llvm::BasicBlock::Create(context_, "entry", entry));
@@ -4670,21 +4824,22 @@ class LLVMEmission {
       arguments.push_back(capture(layout.result_index() + i));
     arguments.push_back(entry->getArg(1));
     const unsigned first_clause_input = 2 + layout.has_result_destination();
-    if (handler) arguments.insert(arguments.end(), {entry->getArg(first_clause_input), entry->getArg(first_clause_input + 1)});
+    if (handler)
+      for (unsigned i = 0; i < 3; ++i) arguments.push_back(entry->getArg(first_clause_input + i));
     auto *target = methods_.at(method);
     if (target->arg_size() != arguments.size()) throw std::logic_error("supplier defer disagrees with its captured inputs");
     body.CreateRet(body.CreateCall(target, arguments));
     return entry;
   }
   llvm::Function *declare_defer_selector(const DeferredClauses &clauses, const CheckedInstance &action) {
-    auto *signature = llvm::FunctionType::get(b_.getInt32Ty(), {b_.getInt64Ty()}, false);
+    auto *signature = llvm::FunctionType::get(b_.getInt32Ty(), {b_.getInt64Ty(), b_.getInt64Ty()}, false);
     auto *selector = llvm::Function::Create(signature, llvm::GlobalValue::InternalLinkage, "cod.defer.group.select", module_);
     llvm::IRBuilder<> body(llvm::BasicBlock::Create(context_, "entry", selector));
-    auto *category = selector->getArg(0);
     for (unsigned i = 0; i < clauses.catches.size(); ++i) {
       auto *match = llvm::BasicBlock::Create(context_, "match", selector);
       auto *next = llvm::BasicBlock::Create(context_, "next", selector);
       const auto &fact = action.operations.at(clauses.catches[i].get());
+      auto *category = selector->getArg(standard_wrapper(fact.type.identity) ? 1 : 0);
       body.CreateCondBr(catch_matches(body, category, fact.type.identity), match, next);
       body.SetInsertPoint(match);
       body.CreateRet(body.getInt32(i));
@@ -4788,6 +4943,7 @@ class LLVMEmission {
     owner_identities_.clear();
     region_controllers_ = frame.region_controllers.empty() ? nullptr : &frame.region_controllers;
     exception_holder_slots_.clear();
+    caught_exceptions_.clear();
     exception_parameter_slots_.clear();
     result_mode_ = ResultMode::value;
     inspected_result_ = nullptr;
@@ -4876,7 +5032,7 @@ class LLVMEmission {
   void body(llvm::Function *function, const CheckedMethod &method, const CheckedInstance &layout) {
     const auto &call = call_layouts_.at(layout.method);
     const auto *delayed = method.delayed_defer;
-    const size_t delayed_inputs = !delayed ? 0 : delayed->binding == "fallback" ? 3 : 1;
+    const size_t delayed_inputs = !delayed ? 0 : delayed->binding == "fallback" ? 4 : 1;
     if (function->arg_size() != call.parameter_count() + delayed_inputs)
       throw std::logic_error("native body disagrees with its parameter roles");
     begin(function, layout.storage, layout.bindings, layout.frame);
@@ -4904,7 +5060,7 @@ class LLVMEmission {
       observed_return_ = ReturnObservation{b_.CreateExtractValue(incoming, 0), b_.CreateExtractValue(incoming, 1),
                                            b_.CreateExtractValue(incoming, 2)};
     }
-    checked_ = {&layout.operations};
+    checked_ = {&layout.operations, &layout.exception_comparison_contexts};
     call_scope(method, layout);
     control_ = nullptr;
     b_.SetInsertPoint(finish_);
@@ -5107,7 +5263,12 @@ public:
       return allocates_lexically(instance.operations);
     });
     protected_outcomes_ = std::ranges::any_of(program.methods, [](const auto &method) { return method.here_group && method.instance.has_value(); });
-    owned_failures_ = program.exception_types.size() > exception_categories.size() ||
+    transparent_wrappers_ = std::ranges::any_of(program.instances, [](const auto &instance) {
+      return std::ranges::any_of(instance.operations, [](const auto &operation) {
+        return operation.first->kind == Expression::Kind::rethrow;
+      });
+    });
+    owned_failures_ = transparent_wrappers_ || program.exception_types.size() > exception_categories.size() ||
         std::ranges::any_of(program.instances, [](const auto &instance) {
           return instance.has_deferred_actions || instance.receives_group_defers;
         });
@@ -5122,7 +5283,9 @@ public:
       outcome_->setBody(fields);
     }
     std::vector<llvm::Type *> fields{b_.getInt64Ty(), b_.getInt32Ty()};
-    if (program.exception_values) fields.push_back(exception_);
+    if (program.exception_values || std::ranges::any_of(program.instances, [](const auto &instance) {
+          return std::ranges::any_of(instance.storage, [](const auto &place) { return place.type.kind == Type::exception; });
+        })) fields.push_back(exception_);
     scalar_->setBody(fields);
     if (std::ranges::any_of(program.instances, [](const auto &instance) {
           return instance.receives_delayed_group_defers || instance.receives_group_defer_handlers;

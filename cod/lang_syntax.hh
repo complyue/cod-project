@@ -371,7 +371,7 @@ struct Expression {
                     pointer_group, pointer, bare_ref_slot, init_reserved, rebind, region_binding, callable, alias, capture_owner,
                     here_body, named_argument, break_value, continue_value, typed_expression, return_tail,
                     processor_composition, pipeline, here_binding, make_object, native_handle_binding, make_owned_handle, make_borrowed_handle,
-                    exception_binding, make_exception, rethrow_from, case_expression, case_arm, string_literal,
+                    exception_binding, make_exception, rethrow, case_expression, case_arm, string_literal,
                     case_break, case_fallthrough, case_failure, empty_pack, syntax_error };
   enum class ExceptionPlacement { default_region, capacity, cause };
   Kind kind;
@@ -2159,12 +2159,11 @@ class Parser {
       if (!deferred && expr->children.size() == 1) fail(token.at, "try requires catch, finally, or both");
       return expr;
     }
-    if (is("rethrow") && is("from", 1)) {
+    if (is("rethrow") && (is("from", 1) || is(";", 1) || is("}", 1))) {
       expect("rethrow");
-      expect("from");
       needs_source_form_check_ = true;
-      auto expr = make(Expression::Kind::rethrow_from, token);
-      expr->children.push_back(expression());
+      auto expr = make(Expression::Kind::rethrow, token);
+      if (take("from")) expr->children.push_back(expression());
       return expr;
     }
     if (take("throw")) {

@@ -25,6 +25,8 @@ void *cod_lang_defer_allocate(uint64_t bytes, uint64_t *status);
 void cod_lang_defer_free(void *record);
 void *cod_lang_acquire_exception_region(uint64_t capacity, uint64_t root_size, uint64_t root_alignment);
 void *cod_lang_exception_storage(void *owner);
+void cod_lang_pin_exception_identity(void *owner);
+void cod_lang_unpin_exception_identity(void *owner);
 void cod_lang_release_exception_region(void *owner);
 void *cod_lang_region_acquire(uint64_t capacity);
 uint64_t cod_lang_region_reserve(void *owner, uint64_t bytes, uint64_t alignment);

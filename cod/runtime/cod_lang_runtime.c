@@ -132,6 +132,8 @@ struct cod_exception_owner {
     cod_region_storage storage;
     cod_region_extent root;
     struct cod_exception_owner *release_next;
+    size_t identity_pins;
+    int retired;
     int aggregate;
 };
 
@@ -164,6 +166,8 @@ void *cod_lang_acquire_exception_region(uint64_t capacity, uint64_t root_size, u
     }
     owner->storage.used = used;
     owner->root = root;
+    owner->identity_pins = 0;
+    owner->retired = 0;
     owner->aggregate = 0;
     return owner;
 }
@@ -171,6 +175,16 @@ void *cod_lang_acquire_exception_region(uint64_t capacity, uint64_t root_size, u
 void *cod_lang_exception_storage(void *handle) {
     struct cod_exception_owner *owner = (struct cod_exception_owner *)handle;
     return &owner->storage;
+}
+
+void cod_lang_pin_exception_identity(void *handle) {
+    struct cod_exception_owner *owner = handle;
+    if (owner) ++owner->identity_pins;
+}
+
+void cod_lang_unpin_exception_identity(void *handle) {
+    struct cod_exception_owner *owner = handle;
+    if (owner && --owner->identity_pins == 0 && owner->retired) free(owner);
 }
 
 static void *exception_root(void *handle) {
@@ -241,7 +255,8 @@ void cod_lang_release_exception_region(void *handle) {
             schedule_exception_release(&pending, aggregate->body.owner);
         }
         cod_region_storage_release(&owner->storage);
-        free(owner);
+        owner->retired = 1;
+        if (owner->identity_pins == 0) free(owner);
     }
 }
 

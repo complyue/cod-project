@@ -33,6 +33,9 @@ inline bool scalar_type(const Type &type) { return numeric(type) || type == Type
 inline bool nominal_exception(const Type &type) {
   return type.kind == Type::exception && nominal_failure(type.identity);
 }
+inline bool materialized_exception(const Type &type) {
+  return type.kind == Type::exception && materialized_failure(type.identity);
+}
 inline bool owning_exception(const Type &type) { return type.kind == Type::exception && owning_failure(type.identity); }
 inline bool bits_type(const Type &type) { return scalar_type(type) || (type.kind == Type::exception && !owning_exception(type)); }
 inline bool inline_aggregate_type(const Type &type) { return type.kind == Type::product || type.kind == Type::sum; }
@@ -120,13 +123,15 @@ struct CheckedOperation {
   std::optional<size_t> product_field;
   bool initialize_nested_product = false;
   std::optional<size_t> exception_owner;
-  struct ExceptionCauseRead {
+  std::optional<size_t> exception_tip_context;
+  struct ExceptionRead {
     enum Part { view, is_null, is_present, category, site };
     size_t holder;
     const Expression *last_link;
     Part part;
+    bool tip = false;
   };
-  std::optional<ExceptionCauseRead> exception_cause_read;
+  std::optional<ExceptionRead> exception_read;
   bool owns_exception_result = false;
   std::optional<size_t> region_holder;
   // Interpret the selected owner's word as a region controller for this operation.
@@ -370,6 +375,7 @@ struct CheckedInstance {
   size_t method;
   ResultContract result;
   std::map<const Expression *, CheckedOperation> operations;
+  std::set<size_t> exception_comparison_contexts;
   bool complete = false;
   bool has_deferred_actions = false;
   bool registers_supplier_defer = false;
