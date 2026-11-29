@@ -1629,6 +1629,36 @@ func published_u64_indexed_array(contracts:const ModuleInterfaces in C, publishe
     return row
 }
 
+export func published_array_field_header(interfaces:const ModuleInterfaces in I, published:UInt64,
+    field:UInt64) -> UInt64 where {const owner I} {
+    if (field >= published || interfaces[field].field_mode != ReferenceFormal ||
+        interfaces[field].value_kind != array_type() || interfaces[field].target_readonly > 1u8) return no_node();
+    val header <- published_u64_indexed_array(interfaces, published,
+        interfaces[field].type_module, interfaces[field].type_identity);
+    if (header == no_node()) return no_node();
+    val kind <- interfaces[header].element_kind;
+    if (kind != builtin_u8()) {
+        if (kind != record_type()) return no_node();
+        val storage <- checked_aggregate_storage(interfaces, published,
+            interfaces[header].type_module, interfaces[header].type_identity, kind);
+        if (storage != CoDBitsAggregate && storage != CLayoutBitsRecord) return no_node()
+    };
+    return header
+}
+
+# A borrowed record supplies the owner for each initialized reference field.
+export func published_array_field_record(interfaces:const ModuleInterfaces in I, published:UInt64,
+    module:UInt64, declaration:UInt64) -> bool where {const owner I} {
+    val record <- find_interface(interfaces, published, module, declaration);
+    if (record == no_node() || interfaces[record].interface_kind != record_type() ||
+        interfaces[record].aggregate_storage != NonBitsAggregate || interfaces[record].entry_count == 0u64)
+        return false;
+    for (field in record + 1u64 .. record + 1u64 + interfaces[record].entry_count) {
+        if (published_array_field_header(interfaces, published, field) == no_node()) return false
+    };
+    return true
+}
+
 export func describe_byte_array(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, contracts:const ModuleInterfaces in C, published:UInt64,
     marker:UInt64, used:UInt64, revision:UInt64, proof:ArraySlotType in F) -> bool
@@ -3364,6 +3394,7 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
     val reads_record <- false;
     val readonly_arrays <- 0u64;
     val writable_records <- 0u64;
+    val writes_array_field_record <- false;
     val product_owner <- no_node();
     val shared_product_owner <- true;
     val writable_enum_array <- false;
@@ -3383,6 +3414,16 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
     val adjacent_arrays <- false;
     for (unused in 0u64 .. used) {
         if (formal == no_node()) {
+            if (writes_array_field_record) {
+                # Layout completion writes through an initialized record of
+                # array loans, alongside a result view table and report.
+                if (callable.function_form && result_kind == builtin_bool() && !reads_record &&
+                    readonly_arrays != 0u64 && writable_arrays == 1u64 && writable_sum_array &&
+                    writable_records == 1u64 && scalar_loans == 0u64) {
+                    (views[at] <- make PreparedWorkspaceLoans { publication_signature <- true }):void
+                };
+                return
+            };
             # A construction checker writes a sum table and a report. Its
             # procedure contract also needs closed exits from the body.
             if (!callable.function_form) {
@@ -3409,7 +3450,7 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
                 !reads_record && writable_arrays == 0u64 && writable_records == 2u64 && shared_product_owner;
             # A planner can return a status or a site index while filling one
             # finite-bits row table from its checked source workspaces.
-            row_plan <- result_kind == builtin_u64() && reads_record && readonly_arrays != 0u64 &&
+            row_plan <- result_kind == builtin_u64() && readonly_arrays != 0u64 &&
                 writable_arrays == 1u64 && writable_record_array && writable_records == 0u64;
             # Text completion updates already initialized outcome and view
             # tables. It publishes no result value or scalar place effect.
@@ -3513,17 +3554,23 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
                     if (type.kind == sum_type()) {
                         if (result_kind == builtin_void() && !binding.readonly && work[formal].next == no_node() &&
                             readonly_arrays != 0u64 && writable_arrays == 0u64 && !reads_record &&
-                            writable_records == 0u64 && scalar_loans == 0u64 &&
+                            writable_records == 0u64 && !writes_array_field_record && scalar_loans == 0u64 &&
                             checked_bits_sum(contracts, published, aggregate, type)) {
                             (views[at] <- make PreparedWorkspaceLoans { publication_signature <- true }):void
                         };
                         return
                     };
-                    if (!checked_bits_record(contracts, published, aggregate, type)) return;
-                    if (binding.readonly) { (reads_record <- true):void } else {
-                        if (writable_records == 0u64) { (product_owner <- role):void }
-                        else { (shared_product_owner <- shared_product_owner && product_owner == role):void };
-                        (writable_records <- writable_records + 1u64):void
+                    if (checked_bits_record(contracts, published, aggregate, type)) {
+                        if (binding.readonly) { (reads_record <- true):void } else {
+                            if (writable_records == 0u64) { (product_owner <- role):void }
+                            else { (shared_product_owner <- shared_product_owner && product_owner == role):void };
+                            (writable_records <- writable_records + 1u64):void
+                        }
+                    } else {
+                        if (binding.readonly || writes_array_field_record || type.kind != record_type() ||
+                            type.defining_module == 0u64 || !published_array_field_record(contracts,
+                                published, type.defining_module, type.identity)) return;
+                        (writes_array_field_record <- true):void
                     }
                 }
             };

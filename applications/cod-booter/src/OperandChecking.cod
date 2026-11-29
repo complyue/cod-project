@@ -131,7 +131,7 @@ using "./NameResolution.cod" EnumAssertion { FoldedEnumOperand, ConstantEnumAsse
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, describe_type, lexical_builder_conforms };
 using "./CaseSchemas.cod" {
-    ConstructorCaseFacts, prepare_imported_indexed_loan, published_array_field_record,
+    ConstructorCaseFacts, prepare_imported_indexed_loan,
     ConstructorCaseFact { IndexedCaseSubject, DirectCaseSubject, ValueCaseSubject, FieldLoanCaseSubject, ReceiptCaseSubject, CaseSumFormal,
         CaseConstructor, CaseFieldReceipt, CaseProductField, CaseSumReceipt, CaseSumProjection,
         InlineProductFormal, WritableLocalProductFormal, InlineProductField, ArrayFieldRecordFormal, StoredArrayField,
@@ -154,7 +154,7 @@ using "./NativeDeclarations.cod" {
     published_enum_array_header, SourceArrayFormals { ArrayReferenceSlotFormal }
 };
 using "./NativeDeclarations.cod" { completed_niladic_source_kind, has_prepared_native_loans };
-using "./NativeDeclarations.cod" { prepared_workspace_loans, workspace_sum_output };
+using "./NativeDeclarations.cod" { prepared_workspace_loans, workspace_sum_output, published_array_field_record };
 using "./NativeDeclarations.cod" SuppliedView {
     ImportedArrayLengthCall, ImportedSourceTextCall, ImportedTextWriterCall, BoundReferenceSymbol, PreparedTextInstallation,
     SuppliedArrayView, PreparedNativeLoanCall, PreparedNativeOperand, NativeHereForward,
@@ -3957,6 +3957,7 @@ func checked_workspace_writer_past(contracts:const ModuleInterfaces in I, publis
     val access <- 0u8;
     val readonly_array <- false;
     val writable_record <- false;
+    val bits_record <- false;
     val scalar_loan <- false;
     val writable_sum_array <- false;
     val report_writer <- result == builtin_void() && count > 2u64 && owners == 2u64 &&
@@ -3983,9 +3984,12 @@ func checked_workspace_writer_past(contracts:const ModuleInterfaces in I, publis
                     report_writer <- report_writer && access == 1u8 && !readonly_array;
                     (readonly_array <- readonly_array || access == 1u8):void
                 } else {
-                    if (diagnostic_writer || kind != record_type() ||
-                        !published_bits_record(contracts, published, row)) return no_node();
-                    report_writer <- report_writer && access == 0u8 && !writable_record;
+                    if (diagnostic_writer || kind != record_type()) return no_node();
+                    bits_record <- published_bits_record(contracts, published, row);
+                    if (!bits_record && (result != builtin_bool() || access != 0u8 ||
+                        !published_array_field_record(contracts, published,
+                            contracts[row].type_module, contracts[row].type_identity))) return no_node();
+                    report_writer <- report_writer && bits_record && access == 0u8 && !writable_record;
                     (writable_record <- true):void
                 }
             }
@@ -7097,10 +7101,11 @@ func check_lexical_sum_rebind(facts:OperandFacts in F, at:UInt64, destination:UI
 }
 
 func check_fixed_reference_record(nodes:const ExprNodes in N, facts:OperandFacts in F, links:const NameWork in L,
-    cases:const ConstructorCaseFacts in C, at:UInt64, record:UInt64, owner_site:UInt64,
+    cases:const ConstructorCaseFacts in C, at:UInt64, record:const DeclaredType in T, owner_site:UInt64,
     count:UInt64, begin:UInt64, last:UInt64, used:UInt64) -> UInt8
-    where {const owner N, owner F, const owner L, const owner C} {
-    if (record >= used || owner_site >= used) return invalid_operand_tree();
+    where {const owner N, owner F, const owner L, const owner C, const owner T} {
+    val imported <- record.defining_module != 0u64;
+    if ((!imported && record.identity >= used) || owner_site >= used) return invalid_operand_tree();
     val item <- begin;
     val ready <- 0u64;
     val field <- no_node();
@@ -7108,7 +7113,8 @@ func check_fixed_reference_record(nodes:const ExprNodes in N, facts:OperandFacts
     for (unused in 0u64 .. used) {
         if (item == no_node()) {
             if (ready != count) return missing_product_initializer();
-            set_fact(facts, at, source_product_loan(), borrowed_ref(), owner_site, record, 0u8);
+            set_fact(facts, at, source_product_loan(), borrowed_ref(), owner_site, record.identity, 0u8);
+            facts[at].identity_module <- record.defining_module;
             return 0u8
         };
         if (item >= at) return invalid_operand_tree();
@@ -7117,9 +7123,9 @@ func check_fixed_reference_record(nodes:const ExprNodes in N, facts:OperandFacts
                 val parent <- construction, val member <- field, val operand <-,
                 val target <-, val readonly <-,
             } -> {
-                if (parent != at || operand >= item || member >= used) return invalid_operand_tree();
+                if (parent != at || operand >= item || (!imported && member >= used)) return invalid_operand_tree();
                 field <- member;
-                if (facts[field].last_initializer == at) return repeated_readonly_initializer();
+                if (!imported && facts[field].last_initializer == at) return repeated_readonly_initializer();
                 if (facts[operand].kind == never_result()) {
                     set_result(facts, at, never_result());
                     return 0u8
@@ -7138,7 +7144,7 @@ func check_fixed_reference_record(nodes:const ExprNodes in N, facts:OperandFacts
                 val parent <- construction, val member <- field, val operand <-,
                 val field_type <- value_type, val readonly <-,
             } -> {
-                if (parent != at || operand >= item || member >= used) return invalid_operand_tree();
+                if (imported || parent != at || operand >= item || member >= used) return invalid_operand_tree();
                 field <- member;
                 if (readonly && facts[field].last_initializer == at) return repeated_readonly_initializer();
                 if (facts[operand].kind == never_result()) {
@@ -7150,8 +7156,8 @@ func check_fixed_reference_record(nodes:const ExprNodes in N, facts:OperandFacts
             };
             _ -> { return invalid_operand_tree() }
         };
-        if (facts[field].last_initializer != at) {
-            facts[field].last_initializer <- at;
+        if (imported || facts[field].last_initializer != at) {
+            if (!imported) { (facts[field].last_initializer <- at):void };
             (ready <- ready + 1u64):void
         };
         if (item == last) { (item <- no_node()):void }
