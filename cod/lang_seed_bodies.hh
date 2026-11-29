@@ -288,6 +288,23 @@ class BodyExtraction {
   };
   using CleanupStep = std::variant<CleanupAction, CleanupChoice, CleanupRepeat>;
 
+  struct CaseDomain {
+    std::set<std::uint64_t> present;
+    bool nullable = false;
+
+    bool empty() const { return present.empty() && !nullable; }
+    auto operator<=>(const CaseDomain &) const = default;
+  };
+
+  struct CaseGuardInput {
+    CaseDomain domain;
+    const Expression *result_site;
+    bool borrowed_subject;
+    std::optional<bool> result = {};
+    bool can_change_discriminator = false;
+    bool operator==(const CaseGuardInput &) const = default;
+  };
+
   struct ReplayPath {
     SymbolBindings supplied;
     std::map<size_t, size_t> local;
@@ -298,6 +315,8 @@ class BodyExtraction {
     bool complete_selectors = true;
     std::map<const Expression *, ReplayRegistration> registered;
     size_t cleanup = 0;
+    std::vector<CaseGuardInput> case_guards = {};
+    const Location *widened_case = nullptr;
 
     std::optional<size_t> selected(size_t symbol) const {
       const auto found = local.find(symbol);
@@ -729,7 +748,7 @@ class BodyExtraction {
     bool supplier;
     ReplayInput input;
   };
-  struct DrainingSymbolUse {
+  struct GuardedSymbolUse {
     size_t symbol;
     ReplayInput input;
   };
@@ -753,7 +772,7 @@ class BodyExtraction {
     std::vector<ForeignReplayUse> foreign_calls;
     SymbolBindings incoming;
     std::map<size_t, CallCompletions::Guard> guarded_incoming;
-    std::vector<DrainingSymbolUse> draining_symbols;
+    std::vector<GuardedSymbolUse> guarded_symbol_uses;
     std::map<const Expression *, std::vector<DrainArrival>> drain_inputs;
     bool drain_inputs_complete = false;
     std::optional<ReplayDepartures> completions;
@@ -809,6 +828,7 @@ class BodyExtraction {
 
   const Declarations &declarations_;
   const bool bounds_checks_;
+  std::optional<SymbolBindings> retained_replay_symbols_;
   CallCompletions completion_guards_;
   std::vector<CallCompletions::EnteredCall> here_exit_calls_;
   NominalLayouts nominal_layouts_;
@@ -1027,6 +1047,18 @@ class BodyExtraction {
     if (const auto found = specializations_.find(id); found != specializations_.end())
       return found->second.method;
     return declarations_.method(id);
+  }
+
+  const SymbolBindings &retained_replay_symbols() {
+    if (!retained_replay_symbols_) {
+      auto &retained = retained_replay_symbols_.emplace();
+      const auto &symbols = declarations_.declarations_.symbols;
+      for (size_t id = 0; id < symbols.size(); ++id) {
+        const auto &symbol = symbols[id];
+        if (symbol.reference || symbol.region_resource() || symbol.scoped_procedure()) retained.insert(id);
+      }
+    }
+    return *retained_replay_symbols_;
   }
 
   const std::vector<OwnerParameter> &input_owners(const BoundBody &body) const {
@@ -1577,6 +1609,12 @@ class BodyExtraction {
     struct CaseReplay {
       ReplayPaths incoming;
       ReplayPaths continuing = {};
+      struct Guarded {
+        CaseDomain subject;
+        std::map<CaseDomain, ReplayPaths> pending;
+        std::optional<ReplayDepartures> parent_exits = {};
+      };
+      std::optional<Guarded> guarded = {};
     };
     struct CaseScan {
       BoundCase input;
@@ -1773,7 +1811,11 @@ class BodyExtraction {
     }
 
     ReplayInput replay_input(const ReplayPath &path, const Location &at, bool deferred = false) const {
-      if (path.complete_selectors && !deferred && !deferred_binding_limit_) return path.input(at);
+      const auto with_case_limit = [&](ReplayInput input) {
+        if (path.widened_case) input.unresolved_supplies = extraction_.retained_replay_symbols();
+        return input;
+      };
+      if (path.complete_selectors && !deferred && !deferred_binding_limit_) return with_case_limit(path.input(at));
       auto input = replay_input(at, deferred);
       if (!deferred && !deferred_binding_limit_) {
         input.supplied.insert(path.supplied.begin(), path.supplied.end());
@@ -1783,7 +1825,7 @@ class BodyExtraction {
       const auto *registration = deferred ? replay_defer_call_ : replay_defer_block_;
       if (registration && tracks_defer_inputs() && !in_iteration())
         input.drain = BodyDependencies::DrainSite{id_, registration};
-      return input;
+      return with_case_limit(std::move(input));
     }
 
     ReplayInputs replay_inputs(const Location &at, bool deferred = false) const {
@@ -1832,10 +1874,14 @@ class BodyExtraction {
     void record_symbol_need(size_t symbol) {
       for (const auto &path : replay_paths_) {
         if (replay_defer_block_ && tracks_defer_inputs() && !in_iteration()) {
-          body_.draining_symbols.push_back({symbol, replay_input(path, replay_defer_block_->at)});
+          body_.guarded_symbol_uses.push_back({symbol, replay_input(path, replay_defer_block_->at)});
           continue;
         }
         if (path.supplied.contains(symbol) || (!path.complete_selectors && supplied_.contains(symbol))) continue;
+        if (path.widened_case && extraction_.retained_replay_symbols().contains(symbol)) {
+          body_.guarded_symbol_uses.push_back({symbol, replay_input(path, *path.widened_case)});
+          continue;
+        }
         if (!path.guard) body_.incoming.insert(symbol);
         else if (!body_.incoming.contains(symbol)) {
           const auto [row, added] = body_.guarded_incoming.try_emplace(symbol, path.guard);
@@ -1861,7 +1907,7 @@ class BodyExtraction {
       if (replay_paths_.empty()) return lexical_handler(symbol);
       const auto plan = selected_handler(replay_paths_.front(), symbol);
       if (plan && std::ranges::all_of(replay_paths_, [&](const ReplayPath &path) {
-          return selected_handler(path, symbol) == plan;
+          return !path.widened_case && selected_handler(path, symbol) == plan;
         })) return plan;
       return {};
     }
@@ -2413,7 +2459,8 @@ class BodyExtraction {
       // supplies are sufficient. Ordinary receivers use the here slot graph.
       if (handoff == HereHandoff::ordinary)
         for (auto &input : inputs)
-          input = {call_supplies(deferred), {}, &call.at, true, false, {}, input.guard, input.drain};
+          input = {call_supplies(deferred), {}, &call.at, true, false, {}, input.guard, input.drain,
+                   std::move(input.unresolved_supplies)};
       body_.replay_calls.push_back({target, std::move(inputs)});
       return {target, {}, {}, {}};
     }
@@ -5706,6 +5753,7 @@ class BodyExtraction {
         const auto prior = std::ranges::find_if(first, [&](const ReplayPath &alternative) {
           return path.local == alternative.local && path.pins == alternative.pins &&
               path.suspended == alternative.suspended && path.iteration_inputs == alternative.iteration_inputs &&
+              path.case_guards == alternative.case_guards && path.widened_case == alternative.widened_case &&
               path.complete_selectors == alternative.complete_selectors &&
             (path.supplied == alternative.supplied ||
              (path.guard == alternative.guard && path.registered.empty() && alternative.registered.empty()));
@@ -7027,15 +7075,30 @@ class BodyExtraction {
       input.nullable_subject = subject.targets.contains(null_target);
       input.regional_subject = placement == OwnerPlacement::region;
       CaseScan scan{std::move(input), subject.type, subject.view ? &subject : nullptr, supplied_, borrowed, sum, allow_scope};
-      // Without guards or resumption, a later test sees the prepared
-      // subject before any selected arm executes.
       if ((enumeration || subject.type == Type::boolean || (sum && declarations().bits_payload(subject.type))) &&
           !expr.case_breaks &&
           std::ranges::all_of(std::span(expr.children).subspan(1), [&](const auto &arm) {
-            return arm->kind == Kind::case_arm && !arm->case_resumes && arm->children.size() == 1 &&
-                (!allow_scope || !implicit_scope_call(*arm->children.front()));
-          })) scan.replay = CaseReplay{replay_paths_};
-      else forget_replay_paths();
+            return arm->kind == Kind::case_arm && !arm->case_resumes && !arm->children.empty() &&
+                (!allow_scope || !implicit_scope_call(*arm->children.back()));
+          })) {
+        scan.replay = CaseReplay{};
+        if (std::ranges::any_of(std::span(expr.children).subspan(1), [](const auto &arm) {
+              return arm->children.size() == 2;
+            })) {
+          auto &guarded = scan.replay->guarded.emplace();
+          auto &domain = guarded.subject;
+          domain.nullable = scan.input.nullable_subject;
+          if (enumeration)
+            for (const auto &member : declarations().enums.at(subject.type.identity).members)
+              domain.present.insert(member.code);
+          else if (subject.type == Type::boolean) domain.present = {0, 1};
+          else {
+            const auto alternatives = declarations().sums.at(subject.type.identity).alternatives.size();
+            for (size_t tag = 0; tag < alternatives; ++tag) domain.present.insert(tag);
+          }
+          guarded.pending.emplace(domain, std::move(replay_paths_));
+        } else scan.replay->incoming = replay_paths_;
+      } else forget_replay_paths();
       return scan;
     }
 
@@ -7061,6 +7124,90 @@ class BodyExtraction {
       throw std::logic_error("unrepresented bound case pattern");
     }
 
+    static const Expression &case_guard_result(const Expression &guard) {
+      auto *site = &ungrouped_expression(guard);
+      while (ordinary_block(*site) && !site->children.empty())
+        site = &ungrouped_expression(*site->children.back());
+      return *site;
+    }
+
+    static CaseDomain match_case_domain(CaseDomain &remaining, const CasePattern &pattern) {
+      using P = CasePattern::Kind;
+      switch (pattern.kind) {
+      case P::any: return std::exchange(remaining, {});
+      case P::null: return {{}, std::exchange(remaining.nullable, false)};
+      case P::present: return {std::exchange(remaining.present, {}), false};
+      case P::code:
+        if (remaining.present.erase(pattern.code)) return {{pattern.code}, false};
+        return {};
+      }
+      throw std::logic_error("unrepresented bound case pattern");
+    }
+
+    void add_case_arrivals(CaseReplay::Guarded &scan, CaseDomain domain, ReplayPaths paths) {
+      if (domain.empty() || paths.empty()) return;
+      auto &existing = scan.pending[std::move(domain)];
+      existing = join_replay_paths(std::move(existing), std::move(paths));
+    }
+
+    void enter_case_arm_replay(CaseScan &scan, const CasePattern &pattern, const Expression &arm) {
+      if (!scan.replay) return;
+      if (!scan.replay->guarded) {
+        replay_paths_ = case_arm_has_input(scan, pattern) ? scan.replay->incoming : ReplayPaths{};
+        return;
+      }
+      auto &guarded = *scan.replay->guarded;
+      auto incoming = std::exchange(guarded.pending, {});
+      const auto *guard = arm.children.size() == 2 ? &case_guard_result(*arm.children.front()) : nullptr;
+      replay_paths_.clear();
+      for (auto &[domain, paths] : incoming) {
+        auto remaining = domain;
+        auto matched = match_case_domain(remaining, pattern);
+        if (matched.empty()) {
+          add_case_arrivals(guarded, std::move(remaining), std::move(paths));
+          continue;
+        }
+        if (!remaining.empty()) add_case_arrivals(guarded, std::move(remaining), paths);
+        if (guard)
+          for (auto &path : paths) path.case_guards.push_back({matched, guard, scan.borrowed});
+        replay_paths_ = join_replay_paths(std::move(replay_paths_), std::move(paths));
+      }
+      if (guard && replay_departures_)
+        guarded.parent_exits = std::exchange(replay_departures_, ReplayDepartures{});
+    }
+
+    void finish_case_guard(CaseScan &scan, const Expression &guard, bool abrupt) {
+      if (!scan.replay || !scan.replay->guarded) return;
+      auto &guarded = *scan.replay->guarded;
+      if (guarded.parent_exits) {
+        auto exits = std::exchange(replay_departures_, std::move(guarded.parent_exits));
+        guarded.parent_exits.reset();
+        for (auto &[completion, paths] : *exits) {
+          for (auto &path : paths) path.case_guards.pop_back();
+          add_departure(*replay_departures_, completion, std::move(paths));
+        }
+      }
+      auto completed = std::exchange(replay_paths_, {});
+      if (abrupt) return;
+      const auto literal = boolean_literal(case_guard_result(guard));
+      for (auto &path : completed) {
+        auto input = std::move(path.case_guards.back());
+        path.case_guards.pop_back();
+        const auto result = literal ? literal : input.result;
+        if (result != true) {
+          auto declined = path;
+          if (input.can_change_discriminator && !input.domain.present.empty() &&
+              input.domain.present != guarded.subject.present) {
+            if (input.domain.nullable) add_case_arrivals(guarded, {{}, true}, std::vector{path});
+            input.domain = {guarded.subject.present, false};
+            declined.widened_case = &guard.at;
+          }
+          add_case_arrivals(guarded, std::move(input.domain), std::vector{std::move(declined)});
+        }
+        if (result != false) replay_paths_.push_back(std::move(path));
+      }
+    }
+
     static void cover_case_pattern(CaseScan &scan, const CasePattern &pattern) {
       if (pattern.kind == CasePattern::Kind::any) scan.catch_all = true;
       else if (pattern.kind == CasePattern::Kind::null) scan.covers_null = true;
@@ -7068,15 +7215,14 @@ class BodyExtraction {
       else scan.covered.insert(pattern.code);
     }
 
-    CaseHeader bind_case_header(const CaseScan &scan, const Expression &arm) {
+    CaseHeader bind_case_header(CaseScan &scan, const Expression &arm) {
       expect(arm.kind == Kind::case_arm && !arm.case_resumes &&
              (arm.children.size() == 1 || arm.children.size() == 2), arm.at,
              "seed needs a case arm without resumption");
       const bool ref_arm = !arm.receiving && !arm.case_bindings.empty();
       const auto pattern = ref_arm ? CasePattern{CasePattern::Kind::present} :
           bind_case_pattern(declarations(), scan.subject_type, arm, names().constructors);
-      if (scan.replay)
-        replay_paths_ = case_arm_has_input(scan, pattern) ? scan.replay->incoming : ReplayPaths{};
+      enter_case_arm_replay(scan, pattern, arm);
       std::vector<size_t> payload_fields;
       scopes_.emplace_back();
       if (ref_arm) {
@@ -7182,6 +7328,7 @@ class BodyExtraction {
             return PendingValue{CaseGuard{*statement, std::move(scan)}, std::move(recipes)};
           }
         }
+        if (guarded) finish_case_guard(scan, *arm.children.front(), abrupt);
         if (!guarded || abrupt) {
           cover_case_pattern(scan, header.pattern);
         } else if (scan.view) {
@@ -7215,8 +7362,12 @@ class BodyExtraction {
         replay_paths_ = std::move(replay.continuing);
         // An unmatched null can leave a void case normally. A value case
         // uses its existing completion rule before the consumer can resume.
-        if (result.reaches_end)
-          replay_paths_ = join_replay_paths(std::move(replay_paths_), std::move(replay.incoming));
+        if (result.reaches_end) {
+          if (replay.guarded)
+            for (auto &[domain, paths] : replay.guarded->pending)
+              replay_paths_ = join_replay_paths(std::move(replay_paths_), std::move(paths));
+          else replay_paths_ = join_replay_paths(std::move(replay_paths_), std::move(replay.incoming));
+        }
       }
       return apply_case(body_.instance, scan.input, result);
     }
@@ -8737,6 +8888,20 @@ class BodyExtraction {
     CheckedOperation join_conditional_arms(const Expression &expr, const CheckedOperation &yes,
                                            const CheckedOperation &no, SymbolBindings after_yes,
                                            ReplayPaths yes_paths, bool discard_result) {
+      if (!discard_result && (yes.type == Type::boolean || no.type == Type::boolean)) {
+        const auto remember_guard_result = [&](ReplayPaths &paths, const Expression &arm) {
+          const auto in_guard = [&](const ReplayPath &path) {
+            return !path.case_guards.empty() && path.case_guards.back().result_site == &expr;
+          };
+          if (std::ranges::none_of(paths, in_guard)) return;
+          const auto literal = boolean_literal(case_guard_result(arm));
+          if (!literal) return;
+          for (auto &path : paths)
+            if (in_guard(path)) path.case_guards.back().result = literal;
+        };
+        if (yes.type == Type::boolean) remember_guard_result(yes_paths, *expr.children[1]);
+        if (no.type == Type::boolean) remember_guard_result(replay_paths_, *expr.children[2]);
+      }
       if (no.type == Type::never) {
         supplied_ = std::move(after_yes);
         replay_paths_ = std::move(yes_paths);
@@ -9559,8 +9724,20 @@ class BodyExtraction {
       if (!replay_has_no_extra_exit(expr, op, use)) record_open_replay_departure();
     }
 
+    void note_case_guard_write() {
+      for (auto &path : replay_paths_)
+        for (auto &guard : path.case_guards)
+          if (guard.borrowed_subject) guard.can_change_discriminator = true;
+    }
+
     const CheckedOperation &remember(const Expression &expr, CheckedOperation op, bool prepared_defer = false,
                                      OperandUse use = OperandUse::expression) {
+      // A call or value write may change a borrowed discriminator through
+      // another alias. A lexical rebind leaves the selected address intact.
+      if (!prepared_defer && (op.callee || op.native_call || op.native_acquisition || op.invokes_here ||
+          op.invokes_handler || expr.kind == Kind::value_call ||
+          (expr.kind == Kind::transfer && use != OperandUse::bits_initializer) ||
+          op.builtin == BuiltinOperation::array_transfer)) note_case_guard_write();
       observe_replay_completion(expr, op, prepared_defer, use);
       if (expr.kind == Kind::make_object) record_extent_allocation(body_, op);
       if (op.symbol) {
@@ -10194,6 +10371,7 @@ class BodyExtraction {
     }
 
     ValueContinuation suspend_value(PendingValue pending) {
+      note_case_guard_write();
       record_open_replay_departure();
       return {std::move(pending), std::move(blocks_), std::move(static_cast<LexicalContext &>(*this)),
               std::move(pending_patterns_), std::move(guarded_returns_), std::move(return_patterns_)};
@@ -10634,6 +10812,7 @@ class BodyExtraction {
     for (const auto &arrival : action->second) {
       if (!completions.reached(arrival.input.guard)) continue;
       auto applied = arrival.input;
+      applied.unresolved_supplies.insert(input.unresolved_supplies.begin(), input.unresolved_supplies.end());
       for (const auto &[symbol, guard] : arrival.unresolved_supplies)
         if (completions.reached(guard)) {
           applied.supplied.erase(symbol);
@@ -11571,7 +11750,7 @@ class BodyExtraction {
       auto unbound = body.unbound_replay;
       std::map<size_t, const Location *> unresolved;
       if (!graph.replay_callers.empty())
-        for (const auto &use : body.draining_symbols)
+        for (const auto &use : body.guarded_symbol_uses)
           apply_replay_input(use.input, completions, [&](const ReplayInput &input) {
             if (input.supplied.contains(use.symbol)) return;
             if (input.unresolved_supplies.contains(use.symbol)) {
