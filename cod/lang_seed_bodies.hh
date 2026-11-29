@@ -180,15 +180,17 @@ class BodyExtraction {
     CaseHeader header;
     std::variant<ArmValue, ScopeResultUse> result;
   };
+  enum class CaseRemainder { none, null_only, may_be_present };
   struct BoundCase {
     const Expression *site;
     std::vector<CaseArm> arms;
-    bool reaches_end = false;
+    CaseRemainder remainder = CaseRemainder::none;
     bool nullable_subject = false;
   };
   struct CaseResult {
     Type type = Type::never;
     bool scalar_value_join = false;
+    bool reaches_end = false;
     std::vector<Type> arms;
   };
   struct CaseReturn {
@@ -414,9 +416,12 @@ class BodyExtraction {
       output.type = type;
       output.scalar_value_join |= known && known->view;
     }
-    if (input.reaches_end) {
+    if (input.remainder != CaseRemainder::none) {
       if (output.type == Type::never) output.type = Type::void_type;
-      else if (output.type != Type::void_type)
+      output.reaches_end = output.type == Type::void_type;
+      // For a value case with complete present patterns, trusted source
+      // supplies the presence proof. Keep runtime null discrimination.
+      if (!output.reaches_end && input.remainder == CaseRemainder::may_be_present)
         fail(input.site->at, "value case may finish without a result; provide a completing arm or a catch-all");
     }
     return output;
@@ -434,7 +439,7 @@ class BodyExtraction {
     }
     CheckedOperation op;
     op.type = result.type;
-    op.case_reaches_end = input.reaches_end;
+    op.case_reaches_end = result.reaches_end;
     op.case_subject_may_be_null = input.nullable_subject;
     op.scalar_value_join = result.scalar_value_join;
     return op;
@@ -4730,7 +4735,10 @@ class BodyExtraction {
           });
         }
         if (scan.subject_type == Type::boolean) scan.covers_present |= scan.covered.size() == 2;
-        scan.input.reaches_end = !scan.covers_present || (scan.input.nullable_subject && !scan.covers_null);
+        if (!scan.covers_present)
+          scan.input.remainder = CaseRemainder::may_be_present;
+        else if (scan.input.nullable_subject && !scan.covers_null)
+          scan.input.remainder = CaseRemainder::null_only;
       }
       return std::move(scan.input);
     }
@@ -4754,7 +4762,8 @@ class BodyExtraction {
     }
 
     void record_case_return(const Expression &returned, BoundCase input) {
-      expect(!input.reaches_end, input.site->at, "seed needs an exhaustive returned case with a full-scope arm");
+      expect(input.remainder != CaseRemainder::may_be_present, input.site->at,
+             "seed needs an exhaustive returned case with a full-scope arm");
       body_.case_returns.push_back({&returned, std::move(input)});
     }
 
