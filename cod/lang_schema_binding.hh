@@ -113,17 +113,25 @@ inline std::optional<EnumValue> enum_literal_from_integer(const CheckedProgram &
 }
 
 inline CasePattern bind_case_pattern(const CheckedProgram &program, const Type &subject, const Expression &arm,
-                                     const std::map<std::string, SumConstructor> &constructors) {
+                                     const std::map<std::string, VisibleSumConstructor> &constructors) {
   using K = CasePattern::Kind;
   if (arm.receiving && (subject.kind != Type::sum || arm.text == "_" || arm.text == "null"))
     implementation_gap(arm.at, "receiving fields in this case pattern");
   if (arm.text == "_") return {};
   if (arm.text == "null") return {K::null};
   if (subject.kind == Type::sum) {
-    const auto constructor = constructors.find(arm.text);
-    if (constructor == constructors.end() || constructor->second.sum != subject.identity)
+    const auto visible = constructors.find(arm.text);
+    if (visible == constructors.end())
       fail(arm.at, "'" + arm.text + "' is not a selected data constructor of '" + subject.name + "'");
-    return {K::code, constructor->second.alternative, constructor->second};
+    const auto selected = program.sum_constructor(visible->second, subject);
+    if (!selected) {
+      const auto &source = *(visible->second.generic ? program.sum_templates.at(visible->second.nominal).source
+                                                    : program.sums.at(visible->second.nominal).source);
+      fail(arm.at, "'" + arm.text + "' (canonical " + source.at.filename() + "::" + source.name + "::" +
+                   source.sum_alternatives.at(visible->second.alternative).name.text +
+                   ") is not a constructor of '" + subject.name + "'");
+    }
+    return {K::code, selected->alternative, *selected};
   }
   if (subject == Type::boolean) {
     if (arm.text == "true" || arm.text == "false") return {K::code, arm.text == "true"};

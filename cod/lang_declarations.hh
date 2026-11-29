@@ -56,7 +56,8 @@ class ModuleBinder {
     std::set<std::string> selected_callables, values;
     std::map<std::string, Type> types;
     std::map<std::string, EnumValue> enum_members;
-    std::map<std::string, SumConstructor> constructors;
+    std::map<std::string, VisibleSumConstructor> constructors;
+    std::map<size_t, std::set<size_t>> generic_sum_initializers;
     bool binds_other_than_enum_member(const std::string &name) const {
       return callables.contains(name) || native_operations.contains(name) || symbols.contains(name) ||
           values.contains(name) || types.contains(name) || text_primitives.contains(name);
@@ -67,6 +68,7 @@ class ModuleBinder {
       std::optional<size_t> family;
       Type type;
       std::optional<size_t> native_operation = {};
+      std::set<size_t> sum_initializers = {};
       bool operator==(const Resource &) const = default;
     };
     struct SelectedMember {
@@ -190,9 +192,9 @@ class ModuleBinder {
     if (type.kind == Type::named && !type.target) {
       if (const auto found = module_names().types.find(type.name); found != module_names().types.end()) {
         if (type.parameters.empty()) return found->second;
-        if (found->second.kind == Type::product_template) {
+        if (nominal_template(found->second)) {
           auto application = found->second;
-          application.kind = Type::product_application;
+          application.kind = application_kind(application.kind);
           for (auto &argument : type.parameters)
             application.parameters.push_back(resolve_type(std::move(argument), method));
           return application;
@@ -233,7 +235,7 @@ class ModuleBinder {
       implementation_gap(at, "owned exception arguments and results require an owner-aware signature");
     }
     if (bits_type(type) || binder(method, type) || (result && type == Type::void_type)) return;
-    if (borrowed_target && (type.kind == Type::product || type.kind == Type::product_application || text_type(type) ||
+    if (borrowed_target && (type.kind == Type::product || nominal_application(type) || text_type(type) ||
                             (!result && (type.kind == Type::array || type.kind == Type::sum ||
                                          type.kind == Type::abstract_type)))) return;
     if (type.kind == Type::array)
@@ -329,7 +331,7 @@ class ModuleBinder {
       bound = actual; return true;
     }
     const bool callable = pattern.kind == Type::procedure && actual.kind == Type::procedure;
-    const bool application = pattern.kind == Type::product_application && actual.kind == Type::product_application;
+    const bool application = nominal_application(pattern) && pattern.kind == actual.kind;
     if (callable || application) {
       if (pattern.parameters.size() != actual.parameters.size() ||
           (callable && (!pattern.target || !actual.target))) return false;
@@ -382,7 +384,7 @@ class ModuleBinder {
   static Type rigid_type(const CheckedMethod &method, const Type &type) {
     if (const auto index = binder(method, type)) return {Type::parameter, {}, *index + 1};
     auto rigid = type;
-    if (type.kind == Type::procedure || type.kind == Type::product_application) {
+    if (type.kind == Type::procedure || nominal_application(type)) {
       for (auto &parameter : rigid.parameters) parameter = rigid_type(method, parameter);
       if (type.target) rigid.target = std::make_shared<Type>(rigid_type(method, *type.target));
     }
@@ -571,7 +573,7 @@ class ModuleBinder {
     if (inserted) module_names().public_order.push_back(name);
   }
 
-  void bind_sum_constructor(const Token &name, SumConstructor constructor) {
+  void bind_sum_constructor(const Token &name, VisibleSumConstructor constructor) {
     const auto [selected, inserted] = module_names().constructors.emplace(name.text, constructor);
     if (!inserted && selected->second != constructor)
       fail(name.at, "conflicting data constructor '" + name.text + "'");
@@ -582,8 +584,9 @@ class ModuleBinder {
       const Location &at, const Select &select) const {
     if (resource.kind != ModuleNames::Resource::Kind::type) fail(at, "member selection requires a type");
     const auto &type = resource.type;
-    if (type.kind == Type::sum) {
-      const auto &alternatives = program_.sums.at(type.identity).alternatives;
+    if (type.kind == Type::sum || type.kind == Type::sum_template) {
+      const auto &alternatives = type.kind == Type::sum ? program_.sums.at(type.identity).alternatives
+                                                       : program_.sum_templates.at(type.identity).alternatives;
       if (names.empty()) {
         for (size_t i = 0; i < alternatives.size(); ++i) select(alternatives[i].source->name, i);
       } else for (const auto &name : names) {
@@ -607,8 +610,13 @@ class ModuleBinder {
     }
   }
 
-  void bind_resource_member(const Type &type, const Token &name, size_t ordinal) {
+  void bind_resource_member(const ModuleNames::Resource &resource, const Token &name, size_t ordinal) {
+    const auto &type = resource.type;
     if (type.kind == Type::sum) return bind_sum_constructor(name, {type.identity, ordinal});
+    if (type.kind == Type::sum_template) {
+      bind_sum_constructor(name, {type.identity, ordinal, true});
+      return;
+    }
     const EnumValue value{type, ordinal};
     const auto [binding, inserted] = module_names().enum_members.emplace(name.text, value);
     if (!inserted && binding->second != value)
@@ -639,11 +647,16 @@ class ModuleBinder {
     const bool reexporting = form.kind == Form::Kind::export_from_resource;
     if (nature && publication_nature(resource) != nature)
       fail(form.at, "symbolic resource kind does not match its publication");
+    if (resource.kind == Resource::Kind::type && resource.type.kind == Type::sum_template &&
+        !resource.sum_initializers.empty()) {
+      auto &initializers = module_names().generic_sum_initializers[resource.type.identity];
+      initializers.insert(resource.sum_initializers.begin(), resource.sum_initializers.end());
+    }
     if (form.selected_members) {
       select_resource_members(resource, *form.selected_members, form.at,
-          [&](const Token &name, size_t ordinal) { bind_resource_member(resource.type, name, ordinal); });
+          [&](const Token &name, size_t ordinal) { bind_resource_member(resource, name, ordinal); });
     } else for (const auto &[name, ordinal] : members) {
-      bind_resource_member(resource.type, name, ordinal);
+      bind_resource_member(resource, name, ordinal);
     }
     if (reexporting) {
       publish(local, resource, form.at);
@@ -772,6 +785,11 @@ class ModuleBinder {
         resource.kind = Resource::Kind::callable; resource.family = found->second;
       } else if (const auto found = module_names().types.find(form->name); found != module_names().types.end()) {
         resource.kind = Resource::Kind::type; resource.type = found->second;
+        if (resource.type.kind == Type::sum_template) {
+          const auto initializers = module_names().generic_sum_initializers.find(resource.type.identity);
+          if (initializers != module_names().generic_sum_initializers.end())
+            resource.sum_initializers = initializers->second;
+        }
       } else if (const auto native = module_names().native_operations.find(form->name); native != module_names().native_operations.end()) {
         resource.kind = Resource::Kind::native_operation; resource.native_operation = native->second;
       } else fail(form->at, "unknown exported resource '" + form->name + "'");
@@ -912,13 +930,17 @@ class ModuleBinder {
     }
   }
   void register_sum_type(const Form &form) {
-    const auto identity = program_.sums.size();
-    if (!module_names().types.emplace(form.name, Type{Type::sum, form.name, identity}).second)
+    const bool generic = !form.type_parameters.empty();
+    const auto identity = generic ? program_.sum_templates.size() : program_.sums.size();
+    const auto kind = generic ? Type::sum_template : Type::sum;
+    if (!module_names().types.emplace(form.name, Type{kind, form.name, identity}).second)
       fail(form.at, "duplicate type binding '" + form.name + "'");
-    auto &sum = program_.sums.emplace_back(CheckedSum{&form, {}, false, module_});
+    auto &alternatives = generic
+        ? program_.sum_templates.emplace_back(SumTemplate{&form, module_, {}}).alternatives
+        : program_.sums.emplace_back(CheckedSum{&form, {}, false, module_}).alternatives;
     for (const auto &alternative : form.sum_alternatives) {
-      bind_sum_constructor(alternative.name, {identity, sum.alternatives.size()});
-      sum.alternatives.push_back({&alternative, {}});
+      bind_sum_constructor(alternative.name, {identity, alternatives.size(), generic});
+      alternatives.push_back({&alternative, {}});
     }
   }
 
@@ -1003,8 +1025,8 @@ class ModuleBinder {
   std::optional<SumConstructor> regional_initializer(const Form &form) const {
     if (form.symbolic || form.operation) return {};
     const auto selected = module_names().constructors.find(form.name);
-    if (selected == module_names().constructors.end()) return {};
-    const auto constructor = selected->second;
+    if (selected == module_names().constructors.end() || selected->second.generic) return {};
+    const SumConstructor constructor{selected->second.nominal, selected->second.alternative};
     const auto &sum = program_.sums.at(constructor.sum);
     if (!sum.regional_only)
       implementation_gap(form.at, "initializer overload on a finite-bits sum");
@@ -1113,7 +1135,7 @@ class ModuleBinder {
 
   using UnavailableLayouts = std::set<std::pair<Type::Kind, size_t>>;
 
-  Type product_recipe_type(Type type, const Form &definition, const Location &at) const {
+  Type nominal_recipe_type(Type type, const Form &definition, const Location &at) const {
     if (type.kind != Type::named) return type;
     if (!type.target) {
       const auto parameter = std::ranges::find(definition.type_parameters, type.name, &TypeParameter::name);
@@ -1124,20 +1146,20 @@ class ModuleBinder {
     }
     const auto found = module_names().types.find(type.name);
     if (type.target || found == module_names().types.end())
-      fail(at, "unknown generic product field type '" + type.name + "'");
+      fail(at, "unknown generic data field type '" + type.name + "'");
     const auto &selected = found->second;
-    if (selected.kind != Type::product_template) {
+    if (!nominal_template(selected)) {
       if (!type.parameters.empty()) fail(at, "type '" + type.name + "' does not take type arguments");
       return selected;
     }
-    const auto &target = program_.product_templates.at(selected.identity);
-    if (type.parameters.size() != target.source->type_parameters.size()) {
-      const auto canonical = target.source->at.filename() + "::" + target.source->name;
+    const auto &target = program_.type_family(selected);
+    if (type.parameters.size() != target.type_parameters.size()) {
+      const auto canonical = target.at.filename() + "::" + target.name;
       fail(at, "wrong number of type arguments for '" + type.name + "' (canonical " + canonical + ")");
     }
-    Type application{Type::product_application, selected.name, selected.identity};
+    Type application{application_kind(selected.kind), selected.name, selected.identity};
     for (auto &argument : type.parameters)
-      application.parameters.push_back(product_recipe_type(std::move(argument), definition, at));
+      application.parameters.push_back(nominal_recipe_type(std::move(argument), definition, at));
     return application;
   }
 
@@ -1150,10 +1172,10 @@ class ModuleBinder {
       valid &= check_schema_part(diagnostics, [&] {
         if (!names.insert(field.name).second)
           fail(field.at, "duplicate field '" + field.name + "' of '" + definition.name + "'");
-        auto type = product_recipe_type(field.type, definition, field.at);
+        auto type = nominal_recipe_type(field.type, definition, field.at);
         const auto mode = place_kind(field.declaration_kind.empty() || field.declaration_kind == "val",
                                      field.declaration_kind == "ref");
-        if (type.kind != Type::parameter && type.kind != Type::product_application &&
+        if (type.kind != Type::parameter && !nominal_application(type) &&
             !scalar_type(type) && type.kind != Type::product && type.kind != Type::sum &&
             !(type.kind == Type::array && mode != PlaceKind::value))
           implementation_gap(field.at, "field representation for type '" + type_name(type) + "'");
@@ -1165,11 +1187,33 @@ class ModuleBinder {
     return valid;
   }
 
+  bool bind_sum_template(SumTemplate &recipe, CompilationDiagnostics *diagnostics) const {
+    if (recipe.source->parent_type)
+      implementation_gap(recipe.source->at, "generic sum conformance to a parent type");
+    bool valid = true;
+    for (auto &alternative : recipe.alternatives) {
+      std::set<std::string> named;
+      for (const auto &field : alternative.source->fields) {
+        valid &= check_schema_part(diagnostics, [&] {
+          if (!alternative.source->positional && !named.insert(field.name).second)
+            fail(field.at, "duplicate field '" + field.name + "' in '" + alternative.source->name.text + "'");
+          if (!field.declaration_kind.empty() && field.declaration_kind != "val")
+            implementation_gap(field.at, "generic sum payload fields outside direct bits storage");
+          auto type = nominal_recipe_type(field.type, *recipe.source, field.at);
+          alternative.fields.push_back({&field, std::move(type), PlaceKind::value});
+        });
+        if (diagnostics && !diagnostics->complete()) return false;
+      }
+    }
+    return valid;
+  }
+
   bool register_nominal_types(const SourceModule &source, CompilationDiagnostics *diagnostics) {
     const auto synonyms = complete_type_synonym_targets(source);
     register_abstract_types(source, synonyms);
     const auto first = program_.schemas.size();
     const auto first_template = program_.product_templates.size();
+    const auto first_sum_template = program_.sum_templates.size();
     const auto first_array = program_.arrays.size();
     const auto first_sum = program_.sums.size();
     for (const auto &form : source.forms()) {
@@ -1232,6 +1276,8 @@ class ModuleBinder {
     }
     for (size_t id = first_template; id < program_.product_templates.size(); ++id)
       if (!bind_product_template(program_.product_templates[id], diagnostics)) return false;
+    for (size_t id = first_sum_template; id < program_.sum_templates.size(); ++id)
+      if (!bind_sum_template(program_.sum_templates[id], diagnostics)) return false;
     UnavailableLayouts unavailable;
     for (size_t id = first_sum; id < program_.sums.size(); ++id) {
       auto staged = program_.sums[id];
@@ -1801,6 +1847,14 @@ class ModuleBinder {
     }
     for (const auto *form : definitions) {
       if (!form->symbolic && !form->operation) {
+        if (const auto found = module_names().constructors.find(form->name);
+            found != module_names().constructors.end() && found->second.generic) {
+          const auto &constructor = found->second;
+          if (program_.sum_templates.at(constructor.nominal).module != module_ || form->c_linkage)
+            implementation_gap(form->at, "generic sum initializer outside its defining CoD module");
+          module_names().generic_sum_initializers[constructor.nominal].insert(constructor.alternative);
+          continue;
+        }
         const auto type = module_names().types.find(form->name);
         if (type != module_names().types.end() && nominal_exception(type->second)) {
           register_exception_initializer(*form, type->second);
@@ -1932,7 +1986,7 @@ class ModuleBinder {
           (program_.bits_payload(*prepared.result.type) || program_.text_sum(*prepared.result.type));
       const bool generic_value_result = prepared.result.type &&
           (binder(prepared, *prepared.result.type) ||
-           (prepared.result.type->kind == Type::product_application && form->result_kind == "val")) &&
+           (nominal_application(*prepared.result.type) && form->result_kind == "val")) &&
           prepared.result.mode == ResultMode::value && !form->c_linkage && !form->symbolic &&
           !form->implicit_scope && operation.empty() && !here && !constructor;
       if (form->result_kind == "val" && prepared.result.type && !scalar_type(*prepared.result.type) &&
@@ -1944,7 +1998,7 @@ class ModuleBinder {
         if (!form->result_const) implementation_gap(form->at, "default result mode for non-scalar or generic types");
       }
       if (prepared.result.type && !handle_result && !prepared.result.owns_region() &&
-          !prepared.result.owns_exception() && !aggregate_value_result && !aggregate_borrowed_result)
+          !prepared.result.owns_exception() && !aggregate_value_result && !aggregate_borrowed_result && !generic_value_result)
         signature_type(prepared, *prepared.result.type, form->at, true, prepared.result.borrowed());
       if (prepared.result.type) require_ordinary_callable_type(*prepared.result.type, form->at);
       for (const auto &type : form->throws_types) {
@@ -2267,21 +2321,21 @@ public:
             fail(at, "repeated generic type parameter '" + pattern.name + "' requires the same type");
           return;
         }
-        if (pattern.kind != Type::product_application) {
-          if (pattern != actual) fail(at, "generic product argument requires the exact nominal type");
+        if (!nominal_application(pattern)) {
+          if (pattern != actual) fail(at, "generic data argument requires the exact nominal type");
           return;
         }
         const auto application = actual.kind == Type::product ? declarations_.schemas.at(actual.identity).application
-                                                              : std::optional<Type>{};
-        if (!application || application->identity != pattern.identity ||
+            : actual.kind == Type::sum ? declarations_.sums.at(actual.identity).application : std::nullopt;
+        if (!application || application->kind != pattern.kind || application->identity != pattern.identity ||
             application->parameters.size() != pattern.parameters.size())
-          fail(at, "generic product argument does not match '" + type_name(pattern) + "'");
+          fail(at, "generic data argument does not match '" + type_name(pattern) + "'");
         for (size_t i = 0; i < pattern.parameters.size(); ++i)
           self(self, pattern.parameters[i], application->parameters[i]);
       };
       for (size_t i = 0; i < actuals.size(); ++i) {
         const auto &pattern = patterns[i];
-        if (actuals[i] != Type::null_ref && (binder(method, pattern) || pattern.kind == Type::product_application))
+        if (actuals[i] != Type::null_ref && (binder(method, pattern) || nominal_application(pattern)))
           bind(bind, pattern, actuals[i]);
       }
       std::vector<Type> types;
@@ -2298,7 +2352,7 @@ public:
 
     static Type apply_direct_types(const CheckedMethod &method, const Type &type, std::span<const Type> arguments) {
       if (const auto index = binder(method, type)) return arguments[*index];
-      if (type.kind != Type::product_application) return type;
+      if (!nominal_application(type)) return type;
       auto resolved = type;
       for (auto &argument : resolved.parameters) argument = apply_direct_types(method, argument, arguments);
       return resolved;

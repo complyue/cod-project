@@ -211,7 +211,7 @@ struct Type {
   enum Kind { integer, uint8, uint32, uint64, boolean, void_type, procedure, float32, float64,
               named, unit, quantity, product, region_schema, region, regional, array, reference, null_ref, abstract_type, arguments, parameter,
               exception, never, c_type_marker, native_handle, exception_holder, enumeration, string, c_string, builder_storage,
-              sum, product_template, product_application };
+              sum, product_template, product_application, sum_template, sum_application };
   Kind kind;
   std::string name;
   size_t identity = 0;
@@ -259,6 +259,15 @@ struct Type {
            ((!target && !other.target) || (target && other.target && *target == *other.target));
   }
 };
+inline bool nominal_application(const Type &type) {
+  return type.kind == Type::product_application || type.kind == Type::sum_application;
+}
+inline bool nominal_template(const Type &type) {
+  return type.kind == Type::product_template || type.kind == Type::sum_template;
+}
+inline Type::Kind application_kind(Type::Kind family) {
+  return family == Type::sum_template ? Type::sum_application : Type::product_application;
+}
 inline bool floating(Type type) { return type.kind == Type::float32 || type.kind == Type::float64; }
 inline bool integral(Type type) {
   return type == Type::integer || type == Type::uint8 || type == Type::uint32 || type == Type::uint64;
@@ -328,7 +337,7 @@ inline std::string type_name(const Type &type) {
   case Type::float64: return "Float64";
   case Type::quantity: return type_name(*type.target) + "(" + type.name + ")";
   case Type::unit: return type.name;
-  case Type::product_application: {
+  case Type::product_application: case Type::sum_application: {
     auto name = type.name + "[";
     for (size_t i = 0; i < type.parameters.size(); ++i) {
       if (i) name += ", ";
@@ -336,7 +345,7 @@ inline std::string type_name(const Type &type) {
     }
     return name + "]";
   }
-  case Type::product_template:
+  case Type::product_template: case Type::sum_template:
   case Type::named: case Type::product: case Type::sum: case Type::region_schema: case Type::regional: case Type::array:
   case Type::abstract_type: case Type::c_type_marker: case Type::enumeration: case Type::builder_storage: return type.name;
   case Type::region: return std::string(type.owned ? "own " : "") + "region" +
@@ -3226,7 +3235,7 @@ public:
             form->type_parameters.push_back({std::move(parameter.text), {}, parameter.at});
           } while (take(","));
           expect("]");
-          if (!is("{")) fail(peek().at, "a generic product head requires a field block");
+          if (!is("{") && !is("=")) fail(peek().at, "a generic data head requires fields or sum alternatives");
         }
         if (!data && take("=")) {
           form->kind = Form::Kind::type_synonym;

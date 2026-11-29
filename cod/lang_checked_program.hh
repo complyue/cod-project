@@ -107,6 +107,13 @@ struct SumConstructor {
   bool operator==(const SumConstructor &) const = default;
 };
 
+struct VisibleSumConstructor {
+  size_t nominal;
+  size_t alternative;
+  bool generic = false;
+  bool operator==(const VisibleSumConstructor &) const = default;
+};
+
 struct CasePattern {
   enum class Kind { any, null, code, present };
   Kind kind = Kind::any;
@@ -299,6 +306,13 @@ struct CheckedSum {
   bool regional_only = false;
   size_t module = 0;
   bool has_text_fields = false;
+  std::optional<Type> application = {};
+};
+
+struct SumTemplate {
+  const Form *source;
+  size_t module;
+  std::vector<CheckedSum::Alternative> alternatives;
 };
 
 struct CheckedAbstractType {
@@ -564,7 +578,8 @@ struct CheckedProgram {
   }
   std::deque<CheckedSchema> schemas;
   std::vector<ProductTemplate> product_templates;
-  std::vector<CheckedSum> sums;
+  std::vector<SumTemplate> sum_templates;
+  std::deque<CheckedSum> sums;
   std::vector<CheckedAbstractType> abstract_types;
   std::vector<CheckedArray> arrays;
   std::vector<CheckedEnum> enums;
@@ -588,6 +603,20 @@ struct CheckedProgram {
   }
   bool text_sum(const Type &type) const {
     return type.kind == Type::sum && sums.at(type.identity).has_text_fields;
+  }
+  const Form &type_family(const Type &type) const {
+    return *(type.kind == Type::sum_template ? sum_templates.at(type.identity).source
+                                            : product_templates.at(type.identity).source);
+  }
+  std::optional<SumConstructor> sum_constructor(VisibleSumConstructor visible, const Type &member) const {
+    if (member.kind != Type::sum) return {};
+    if (!visible.generic) {
+      if (member.identity != visible.nominal) return {};
+    } else {
+      const auto &application = sums.at(member.identity).application;
+      if (!application || application->identity != visible.nominal) return {};
+    }
+    return SumConstructor{member.identity, visible.alternative};
   }
   template <typename Visit>
   void visit_inline_fields(const Type &type, const Visit &visit) const {

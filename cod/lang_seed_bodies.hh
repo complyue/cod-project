@@ -2,7 +2,7 @@
 #pragma once
 
 #include "lang_declarations.hh"
-#include "lang_product_layouts.hh"
+#include "lang_nominal_layouts.hh"
 
 #include <array>
 #include <numeric>
@@ -348,7 +348,7 @@ class BodyExtraction {
   };
 
   const Declarations &declarations_;
-  ProductLayouts product_layouts_;
+  NominalLayouts nominal_layouts_;
   const std::map<size_t, Type> reference_targets_;
   std::map<size_t, size_t> selected_;
   struct Specialization {
@@ -365,7 +365,7 @@ class BodyExtraction {
   size_t generated_methods_ = 0;
 
   explicit BodyExtraction(Declarations &declarations)
-      : declarations_(declarations), product_layouts_(declarations.declarations_),
+      : declarations_(declarations), nominal_layouts_(declarations.declarations_),
         reference_targets_(singleton_reference_targets(declarations.declarations_)) {}
 
   static std::map<size_t, Type> singleton_reference_targets(const CheckedProgram &program) {
@@ -568,8 +568,11 @@ class BodyExtraction {
     auto [id, first] = specialization_ids_.try_emplace(std::pair{base, std::move(keys)}, next);
     if (first) {
       auto completed = Declarations::complete_direct_signature(source, arguments, [&](const Type &type) {
-        return product_layouts_.resolve(type, at);
+        return nominal_layouts_.resolve(type, at);
       });
+      const auto &result = *completed.result.type;
+      if (!completed.result.borrowed() && inline_aggregate_type(result) && !declarations_.declarations_.bits_payload(result))
+        implementation_gap(source.source->at, "generic aggregate result outside finite bits storage");
       specializations_.emplace(next, Specialization{std::move(completed), std::move(arguments)});
       ++generated_methods_;
     }
@@ -2585,9 +2588,8 @@ class BodyExtraction {
         fail(expr.at, "a function cannot invoke a procedure");
       const bool allow_omitted_void = (intermediate_statement || deferred) && result_contract().type &&
           !region_receiver && !expr.has_here_body();
-      const auto application = [](const Type &type) { return type.kind == Type::product_application; };
-      if (!definition.type_parameters.empty() || std::ranges::any_of(definition.parameters, application) ||
-          (definition.result.type && application(*definition.result.type))) {
+      if (!definition.type_parameters.empty() || std::ranges::any_of(definition.parameters, nominal_application) ||
+          (definition.result.type && nominal_application(*definition.result.type))) {
         const auto parameters = definition.input_parameters();
         expect(definition.result.type && !definition.source->c_linkage && !expr.has_here_body() &&
                definition.here.empty() && expr.children.size() == parameters.size() &&
@@ -2663,15 +2665,15 @@ class BodyExtraction {
       const auto found = names().types.find(annotation.name);
       if (found == names().types.end()) fail(at, "unknown type '" + annotation.name + "'");
       auto selected = found->second;
-      if (selected.kind == Type::product_template) {
-        const auto &form = *declarations().product_templates.at(selected.identity).source;
+      if (nominal_template(selected)) {
+        const auto &form = declarations().type_family(selected);
         if (annotation.parameters.size() != form.type_parameters.size())
           fail(at, "wrong number of type arguments for '" + annotation.name + "' (canonical " +
                    form.at.filename() + "::" + form.name + ")");
-        selected.kind = Type::product_application;
+        selected.kind = application_kind(selected.kind);
         for (const auto &argument : annotation.parameters) selected.parameters.push_back(resolve_annotation(argument, at));
       } else if (!annotation.parameters.empty()) fail(at, "type '" + annotation.name + "' does not take type arguments");
-      return extraction_.product_layouts_.resolve(selected, at);
+      return extraction_.nominal_layouts_.resolve(selected, at);
     }
 
     void bind_independent_parameters(Outline &outlined) {
@@ -3325,7 +3327,7 @@ class BodyExtraction {
         if (type.kind != Type::named) return type;
         const auto found = names().types.find(type.name);
         if (found == names().types.end()) fail(at, "unknown type '" + type.name + "'");
-        expect(type.parameters.empty() && found->second.kind != Type::product_template, at,
+        expect(type.parameters.empty() && !nominal_template(found->second), at,
                "seed needs a completed nominal type for this query annotation");
         return found->second;
       }
@@ -3413,7 +3415,7 @@ class BodyExtraction {
           const auto [first, inserted] = loans.owners.emplace(role, selected_owner);
           expect(inserted || first->second == selected_owner, site.at, "one formal owner needs the same actual owner");
         }
-        expect(method.result.type && method.result.type->kind != Type::product_application,
+        expect(method.result.type && !nominal_application(*method.result.type),
                expr.at, "seed needs an independently declared result for a call type query");
         bind_ordinary_result(method, loans, program().symbols.size(), expr.at, result);
         check_receptions(method, here, loans);
@@ -3550,26 +3552,56 @@ class BodyExtraction {
       return operation;
     }
 
+    const VisibleSumConstructor *visible_constructor(const Expression &expr) const {
+      if (expr.kind != Kind::make_object || !expr.annotation ||
+          expr.annotation->kind != Type::named || !expr.annotation->parameters.empty()) return nullptr;
+      const auto found = names().constructors.find(expr.annotation->name);
+      return found == names().constructors.end() ? nullptr : &found->second;
+    }
+
+    SumConstructor complete_sum_constructor(const Expression &expr, VisibleSumConstructor visible,
+                                             const Type *destination) const {
+      if (!visible.generic) return {visible.nominal, visible.alternative};
+      const auto display = [&] {
+        const auto &source = *declarations().sum_templates.at(visible.nominal).source;
+        return "'" + expr.annotation->name + "' (canonical " + source.at.filename() + "::" + source.name +
+            "::" + source.sum_alternatives.at(visible.alternative).name.text + ")";
+      };
+      expect(destination, expr.at, "seed needs an independently determined member type for this generic sum constructor");
+      const auto selected = declarations().sum_constructor(visible, *destination);
+      if (!selected) fail(expr.at, display() + " does not belong to destination type '" + destination->name + "'");
+      const auto initializers = names().generic_sum_initializers.find(visible.nominal);
+      const bool has_initializer = initializers != names().generic_sum_initializers.end() &&
+          initializers->second.contains(visible.alternative);
+      if (expr.constructor_arguments) {
+        if (!has_initializer) fail(expr.at, display() + " has no visible constructor overload");
+        implementation_gap(expr.at, "executing a generic sum constructor overload");
+      }
+      if (has_initializer) fail(expr.at, display() + " has a visible constructor overload and requires make by ctor");
+      return *selected;
+    }
+
     CheckedOperation make(const Expression &expr, AggregateTarget target = AggregateTarget::object,
-                          ConstructionBinding *binding = nullptr, const std::string &contextual_owner = {}) {
+                          ConstructionBinding *binding = nullptr, const std::string &contextual_owner = {},
+                          const Type *destination = nullptr) {
       CheckedOperation op;
       const auto &spelling = expr.annotation ? expr.annotation->name : expr.text;
-      const auto found = expr.annotation && expr.annotation->kind == Type::named && expr.annotation->parameters.empty()
-          ? names().constructors.find(spelling) : names().constructors.end();
-      if (found != names().constructors.end()) {
-        const auto selected = found->second;
+      if (const auto *visible = visible_constructor(expr)) {
+        const auto selected = complete_sum_constructor(expr, *visible, destination);
         const auto &sum = declarations().sums.at(selected.sum);
         const auto &arm = sum.alternatives.at(selected.alternative);
         expect(!expr.constructor_arguments && !sum.regional_only && arm.initializers.empty() && !family(spelling),
                expr.at, "seed needs an initializer-free sum alternative");
         expect(expr.initializer_block || arm.fields.empty(), expr.at,
                "seed needs a complete initializer for a sum alternative with fields");
-        const auto &placement = sum.has_text_fields && expr.owner_name.empty() ? contextual_owner : expr.owner_name;
+        const auto &placement = (sum.has_text_fields || visible->generic) && expr.owner_name.empty()
+            ? contextual_owner : expr.owner_name;
         const auto owner = named_owner(placement, expr.at, false, true);
         if (sum.has_text_fields)
           expect(target == AggregateTarget::object,
                  expr.at, "seed needs a placed destination for a sum with direct String fields");
-        op = aggregate_construction(Type{Type::sum, sum.source->name, selected.sum}, owner, target, expr.at);
+        const auto type = visible->generic ? *destination : Type{Type::sum, sum.source->name, selected.sum};
+        op = aggregate_construction(type, owner, target, expr.at);
         op.sum_constructor = selected;
         if (arm.source->positional)
           return bind_positional_sum(expr, arm, std::move(op), binding);
@@ -3902,19 +3934,36 @@ class BodyExtraction {
       return op;
     }
 
-    const CheckedOperation &reference_initializer(const Expression &expr, const std::string &owner) {
+    std::optional<Type> sum_destination(const Expression &declaration, const Expression &input) {
+      if (!declaration.annotation) return {};
+      const auto *constructor = visible_constructor(ungrouped_expression(input));
+      if (!constructor || !constructor->generic) return {};
+      return resolve_annotation(*declaration.annotation, declaration.at);
+    }
+
+    const CheckedOperation &contextual_initializer(const Expression &expr, const std::string &owner,
+                                                   const Type *destination = nullptr) {
       if (expr.kind == Kind::grouped) {
         require_executable_expression(expr);
-        return remember(expr, grouped_result(reference_initializer(*expr.children.front(), owner)));
+        return remember(expr, grouped_result(contextual_initializer(*expr.children.front(), owner, destination)));
       }
-      if (expr.kind == Kind::make_object && expr.owner_name.empty()) {
+      if (expr.kind == Kind::make_object && (expr.owner_name.empty() || destination)) {
         require_executable_expression(expr);
-        return remember(expr, make(expr, AggregateTarget::object, nullptr, owner));
+        return remember(expr, make(expr, AggregateTarget::object, nullptr, owner, destination));
       }
       return extract(expr);
     }
 
-    CheckedOperation declaration(const Expression &expr, bool fixed, const CheckedOperation *initializer = nullptr) {
+    const CheckedOperation &result_operand(const Expression &expr, const ResultContract &result) {
+      const auto &value = *expr.children.front();
+      const auto *constructor = visible_constructor(ungrouped_expression(value));
+      if (constructor && constructor->generic && result.type && result.mode == ResultMode::value)
+        return contextual_initializer(value, {}, &*result.type);
+      return operand(expr, 0);
+    }
+
+    CheckedOperation declaration(const Expression &expr, bool fixed, const CheckedOperation *initializer = nullptr,
+                                 const Type *destination = nullptr) {
       const bool value = expr.declaration_kind == "val";
       const bool nullable = expr.declaration_kind == "ptr";
       expect((value || nullable || expr.declaration_kind == "ref") && expr.children.size() == 1 &&
@@ -3923,11 +3972,14 @@ class BodyExtraction {
       const auto &input = *expr.children.front();
       const bool scope_value = value && expr.annotation && implicit_scope_call(input);
       const auto *initial = initializer;
+      const auto inferred = !value && !initial && !destination ? sum_destination(expr, input) : std::nullopt;
+      if (inferred) destination = &*inferred;
       if (!initial && !scope_value)
-        initial = !value && !expr.owner_name.empty()
-            ? &reference_initializer(input, expr.owner_name) : &operand(expr, 0);
+        initial = !value && (!expr.owner_name.empty() || destination)
+            ? &contextual_initializer(input, expr.owner_name, destination) : &operand(expr, 0);
       if (initial && initial->type == Type::never) return operand_result(*initial);
-      const auto type = expr.annotation ? resolve_annotation(*expr.annotation, expr.at) : initial->type;
+      const auto type = destination ? *destination :
+          expr.annotation ? resolve_annotation(*expr.annotation, expr.at) : initial->type;
       const bool receiving = bool(expr.receiving);
       if (value && initial && scalar_type(initial->type) && input.kind == Kind::make_object &&
           !input.initializer_block && !input.constructor_arguments) {
@@ -5285,12 +5337,13 @@ class BodyExtraction {
     }
 
     BoundOperand bind_construction(const Expression &expr, AggregateTarget target,
-                                    std::vector<OperandRecipe> &recipes, const std::string &contextual_owner = {}) {
+                                    std::vector<OperandRecipe> &recipes, const std::string &contextual_owner = {},
+                                    const Type *destination = nullptr) {
       require_executable_expression(expr);
       const auto before = recipes.size();
       ConstructionBinding binding{recipes};
       auto construction = expr.kind == Kind::make_region ? fresh_region(expr, &binding)
-                                                       : make(expr, target, &binding, contextual_owner);
+                                                       : make(expr, target, &binding, contextual_owner, destination);
       return finish_construction(expr, std::move(construction), std::move(binding), before);
     }
 
@@ -5725,6 +5778,7 @@ class BodyExtraction {
         const auto &item = *group.children[i];
         expect(item.kind == Kind::pointer, item.at, "seed needs an initialized local declaration");
         const CheckedOperation *ready = nullptr;
+        std::optional<Type> destination;
         if (resumable && !item.receiving && item.children.size() == 1) {
           const auto &initializer = *item.children.front();
           const auto &value = ungrouped_expression(initializer);
@@ -5738,18 +5792,19 @@ class BodyExtraction {
               scalar_recipe_site(initializer) && (!scalar_local || !item.annotation || !implicit_scope_call(initializer));
           if (reference || scalar) {
             std::vector<OperandRecipe> recipes;
+            if (reference && construction) destination = sum_destination(item, initializer);
             const auto value = reference && construction
-                ? bind_construction(initializer, AggregateTarget::object, recipes, item.owner_name)
+                ? bind_construction(initializer, AggregateTarget::object, recipes, item.owner_name,
+                                    destination ? &*destination : nullptr)
                 : bind_scalar_value(initializer, recipes);
             if (const auto *operation = std::get_if<const CheckedOperation *>(&value)) ready = *operation;
             else {
-              auto destination = scalar && item.annotation ? std::optional{resolve_annotation(*item.annotation, item.at)}
-                                                           : std::nullopt;
+              if (!destination && scalar && item.annotation) destination = resolve_annotation(*item.annotation, item.at);
               return PendingValue{LocalDeclaration{&group, i, std::move(destination)}, std::move(recipes)};
             }
           }
         }
-        if (remember(item, declaration(item, group.fixed_binding, ready)).type == Type::never)
+        if (remember(item, declaration(item, group.fixed_binding, ready, destination ? &*destination : nullptr)).type == Type::never)
           return Type{Type::never};
       }
       return Type{Type::void_type};
@@ -6008,7 +6063,8 @@ class BodyExtraction {
             require_executable_expression(item);
             const ConstructedReturn returned{&item, *contract.type};
             std::vector<OperandRecipe> recipes;
-            const auto value = bind_construction(*item.children.front(), AggregateTarget::object, recipes);
+            const auto value = bind_construction(*item.children.front(), AggregateTarget::object, recipes,
+                                                 {}, &*contract.type);
             if (const auto *ready = std::get_if<const CheckedOperation *>(&value))
               op.type = bind_constructed_return(declarations(), body_, returned, **ready);
             else {
@@ -6454,7 +6510,7 @@ class BodyExtraction {
           call_full_scope(value, *result.type);
           return *result.type == Type::void_type ? CheckedOperation{} : value_return(*result.type);
         }
-        const auto &tail = operand(expr, 0);
+        const auto &tail = result_operand(expr, result);
         op.type = tail.type;
         if (tail.type != Type::never && tail.type != Type::void_type) {
           expect(result.type.has_value(), expr.at, "seed needs a declared result for a value tail");
@@ -6523,7 +6579,7 @@ class BodyExtraction {
           expect(expr.children.size() == 1, expr.at, "return needs a fresh region");
           prepare_fresh_region_result(*expr.children.front(), *result.type);
         } else if (expr.children.empty()) expect(result.type == Type::void_type, expr.at, "return needs a value");
-        else prepare_return(*expr.children.front(), operand(expr, 0), op);
+        else prepare_return(*expr.children.front(), result_operand(expr, result), op);
         op.type = Type::never;
         op.operand_type = *result.type;
         return op;
@@ -6909,7 +6965,8 @@ class BodyExtraction {
         initializer.type = scope->type;
         frame.remember(decl, frame.declaration(decl, local.group->fixed_binding, &initializer));
       } else if (const auto *initializer = std::get_if<const CheckedOperation *>(&applied))
-        frame.remember(decl, frame.declaration(decl, local.group->fixed_binding, *initializer));
+        frame.remember(decl, frame.declaration(decl, local.group->fixed_binding, *initializer,
+                                              local.destination ? &*local.destination : nullptr));
       else frame.publish_local(decl.at, decl.text, std::get<Local>(applied));
       auto next = frame.continue_local_group(local);
       if (auto *waiting = std::get_if<PendingValue>(&next)) return frame.suspend_value(std::move(*waiting));
