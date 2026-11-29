@@ -308,6 +308,7 @@ class BodyExtraction {
   struct BoundHereInvocation {
     size_t slot;
     ReplayInputs replay;
+    const Expression *native_loan = nullptr;
   };
   struct ReplayFamilyUse {
     size_t family;
@@ -2635,13 +2636,17 @@ class BodyExtraction {
       const Expression *site = nullptr;
       bool before_operand = false;
       std::optional<NativeHereReception> prepared;
+      std::optional<HereFormal> forwarded;
       if (native.has_here()) {
         const auto actuals = bind_named_actuals(expr, native.contract, op);
         site = &ungrouped_expression(*actuals.front());
-        expect(site->kind == Kind::here_body, site->at, "a C provider here parameter needs a supplied literal");
         before_operand = &ungrouped_expression(written_argument(*expr.children.front())) == site;
-        if (before_operand)
-          prepared = prepare_native_here_reception(*site, native.contract.here.front(), native.contract.result);
+        if (before_operand) {
+          if (site->kind == Kind::here_body)
+            prepared = prepare_native_here_reception(*site, native.contract.here.front(), native.contract.result);
+          else
+            forwarded = forwarded_here(*site);
+        }
       }
       std::map<size_t, size_t> owners;
       for (size_t i = 0; i < native.inputs.size(); ++i) {
@@ -2662,6 +2667,17 @@ class BodyExtraction {
         const auto owner = owners.find(roles.front() - 1);
         expect(owner != owners.end(), expr.at, "native here loan needs the prepared actual owner");
         const std::optional actual_owner{owner->second};
+        if (site->kind != Kind::here_body) {
+          if (!forwarded) forwarded = forwarded_here(*site);
+          check_here_forwarding(*site, *forwarded, contract, std::span(&actual_owner, 1), {});
+          op.here_arguments.emplace_back(CheckedOperation::ForwardedHere{forwarded->slot});
+          auto inputs = replay_inputs(expr.at, deferred);
+          if (deferred_binding_limit_)
+            for (auto &input : inputs)
+              if (!input.drain) input.opaque = true;
+          body_.here_invocations.push_back({forwarded->slot, std::move(inputs), &expr});
+          return op;
+        }
         if (!prepared) prepared = prepare_native_here_reception(*site, contract, native.contract.result);
         for (const auto &[written, at] : prepared->written_owners)
           if (written != *actual_owner) fail(*at, "here reception annotation names a different actual owner");
@@ -3046,6 +3062,30 @@ class BodyExtraction {
       return {};
     }
 
+    HereFormal forwarded_here(const Expression &actual) {
+      require_executable_expression(actual);
+      const auto *source = actual.kind == Kind::name && !visible_local(actual.text) ? find_here(actual) : nullptr;
+      expect(source, actual.at, "seed needs an attached here body or an enclosing here formal");
+      return *source;
+    }
+
+    static void check_here_forwarding(const Expression &actual, const HereFormal &source,
+                                      const CheckedHereContract &contract, std::span<const std::optional<size_t>> offered,
+                                      std::optional<size_t> result_owner) {
+      const auto &supplied = *source.contract;
+      const bool compatible_failures = contract.throws_root ||
+          (!supplied.throws_root && std::ranges::includes(contract.throws_categories, supplied.throws_categories));
+      using Component = CheckedHereContract::Component;
+      expect(invocation_type(supplied) == invocation_type(contract) && compatible_failures &&
+             std::ranges::equal(supplied.inputs, contract.inputs, {}, &Component::label, &Component::label) &&
+             supplied.result.mode == contract.result.mode && supplied.result.read_only == contract.result.read_only,
+             actual.at, "forwarded here formal has a different invocation contract");
+      const bool matches_offers = std::ranges::equal(source.offer_owners, offered,
+          [](size_t bound, const auto &prepared) { return prepared == bound; });
+      expect(matches_offers && contract.result.owner != 0 && source.result_owner == result_owner, actual.at,
+             "forwarded here formal has a different actual owner");
+    }
+
     void prepare_here_arguments(const Expression &call, const CheckedMethod &method,
                                 std::span<const Expression *const> actuals,
                                 const std::map<size_t, size_t> &ordinary_owners, CheckedOperation &operation,
@@ -3073,22 +3113,9 @@ class BodyExtraction {
               supply_here(call, actual, slot, contract, offered, method.result, break_owner, result_owner, deferred));
           continue;
         }
-        require_executable_expression(actual);
-        const auto *source = actual.kind == Kind::name && !visible_local(actual.text) ? find_here(actual) : nullptr;
-        expect(source, actual.at, "seed needs an attached here body or an enclosing here formal");
-        const auto &supplied = *source->contract;
-        const bool compatible_failures = contract.throws_root ||
-            (!supplied.throws_root && std::ranges::includes(contract.throws_categories, supplied.throws_categories));
-        using Component = CheckedHereContract::Component;
-        expect(invocation_type(supplied) == invocation_type(contract) && compatible_failures &&
-               std::ranges::equal(supplied.inputs, contract.inputs, {}, &Component::label, &Component::label) &&
-               supplied.result.mode == contract.result.mode && supplied.result.read_only == contract.result.read_only,
-               actual.at, "forwarded here formal has a different invocation contract");
-        const bool matches_offers = std::ranges::equal(source->offer_owners, offered,
-            [](size_t bound, const auto &prepared) { return prepared == bound; });
-        expect(matches_offers && contract.result.owner != 0 && source->result_owner == result_owner, actual.at,
-               "forwarded here formal has a different actual owner");
-        operation.here_arguments.emplace_back(CheckedOperation::ForwardedHere{source->slot});
+        const auto source = forwarded_here(actual);
+        check_here_forwarding(actual, source, contract, offered, result_owner);
+        operation.here_arguments.emplace_back(CheckedOperation::ForwardedHere{source.slot});
       }
     }
 
@@ -8912,11 +8939,16 @@ class BodyExtraction {
         // protected outcome left by the callback after its cleanup.
         record_replay_departure({ReplayCompletion::fatal}, replay_paths_);
         if (declarations().native_operations.at(*op.native_call).has_here()) {
-          const auto callback = std::get<CheckedOperation::SuppliedHere>(op.here_arguments.front()).instance;
-          record_call_failures(callback);
-          auto returning = replay_paths_;
-          require_exit(returning, {callback, {{CallExit::supplier_return}}});
-          record_replay_departure({ReplayCompletion::returned}, std::move(returning));
+          if (const auto *literal = std::get_if<CheckedOperation::SuppliedHere>(&op.here_arguments.front())) {
+            record_call_failures(literal->instance);
+            auto returning = replay_paths_;
+            require_exit(returning, {literal->instance, {{CallExit::supplier_return}}});
+            record_replay_departure({ReplayCompletion::returned}, std::move(returning));
+          } else {
+            // The forwarded group's transfer still targets its original
+            // supplier. This receiver has no local callback-return contract.
+            record_open_replay_departure();
+          }
         }
         return;
       }
@@ -10105,20 +10137,28 @@ class BodyExtraction {
     }
   };
 
-  std::set<size_t> closed_native_loans(size_t executable) const {
+  struct NativeLoans {
+    std::set<size_t> closed_literals;
+    std::set<std::pair<size_t, const Expression *>> closed_forwarding;
+    std::vector<size_t> exposed_bodies;
+  };
+
+  NativeLoans complete_native_loans(size_t executable) const {
+    // Without a native handoff there are no exposed descriptors to trace.
+    if (std::ranges::none_of(bodies_ | std::views::take(executable), [](const BoundBody &body) {
+          return body.native_here_body() || std::ranges::any_of(body.here_invocations, [](const auto &use) {
+            return use.native_loan != nullptr;
+          });
+        })) return {};
     const auto &program = declarations_.declarations_;
-    std::set<size_t> candidates;
-    for (size_t id = 0; id < executable; ++id) {
-      const auto &body = bodies_[id];
-      if (!body.native_here_body()) continue;
-      const auto &outline = *body.outline;
-      const auto &operations = bodies_[outline.supplier].instance.operations;
-      const auto call = operations.find(outline.here->call);
-      if (call != operations.end() && call->second.native_call &&
-          program.native_operations.at(*call->second.native_call).contract.source->kind == Form::Kind::function)
-        candidates.insert(id);
-    }
-    if (candidates.empty()) return {};
+    struct Loan {
+      size_t receiver;
+      const Expression *site;
+      size_t source;
+      bool literal;
+      bool function;
+    };
+    std::vector<Loan> loans;
 
     // Node IDs above the body range identify the receiver's actual here
     // input slots. A slot depends on its literal or on the forwarded slot.
@@ -10129,7 +10169,7 @@ class BodyExtraction {
       first_slot.push_back(first_slot.back() + count);
     }
     NativeLoanRoutes routes{std::vector<std::vector<size_t>>(first_slot.back()), {}};
-    std::vector<bool> bound_slot(first_slot.back() - executable);
+    std::vector<std::vector<size_t>> slot_sources(first_slot.back() - executable);
     const auto slot = [&](size_t body, size_t ordinal) -> std::optional<size_t> {
       if (body >= executable || ordinal >= first_slot[body + 1] - first_slot[body]) return {};
       return first_slot[body] + ordinal;
@@ -10144,7 +10184,7 @@ class BodyExtraction {
     };
     const auto bind_slot = [&](size_t receiver, size_t ordinal, std::optional<size_t> source) {
       if (const auto target = slot(receiver, ordinal)) {
-        bound_slot[*target - executable] = true;
+        if (source) slot_sources[*target - executable].push_back(*source);
         depend(*target, source);
       } else if (receiver < executable) {
         routes.open.push_back(receiver);
@@ -10183,27 +10223,50 @@ class BodyExtraction {
           const auto source = literal ? body_target(literal->instance)
                                       : slot(id, std::get<CheckedOperation::ForwardedHere>(actual).input);
           if (operation.callee) bind_slot(*operation.callee, i, source);
-          else if (operation.native_call && literal) depend(id, source);
-          else routes.open.push_back(id);
+          else if (operation.native_call && source) {
+            depend(id, source);
+            const auto &native = program.native_operations.at(*operation.native_call);
+            loans.push_back({id, site, *source, literal != nullptr, native.contract.source->kind == Form::Kind::function});
+          } else routes.open.push_back(id);
         }
       }
     }
-    for (size_t i = 0; i < bound_slot.size(); ++i)
-      if (!bound_slot[i]) routes.open.push_back(executable + i);
+    if (loans.empty()) return {};
+    for (size_t i = 0; i < slot_sources.size(); ++i)
+      if (slot_sources[i].empty()) routes.open.push_back(executable + i);
 
     const auto reaches_open = routes.complete();
     // A C function may independently call generated function entries. Their
     // implicit cleanup can still reach a descriptor currently lent to C.
-    for (const auto &entry : program.native_entries)
-      if (program.methods.at(entry.method).source->kind == Form::Kind::function &&
-          reaches_open.at(selected_.at(entry.method))) return {};
-    std::erase_if(candidates, [&](size_t body) { return reaches_open[body]; });
-    return candidates;
+    const bool open_entry = std::ranges::any_of(program.native_entries, [&](const auto &entry) {
+      return program.methods.at(entry.method).source->kind == Form::Kind::function &&
+          reaches_open.at(selected_.at(entry.method));
+    });
+
+    NativeLoans result;
+    std::vector<bool> exposed(first_slot.back());
+    std::vector<size_t> pending_sources;
+    const auto expose = [&](size_t source) {
+      if (exposed[source]) return;
+      exposed[source] = true;
+      if (source >= executable) pending_sources.push_back(source);
+    };
+    for (const auto &loan : loans) {
+      if (!loan.function || open_entry || reaches_open[loan.source]) expose(loan.source);
+      else if (loan.literal) result.closed_literals.insert(loan.source);
+      else result.closed_forwarding.emplace(loan.receiver, loan.site);
+    }
+    // A foreign callback uses the descriptor originally supplied to the
+    // slot. Follow the frozen forwarding edges, including lexical captures.
+    for (size_t i = 0; i < pending_sources.size(); ++i)
+      for (const auto source : slot_sources[pending_sources[i] - executable]) expose(source);
+    for (size_t id = 0; id < executable; ++id)
+      if (exposed[id]) result.exposed_bodies.push_back(id);
+    return result;
   }
 
   void complete_here_replay(BodyDependencies &graph, std::span<const size_t> reached,
-                            const CallCompletions::Completed &completions,
-                            const std::set<size_t> &closed_loans) const {
+                            const CallCompletions::Completed &completions, const NativeLoans &loans) const {
     struct Attachment {
       HereReplay::Slot receiver;
       const ReplayInputs *inputs;
@@ -10229,13 +10292,14 @@ class BodyExtraction {
       const auto &body = bodies_[id];
       for (const auto &invocation : body.here_invocations) {
         auto &inputs = routes.direct[{id, invocation.slot}];
+        const bool open_loan = invocation.native_loan && !loans.closed_forwarding.contains({id, invocation.native_loan});
         for (const auto &input : invocation.replay)
           apply_replay_input(input, completions, [&](const ReplayInput &entered) {
-            inputs.insert(HereReplay::at_entry(entered, body.installed_selectors));
+            inputs.insert(open_loan ? opaque : HereReplay::at_entry(entered, body.installed_selectors));
           });
       }
       for (const auto &supplied : body.replay_calls) {
-        if (!closed_loans.contains(supplied.callee)) continue;
+        if (!loans.closed_literals.contains(supplied.callee)) continue;
         const auto &outline = *bodies_[supplied.callee].outline;
         for (size_t slot = 0; slot < outline.here_sources.size(); ++slot) {
           auto &users = routes.forwarding[{supplied.callee, slot}];
@@ -10245,7 +10309,7 @@ class BodyExtraction {
             });
         }
       }
-      if (body.outline && !body.outline->direct_scope() && !closed_loans.contains(id)) {
+      if (body.outline && !body.outline->direct_scope() && !loans.closed_literals.contains(id)) {
         // An escaping/draining entry or a captured descriptor in another
         // literal needs its own invocation route before it can supply facts.
         const auto &outline = *body.outline;
@@ -10287,7 +10351,7 @@ class BodyExtraction {
           for (const auto &input : supplied.replay) {
             auto entered = &input;
             ReplayInput open;
-            if (outline->here->handoff == HereHandoff::native && !closed_loans.contains(supplied.callee)) {
+            if (outline->here->handoff == HereHandoff::native && !loans.closed_literals.contains(supplied.callee)) {
               open = {outline->here->supplier_supplies, {}, input.at, true, false, {}, input.guard, input.drain};
               entered = &open;
             }
@@ -10366,7 +10430,7 @@ class BodyExtraction {
 
   CallCompletions::Completed collect_replay_edges(BodyDependencies &graph, size_t executable) {
     if (installed_handlers_.empty()) return {};
-    const auto closed_loans = closed_native_loans(executable);
+    const auto loans = complete_native_loans(executable);
     std::vector<size_t> pending;
     std::vector<size_t> ambient_callers;
     std::vector<bool> seen(executable);
@@ -10468,8 +10532,7 @@ class BodyExtraction {
         // handed to a native bridge. CoD-only descriptors are reached by
         // following calls and forwarding from those entries and relays.
         for (const auto &entry : program.native_entries) foreign_targets.push_back(selected_.at(entry.method));
-        for (size_t target = 0; target < executable; ++target)
-          if (bodies_[target].native_here_body() && !closed_loans.contains(target)) foreign_targets.push_back(target);
+        foreign_targets.insert(foreign_targets.end(), loans.exposed_bodies.begin(), loans.exposed_bodies.end());
         for (const auto target : foreign_targets) demand(target);
       }
       for (const auto &call : body.foreign_calls) {
@@ -10499,7 +10562,7 @@ class BodyExtraction {
         apply_replay_input(input, completions, [&](const ReplayInput &) {
           if (!bodies_[family.caller].unbound_replay) bodies_[family.caller].unbound_replay = family.at;
         });
-    complete_here_replay(graph, pending, completions, closed_loans);
+    complete_here_replay(graph, pending, completions, loans);
     // Include installations found in replay-only bodies. At this point
     // every such installation's capture edge has already visited its target.
     std::map<size_t, std::set<size_t>> current_views;

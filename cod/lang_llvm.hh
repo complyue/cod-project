@@ -1647,15 +1647,17 @@ class LLVMEmission {
   llvm::Value *emit_native_here(const Expression &expr) {
     const auto &fact = checked_.at(&expr);
     {
-      const auto *body = fact.here_arguments.empty() ? nullptr
-          : &std::get<CheckedOperation::SuppliedHere>(fact.here_arguments.front());
+      const auto *input = fact.here_arguments.empty() ? nullptr : &fact.here_arguments.front();
+      const auto *body = input ? std::get_if<CheckedOperation::SuppliedHere>(input) : nullptr;
       auto *callback = body && body->before_native_operand ? prepare_here(*body, expr.at) : nullptr;
       const auto &operand = fact.argument(expr, 0);
       auto *borrow = emit_expression(operand, Projection::target);
       if (!reachable()) return nullptr;
-      if (!body) throw std::logic_error("native here loan lacks a bound callback");
+      if (!input) throw std::logic_error("native here loan lacks a bound callback");
       const auto &native = program_->native_operations.at(*fact.native_call);
-      if (!callback) callback = prepare_here(*body, expr.at);
+      if (!callback)
+        callback = body ? prepare_here(*body, expr.at)
+                        : here_arguments_.at(std::get<CheckedOperation::ForwardedHere>(*input).input);
       auto *frame = llvm::StructType::get(context_, {here_, b_.getPtrTy(), outcome_});
       auto *state = slot(frame, "native.here.context");
       b_.CreateStore(callback, b_.CreateStructGEP(frame, state, 0));
@@ -1686,7 +1688,7 @@ class LLVMEmission {
       result->addIncoming(protected_result, abrupt);
       result->addIncoming(ordinary_result, success);
       llvm::Value *completed = result;
-      if (here_entries_.at(body->instance).group)
+      if (body && here_entries_.at(body->instance).group)
         completed = consume_here_transfer(result, std::array{b_.CreateExtractValue(callback, 1)});
       return propagate(completed);
     }
