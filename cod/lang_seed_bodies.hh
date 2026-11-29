@@ -301,6 +301,12 @@ class BodyExtraction {
     std::optional<size_t> selector;
     std::optional<size_t> input;
   };
+  struct ProjectedWrite {
+    size_t target;
+    BoundOperand input;
+    const CheckedFamily *transfer_family;
+    bool builtin;
+  };
   struct FieldPlacement {
     std::optional<size_t> owner;
     bool regional;
@@ -376,7 +382,8 @@ class BodyExtraction {
   struct OperandRecipe {
     const Expression *site;
     std::variant<ScopeResultUse, ScalarOperands, OperandCall, IndexedPlace, FieldProjection, PreparedMembership,
-                 PreparedWrite, PreparedFieldInitializer, PreparedConstruction, std::unique_ptr<CaseOperand>> inputs;
+                 PreparedWrite, ProjectedWrite, PreparedFieldInitializer, PreparedConstruction,
+                 std::unique_ptr<CaseOperand>> inputs;
   };
   struct ConstructionBinding {
     std::vector<OperandRecipe> &recipes;
@@ -1414,8 +1421,12 @@ class BodyExtraction {
       return extraction_.declarations_.ordinary_family(module_, name);
     }
 
+    bool intrinsic_available(const Expression &expr, const std::string &name) const {
+      return expr.intrinsic || (!family(name) && !find(name) && !names().native_operations.contains(name));
+    }
+
     void confirm_intrinsic(const Expression &expr, const std::string &name) const {
-      expect(expr.intrinsic || (!family(name) && !find(name) && !names().native_operations.contains(name)),
+      expect(intrinsic_available(expr, name),
              expr.at, "seed needs a builtin operation without an unresolved override");
     }
 
@@ -1521,9 +1532,14 @@ class BodyExtraction {
              (read_only || !source.read_only);
     }
 
-    void check_slot(const CheckedOperation &operation, const Location &at) const {
-      expect(operation.binding && !body_.instance.bindings.at(*operation.binding).value_binding &&
+    static void check_slot(const std::vector<CheckedBinding> &bindings,
+                           const CheckedOperation &operation, const Location &at) {
+      expect(operation.binding && !bindings.at(*operation.binding).value_binding &&
              !operation.fixed_binding, at, "seed needs a writable lexical reference slot");
+    }
+
+    void check_slot(const CheckedOperation &operation, const Location &at) const {
+      check_slot(body_.instance.bindings, operation, at);
     }
 
     void bind_input(const Parameter &parameter, const Type &type) {
@@ -3936,16 +3952,17 @@ class BodyExtraction {
       else takes_value(source, operation.type, expr.at);
     }
 
-    const CheckedSchema::Field &sum_field(const CheckedOperation &destination) const {
+    static const CheckedSchema::Field &sum_field(const CheckedProgram &program, const CheckedOperation &destination) {
       const auto constructor = *destination.sum_constructor;
-      return declarations().sums.at(constructor.sum).alternatives.at(constructor.alternative)
+      return program.sums.at(constructor.sum).alternatives.at(constructor.alternative)
           .fields.at(*destination.product_field);
     }
 
     bool direct_text_place(const CheckedOperation &destination) const {
       if (destination.type != Type::string) return false;
       if (destination.binding && body_.instance.bindings.at(*destination.binding).direct_text_place) return true;
-      if (destination.sum_constructor && destination.product_field) return sum_field(destination).direct_text_place();
+      if (destination.sum_constructor && destination.product_field)
+        return sum_field(declarations(), destination).direct_text_place();
       return destination.product_field && destination.operand_type.kind == Type::product &&
           declarations().schemas.at(destination.operand_type.identity).fields.at(*destination.product_field).direct_text_place();
     }
@@ -3963,47 +3980,58 @@ class BodyExtraction {
       return bind_text_policy(expr, selected, target.type, owner, field, source);
     }
 
+    static bool product_transfer_policy(const BodyExtraction &extraction, const CheckedFamily *selected,
+                                        const Type &type) {
+      return type.kind == Type::product && selected &&
+          std::ranges::any_of(selected->methods, [&](size_t id) {
+            return extraction.method(id).parameters.front() == type;
+          });
+    }
+
     std::optional<CheckedOperation> transfer_policy(const Expression &expr, const CheckedOperation &target) {
       const auto *selected = expr.intrinsic ? nullptr : family("<-");
       if (target.type == Type::string) {
         const auto &destination = body_.instance.operations.at(&ungrouped_expression(*expr.children.front()));
         if (direct_text_place(destination)) return text_transfer(expr, target, selected);
       }
-      if (target.type.kind == Type::product && selected &&
-          std::ranges::any_of(selected->methods, [&](size_t id) {
-            return extraction_.method(id).parameters.front() == target.type;
-          })) return text_transfer(expr, target, selected);
+      if (product_transfer_policy(extraction_, selected, target.type)) return text_transfer(expr, target, selected);
       // Declared transfer methods in this profile match only text places or
       // records with text sources. Their presence leaves other builtin writes available.
       if (!selected || selected->operation != "<-") confirm_intrinsic(expr, "<-");
       return {};
     }
 
-    CheckedOperation reference_slot(const Expression &expr, const CheckedOperation &target) {
+    static CheckedOperation reference_slot(const CheckedProgram &program, const std::vector<CheckedBinding> &bindings,
+                                           const Expression &expr, const CheckedOperation &target,
+                                           const CheckedOperation &destination) {
       CheckedOperation op;
       op.type = op.operand_type = target.type;
       op.view = true;
       op.owners = target.owners;
       op.nullable_view = target.nullable_view;
       op.read_only = target.read_only;
-      const auto &destination = body_.instance.operations.at(&ungrouped_expression(*expr.children.front()));
       const auto &container = destination.operand_type;
       if (destination.sum_constructor && destination.product_field) {
-        expect(sum_field(destination).stores_target() && !destination.fixed_binding,
+        expect(sum_field(program, destination).stores_target() && !destination.fixed_binding,
                expr.at, "seed needs a writable stored reference field of the sum");
         op.regional_storage = destination.regional_storage;
       } else if (destination.product_field && (container.kind == Type::product || container.kind == Type::exception)) {
         const auto schema = container.kind == Type::exception
-            ? *declarations().exception_types.at(container.identity).schema : container.identity;
-        const auto &field = declarations().schemas.at(schema).fields.at(*destination.product_field);
+            ? *program.exception_types.at(container.identity).schema : container.identity;
+        const auto &field = program.schemas.at(schema).fields.at(*destination.product_field);
         expect(field.stores_target() && !destination.fixed_binding,
                expr.at, "seed needs a writable stored reference field slot");
         op.regional_storage = container.kind == Type::exception || destination.regional_storage;
       } else {
-        check_slot(target, expr.at);
+        check_slot(bindings, target, expr.at);
         op.regional_storage = destination.regional_storage;
       }
       return op;
+    }
+
+    CheckedOperation reference_slot(const Expression &expr, const CheckedOperation &target) const {
+      const auto &destination = body_.instance.operations.at(&ungrouped_expression(*expr.children.front()));
+      return reference_slot(declarations(), body_.instance.bindings, expr, target, destination);
     }
 
     static CheckedOperation bind_reference_source(const Expression &expr, CheckedOperation slot,
@@ -5576,7 +5604,7 @@ class BodyExtraction {
       const auto &operand = ungrouped_expression(*expr.children.front());
       return operand.kind == Kind::index || pending_field_site(operand) || operand.kind == Kind::make_exception ||
           transfer_expression(operand) ||
-          sum_ctor_site(operand) || construction_rebind_site(operand) || augmented_transfer(operand) ||
+          sum_ctor_site(operand) || rebind_recipe_site(operand) || augmented_transfer(operand) ||
           (operand.kind == Kind::binary && identity_operation(operand.text)) ||
           (operand.kind == Kind::call && !operand.children.empty());
     }
@@ -5586,7 +5614,7 @@ class BodyExtraction {
       return value.kind == Kind::index || pending_field_site(value) ||
           value.kind == Kind::predicate_assertion || value.kind == Kind::make_exception ||
           (value.kind == Kind::raise && value.annotation) || transfer_expression(value) ||
-          sum_ctor_site(value) || construction_rebind_site(value) || augmented_transfer(value) || discarded_operand(value);
+          sum_ctor_site(value) || rebind_recipe_site(value) || augmented_transfer(value) || discarded_operand(value);
     }
 
     bool scalar_recipe_site(const Expression &expr) const {
@@ -5618,8 +5646,9 @@ class BodyExtraction {
           (expr.kind == Kind::make_object && expr.constructor_arguments && expr.children.size() == 2);
     }
 
-    bool construction_rebind_site(const Expression &expr) const {
-      return expr.kind == Kind::rebind && expr.children.size() == 2 && construction_site(*expr.children.back());
+    bool rebind_recipe_site(const Expression &expr) const {
+      return expr.kind == Kind::rebind && expr.children.size() == 2 &&
+          (construction_site(*expr.children.back()) || pending_field_site(*expr.children.front()));
     }
 
     BoundOperand finish_construction(const Expression &expr, CheckedOperation construction,
@@ -5672,7 +5701,20 @@ class BodyExtraction {
         selector = place.selector;
       } else {
         if (rebind) confirm_intrinsic(expr, "=");
-        const auto &target = operand(expr, 0);
+        const auto &left = *expr.children.front();
+        const auto bound = pending_field_site(left) ? bind_scalar_value(left, recipes) : BoundOperand{&operand(expr, 0)};
+        if (const auto *pending = std::get_if<size_t>(&bound)) {
+          const auto *selected = rebind || expr.intrinsic ? nullptr : family("<-");
+          const bool builtin = rebind || (selected && selected->operation == "<-") || intrinsic_available(expr, "<-");
+          const auto &input = *expr.children.back();
+          BoundOperand source;
+          if (!construction_site(input)) source = bind_scalar_value(input, recipes);
+          else if (rebind) source = bind_construction(input, AggregateTarget::object, recipes);
+          else source = bind_payload_operand(input, recipes);
+          recipes.push_back({&expr, ProjectedWrite{*pending, source, selected, builtin}});
+          return recipes.size() - 1;
+        }
+        const auto &target = **std::get_if<const CheckedOperation *>(&bound);
         if (!rebind && target.type != Type::never)
           if (auto policy = transfer_policy(expr, target)) return &remember(expr, std::move(*policy));
         destination = target.type == Type::never ? abrupt_write_target(expr)
@@ -5685,7 +5727,8 @@ class BodyExtraction {
         prepare_scope_value(input, destination.type);
       } else {
         BoundOperand source;
-        if (rebind) source = bind_construction(input, AggregateTarget::object, recipes);
+        if (rebind) source = construction_site(input) ? bind_construction(input, AggregateTarget::object, recipes)
+                                                       : bind_scalar_value(input, recipes);
         else if (scalar_type(destination.type) && scalar_recipe_site(input)) source = bind_scalar_value(input, recipes);
         else source = bind_payload_operand(input, recipes);
         if (const auto *ready = std::get_if<const CheckedOperation *>(&source))
@@ -6144,7 +6187,7 @@ class BodyExtraction {
       }
       if (expr.kind == Kind::index) return bind_indexed_read(expr, recipes);
       if (sum_ctor_site(expr)) return bind_construction(expr, AggregateTarget::object, recipes);
-      if (transfer_expression(expr) || construction_rebind_site(expr)) return bind_write(expr, recipes);
+      if (transfer_expression(expr) || rebind_recipe_site(expr)) return bind_write(expr, recipes);
       if (augmented_transfer(expr)) {
         expect(!expr.scoped && !expr.receiving && expr.children.size() == 2 &&
                expr.children.front()->kind == Kind::alias && expr.children.back()->kind == Kind::transfer,
@@ -7215,6 +7258,23 @@ class BodyExtraction {
           if (destination.type != Type::never && write->input)
             destination = bind_write_source(program, site, std::move(destination), values.at(*write->input).operation);
           values.push_back({std::move(destination)});
+        } else if (const auto *projected = std::get_if<ProjectedWrite>(&recipe.inputs)) {
+          const auto &target = values.at(projected->target).operation;
+          if (target.type == Type::never) {
+            values.push_back({abrupt_write_target(site)});
+            continue;
+          }
+          const auto &source = read(projected->input);
+          if (site.kind == Kind::transfer) {
+            const bool product_policy = product_transfer_policy(extraction, projected->transfer_family, target.type);
+            expect(projected->builtin || product_policy,
+                   site.at, "seed needs a builtin operation without an unresolved override");
+            expect(target.type != Type::string && (!text_type(source.type) || !product_policy),
+                   site.at, "seed needs a completed transfer policy for this projected field");
+          }
+          auto destination = site.kind == Kind::rebind
+              ? reference_slot(program, body.instance.bindings, site, target, target) : transfer_target(site, target);
+          values.push_back({bind_write_source(program, site, std::move(destination), source)});
         } else if (const auto *field = std::get_if<PreparedFieldInitializer>(&recipe.inputs)) {
           values.push_back({finish_field_initializer(program, site, field->write, values.at(field->input).operation,
                                                field->reference)});
