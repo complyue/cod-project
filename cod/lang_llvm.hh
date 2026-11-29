@@ -145,6 +145,7 @@ class LLVMEmission {
   std::vector<EmissionBinding> bindings_;
   std::map<size_t, llvm::Value *> owner_identities_;
   const std::map<size_t, size_t> *region_controllers_ = nullptr;
+  std::map<size_t, llvm::AllocaInst *> region_loan_owner_slots_;
   const std::map<size_t, size_t> *exception_backings_ = nullptr;
   std::map<size_t, llvm::AllocaInst *> exception_backing_slots_;
   std::map<size_t, llvm::Value *> allocation_capabilities_;
@@ -1407,6 +1408,8 @@ class LLVMEmission {
       const auto controller = region_controllers_->find(owner);
       if (controller != region_controllers_->end()) return load(storage_.at(controller->second));
     }
+    if (const auto loan = region_loan_owner_slots_.find(owner); loan != region_loan_owner_slots_.end())
+      return load(loan->second);
     if (exception_backings_) {
       const auto origin = exception_backings_->find(owner);
       if (origin != exception_backings_->end()) return load(exception_backing_slots_.at(origin->second));
@@ -3637,6 +3640,19 @@ class LLVMEmission {
   llvm::Value *checked_address(llvm::Value *address, const Expression &expr, const Location &at) {
     return checked_address(address, (checked_.at(&expr).targets.contains(null_target)), at);
   }
+  struct SelectedPlace {
+    llvm::Value *address, *owner;
+  };
+  SelectedPlace select_region_root(const Expression &written) {
+    const auto &expr = ungrouped_expression(written);
+    const auto &fact = checked_.at(&expr);
+    auto *layout = product_layout(fact.operand_type.identity);
+    auto *owner = fact.region_holder ? load(storage_.at(*fact.region_holder))
+                                    : emit_expression(*expr.children.front(), Projection::target);
+    if (!reachable()) return {};
+    auto *base = region_address(owner, integer(0), llvm::ConstantExpr::getSizeOf(layout));
+    return {b_.CreateStructGEP(layout, base, *fact.product_field), owner};
+  }
   llvm::Value *prepare_value(const Expression &expr, size_t index, llvm::Value *value) {
     const auto &context = checked_;
     const auto &call = context.at(&expr);
@@ -3658,9 +3674,15 @@ class LLVMEmission {
     if (const auto symbol = call.arguments.at(index).current_reference_symbol) {
       if (!current_owners) throw std::logic_error("current reference argument lacks owner preparation");
       // Both projections must survive preparation of all later operands.
+      if (current_owners->empty()) current_owners->resize(call.argument_count(expr));
+      if (program_->symbols.at(*symbol).region_resource()) {
+        const auto selected = select_region_root(child);
+        if (!reachable()) return nullptr;
+        (*current_owners)[index] = selected.owner;
+        return pack_view(selected.address, child);
+      }
       auto *binding = symbols_.at(*symbol);
       auto *selected = b_.CreateLoad(binding->getValueType(), binding, "effect.current.argument");
-      if (current_owners->empty()) current_owners->resize(call.argument_count(expr));
       (*current_owners)[index] = b_.CreateExtractValue(selected, 1, "effect.argument.owner");
       return b_.CreateExtractValue(selected, 0, "effect.argument.selection");
     }
@@ -3791,23 +3813,26 @@ class LLVMEmission {
   }
   llvm::Value *emit_reference_identity(const Expression &expr, bool discard) {
     const auto &fact = checked_.at(&expr);
-    auto *left = prepare_argument(expr, 0);
+    const auto prepare = [&](size_t index) -> SelectedPlace {
+      const auto &input = fact.argument(expr, index);
+      if (checked_.at(&input).projected_region_symbol) return select_region_root(input);
+      auto *value = prepare_argument(expr, index);
+      if (!reachable()) return {};
+      return {view_address(value), selected_owner(input)};
+    };
+    const auto left = prepare(0);
     if (!reachable()) return nullptr;
-    auto *left_owner = selected_owner(fact.argument(expr, 0));
-    auto *right = prepare_argument(expr, 1);
+    const auto right = prepare(1);
     if (!reachable()) return nullptr;
-    auto *right_owner = selected_owner(fact.argument(expr, 1));
     if (discard) return empty_scalar();
 
     const auto &left_type = fact.arguments[0].type, &right_type = fact.arguments[1].type;
     // Concrete enclosing objects and their differently typed fields can share
     // an address. String and CString are two views of the same text storage.
     const bool same_storage_type = left_type == right_type || (text_type(left_type) && text_type(right_type));
-    left = view_address(left);
-    right = view_address(right);
-    auto *same_target = same_storage_type ? b_.CreateICmpEQ(left, right)
-        : b_.CreateAnd(b_.CreateIsNull(left), b_.CreateIsNull(right));
-    auto *equal = b_.CreateAnd(b_.CreateICmpEQ(left_owner, right_owner), same_target);
+    auto *same_target = same_storage_type ? b_.CreateICmpEQ(left.address, right.address)
+        : b_.CreateAnd(b_.CreateIsNull(left.address), b_.CreateIsNull(right.address));
+    auto *equal = b_.CreateAnd(b_.CreateICmpEQ(left.owner, right.owner), same_target);
     if (expr.text == "is not") equal = b_.CreateNot(equal);
     return pack(equal, Type::boolean);
   }
@@ -3893,6 +3918,14 @@ class LLVMEmission {
     }
     if (binding.type == Type::never)
       return emit_expression(*declaration.children.front(), Projection::value, true);
+    if (const auto owner = region_loan_owner_slots_.find(*binding.binding + 1);
+        owner != region_loan_owner_slots_.end()) {
+      const auto saved = select_region_root(*declaration.children.front());
+      if (!reachable()) return nullptr;
+      b_.CreateStore(saved.owner, owner->second);
+      b_.CreateStore(saved.address, binding_slot(*binding.binding));
+      return empty_scalar();
+    }
     const auto &source = checked_.at(declaration.children.front().get());
     const bool same_place = binding.place && binding.place == source.place;
     {
@@ -4816,14 +4849,10 @@ class LLVMEmission {
     case K::field: {
       if (fact.type == Type::never) return emit_expression(*expr.children.front(), Projection::value, true);
       if (fact.operand_type.kind == Type::region_schema) {
-        auto *layout = product_layout(fact.operand_type.identity);
-        auto *owner = fact.region_holder ? load(storage_.at(*fact.region_holder))
-                                        : emit_expression(*expr.children.front(), Projection::target);
+        const auto selected = select_region_root(expr);
         if (!reachable()) return nullptr;
-        auto *address = region_address(owner, integer(0), llvm::ConstantExpr::getSizeOf(layout));
-        auto *member = b_.CreateStructGEP(layout, address, *fact.product_field);
-        if (!read) return member;
-        return discard ? empty_scalar() : load_place(member, expr);
+        if (!read) return selected.address;
+        return discard ? empty_scalar() : load_place(selected.address, expr);
       }
       if (fact.operand_type.kind == Type::exception && fact.product_field) {
         const auto category = fact.operand_type.identity;
@@ -5293,6 +5322,9 @@ class LLVMEmission {
     b_.SetInsertPoint(block("entry")); finish_ = block("completion"); scope_ = nullptr; control_ = nullptr;
     owner_identities_.clear();
     region_controllers_ = frame.region_controllers.empty() ? nullptr : &frame.region_controllers;
+    region_loan_owner_slots_.clear();
+    for (const auto owner : frame.region_loan_owners)
+      region_loan_owner_slots_.emplace(owner, slot(b_.getPtrTy(), "region.loan.owner"));
     exception_backings_ = frame.exception_backings.empty() ? nullptr : &frame.exception_backings;
     exception_backing_slots_.clear();
     for (const auto &[owner, place] : frame.exception_backings)

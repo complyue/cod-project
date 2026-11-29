@@ -230,7 +230,8 @@ class BodyExtraction {
 
     std::optional<OwnerPlacement> owner_placement(size_t owner) const {
       if (!owner) return OwnerPlacement::lexical;
-      if (region_controller(owner) || frame.exception_backings.contains(owner)) return OwnerPlacement::region;
+      if (region_controller(owner) || frame.exception_backings.contains(owner) || frame.region_loan_owners.contains(owner))
+        return OwnerPlacement::region;
       if (const auto found = placements.find(owner); found != placements.end()) return found->second;
       // An outlined input may retain its supplier's full lexical owner.
       if (owner < null_target) {
@@ -242,7 +243,7 @@ class BodyExtraction {
 
     bool product_allocation_permitted(size_t owner) const {
       if (const auto place = region_controller(owner)) return !storage[*place].read_only;
-      return !const_input_owner(owner);
+      return !frame.region_loan_owners.contains(owner) && !const_input_owner(owner);
     }
 
     std::optional<Allocator> allocator_for(size_t owner) const {
@@ -969,8 +970,9 @@ class BodyExtraction {
     const auto &owners = input_owners(provider);
     const auto controller = supplier.frame.region_controllers.find(actual);
     const bool regional = controller != supplier.frame.region_controllers.end();
-    const bool read_only = regional ? supplier.storage.at(controller->second).read_only : actual &&
-        owners.at(null_target - 1 - actual).read_only;
+    const bool saved_loan = supplier.frame.region_loan_owners.contains(actual);
+    const bool read_only = saved_loan || (regional ? supplier.storage.at(controller->second).read_only :
+        actual && owners.at(null_target - 1 - actual).read_only);
     outline.owners.push_back(actual);
     outline.owner_parameters.push_back({"$scope.owner." + std::to_string(role), {}, at, false, read_only});
     if (outline.direct_scope() || outline.delayed_defer) {
@@ -981,7 +983,7 @@ class BodyExtraction {
         outline.allocators.emplace(role, allocator);
       }
     }
-    if (outline.delayed_defer && regional)
+    if (saved_loan || (outline.delayed_defer && regional))
       body.input_placements.emplace(owner, OwnerPlacement::region);
     return owner;
   }
@@ -1009,8 +1011,9 @@ class BodyExtraction {
     const bool live_view = source.type.kind == Type::array || feedback_loan || receiving_loan || direct_bits ||
         ((supplying || outlined.source->implicit_scope) && source.type.kind == Type::product &&
          declarations_.declarations_.bits_payload(source.type));
+    const bool saved_region = supplier.frame.region_loan_owners.contains(original.owner);
     const bool local_region = (direct || outlined.delayed_defer || feedback_loan || receiving_loan) &&
-        supplier.frame.region_controllers.contains(original.owner);
+        (saved_region || supplier.frame.region_controllers.contains(original.owner));
     std::optional<OwnerPlacement> captured_aggregate;
     if ((source.fixed || direct) && reference_aggregate(source.type)) {
       const auto placement = supplier_body.input_placements.find(original.owner);
@@ -1043,7 +1046,8 @@ class BodyExtraction {
       expect(source.read_only || (source.fixed && source.requires_initialized), expr.at,
              "seed needs a readonly scalar or fixed scalar reference capture in a live handler");
     expect(!original.owner || original.owner > first_symbol_owner ||
-           (local_region && (source.type.kind == Type::array || captured_aggregate || delayed_ref || feedback_loan || receiving_loan || direct_bits)), expr.at,
+           (local_region && (source.type.kind == Type::array || captured_aggregate || delayed_ref || feedback_loan || receiving_loan || direct_bits)) ||
+           (saved_region && outlined.handler && scalar_type(source.type)), expr.at,
            "seed has no capture of a locally owned region view");
     const auto role = null_target - 1 - capture_owner(body, original.owner, expr.at);
     Parameter parameter{expr.text, source.type, expr.at, false, {}};
@@ -1494,6 +1498,8 @@ class BodyExtraction {
       result.place = source.place;
       result.exception_owner = source.exception_owner;
       result.region_holder = source.region_holder;
+      result.projected_region_symbol = source.projected_region_symbol;
+      if (source.type.kind == Type::region && !source.type.owned) result.symbol = source.symbol;
       if (source.exception_read && source.exception_read->part == CheckedOperation::ExceptionRead::view)
         result.exception_read = source.exception_read;
       result.owners = source.owners;
@@ -2577,6 +2583,12 @@ class BodyExtraction {
       bool aggregate;
     };
 
+    static std::optional<size_t> current_reference_symbol(const Expression &source, const CheckedOperation &arg,
+                                                           ArgumentMode mode) {
+      if (mode != ArgumentMode::value && arg.projected_region_symbol) return arg.projected_region_symbol;
+      return source.kind == Kind::symbol && arg.view ? arg.symbol : std::nullopt;
+    }
+
     static void record_ordinary_owner(const CheckedProgram &program, const CheckedMethod &target, const OwnerFacts &facts,
                                       OrdinaryLoan loan, const CheckedArgument &argument, bool deferred,
                                       const Location &at, OrdinaryLoans &loans) {
@@ -2618,11 +2630,12 @@ class BodyExtraction {
       const auto reference = ordinary_reference(parameter, source, arg);
       if (deferred && mode != ArgumentMode::value) require_deferred_loan(arg, source.at);
       const auto &formal = target.parameters.at(index);
-      const auto current_symbol = source.kind == Kind::symbol && arg.view ? arg.symbol : std::nullopt;
+      const auto current_symbol = current_reference_symbol(source, arg, mode);
       const CheckedArgument argument{mode, formal, parameter.selects_caller_ref_slot(), current_symbol, reference};
       if (current_symbol)
         expect(target.result.type && !region_receiver && target.here.empty() &&
-               !parameter.selects_caller_place() && (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref),
+               !parameter.selects_caller_place() && (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref ||
+               (mode == ArgumentMode::borrowed_ptr && arg.projected_region_symbol)),
                source.at, "seed needs a direct ordinary borrow of the current reference symbol");
       if (mode == ArgumentMode::value) takes_value(arg, formal, source.at);
       else if (mode == ArgumentMode::owning_exception) {
@@ -2644,7 +2657,10 @@ class BodyExtraction {
                  "a non-null caller-place formal requires a ref slot");
         }
         const bool exception_loan = materialized_exception(formal);
-        const auto owner = exception_loan && arg.exception_owner
+        if (arg.projected_region_symbol)
+          expect(!deferred, at, "seed needs a synchronous call for a newly selected region loan");
+        const auto owner = arg.projected_region_symbol ? symbol_owner_key(*arg.projected_region_symbol)
+            : exception_loan && arg.exception_owner
             ? exception_storage_owner(*arg.exception_owner) : single_owner(arg, at);
         record_ordinary_owner(declarations(), target, extraction_.owner_facts(body_), {ordinal, owner, aggregate_loan},
                               argument, deferred, at, loans);
@@ -4528,6 +4544,12 @@ class BodyExtraction {
         if (null && !expr.annotation) fail(expr.at, "a null ptr initializer requires a target type");
         if (null && initial->owners.empty() && !expr.owner_name.empty())
           owner = named_owner(expr.owner_name, expr.at);
+        else if (initial->projected_region_symbol) {
+          expect(!receiving && !in_iteration() && expr.owner_name.empty(), input.at,
+                 "seed needs a lexical binding for a newly selected region loan");
+          owner = body_.instance.bindings.size() + 1;
+          body_.instance.frame.region_loan_owners.insert(owner);
+        }
         else if (initial->exception_owner && initial->type.kind == Type::exception) {
           expect(materialized_exception(initial->type), input.at,
                  "seed needs a materialized concrete exception for a stored loan");
@@ -5242,7 +5264,7 @@ class BodyExtraction {
       if (value.type == Type::never) return;
       expect(value.view && !value.mixed_view, input.at,
              "reference identity needs a target view");
-      single_owner(value, input.at);
+      if (!value.projected_region_symbol) single_owner(value, input.at);
     }
 
     template<typename Read>
@@ -5659,6 +5681,7 @@ class BodyExtraction {
       if (region_root) {
         expect(!member.direct_text_place(), expr.at, "seed needs a lexical direct String field");
         op.region_holder = base.place;
+        if (!base.type.owned) op.projected_region_symbol = base.symbol;
       }
       else if (!program.bits_payload(type)) {
         const auto placement = placement_of(single_owner(base, expr.at));
@@ -6325,13 +6348,15 @@ class BodyExtraction {
         bind_consuming_region(source, actual, type, formal.read_only, loans);
         return {mode, type};
       }
-      const auto current_symbol = source.kind == Kind::symbol && actual.view ? actual.symbol : std::nullopt;
+      const auto current_symbol = current_reference_symbol(source, actual, mode);
       if (current_symbol)
-        expect(mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref,
+        expect(mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref ||
+               (mode == ArgumentMode::borrowed_ptr && actual.projected_region_symbol),
                source.at, "seed needs a direct ordinary borrow of the current reference symbol");
       const bool aggregate_loan = reference_aggregate_loan(program, formal, mode, type);
       const auto ordinal = ordinary_borrow_role(program, target, index, actual, source, aggregate_loan);
-      const auto owner = single_owner(actual, source.at);
+      const auto owner = actual.projected_region_symbol ? symbol_owner_key(*actual.projected_region_symbol)
+                                                       : single_owner(actual, source.at);
       const CheckedArgument argument{mode, type, false, current_symbol, reference};
       record_ordinary_owner(program, target, facts, {ordinal, owner, aggregate_loan}, argument, false, source.at, loans);
       return argument;
