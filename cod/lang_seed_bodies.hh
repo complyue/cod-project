@@ -198,9 +198,19 @@ class BodyExtraction {
     std::array<ScalarOperand, 2> inputs;
     size_t count;
   };
+  struct ScalarCall {
+    const CheckedFamily *family;
+    std::vector<size_t> candidates;
+    std::vector<ScalarOperand> arguments;
+    SymbolBindings supplied;
+  };
   struct ScalarRecipe {
     const Expression *site;
-    std::variant<ScopeResultUse, ScalarOperands> inputs;
+    std::variant<ScopeResultUse, ScalarOperands, ScalarCall> inputs;
+  };
+  struct CompletedScalar {
+    CheckedOperation operation;
+    std::optional<size_t> method = {};
   };
   struct ValueReturn {
     const Expression *site;
@@ -810,8 +820,9 @@ class BodyExtraction {
       size_t patterns_before;
       bool discard_result, discard_guard;
     };
+    struct DiscardedCall {};
     struct PendingValue {
-      std::variant<LocalDeclaration, ScalarReturn, ConditionalStatement> consumer;
+      std::variant<LocalDeclaration, ScalarReturn, ConditionalStatement, DiscardedCall> consumer;
       size_t next_statement;
       std::vector<ScalarRecipe> expression;
     };
@@ -1664,7 +1675,8 @@ class BodyExtraction {
       call_full_scope(expr, destination);
     }
 
-    bool fixed_overload_inputs(const CheckedMethod &method, const CheckedMethod &first) const {
+    static bool fixed_overload_inputs(const BodyExtraction &extraction, const CheckedMethod &method,
+                                      const CheckedMethod &first) {
       const auto parameters = method.input_parameters();
       const auto first_parameters = first.input_parameters();
       const auto &roles = method.input_owners();
@@ -1689,7 +1701,7 @@ class BodyExtraction {
           const auto first_role = std::ranges::find(first_roles, prior.owner, &OwnerParameter::name);
           if (role == roles.end() || first_role == first_roles.end() ||
               role - roles.begin() != first_role - first_roles.begin() ||
-              parameter.read_only != prior.read_only || !extraction_.ordinary_loan(parameter, mode, type)) return false;
+              parameter.read_only != prior.read_only || !extraction.ordinary_loan(parameter, mode, type)) return false;
         }
       }
       return true;
@@ -1711,6 +1723,13 @@ class BodyExtraction {
       return argument;
     }
 
+    static std::string overload_name(const Expression &expr, const CheckedMethod &first) {
+      const auto &source = *first.source;
+      auto name = "'" + expr.text + "'";
+      if (source.name != expr.text) name += " (canonical " + source.at.filename() + "::" + source.name + ")";
+      return name;
+    }
+
     size_t select_overload(const Expression &expr, const CheckedFamily &family,
                            std::vector<const CheckedOperation *> &operands) {
       for (const auto &operand : expr.children) {
@@ -1724,13 +1743,6 @@ class BodyExtraction {
       const auto definition = [&](size_t id) -> const CheckedMethod & {
         return extraction_.declarations_.method(id);
       };
-      const auto call_name = [&] {
-        const auto &source = *definition(family.methods.front()).source;
-        auto name = "'" + expr.text + "'";
-        if (source.name != expr.text)
-          name += " (canonical " + source.at.filename() + "::" + source.name + ")";
-        return name;
-      };
       std::vector<size_t> candidates;
       for (const auto id : family.methods) {
         const auto &method = definition(id);
@@ -1738,10 +1750,11 @@ class BodyExtraction {
                expr.at, "seed needs fixed ordinary overload inputs");
         if (method.here.empty() && method.parameters.size() == expr.children.size()) candidates.push_back(id);
       }
-      if (candidates.empty()) fail(expr.at, "no method with the written arity for " + call_name());
+      if (candidates.empty())
+        fail(expr.at, "no method with the written arity for " + overload_name(expr, definition(family.methods.front())));
       for (const auto id : candidates) {
         const auto &method = definition(id);
-        expect(fixed_overload_inputs(method, method), expr.at,
+        expect(fixed_overload_inputs(extraction_, method, method), expr.at,
                "seed needs fixed ordinary overload inputs");
       }
 
@@ -1755,6 +1768,13 @@ class BodyExtraction {
         operands.push_back(&arg);
         types.push_back(arg.type);
       }
+      return rank_overload(extraction_, expr, family, std::move(candidates), types);
+    }
+
+    static size_t rank_overload(const BodyExtraction &extraction, const Expression &expr, const CheckedFamily &family,
+                                std::vector<size_t> candidates, std::span<const Type> types) {
+      const auto definition = [&](size_t id) -> const CheckedMethod & { return extraction.declarations_.method(id); };
+      const auto call_name = [&] { return overload_name(expr, definition(family.methods.front())); };
       // A type-incompatible signature cannot change operand preparation.
       // Keep possible lossless conversions until the ordinary ranking phase.
       std::erase_if(candidates, [&](size_t id) {
@@ -1763,7 +1783,7 @@ class BodyExtraction {
       if (candidates.empty()) fail(expr.at, "no applicable method for " + call_name());
       const auto &first = definition(candidates.front());
       for (const auto id : std::span(candidates).subspan(1))
-        expect(fixed_overload_inputs(definition(id), first), expr.at,
+        expect(fixed_overload_inputs(extraction, definition(id), first), expr.at,
                "seed needs possibly applicable overloads with common input modes, access and owner roles");
       for (const bool widening : {false, true}) {
         std::vector<size_t> applicable;
@@ -3259,7 +3279,109 @@ class BodyExtraction {
 
     static bool scalar_recipe_site(const Expression &expr) {
       const auto &value = ungrouped_expression(expr);
-      return scalar_operator(value) || implicit_scope_call(value);
+      return scalar_operator(value) || implicit_scope_call(value) ||
+          (value.kind == Kind::call && !value.children.empty());
+    }
+
+    std::optional<ScalarCall> scalar_call(const Expression &expr) const {
+      if (expr.kind != Kind::call || expr.intrinsic || expr.text == "[]<-" || expr.children.empty() ||
+          expr.has_here_body() || visible_local(expr.text) || visible_here_formal(expr.text) ||
+          names().native_operations.contains(expr.text) || names().text_primitives.contains(expr.text) ||
+          std::ranges::any_of(expr.children, [](const auto &argument) {
+            return argument->kind == Kind::named_argument || argument->kind == Kind::here_body ||
+                argument->spread || argument->checked_ref_argument;
+          })) return {};
+      const auto *selected = family(expr.text);
+      if (!selected || selected->symbol || !selected->declarations.empty()) return {};
+
+      ScalarCall call{selected, {}, {}, {}};
+      for (const auto id : selected->methods) {
+        const auto &method = extraction_.declarations_.method(id);
+        const auto parameters = method.input_parameters();
+        if (!method.here.empty() || std::ranges::any_of(parameters, &Parameter::variadic)) return {};
+        if (parameters.size() != expr.children.size()) continue;
+        if (!method.type_parameters.empty() || method.interpretation || method.scope_inputs ||
+            !method.input_owners().empty() || !method.result.type || method.result.mode != ResultMode::value ||
+            (!scalar_type(*method.result.type) && *method.result.type != Type::void_type)) return {};
+        for (size_t i = 0; i < parameters.size(); ++i) {
+          const auto &parameter = parameters[i];
+          if (argument_mode(parameter) != ArgumentMode::value || parameter.automatic_conversion ||
+              parameter.not_init_ref || parameter.selects_caller_place() || !scalar_type(method.parameters[i])) return {};
+        }
+        call.candidates.push_back(id);
+      }
+      if (call.candidates.empty()) return {};
+      return call;
+    }
+
+    static bool bare_numeric_argument(const Expression &expr) {
+      const auto *literal = &ungrouped_expression(expr);
+      if (literal->kind == Kind::unary && literal->text == "-" && literal->children.size() == 1)
+        literal = literal->children.front().get();
+      const auto &text = literal->text;
+      if (literal->kind == Kind::integer)
+        return !text.ends_with("u8") && !text.ends_with("u32") && !text.ends_with("u64") && !text.ends_with("i64");
+      return literal->kind == Kind::real && !text.ends_with("f32") && !text.ends_with("f64");
+    }
+
+    template<typename Read>
+    static CompletedScalar complete_scalar_call(const BodyExtraction &extraction, const Expression &expr,
+                                                 const ScalarCall &call, Form::Kind caller, Read read, bool pending) {
+      std::vector<Type> types;
+      types.reserve(call.arguments.size());
+      for (size_t i = 0; i < call.arguments.size(); ++i) {
+        const auto &type = read(call.arguments[i]).type;
+        const auto &source = *expr.children[i];
+        if (pending && bare_numeric_argument(source)) {
+          expect(std::ranges::all_of(call.candidates, [&](size_t id) {
+            return extraction.declarations_.method(id).parameters[i] == type;
+          }), source.at, "seed needs completed numeric literal dispatch for this argument");
+        }
+        types.push_back(type);
+      }
+      const auto method = call.family->methods.size() == 1 ? call.candidates.front()
+          : rank_overload(extraction, expr, *call.family, call.candidates, types);
+      const auto &selected = extraction.declarations_.method(method);
+      if (caller == Form::Kind::function && selected.source->kind != Form::Kind::function)
+        fail(expr.at, "a function cannot invoke a procedure");
+
+      CheckedOperation operation;
+      operation.type = *selected.result.type;
+      for (size_t i = 0; i < types.size(); ++i) {
+        const auto &formal = selected.parameters[i];
+        takes_value(read(call.arguments[i]), formal, expr.children[i]->at);
+        operation.arguments.push_back({ArgumentMode::value, formal});
+      }
+      return {std::move(operation), method};
+    }
+
+    static CheckedOperation apply_scalar_call(BodyExtraction &extraction, BoundBody &body, const Expression &expr,
+                                              const ScalarCall &call, CompletedScalar completed) {
+      const auto callee = extraction.select_body(*completed.method, expr.at);
+      BoundCall edge{&expr, callee, {}};
+      edge.supplied = call.supplied;
+      if (call.family->methods.size() != 1) edge.family = call.family;
+      body.calls.push_back(std::move(edge));
+      completed.operation.callee = callee;
+      return std::move(completed.operation);
+    }
+
+    ScalarOperand bind_scalar_call(const Expression &expr, std::vector<ScalarRecipe> &recipes, ScalarCall call) {
+      call.arguments.reserve(expr.children.size());
+      for (const auto &argument : expr.children) {
+        if (argument->kind == Kind::symbol) call.arguments.emplace_back(&ordinary_operand(*argument));
+        else call.arguments.push_back(bind_scalar_value(*argument, recipes));
+      }
+      call.supplied = supplied_;
+      if (std::ranges::any_of(call.arguments, [](const auto &operand) { return std::holds_alternative<size_t>(operand); })) {
+        recipes.push_back({&expr, std::move(call)});
+        return recipes.size() - 1;
+      }
+      auto completed = complete_scalar_call(extraction_, expr, call, form_.kind,
+          [](const ScalarOperand &argument) -> const CheckedOperation & {
+            return *std::get<const CheckedOperation *>(argument);
+          }, false);
+      return &remember(expr, apply_scalar_call(extraction_, body_, expr, call, std::move(completed)));
     }
 
     template<typename Read>
@@ -3278,6 +3400,7 @@ class BodyExtraction {
         recipes.push_back({&expr, ScopeResultUse{call_full_scope(expr)}});
         return recipes.size() - 1;
       }
+      if (auto call = scalar_call(expr)) return bind_scalar_call(expr, recipes, std::move(*call));
       const bool grouped = expr.kind == Kind::grouped;
       if (!grouped && !scalar_operator(expr)) return &extract(expr);
       ScalarOperands operands{{}, expr.children.size()};
@@ -3453,6 +3576,19 @@ class BodyExtraction {
           }
           pending->emplace(PendingValue{condition, i + 1, std::move(recipes)});
           break;
+        }
+        if (pending) {
+          if (auto call = scalar_call(item)) {
+            require_executable_expression(item);
+            std::vector<ScalarRecipe> recipes;
+            const auto value = bind_scalar_call(item, recipes, std::move(*call));
+            if (const auto *ready = std::get_if<const CheckedOperation *>(&value)) {
+              op.type = (*ready)->type;
+              continue;
+            }
+            pending->emplace(PendingValue{DiscardedCall{}, i + 1, std::move(recipes)});
+            break;
+          }
         }
         const auto ordinal = pending_patterns_.size();
         if ((intermediate || discard_iteration_result) && implicit_scope_call(item)) {
@@ -3866,21 +4002,21 @@ class BodyExtraction {
     };
 
     using BodyBinding = std::variant<std::monostate, ValueContinuation, PendingReturnBindings>;
-    using AppliedValue = std::variant<Local, Type, ConditionalStatement>;
+    using AppliedValue = std::variant<Local, Type, ConditionalStatement, DiscardedCall>;
 
     static BodyBinding collect_body(BodyExtraction &extraction, size_t id, bool executable) {
       Frame frame(extraction, id, executable);
       return frame.extract_body();
     }
 
-    static std::vector<CheckedOperation> complete_scalar_value(const BodyExtraction &extraction,
-                                                               const PendingValue &pending,
-                                                               const CompletedResults &results) {
-      std::vector<CheckedOperation> values;
+    static std::vector<CompletedScalar> complete_scalar_value(const BodyExtraction &extraction, Form::Kind caller,
+                                                              const PendingValue &pending,
+                                                              const CompletedResults &results) {
+      std::vector<CompletedScalar> values;
       values.reserve(pending.expression.size());
       const auto read = [&](const ScalarOperand &operand) -> const CheckedOperation & {
         if (const auto *ready = std::get_if<const CheckedOperation *>(&operand)) return **ready;
-        return values.at(std::get<size_t>(operand));
+        return values.at(std::get<size_t>(operand)).operation;
       };
       for (const auto &recipe : pending.expression) {
         const auto &site = *recipe.site;
@@ -3893,28 +4029,34 @@ class BodyExtraction {
           expect(scalar_type(operand.type), site.at, initializer
                  ? "seed needs an independently completing scalar result for this local initializer"
                  : "seed needs an independently completing scalar result for this operand");
-          values.push_back(std::move(operand));
+          values.push_back({std::move(operand)});
           continue;
         }
-        values.push_back(scalar_node(site, std::get<ScalarOperands>(recipe.inputs), read));
+        if (const auto *call = std::get_if<ScalarCall>(&recipe.inputs))
+          values.push_back(complete_scalar_call(extraction, site, *call, caller, read, true));
+        else values.push_back({scalar_node(site, std::get<ScalarOperands>(recipe.inputs), read)});
       }
       return values;
     }
 
-    static AppliedValue apply_scalar_value(BoundBody &body, std::span<const OwnerParameter> owners,
-                                            ValueContinuation &continuation, std::vector<CheckedOperation> values) {
+    static AppliedValue apply_scalar_value(BodyExtraction &extraction, BoundBody &body,
+                                           ValueContinuation &continuation, std::vector<CompletedScalar> values) {
       const auto &pending = continuation.pending;
-      const auto type = values.back().type;
+      const auto type = values.back().operation.type;
       for (size_t i = 0; i < pending.expression.size(); ++i) {
         const auto &recipe = pending.expression[i];
         // The call adapter attaches captures and the ABI to scope operands.
-        if (!std::holds_alternative<ScopeResultUse>(recipe.inputs))
-          add_operation(body.instance, *recipe.site, std::move(values[i]));
+        if (std::holds_alternative<ScopeResultUse>(recipe.inputs)) continue;
+        auto operation = values[i].method
+            ? apply_scalar_call(extraction, body, *recipe.site, std::get<ScalarCall>(recipe.inputs), std::move(values[i]))
+            : std::move(values[i].operation);
+        add_operation(body.instance, *recipe.site, std::move(operation));
       }
       if (const auto *condition = std::get_if<ConditionalStatement>(&pending.consumer)) {
         require_boolean_condition(*condition->site, type);
         return *condition;
       }
+      if (std::holds_alternative<DiscardedCall>(pending.consumer)) return DiscardedCall{};
       const auto *local = std::get_if<LocalDeclaration>(&pending.consumer);
       if (!local)
         return bind_scalar_return(body, std::get<ScalarReturn>(pending.consumer), type, continuation.guarded_returns);
@@ -3923,7 +4065,7 @@ class BodyExtraction {
       const auto &destination = local->destination ? *local->destination : type;
       expect(scalar_type(type) && scalar_type(destination) && transfers_value(type, destination),
              decl.at, "seed needs an admitted value transfer");
-      require_local_name(owners, decl.at, decl.text);
+      require_local_name(extraction.input_owners(body), decl.at, decl.text);
       const bool fixed = local->group->fixed_binding;
       const auto binding = add_local(body, decl.text, destination, true, fixed, fixed, 0);
       add_operation(body.instance, decl, local_declaration(destination, binding, true));
@@ -3945,6 +4087,12 @@ class BodyExtraction {
         return frame.finish_callable_block(std::move(operation));
       }
       const auto &pending = continuation.pending;
+      if (std::holds_alternative<DiscardedCall>(applied)) {
+        if (pending.next_statement < frame.form_.body->children.size())
+          return frame.bind_callable_block(pending.next_statement);
+        const auto &operation = frame.body_.instance.operations.at(pending.expression.back().site);
+        return frame.finish_callable_block(frame.statement_result(operation, true));
+      }
       if (const auto *condition = std::get_if<ConditionalStatement>(&applied)) {
         const bool final = pending.next_statement == frame.form_.body->children.size();
         auto end = frame.collect_conditional_statement(*condition, final);
@@ -4267,11 +4415,10 @@ class BodyExtraction {
         const auto &pending = continuation->pending;
         for (const auto &recipe : pending.expression)
           if (const auto *scope = std::get_if<ScopeResultUse>(&recipe.inputs)) complete_child(id, scope->child);
-        auto values = Frame::complete_scalar_value(extraction_, pending, results_);
         auto &body = extraction_.bodies_[id];
-        const auto &owners = body.outline ? body.outline->owner_parameters
-                                         : extraction_.method(body.instance.method).input_owners();
-        const auto applied = Frame::apply_scalar_value(body, owners, *continuation, std::move(values));
+        const auto &caller = body.outline ? *body.outline->source : *extraction_.method(body.instance.method).source;
+        auto values = Frame::complete_scalar_value(extraction_, caller.kind, pending, results_);
+        const auto applied = Frame::apply_scalar_value(extraction_, body, *continuation, std::move(values));
         binding = Frame::collect_remainder(extraction_, id, std::move(*continuation), applied);
       }
       auto *patterns = std::get_if<Frame::PendingReturnBindings>(&binding);
