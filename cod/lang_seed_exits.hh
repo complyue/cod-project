@@ -25,6 +25,8 @@ struct CallCompletions {
     // Protected transfers name the receiver's input until the call that
     // actually attached that descriptor. A literal has no receiver ordinal.
     std::optional<size_t> input = {};
+    // At a receiver boundary this outcome belongs to the input's capture.
+    bool through_capture = false;
     auto operator<=>(const Exit &) const = default;
   };
   struct Subject {
@@ -61,6 +63,7 @@ struct CallCompletions {
   struct BodyRules {
     size_t first, past;
     std::span<const size_t> calls;
+    std::span<const size_t> captures;
   };
 
   struct Completed {
@@ -105,24 +108,40 @@ struct CallCompletions {
           : relative[gate.left] || relative[gate.right];
     }
 
-    using Bindings = std::vector<std::optional<Attached>>;
+    struct Descriptor {
+      Attached literal;
+      // An exact adapter can capture a terminal descriptor. Leaving the
+      // capture open keeps recursive descriptor chains out of the key.
+      std::optional<Attached> captured;
+      auto operator<=>(const Descriptor &) const = default;
+    };
+    using Bindings = std::vector<std::optional<Descriptor>>;
     using Application = std::pair<size_t, Bindings>;
     std::vector<Application> applications;
     std::map<Application, size_t> ids;
+    const auto apply_to = [&](size_t body, Bindings bindings) -> Subject {
+      if (std::ranges::none_of(bindings, [](const auto &actual) { return actual.has_value(); })) return {body};
+      const auto [application, added] = ids.try_emplace({body, bindings}, applications.size() + 1);
+      if (added) applications.emplace_back(body, std::move(bindings));
+      return {body, Subject::receiver_exit, application->second};
+    };
+    const auto captured = [&](const Attached &literal, const Bindings &incoming) -> std::optional<Attached> {
+      const auto sources = bodies[literal.body].captures;
+      if (sources.size() != 1 || incoming.empty()) return {};
+      const auto &resolved = incoming.at(sources.front());
+      if (!resolved || !bodies[resolved->literal.body].captures.empty()) return {};
+      return resolved->literal;
+    };
     const auto bind_call = [&](size_t id, size_t parent, const Bindings &incoming) {
       const auto &call = calls[id];
       Bindings applied;
       for (const auto &actual : call.actuals) {
-        if (const auto *literal = std::get_if<Attached>(&actual)) applied.emplace_back(*literal);
+        if (const auto *literal = std::get_if<Attached>(&actual))
+          applied.emplace_back(Descriptor{*literal, captured(*literal, incoming)});
         else if (incoming.empty()) applied.emplace_back(std::nullopt);
         else applied.push_back(incoming.at(std::get<Forwarded>(actual).input));
       }
-      Subject receiver{call.receiver};
-      if (std::ranges::any_of(applied, [](const auto &actual) { return actual.has_value(); })) {
-        const auto [application, added] = ids.try_emplace({call.receiver, applied}, applications.size() + 1);
-        if (added) applications.emplace_back(call.receiver, std::move(applied));
-        receiver = {call.receiver, Subject::receiver_exit, application->second};
-      }
+      const auto receiver = apply_to(call.receiver, applied);
       const Subject result{id, Subject::call_exit, parent};
       const auto forward = [&](Exit before, Exit after) {
         rules.push_back({{result, after}, test({receiver, {before}})});
@@ -137,6 +156,19 @@ struct CallCompletions {
             auto remapped = exit;
             remapped.input = forwarded->input;
             forward(exit, remapped);
+          } else if (exit.through_capture) {
+            const auto &descriptor = *applied[input];
+            const auto captures = bodies[descriptor.literal.body].captures;
+            if (descriptor.captured) {
+              auto remapped = exit;
+              remapped.input = captures.front();
+              remapped.through_capture = false;
+              forward(exit, remapped);
+            } else if (!captures.empty()) {
+              // An open lineage has no destination at this call. Preserve
+              // an unresolved outcome for consumers that need a distinction.
+              forward(exit, {Exit::open});
+            }
           } else {
             auto local = delivered_exit(exit);
             local.input.reset();
@@ -144,9 +176,14 @@ struct CallCompletions {
             forward(exit, local);
           }
         };
-        for (const auto kind : {Exit::supplier_return, Exit::supplier_break, Exit::supplier_open})
+        for (const auto kind : {Exit::supplier_return, Exit::supplier_break, Exit::supplier_open}) {
           deliver({kind, 0, input});
-        for (const auto category : categories) deliver({Exit::supplier_thrown, category, input});
+          deliver({kind, 0, input, true});
+        }
+        for (const auto category : categories) {
+          deliver({Exit::supplier_thrown, category, input});
+          deliver({Exit::supplier_thrown, category, input, true});
+        }
       }
     };
 
@@ -171,16 +208,30 @@ struct CallCompletions {
             if (source.kind == Subject::call_exit && calls[source.body].caller == receiver) {
               source.context = application;
             } else if (source.kind == Subject::formal_exit && source.body == receiver) {
-              if (const auto &literal = incoming.at(source.context)) {
-                source = {literal->body};
+              if (const auto &selected = incoming.at(source.context)) {
+                const auto &literal = selected->literal;
+                const auto captures = bodies[literal.body].captures;
+                source = selected->captured
+                    ? apply_to(literal.body, Bindings{Descriptor{*selected->captured, {}}})
+                    : Subject{literal.body};
                 // An ordinary failure reaches receiver catches. A group
                 // failure remains protected up to the attaching call.
                 std::erase_if(replaced.alternatives, [&](const Exit &exit) {
-                  if (exit.kind == Exit::thrown || exit.kind == Exit::open) return literal->group;
-                  if (exit.kind == Exit::supplier_thrown || exit.kind == Exit::supplier_open) return !literal->group;
+                  if (exit.through_capture) return captures.empty();
+                  if (exit.kind == Exit::thrown || exit.kind == Exit::open) return literal.group;
+                  if (exit.kind == Exit::supplier_thrown || exit.kind == Exit::supplier_open) return !literal.group;
                   return false;
                 });
-                for (auto &exit : replaced.alternatives) exit = delivered_exit(exit);
+                auto alternatives = std::exchange(replaced.alternatives, {});
+                for (auto exit : alternatives) {
+                  if (exit.through_capture) {
+                    exit.through_capture = false;
+                    for (size_t capture = 0; capture < captures.size(); ++capture) {
+                      exit.input = capture;
+                      replaced.alternatives.push_back(exit);
+                    }
+                  } else replaced.alternatives.push_back(delivered_exit(exit));
+                }
               }
             }
             bound.emplace(id, test(std::move(replaced)));
@@ -212,9 +263,9 @@ struct CallCompletions {
       // that ambiguity without consuming a forwarded transfer locally.
       const auto open = test({result, {{Exit::open}}});
       for (size_t input = 0; input < incoming.size(); ++input)
-        if (incoming[input] && incoming[input]->group)
+        if (incoming[input] && incoming[input]->literal.group)
           for (const auto kind : {Exit::supplier_return, Exit::supplier_break}) {
-            const auto transfers = test({{incoming[input]->body}, {{kind}}});
+            const auto transfers = test({{incoming[input]->literal.body}, {{kind}}});
             rules.push_back({{result, {kind, 0, input}}, both(open, transfers)});
           }
     }
