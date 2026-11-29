@@ -282,6 +282,8 @@ class BodyExtraction {
     std::map<std::string, Binding> names;
     std::map<size_t, size_t> handlers;
     std::set<size_t> moved_exceptions;
+    // An ordinary group tracks control locally but its names belong to the enclosing scope.
+    bool grouped = false;
   };
   struct ActiveCatch { size_t place, protected_depth; };
   struct LexicalContext {
@@ -1122,9 +1124,17 @@ class BodyExtraction {
       return reserve_storage(body_, std::move(name), type, owner, read_only, borrowed, binding);
     }
 
+    LexicalScope &declaration_scope() {
+      return *std::find_if(scopes_.rbegin(), scopes_.rend(), [](const auto &scope) { return !scope.grouped; });
+    }
+
+    void enter_group(const Expression &block) {
+      scopes_.emplace_back().grouped = &block != form_.body.get() && !deferred_binding_limit_;
+    }
+
     void publish_local(const Location &at, const std::string &name, const Local &local,
                        bool capture = false) {
-      auto &scope = capture ? scopes_.front() : scopes_.back();
+      auto &scope = capture ? scopes_.front() : declaration_scope();
       expect(scope.names.emplace(name, local).second, at, "duplicate name in the seed frame");
     }
 
@@ -2681,7 +2691,7 @@ class BodyExtraction {
       expect(std::ranges::find(owners(), source.name, &OwnerParameter::name) == owners().end(), expr.at,
              "seed has no lexical shadow of an owner name");
       const auto definition = extraction_.local_definitions_.size();
-      const auto inserted = scopes_.back().names.emplace(source.name, LocalProcedure{definition}).second;
+      const auto inserted = declaration_scope().names.emplace(source.name, LocalProcedure{definition}).second;
       expect(inserted, expr.at, "duplicate name in the seed frame");
       auto outlined = outline(source);
       bind_independent_parameters(outlined);
@@ -3789,7 +3799,7 @@ class BodyExtraction {
              expr.at, "seed has no lexical shadow of an owner name");
       // Both names resolve to the same storage and carry its original access.
       const Local local{*source.binding, source.place, 0};
-      expect(scopes_.back().names.emplace(expr.text, local).second, expr.at,
+      expect(declaration_scope().names.emplace(expr.text, local).second, expr.at,
              "duplicate name in the seed frame");
       return {};
     }
@@ -6039,7 +6049,8 @@ class BodyExtraction {
                                            bool discard_guard) {
       const auto &test = *expr.children.front();
       CheckedOperation op;
-      scopes_.emplace_back();
+      if (returning) scopes_.emplace_back();
+      else enter_group(*expr.children[1]);
       const bool possible = !returning || remember(test, bind_return_test(test)).return_test->possible;
       if (discard_result && guarded_full_scope(expr)) {
         if (possible) {
@@ -6056,7 +6067,7 @@ class BodyExtraction {
       const auto &yes = possible ? extract(*expr.children[1], discard_result) : unselected_arm();
       scopes_.pop_back();
       auto after_yes = std::exchange(supplied_, std::move(after_test));
-      scopes_.emplace_back();
+      enter_group(*expr.children[2]);
       const auto &no = extract(*expr.children[2], discard_result);
       scopes_.pop_back();
       return join_conditional_arms(expr, yes, no, std::move(after_yes), discard_result || discard_guard);
@@ -6275,7 +6286,7 @@ class BodyExtraction {
           }
           return op;
         }
-        scopes_.emplace_back();
+        enter_group(expr);
         auto result = bind_block_statements(expr, 0, discard_iteration_result);
         scopes_.pop_back();
         return result;
@@ -6900,7 +6911,7 @@ class BodyExtraction {
     void enter_block(const Expression &block, bool discard_result = false, BlockExit exit = {}) {
       require_executable_expression(block);
       expect(!block.scoped && !block.receiving, block.at, "seed needs an ordinary lexical block");
-      scopes_.emplace_back();
+      enter_group(block);
       blocks_.push_back({&block, 0, discard_result, std::move(exit)});
     }
 
