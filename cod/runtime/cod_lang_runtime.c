@@ -1,6 +1,7 @@
 #include "cod_lang_runtime.h"
 
 #include "../../include/cod_region_storage.h"
+#include "../../include/cod_utf8.h"
 #include "../lang_intrinsic_catalog.h"
 
 #include <inttypes.h>
@@ -260,9 +261,14 @@ void cod_lang_release_exception_region(void *handle) {
     }
 }
 
-struct cod_text_view {
+struct cod_native_text {
     const uint8_t *bytes;
     uint64_t size, extent;
+};
+
+struct cod_text {
+    uint64_t size;
+    uint8_t bytes[];
 };
 
 struct cod_lexical_allocation {
@@ -277,8 +283,7 @@ struct cod_lexical_extent {
 
 struct cod_lexical_text {
     struct cod_lexical_allocation allocation;
-    struct cod_text_view text;
-    uint8_t bytes[];
+    _Alignas(struct cod_text) unsigned char text[];
 };
 
 struct cod_lexical_builder {
@@ -352,32 +357,55 @@ void *cod_lang_lexical_extent_allocate(void **allocations, uint64_t bytes, uint6
     return extent->backing.bytes;
 }
 
-void *cod_lang_lexical_text_create(void **allocations, const void *input) {
-    const struct cod_text_view *source = input;
-    const uint64_t size = source->size;
-    const uint64_t backing = size ? size : 1;
-    if (backing > SIZE_MAX - sizeof(struct cod_lexical_text)) return NULL;
-    struct cod_lexical_text *object = malloc(sizeof(*object) + (size_t)backing);
-    if (!object) return NULL;
-    if (size)
-        memcpy(object->bytes, source->bytes, (size_t)size);
-    object->text = (struct cod_text_view){object->bytes, size, size};
-    publish_lexical_allocation(allocations, &object->allocation, free);
-    return &object->text;
+static void initialize_text(struct cod_text *text, const uint8_t *bytes, uint64_t size) {
+    text->size = size;
+    if (size) memcpy(text->bytes, bytes, (size_t)size);
+    text->bytes[size] = 0;
 }
 
-static int utf8_boundary(const struct cod_text_view *text, uint64_t at) {
+static struct cod_text *lexical_text(void **allocations, const uint8_t *bytes, uint64_t size) {
+    if (size > PTRDIFF_MAX - sizeof(struct cod_lexical_text) - sizeof(struct cod_text) - 1) return NULL;
+    struct cod_lexical_text *object = malloc(sizeof(*object) + sizeof(struct cod_text) + (size_t)size + 1);
+    if (!object) return NULL;
+    struct cod_text *text = (void *)object->text;
+    initialize_text(text, bytes, size);
+    publish_lexical_allocation(allocations, &object->allocation, free);
+    return text;
+}
+
+void *cod_lang_lexical_text_create(void **allocations, const void *input) {
+    const struct cod_text *source = input;
+    return lexical_text(allocations, source->bytes, source->size);
+}
+
+void *cod_lang_native_text_snapshot(const void *input, int c_string) {
+    const struct cod_native_text *source = input;
+    if (!source || !source->bytes || source->size > source->extent || source->extent > PTRDIFF_MAX ||
+        source->size > PTRDIFF_MAX - sizeof(struct cod_text) - 1)
+        return NULL;
+    const size_t size = (size_t)source->size;
+    if (c_string && (source->extent == size || source->bytes[size] != 0)) return NULL;
+    struct cod_text *text = malloc(sizeof(*text) + size + 1);
+    if (!text) return NULL;
+    initialize_text(text, source->bytes, size);
+    if (!cod_utf8_valid(text->bytes, size) || (c_string && memchr(text->bytes, 0, size))) {
+        free(text);
+        return NULL;
+    }
+    return text;
+}
+
+static int utf8_boundary(const struct cod_text *text, uint64_t at) {
     return at == text->size || (text->bytes[at] & 0xc0) != 0x80;
 }
 
 int cod_lang_lexical_text_slice(void **allocations, const void *input, uint64_t first, uint64_t past,
                                void **result) {
-    const struct cod_text_view *source = input;
+    const struct cod_text *source = input;
     if (first > past || past > source->size || !utf8_boundary(source, first) || !utf8_boundary(source, past))
         return COD_TEXT_SLICE_INVALID;
     const uint64_t size = past - first;
-    const struct cod_text_view slice = {size ? source->bytes + first : NULL, size, size};
-    void *text = cod_lang_lexical_text_create(allocations, &slice);
+    void *text = lexical_text(allocations, source->bytes + first, size);
     if (!text) return COD_TEXT_SLICE_OUT_OF_MEMORY;
     *result = text;
     return COD_TEXT_SLICE_READY;
@@ -413,7 +441,7 @@ static int append_builder_bytes(struct cod_lexical_builder *builder, const uint8
 }
 
 int cod_lang_builder_append_text(void *target, const void *input) {
-    const struct cod_text_view *source = input;
+    const struct cod_text *source = input;
     return append_builder_bytes(target, source->bytes, source->size, 0);
 }
 
@@ -443,8 +471,7 @@ void *cod_lang_lexical_builder_create(void **allocations, const void *left, cons
 
 void *cod_lang_lexical_builder_finish(void **allocations, const void *input) {
     const struct cod_lexical_builder *builder = input;
-    const struct cod_text_view view = {builder->bytes, builder->size, builder->size};
-    return cod_lang_lexical_text_create(allocations, &view);
+    return lexical_text(allocations, builder->bytes, builder->size);
 }
 
 void cod_lang_lexical_allocations_release(void *allocations) {

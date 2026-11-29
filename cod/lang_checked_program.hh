@@ -175,12 +175,12 @@ struct CheckedOperation {
   bool enum_decode = false;
   bool check_c_string = false;
   bool check_predicate_assertion = false;
-  struct LexicalAllocation {
+  struct TextAllocation {
     enum Kind { text, builder_snapshot, builder, text_slice } kind;
     unsigned builder_inputs = 0;
-    auto operator<=>(const LexicalAllocation &) const = default;
+    auto operator<=>(const TextAllocation &) const = default;
   };
-  std::optional<LexicalAllocation> lexical_allocation;
+  std::optional<TextAllocation> text_allocation;
   struct OwnerAllocator {
     enum Kind { lexical, region, input } kind;
     size_t place = 0;

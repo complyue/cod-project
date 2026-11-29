@@ -38,6 +38,7 @@ void cod_lang_retain_deferred_failure(void *aggregate, uint64_t position, uint64
                                       uint64_t requested, uint64_t available, uint64_t cause, void *owner,
                                       uint64_t object);
 void *cod_lang_lexical_text_create(void **allocations, const void *input);
+void *cod_lang_native_text_snapshot(const void *input, int c_string);
 void *cod_lang_lexical_extent_allocate(void **allocations, uint64_t bytes, uint64_t alignment);
 enum cod_text_slice_status {
     COD_TEXT_SLICE_READY,

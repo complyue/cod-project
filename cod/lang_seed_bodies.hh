@@ -186,6 +186,7 @@ class BodyExtraction {
     std::vector<CaseArm> arms;
     CaseRemainder remainder = CaseRemainder::none;
     bool nullable_subject = false;
+    bool regional_subject = false;
   };
   struct CaseResult {
     Type type = Type::never;
@@ -443,6 +444,7 @@ class BodyExtraction {
     op.type = result.type;
     op.case_reaches_end = result.reaches_end;
     op.case_subject_may_be_null = input.nullable_subject;
+    op.regional_storage = input.regional_subject;
     op.scalar_value_join = result.scalar_value_join;
     return op;
   }
@@ -626,13 +628,6 @@ class BodyExtraction {
 
   size_t demand_body(size_t method_id, const Location &at, OwnerPlacements placements = {}) {
     const auto &method = this->method(method_id);
-    if (method.operation == "<-") {
-      // The admitted transfer ABI receives a lexical field cell or record.
-      const auto &owners = method.input_owners();
-      const auto role = std::ranges::find(owners, method.input_parameters().front().owner, &OwnerParameter::name);
-      expect(role != owners.end(), at, "seed needs an input owner on a String transfer destination");
-      placements.emplace(input_owner(role - owners.begin()), OwnerPlacement::lexical);
-    }
     if (method.result.borrowed() && reference_aggregate(*method.result.type)) {
       const auto &owners = method.input_owners();
       const auto owner = std::ranges::find(owners, method.result.owner, &OwnerParameter::name);
@@ -1489,6 +1484,8 @@ class BodyExtraction {
              !body_.iteration_bindings.contains(local->binding),
              expr.at, "a deferred block cannot retain an iteration-local binding");
       auto op = place_operand(body_.instance, *local);
+      if (body_.instance.bindings.at(local->binding).direct_text_place)
+        op.regional_storage = owner_placement(local->owner) == OwnerPlacement::region;
       if (op.place && exception_holders_.contains(*op.place)) {
         require_unmoved_exception(*op.place, expr.at);
         op.exception_owner = op.place;
@@ -1926,7 +1923,7 @@ class BodyExtraction {
                "seed needs a text slice owned by the enclosing full scope");
         op.view = op.read_only = true;
         op.owners.insert(0);
-        op.lexical_allocation = CheckedOperation::LexicalAllocation{CheckedOperation::LexicalAllocation::text_slice};
+        op.text_allocation = CheckedOperation::TextAllocation{CheckedOperation::TextAllocation::text_slice};
       }
       return op;
     }
@@ -2382,8 +2379,6 @@ class BodyExtraction {
         if (aggregate_loan || exception_loan) {
           const auto placement = exception_loan ? std::optional{OwnerPlacement::region} : owner_placement(owner);
           expect(placement.has_value(), at, "seed needs a prepared lexical or regional placement for an aggregate loan");
-          if (declarations().text_sum(formal))
-            expect(*placement == OwnerPlacement::lexical, at, "seed needs a lexical owner for a sum with direct String fields");
           if (!role.read_only && !product_allocation_permitted(owner))
             fail(at, "const owner cannot supply a writable aggregate owner");
           loans.placements.emplace(input_owner(ordinal), *placement);
@@ -2421,6 +2416,8 @@ class BodyExtraction {
         return loans.owners.try_emplace(ordinal, actual).first->second == actual;
       };
       if (!add(0, destination) || !add(1, source)) return {};
+      const auto role = std::ranges::find(owners, method.input_parameters().front().owner, &OwnerParameter::name);
+      loans.placements.emplace(input_owner(role - owners.begin()), owner_placement(destination).value());
       return loans;
     }
 
@@ -2438,8 +2435,8 @@ class BodyExtraction {
       const auto &input = *expr.children.back();
       expect(text_type(source.type) && source.read_only && !source.nullable_view,
              input.at, "String transfer requires a readonly, non-null text target");
-      expect(owner_placement(destination_owner) == OwnerPlacement::lexical,
-             expr.at, "seed needs a lexical String destination");
+      expect(owner_placement(destination_owner).has_value(),
+             expr.at, "seed needs an established placement for the String destination");
       if (!selected || selected->methods.empty()) fail(expr.at, "a String transfer requires a visible '<-' method");
       expect(selected->declarations.empty(), expr.at, "seed needs a complete visible String transfer family");
       const auto source_owner = single_owner(source, input.at);
@@ -2492,7 +2489,7 @@ class BodyExtraction {
         fail(expr.at, "a function cannot invoke a procedure");
       extraction_.require_callable_body(winner->first, expr.at, false);
       const auto &loans = winner->second;
-      const auto callee = extraction_.demand_body(winner->first, expr.at);
+      const auto callee = extraction_.demand_body(winner->first, expr.at, loans.placements);
       BoundCall edge{&expr, callee, call_allocators(method, loans)};
       edge.supplied = supplied_;
       if (selected->methods.size() != 1) edge.family = selected;
@@ -3116,11 +3113,10 @@ class BodyExtraction {
       fields.missing_field_error = error;
     }
 
-    bool bind_text_field(const Expression &item, FieldPlacement placement, bool first,
+    bool bind_text_field(const Expression &item, size_t owner, bool first,
                          std::optional<size_t> product_field = {}) {
-      expect(placement.owner && !placement.regional, item.at, "seed needs a lexical direct String field");
       const auto &input = *item.children.back();
-      auto write = bind_text_policy(item, family("<-"), Type::string, *placement.owner, true, extract(input), first);
+      auto write = bind_text_policy(item, family("<-"), Type::string, owner, true, extract(input), first);
       write.product_field = product_field;
       return remember(item, std::move(write)).type != Type::never;
     }
@@ -3160,8 +3156,10 @@ class BodyExtraction {
         const bool first = supplied.insert(ordinal).second;
         const auto &field = schema.fields[ordinal];
         const auto &item = *expr.initializer_items()[i];
-        const bool completes = field.direct_text_place() ? bind_text_field(item, placement, first, ordinal)
-                                                       : bind_product_field(item, field, ordinal, placement, binding);
+        if (field.direct_text_place())
+          expect(placement.owner.has_value(), item.at, "seed needs the containing owner of the direct String field");
+        const bool completes = field.direct_text_place() ? bind_text_field(item, *placement.owner, first, ordinal)
+                                                        : bind_product_field(item, field, ordinal, placement, binding);
         if (!completes) return abrupt_place(std::move(op));
       }
       require_field_coverage(expr, supplied.size() == schema.fields.size(),
@@ -3196,26 +3194,28 @@ class BodyExtraction {
       return op;
     }
 
-    CheckedOperation make_lexical_text(const Expression &expr, const Type &type, bool builder,
-                                      const std::string &contextual_owner) {
+    CheckedOperation make_text(const Expression &expr, const Type &type, bool builder,
+                               const std::string &contextual_owner) {
       expect((!builder || expr.owner_name.empty() || expr.owner_name == "here") &&
-             !in_iteration() && !supplied_body(), expr.at, "seed needs text in an admitted lexical owner");
+             !in_iteration() && !supplied_body(), expr.at, "seed needs text in an admitted allocation scope");
       const auto &written_owner = !builder && expr.owner_name.empty() ? contextual_owner : expr.owner_name;
       const auto owner = named_owner(written_owner, expr.at);
       const auto allocator = allocator_for(owner);
-      expect(owner_placement(owner) == OwnerPlacement::lexical && allocator,
-             expr.at, "seed needs a writable lexical allocation owner for text");
+      const auto placement = owner_placement(owner);
+      expect(placement && allocator && (!builder || *placement == OwnerPlacement::lexical),
+             expr.at, "seed needs a writable allocation owner with an established placement for text");
       const auto count = expr.children.size();
       if (!expr.constructor_arguments || (builder ? count != 0 && count != 2 : count != 1))
         fail(expr.at, builder ? "a lexical text builder requires zero arguments or two positional text pieces"
                              : "make String requires one positional text operand");
-      using Allocation = CheckedOperation::LexicalAllocation;
+      using Allocation = CheckedOperation::TextAllocation;
       CheckedOperation op;
       op.type = op.operand_type = type;
       op.view = true;
       op.read_only = !builder;
       op.owners.insert(owner);
-      auto &plan = op.lexical_allocation.emplace(builder ? Allocation::builder : Allocation::text);
+      op.regional_storage = *placement == OwnerPlacement::region;
+      auto &plan = op.text_allocation.emplace(builder ? Allocation::builder : Allocation::text);
       if (owner) op.extent_allocator = allocator;
       for (size_t i = 0; i < count; ++i) {
         const auto &piece = operand(expr, i);
@@ -3224,7 +3224,10 @@ class BodyExtraction {
         single_owner(piece, expr.children[i]->at);
         if (declarations().builder_type(piece.type)) plan.builder_inputs |= 1u << i;
       }
-      if (!builder && plan.builder_inputs) plan.kind = Allocation::builder_snapshot;
+      if (!builder && plan.builder_inputs) {
+        expect(!op.regional_storage, expr.at, "seed needs a lexical destination for a builder snapshot");
+        plan.kind = Allocation::builder_snapshot;
+      }
       return op;
     }
 
@@ -3533,8 +3536,8 @@ class BodyExtraction {
         const auto &placement = sum.has_text_fields && expr.owner_name.empty() ? contextual_owner : expr.owner_name;
         const auto owner = named_owner(placement, expr.at, false, true);
         if (sum.has_text_fields)
-          expect(target == AggregateTarget::object && owner_placement(owner) == OwnerPlacement::lexical,
-                 expr.at, "seed needs a lexical destination for a sum with direct String fields");
+          expect(target == AggregateTarget::object,
+                 expr.at, "seed needs a placed destination for a sum with direct String fields");
         op = aggregate_construction(Type{Type::sum, sum.source->name, selected.sum}, owner, target, expr.at);
         op.sum_constructor = selected;
         std::set<size_t> supplied;
@@ -3550,7 +3553,7 @@ class BodyExtraction {
                  label->at, "seed needs a single initializer per field");
           op.sum_initializers.push_back(ordinal);
           if (field->direct_text_place()) {
-            if (!bind_text_field(*item, {owner, false}, first)) return abrupt_place(std::move(op));
+            if (!bind_text_field(*item, owner, first)) return abrupt_place(std::move(op));
             continue;
           }
           CheckedOperation initializer;
@@ -3564,7 +3567,7 @@ class BodyExtraction {
       const auto type = construction_type(expr);
       if (scalar_type(type)) return make_scalar(expr, type);
       const bool builder = declarations().builder_type(type);
-      if (builder || type == Type::string) return make_lexical_text(expr, type, builder, contextual_owner);
+      if (builder || type == Type::string) return make_text(expr, type, builder, contextual_owner);
       if (type.kind == Type::product) {
         const auto &schema = declarations().schemas.at(type.identity);
         if (schema.application)
@@ -3743,15 +3746,18 @@ class BodyExtraction {
       if (destination.sum_constructor && destination.product_field) {
         expect(sum_field(destination).direct_text_place() && !destination.fixed_binding,
                expr.at, "seed needs a writable direct String field of the sum");
+        op.regional_storage = destination.regional_storage;
       } else if (destination.product_field && (container.kind == Type::product || container.kind == Type::exception)) {
         const auto schema = container.kind == Type::exception
             ? *declarations().exception_types.at(container.identity).schema : container.identity;
         const auto &field = declarations().schemas.at(schema).fields.at(*destination.product_field);
-        expect(field.stores_target() && !destination.fixed_binding &&
-               (!field.direct_text_place() || (container.kind == Type::product && !destination.regional_storage)),
+        expect(field.stores_target() && !destination.fixed_binding,
                expr.at, "seed needs a writable stored reference field slot");
         op.regional_storage = container.kind == Type::exception || destination.regional_storage;
-      } else check_slot(target, expr.at);
+      } else {
+        check_slot(target, expr.at);
+        op.regional_storage = destination.regional_storage;
+      }
       return op;
     }
 
@@ -4828,13 +4834,13 @@ class BodyExtraction {
         return read_exception_cause(*base.exception_read, expr.text == "category" ? Read::category : Read::site);
       }
       if (base.type.kind == Type::exception) return exception_field(expr, base);
-      if (declarations().text_sum(base.type)) return lexical_sum_field(expr, base);
+      if (declarations().text_sum(base.type)) return text_sum_field(expr, base);
       return product_field_operand(declarations(), expr, base, [&](size_t owner) { return owner_placement(owner); });
     }
 
-    CheckedOperation lexical_sum_field(const Expression &expr, const CheckedOperation &base) const {
-      expect(owner_placement(single_owner(base, expr.at)) == OwnerPlacement::lexical,
-             expr.at, "seed needs a lexical sum field target");
+    CheckedOperation text_sum_field(const Expression &expr, const CheckedOperation &base) const {
+      const auto placement = owner_placement(single_owner(base, expr.at));
+      expect(placement.has_value(), expr.at, "seed needs an established placement for this sum field");
       const auto &sum = declarations().sums.at(base.type.identity);
       CheckedOperation op;
       for (size_t alternative = 0; alternative < sum.alternatives.size(); ++alternative) {
@@ -4851,6 +4857,7 @@ class BodyExtraction {
       const auto &member = sum_field(op);
       op.type = member.type;
       op.operand_type = base.type;
+      op.regional_storage = *placement == OwnerPlacement::region;
       op.view = op.indexed_target = true;
       op.read_only = base.read_only || member.direct_text_place() || readonly_field(member);
       op.fixed_binding = base.read_only || readonly_field(member);
@@ -4881,7 +4888,6 @@ class BodyExtraction {
         expect(placement.has_value() && reference_product(program, type),
                expr.at, "seed needs an established placement for this reference-bearing product field");
         op.regional_storage = *placement == OwnerPlacement::region;
-        expect(!op.regional_storage || !member.direct_text_place(), expr.at, "seed needs a lexical direct String field");
       }
       op.view = op.indexed_target = true;
       op.read_only = base.read_only || (member.stores_target() ? member.readonly_target() : readonly_field(member));
@@ -4893,12 +4899,12 @@ class BodyExtraction {
     }
 
     CaseScan start_case(const Expression &expr, const CheckedOperation &subject, bool allow_scope) {
-      const bool lexical_sum = declarations().text_sum(subject.type) && subject.view && subject.owners.size() == 1 &&
-          owner_placement(*subject.owners.begin()) == OwnerPlacement::lexical;
-      const bool sum = lexical_sum || (subject.type.kind == Type::sum && declarations().bits_payload(subject.type) &&
+      const auto text_placement = declarations().text_sum(subject.type) && subject.view && subject.owners.size() == 1
+          ? owner_placement(*subject.owners.begin()) : std::nullopt;
+      const bool sum = text_placement || (subject.type.kind == Type::sum && declarations().bits_payload(subject.type) &&
           (subject.view || direct_value_call(*expr.children.front())));
       const bool enumeration = subject.type.kind == Type::enumeration;
-      const bool borrowed = subject.view && (lexical_sum || declarations().bits_payload(subject.type) ||
+      const bool borrowed = subject.view && (text_placement || declarations().bits_payload(subject.type) ||
           (subject.owners.size() == 1 && (subject.type.kind == Type::array ||
             (extraction_.reference_product(subject.type) &&
              owner_placement(*subject.owners.begin()).has_value()))));
@@ -4906,6 +4912,7 @@ class BodyExtraction {
              expr.at, "seed needs a Boolean, enum, sum or an admitted borrowed case subject");
       BoundCase input{&expr, {}};
       input.nullable_subject = subject.targets.contains(null_target);
+      input.regional_subject = text_placement == OwnerPlacement::region;
       return {std::move(input), subject.type, subject.view ? &subject : nullptr, supplied_, borrowed, sum, allow_scope};
     }
 

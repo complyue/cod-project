@@ -28,20 +28,10 @@ static inline void cod_provider_text_preamble(cod_provider_text *header, cod_pro
     cod_provider_print(header, "typedef struct cod_native_text {\n"
         "    const uint8_t *bytes;\n    uint64_t size;\n    uint64_t extent;\n} cod_native_text;\n\n");
     if (incoming || c_string_output) cod_provider_print(stubs, "#include <stdlib.h>\n#include <string.h>\n");
-    if (incoming) cod_provider_print(stubs, "#include <cod_utf8.h>\n");
-    cod_provider_print(stubs, "\nstatic int cod_text_has_extent(const cod_native_text *text) {\n"
+    if (incoming) cod_provider_print(stubs, "\nextern void *cod_lang_native_text_snapshot(const void *input, int c_string);\n\n");
+    if (bounded_output || c_string_output) cod_provider_print(stubs, "\nstatic int cod_text_has_extent(const cod_native_text *text) {\n"
         "    return text && text->bytes && text->size <= text->extent && text->extent <= PTRDIFF_MAX &&\n"
         "           text->size < PTRDIFF_MAX;\n}\n\n");
-    if (incoming) cod_provider_print(stubs,
-        "static int cod_text_snapshot(const cod_native_text *input, int c_string, cod_native_text *output) {\n"
-        "    if (!cod_text_has_extent(input)) return 0;\n"
-        "    const size_t size = (size_t)input->size;\n"
-        "    if (c_string && (input->extent == input->size || input->bytes[size] != 0)) return 0;\n"
-        "    uint8_t *bytes = malloc(size + 1);\n"
-        "    if (!bytes) return 0;\n"
-        "    memcpy(bytes, input->bytes, size);\n    bytes[size] = 0;\n"
-        "    if (!cod_utf8_valid(bytes, size) || (c_string && memchr(bytes, 0, size))) { free(bytes); return 0; }\n"
-        "    *output = (cod_native_text){bytes, size, size + 1};\n    return 1;\n}\n\n");
     if (c_string_output) cod_provider_print(stubs,
         "static const char *cod_text_c_string(const cod_native_text *text, char **temporary) {\n"
         "    if (!cod_text_has_extent(text)) return NULL;\n"
@@ -154,7 +144,8 @@ static inline void cod_provider_entry_signature(cod_provider_text *out, const co
     cod_provider_print(out, "%s cod_native_%s_entry%s(", body ? "void" : "cod_native_status", shape->name, body ? "_body" : "");
     for (size_t i = 0; i < shape->count; ++i) {
         if (i) cod_provider_print(out, ", ");
-        cod_provider_callable_input(out, shape, i, "* ");
+        if (body && cod_provider_text_argument(shape->inputs + i)) cod_provider_print(out, "const void *arg%zu", i);
+        else cod_provider_callable_input(out, shape, i, "* ");
     }
     for (size_t i = 0; i < shape->owner_count; ++i)
         cod_provider_print(out, "%s%s loan%zu", i || shape->count ? ", " : "",
@@ -187,24 +178,24 @@ static inline void cod_provider_write_entry(cod_provider_text *header, cod_provi
             cod_provider_print(stubs, "    if (!%s_valid(arg%zu)) return COD_NATIVE_BOUNDARY_ERROR;\n", input->type, i);
     }
     for (size_t i = 0; i < shape->count; ++i) if (cod_provider_text_argument(shape->inputs + i)) {
-        cod_provider_print(stubs, "    cod_native_text text%zu;\n"
-            "    if (!cod_text_snapshot(arg%zu, %u, &text%zu)) {\n", i, i,
+        cod_provider_print(stubs, "    void *text%zu = cod_lang_native_text_snapshot(arg%zu, %u);\n"
+            "    if (!text%zu) {\n", i, i,
             shape->inputs[i].kind == cod_provider_argument_c_string ? 1u : 0u, i);
         for (size_t j = 0; j < i; ++j) if (cod_provider_text_argument(shape->inputs + j))
-            cod_provider_print(stubs, "        free((void *)text%zu.bytes);\n", j);
+            cod_provider_print(stubs, "        free(text%zu);\n", j);
         cod_provider_print(stubs, "        return COD_NATIVE_BOUNDARY_ERROR;\n    }\n");
     }
     if (shape->enum_result) cod_provider_print(stubs, "    %s result = 0;\n", shape->result);
     cod_provider_print(stubs, "    cod_native_%s_entry_body(", shape->name);
     for (size_t i = 0; i < shape->count; ++i)
-        cod_provider_print(stubs, cod_provider_text_argument(shape->inputs + i) ? "%s&text%zu" : "%sarg%zu", i ? ", " : "", i);
+        cod_provider_print(stubs, cod_provider_text_argument(shape->inputs + i) ? "%stext%zu" : "%sarg%zu", i ? ", " : "", i);
     for (size_t i = 0; i < shape->owner_count; ++i)
         cod_provider_print(stubs, "%sloan%zu->activation", i || shape->count ? ", " : "", i);
     if (shape->result) cod_provider_print(stubs, "%s%s", shape->count || shape->owner_count ? ", " : "",
                                           shape->enum_result ? "&result" : "value");
     cod_provider_print(stubs, ");\n");
     for (size_t i = 0; i < shape->count; ++i) if (cod_provider_text_argument(shape->inputs + i))
-        cod_provider_print(stubs, "    free((void *)text%zu.bytes);\n", i);
+        cod_provider_print(stubs, "    free(text%zu);\n", i);
     if (shape->enum_result)
         cod_provider_print(stubs, "    if (!%s_valid(result)) return COD_NATIVE_BOUNDARY_ERROR;\n    *value = result;\n", shape->result);
     cod_provider_print(stubs, "    return COD_NATIVE_OK;\n}\n\n");

@@ -69,7 +69,8 @@ class LLVMEmission {
       llvm::StructType::create(context_, {b_.getPtrTy(), b_.getInt64Ty()}, "cod.native.array.view");
   llvm::StructType *allocation_capability_ =
       llvm::StructType::create(context_, {b_.getInt1Ty(), b_.getPtrTy()}, "cod.owner.allocation");
-  llvm::StructType *text_view_ = llvm::StructType::create(context_, {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()}, "cod.text.view");
+  llvm::StructType *native_text_view_ =
+      llvm::StructType::create(context_, {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()}, "cod.native.text.view");
   llvm::StructType *outcome_ = llvm::StructType::create(context_,
       {scalar_, b_.getInt64Ty(), b_.getInt64Ty(), b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty(), b_.getInt64Ty()}, "cod.outcome");
   llvm::StructType *here_ = llvm::StructType::create(context_, {b_.getPtrTy(), b_.getPtrTy()}, "cod.here");
@@ -315,7 +316,7 @@ class LLVMEmission {
     llvm::StructType *storage;
     std::vector<Alternative> alternatives;
   };
-  std::map<size_t, SumLayout> sum_layouts_;
+  std::map<size_t, SumLayout> sum_layouts_, regional_sum_layouts_;
   llvm::Type *known_inline_layout(const Type &type) {
     if (type.kind == Type::product) return product_layouts_.at(type.identity);
     if (type.kind == Type::sum) return sum_layouts_.at(type.identity).storage;
@@ -329,7 +330,7 @@ class LLVMEmission {
     if (fields.empty()) fields.push_back(b_.getInt8Ty());
     product_layouts_.emplace(id, llvm::StructType::get(context_, fields));
   }
-  void build_sum_layout(size_t id) {
+  SumLayout build_sum_layout(size_t id, bool regional) {
     const auto &data = module_.getDataLayout();
     std::vector<SumLayout::Alternative> alternatives;
     llvm::Type *alignment_type = b_.getInt8Ty();
@@ -337,7 +338,7 @@ class LLVMEmission {
     for (const auto &alternative : program_->sums.at(id).alternatives) {
       std::vector<llvm::Type *> fields;
       for (const auto &field : alternative.fields) {
-        if (field.direct_text_place()) fields.push_back(b_.getPtrTy());
+        if (field.direct_text_place() && !regional) fields.push_back(b_.getPtrTy());
         else fields.push_back(field.stores_target() ? b_.getInt64Ty() : known_inline_layout(field.type));
       }
       auto *payload = llvm::StructType::get(context_, fields);
@@ -350,7 +351,7 @@ class LLVMEmission {
     auto *payload = llvm::StructType::get(context_, {
         llvm::ArrayType::get(alignment_type, 0), llvm::ArrayType::get(b_.getInt8Ty(), bytes)});
     auto *storage = llvm::StructType::get(context_, {b_.getInt64Ty(), payload});
-    sum_layouts_.emplace(id, SumLayout{storage, std::move(alternatives)});
+    return {storage, std::move(alternatives)};
   }
   void ensure_inline_layout(const Type &type) {
     const auto known = [&](const Type &item) {
@@ -365,7 +366,7 @@ class LLVMEmission {
       if (known(item)) continue;
       if (ready) {
         if (item.kind == Type::product) build_product_layout(item.identity);
-        else build_sum_layout(item.identity);
+        else sum_layouts_.emplace(item.identity, build_sum_layout(item.identity, false));
       } else {
         pending.emplace_back(item, true);
         program_->visit_inline_fields(item, [&](const auto &field) {
@@ -389,16 +390,22 @@ class LLVMEmission {
     }
     return position->second;
   }
-  const SumLayout &sum_layout(size_t id) {
+  const SumLayout &sum_layout(size_t id, bool regional = false) {
     ensure_inline_layout(Type{Type::sum, {}, id});
+    if (regional && program_->sums.at(id).has_text_fields) {
+      auto position = regional_sum_layouts_.find(id);
+      if (position == regional_sum_layouts_.end())
+        position = regional_sum_layouts_.emplace(id, build_sum_layout(id, true)).first;
+      return position->second;
+    }
     return sum_layouts_.at(id);
   }
   llvm::Type *inline_layout(const Type &type) {
     ensure_inline_layout(type);
     return known_inline_layout(type);
   }
-  llvm::Value *sum_field_address(llvm::Value *storage, SumConstructor constructor, size_t field) {
-    const auto &layout = sum_layout(constructor.sum);
+  llvm::Value *sum_field_address(llvm::Value *storage, SumConstructor constructor, size_t field, bool regional = false) {
+    const auto &layout = sum_layout(constructor.sum, regional);
     auto *payload = b_.CreateStructGEP(layout.storage, storage, 1);
     return b_.CreateStructGEP(layout.alternatives.at(constructor.alternative).payload, payload, field);
   }
@@ -1522,8 +1529,28 @@ class LLVMEmission {
     for (auto *argument : arguments) types.push_back(argument->getType());
     return types;
   }
+  static llvm::Value *text_size(llvm::IRBuilder<> &builder, llvm::Value *text) {
+    return builder.CreateLoad(builder.getInt64Ty(), text);
+  }
+  static llvm::Value *text_bytes(llvm::IRBuilder<> &builder, llvm::Value *text) {
+    return builder.CreateGEP(builder.getInt64Ty(), text, builder.getInt64(1));
+  }
+  llvm::Value *native_text_view(llvm::IRBuilder<> &builder, llvm::Value *text) {
+    auto &entry = builder.GetInsertBlock()->getParent()->getEntryBlock();
+    llvm::IRBuilder<> allocation(&entry, entry.begin());
+    auto *descriptor = allocation.CreateAlloca(native_text_view_, nullptr, "native.text");
+    auto *size = text_size(builder, text);
+    builder.CreateStore(text_bytes(builder, text), builder.CreateStructGEP(native_text_view_, descriptor, 0));
+    builder.CreateStore(size, builder.CreateStructGEP(native_text_view_, descriptor, 1));
+    builder.CreateStore(builder.CreateAdd(size, builder.getInt64(1)),
+                        builder.CreateStructGEP(native_text_view_, descriptor, 2));
+    return descriptor;
+  }
   llvm::CallInst *call_native_provider(llvm::IRBuilder<> &builder, const CheckedNativeOperation &native,
-                                       const std::vector<llvm::Value *> &arguments) {
+                                       std::vector<llvm::Value *> arguments) {
+    for (size_t i = 0; i < native.inputs.size(); ++i)
+      if (text_type(native.inputs[i].type))
+        arguments[i] = native_text_view(builder, arguments[i]);
     const auto types = argument_types(arguments);
     auto *status = builder.CreateCall(runtime(native_operation_name(native) + "_call", builder.getInt32Ty(), types), arguments);
     for (size_t i = 0; i < native.inputs.size(); ++i)
@@ -1538,7 +1565,7 @@ class LLVMEmission {
       value = slot(c_scalar_type(result), "native.call.value");
       arguments.push_back(value);
     }
-    auto *status = call_native_provider(b_, native, arguments);
+    auto *status = call_native_provider(b_, native, std::move(arguments));
     auto *ready = block("native.call.success"), *invalid = block("native.call.invalid");
     b_.CreateCondBr(b_.CreateICmpEQ(status, b_.getInt32(static_cast<unsigned>(NativeStatus::ok))), ready, invalid);
     b_.SetInsertPoint(invalid);
@@ -2082,7 +2109,7 @@ class LLVMEmission {
     const auto &native = program_->native_operations.at(*fact.native_call);
     if (const auto &result = *native.contract.result.type; result != Type::void_type)
       arguments.push_back(body.CreateAlloca(c_scalar_type(result), nullptr, "native.call.value"));
-    auto *status = call_native_provider(body, native, arguments);
+    auto *status = call_native_provider(body, native, std::move(arguments));
     auto *ready = llvm::BasicBlock::Create(context_, "success", entry);
     auto *invalid = llvm::BasicBlock::Create(context_, "invalid.status", entry);
     body.CreateCondBr(body.CreateICmpEQ(status, body.getInt32(static_cast<unsigned>(NativeStatus::ok))), ready, invalid);
@@ -3140,6 +3167,7 @@ class LLVMEmission {
     return b_.CreateSelect(b_.CreateIsNull(address), integer(UINT64_MAX), offset);
   }
   llvm::Type *regional_field_target_layout(const Type &type) {
+    if (text_type(type)) return b_.getInt64Ty();
     if (type.kind == Type::product) return regional_product_layout(type.identity);
     if (type.kind == Type::array) return array_header_;
     return inline_layout(type);
@@ -3725,14 +3753,14 @@ class LLVMEmission {
     auto *view = emit_expression(*expr.children[0], Projection::target);
     if (!reachable()) return nullptr;
     if (operation == BuiltinOperation::text_size) {
-      auto *size = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(text_view_, view, 1));
+      auto *size = text_size(b_, view);
       return pack(size, Type::uint64);
     }
     auto *first = emit_expression(*expr.children[1]);
     if (!reachable()) return nullptr;
     first = unpack(first, Type::uint64);
     if (operation == BuiltinOperation::text_byte) {
-      auto *size = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(text_view_, view, 1));
+      auto *size = text_size(b_, view);
       auto *ready = block("text.byte.ready"), *invalid = block("text.byte.invalid");
       b_.CreateCondBr(b_.CreateICmpULT(first, size), ready, invalid);
       b_.SetInsertPoint(invalid);
@@ -3740,7 +3768,7 @@ class LLVMEmission {
                          integer(site(expr.at)), null_pointer(), first, size));
       b_.CreateBr(control_->exit);
       b_.SetInsertPoint(ready);
-      auto *bytes = b_.CreateLoad(b_.getPtrTy(), b_.CreateStructGEP(text_view_, view, 0));
+      auto *bytes = text_bytes(b_, view);
       auto *byte = b_.CreateLoad(b_.getInt8Ty(), b_.CreateGEP(b_.getInt8Ty(), bytes, first));
       return pack(byte, Type::uint8);
     }
@@ -3762,6 +3790,26 @@ class LLVMEmission {
     fail_path(ExceptionCategory::out_of_memory, expr.at);
     b_.SetInsertPoint(ready);
     return discard ? empty_scalar() : load(result);
+  }
+  llvm::Value *emit_regional_text(const Expression &expr, llvm::Value *source, bool discard) {
+    const auto &allocator = checked_.at(&expr).extent_allocator.value();
+    auto *backing = b_.CreateExtractValue(allocation_capability(allocator), 1);
+    auto *size = text_size(b_, source);
+    const auto &data = module_.getDataLayout();
+    const auto header = data.getTypeAllocSize(b_.getInt64Ty()).getFixedValue();
+    constexpr auto limit = std::uint64_t{std::numeric_limits<std::ptrdiff_t>::max()};
+    auto *fits = block("text.size.valid"), *overflow = block("text.size.overflow");
+    b_.CreateCondBr(b_.CreateICmpULE(size, integer(limit - header - 1)), fits, overflow);
+    b_.SetInsertPoint(overflow);
+    fail_path(ExceptionCategory::invalid_capacity, expr.at);
+    b_.SetInsertPoint(fits);
+    auto *payload = b_.CreateAdd(size, integer(1));
+    auto *extent = b_.CreateAdd(payload, integer(header));
+    auto *offset = reserve_region_extent(backing, extent, data.getABITypeAlign(b_.getInt64Ty()).value(), expr.at);
+    auto *text = region_address(backing, offset, extent);
+    b_.CreateStore(size, text);
+    b_.CreateMemCpy(text_bytes(b_, text), llvm::Align(1), text_bytes(b_, source), llvm::Align(1), payload);
+    return discard ? empty_scalar() : text;
   }
   llvm::Value *emit_expression(const Expression &expr, Projection projection = Projection::value, bool discard = false) {
     if (discard && projection == Projection::value &&
@@ -3862,6 +3910,7 @@ class LLVMEmission {
     const auto &subject = *expr.children.front();
     auto *selected = emit_expression(subject, borrowed ? Projection::target : Projection::value);
     if (!reachable()) return nullptr;
+    const bool regional = checked_.at(&expr).regional_storage;
     auto *join = block("case.join");
     auto *breaking = expr.case_breaks ? block("case.break") : nullptr;
     std::vector<std::pair<llvm::Value *, llvm::BasicBlock *>> incoming;
@@ -3899,7 +3948,7 @@ class LLVMEmission {
         }
         if (pattern.constructor) {
           const auto constructor = *pattern.constructor;
-          const auto &layout = sum_layout(constructor.sum);
+          const auto &layout = sum_layout(constructor.sum, regional);
           auto *tag = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(layout.storage, selected, 0));
           auto *code = integer(layout.alternatives.at(constructor.alternative).tag);
           b_.CreateCondBr(b_.CreateICmpEQ(tag, code), selected_arm, next);
@@ -3920,9 +3969,11 @@ class LLVMEmission {
       for (size_t i = 0; i < checked.case_payload_fields.size(); ++i) {
         const auto &receiver = *item.case_bindings[i];
         const auto &binding = checked_.at(&receiver);
-        auto *field = sum_field_address(selected, *pattern.constructor, checked.case_payload_fields[i]);
+        auto *field = sum_field_address(selected, *pattern.constructor, checked.case_payload_fields[i], regional);
         if (binding.operand_type == Type::string) {
-          auto *target = b_.CreateLoad(b_.getPtrTy(), field);
+          auto *target = regional
+              ? regional_target(selected_owner(subject), b_.CreateLoad(b_.getInt64Ty(), field), b_.getInt64Ty())
+              : b_.CreateLoad(b_.getPtrTy(), field);
           b_.CreateStore(target, bindings_.at(*binding.binding).reference_slot);
           continue;
         }
@@ -4185,8 +4236,8 @@ class LLVMEmission {
         {
           const bool check = checked_.at(&expr).check_c_string;
           if (check) {
-            auto *bytes = b_.CreateLoad(b_.getPtrTy(), b_.CreateStructGEP(text_view_, view, 0));
-            auto *size = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(text_view_, view, 1));
+            auto *bytes = text_bytes(b_, view);
+            auto *size = text_size(b_, view);
             auto search = runtime("memchr", b_.getPtrTy(), {b_.getPtrTy(), b_.getInt32Ty(), b_.getInt64Ty()});
             auto *zero = b_.CreateCall(search, {bytes, b_.getInt32(0), size});
             auto *ready = block("cstring.valid"), *failed = block("cstring.invalid");
@@ -4239,9 +4290,9 @@ class LLVMEmission {
       return pack(llvm::ConstantInt::get(llvm::cast<llvm::IntegerType>(native_type(fact.type)), fact.integer), fact.type);
     case K::string_literal: {
       if (discard) return empty_scalar();
-      auto *bytes = b_.CreateGlobalString(expr.text, "text.bytes");
-      auto *view = llvm::ConstantStruct::get(text_view_, {bytes, integer(expr.text.size()), integer(expr.text.size() + 1)});
-      return new llvm::GlobalVariable(module_, text_view_, true, llvm::GlobalValue::PrivateLinkage, view, "text.literal");
+      auto *bytes = llvm::ConstantDataArray::getString(context_, expr.text);
+      auto *text = llvm::ConstantStruct::getAnon({integer(expr.text.size()), bytes});
+      return new llvm::GlobalVariable(module_, text->getType(), true, llvm::GlobalValue::PrivateLinkage, text, "text.literal");
     }
     case K::predicate_assertion: {
       auto *value = emit_expression(*expr.children.front());
@@ -4266,7 +4317,9 @@ class LLVMEmission {
     }
     case K::name: {
       if (projection == Projection::slot) return binding_slot(*fact.binding);
-      auto *address = binding_address(*fact.binding, fact.place);
+      auto *address = fact.regional_storage && fact.type == Type::string
+          ? regional_target(selected_owner(expr), b_.CreateLoad(b_.getInt64Ty(), binding_slot(*fact.binding)), b_.getInt64Ty())
+          : binding_address(*fact.binding, fact.place);
       if (fact.reborrows_native_owner) address = native_reborrow(b_.CreateLoad(b_.getInt64Ty(), address));
       return read ? load_place(checked_address(address, expr, expr.at), expr) : address;
     }
@@ -4628,9 +4681,12 @@ class LLVMEmission {
         auto *address = emit_expression(parent, Projection::target);
         if (!reachable()) return nullptr;
         address = checked_address(address, parent, expr.at);
-        auto *field = sum_field_address(address, *fact.sum_constructor, *fact.product_field);
-        if (projection != Projection::slot && fact.type == Type::string)
-          field = b_.CreateLoad(b_.getPtrTy(), field);
+        auto *field = sum_field_address(address, *fact.sum_constructor, *fact.product_field, fact.regional_storage);
+        if (projection != Projection::slot && fact.type == Type::string) {
+          if (fact.regional_storage)
+            field = regional_target(selected_owner(expr), b_.CreateLoad(b_.getInt64Ty(), field), b_.getInt64Ty());
+          else field = b_.CreateLoad(b_.getPtrTy(), field);
+        }
         if (!read) return field;
         return discard ? empty_scalar() : load_place(field, expr);
       }
@@ -4699,7 +4755,7 @@ class LLVMEmission {
       }
       if (fact.sum_constructor) {
         const auto constructor = *fact.sum_constructor;
-        const auto &layout = sum_layout(constructor.sum);
+        const auto &layout = sum_layout(constructor.sum, fact.regional_storage);
         auto *owner = fact.regional_storage ? selected_owner(expr) : nullptr;
         auto *address = allocate_aggregate(expr, layout.storage, owner);
         const auto items = expr.initializer_items();
@@ -4709,7 +4765,7 @@ class LLVMEmission {
           const auto index = fact.sum_initializers[i];
           const auto &member = program_->sums.at(constructor.sum).alternatives.at(constructor.alternative).fields.at(index);
           const auto &type = member.type;
-          auto *field = sum_field_address(address, constructor, index);
+          auto *field = sum_field_address(address, constructor, index, fact.regional_storage);
           if (member.direct_text_place()) {
             emit_text_transfer(item, field);
             if (!reachable()) return nullptr;
@@ -4725,14 +4781,16 @@ class LLVMEmission {
         b_.CreateStore(integer(tag), b_.CreateStructGEP(layout.storage, address, 0));
         return discard ? empty_scalar() : address;
       }
-      if (fact.lexical_allocation) {
-        using Allocation = CheckedOperation::LexicalAllocation;
+      if (fact.text_allocation) {
+        using Allocation = CheckedOperation::TextAllocation;
         std::vector<llvm::Value *> operands;
         for (const auto &piece : expr.children) {
           operands.push_back(emit_expression(*piece, Projection::target));
           if (!reachable()) return nullptr;
         }
-        const auto &plan = *fact.lexical_allocation;
+        const auto &plan = *fact.text_allocation;
+        if (fact.regional_storage)
+          return emit_regional_text(expr, operands.front(), discard);
         auto *owner = fact.extent_allocator
             ? b_.CreateExtractValue(allocation_capability(*fact.extent_allocator), 1)
             : lexical_allocation_owner();
@@ -5383,7 +5441,7 @@ public:
       return std::ranges::any_of(operations, [](const auto &operation) {
         const auto &fact = operation.second;
         using Allocator = CheckedOperation::OwnerAllocator;
-        return fact.lexical_allocation || fact.here_materialization_owner ||
+        return (fact.text_allocation && !fact.regional_storage) || fact.here_materialization_owner ||
             (fact.extent_allocator && fact.extent_allocator->kind == Allocator::lexical) ||
             (fact.lexical_row_allocator && fact.lexical_row_allocator->kind == Allocator::lexical) ||
             (fact.delayed_supplier_defer && std::ranges::any_of(fact.delayed_supplier_defer->allocators,

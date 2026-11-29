@@ -20,7 +20,7 @@ typedef struct cod_llvm_function {
 
 typedef struct cod_llvm_construction {
   cod_llvm_session *session;
-  LLVMTypeRef word, result, text, pointer;
+  LLVMTypeRef word, result, pointer;
   LLVMTypeRef *word_parameters;
   cod_llvm_function *functions;
   LLVMValueRef *slots, *arguments;
@@ -65,11 +65,13 @@ static inline LLVMValueRef cod_llvm_read_address(cod_llvm_construction *state, u
   return LLVMBuildIntToPtr(state->session->builder, cod_llvm_read_word(state, index), state->pointer, "");
 }
 
-static LLVMValueRef cod_llvm_text_member(cod_llvm_construction *state, uint64_t slot, unsigned member) {
-  const LLVMBuilderRef builder = state->session->builder;
-  LLVMValueRef descriptor = cod_llvm_read_address(state, slot);
-  LLVMValueRef address = LLVMBuildStructGEP2(builder, state->text, descriptor, member, "");
-  return LLVMBuildLoad2(builder, member ? state->word : state->pointer, address, "");
+static LLVMValueRef cod_llvm_text_size(cod_llvm_construction *state, LLVMValueRef text) {
+  return LLVMBuildLoad2(state->session->builder, state->word, text, "");
+}
+
+static LLVMValueRef cod_llvm_text_bytes(cod_llvm_construction *state, LLVMValueRef text) {
+  LLVMValueRef header = cod_llvm_word(state, 1);
+  return LLVMBuildGEP2(state->session->builder, state->word, text, &header, 1, "");
 }
 
 static LLVMValueRef cod_llvm_text_global(cod_llvm_construction *state, LLVMValueRef value) {
@@ -105,8 +107,8 @@ static LLVMValueRef cod_llvm_text_literal(cod_llvm_construction *state, uint64_t
   }
   LLVMValueRef contents = LLVMConstStringInContext2(state->session->context, (const char *)bytes, length, false);
   free(bytes);
-  LLVMValueRef fields[] = {cod_llvm_text_global(state, contents), cod_llvm_word(state, length), cod_llvm_word(state, length + 1)};
-  return cod_llvm_text_global(state, LLVMConstNamedStruct(state->text, fields, 3));
+  LLVMValueRef fields[] = {cod_llvm_word(state, length), contents};
+  return cod_llvm_text_global(state, LLVMConstStructInContext(state->session->context, fields, 2, false));
 }
 
 static LLVMValueRef cod_llvm_runtime_call(cod_llvm_construction *state, const char *name, LLVMTypeRef result,
@@ -368,19 +370,19 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
     }
     case COD_LLVM_TEXT_LITERAL: {
       if (a >= slots) return false;
-      LLVMValueRef descriptor = cod_llvm_text_literal(state, b, c, d);
-      if (!descriptor) return false;
-      cod_llvm_write_word(state, a, LLVMConstPtrToInt(descriptor, state->word));
+      LLVMValueRef text = cod_llvm_text_literal(state, b, c, d);
+      if (!text) return false;
+      cod_llvm_write_word(state, a, LLVMConstPtrToInt(text, state->word));
       return true;
     }
     case COD_LLVM_TEXT_SIZE:
       if (a >= slots || b >= slots) return false;
-      cod_llvm_write_word(state, a, cod_llvm_text_member(state, b, 1));
+      cod_llvm_write_word(state, a, cod_llvm_text_size(state, cod_llvm_read_address(state, b)));
       return true;
     case COD_LLVM_TEXT_BYTE: {
       if (a >= slots || b >= slots || c >= slots) return false;
       LLVMTypeRef byte = LLVMInt8TypeInContext(state->session->context);
-      LLVMValueRef data = cod_llvm_text_member(state, b, 0);
+      LLVMValueRef data = cod_llvm_text_bytes(state, cod_llvm_read_address(state, b));
       LLVMValueRef index = cod_llvm_read_word(state, c);
       LLVMValueRef address = LLVMBuildGEP2(builder, byte, data, &index, 1, "");
       LLVMValueRef value = LLVMBuildLoad2(builder, byte, address, "");
@@ -391,7 +393,8 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       if (a >= slots || b >= slots) return false;
       LLVMTypeRef integer = LLVMInt32TypeInContext(state->session->context);
       LLVMTypeRef types[] = {state->pointer, integer, state->word};
-      LLVMValueRef args[] = {cod_llvm_text_member(state, b, 0), LLVMConstNull(integer), cod_llvm_text_member(state, b, 1)};
+      LLVMValueRef text = cod_llvm_read_address(state, b);
+      LLVMValueRef args[] = {cod_llvm_text_bytes(state, text), LLVMConstNull(integer), cod_llvm_text_size(state, text)};
       LLVMValueRef found = cod_llvm_runtime_call(state, "memchr", state->pointer, types, args, 3);
       LLVMValueRef contains = LLVMBuildIsNotNull(builder, found, "");
       cod_llvm_write_word(state, a, LLVMBuildZExt(builder, contains, state->word, ""));
@@ -590,8 +593,6 @@ bool cod_llvm_construct_units(cod_llvm_session *session, const cod_llvm_command_
   };
   LLVMTypeRef outcome_fields[] = {state.word, state.word, state.word, state.word};
   state.result = LLVMStructTypeInContext(session->context, outcome_fields, 4, 0);
-  LLVMTypeRef text_fields[] = {state.pointer, state.word, state.word};
-  state.text = LLVMStructTypeInContext(session->context, text_fields, 3, 0);
   state.functions = calloc(function_count, sizeof(*state.functions));
   state.blocks = calloc(limits.labels, sizeof(*state.blocks));
   state.slots = calloc(limits.slots, sizeof(*state.slots));
