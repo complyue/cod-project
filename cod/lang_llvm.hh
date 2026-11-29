@@ -1831,16 +1831,6 @@ class LLVMEmission {
       auto *matches = expr.text == "is not" ? b_.CreateIsNotNull(target) : b_.CreateIsNull(target);
       return outcome(pack(matches, Type::boolean), integer(0), integer(0), null_pointer());
     }
-    if (fact.builtin == BuiltinOperation::identity) {
-      auto *left_owner = selected_owner(*expr.children[0]);
-      auto *right_owner = selected_owner(*expr.children[1]);
-      auto *left = view_address(arguments[0]);
-      auto *right = view_address(arguments[1]);
-      auto *equal = b_.CreateAnd(b_.CreateICmpEQ(left_owner, right_owner),
-          b_.CreateICmpEQ(left, right));
-      if (expr.text == "is not") equal = b_.CreateNot(equal);
-      return outcome(pack(equal, Type::boolean), integer(0), integer(0), null_pointer());
-    }
     if (fact.callee) {
       const auto method = program_->instances[*fact.callee].method;
       return native_call(expr, methods_[method], method, arguments, here_sites, current_owners);
@@ -3649,6 +3639,28 @@ class LLVMEmission {
     }
     return arguments;
   }
+  llvm::Value *emit_reference_identity(const Expression &expr, bool discard) {
+    const auto &fact = checked_.at(&expr);
+    auto *left = prepare_argument(expr, 0);
+    if (!reachable()) return nullptr;
+    auto *left_owner = selected_owner(fact.argument(expr, 0));
+    auto *right = prepare_argument(expr, 1);
+    if (!reachable()) return nullptr;
+    auto *right_owner = selected_owner(fact.argument(expr, 1));
+    if (discard) return empty_scalar();
+
+    const auto &left_type = fact.arguments[0].type, &right_type = fact.arguments[1].type;
+    // Concrete enclosing objects and their differently typed fields can share
+    // an address. String and CString are two views of the same text storage.
+    const bool same_storage_type = left_type == right_type || (text_type(left_type) && text_type(right_type));
+    left = view_address(left);
+    right = view_address(right);
+    auto *same_target = same_storage_type ? b_.CreateICmpEQ(left, right)
+        : b_.CreateAnd(b_.CreateIsNull(left), b_.CreateIsNull(right));
+    auto *equal = b_.CreateAnd(b_.CreateICmpEQ(left_owner, right_owner), same_target);
+    if (expr.text == "is not") equal = b_.CreateNot(equal);
+    return pack(equal, Type::boolean);
+  }
   llvm::Value *emit_text_transfer(const Expression &expr, llvm::Value *destination = nullptr) {
     const auto arguments = prepare_arguments(expr, destination);
     return reachable() ? propagate(invoke(expr, arguments)) : nullptr;
@@ -4339,6 +4351,7 @@ class LLVMEmission {
       if (fact.minimum_literal) return pack(integer(std::uint64_t{1} << 63), Type::integer);
       [[fallthrough]];
     case K::binary: {
+      if (fact.builtin == BuiltinOperation::identity) return emit_reference_identity(expr, discard);
       if (expr.text == "&&" || expr.text == "||") {
         auto *left = emit_expression(*expr.children[0]);
         if (!reachable()) return nullptr;

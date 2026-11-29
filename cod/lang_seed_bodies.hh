@@ -3548,6 +3548,7 @@ class BodyExtraction {
         case Kind::field: {
           const auto base = read(*expr.children.front());
           if (base.type == Type::never) return abrupt_place();
+          if (base.type.kind == Type::sum) return sum_field_operand(program(), expr, base, placement);
           return product_field_operand(program(), expr, base, placement);
         }
         case Kind::unary: case Kind::binary: {
@@ -4853,8 +4854,10 @@ class BodyExtraction {
           op.arguments.push_back({ArgumentMode::value, Type::never});
           return false;
         }
-        expect(scalar_type(operand.type) || operand.type == Type::null_ref, source.at,
-               "seed needs a scalar reference or qualified null for this identity comparison");
+        const auto &type = operand.type;
+        expect(scalar_type(type) || inline_aggregate_type(type) || type.kind == Type::array || text_type(type) ||
+               type == Type::null_ref,
+               source.at, "seed needs concrete typed storage or qualified null for this identity comparison");
         op.arguments.push_back({ArgumentMode::borrowed_ptr, operand.type});
         return true;
       };
@@ -5117,16 +5120,19 @@ class BodyExtraction {
         return read_exception_cause(*base.exception_read, expr.text == "category" ? Read::category : Read::site);
       }
       if (base.type.kind == Type::exception) return exception_field(expr, base);
-      if (base.type.kind == Type::sum) return ordinary_sum_field(expr, base);
-      return product_field_operand(declarations(), expr, base, [&](size_t owner) { return owner_placement(owner); });
+      const auto placement = [&](size_t owner) { return owner_placement(owner); };
+      if (base.type.kind == Type::sum) return sum_field_operand(declarations(), expr, base, placement);
+      return product_field_operand(declarations(), expr, base, placement);
     }
 
-    CheckedOperation ordinary_sum_field(const Expression &expr, const CheckedOperation &base) const {
+    template<typename Placement>
+    static CheckedOperation sum_field_operand(const CheckedProgram &program, const Expression &expr,
+                                              const CheckedOperation &base, Placement placement_of) {
       expect(base.view, expr.at, "seed needs a borrowed sum for field selection");
-      const auto &sum = declarations().sums.at(base.type.identity);
+      const auto &sum = program.sums.at(base.type.identity);
       CheckedOperation op;
       if (sum.placement_sensitive()) {
-        const auto placement = owner_placement(single_owner(base, expr.at));
+        const auto placement = placement_of(single_owner(base, expr.at));
         expect(placement.has_value(), expr.at, "seed needs an established placement for this sum field");
         op.regional_storage = *placement == OwnerPlacement::region;
       }
@@ -5141,7 +5147,7 @@ class BodyExtraction {
         op.product_field = field - fields.begin();
       }
       if (!op.sum_constructor) fail(expr.at, "unknown field '" + expr.text + "' of '" + base.type.name + "'");
-      const auto &member = sum_field(op);
+      const auto &member = sum.alternatives.at(op.sum_constructor->alternative).fields.at(*op.product_field);
       op.type = member.type;
       op.operand_type = base.type;
       op.view = op.indexed_target = true;
