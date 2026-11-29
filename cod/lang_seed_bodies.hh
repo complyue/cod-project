@@ -898,6 +898,7 @@ class BodyExtraction {
                (direct || (outlined.handler && placement->second == OwnerPlacement::region)))
         captured_aggregate = placement->second;
     }
+    const bool direct_aggregate = direct && captured_aggregate.has_value();
     const bool handle = source.type.kind == Type::native_handle && !source.type.owned;
     const bool text = text_type(source.type) && source.read_only;
     const bool builder = outlined.source->implicit_scope && declarations_.declarations_.builder_type(source.type);
@@ -912,7 +913,7 @@ class BodyExtraction {
                  input.mode == (handle ? ArgumentMode::borrowed_handle : ArgumentMode::borrowed_ref);
         });
     const bool delayed_handle = outlined.delayed_defer && handle && original.place && original.owner > first_symbol_owner;
-    expect((!source.nullable || delayed_ref || feedback_loan || receiving_loan || direct_bits) &&
+    expect((!source.nullable || delayed_ref || feedback_loan || receiving_loan || direct_bits || direct_aggregate) &&
            (live_view || delayed_ref || captured_aggregate || builder || lexical_text || incoming_loan || delayed_handle ||
             (scalar_type(source.type) && (source.value_binding || source.fixed))),
            expr.at, "seed needs an admitted lexical capture");
@@ -930,7 +931,7 @@ class BodyExtraction {
     parameter.fixed_binding = true;
     // Read a captured view from its live slot at execution. Preserve slot
     // mutability when the receiving outline has ordinary lexical access.
-    const bool live_aggregate_slot = direct && captured_aggregate && !source.fixed;
+    const bool live_aggregate_slot = direct_aggregate && !source.fixed;
     if ((live_view || delayed_ref || live_aggregate_slot) && !source.value_binding) {
       parameter.caller_place = Parameter::CallerPlace::reference_slot;
       if (outlined.delayed_defer || outlined.handler || feedback_loan || receiving_loan || direct)
@@ -1468,9 +1469,9 @@ class BodyExtraction {
     static bool admits_reference(const CheckedOperation &source, const Type &type, size_t owner,
                                  bool nullable, bool read_only, const Location &at) {
       const bool null = source.type == Type::null_ref;
-      return (source.type == type || widens_text(source.type, type) || (null && nullable)) &&
+      // Plain binding relies on the trusted source's presence proof for a typed view.
+      return (null ? nullable : source.type == type || widens_text(source.type, type)) &&
              ((null && source.owners.empty()) || owner == single_owner(source, at)) &&
-             (nullable || !source.targets.contains(null_target)) &&
              (read_only || !source.read_only);
     }
 
@@ -3917,7 +3918,6 @@ class BodyExtraction {
       op.view = true;
       op.owners = target.owners;
       op.nullable_view = target.nullable_view;
-      if (target.targets.contains(null_target)) op.targets.insert(null_target);
       op.read_only = target.read_only;
       const auto &destination = body_.instance.operations.at(&ungrouped_expression(*expr.children.front()));
       const auto &container = destination.operand_type;
@@ -3941,10 +3941,11 @@ class BodyExtraction {
 
     static CheckedOperation bind_reference_source(const Expression &expr, CheckedOperation slot,
                                                   const CheckedOperation &source) {
-      expect(admits_reference(source, slot.type, single_owner(slot, expr.at), slot.targets.contains(null_target),
+      expect(admits_reference(source, slot.type, single_owner(slot, expr.at), slot.nullable_view,
                               slot.read_only, expr.at),
              expr.at, "reference rebinding must preserve type, owner and target access");
       slot.targets = source.targets;
+      if (!slot.nullable_view) slot.targets.erase(null_target);
       slot.arguments = {{ArgumentMode::borrowed_ptr, slot.type, true}, {ArgumentMode::borrowed_ptr, source.type}};
       return slot;
     }
@@ -4159,8 +4160,7 @@ class BodyExtraction {
             initial->exception_read->part == CheckedOperation::ExceptionRead::view)
           implementation_gap(input.at, initial->exception_read->last_link
               ? "storing an exception cause view" : "storing an exception tip view");
-        if (!nullable && initial->targets.contains(null_target))
-          fail(expr.at, "a ref initializer requires a present target");
+        if (null && !nullable) fail(expr.at, "a ref initializer requires a present target");
         if (null && !expr.annotation) fail(expr.at, "a null ptr initializer requires a target type");
         if (null && initial->owners.empty() && !expr.owner_name.empty())
           owner = named_owner(expr.owner_name, expr.at);
