@@ -4,6 +4,7 @@
 #include "lang_declarations.hh"
 #include "lang_product_layouts.hh"
 
+#include <array>
 #include <numeric>
 #include <variant>
 
@@ -192,6 +193,15 @@ class BodyExtraction {
     BoundCase input;
   };
   struct ScopeResultUse { size_t child; };
+  using ScalarOperand = std::variant<const CheckedOperation *, size_t>;
+  struct ScalarOperands {
+    std::array<ScalarOperand, 2> inputs;
+    size_t count;
+  };
+  struct ScalarRecipe {
+    const Expression *site;
+    std::variant<ScopeResultUse, ScalarOperands> inputs;
+  };
   struct ValueReturn {
     const Expression *site;
     std::variant<Type, ScopeResultUse> source;
@@ -783,11 +793,21 @@ class BodyExtraction {
       const Expression *continuation = nullptr;
       size_t next_statement = 0;
     };
-    struct PendingLocal {
+    struct LocalDeclaration {
       const Expression *group;
-      size_t declarator, next_statement, child;
+      size_t declarator;
+      std::optional<Type> destination;
 
       const Expression &declaration() const { return *group->children[declarator]; }
+    };
+    struct ScalarReturn {
+      const Expression *site;
+      bool guarded;
+    };
+    struct PendingValue {
+      std::variant<LocalDeclaration, ScalarReturn> consumer;
+      size_t next_statement;
+      std::vector<ScalarRecipe> expression;
     };
     std::vector<PendingReturnPattern> pending_patterns_;
     std::vector<ValueReturn> guarded_returns_;
@@ -1366,10 +1386,19 @@ class BodyExtraction {
       }
       std::vector<Type> types;
       for (const auto &arg : expr.children) types.push_back(extract(*arg).type);
+      require_scalar_builtin(expr);
+      return scalar_operation(expr, types);
+    }
+
+    void require_scalar_builtin(const Expression &expr) const {
       expect(eager_operation(expr.text), expr.at, "seed needs a supported scalar operator");
       confirm_intrinsic(expr, expr.text);
+    }
+
+    static CheckedOperation scalar_operation(const Expression &expr, const std::vector<Type> &types) {
       const auto types_resolved = eager_types(expr.text, types);
       if (!types_resolved.error.empty()) fail(expr.at, types_resolved.error);
+      CheckedOperation op;
       op.type = types_resolved.result;
       op.operand_type = types_resolved.operand;
       op.builtin = types_resolved.unary ? BuiltinOperation::unary : BuiltinOperation::binary;
@@ -2654,7 +2683,7 @@ class BodyExtraction {
       return op;
     }
 
-    CheckedOperation declaration(const Expression &expr, bool fixed) {
+    CheckedOperation declaration(const Expression &expr, bool fixed, const CheckedOperation *initializer = nullptr) {
       const bool value = expr.declaration_kind == "val";
       const bool nullable = expr.declaration_kind == "ptr";
       expect((value || nullable || expr.declaration_kind == "ref") && expr.children.size() == 1 &&
@@ -2662,7 +2691,7 @@ class BodyExtraction {
              expr.at, "seed needs an initialized ref, ptr with '=' or scalar val");
       const auto &input = *expr.children.front();
       const bool scope_value = value && expr.annotation && implicit_scope_call(input);
-      const auto *initial = scope_value ? nullptr : &operand(expr, 0);
+      const auto *initial = initializer ? initializer : scope_value ? nullptr : &operand(expr, 0);
       const auto type = expr.annotation ? resolve_annotation(*expr.annotation, expr.at) : initial->type;
       const bool receiving = bool(expr.receiving);
       if (receiving && !value && initial->binding && body_.instance.bindings.at(*initial->binding).value_binding) {
@@ -3211,25 +3240,105 @@ class BodyExtraction {
       result.targets = view.targets;
     }
 
-    void bind_local_declarations(const Expression &group, size_t first, std::optional<PendingLocal> *pending = nullptr) {
+    static bool eager_scalar_node(const Expression &expr) {
+      return (expr.kind == Kind::unary || expr.kind == Kind::binary) && expr.text != "&&" && expr.text != "||";
+    }
+
+    static bool scalar_recipe_site(const Expression &expr) {
+      const auto &value = ungrouped_expression(expr);
+      return eager_scalar_node(value) || implicit_scope_call(value);
+    }
+
+    template<typename Read>
+    static CheckedOperation scalar_node(const Expression &expr, const ScalarOperands &operands, Read read) {
+      if (expr.kind == Kind::grouped) return operand_result(read(operands.inputs.front()));
+      std::vector<Type> types;
+      for (const auto &operand : std::span(operands.inputs).first(operands.count)) types.push_back(read(operand).type);
+      return scalar_operation(expr, types);
+    }
+
+    ScalarOperand bind_scalar_value(const Expression &expr, std::vector<ScalarRecipe> &recipes) {
+      require_executable_expression(expr);
+      if (implicit_scope_call(expr)) {
+        recipes.push_back({&expr, ScopeResultUse{call_full_scope(expr)}});
+        return recipes.size() - 1;
+      }
+      const bool grouped = expr.kind == Kind::grouped;
+      if (!grouped && !eager_scalar_node(expr)) return &extract(expr);
+      ScalarOperands operands{{}, expr.children.size()};
+      expect(operands.count && operands.count <= operands.inputs.size(), expr.at,
+             "seed needs a unary or binary scalar operand");
+      for (size_t i = 0; i < operands.count; ++i)
+        operands.inputs[i] = bind_scalar_value(*expr.children[i], recipes);
+      if (!grouped) require_scalar_builtin(expr);
+      if (std::ranges::any_of(std::span(operands.inputs).first(operands.count), [](const auto &operand) {
+            return std::holds_alternative<size_t>(operand);
+          })) {
+        recipes.push_back({&expr, std::move(operands)});
+        return recipes.size() - 1;
+      }
+      auto operation = scalar_node(expr, operands, [](const ScalarOperand &operand) -> const CheckedOperation & {
+        return *std::get<const CheckedOperation *>(operand);
+      });
+      return &remember(expr, std::move(operation));
+    }
+
+    void bind_local_declarations(const Expression &group, size_t first, std::optional<PendingValue> *pending = nullptr) {
       for (size_t i = first; i < group.children.size(); ++i) {
         const auto &item = *group.children[i];
         expect(item.kind == Kind::pointer, item.at, "seed needs an initialized local declaration");
-        if (pending && item.declaration_kind == "val" && !item.annotation &&
+        const CheckedOperation *ready = nullptr;
+        if (pending && item.declaration_kind == "val" &&
             item.owner_name.empty() && !item.read_only && !item.receiving && item.children.size() == 1 &&
-            implicit_scope_call(*item.children.front())) {
+            scalar_recipe_site(*item.children.front()) &&
+            (!item.annotation || !implicit_scope_call(*item.children.front()))) {
           const auto &initializer = *item.children.front();
-          require_executable_expression(initializer);
-          const auto child = call_full_scope(initializer);
-          pending->emplace(PendingLocal{&group, i, 0, child});
-          return;
+          std::vector<ScalarRecipe> recipes;
+          const auto value = bind_scalar_value(initializer, recipes);
+          if (const auto *operation = std::get_if<const CheckedOperation *>(&value)) ready = *operation;
+          else {
+            auto destination = item.annotation ? std::optional{resolve_annotation(*item.annotation, item.at)}
+                                               : std::nullopt;
+            pending->emplace(PendingValue{LocalDeclaration{&group, i, std::move(destination)}, 0, std::move(recipes)});
+            return;
+          }
         }
-        body_.instance.operations.emplace(&item, declaration(item, group.fixed_binding));
+        body_.instance.operations.emplace(&item, declaration(item, group.fixed_binding, ready));
       }
     }
 
+    bool scalar_return_site(const Expression &expr) const {
+      const auto &result = result_contract();
+      return (expr.kind == Kind::return_value || expr.kind == Kind::return_tail) &&
+          expr.children.size() == 1 && !implicit_scope_call(*expr.children.front()) &&
+          scalar_recipe_site(*expr.children.front()) &&
+          (result.type ? result.mode == ResultMode::value && scalar_type(*result.type) : direct_scope_body());
+    }
+
+    static Type bind_scalar_return(BoundBody &body, ScalarReturn returned, const Type &type,
+                                   std::vector<ValueReturn> &guarded_returns) {
+      const auto &expr = *returned.site;
+      if (!body.instance.result.type) {
+        if (expr.kind == Kind::return_tail && type == Type::void_type)
+          return add_operation(body.instance, expr, {}).type;
+        auto &returns = returned.guarded ? guarded_returns : body.value_returns;
+        returns.push_back({&expr, type});
+      } else {
+        if (expr.kind == Kind::return_tail && (type == Type::void_type || type == Type::never)) {
+          CheckedOperation operation;
+          operation.type = type;
+          return add_operation(body.instance, expr, std::move(operation)).type;
+        }
+        const auto &destination = *body.instance.result.type;
+        expect(scalar_type(type) && transfers_value(type, destination), expr.children.front()->at,
+               "seed needs an admitted value transfer");
+        add_operation(body.instance, expr, value_return(destination));
+      }
+      return Type::never;
+    }
+
     CheckedOperation bind_block_statements(const Expression &expr, size_t first, bool discard_iteration_result,
-                                           std::optional<PendingLocal> *pending = nullptr) {
+                                           std::optional<PendingValue> *pending = nullptr) {
       CheckedOperation op;
       for (size_t i = first; i < expr.children.size(); ++i) {
         const auto &item = *expr.children[i];
@@ -3245,6 +3354,21 @@ class BodyExtraction {
           finish_local_group(item, statement);
           op.type = Type::void_type;
           continue;
+        }
+        if (pending && scalar_return_site(item)) {
+          require_executable_expression(item);
+          const bool inferred = item.kind == Kind::return_value && !result_contract().type;
+          const auto before = pending_patterns_.size();
+          const auto *previous_operand = return_operand_;
+          if (inferred) return_operand_ = &ungrouped_expression(*item.children.front());
+          std::vector<ScalarRecipe> recipes;
+          const auto value = bind_scalar_value(*item.children.front(), recipes);
+          return_operand_ = previous_operand;
+          const ScalarReturn returned{&item, inferred && (result_guarded_ || pending_patterns_.size() != before)};
+          if (const auto *ready = std::get_if<const CheckedOperation *>(&value))
+            op.type = bind_scalar_return(body_, returned, (*ready)->type, guarded_returns_);
+          else pending->emplace(PendingValue{returned, i + 1, std::move(recipes)});
+          break;
         }
         const bool intermediate = i + 1 < expr.children.size();
         const auto ordinal = pending_patterns_.size();
@@ -3645,41 +3769,79 @@ class BodyExtraction {
       std::vector<ValueReturn> guarded_returns;
     };
 
-    struct LocalContinuation {
-      PendingLocal local;
+    struct ValueContinuation {
+      PendingValue pending;
       std::vector<LexicalScope> scopes;
       std::map<std::string, HereFormal> here;
       std::set<size_t> exception_holders;
       SymbolBindings supplied;
       std::vector<PendingReturnPattern> patterns;
       std::vector<ValueReturn> guarded_returns;
-
-      size_t child() const { return local.child; }
     };
 
-    using BodyBinding = std::variant<std::monostate, LocalContinuation, PendingReturnBindings>;
+    using BodyBinding = std::variant<std::monostate, ValueContinuation, PendingReturnBindings>;
+    using AppliedValue = std::variant<Local, Type>;
 
     static BodyBinding collect_body(BodyExtraction &extraction, size_t id, bool executable) {
       Frame frame(extraction, id, executable);
       return frame.extract_body();
     }
 
-    static Local apply_local_result(BoundBody &body, std::span<const OwnerParameter> owners,
-                                    const LocalContinuation &continuation,
-                                    const CompletedResult &result) {
-      const auto &decl = continuation.local.declaration();
-      const auto &type = *result.contract.type;
-      expect(result.may_complete_normally && scalar_type(type), decl.children.front()->at,
-             "seed needs an independently completing scalar result for this local initializer");
-      require_local_name(owners, decl.at, decl.text);
-      const bool fixed = continuation.local.group->fixed_binding;
-      const auto local = add_local(body, decl.text, type, true, fixed, fixed, 0);
-      add_operation(body.instance, decl, local_declaration(type, local, true));
-      return local;
+    static std::vector<CheckedOperation> complete_scalar_value(const BodyExtraction &extraction,
+                                                               const PendingValue &pending,
+                                                               const CompletedResults &results) {
+      std::vector<CheckedOperation> values;
+      values.reserve(pending.expression.size());
+      const auto read = [&](const ScalarOperand &operand) -> const CheckedOperation & {
+        if (const auto *ready = std::get_if<const CheckedOperation *>(&operand)) return **ready;
+        return values.at(std::get<size_t>(operand));
+      };
+      for (const auto &recipe : pending.expression) {
+        const auto &site = *recipe.site;
+        if (const auto *scope = std::get_if<ScopeResultUse>(&recipe.inputs)) {
+          const auto method = extraction.bodies_.at(scope->child).instance.method;
+          CheckedOperation operand;
+          operand.type = results.at(method).operand_type();
+          const bool initializer = pending.expression.size() == 1 &&
+              std::holds_alternative<LocalDeclaration>(pending.consumer);
+          expect(scalar_type(operand.type), site.at, initializer
+                 ? "seed needs an independently completing scalar result for this local initializer"
+                 : "seed needs an independently completing scalar result for this operand");
+          values.push_back(std::move(operand));
+          continue;
+        }
+        values.push_back(scalar_node(site, std::get<ScalarOperands>(recipe.inputs), read));
+      }
+      return values;
     }
 
-    static BodyBinding collect_remainder(BodyExtraction &extraction, size_t id, LocalContinuation continuation,
-                                         const Local &local) {
+    static AppliedValue apply_scalar_value(BoundBody &body, std::span<const OwnerParameter> owners,
+                                            ValueContinuation &continuation, std::vector<CheckedOperation> values) {
+      const auto &pending = continuation.pending;
+      const auto type = values.back().type;
+      for (size_t i = 0; i < pending.expression.size(); ++i) {
+        const auto &recipe = pending.expression[i];
+        // The call adapter attaches captures and the ABI to scope operands.
+        if (!std::holds_alternative<ScopeResultUse>(recipe.inputs))
+          add_operation(body.instance, *recipe.site, std::move(values[i]));
+      }
+      const auto *local = std::get_if<LocalDeclaration>(&pending.consumer);
+      if (!local)
+        return bind_scalar_return(body, std::get<ScalarReturn>(pending.consumer), type, continuation.guarded_returns);
+
+      const auto &decl = local->declaration();
+      const auto &destination = local->destination ? *local->destination : type;
+      expect(scalar_type(type) && scalar_type(destination) && transfers_value(type, destination),
+             decl.at, "seed needs an admitted value transfer");
+      require_local_name(owners, decl.at, decl.text);
+      const bool fixed = local->group->fixed_binding;
+      const auto binding = add_local(body, decl.text, destination, true, fixed, fixed, 0);
+      add_operation(body.instance, decl, local_declaration(destination, binding, true));
+      return binding;
+    }
+
+    static BodyBinding collect_remainder(BodyExtraction &extraction, size_t id, ValueContinuation continuation,
+                                         const AppliedValue &applied) {
       Frame frame(extraction, id, true);
       frame.scopes_ = std::move(continuation.scopes);
       frame.here_ = std::move(continuation.here);
@@ -3687,16 +3849,22 @@ class BodyExtraction {
       frame.supplied_ = std::move(continuation.supplied);
       frame.pending_patterns_ = std::move(continuation.patterns);
       frame.guarded_returns_ = std::move(continuation.guarded_returns);
-      const auto &pending = continuation.local;
-      const auto &decl = pending.declaration();
-      frame.publish_local(decl.at, decl.text, local);
-      std::optional<PendingLocal> next;
-      frame.bind_local_declarations(*pending.group, pending.declarator + 1, &next);
+      if (const auto *end = std::get_if<Type>(&applied)) {
+        CheckedOperation operation;
+        operation.type = *end;
+        return frame.finish_callable_block(std::move(operation));
+      }
+      const auto &pending = continuation.pending;
+      const auto &local = std::get<LocalDeclaration>(pending.consumer);
+      const auto &decl = local.declaration();
+      frame.publish_local(decl.at, decl.text, std::get<Local>(applied));
+      std::optional<PendingValue> next;
+      frame.bind_local_declarations(*local.group, local.declarator + 1, &next);
       if (next) {
         next->next_statement = pending.next_statement;
-        return frame.suspend_local_binding(*next);
+        return frame.suspend_value(std::move(*next));
       }
-      frame.finish_local_group(*frame.form_.body->children[pending.next_statement - 1], *pending.group);
+      frame.finish_local_group(*frame.form_.body->children[pending.next_statement - 1], *local.group);
       return frame.bind_callable_block(pending.next_statement);
     }
 
@@ -3790,15 +3958,19 @@ class BodyExtraction {
       if (&statement != &group) remember(statement, {});
     }
 
-    LocalContinuation suspend_local_binding(PendingLocal local) {
-      return {local, std::move(scopes_), std::move(here_), std::move(exception_holders_), std::move(supplied_),
+    ValueContinuation suspend_value(PendingValue pending) {
+      return {std::move(pending), std::move(scopes_), std::move(here_), std::move(exception_holders_), std::move(supplied_),
               std::move(pending_patterns_), std::move(guarded_returns_)};
     }
 
     BodyBinding bind_callable_block(size_t first) {
-      std::optional<PendingLocal> pending;
+      std::optional<PendingValue> pending;
       auto end = bind_block_statements(*form_.body, first, false, &pending);
-      if (pending) return suspend_local_binding(*pending);
+      if (pending) return suspend_value(std::move(*pending));
+      return finish_callable_block(std::move(end));
+    }
+
+    BodyBinding finish_callable_block(CheckedOperation end) {
       scopes_.pop_back();
       finish_body(remember(*form_.body, std::move(end)));
       return take_pending_patterns();
@@ -3995,14 +4167,16 @@ class BodyExtraction {
 
     void collect(size_t id) {
       auto binding = Frame::collect_body(extraction_, id, true);
-      while (auto *continuation = std::get_if<Frame::LocalContinuation>(&binding)) {
-        const auto child = continuation->child();
-        complete_child(id, child);
+      while (auto *continuation = std::get_if<Frame::ValueContinuation>(&binding)) {
+        const auto &pending = continuation->pending;
+        for (const auto &recipe : pending.expression)
+          if (const auto *scope = std::get_if<ScopeResultUse>(&recipe.inputs)) complete_child(id, scope->child);
+        auto values = Frame::complete_scalar_value(extraction_, pending, results_);
         auto &body = extraction_.bodies_[id];
         const auto &owners = body.outline ? body.outline->owner_parameters
                                          : extraction_.method(body.instance.method).input_owners();
-        const auto local = Frame::apply_local_result(body, owners, *continuation, result(child));
-        binding = Frame::collect_remainder(extraction_, id, std::move(*continuation), local);
+        const auto applied = Frame::apply_scalar_value(body, owners, *continuation, std::move(values));
+        binding = Frame::collect_remainder(extraction_, id, std::move(*continuation), applied);
       }
       auto *patterns = std::get_if<Frame::PendingReturnBindings>(&binding);
       if (!patterns) return;
