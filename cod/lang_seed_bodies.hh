@@ -720,6 +720,9 @@ class BodyExtraction {
   }
 
   bool ordinary_loan(const Parameter &parameter, ArgumentMode mode, const Type &type) const {
+    if (materialized_exception(type))
+      return mode == ArgumentMode::borrowed_ref && parameter.read_only &&
+             !parameter.owner.empty() && !parameter.selects_caller_place();
     if (type == Type::string)
       return mode == ArgumentMode::borrowed_ref && parameter.read_only &&
              !parameter.owner.empty() && !parameter.selects_caller_place();
@@ -1344,6 +1347,10 @@ class BodyExtraction {
       const bool product_loan = reference_product_loan(parameter, mode, type) &&
           (body_.input_products.contains(owner) || handed_invocation_owner(owner));
       const bool here_input = body_.outline && body_.outline->here;
+      if (materialized_exception(type) && mode != ArgumentMode::owning_exception)
+        expect(method_ && !method_->source->c_linkage && method_->here.empty() && const_input_owner(owner) &&
+               extraction_.ordinary_loan(parameter, mode, type),
+               parameter.at, "seed needs a synchronous readonly exception formal with a const owner");
       expect(!parameter.not_init_ref && !parameter.variadic && !parameter.automatic_conversion &&
              (!parameter.selects_caller_place() || slot) &&
              (mode == ArgumentMode::value ? (here_input ? extraction_.here_value_input(type) : scalar_type(type)) :
@@ -2183,10 +2190,13 @@ class BodyExtraction {
         if (parameter.selects_caller_ref_slot()) check_slot(arg, at);
         if (mode != ArgumentMode::borrowed_ptr && arg.targets.contains(null_target))
           fail(at, "a non-null formal requires a present target");
-        const auto owner = single_owner(arg, at);
-        if (body_.instance.frame.exception_controllers.contains(owner))
-          expect(!deferred && parameter.read_only && role->read_only && target.here.empty() && !target.result.borrowed(),
-                 at, "seed needs a synchronous readonly inspection of an exception payload");
+        const bool exception_loan = materialized_exception(formal);
+        const auto owner = exception_loan && arg.exception_owner
+            ? exception_storage_owner(*arg.exception_owner) : single_owner(arg, at);
+        if (exception_loan || body_.instance.frame.exception_controllers.contains(owner))
+          expect(!deferred && !target.source->c_linkage && parameter.read_only && role->read_only &&
+                 target.here.empty() && !target.result.borrowed(),
+                 at, "seed needs a synchronous readonly exception inspection");
         if (native_handle && !role->read_only && const_input_owner(owner))
           fail(at, "const owner cannot supply a writable native handle owner");
         if (declarations().builder_type(formal) && !role->read_only && const_input_owner(owner))
@@ -3833,26 +3843,37 @@ class BodyExtraction {
       return nullptr;
     }
 
+    size_t exception_storage_owner(size_t holder) {
+      const auto owner = body_.instance.storage.at(holder).binding + 1;
+      body_.instance.frame.exception_controllers.try_emplace(owner, holder);
+      return owner;
+    }
+
     CheckedOperation exception_field(const Expression &expr, const CheckedOperation &base) {
-      expect(ungrouped_expression(*expr.children.front()).kind == Kind::name && base.exception_owner,
-             expr.at, "seed needs a named exception holder for inspection");
+      const auto &input = *expr.children.front();
+      const bool loan = !base.exception_owner && materialized_exception(base.type) &&
+                        base.view && base.read_only && base.owners.size() == 1;
+      expect(ungrouped_expression(input).kind == Kind::name && (base.exception_owner || loan),
+             expr.at, "seed needs a named exception holder or concrete readonly loan for inspection");
       using Read = CheckedOperation::ExceptionRead;
+      const auto origin = base.exception_owner ? Read::Origin{*base.exception_owner} : Read::Origin{&input};
       if (expr.text == "cause" || expr.text == "tip") {
         const bool tip = expr.text == "tip";
-        expect(!tip || std::ranges::find(catches_, *base.exception_owner, &ActiveCatch::place) != catches_.end(),
+        expect(!tip || (base.exception_owner &&
+                        std::ranges::find(catches_, *base.exception_owner, &ActiveCatch::place) != catches_.end()),
                expr.at, "the exception tip belongs to a catch binding");
         CheckedOperation op;
         op.type = declarations().exception_type(0);
         op.view = op.read_only = true;
         if (!tip) op.targets.insert(null_target);
-        op.exception_read = Read{*base.exception_owner, tip ? nullptr : &expr, Read::view, tip};
+        op.exception_read = Read{origin, tip ? nullptr : &expr, Read::view, tip};
         return op;
       }
       const auto *schema = nominal_exception(base.type)
           ? &exception_payload_schema(declarations(), base.type, expr.at) : nullptr;
       if ((expr.text == "category" || expr.text == "site") &&
           (!schema || std::ranges::none_of(schema->fields, [&](const auto &field) { return field.source->name == expr.text; })))
-        return read_exception_cause(Read{*base.exception_owner, nullptr, Read::view},
+        return read_exception_cause(Read{origin, nullptr, Read::view},
                                     expr.text == "category" ? Read::category : Read::site);
       expect(schema, expr.at, "seed needs a nominal payload or a direct exception projection");
       const auto index = product_field(*schema, expr);
@@ -3864,10 +3885,8 @@ class BodyExtraction {
       op.exception_owner = base.exception_owner;
       op.read_only = true;
       if (inline_aggregate_type(member.type)) {
-        const auto holder = *base.exception_owner;
-        const auto owner = body_.instance.storage.at(holder).binding + 1;
-        body_.instance.frame.exception_controllers.try_emplace(owner, holder);
-        op.owners.insert(owner);
+        if (base.exception_owner) op.owners.insert(exception_storage_owner(*base.exception_owner));
+        else op.owners = base.owners;
         op.view = true;
       }
       return op;

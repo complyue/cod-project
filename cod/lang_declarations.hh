@@ -228,7 +228,10 @@ class ModuleBinder {
   static void signature_type(const CheckedMethod &method, const Type &type, const Location &at, bool result = false,
                              bool borrowed_target = false) {
     reject_c_type_payload(type, at);
-    if (owning_exception(type)) implementation_gap(at, "owned exception arguments and results require an owner-aware signature");
+    if (owning_exception(type)) {
+      if (!result && borrowed_target && materialized_exception(type)) return;
+      implementation_gap(at, "owned exception arguments and results require an owner-aware signature");
+    }
     if (bits_type(type) || binder(method, type) || (result && type == Type::void_type)) return;
     if (borrowed_target && (type.kind == Type::product || type.kind == Type::product_application || text_type(type) ||
                             (!result && (type.kind == Type::array || type.kind == Type::sum ||

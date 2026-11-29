@@ -126,7 +126,8 @@ struct CheckedOperation {
   std::optional<size_t> exception_tip_context;
   struct ExceptionRead {
     enum Part { view, is_null, is_present, category, site };
-    size_t holder;
+    using Origin = std::variant<size_t, const Expression *>;
+    Origin origin;
     const Expression *last_link;
     Part part;
     bool tip = false;

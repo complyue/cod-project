@@ -754,6 +754,18 @@ class LLVMEmission {
   struct ExceptionLink {
     llvm::Value *storage, *target;
   };
+  ExceptionLink materialized_exception_object(const Expression &source) {
+    const auto &fact = checked_.at(&source);
+    if (fact.exception_owner) {
+      const auto holder = *fact.exception_owner;
+      auto *storage = exception_storage(load(exception_holder_slots_.at(holder)));
+      auto *layout = exception_layout(fact.type.identity);
+      return {storage, region_address(storage, exception_object_offset(holder), llvm::ConstantExpr::getSizeOf(layout))};
+    }
+    auto *address = emit_expression(source, Projection::target);
+    if (!reachable()) return {};
+    return {selected_owner(source), address};
+  }
   llvm::Value *next_exception_link(llvm::Value *storage, llvm::Value *header) {
     auto *next = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(exception_header_, header, 2));
     // An absent link maps to an out-of-range offset and the address accessor returns null.
@@ -783,18 +795,30 @@ class LLVMEmission {
   }
   llvm::Value *read_exception(const Expression &expr, const CheckedOperation::ExceptionRead &read, bool discard) {
     using Read = CheckedOperation::ExceptionRead;
-    if (!read.last_link) {
-      if (discard) return empty_scalar();
-      if (read.part == Read::view) return storage_.at(read.holder);
-      if (read.part == Read::is_null || read.part == Read::is_present)
-        return pack(b_.getInt1(read.part == Read::is_present), Type::boolean);
+    const unsigned field = read.part == Read::category ? 0 : 1;
+    ExceptionLink first;
+    if (const auto *borrowed = std::get_if<const Expression *>(&read.origin)) {
+      const auto object = materialized_exception_object(**borrowed);
+      if (!reachable()) return nullptr;
+      if (!read.last_link) {
+        if (discard) return empty_scalar();
+        return pack(b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(exception_header_, object.target, field)), Type::uint64);
+      }
+      first = {object.storage, next_exception_link(object.storage, object.target)};
+    } else {
+      const auto holder = std::get<size_t>(read.origin);
+      if (!read.last_link) {
+        if (discard) return empty_scalar();
+        if (read.part == Read::view) return storage_.at(holder);
+        if (read.part == Read::is_null || read.part == Read::is_present)
+          return pack(b_.getInt1(read.part == Read::is_present), Type::boolean);
+      }
+      auto *value = read.tip ? caught_exceptions_.at(holder).tip
+                             : unpack(load(storage_.at(holder)), program_->exception_type(0));
+      if (!read.last_link) return pack(b_.CreateExtractValue(value, field), Type::uint64);
+      first = first_exception_link(holder, value);
     }
-    auto *value = read.tip ? caught_exceptions_.at(read.holder).tip
-                           : unpack(load(storage_.at(read.holder)), program_->exception_type(0));
-    if (!read.last_link) {
-      return pack(b_.CreateExtractValue(value, read.part == Read::category ? exception_category : exception_site), Type::uint64);
-    }
-    auto [storage, target] = first_exception_link(read.holder, value);
+    auto [storage, target] = first;
     // The first link is handled above. Each later link dereferences the preceding, nullable target.
     std::vector<const Expression *> through;
     for (auto *link = read.last_link; ; ) {
@@ -812,7 +836,6 @@ class LLVMEmission {
     }
     target = checked_address(target, true, expr.at);
     if (discard) return empty_scalar();
-    const unsigned field = read.part == Read::category ? 0 : 1;
     return pack(b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(exception_header_, target, field)), Type::uint64);
   }
   llvm::StructType *exception_input_layout() {
@@ -3498,6 +3521,14 @@ class LLVMEmission {
       b_.CreateCall(bits_transfer(argument.type), {snapshot, source});
       return pack_address(snapshot);
     }
+    if (argument.mode == ArgumentMode::borrowed_ref && materialized_exception(argument.type)) {
+      if (!current_owners) throw std::logic_error("exception loan lacks owner preparation");
+      const auto object = materialized_exception_object(child);
+      if (!reachable()) return nullptr;
+      if (current_owners->empty()) current_owners->resize(call.argument_count(expr));
+      (*current_owners)[index] = object.storage;
+      return pack_view(object.target, argument.type);
+    }
     if (argument.mode == ArgumentMode::owning_exception) {
       if (!operand.exception_owner)
         throw std::logic_error("an owning exception argument lacks its checked holder");
@@ -4530,20 +4561,19 @@ class LLVMEmission {
         if (!read) return member;
         return discard ? empty_scalar() : load_place(member, expr);
       }
-      if (fact.exception_owner) {
+      if (fact.operand_type.kind == Type::exception && fact.product_field) {
         const auto category = fact.operand_type.identity;
         auto *layout = exception_layout(category);
-        const auto holder = *fact.exception_owner;
-        auto *region = exception_storage(load(exception_holder_slots_.at(holder)));
-        auto *object = exception_object_offset(holder);
-        auto *address = region_address(region, object, llvm::ConstantExpr::getSizeOf(layout));
-        auto *payload = b_.CreateStructGEP(layout, address, 1);
+        const auto object = materialized_exception_object(*expr.children.front());
+        if (!reachable()) return nullptr;
+        auto *payload = b_.CreateStructGEP(layout, object.target, 1);
         auto *member = b_.CreateStructGEP(llvm::cast<llvm::StructType>(layout->getElementType(1)),
                                           payload, *fact.product_field);
         const auto &fields = program_->schemas.at(*program_->exception_types.at(category).schema).fields;
         const auto &field = fields[*fact.product_field];
         if (field.stores_target())
-          member = regional_target(region, b_.CreateLoad(b_.getInt64Ty(), member), regional_product_layout(field.type.identity));
+          member = regional_target(object.storage, b_.CreateLoad(b_.getInt64Ty(), member),
+                                   regional_product_layout(field.type.identity));
         if (!read) return member;
         return discard ? empty_scalar() : load_place(member, expr);
       }
