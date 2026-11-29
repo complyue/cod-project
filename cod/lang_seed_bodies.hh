@@ -1356,7 +1356,7 @@ class BodyExtraction {
         captured_aggregate = placement->second;
     }
     const bool direct_aggregate = direct && captured_aggregate.has_value();
-    const bool native_lexical_loan = (direct || outlined.here) && source.type.kind == Type::native_handle &&
+    const bool native_lexical_loan = (direct || supplying) && source.type.kind == Type::native_handle &&
         original.place && !is_symbol_owner(original.owner, declarations_.declarations_.symbols.size());
     const bool native_attachment_owner = native_lexical_loan &&
         (source.type.owned || original.native_attachment_owner);
@@ -1374,10 +1374,8 @@ class BodyExtraction {
           return handle ? input.mode == ArgumentMode::borrowed_handle :
               input.mode == ArgumentMode::borrowed_ref || (scalar_input && input.mode == ArgumentMode::borrowed_read);
         });
-    const bool delayed_handle = outlined.delayed_defer && handle && original.place && original.owner > first_symbol_owner;
     expect((!source.nullable || delayed_ref || feedback_loan || receiving_loan || direct_bits || direct_aggregate) &&
-           (live_view || delayed_ref || captured_aggregate || builder || lexical_text || incoming_loan || delayed_handle ||
-            native_lexical_loan ||
+           (live_view || delayed_ref || captured_aggregate || builder || lexical_text || incoming_loan || native_lexical_loan ||
             (scalar_type(source.type) && (source.value_binding || source.fixed))),
            expr.at, "seed needs an admitted lexical capture");
     if (outlined.handler && scalar_type(source.type))
@@ -2473,7 +2471,6 @@ class BodyExtraction {
 
     void require_owning_symbol(const Expression &expr, size_t id) const {
       const auto &symbol = declarations().symbols.at(id);
-      expect(!delayed_supplier_body(), expr.at, "seed has no owning native effect in a supplier-deferred body");
       if (symbol.reference || !symbol.type || symbol.type->kind != Type::native_handle || !symbol.type->owned)
         implementation_gap(expr.at, "seed needs an owning native handle " + symbol_name(expr, symbol));
     }
@@ -3076,13 +3073,14 @@ class BodyExtraction {
       const auto &outline = *body_.outline;
       const auto &supplier = extraction_.bodies_.at(outline.supplier);
       const auto &actual = body_.instance.operations.at(&operand);
-      if (!argument.binding_slot && ungrouped_expression(operand).kind == Kind::name &&
+      const bool native_loan = argument.mode == ArgumentMode::borrowed_handle && native_handle_view(actual);
+      if (!native_loan && !argument.binding_slot && ungrouped_expression(operand).kind == Kind::name &&
           actual.binding && supplier_lived_receivers_.contains(*actual.binding)) return;
       expect(!argument.binding_slot && actual.view && !actual.mixed_view &&
-             (declarations().bits_payload(argument.type) || argument.type.kind == Type::array),
+             (native_loan || declarations().bits_payload(argument.type) || argument.type.kind == Type::array),
              operand.at, "seed needs a supplier-lived target for a deferred loan");
       // Ordinary argument preparation already supplies the selected pair.
-      if (argument.prepares_reference_owner && actual.prepared_reference) return;
+      if (!native_loan && argument.prepares_reference_owner && actual.prepared_reference) return;
       if (actual.place) {
         const auto capture = std::ranges::find(outline.captures, actual.place,
             [](const Capture &capture) { return capture.received.place; });
@@ -3092,7 +3090,8 @@ class BodyExtraction {
       }
       if (actual.owners.size() == 1 && *actual.owners.begin() < null_target) {
         const auto role = null_target - 1 - *actual.owners.begin();
-        if (role < outline.owners.size() && outline.owners[role]) return;
+        if (role < outline.owners.size() && outline.owners[role] &&
+            (!native_loan || !is_symbol_owner(*outline.owners[role], declarations().symbols.size()))) return;
       }
       implementation_gap(operand.at, "seed needs a supplier-lived target for a deferred loan");
     }
@@ -4076,6 +4075,7 @@ class BodyExtraction {
         return op;
       }
       require_owning_symbol(expr, id);
+      expect(!delayed_supplier_body(), expr.at, "seed has no owning native effect in a supplier-deferred body");
       if (expr.binding != "<-" || expr.children.size() != 1)
         fail(expr.at, "an owning effect for " + symbol_name(expr, symbol) + " requires '<-' and fresh 'make own handle' construction");
       const auto &initializer = ungrouped_expression(*expr.children.front());
