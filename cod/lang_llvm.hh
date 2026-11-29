@@ -571,9 +571,8 @@ class LLVMEmission {
     const StorageFormat length_format{checked_.at(&length).type};
     const StorageFormat fill_format{checked_.at(&fill).type};
     const bool aggregate = inline_aggregate_type(array.element);
-    auto *fill_value = emit_expression(fill, aggregate ? Projection::target : Projection::value);
+    auto *fill_value = aggregate ? emit_aggregate_source(fill) : emit_expression(fill);
     if (!reachable()) return nullptr;
-    if (aggregate) fill_value = checked_address(fill_value, fill, fill.at);
     auto *element = inline_layout(array.element);
     const auto &layout = module_.getDataLayout();
     const auto element_alignment = layout.getABITypeAlign(element);
@@ -2547,12 +2546,9 @@ class LLVMEmission {
       complete_cleanup([&] { emit_expression(*clauses.finalizer, Projection::value, true); }, &queue, registration);
     else retire_deferred_record(registration);
   }
-  static bool aggregate_value_result(const ResultContract &contract) {
-    return contract.mode == ResultMode::value && inline_aggregate_type(*contract.type);
-  }
   llvm::Value *group_defer_result_destination(const ResultContract &contract) {
     if (contract.owns_exception()) return completion_.result_owner;
-    if (!aggregate_value_result(contract) && !contract.native_borrow()) return nullptr;
+    if (!contract.aggregate_value() && !contract.native_borrow()) return nullptr;
     auto *layout = contract.native_borrow() ? native_handle_pair() : inline_layout(*contract.type);
     auto *first = slot(layout, "defer.group.result");
     auto *second = slot(layout, "defer.group.result.alternate");
@@ -2580,7 +2576,7 @@ class LLVMEmission {
     auto *replace = block("defer.group.replace"), *join = block("defer.group.complete");
     b_.CreateCondBr(b_.CreateExtractValue(result, 1), replace, join);
     b_.SetInsertPoint(replace);
-    if (aggregate_value_result(contract)) value = pack_address(destination);
+    if (contract.aggregate_value()) value = pack_address(destination);
     if (contract.owns_region()) b_.CreateStore(view_address(value), completion_.result_owner);
     save_return(value);
     b_.CreateBr(join);
@@ -2950,7 +2946,7 @@ class LLVMEmission {
       emit_finally(*delayed, Projection::value, true);
     else {
       const bool borrowed = supplies_value && instance.result.borrowed();
-      const bool aggregate = supplies_value && aggregate_value_result(instance.result);
+      const bool aggregate = supplies_value && instance.result.aggregate_value();
       const auto *tail = aggregate ? root->children.back().get() : nullptr;
       const bool reads_view = tail && checked_.at(tail).view;
       const auto projection = borrowed || reads_view ? Projection::target : Projection::value;
@@ -3261,10 +3257,10 @@ class LLVMEmission {
         const auto &value = *items[i]->children.back();
         const auto &type = roots[order[i]].type;
         const bool aggregate = inline_aggregate_type(type);
-        auto *operand = emit_expression(value, aggregate ? Projection::target : Projection::value);
+        auto *operand = aggregate ? emit_aggregate_source(value) : emit_expression(value);
         if (!reachable()) break;
         auto *destination = b_.CreateStructGEP(layout, root, order[i]);
-        if (aggregate) b_.CreateCall(bits_transfer(type), {destination, checked_address(operand, value, value.at)});
+        if (aggregate) b_.CreateCall(bits_transfer(type), {destination, operand});
         else {
           auto *prepared = convert_value(operand, checked_.at(&value).type, type);
           store_place(destination, prepared, StorageFormat{type});
@@ -3658,6 +3654,13 @@ class LLVMEmission {
     auto *owner = expr.kind == Expression::Kind::rebind && fact.regional_storage ? selected_owner(expr) : nullptr;
     return {view_address(prepared), owner};
   }
+  llvm::Value *prepare_assignment_source(const Expression &expr) {
+    const auto &assignment = checked_.at(&expr);
+    if (expr.kind != Expression::Kind::transfer || !inline_aggregate_type(assignment.operand_type))
+      return prepare_argument(expr, 1);
+    auto *source = emit_aggregate_source(assignment.argument(expr, 1));
+    return reachable() ? pack_address(source) : nullptr;
+  }
   llvm::Value *assign_prepared(const Expression &expr, AssignmentDestination prepared, llvm::Value *source) {
     auto *destination = prepared.slot;
     if (expr.kind == Expression::Kind::transfer) {
@@ -3682,7 +3685,7 @@ class LLVMEmission {
     for (size_t i = 0; i < expr.children.size(); ++i) {
       const auto &item = *expr.children[i];
       if (destinations[i].slot) {
-        auto *offered = prepare_argument(item, 1);
+        auto *offered = prepare_assignment_source(item);
         if (!reachable()) return nullptr;
         assign_prepared(item, destinations[i], offered);
       } else {
@@ -4175,12 +4178,10 @@ class LLVMEmission {
         if (!reachable()) return nullptr;
         const auto &source = *expr.children[2];
         const bool aggregate = kind != Type::void_type;
-        auto *value = emit_expression(source, aggregate ? Projection::target : Projection::value);
+        auto *value = aggregate ? emit_aggregate_source(source) : emit_expression(source);
         if (!reachable()) return nullptr;
-        if (aggregate) {
-          value = checked_address(value, source, source.at);
-          b_.CreateCall(bits_transfer(Type{kind, {}, identity}), {address, value});
-        } else assign_place(address, convert_result(expr, source, value, &CheckedOperation::type), expr);
+        if (aggregate) b_.CreateCall(bits_transfer(Type{kind, {}, identity}), {address, value});
+        else assign_place(address, convert_result(expr, source, value, &CheckedOperation::type), expr);
         return !read ? address : discard ? empty_scalar() : load_place(address, expr);
       }
     }
@@ -4545,7 +4546,7 @@ class LLVMEmission {
         }
         const auto destination = prepare_assignment_destination(expr);
         if (!reachable()) return nullptr;
-        auto *source = prepare_argument(expr, 1);
+        auto *source = prepare_assignment_source(expr);
         if (!reachable()) return nullptr;
         auto *address = assign_prepared(expr, destination, source);
         if (expr.kind == K::transfer) {
@@ -4744,9 +4745,9 @@ class LLVMEmission {
               continue;
             }
             const bool aggregate = inline_aggregate_type(type);
-            auto *value = emit_expression(input, aggregate ? Projection::target : Projection::value);
+            auto *value = aggregate ? emit_aggregate_source(input) : emit_expression(input);
             if (!reachable()) return nullptr;
-            if (aggregate) b_.CreateCall(bits_transfer(type), {field, checked_address(value, input, input.at)});
+            if (aggregate) b_.CreateCall(bits_transfer(type), {field, value});
             else {
               const auto &source = checked_.at(&input).type;
               if (source != type) value = convert_value(value, source, type);
@@ -4919,10 +4920,10 @@ class LLVMEmission {
       } else if (write.initialize_nested_product) {
         emit_product_initializers(input, b_.CreateStructGEP(layout, address, index));
       } else if (direct && inline_aggregate_type(member.type)) {
-        auto *value = emit_expression(input, Projection::target);
+        auto *value = emit_aggregate_source(input);
         if (!reachable()) return;
         auto *field = b_.CreateStructGEP(layout, address, index);
-        b_.CreateCall(bits_transfer(member.type), {field, checked_address(value, input, input.at)});
+        b_.CreateCall(bits_transfer(member.type), {field, value});
       } else {
         auto *value = emit_expression(input, direct ? Projection::value : Projection::target);
         if (!reachable()) return;
@@ -5596,7 +5597,7 @@ public:
         const auto &required = *instance.allocator_roles;
         allocation_owners.insert(required.begin(), required.end());
         call.callable_destination |= !result.borrowed() && result.type->kind == Type::procedure;
-        call.aggregate_destination = aggregate_value_result(result);
+        call.aggregate_destination = result.aggregate_value();
         call.native_borrow_destination |= result.native_borrow();
         call.exception_result |= result.owns_exception();
       }

@@ -1362,6 +1362,7 @@ class BodyExtraction {
       result.read_only = source.read_only;
       result.fixed_binding = source.fixed_binding;
       result.view = source.view;
+      result.aggregate_value = source.aggregate_value;
       result.nullable_view = source.nullable_view;
       result.mixed_view = source.mixed_view;
       result.indexed_target = source.indexed_target;
@@ -1391,24 +1392,17 @@ class BodyExtraction {
     static void takes_payload(const CheckedProgram &program, const CheckedOperation &value, const Type &to,
                               const Location &at) {
       bits_payload_type(program, value.type, to, at);
-      expect(!inline_aggregate_type(to) || value.view, at, "aggregate bits transfer needs a source view");
+      expect(!inline_aggregate_type(to) || value.view || value.aggregate_value, at,
+             "seed needs a complete aggregate source for bits transfer");
     }
 
     void takes_payload(const CheckedOperation &value, const Type &to, const Location &at) const {
       takes_payload(declarations(), value, to, at);
     }
 
-    bool direct_value_call(const Expression &expr) const {
-      const auto &call = ungrouped_expression(expr);
-      if (call.kind != Kind::call) return false;
-      const auto &operation = body_.instance.operations.at(&call);
-      return operation.callee || operation.invokes_here;
-    }
-
     void takes_complete_value(const Expression &expr, const CheckedOperation &value, const Type &to) const {
-      if (!inline_aggregate_type(to)) return takes_value(value, to, expr.at);
-      bits_payload_type(declarations(), value.type, to, expr.at);
-      expect(value.view || direct_value_call(expr), expr.at, "seed needs a complete aggregate value");
+      if (inline_aggregate_type(to)) takes_payload(value, to, expr.at);
+      else takes_value(value, to, expr.at);
     }
 
     void prepare_return(const Expression &expr, const CheckedOperation &value, CheckedOperation &exit) {
@@ -1557,6 +1551,8 @@ class BodyExtraction {
              expr.at, "here call requires an argument for every declared offer");
       CheckedOperation operation;
       operation.type = formal.contract->result.type;
+      operation.aggregate_value = formal.contract->result.mode == ArgumentMode::value &&
+          inline_aggregate_type(operation.type);
       operation.invokes_here = formal.slot;
       operation.owner_arguments = formal.offer_owners;
       if (formal.result_owner) {
@@ -2295,7 +2291,7 @@ class BodyExtraction {
       }
     }
 
-    enum class CallSite { value, statement, region_binding, exception_source, deferred };
+    enum class CallSite { value, statement, region_binding, exception_source, payload_source, deferred };
 
     void require_deferred_loan(const CheckedOperation &actual, const Location &at) const {
       expect(!actual.binding || !body_.iteration_bindings.contains(*actual.binding), at,
@@ -2545,6 +2541,7 @@ class BodyExtraction {
     static void bind_ordinary_result(const CheckedMethod &target, const OrdinaryLoans &loans,
                                      size_t symbols, const Location &at, CheckedOperation &op) {
       op.type = *target.result.type;
+      op.aggregate_value = target.result.aggregate_value();
       op.owns_exception_result = target.result.owns_exception();
       if (op.owns_exception_result) op.read_only = target.result.read_only;
       if (!target.result.borrowed()) return;
@@ -3136,10 +3133,7 @@ class BodyExtraction {
         return true;
       }
       const auto &ready = *std::get<const CheckedOperation *>(source);
-      if (!reference && ready.type != Type::never && write.product_field &&
-          !write.initialize_nested_product && inline_aggregate_type(type))
-        takes_complete_value(input, ready, type);
-      else write = finish_field_initializer(declarations(), item, std::move(write), ready, reference);
+      write = finish_field_initializer(declarations(), item, std::move(write), ready, reference);
       return remember(item, std::move(write)).type != Type::never;
     }
 
@@ -5110,7 +5104,7 @@ class BodyExtraction {
       const auto text_placement = declarations().text_sum(subject.type) && subject.view && subject.owners.size() == 1
           ? owner_placement(*subject.owners.begin()) : std::nullopt;
       const bool sum = text_placement || (subject.type.kind == Type::sum && declarations().bits_payload(subject.type) &&
-          (subject.view || direct_value_call(*expr.children.front())));
+          (subject.view || subject.aggregate_value));
       const bool enumeration = subject.type.kind == Type::enumeration;
       const bool borrowed = subject.view && (text_placement || declarations().bits_payload(subject.type) ||
           (subject.owners.size() == 1 && (subject.type.kind == Type::array ||
@@ -5477,6 +5471,13 @@ class BodyExtraction {
     }
 
     BoundOperand bind_payload_operand(const Expression &input, std::vector<OperandRecipe> &recipes) {
+      if (input.kind == Kind::grouped) {
+        require_executable_expression(input);
+        const auto source = bind_payload_operand(*input.children.front(), recipes);
+        return finish_scalar_node(input, recipes, {{source}, 1});
+      }
+      if (auto call = scalar_method_call(input, CallSite::payload_source))
+        return bind_scalar_call(input, recipes, std::move(*call));
       if (sum_ctor_site(input)) return bind_construction(input, AggregateTarget::object, recipes);
       if (braced_construction_site(input)) {
         const auto target = input.owner_name.empty() ? AggregateTarget::copy_scratch : AggregateTarget::object;
@@ -5543,7 +5544,9 @@ class BodyExtraction {
         if (parameters.size() != expr.children.size()) continue;
         if (!method.type_parameters.empty() || method.interpretation || method.scope_inputs || !method.result.type) return {};
         if (method.result.borrowed() && !scalar_type(*method.result.type)) return {};
-        if (method.result.owns_exception()) {
+        if (site == CallSite::payload_source) {
+          if (!method.result.aggregate_value() || !declarations().bits_payload(*method.result.type)) return {};
+        } else if (method.result.owns_exception()) {
           if ((site != CallSite::exception_source && site != CallSite::deferred) ||
               method.source->c_linkage || !single_method || method.result.type->kind != Type::exception) return {};
         } else if (site == CallSite::exception_source ||

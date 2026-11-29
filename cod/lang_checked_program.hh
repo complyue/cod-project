@@ -209,6 +209,8 @@ struct CheckedOperation {
   bool mixed_view = false;
   bool scalar_value_join = false;
   bool borrowed_result = false;
+  // The result protocol delivers independent aggregate backing on success.
+  bool aggregate_value = false;
   BuiltinOperation builtin = BuiltinOperation::none;
   std::string builtin_name; // Selected eager operation, independent of source spelling.
   std::vector<CheckedArgument> arguments;
@@ -358,6 +360,7 @@ struct ResultContract {
   ResultMode mode = ResultMode::value;
   std::string owner = {};
   bool read_only = false;
+  bool aggregate_value() const { return mode == ResultMode::value && type && inline_aggregate_type(*type); }
   bool borrowed() const { return mode == ResultMode::borrowed_ref || mode == ResultMode::borrowed_ptr || native_borrow(); }
   bool nullable() const { return mode == ResultMode::borrowed_ptr; }
   bool native_borrow() const { return mode == ResultMode::borrowed_handle; }
