@@ -209,6 +209,54 @@ class BodyExtraction {
   };
   enum class OwnerPlacement { lexical, region };
   using OwnerPlacements = std::map<size_t, OwnerPlacement>;
+  struct OwnerFacts {
+    const CheckedFrame &frame;
+    const OwnerPlacements &placements;
+    std::span<const CheckedStorage> storage;
+    std::span<const OwnerParameter> inputs;
+    std::span<const std::optional<size_t>> supplier_owners;
+    size_t symbols;
+
+    bool const_input_owner(size_t owner) const {
+      return owner < null_target && owner >= null_target - inputs.size() &&
+             inputs[null_target - 1 - owner].read_only;
+    }
+
+    std::optional<size_t> region_controller(size_t owner) const {
+      const auto found = frame.region_controllers.find(owner);
+      if (found == frame.region_controllers.end()) return {};
+      return found->second;
+    }
+
+    std::optional<OwnerPlacement> owner_placement(size_t owner) const {
+      if (!owner) return OwnerPlacement::lexical;
+      if (region_controller(owner) || frame.exception_backings.contains(owner)) return OwnerPlacement::region;
+      if (const auto found = placements.find(owner); found != placements.end()) return found->second;
+      // An outlined input may retain its supplier's full lexical owner.
+      if (owner < null_target) {
+        const auto role = null_target - 1 - owner;
+        if (role < supplier_owners.size() && supplier_owners[role].value_or(0) == 0) return OwnerPlacement::lexical;
+      }
+      return {};
+    }
+
+    bool product_allocation_permitted(size_t owner) const {
+      if (const auto place = region_controller(owner)) return !storage[*place].read_only;
+      return !const_input_owner(owner);
+    }
+
+    std::optional<Allocator> allocator_for(size_t owner) const {
+      if (!owner) return Allocator{Allocator::lexical};
+      if (const auto place = region_controller(owner)) {
+        if (!storage[*place].read_only) return Allocator{Allocator::region, *place};
+        return {};
+      }
+      if (frame.exception_backings.contains(owner) || is_symbol_owner(owner, symbols)) return {};
+      if (owner > first_symbol_owner && !const_input_owner(owner))
+        return Allocator{Allocator::input, null_target - 1 - owner};
+      return {};
+    }
+  };
   struct OrdinaryLoans {
     std::set<size_t> consumed_exceptions;
     std::map<size_t, size_t> owners;
@@ -225,6 +273,7 @@ class BodyExtraction {
     std::optional<PreparedMethodLoans> prepared_loans = {};
     std::optional<std::vector<const Expression *>> argument_sources = {};
     std::vector<size_t> argument_order = {};
+    bool complete_loans = false;
     size_t formal(size_t written) const { return argument_order.empty() ? written : argument_order[written]; }
     const Expression &argument(const Expression &call, size_t i) const {
       return argument_sources ? *argument_sources->at(i) : *call.children.at(i);
@@ -330,9 +379,14 @@ class BodyExtraction {
     std::vector<OperandRecipe> &recipes;
     ConstructionOperands operands = PendingFieldWrites{};
   };
+  struct CompletedCallOwners {
+    OwnerPlacements placements;
+    std::map<size_t, Allocator> allocators;
+  };
   struct CompletedOperand {
     CheckedOperation operation;
     std::optional<size_t> method = {};
+    std::unique_ptr<CompletedCallOwners> owners = {};
   };
   struct ValueReturn {
     const Expression *site;
@@ -566,6 +620,13 @@ class BodyExtraction {
 
   const std::vector<OwnerParameter> &input_owners(const BoundBody &body) const {
     return body.outline ? body.outline->owner_parameters : method(body.instance.method).input_owners();
+  }
+
+  OwnerFacts owner_facts(const BoundBody &body) const {
+    const auto supplier_owners = body.outline ? std::span<const std::optional<size_t>>(body.outline->owners)
+                                              : std::span<const std::optional<size_t>>{};
+    return {body.instance.frame, body.input_placements, body.instance.storage, input_owners(body),
+            supplier_owners, declarations_.declarations_.symbols.size()};
   }
 
   // Complete a signature from the frozen definition and concrete operand types.
@@ -1318,10 +1379,7 @@ class BodyExtraction {
       return method_ ? method_->input_owners() : body_.outline->owner_parameters;
     }
 
-    bool const_input_owner(size_t owner) const {
-      return owner < null_target && owner >= null_target - owners().size() &&
-             owners().at(null_target - 1 - owner).read_only;
-    }
+    bool const_input_owner(size_t owner) const { return extraction_.owner_facts(body_).const_input_owner(owner); }
 
     bool handed_invocation_owner(size_t owner) const {
       if (!body_.outline || !body_.outline->here || owner <= first_symbol_owner || owner >= null_target) return false;
@@ -1331,44 +1389,19 @@ class BodyExtraction {
     }
 
     std::optional<size_t> region_controller(size_t owner) const {
-      const auto &controllers = body_.instance.frame.region_controllers;
-      const auto found = controllers.find(owner);
-      if (found == controllers.end()) return {};
-      return found->second;
+      return extraction_.owner_facts(body_).region_controller(owner);
     }
 
     std::optional<OwnerPlacement> owner_placement(size_t owner) const {
-      if (!owner) return OwnerPlacement::lexical;
-      if (region_controller(owner) || body_.instance.frame.exception_backings.contains(owner))
-        return OwnerPlacement::region;
-      const auto found = body_.input_placements.find(owner);
-      if (found != body_.input_placements.end()) return found->second;
-      // An outlined input may retain its supplier's full lexical owner.
-      if (const auto &outline = body_.outline; outline && owner < null_target) {
-        const auto role = null_target - 1 - owner;
-        if (role < outline->owners.size() && outline->owners[role].value_or(0) == 0)
-          return OwnerPlacement::lexical;
-      }
-      return {};
+      return extraction_.owner_facts(body_).owner_placement(owner);
     }
 
     bool product_allocation_permitted(size_t owner) const {
-      if (const auto place = region_controller(owner))
-        return !body_.instance.storage.at(*place).read_only;
-      return !const_input_owner(owner);
+      return extraction_.owner_facts(body_).product_allocation_permitted(owner);
     }
 
     std::optional<Allocator> allocator_for(size_t owner) const {
-      if (!owner) return Allocator{Allocator::lexical};
-      if (const auto place = region_controller(owner)) {
-        if (!body_.instance.storage.at(*place).read_only) return Allocator{Allocator::region, *place};
-        return {};
-      }
-      if (body_.instance.frame.exception_backings.contains(owner) ||
-          is_symbol_owner(owner, declarations().symbols.size())) return std::nullopt;
-      if (owner > first_symbol_owner && !const_input_owner(owner))
-        return Allocator{Allocator::input, null_target - 1 - owner};
-      return {};
+      return extraction_.owner_facts(body_).allocator_for(owner);
     }
 
     const auto &names() const { return extraction_.declarations_.modules_.at(module_); }
@@ -2417,6 +2450,43 @@ class BodyExtraction {
       return selects_ref ? Preparation::direct : Preparation::operation_default;
     }
 
+    struct OrdinaryLoan {
+      size_t role, owner;
+      bool aggregate;
+    };
+
+    static void record_ordinary_owner(const CheckedProgram &program, const CheckedMethod &target, const OwnerFacts &facts,
+                                      OrdinaryLoan loan, const CheckedArgument &argument, bool deferred,
+                                      const Location &at, OrdinaryLoans &loans) {
+      const auto &role = target.input_owners()[loan.role];
+      const auto owner = loan.owner;
+      const bool exception_loan = materialized_exception(argument.type);
+      if (exception_loan || facts.frame.exception_backings.contains(owner))
+        expect(!deferred && !target.source->c_linkage && role.read_only &&
+               target.here.empty() && !target.result.borrowed(),
+               at, "seed needs a synchronous exception loan with a const owner");
+      if (argument.mode == ArgumentMode::borrowed_handle && argument.type.kind == Type::native_handle &&
+          !role.read_only && facts.const_input_owner(owner))
+        fail(at, "const owner cannot supply a writable native handle owner");
+      if (program.builder_type(argument.type) && !role.read_only && facts.const_input_owner(owner))
+        fail(at, "const owner cannot supply a writable builder owner");
+      if (loan.aggregate || exception_loan) {
+        const auto placement = exception_loan ? std::optional{OwnerPlacement::region} : facts.owner_placement(owner);
+        expect(placement.has_value(), at, "seed needs an admitted actual placement for an aggregate loan");
+        if (!role.read_only && !facts.product_allocation_permitted(owner))
+          fail(at, "const owner cannot supply a writable aggregate owner");
+        loans.placements.emplace(input_owner(loan.role), *placement);
+      } else if (target.result.type && text_type(*target.result.type) &&
+                 target.result.owner == role.name && !role.read_only) {
+        if (const auto placement = facts.owner_placement(owner))
+          loans.placements.emplace(input_owner(loan.role), *placement);
+      }
+      const auto [first, inserted] = loans.owners.emplace(loan.role, owner);
+      expect(inserted || (!argument.current_reference_symbol && !is_symbol_owner(first->second, facts.symbols)),
+             at, "seed needs a separate ordinary owner role for a current reference symbol");
+      expect(inserted || first->second == owner, at, "one formal owner needs the same actual owner");
+    }
+
     CheckedArgument bind_ordinary_argument(const CheckedMethod &target, size_t index,
                                             const Expression &source, const CheckedOperation &arg,
                                             bool single_method, bool region_receiver, bool deferred,
@@ -2427,6 +2497,7 @@ class BodyExtraction {
       if (deferred && mode != ArgumentMode::value) require_deferred_loan(arg, source.at);
       const auto &formal = target.parameters.at(index);
       const auto current_symbol = source.kind == Kind::symbol && arg.view ? arg.symbol : std::nullopt;
+      const CheckedArgument argument{mode, formal, parameter.selects_caller_ref_slot(), current_symbol, reference};
       if (current_symbol)
         expect(target.result.type && !region_receiver && target.here.empty() &&
                !parameter.selects_caller_place() && (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref),
@@ -2440,11 +2511,9 @@ class BodyExtraction {
                "one call cannot consume the same exception holder twice");
       } else {
         const auto &at = source.at;
-        const bool native_handle = mode == ArgumentMode::borrowed_handle && formal.kind == Type::native_handle;
         const bool aggregate_loan = single_method && !target.source->c_linkage &&
             reference_aggregate_loan(declarations(), parameter, mode, formal);
         const auto ordinal = ordinary_borrow_role(declarations(), target, index, arg, source, aggregate_loan);
-        const auto &role = target.input_owners()[ordinal];
         if (parameter.selects_caller_ref_slot()) {
           check_slot(arg, at);
           expect(!body_.instance.bindings.at(*arg.binding).nullable, at,
@@ -2453,38 +2522,22 @@ class BodyExtraction {
         const bool exception_loan = materialized_exception(formal);
         const auto owner = exception_loan && arg.exception_owner
             ? exception_storage_owner(*arg.exception_owner) : single_owner(arg, at);
-        if (exception_loan || body_.instance.frame.exception_backings.contains(owner))
-          expect(!deferred && !target.source->c_linkage && role.read_only &&
-                 target.here.empty() && !target.result.borrowed(),
-                 at, "seed needs a synchronous exception loan with a const owner");
-        if (native_handle && !role.read_only && const_input_owner(owner))
-          fail(at, "const owner cannot supply a writable native handle owner");
-        if (declarations().builder_type(formal) && !role.read_only && const_input_owner(owner))
-          fail(at, "const owner cannot supply a writable builder owner");
-        if (aggregate_loan || exception_loan) {
-          const auto placement = exception_loan ? std::optional{OwnerPlacement::region} : owner_placement(owner);
-          expect(placement.has_value(), at, "seed needs an admitted actual placement for an aggregate loan");
-          if (!role.read_only && !product_allocation_permitted(owner))
-            fail(at, "const owner cannot supply a writable aggregate owner");
-          loans.placements.emplace(input_owner(ordinal), *placement);
-        } else if (target.result.type && text_type(*target.result.type) &&
-                   target.result.owner == role.name && !role.read_only) {
-          if (const auto placement = owner_placement(owner))
-            loans.placements.emplace(input_owner(ordinal), *placement);
-        }
-        const auto [first, inserted] = loans.owners.emplace(ordinal, owner);
-        expect(inserted || (!current_symbol && !is_symbol_owner(first->second, declarations().symbols.size())),
-               at, "seed needs a separate ordinary owner role for a current reference symbol");
-        expect(inserted || first->second == owner, at, "one formal owner needs the same actual owner");
+        record_ordinary_owner(declarations(), target, extraction_.owner_facts(body_), {ordinal, owner, aggregate_loan},
+                              argument, deferred, at, loans);
       }
-      return {mode, formal, parameter.selects_caller_ref_slot(), current_symbol, reference};
+      return argument;
+    }
+
+    static std::map<size_t, Allocator> call_allocators(const CheckedMethod &target, const OwnerFacts &facts,
+                                                     const OrdinaryLoans &loans) {
+      std::map<size_t, Allocator> allocators;
+      for (const auto &[role, owner] : loans.owners) if (!target.input_owners()[role].read_only)
+        if (const auto allocator = facts.allocator_for(owner)) allocators.emplace(role, *allocator);
+      return allocators;
     }
 
     std::map<size_t, Allocator> call_allocators(const CheckedMethod &target, const OrdinaryLoans &loans) const {
-      std::map<size_t, Allocator> allocators;
-      for (const auto &[role, owner] : loans.owners) if (!target.input_owners()[role].read_only)
-        if (const auto allocator = allocator_for(owner)) allocators.emplace(role, *allocator);
-      return allocators;
+      return call_allocators(target, extraction_.owner_facts(body_), loans);
     }
 
     std::optional<OrdinaryLoans> text_policy_loans(const CheckedMethod &method, size_t destination, size_t source,
@@ -5684,15 +5737,25 @@ class BodyExtraction {
         methods.argument_sources = std::move(binding.argument_sources);
       }
       const auto parameters = first->input_parameters();
-      if (std::ranges::any_of(parameters, [](const auto &parameter) { return argument_mode(parameter) != ArgumentMode::value; })) {
-        bool dependent_scalar = false;
-        for (size_t i = 0; i < parameters.size(); ++i)
-          if (argument_mode(parameters[i]) == ArgumentMode::value && scalar_recipe_site(methods.argument(expr, i))) {
-            dependent_scalar = true;
-            break;
-          }
-        if (!dependent_scalar) return {};
-        methods.prepared_loans.emplace().arguments.resize(parameters.size());
+      bool borrowed_input = false, dependent_scalar = false, nested_loan = false;
+      bool plain_call = single_method && site == CallSite::value && !first->source->c_linkage;
+      for (size_t i = 0; i < parameters.size(); ++i) {
+        const auto &argument = methods.argument(expr, i);
+        const auto mode = argument_mode(parameters[i]);
+        if (mode == ArgumentMode::value) dependent_scalar |= scalar_recipe_site(argument);
+        else {
+          borrowed_input = true;
+          plain_call &= !parameters[i].selects_caller_place() && mode != ArgumentMode::borrowed_handle &&
+              mode != ArgumentMode::owning_exception && !materialized_exception(first->parameters[i]);
+          nested_loan |= ungrouped_expression(argument).kind == Kind::call;
+        }
+      }
+      if (borrowed_input) {
+        methods.complete_loans = plain_call && nested_loan;
+        if (!methods.complete_loans) {
+          if (!dependent_scalar) return {};
+          methods.prepared_loans.emplace().arguments.resize(parameters.size());
+        }
       }
       return OperandCall{std::move(methods), {}, {}};
     }
@@ -5755,9 +5818,30 @@ class BodyExtraction {
       return literal->kind == Kind::real && !text.ends_with("f32") && !text.ends_with("f64");
     }
 
+    static CheckedArgument complete_loan_argument(const CheckedProgram &program, const OwnerFacts &facts,
+                                                  const CheckedMethod &target, size_t index,
+                                                  const Expression &source, const CheckedOperation &actual,
+                                                  OrdinaryLoans &loans) {
+      const auto &formal = target.input_parameters()[index];
+      const auto mode = argument_mode(formal);
+      const auto &type = target.parameters[index];
+      const auto reference = ordinary_reference(formal, source, actual);
+      const auto current_symbol = source.kind == Kind::symbol && actual.view ? actual.symbol : std::nullopt;
+      if (current_symbol)
+        expect(mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref,
+               source.at, "seed needs a direct ordinary borrow of the current reference symbol");
+      const bool aggregate_loan = reference_aggregate_loan(program, formal, mode, type);
+      const auto ordinal = ordinary_borrow_role(program, target, index, actual, source, aggregate_loan);
+      const auto owner = single_owner(actual, source.at);
+      const CheckedArgument argument{mode, type, false, current_symbol, reference};
+      record_ordinary_owner(program, target, facts, {ordinal, owner, aggregate_loan}, argument, false, source.at, loans);
+      return argument;
+    }
+
     template<typename Read>
-    static CompletedOperand complete_operand_call(const BodyExtraction &extraction, const Expression &expr,
-                                                  const OperandCall &call, Form::Kind caller, Read read, bool pending) {
+    static CompletedOperand complete_operand_call(const BodyExtraction &extraction, const OwnerFacts &facts,
+                                                  const Expression &expr, const OperandCall &call,
+                                                  Form::Kind caller, Read read, bool pending) {
       if (const auto *fixed = std::get_if<FixedOperandCall>(&call.target)) {
         const auto &operation = fixed->operation;
         for (size_t written = 0; written < call.arguments.size(); ++written) {
@@ -5795,7 +5879,10 @@ class BodyExtraction {
         fail(expr.at, "a function cannot invoke a procedure");
 
       CheckedOperation operation;
-      const OrdinaryLoans no_loans;
+      // A nested call's result carries the owner needed to prepare its loan.
+      // Complete the recorded arguments before deriving the callee result and owner layout.
+      std::optional<OrdinaryLoans> completed_loans;
+      if (methods.complete_loans) completed_loans.emplace();
       if (abrupt) {
         operation.type = Type::never;
         bind_bits_result(selected.result, operation);
@@ -5803,8 +5890,6 @@ class BodyExtraction {
         for (size_t written = 0; written < types.size(); ++written)
           operation.argument_sources->push_back(&methods.argument(expr, methods.formal(written)));
       } else {
-        bind_ordinary_result(selected, prepared ? prepared->loans : no_loans,
-                             extraction.declarations_.declarations_.symbols.size(), expr.at, operation);
         operation.argument_sources = methods.argument_sources;
         operation.argument_order = methods.argument_order;
       }
@@ -5817,11 +5902,30 @@ class BodyExtraction {
           continue;
         }
         const auto &formal = selected.parameters[i];
-        if (types[written] != Type::never)
-          takes_value(read(call.arguments[written]), formal, methods.argument(expr, i).at);
+        const auto &source = methods.argument(expr, i);
+        const auto &actual = read(call.arguments[written]);
+        if (completed_loans && argument_mode(selected.input_parameters()[i]) != ArgumentMode::value) {
+          if (actual.type != Type::never) {
+            argument = complete_loan_argument(extraction.declarations_.declarations_, facts, selected, i,
+                                              source, actual, *completed_loans);
+            continue;
+          }
+          ordinary_reference(selected.input_parameters()[i], source, actual);
+        }
+        if (actual.type != Type::never) takes_value(actual, formal, source.at);
         argument = {ArgumentMode::value, formal};
       }
-      return {std::move(operation), abrupt ? std::nullopt : std::optional{method}};
+      if (abrupt) return {std::move(operation)};
+      const OrdinaryLoans no_loans;
+      const auto &loans = completed_loans ? *completed_loans : prepared ? prepared->loans : no_loans;
+      bind_ordinary_result(selected, loans, facts.symbols, expr.at, operation);
+      std::unique_ptr<CompletedCallOwners> owners;
+      if (completed_loans) {
+        auto allocators = call_allocators(selected, facts, loans);
+        owners = std::make_unique<CompletedCallOwners>(
+            CompletedCallOwners{std::move(completed_loans->placements), std::move(allocators)});
+      }
+      return {std::move(operation), method, std::move(owners)};
     }
 
     static CheckedOperation apply_operand_call(BodyExtraction &extraction, BoundBody &body, const Expression &expr,
@@ -5834,11 +5938,13 @@ class BodyExtraction {
       if (!completed.method) return std::move(operation);
       const auto &methods = std::get<OperandMethodFamily>(call.target);
       extraction.require_callable_body(*completed.method, expr.at, false);
-      const auto callee = methods.prepared_loans
-          ? extraction.demand_direct_body(*completed.method, expr.at, methods.prepared_loans->loans.placements)
-          : extraction.demand_body(*completed.method, expr.at);
+      const auto *placements = completed.owners ? &completed.owners->placements
+          : methods.prepared_loans ? &methods.prepared_loans->loans.placements : nullptr;
+      const auto callee = placements ? extraction.demand_direct_body(*completed.method, expr.at, *placements)
+                                     : extraction.demand_body(*completed.method, expr.at);
       BoundCall edge{&expr, callee, {}};
-      if (methods.prepared_loans) edge.owners = methods.prepared_loans->allocators;
+      if (completed.owners) edge.owners = std::move(completed.owners->allocators);
+      else if (methods.prepared_loans) edge.owners = methods.prepared_loans->allocators;
       edge.deferred_to_supplier = call.deferred_to_supplier;
       if (!edge.deferred_to_supplier) edge.supplied = call.supplied;
       if (methods.family->methods.size() != 1) edge.family = methods.family;
@@ -5856,7 +5962,8 @@ class BodyExtraction {
       const auto here = fixed && fixed->here ? std::optional{invocation_type(*fixed->here)} : std::nullopt;
       auto *methods = std::get_if<OperandMethodFamily>(&call.target);
       auto *prepared = methods && methods->prepared_loans ? &*methods->prepared_loans : nullptr;
-      const auto *exemplar = prepared ? &extraction_.declarations_.method(methods->candidates.front()) : nullptr;
+      const auto *exemplar = methods && (prepared || methods->complete_loans)
+          ? &extraction_.declarations_.method(methods->candidates.front()) : nullptr;
       call.deferred_to_supplier = deferred && supplied_group();
       std::map<size_t, size_t> owners;
       call.arguments.resize(expr.children.size());
@@ -5864,7 +5971,11 @@ class BodyExtraction {
         const auto i = methods ? methods->formal(written) : written_formal(operation, written);
         const auto &argument = methods ? methods->argument(expr, i) : operation->argument(expr, i);
         if (!operation) {
-          if (exemplar && argument_mode(exemplar->input_parameters()[i]) != ArgumentMode::value) {
+          if (exemplar && argument_mode(exemplar->input_parameters()[i]) != ArgumentMode::value && methods->complete_loans) {
+            const bool nested = ungrouped_expression(argument).kind == Kind::call;
+            call.arguments[written] = nested ? bind_scalar_value(argument, recipes, OperandUse::ordinary_argument)
+                                             : BoundOperand{&ordinary_operand(argument, OperandUse::ordinary_argument)};
+          } else if (prepared && argument_mode(exemplar->input_parameters()[i]) != ArgumentMode::value) {
             const auto &actual = ordinary_operand(argument, OperandUse::ordinary_argument);
             call.arguments[written] = &actual;
             if (actual.type == Type::never) ordinary_reference(exemplar->input_parameters()[i], argument, actual);
@@ -5908,14 +6019,14 @@ class BodyExtraction {
         if (const auto *ready = std::get_if<const CheckedOperation *>(&actual)) takes_value(**ready, formal.type, argument.at);
         call.arguments[written] = actual;
       }
-      if (exemplar) prepared->allocators = call_allocators(*exemplar, prepared->loans);
+      if (prepared) prepared->allocators = call_allocators(*exemplar, prepared->loans);
       if (operation && call.deferred_to_supplier) require_supplier_defer_arguments(expr, *operation);
       if (!call.deferred_to_supplier) call.supplied = call_supplies(deferred);
       if (std::ranges::any_of(call.arguments, [](const auto &operand) { return std::holds_alternative<size_t>(operand); })) {
         recipes.push_back({&expr, std::move(call)});
         return recipes.size() - 1;
       }
-      auto completed = complete_operand_call(extraction_, expr, call, form_.kind,
+      auto completed = complete_operand_call(extraction_, extraction_.owner_facts(body_), expr, call, form_.kind,
           [](const BoundOperand &argument) -> const CheckedOperation & {
             return *std::get<const CheckedOperation *>(argument);
           }, false);
@@ -5960,8 +6071,9 @@ class BodyExtraction {
       return &remember(expr, std::move(operation));
     }
 
-    BoundOperand bind_scalar_value(const Expression &expr, std::vector<OperandRecipe> &recipes) {
-      require_executable_expression(expr);
+    BoundOperand bind_scalar_value(const Expression &expr, std::vector<OperandRecipe> &recipes,
+                                   OperandUse use = OperandUse::expression) {
+      require_executable_expression(expr, use);
       if (expr.kind == Kind::binary && identity_operation(expr.text)) {
         if (const auto *input = null_test_operand(expr)) {
           const auto selected = bind_scalar_value(*input, recipes);
@@ -6037,7 +6149,7 @@ class BodyExtraction {
       }
       if (auto call = operand_invocation(expr)) return bind_operand_call(expr, recipes, std::move(*call));
       const bool grouped = expr.kind == Kind::grouped;
-      if (!grouped && !scalar_operator(expr)) return &extract(expr);
+      if (!grouped && !scalar_operator(expr)) return &extract(expr, false, false, use);
       ScalarOperands operands{{}, expr.children.size()};
       if (short_circuit(expr)) {
         expect(operands.count == 2, expr.at, "logical operations require two inputs");
@@ -7063,7 +7175,7 @@ class BodyExtraction {
         if (std::holds_alternative<std::unique_ptr<CaseOperand>>(recipe.inputs))
           values.push_back({body.instance.operations.at(&site)});
         else if (const auto *call = std::get_if<OperandCall>(&recipe.inputs))
-          values.push_back(complete_operand_call(extraction, site, *call, caller, read, true));
+          values.push_back(complete_operand_call(extraction, extraction.owner_facts(body), site, *call, caller, read, true));
         else if (const auto *test = std::get_if<PreparedMembership>(&recipe.inputs))
           values.push_back({finish_membership(program, site, test->target, values.at(test->operand).operation)});
         else if (const auto *indexed = std::get_if<IndexedPlace>(&recipe.inputs)) {
