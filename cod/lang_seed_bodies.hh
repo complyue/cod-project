@@ -804,8 +804,14 @@ class BodyExtraction {
       const Expression *site;
       bool guarded;
     };
+    struct ConditionalStatement {
+      const Expression *site;
+      const Expression *returned_by;
+      size_t patterns_before;
+      bool discard_result, discard_guard;
+    };
     struct PendingValue {
-      std::variant<LocalDeclaration, ScalarReturn> consumer;
+      std::variant<LocalDeclaration, ScalarReturn, ConditionalStatement> consumer;
       size_t next_statement;
       std::vector<ScalarRecipe> expression;
     };
@@ -1371,18 +1377,25 @@ class BodyExtraction {
       return op;
     }
 
-    CheckedOperation eager(const Expression &expr) {
+    static bool short_circuit(const Expression &expr) {
+      return expr.text == "&&" || expr.text == "||";
+    }
+
+    static CheckedOperation logical_operation(const Expression &expr, const Type &left, const Type &right) {
+      expect(left == Type::boolean && right == Type::boolean, expr.at, "logical operations require Boolean inputs");
       CheckedOperation op;
-      if (expr.text == "&&" || expr.text == "||") {
+      op.type = Type::boolean;
+      return op;
+    }
+
+    CheckedOperation eager(const Expression &expr) {
+      if (short_circuit(expr)) {
         expect(expr.children.size() == 2, expr.at, "logical operations require two inputs");
         const auto &left = operand(expr, 0);
-        const auto after_left = supplied_;
+        auto after_left = supplied_;
         const auto &right = operand(expr, 1);
-        supplied_ = after_left;
-        expect(left.type == Type::boolean && right.type == Type::boolean,
-               expr.at, "logical operations require Boolean inputs");
-        op.type = Type::boolean;
-        return op;
+        supplied_ = std::move(after_left);
+        return logical_operation(expr, left.type, right.type);
       }
       std::vector<Type> types;
       for (const auto &arg : expr.children) types.push_back(extract(*arg).type);
@@ -3240,18 +3253,20 @@ class BodyExtraction {
       result.targets = view.targets;
     }
 
-    static bool eager_scalar_node(const Expression &expr) {
-      return (expr.kind == Kind::unary || expr.kind == Kind::binary) && expr.text != "&&" && expr.text != "||";
+    static bool scalar_operator(const Expression &expr) {
+      return expr.kind == Kind::unary || expr.kind == Kind::binary;
     }
 
     static bool scalar_recipe_site(const Expression &expr) {
       const auto &value = ungrouped_expression(expr);
-      return eager_scalar_node(value) || implicit_scope_call(value);
+      return scalar_operator(value) || implicit_scope_call(value);
     }
 
     template<typename Read>
     static CheckedOperation scalar_node(const Expression &expr, const ScalarOperands &operands, Read read) {
       if (expr.kind == Kind::grouped) return operand_result(read(operands.inputs.front()));
+      if (short_circuit(expr))
+        return logical_operation(expr, read(operands.inputs[0]).type, read(operands.inputs[1]).type);
       std::vector<Type> types;
       for (const auto &operand : std::span(operands.inputs).first(operands.count)) types.push_back(read(operand).type);
       return scalar_operation(expr, types);
@@ -3264,13 +3279,22 @@ class BodyExtraction {
         return recipes.size() - 1;
       }
       const bool grouped = expr.kind == Kind::grouped;
-      if (!grouped && !eager_scalar_node(expr)) return &extract(expr);
+      if (!grouped && !scalar_operator(expr)) return &extract(expr);
       ScalarOperands operands{{}, expr.children.size()};
-      expect(operands.count && operands.count <= operands.inputs.size(), expr.at,
-             "seed needs a unary or binary scalar operand");
-      for (size_t i = 0; i < operands.count; ++i)
-        operands.inputs[i] = bind_scalar_value(*expr.children[i], recipes);
-      if (!grouped) require_scalar_builtin(expr);
+      if (short_circuit(expr)) {
+        expect(operands.count == 2, expr.at, "logical operations require two inputs");
+        operands.inputs[0] = bind_scalar_value(*expr.children[0], recipes);
+        auto after_left = supplied_;
+        operands.inputs[1] = bind_scalar_value(*expr.children[1], recipes);
+        // A possible right operand cannot supply a binding after the join.
+        supplied_ = std::move(after_left);
+      } else {
+        expect(operands.count && operands.count <= operands.inputs.size(), expr.at,
+               "seed needs a unary or binary scalar operand");
+        for (size_t i = 0; i < operands.count; ++i)
+          operands.inputs[i] = bind_scalar_value(*expr.children[i], recipes);
+        if (!grouped) require_scalar_builtin(expr);
+      }
       if (std::ranges::any_of(std::span(operands.inputs).first(operands.count), [](const auto &operand) {
             return std::holds_alternative<size_t>(operand);
           })) {
@@ -3307,11 +3331,10 @@ class BodyExtraction {
       }
     }
 
-    bool scalar_return_site(const Expression &expr) const {
+    bool scalar_value_return(const Expression &expr) const {
       const auto &result = result_contract();
       return (expr.kind == Kind::return_value || expr.kind == Kind::return_tail) &&
-          expr.children.size() == 1 && !implicit_scope_call(*expr.children.front()) &&
-          scalar_recipe_site(*expr.children.front()) &&
+          expr.children.size() == 1 &&
           (result.type ? result.mode == ResultMode::value && scalar_type(*result.type) : direct_scope_body());
     }
 
@@ -3337,6 +3360,42 @@ class BodyExtraction {
       return Type::never;
     }
 
+    static void require_boolean_condition(const Expression &expr, const Type &type) {
+      expect(type == Type::boolean, expr.at, "conditional requires a Boolean operand");
+    }
+
+    CheckedOperation statement_result(const CheckedOperation &value, bool final) const {
+      CheckedOperation result;
+      result.type = value.type;
+      if (final && value.view &&
+          ((text_type(value.type) && value.read_only && value.owners.size() == 1) || here_view_result()))
+        preserve_view(result, value);
+      return result;
+    }
+
+    CheckedOperation collect_conditional_statement(ConditionalStatement condition, bool final) {
+      const auto &statement = *condition.site;
+      const bool inferred = condition.returned_by && condition.returned_by->kind == Kind::return_value &&
+          !result_contract().type;
+      const auto *previous_operand = return_operand_;
+      if (inferred) return_operand_ = &statement;
+      const auto &result = remember(statement, bind_conditional_arms(statement, false, condition.discard_result,
+                                                                     condition.discard_guard));
+      return_operand_ = previous_operand;
+      if (condition.returned_by) {
+        for (auto *group = condition.returned_by->children.front().get(); group != condition.site;
+             group = group->children.front().get()) {
+          require_executable_expression(*group);
+          remember(*group, operand_result(result));
+        }
+        const bool guarded = inferred && (result_guarded_ || pending_patterns_.size() != condition.patterns_before);
+        CheckedOperation end;
+        end.type = bind_scalar_return(body_, {condition.returned_by, guarded}, result.type, guarded_returns_);
+        return end;
+      }
+      return statement_result(result, final);
+    }
+
     CheckedOperation bind_block_statements(const Expression &expr, size_t first, bool discard_iteration_result,
                                            std::optional<PendingValue> *pending = nullptr) {
       CheckedOperation op;
@@ -3355,7 +3414,8 @@ class BodyExtraction {
           op.type = Type::void_type;
           continue;
         }
-        if (pending && scalar_return_site(item)) {
+        const auto *returned = pending && scalar_value_return(item) ? item.children.front().get() : nullptr;
+        if (returned && !implicit_scope_call(*returned) && scalar_recipe_site(*returned)) {
           require_executable_expression(item);
           const bool inferred = item.kind == Kind::return_value && !result_contract().type;
           const auto before = pending_patterns_.size();
@@ -3371,6 +3431,29 @@ class BodyExtraction {
           break;
         }
         const bool intermediate = i + 1 < expr.children.size();
+        const auto &conditional = returned ? ungrouped_expression(*returned) : item;
+        if (pending && conditional.kind == Kind::conditional && scalar_recipe_site(*conditional.children.front())) {
+          require_executable_expression(item);
+          if (&conditional != &item) require_executable_expression(conditional);
+          const ConditionalStatement condition{
+              &conditional, returned ? &item : nullptr, pending_patterns_.size(),
+              !returned && (discard_iteration_result || (intermediate && guarded_full_scope(item))),
+              !returned && intermediate && item.braced_if_with_empty_alternative()};
+          const bool inferred = returned && item.kind == Kind::return_value && !result_contract().type;
+          const auto *previous_operand = return_operand_;
+          if (inferred) return_operand_ = &conditional;
+          std::vector<ScalarRecipe> recipes;
+          const auto test = bind_scalar_value(*conditional.children.front(), recipes);
+          return_operand_ = previous_operand;
+          if (const auto *ready = std::get_if<const CheckedOperation *>(&test)) {
+            require_boolean_condition(conditional, (*ready)->type);
+            op = collect_conditional_statement(condition, !intermediate);
+            if (op.type == Type::never) break;
+            continue;
+          }
+          pending->emplace(PendingValue{condition, i + 1, std::move(recipes)});
+          break;
+        }
         const auto ordinal = pending_patterns_.size();
         if ((intermediate || discard_iteration_result) && implicit_scope_call(item)) {
           require_executable_expression(item);
@@ -3406,12 +3489,62 @@ class BodyExtraction {
               break;
             }
           }
-          op.type = result.type;
-          if (!intermediate && result.view &&
-              ((text_type(result.type) && result.read_only && result.owners.size() == 1) || here_view_result()))
-            preserve_view(op, result);
+          op = statement_result(result, !intermediate);
         }
         if (op.type == Type::never) break;
+      }
+      return op;
+    }
+
+    CheckedOperation bind_conditional_arms(const Expression &expr, bool returning, bool discard_result,
+                                           bool discard_guard) {
+      const auto &test = *expr.children.front();
+      CheckedOperation op;
+      scopes_.emplace_back();
+      const bool possible = !returning || remember(test, bind_return_test(test)).return_test->possible;
+      if (discard_result && guarded_full_scope(expr)) {
+        if (possible) {
+          const auto &call = *expr.children[1];
+          require_executable_expression(call);
+          // The ignored statement result needs no callee type during extraction.
+          call_full_scope(call);
+        }
+        scopes_.pop_back();
+        extract(*expr.children[2]);
+        return op;
+      }
+      auto after_test = supplied_;
+      CheckedOperation unselected;
+      unselected.type = Type::never;
+      const auto &yes = possible ? extract(*expr.children[1], discard_result) : unselected;
+      scopes_.pop_back();
+      auto after_yes = std::exchange(supplied_, std::move(after_test));
+      scopes_.emplace_back();
+      const auto &no = extract(*expr.children[2], discard_result);
+      scopes_.pop_back();
+      if (no.type == Type::never) supplied_ = std::move(after_yes);
+      else if (yes.type != Type::never)
+        std::erase_if(supplied_, [&](size_t symbol) { return !after_yes.contains(symbol); });
+      if (discard_result || discard_guard) {
+        op.type = yes.type == Type::never && no.type == Type::never ? Type::never : Type::void_type;
+        return op;
+      }
+      expect(yes.type == no.type || yes.type == Type::never || no.type == Type::never,
+             expr.at, "seed needs compatible conditional results");
+      const auto &completes = yes.type == Type::never ? no : yes;
+      const auto &other = yes.type == Type::never ? yes : no;
+      op.type = completes.type;
+      if (completes.view && (other.type == Type::never || (other.view && other.owners == completes.owners))) {
+        if (text_type(op.type) && completes.read_only && completes.owners.size() == 1 &&
+            (other.type == Type::never || other.read_only))
+          preserve_view(op, completes);
+        else if (here_view_result()) {
+          preserve_view(op, completes);
+          if (other.type != Type::never) {
+            op.read_only |= other.read_only;
+            op.targets.insert(other.targets.begin(), other.targets.end());
+          }
+        }
       }
       return op;
     }
@@ -3544,55 +3677,8 @@ class BodyExtraction {
         const bool returning = test.kind == Kind::return_test;
         if (returning && !test.binding.empty() && deferred_binding_limit_ && direct_scope_body() && !result_contract().type)
           return postpone_return_pattern(expr, discard_iteration_result || discard_statement_guard);
-        if (!returning)
-          expect(operand(expr, 0).type == Type::boolean, expr.at, "conditional requires a Boolean operand");
-        scopes_.emplace_back();
-        const bool possible = !returning || remember(test, bind_return_test(test)).return_test->possible;
-        if (discard_iteration_result && guarded_full_scope(expr)) {
-          if (possible) {
-            const auto &call = *expr.children[1];
-            require_executable_expression(call);
-            // The ignored statement result needs no callee type during extraction.
-            call_full_scope(call);
-          }
-          scopes_.pop_back();
-          extract(*expr.children[2]);
-          return op;
-        }
-        auto after_test = supplied_;
-        CheckedOperation unselected;
-        unselected.type = Type::never;
-        const auto &yes = possible ? extract(*expr.children[1], discard_iteration_result) : unselected;
-        scopes_.pop_back();
-        auto after_yes = std::exchange(supplied_, std::move(after_test));
-        scopes_.emplace_back();
-        const auto &no = extract(*expr.children[2], discard_iteration_result);
-        scopes_.pop_back();
-        if (no.type == Type::never) supplied_ = std::move(after_yes);
-        else if (yes.type != Type::never)
-          std::erase_if(supplied_, [&](size_t symbol) { return !after_yes.contains(symbol); });
-        if (discard_iteration_result || discard_statement_guard) {
-          op.type = yes.type == Type::never && no.type == Type::never ? Type::never : Type::void_type;
-          return op;
-        }
-        expect(yes.type == no.type || yes.type == Type::never || no.type == Type::never,
-               expr.at, "seed needs compatible conditional results");
-        const auto &completes = yes.type == Type::never ? no : yes;
-        const auto &other = yes.type == Type::never ? yes : no;
-        op.type = completes.type;
-        if (completes.view && (other.type == Type::never || (other.view && other.owners == completes.owners))) {
-          if (text_type(op.type) && completes.read_only && completes.owners.size() == 1 &&
-              (other.type == Type::never || other.read_only))
-            preserve_view(op, completes);
-          else if (here_view_result()) {
-            preserve_view(op, completes);
-            if (other.type != Type::never) {
-              op.read_only |= other.read_only;
-              op.targets.insert(other.targets.begin(), other.targets.end());
-            }
-          }
-        }
-        return op;
+        if (!returning) require_boolean_condition(expr, operand(expr, 0).type);
+        return bind_conditional_arms(expr, returning, discard_iteration_result, discard_statement_guard);
       }
       case Kind::range_for: {
         const auto &first = operand(expr, 0);
@@ -3780,7 +3866,7 @@ class BodyExtraction {
     };
 
     using BodyBinding = std::variant<std::monostate, ValueContinuation, PendingReturnBindings>;
-    using AppliedValue = std::variant<Local, Type>;
+    using AppliedValue = std::variant<Local, Type, ConditionalStatement>;
 
     static BodyBinding collect_body(BodyExtraction &extraction, size_t id, bool executable) {
       Frame frame(extraction, id, executable);
@@ -3825,6 +3911,10 @@ class BodyExtraction {
         if (!std::holds_alternative<ScopeResultUse>(recipe.inputs))
           add_operation(body.instance, *recipe.site, std::move(values[i]));
       }
+      if (const auto *condition = std::get_if<ConditionalStatement>(&pending.consumer)) {
+        require_boolean_condition(*condition->site, type);
+        return *condition;
+      }
       const auto *local = std::get_if<LocalDeclaration>(&pending.consumer);
       if (!local)
         return bind_scalar_return(body, std::get<ScalarReturn>(pending.consumer), type, continuation.guarded_returns);
@@ -3855,6 +3945,12 @@ class BodyExtraction {
         return frame.finish_callable_block(std::move(operation));
       }
       const auto &pending = continuation.pending;
+      if (const auto *condition = std::get_if<ConditionalStatement>(&applied)) {
+        const bool final = pending.next_statement == frame.form_.body->children.size();
+        auto end = frame.collect_conditional_statement(*condition, final);
+        if (final || end.type == Type::never) return frame.finish_callable_block(std::move(end));
+        return frame.bind_callable_block(pending.next_statement);
+      }
       const auto &local = std::get<LocalDeclaration>(pending.consumer);
       const auto &decl = local.declaration();
       frame.publish_local(decl.at, decl.text, std::get<Local>(applied));
