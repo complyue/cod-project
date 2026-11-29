@@ -5648,8 +5648,9 @@ class BodyExtraction {
         const bool owning_exception = arm->type.kind == Type::exception && arm->owns_exception_result;
         const bool owning = owning_region || owning_exception;
         const bool aggregate = inline_aggregate_type(arm->type);
-        expect(arm->type == Type::void_type || scalar_type(arm->type) || aggregate || owning, state.statement->at,
-               "seed needs void, bits or a prepared owning protected result");
+        const bool native_borrow = native_handle_view(*arm);
+        expect(arm->type == Type::void_type || scalar_type(arm->type) || aggregate || owning || native_borrow,
+               state.statement->at, "seed needs void, bits, a native handle borrow or a prepared owning protected result");
         if (aggregate) {
           takes_payload(program, *arm, arm->type, state.statement->at);
           expect(!arm->mixed_view, state.statement->at, "seed needs a complete value or target for each aggregate arm");
@@ -5666,7 +5667,10 @@ class BodyExtraction {
           else if (aggregate) bind_bits_result(result.type, result);
         } else {
           expect(result.type == arm->type, state.statement->at, "seed needs compatible protected results");
-          if (owning) result.read_only |= arm->read_only;
+          if (owning || native_borrow) result.read_only |= arm->read_only;
+          if (native_borrow)
+            expect(result.owners == arm->owners, state.statement->at,
+                   "protected native handle result requires one common actual owner");
           if (scalar_type(result.type) || aggregate) {
             const bool projects_value = result.scalar_value_join;
             result = join_bits_arms(*state.statement, result, *arm);

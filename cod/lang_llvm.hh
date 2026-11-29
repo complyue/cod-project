@@ -3683,7 +3683,9 @@ class LLVMEmission {
     const bool region = result.operand_type.kind == Type::region && result.operand_type.owned;
     auto *pending_owner = region || result.owns_exception_result ? slot(b_.getPtrTy(), "try.owner") : nullptr;
     if (pending_owner) b_.CreateStore(null_pointer(), pending_owner);
-    auto *saved = keeps_result && !bits && !region
+    auto *native = keeps_result && result.type.kind == Type::native_handle
+        ? slot(native_handle_pair(), "try.native") : nullptr;
+    auto *saved = keeps_result && !bits && !region && !native
         ? slot(read && !aggregate ? scalar_ : static_cast<llvm::Type *>(b_.getPtrTy()), "try.value") : nullptr;
     Control guarded{control_, block("try.completed")};
     control_ = &guarded;
@@ -3709,6 +3711,12 @@ class LLVMEmission {
       if (bits) {
         auto *source = emit_aggregate_source(arm);
         if (reachable()) b_.CreateCall(bits_transfer(result.type), {bits, source});
+        return;
+      }
+      if (native) {
+        // Cleanup can rebind a source handle slot. Retain the selected pair.
+        auto *source = emit_expression(arm, Projection::target);
+        if (reachable()) b_.CreateStore(b_.CreateLoad(native_handle_pair(), source), native);
         return;
       }
       auto *value = aggregate ? emit_expression(arm, Projection::target)
@@ -3765,6 +3773,7 @@ class LLVMEmission {
       if (!exception_destination) throw std::logic_error("owning exception try has no destination");
       b_.CreateStore(owner, exception_destination);
     }
+    if (native) return read ? pack_view(native, expr) : native;
     return bits ? bits : load(saved);
   }
   void emit_group_defer_clause(const Expression &expr, llvm::Value *failure,
