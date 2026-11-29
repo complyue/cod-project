@@ -248,7 +248,12 @@ class BodyExtraction {
     std::optional<size_t> exception_capacity = {};
     const char *missing_field_error = nullptr;
   };
-  using ConstructionOperands = std::variant<PendingFieldWrites, PendingArrayOperands>;
+  struct PendingRegionRoots {
+    std::optional<size_t> capacity = {};
+    std::vector<std::pair<size_t, size_t>> roots;
+    bool complete = false;
+  };
+  using ConstructionOperands = std::variant<PendingFieldWrites, PendingArrayOperands, PendingRegionRoots>;
   struct PreparedConstruction {
     CheckedOperation operation;
     ConstructionOperands operands;
@@ -882,7 +887,7 @@ class BodyExtraction {
       bool guarded;
     };
     struct ConstructedReturn { const Expression *site; Type destination; };
-    struct ExceptionUse {
+    struct OwningConstructionUse {
       const Expression *site;
       const ResultContract *result = nullptr;
       std::optional<HereExit> here_exit = {};
@@ -945,7 +950,7 @@ class BodyExtraction {
       const Expression &operand() const { return *site.range->children[lower ? 1 : 0]; }
     };
     struct PendingValue {
-      std::variant<LocalDeclaration, ScalarReturn, ConstructedReturn, ExceptionUse, ConditionalStatement,
+      std::variant<LocalDeclaration, ScalarReturn, ConstructedReturn, OwningConstructionUse, ConditionalStatement,
                    CaseStatement, CaseGuard, CaseResultDemand,
                    StatementValue, DeferredStatement, RangeBound> consumer;
       std::vector<OperandRecipe> expression;
@@ -2450,54 +2455,96 @@ class BodyExtraction {
       return op;
     }
 
-    CheckedOperation fresh_region(const Expression &expr) {
+    static bool capacity_completes(const CheckedOperation &capacity, const Location &at) {
+      if (capacity.type == Type::never) return false;
+      takes_value(capacity, Type::uint64, at);
+      return true;
+    }
+
+    bool bind_capacity(const Expression &input, ConstructionBinding *binding, std::optional<size_t> &pending) {
+      const BoundOperand source = binding && scalar_recipe_site(input)
+          ? bind_scalar_value(input, binding->recipes) : BoundOperand{&extract(input)};
+      if (const auto *index = std::get_if<size_t>(&source)) {
+        pending = *index;
+        return true;
+      }
+      return capacity_completes(*std::get<const CheckedOperation *>(source), input.at);
+    }
+
+    CheckedOperation fresh_region(const Expression &expr, ConstructionBinding *binding = nullptr) {
       expect(expr.annotation && expr.initializer_block, expr.at,
              "seed needs a named region with explicit root initializers");
       const auto schema = resolve_annotation(*expr.annotation, expr.at);
       const auto &roots = direct_region_roots(declarations(), schema, expr.at);
       auto order = region_initializers(roots, expr);
-      expect(order.size() == roots.fields.size() && std::set(order.begin(), order.end()).size() == order.size(),
-             expr.at, "seed needs one initializer for each region root");
-
-      takes_value(operand(expr, 0), Type::uint64, expr.children.front()->at);
-      const auto items = expr.initializer_items();
-      for (size_t i = 0; i < order.size(); ++i) {
-        const auto &input = *items[i]->children.back();
-        takes_payload(extract(input), roots.fields[order[i]].type, input.at);
-      }
       CheckedOperation op;
       op.type = owned_region_type(schema);
       op.operand_type = schema;
       op.region_initializers = std::move(order);
+
+      PendingRegionRoots pending;
+      if (!bind_capacity(*expr.children.front(), binding, pending.capacity)) return abrupt_place(std::move(op));
+      const auto items = expr.initializer_items();
+      for (size_t i = 0; i < op.region_initializers.size(); ++i) {
+        const auto &input = *items[i]->children.back();
+        const auto &type = roots.fields[op.region_initializers[i]].type;
+        BoundOperand value;
+        if (!binding) value = &extract(input);
+        else if (scalar_type(type) && scalar_recipe_site(input)) value = bind_scalar_value(input, binding->recipes);
+        else value = bind_payload_operand(input, binding->recipes);
+        if (const auto *index = std::get_if<size_t>(&value)) {
+          pending.roots.emplace_back(i, *index);
+        } else {
+          const auto &ready = *std::get<const CheckedOperation *>(value);
+          if (ready.type == Type::never) {
+            if (binding) binding->operands = std::move(pending);
+            return abrupt_place(std::move(op));
+          }
+          takes_payload(ready, type, input.at);
+        }
+      }
+
+      pending.complete = std::set(op.region_initializers.begin(), op.region_initializers.end()).size() == roots.fields.size();
+      if (!pending.capacity && pending.roots.empty())
+        expect(pending.complete, expr.at, "seed needs an initializer for each region root");
+      if (binding) binding->operands = std::move(pending);
       return op;
+    }
+
+    static void require_region_result(const Expression &make, const CheckedOperation &value, const Type &type) {
+      if (value.type != Type::never && value.type != type)
+        fail(make.at, "constructed region does not match the declared root schema");
     }
 
     void prepare_fresh_region_result(const Expression &written, const Type &type) {
       const auto &make = ungrouped_expression(written);
       expect(make.kind == Kind::make_region, make.at, "seed needs a direct fresh region return");
-      if (remember(make, fresh_region(make)).type != type)
-        fail(make.at, "constructed region does not match the declared root schema");
+      require_region_result(make, remember(make, fresh_region(make)), type);
     }
 
-    CheckedOperation bind_region(const Expression &expr) {
+    CheckedOperation finish_region_binding(const Expression &expr, const CheckedOperation &value) {
       expect(!supplied_body() && !in_iteration() && expr.annotation && expr.annotation->owned &&
              expr.annotation->target && expr.children.size() == 1, expr.at,
              "seed needs a fixed lexical owning region declaration");
       const auto schema = resolve_annotation(*expr.annotation->target, expr.at);
-      const auto &initializer = ungrouped_expression(*expr.children.front());
-      expect(initializer.kind == Kind::make_region ||
-             (initializer.kind == Kind::call && !initializer.intrinsic),
-             initializer.at, "seed needs a fresh region or a direct owning region factory");
-      const auto &value = remember(initializer, initializer.kind == Kind::make_region
-          ? fresh_region(initializer) : call(initializer, CallSite::region_binding).value());
-      if (value.type != owned_region_type(schema))
-        fail(initializer.at, "constructed region does not match the declared root schema");
+      require_region_result(*expr.children.front(), value, owned_region_type(schema));
+      if (value.type == Type::never) return abrupt_place();
 
       CheckedOperation op;
       const auto owner = body_.instance.bindings.size() + 1;
       op.region_holder = declare(expr.at, expr.text, value.type, true, expr.read_only, true, owner).place;
       body_.instance.frame.region_controllers.emplace(owner, *op.region_holder);
       return op;
+    }
+
+    CheckedOperation bind_region(const Expression &expr) {
+      const auto &initializer = ungrouped_expression(*expr.children.front());
+      expect(initializer.kind == Kind::make_region ||
+             (initializer.kind == Kind::call && !initializer.intrinsic),
+             initializer.at, "seed needs a fresh region or a direct owning region factory");
+      const auto &value = remember(initializer, initializer.kind == Kind::make_region
+          ? fresh_region(initializer) : call(initializer, CallSite::region_binding).value());
+      return finish_region_binding(expr, value);
     }
 
     CheckedOperation::NativeAcquisition native_acquisition(const Expression &initializer, const Type &declared) {
@@ -3354,16 +3401,9 @@ class BodyExtraction {
         expect(expr.initializer_block && expr.exception_placement != Placement::cause,
                expr.at, "seed needs braced exception construction without a cause");
         if (expr.exception_placement == Placement::capacity) {
-          const auto &capacity = *expr.children.back();
-          const BoundOperand input = binding && scalar_recipe_site(capacity)
-              ? bind_scalar_value(capacity, binding->recipes) : BoundOperand{&extract(capacity)};
-          if (const auto *pending = std::get_if<size_t>(&input))
-            std::get<PendingFieldWrites>(binding->operands).exception_capacity = *pending;
-          else {
-            const auto &value = *std::get<const CheckedOperation *>(input);
-            if (value.type == Type::never) return finish(false);
-            takes_value(value, Type::uint64, capacity.at);
-          }
+          std::optional<size_t> pending;
+          if (!bind_capacity(*expr.children.back(), binding, pending)) return finish(false);
+          if (binding) std::get<PendingFieldWrites>(binding->operands).exception_capacity = pending;
         }
       }
 
@@ -3475,36 +3515,48 @@ class BodyExtraction {
       return finish_exception_binding(expr, exception_source(*expr.children.front()));
     }
 
-    std::optional<ExceptionUse> braced_exception_use(const Expression &expr) const {
-      if (expr.children.size() != 1 ||
-          ungrouped_expression(*expr.children.front()).kind != Kind::make_exception) return {};
-      if (expr.kind == Kind::exception_binding || expr.kind == Kind::raise) return ExceptionUse{&expr};
+    std::optional<OwningConstructionUse> owning_construction_use(const Expression &expr) const {
+      if (expr.children.size() != 1) return {};
+      const auto kind = ungrouped_expression(*expr.children.front()).kind;
+      const bool region = kind == Kind::make_region;
+      if (!region && kind != Kind::make_exception) return {};
+      if (region ? expr.kind == Kind::region_binding
+                 : expr.kind == Kind::exception_binding || expr.kind == Kind::raise)
+        return OwningConstructionUse{&expr};
       if (expr.kind == Kind::return_tail && supplied_group()) return {};
 
+      const auto matches = [&](const ResultContract &result) {
+        return region ? result.owns_region() : result.owns_exception();
+      };
       if (supplied_group() && (expr.kind == Kind::return_value || expr.kind == Kind::break_value)) {
         const auto &outline = *body_.outline;
         const bool returns = expr.kind == Kind::return_value;
         const auto &result = returns ? extraction_.bodies_.at(outline.supplier).instance.result : outline.here->break_result;
-        if (result.owns_exception())
-          return ExceptionUse{&expr, &result, returns ? HereExit::return_supplier : HereExit::break_call};
+        if (matches(result))
+          return OwningConstructionUse{&expr, &result, returns ? HereExit::return_supplier : HereExit::break_call};
         return {};
       }
       if (expr.kind == Kind::return_value || expr.kind == Kind::return_tail ||
           (supplied_group() && expr.kind == Kind::continue_value)) {
         const auto &result = result_contract();
-        if (result.owns_exception()) return ExceptionUse{&expr, &result};
+        if (matches(result)) return OwningConstructionUse{&expr, &result};
       }
       return {};
     }
 
-    CheckedOperation finish_exception_use(const ExceptionUse &use, const CheckedOperation &source) {
+    CheckedOperation finish_owning_construction_use(const OwningConstructionUse &use, const CheckedOperation &source) {
       const auto &expr = *use.site;
       if (expr.kind == Kind::raise) return abrupt_place();
+      if (expr.kind == Kind::region_binding) return finish_region_binding(expr, source);
       if (!use.result) return finish_exception_binding(expr, source);
-      check_exception_source(*expr.children.front(), source, *use.result->type, use.result->read_only);
-      if (source.type == Type::never) return abrupt_place();
+      if (use.result->owns_region()) require_region_result(*expr.children.front(), source, *use.result->type);
+      else {
+        check_exception_source(*expr.children.front(), source, *use.result->type, use.result->read_only);
+        if (source.type == Type::never) return abrupt_place();
+      }
+      // A region transfer still uses the region emitter for an abrupt constructor.
       auto operation = value_return(*use.result->type);
-      operation.owns_exception_result = true;
+      operation.owns_exception_result = use.result->owns_exception();
       operation.here_exit = use.here_exit;
       return operation;
     }
@@ -3908,7 +3960,7 @@ class BodyExtraction {
       require_executable_expression(expr);
       const auto before = recipes.size();
       ConstructionBinding binding{recipes};
-      auto construction = make(expr, target, &binding);
+      auto construction = expr.kind == Kind::make_region ? fresh_region(expr, &binding) : make(expr, target, &binding);
       return finish_construction(expr, std::move(construction), std::move(binding), before);
     }
 
@@ -4586,13 +4638,14 @@ class BodyExtraction {
           break;
         }
         if (pause)
-          if (const auto use = braced_exception_use(item)) {
+          if (const auto use = owning_construction_use(item)) {
             require_executable_expression(item);
             std::vector<OperandRecipe> recipes;
             const auto &input = ungrouped_expression(*item.children.front());
-            const auto source = bind_braced_exception(input, recipes);
+            const auto source = input.kind == Kind::make_region
+                ? bind_construction(input, AggregateTarget::object, recipes) : bind_braced_exception(input, recipes);
             if (const auto *ready = std::get_if<const CheckedOperation *>(&source)) {
-              op = remember(item, finish_exception_use(*use, **ready));
+              op = remember(item, finish_owning_construction_use(*use, **ready));
               if (op.type == Type::never) break;
               continue;
             }
@@ -5196,7 +5249,7 @@ class BodyExtraction {
     struct CompletedCaseSubject { CaseStatement selection; Type type; };
     struct CompletedCaseGuard { bool abrupt; };
     struct CompletedCaseResult { CaseResult result; };
-    using AppliedValue = std::variant<Local, const CheckedOperation *, Type, ExceptionUse, CompletedConditionalTest,
+    using AppliedValue = std::variant<Local, const CheckedOperation *, Type, OwningConstructionUse, CompletedConditionalTest,
                                       StatementValue, DeferredStatement, CompletedRangeBound,
                                       CompletedCaseSubject, CompletedCaseGuard, CompletedCaseResult>;
 
@@ -5272,8 +5325,8 @@ class BodyExtraction {
           if (const auto *fields = std::get_if<PendingFieldWrites>(&construction->operands)) {
             if (fields->exception_capacity) {
               const auto &capacity = values.at(*fields->exception_capacity).operation;
-              if (capacity.type == Type::never) operation = abrupt_place(std::move(operation));
-              else takes_value(capacity, Type::uint64, site.children.back()->at);
+              if (!capacity_completes(capacity, site.children.back()->at))
+                operation = abrupt_place(std::move(operation));
             }
             if (std::ranges::any_of(fields->writes, [&](size_t field) {
                   return values.at(field).operation.type == Type::never;
@@ -5281,6 +5334,25 @@ class BodyExtraction {
               operation = abrupt_place(std::move(operation));
             if (operation.type != Type::never && fields->missing_field_error)
               implementation_gap(site.at, fields->missing_field_error);
+          } else if (const auto *region = std::get_if<PendingRegionRoots>(&construction->operands)) {
+            const bool capacity_abrupt = region->capacity &&
+                !capacity_completes(values.at(*region->capacity).operation, site.children.front()->at);
+            if (capacity_abrupt) operation = abrupt_place(std::move(operation));
+            else {
+              const auto &roots = program.schemas.at(operation.operand_type.identity).fields;
+              const auto items = site.initializer_items();
+              for (const auto &[written, input] : region->roots) {
+                const auto &root = values.at(input).operation;
+                if (root.type == Type::never) {
+                  operation = abrupt_place(std::move(operation));
+                  break;
+                }
+                takes_payload(program, root, roots[operation.region_initializers[written]].type,
+                              items[written]->children.back()->at);
+              }
+              if (operation.type != Type::never)
+                expect(region->complete, site.at, "seed needs an initializer for each region root");
+            }
           } else {
             const auto &operands = std::get<PendingArrayOperands>(construction->operands);
             if (operands.length && check_array_operand(program, values.at(*operands.length).operation, Type::uint64,
@@ -5330,7 +5402,7 @@ class BodyExtraction {
       if (const auto *returned = std::get_if<ConstructedReturn>(&pending.consumer))
         return bind_constructed_return(extraction.declarations_.declarations_, body, *returned,
                                        body.instance.operations.at(pending.expression.back().site));
-      if (const auto *use = std::get_if<ExceptionUse>(&pending.consumer)) return *use;
+      if (const auto *use = std::get_if<OwningConstructionUse>(&pending.consumer)) return *use;
       const auto *local = std::get_if<LocalDeclaration>(&pending.consumer);
       if (!local) {
         const auto &contract = continuation.context.sealed_result_ ? *continuation.context.sealed_result_ : body.instance.result;
@@ -5373,9 +5445,9 @@ class BodyExtraction {
       const auto &pending = continuation.pending;
       const auto &cursor = frame.blocks_.back();
       const bool final = cursor.next_statement == cursor.block->children.size();
-      if (const auto *use = std::get_if<ExceptionUse>(&applied)) {
+      if (const auto *use = std::get_if<OwningConstructionUse>(&applied)) {
         const auto &source = frame.body_.instance.operations.at(pending.expression.back().site);
-        const auto &result = frame.remember(*use->site, frame.finish_exception_use(*use, source));
+        const auto &result = frame.remember(*use->site, frame.finish_owning_construction_use(*use, source));
         if (final || result.type == Type::never) return frame.collect_blocks(frame.statement_result(result, final));
         return frame.collect_blocks();
       }

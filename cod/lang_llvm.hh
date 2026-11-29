@@ -1659,7 +1659,8 @@ class LLVMEmission {
       else scope.actions.push_back({&expr, nullptr});
       return;
     }
-    if (expr.kind == K::region_binding) {
+    if (expr.kind == K::region_binding && checked_.operations->contains(&expr) &&
+        checked_.at(&expr).type != Type::never) {
       auto *layout = llvm::StructType::get(context_, {cleanup_header_, b_.getPtrTy()});
       scope.actions.push_back({&expr, layout, {}, slot(layout, "region.cleanup"), {}, true});
       return;
