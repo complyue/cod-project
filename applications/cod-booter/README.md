@@ -668,7 +668,9 @@ Both source commands check `ModuleCompiler`'s calls to `analyze_bound_operands` 
 
 The completed `ModuleCompiler.compile_bound_commands` interface also covers the readonly `SuppliedViews` loan, four initialized writable tables and two initialized writable records. It preserves each formal's nominal type and owner role through source-preserving renames. The defining visit checks lowering and command initialization before publishing the interface.
 
-The unchanged booter entry now passes the `compile_bound_commands` call in `ModuleGraph.compile_graph_unit` on both source commands. `ModuleGraph` checks `prepare_module_calls`, `prepare_constructor_cases`, `check_declared_expressions` and the imported `report_graph_rejection`. The full entry next stops at the `discover_declaration_demand` import. Completion of the actual `@followDependency` body remains open.
+Both source commands read the completed `DeclarationDemand.discover_declaration_demand` interface. The writable `DeclarationDemands` table and `UInt64` diagnostic place retain their access and owner roles alongside the nominal readonly inputs. The defining visit accounts for checked generic deque operations, including allocation failure after a push is entered. Failure preparing an argument precedes that allocation.
+
+The unchanged booter entry passes `compile_bound_commands` in `ModuleGraph.compile_graph_unit` on both source commands. In `check_graph_exception_body` it passes declaration demand and operand checking, then stops at the `collect_text_outcomes` import. Completion of the actual `@followDependency` body remains open.
 
 ### Readonly queries
 
