@@ -696,6 +696,7 @@ class BodyExtraction {
   };
 
   const Declarations &declarations_;
+  const bool bounds_checks_;
   NominalLayouts nominal_layouts_;
   const std::map<size_t, Type> reference_targets_;
   std::map<size_t, size_t> selected_;
@@ -724,8 +725,9 @@ class BodyExtraction {
   std::vector<AmbientCall> ambient_calls_;
   size_t generated_methods_ = 0;
 
-  explicit BodyExtraction(Declarations &declarations)
-      : declarations_(declarations), nominal_layouts_(declarations.declarations_, declarations.members_),
+  explicit BodyExtraction(Declarations &declarations, bool bounds_checks)
+      : declarations_(declarations), bounds_checks_(bounds_checks),
+        nominal_layouts_(declarations.declarations_, declarations.members_),
         reference_targets_(singleton_reference_targets(declarations.declarations_)) {}
 
   static std::map<size_t, Type> singleton_reference_targets(const CheckedProgram &program) {
@@ -4806,6 +4808,13 @@ class BodyExtraction {
       return place;
     }
 
+    IndexedPlace prepare_index(const Expression &expr, CheckedOperation place, const CheckedOperation &value) {
+      place = finish_index_operand(declarations(), expr, std::move(place), value);
+      if (place.type != Type::never && extraction_.bounds_checks_)
+        record_exception_departure(ExceptionCategory::index_out_of_bounds);
+      return {std::move(place), {}};
+    }
+
     IndexedPlace bind_indexed_place(const Expression &expr, std::vector<OperandRecipe> *recipes = nullptr) {
       const bool writing = expr.kind == Kind::call;
       confirm_intrinsic(expr, writing ? expr.text : "[]");
@@ -4825,18 +4834,25 @@ class BodyExtraction {
         expect(!op.read_only, expr.at, "indexed transfer needs a writable array view");
         op.read_only = true;
       }
+      // The base is checked before the index, and an indexed write checks
+      // its complete destination before any source preparation.
+      if (array.targets.contains(null_target)) record_exception_departure(ExceptionCategory::null_pointer);
 
       const auto &selector = *expr.children[1];
       if (recipes && scalar_recipe_site(selector)) {
         const auto value = bind_scalar_value(selector, *recipes);
-        if (const auto *pending = std::get_if<size_t>(&value)) return {std::move(op), *pending};
-        return {finish_index_operand(declarations(), expr, std::move(op), *std::get<const CheckedOperation *>(value)), {}};
+        if (const auto *pending = std::get_if<size_t>(&value)) {
+          record_open_replay_departure();
+          return {std::move(op), *pending};
+        }
+        return prepare_index(expr, std::move(op), *std::get<const CheckedOperation *>(value));
       }
       if (implicit_scope_call(selector)) {
         prepare_scope_value(selector, shape.index);
+        record_open_replay_departure();
         return {std::move(op), {}};
       }
-      return {finish_index_operand(declarations(), expr, std::move(op), extract(selector)), {}};
+      return prepare_index(expr, std::move(op), extract(selector));
     }
 
     BoundOperand bind_indexed_read(const Expression &expr, std::vector<OperandRecipe> &recipes) {
@@ -8470,16 +8486,22 @@ class BodyExtraction {
       if (replay_reachable()) record_replay_departure({ReplayCompletion::open}, {});
     }
 
+    void record_exception_departure(ExceptionCategory category) {
+      if (replay_departures_)
+        record_replay_departure({ReplayCompletion::thrown, exception_id(category)}, replay_paths_);
+    }
+
     // These operations add no exceptional edge beyond those of their
     // already prepared operands. Other operations keep an open completion.
     bool replay_has_no_extra_exit(const Expression &expr, const CheckedOperation &op) const {
       switch (expr.kind) {
       case Kind::integer: case Kind::real: case Kind::boolean:
       case Kind::block: case Kind::grouped: case Kind::conditional: case Kind::try_scope:
-      case Kind::effect_group: case Kind::pointer_group:
+      case Kind::effect_group: case Kind::pointer_group: case Kind::index:
         return true;
       case Kind::name:
-        return scalar_type(op.type) && !op.nullable_view;
+        return (scalar_type(op.type) && !op.nullable_view) ||
+               (op.type.kind == Type::array && !op.targets.contains(null_target));
       case Kind::symbol: case Kind::touch:
         return op.symbol && !declarations().symbols.at(*op.symbol).reference &&
                (expr.kind == Kind::touch || scalar_type(op.type));
@@ -8500,6 +8522,15 @@ class BodyExtraction {
 
     void observe_replay_completion(const Expression &expr, const CheckedOperation &op) {
       if (!replay_departures_) return;
+      if (expr.kind == Kind::call && op.builtin == BuiltinOperation::array_transfer) {
+        if (op.type != Type::never && inline_aggregate_type(op.type)) {
+          const auto source = body_.instance.operations.find(expr.children[2].get());
+          if (source == body_.instance.operations.end()) record_open_replay_departure();
+          else if (source->second.view && source->second.targets.contains(null_target))
+            record_exception_departure(ExceptionCategory::null_pointer);
+        }
+        return;
+      }
       if (expr.kind == Kind::raise && expr.annotation && nominal_exception(op.operand_type) &&
           !op.invokes_exception_initializer && expr.initializer_items().empty() &&
           expr.exception_placement == Expression::ExceptionPlacement::default_region) {
@@ -10175,8 +10206,8 @@ class BodyExtraction {
   }
 
 public:
-  static ExecutableProgram bind(Declarations declarations) {
-    BodyExtraction extraction(declarations);
+  static ExecutableProgram bind(Declarations declarations, bool bounds_checks) {
+    BodyExtraction extraction(declarations, bounds_checks);
     auto early_results = extraction.extract();
     const auto executable = extraction.bodies_.size();
     const auto emitted_plans = extraction.handlers_.size();

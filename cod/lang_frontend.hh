@@ -115,7 +115,7 @@ public:
       if (!diagnostics.complete()) return result;
       auto declarations = ModuleBinder::bind_module_declarations(std::move(parsed.source_), diagnostics);
       if (!declarations || promotes_warning(diagnostics)) return result;
-      const auto executable = seed::BodyExtraction::bind(std::move(*declarations));
+      const auto executable = seed::BodyExtraction::bind(std::move(*declarations), bounds_checks_);
       emit(result, executable.program(), executable.source(), emit_text, emit_bitcode, emit_providers);
     } catch (const LocatedFailure &failure) {
       retain_failure(diagnostics, failure);
