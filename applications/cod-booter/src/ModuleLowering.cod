@@ -10,7 +10,7 @@ using "./ParserStorage.cod" {
     ExprNodes, len as syntax_len, published_syntax_id, no_node,
     inspect_assignment, AssignmentSites, inspect_augmented_transfer, AugmentedTransferSites,
     inspect_construction, ConstructionSites,
-    syntax_first, SequenceEntry, inspect_sequence_entry, first_sequence_entry, block_tail,
+    syntax_first, SequenceEntry, inspect_sequence_entry, first_sequence_entry, signature_formals, block_tail,
     DirectCallSites, inspect_invocation, DeferSites, inspect_defer, first_module_item, SequenceSyntax,
     inspect_callable, CallableSites,
     FormalSites, inspect_formal, inspect_case_arm, CaseArmSites, ArithmeticOperation, ComparisonRelation,
@@ -55,7 +55,7 @@ using "./ParserStorage.cod" LiteralRange { EmptyLiteralRange, NonemptyLiteralRan
 using "./ParserInput.cod" ParseResult;
 using "./ModuleExportStorage.cod" ModuleInterfaces;
 using "./NameResolution.cod" { NameBindings, NameWork, exception_binding, builtin_void };
-using "./NativeDeclarations.cod" { SuppliedViews, signature_formals };
+using "./NativeDeclarations.cod" SuppliedViews;
 using "./HereObjectPlan.cod" {
     HereObjectSites, HereObjectSite, has_here_formals, collect_here_objects,
     HereObjectOperation { OrdinaryObjectSite, HereLaunch, HereEnter, HereOperand, HereOutline,
@@ -2162,8 +2162,7 @@ func formal_owner_word(facts:const OperandFacts in F, formal:UInt64) -> UInt64 w
 
 func callable_parameters(nodes:const ExprNodes in N, tree:const ParseResult in T, signature:UInt64,
                            first:UInt64 in R) -> bool where {const owner N, const owner T, owner R} {
-    ref head = make UInt64 { no_node() };
-    return signature_formals(nodes, tree.revision, tree.used, signature, head, first)
+    return signature_formals(nodes, tree.revision, tree.used, signature, first)
 }
 
 func formal_count(links:const NameWork in L, facts:const OperandFacts in F, first:UInt64, used:UInt64) -> UInt64

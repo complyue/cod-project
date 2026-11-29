@@ -1658,6 +1658,17 @@ export func find_signature_clause(nodes:const ExprNodes in N, revision:UInt64, u
     return false;
 }
 
+export func signature_formals(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, signature:UInt64,
+                              first:UInt64 in F) -> bool where {const owner N, owner F} {
+    val head <- no_node();
+    ref sites = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
+    };
+    return find_signature_clause(nodes, revision, used, signature, SignatureHead:SignatureSyntax, head) &&
+        inspect_signature(nodes, revision, used, head, sites) == (SignatureHead:SignatureSyntax) &&
+        first_sequence_entry(nodes, revision, used, sites.parameter_tail, FormalSequence:SequenceSyntax, first)
+}
+
 export func omits_callable_result(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, signature:UInt64)
     -> bool where {const owner N} {
     ref clause = make UInt64 { no_node() };

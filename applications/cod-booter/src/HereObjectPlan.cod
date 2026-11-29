@@ -1,7 +1,7 @@
 using "./ParserInput.cod" ParseResult;
 using "./ParserStorage.cod" {
     ExprNodes, no_node, is_here_formal, direct_invocation, DirectCallSites,
-    CallableSites, inspect_callable, first_sequence_entry,
+    CallableSites, inspect_callable, first_sequence_entry, signature_formals,
     HereSites, inspect_here_invocation, inspect_here_actual,
     name_syntax,
     DirectInvocationSyntax { DirectInvocationReady },
@@ -14,7 +14,7 @@ using "./NameResolution.cod" {
     NameBindings, NameWork, local_binding, formal_binding, loop_index, here_receiver_binding,
 };
 using "./NativeDeclarations.cod" {
-    SuppliedViews, HereContract, inspect_here_contract, signature_formals,
+    SuppliedViews, HereContract, inspect_here_contract,
     SuppliedView { OrdinaryHereCall, OrdinaryHereArgument, OrdinaryHereInvocation,
         OrdinaryHereBody, OrdinaryHereWrapper, OrdinaryHereReceiver },
 };
@@ -90,7 +90,11 @@ func formal_order(links:const NameWork in L, map:HereArgumentMap in M, here:Here
         if (formal == no_node()) return head;
         actual <- map[formal];
         if (actual >= used) return no_node();
-        if (previous == no_node()) { head <- actual } else { (here[previous].next <- actual):void };
+        if (previous == no_node()) {
+            (head <- actual):void
+        } else {
+            (here[previous].next <- actual):void
+        };
         map[formal] <- no_node();
         previous <- actual;
         formal <- links[formal].next;
@@ -149,13 +153,12 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
     ref mapping = make HereArgumentMap(used, no_node());
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     ref parameters = make UInt64 { no_node() };
-    ref head = make UInt64 { no_node() };
     for (at in 0u64 .. used) {
         case views[at] of {
             OrdinaryHereCall { val definition <- definition, } -> {
                 if (direct_invocation(nodes, revision, used, at, direct) != DirectInvocationReady ||
                     inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable ||
-                    !signature_formals(nodes, revision, used, callable.signature, head, parameters) ||
+                    !signature_formals(nodes, revision, used, callable.signature, parameters) ||
                     !first_sequence_entry(nodes, revision, used, direct.arguments, ArgumentSequence, first))
                     return at;
                 wrapper <- trailing_sites[at];
