@@ -2881,6 +2881,7 @@ class LLVMEmission {
   struct SavedEffect {
     size_t symbol;
     llvm::Value *value;
+    llvm::Value *present = nullptr;
   };
   using SavedEffects = std::vector<SavedEffect>;
   SavedEffects save_effects(const std::vector<const Expression *> &expressions) {
@@ -2894,7 +2895,19 @@ class LLVMEmission {
     return saved;
   }
   void restore_effects(const SavedEffects &saved) {
-    for (const auto &effect : saved) b_.CreateStore(effect.value, symbols_.at(effect.symbol));
+    for (const auto &effect : saved) {
+      if (!effect.present) {
+        b_.CreateStore(effect.value, symbols_.at(effect.symbol));
+        continue;
+      }
+      auto *restore = block("scoped.replay.restore");
+      auto *next = block("scoped.replay.restored");
+      b_.CreateCondBr(effect.present, restore, next);
+      b_.SetInsertPoint(restore);
+      b_.CreateStore(effect.value, symbols_.at(effect.symbol));
+      b_.CreateBr(next);
+      b_.SetInsertPoint(next);
+    }
   }
   llvm::Value *finish_effect(const CheckedOperation &effect, llvm::Value *value) {
     if (effect.publishes_effect) b_.CreateStore(value, symbols_.at(*effect.symbol));
@@ -3134,6 +3147,34 @@ class LLVMEmission {
     b_.CreateStore(record, scope_->head);
     return empty_scalar();
   }
+  llvm::Value *replay_presence(const std::set<ReplayCondition> &conditions) {
+    auto *present = block("scoped.capture.present");
+    auto *ready = block("scoped.capture.decided");
+    for (const auto &term : conditions) {
+      auto *next = block("scoped.capture.next.condition");
+      for (const auto test : term) {
+        auto *record = b_.CreateLoad(b_.getPtrTy(), symbols_.at(test.symbol), "scoped.capture.selector");
+        auto *selected = block("scoped.capture.select");
+        b_.CreateCondBr(b_.CreateIsNotNull(record), selected, next);
+        b_.SetInsertPoint(selected);
+        auto *ordinal = b_.CreateLoad(b_.getInt64Ty(), record, "scoped.capture.ordinal");
+        auto *matched = block("scoped.capture.matched");
+        b_.CreateCondBr(b_.CreateICmpEQ(ordinal, integer(test.plan)), matched, next);
+        b_.SetInsertPoint(matched);
+      }
+      b_.CreateBr(present);
+      b_.SetInsertPoint(next);
+    }
+    auto *absent = b_.GetInsertBlock();
+    b_.CreateBr(ready);
+    b_.SetInsertPoint(present);
+    b_.CreateBr(ready);
+    b_.SetInsertPoint(ready);
+    auto *result = b_.CreatePHI(b_.getInt1Ty(), 2, "scoped.capture.enabled");
+    result->addIncoming(b_.getFalse(), absent);
+    result->addIncoming(b_.getTrue(), present);
+    return result;
+  }
   llvm::StructType *scoped_effect_layout(const ScopedHandlerPlan &plan) {
     std::vector<llvm::Type *> fields{b_.getInt64Ty()};
     if (plan.target.kind == ScopedHandlerTarget::frame) {
@@ -3147,6 +3188,10 @@ class LLVMEmission {
     }
     for (const auto symbol : plan.replay)
       fields.push_back(symbols_.at(symbol)->getValueType());
+    for (const auto &[symbol, conditions] : plan.conditional_replay) {
+      fields.push_back(b_.getInt1Ty());
+      fields.push_back(symbols_.at(symbol)->getValueType());
+    }
     return llvm::StructType::get(context_, fields);
   }
   llvm::Value *install_scoped_effect(const Expression &expr, const CheckedOperation &operation) {
@@ -3179,6 +3224,19 @@ class LLVMEmission {
       auto *saved = b_.CreateLoad(binding->getValueType(), binding, "scoped.replay.capture");
       b_.CreateStore(saved, b_.CreateStructGEP(layout, record, field++));
     }
+    for (const auto &[symbol, conditions] : plan.conditional_replay) {
+      auto *present = replay_presence(conditions);
+      b_.CreateStore(present, b_.CreateStructGEP(layout, record, field++));
+      auto *capture = block("scoped.capture.binding");
+      auto *next = block("scoped.capture.complete");
+      b_.CreateCondBr(present, capture, next);
+      b_.SetInsertPoint(capture);
+      auto *binding = symbols_.at(symbol);
+      auto *saved = b_.CreateLoad(binding->getValueType(), binding, "scoped.replay.capture");
+      b_.CreateStore(saved, b_.CreateStructGEP(layout, record, field++));
+      b_.CreateBr(next);
+      b_.SetInsertPoint(next);
+    }
     if (field != layout->getNumElements()) throw std::logic_error("invalid scoped effect activation layout");
     b_.CreateStore(integer(id), b_.CreateStructGEP(layout, record, 0));
     b_.CreateStore(record, symbols_.at(*operation.symbol));
@@ -3189,7 +3247,7 @@ class LLVMEmission {
                                     llvm::Value *destination) {
     auto *layout = scoped_effect_layout(plan);
     const auto &replay = plan.replay;
-    const auto inputs = layout->getNumElements() - replay.size();
+    const auto inputs = layout->getNumElements() - replay.size() - 2 * plan.conditional_replay.size();
     for (unsigned field = 1; field < inputs; ++field)
       arguments.push_back(b_.CreateLoad(layout->getElementType(field), b_.CreateStructGEP(layout, record, field)));
     if (destination) arguments.push_back(destination);
@@ -3202,6 +3260,25 @@ class LLVMEmission {
         previous.push_back({symbol, b_.CreateLoad(type, binding, "scoped.replay.previous")});
         auto *saved = b_.CreateLoad(type, b_.CreateStructGEP(layout, record, field++));
         b_.CreateStore(saved, binding);
+      }
+      for (const auto &[symbol, conditions] : plan.conditional_replay) {
+        auto *binding = symbols_.at(symbol);
+        auto *type = binding->getValueType();
+        auto *present = b_.CreateLoad(b_.getInt1Ty(), b_.CreateStructGEP(layout, record, field++));
+        auto *absent = b_.GetInsertBlock();
+        auto *overlay = block("scoped.replay.overlay");
+        auto *next = block("scoped.replay.applied");
+        b_.CreateCondBr(present, overlay, next);
+        b_.SetInsertPoint(overlay);
+        auto *prior = b_.CreateLoad(type, binding, "scoped.replay.previous");
+        auto *saved = b_.CreateLoad(type, b_.CreateStructGEP(layout, record, field++));
+        b_.CreateStore(saved, binding);
+        b_.CreateBr(next);
+        b_.SetInsertPoint(next);
+        auto *value = b_.CreatePHI(type, 2);
+        value->addIncoming(llvm::PoisonValue::get(type), absent);
+        value->addIncoming(prior, overlay);
+        previous.push_back({symbol, value, present});
       }
     }
     // The raw outcome returns after the selected body's cleanup has run.
@@ -5848,8 +5925,14 @@ public:
           const auto &plan = program.handler_plans.at(*operation.installs_handler);
           if (plan.target.kind == ScopedHandlerTarget::frame)
             retain_method(program.instances.at(plan.target.id).method);
-          if (operation.publishes_effect)
+          if (operation.publishes_effect) {
             used_symbols.insert(plan.replay.begin(), plan.replay.end());
+            for (const auto &[symbol, conditions] : plan.conditional_replay) {
+              used_symbols.insert(symbol);
+              for (const auto &term : conditions)
+                for (const auto test : term) used_symbols.insert(test.symbol);
+            }
+          }
         }
         if (operation.invokes_handler)
           for (const auto &arm : operation.invokes_handler->arms)

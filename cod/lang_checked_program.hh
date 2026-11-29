@@ -521,9 +521,17 @@ struct ScopedHandlerTarget {
   size_t id;
 };
 
+struct ReplaySelector {
+  size_t symbol, plan;
+  auto operator<=>(const ReplaySelector &) const = default;
+};
+using ReplayCondition = std::vector<ReplaySelector>;
+using ConditionalReplay = std::map<size_t, std::set<ReplayCondition>>;
+
 struct ScopedHandlerPlan {
   ScopedHandlerTarget target;
   std::set<size_t> replay;
+  ConditionalReplay conditional_replay;
 };
 
 struct CheckedSymbol {

@@ -35,15 +35,102 @@ struct BodyDependencies {
     std::set<size_t> allocations;
     Bindings replay;
     const Location *unbound_replay = nullptr;
+    ConditionalReplay conditional_replay = {};
+  };
+  struct ReplayInput {
+    Bindings supplied;
+    std::map<size_t, size_t> local = {};
+    const Location *at = nullptr;
+    bool opaque = false;
   };
   struct ReplayEdge {
     size_t caller;
-    Bindings supplied;
+    ReplayInput input;
+    std::optional<ReplaySelector> selector = {};
   };
+  std::vector<Bindings> selector_writes;
+
   std::vector<Requirements> direct;
   std::map<Role, std::vector<Role>> allocating_callers;
   std::vector<std::vector<ReplayEdge>> replay_callers;
   std::map<size_t, size_t> family_nodes;
+
+  // A term keeps its first-test order so a dependent selector is never read
+  // before the leading selector that makes it relevant.
+  static bool add_test(ReplayCondition &term, ReplaySelector test) {
+    const auto prior = std::ranges::find(term, test.symbol, &ReplaySelector::symbol);
+    if (prior != term.end()) return prior->plan == test.plan;
+    term.push_back(test);
+    return true;
+  }
+
+  void complete_replay(std::vector<Requirements> &result) const {
+    struct Use {
+      size_t node, symbol;
+      ReplayCondition term;
+      const Location *at;
+    };
+    std::vector<Use> pending;
+    std::map<std::pair<size_t, size_t>, const Location *> unresolved;
+    for (size_t node = 0; node < replay_callers.size(); ++node)
+      for (const auto symbol : direct[node].replay) pending.push_back({node, symbol, {}, nullptr});
+    for (size_t next = 0; next < pending.size(); ++next) {
+      // New facts may grow pending while applying these frozen edges.
+      const auto use = pending[next];
+      if (!use.term.empty() && result[use.node].replay.contains(use.symbol)) continue;
+      for (const auto &edge : replay_callers[use.node]) {
+        const auto &input = edge.input;
+        auto &out = result[edge.caller];
+        if (input.supplied.contains(use.symbol) || out.replay.contains(use.symbol)) continue;
+
+        ReplayCondition term;
+        if (edge.selector) term.push_back(*edge.selector);
+        bool possible = true;
+        bool unknown = false;
+        for (const auto test : use.term) {
+          if (const auto local = input.local.find(test.symbol); local != input.local.end()) {
+            if (local->second != test.plan) {
+              possible = false;
+              break;
+            }
+          } else if (input.opaque || selector_writes[edge.caller].contains(test.symbol)) {
+            unknown = true;
+          } else if (!add_test(term, test)) {
+            possible = false;
+            break;
+          }
+        }
+        if (!possible) continue;
+        const auto at = input.at ? input.at : use.at;
+        if (unknown) {
+          unresolved.try_emplace({edge.caller, use.symbol}, at);
+          continue;
+        }
+        if (term.empty()) {
+          out.replay.insert(use.symbol);
+          out.conditional_replay.erase(use.symbol);
+        } else if (!out.conditional_replay[use.symbol].insert(term).second) {
+          continue;
+        }
+        pending.push_back({edge.caller, use.symbol, std::move(term), at});
+      }
+    }
+
+    for (const auto &[key, at] : unresolved) {
+      const auto [node, symbol] = key;
+      auto &row = result[node];
+      if (!row.replay.contains(symbol) && !row.unbound_replay) row.unbound_replay = at;
+    }
+    std::vector<size_t> open;
+    for (size_t body = 0; body < replay_callers.size(); ++body)
+      if (result[body].unbound_replay) open.push_back(body);
+    for (size_t next = 0; next < open.size(); ++next)
+      for (const auto &edge : replay_callers[open[next]])
+        if (!result[edge.caller].unbound_replay) {
+          result[edge.caller].unbound_replay = result[open[next]].unbound_replay;
+          open.push_back(edge.caller);
+        }
+  }
 
   std::vector<Requirements> complete() const {
     auto result = direct;
@@ -57,26 +144,8 @@ struct BodyDependencies {
         if (result[body].allocations.insert(role).second) roles.emplace_back(body, role);
     }
 
-    // Replay follows even edges that supply an allocator locally. Process
-    // each newly demanded (body, binding) once, without a body visitor.
-    std::vector<size_t> open;
-    std::vector<std::pair<size_t, size_t>> used;
-    for (size_t body = 0; body < replay_callers.size(); ++body) {
-      if (direct[body].unbound_replay) open.push_back(body);
-      for (const auto symbol : direct[body].replay) used.emplace_back(body, symbol);
-    }
-    for (size_t next = 0; next < open.size(); ++next)
-      for (const auto &edge : replay_callers[open[next]])
-        if (!result[edge.caller].unbound_replay) {
-          result[edge.caller].unbound_replay = result[open[next]].unbound_replay;
-          open.push_back(edge.caller);
-        }
-    for (size_t next = 0; next < used.size(); ++next) {
-      const auto [body, symbol] = used[next];
-      for (const auto &edge : replay_callers[body])
-        if (!edge.supplied.contains(symbol) && result[edge.caller].replay.insert(symbol).second)
-          used.emplace_back(edge.caller, symbol);
-    }
+    // Replay follows even edges that supply an allocator locally.
+    complete_replay(result);
     return result;
   }
 };
@@ -85,6 +154,7 @@ class BodyExtraction {
   using Allocator = CheckedOperation::OwnerAllocator;
   using Declarations = ModuleBinder::ModuleDeclarations;
   using SymbolBindings = BodyDependencies::Bindings;
+  using ReplayInput = BodyDependencies::ReplayInput;
 
   struct PendingCallInputs {
     std::vector<CheckedArgument> arguments;
@@ -100,22 +170,22 @@ class BodyExtraction {
     std::unique_ptr<const PendingCallInputs> pending_inputs = {};
     const CheckedFamily *family = nullptr;
     std::optional<size_t> symbolic_family = {};
-    SymbolBindings supplied = {};
+    ReplayInput replay = {};
     std::optional<Type> result_destination = {};
     bool deferred_to_supplier = false;
   };
   struct ReplayCall {
     size_t callee;
-    SymbolBindings supplied;
+    ReplayInput replay;
   };
   struct ReplayFamilyUse {
     size_t family;
-    SymbolBindings supplied;
+    ReplayInput replay;
   };
   struct AmbientCurrentUse {
     const Location *at;
     size_t symbol;
-    SymbolBindings supplied;
+    ReplayInput replay;
   };
   struct Local {
     size_t binding;
@@ -309,7 +379,7 @@ class BodyExtraction {
   struct OperandCall {
     std::variant<OperandMethodFamily, FixedOperandCall> target;
     std::vector<BoundOperand> arguments; // In written evaluation order.
-    SymbolBindings supplied;
+    ReplayInput replay;
     bool deferred_to_supplier = false;
   };
   struct IndexedPlace {
@@ -334,7 +404,7 @@ class BodyExtraction {
   };
   struct TextPolicyCall {
     const CheckedFamily *family;
-    SymbolBindings supplied;
+    ReplayInput replay;
   };
   struct WriteOperands {
     std::variant<size_t, TextDestination> target;
@@ -379,7 +449,7 @@ class BodyExtraction {
     std::vector<size_t> candidates, order;
     std::vector<BoundOperand> arguments;
     std::optional<PreparedMethodLoans> prepared_loans;
-    SymbolBindings supplied;
+    ReplayInput replay;
   };
   struct PendingFieldWrites {
     std::vector<size_t> writes;
@@ -477,6 +547,7 @@ class BodyExtraction {
     std::vector<size_t> ambient_calls;
     std::vector<SymbolBindings> foreign_calls;
     SymbolBindings incoming;
+    SymbolBindings installed_selectors;
     std::optional<Outline> outline;
     bool foreign_release = false;
     bool supplier_foreign_call = false;
@@ -1405,6 +1476,15 @@ class BodyExtraction {
       return deferred && before_iterations_ ? *before_iterations_ : supplied_;
     }
 
+    ReplayInput replay_input(const Location &at, bool deferred = false) const {
+      ReplayInput input{call_supplies(deferred), {}, &at};
+      if (!body_.installed_selectors.empty() && !deferred && !deferred_binding_limit_)
+        for (const auto &scope : scopes_)
+          for (const auto &[symbol, plan] : scope.handlers)
+            if (input.supplied.contains(symbol)) input.local.insert_or_assign(symbol, plan);
+      return input;
+    }
+
     size_t storage(std::string name, const Type &type, size_t owner, bool read_only, bool borrowed,
                    std::optional<size_t> binding = {}) {
       return reserve_storage(body_, std::move(name), type, owner, read_only, borrowed, binding);
@@ -1924,7 +2004,8 @@ class BodyExtraction {
                                  site.definition->supplied_group ? before_iterations_ : std::nullopt};
       const auto target = extraction_.bodies_.size();
       extraction_.add_literal(std::move(outlined), site, contract, offer_owners);
-      body_.replay_calls.push_back({target, call_supplies(deferred)});
+      // A supplied body's receiver can change the selector before invoking it.
+      body_.replay_calls.push_back({target, {call_supplies(deferred), {}, &call.at, true}});
       return {target, {}, {}, {}};
     }
 
@@ -2328,7 +2409,7 @@ class BodyExtraction {
       if (!prepare_independent_arguments(expr, inputs, op)) return op;
       op.callee = id;
       BoundCall edge{&expr, id, {}};
-      edge.supplied = call_supplies(deferred);
+      edge.replay = replay_input(expr.at, deferred);
       body_.calls.push_back(std::move(edge));
       return op;
     }
@@ -2355,7 +2436,7 @@ class BodyExtraction {
       extraction_.add_outline(outline(source), {});
       BoundCall edge{&expr, callee, {}};
       edge.pending_inputs = std::make_unique<PendingCallInputs>();
-      edge.supplied = supplied_;
+      edge.replay = replay_input(expr.at);
       edge.result_destination = std::move(destination);
       body_.calls.push_back(std::move(edge));
       return callee;
@@ -2928,12 +3009,12 @@ class BodyExtraction {
     }
 
     static CheckedOperation apply_text_policy(BodyExtraction &extraction, BoundBody &body, const Expression &expr,
-                                              const CheckedFamily *family, const SymbolBindings &supplied,
+                                              const CheckedFamily *family, const ReplayInput &replay,
                                               CompletedOperand completed) {
       if (completed.method) {
         const auto callee = extraction.demand_direct_body(*completed.method, expr.at, completed.owners->placements);
         BoundCall edge{&expr, callee, std::move(completed.owners->allocators)};
-        edge.supplied = supplied;
+        edge.replay = replay;
         if (family->methods.size() != 1) edge.family = family;
         body.calls.push_back(std::move(edge));
         completed.operation.callee = callee;
@@ -2946,7 +3027,7 @@ class BodyExtraction {
                                       bool initializing = false) {
       auto completed = complete_text_policy(extraction_, extraction_.owner_facts(body_), expr, selected,
           {type, destination_owner, field}, source, form_.kind, initializing);
-      return apply_text_policy(extraction_, body_, expr, selected, supplied_, std::move(completed));
+      return apply_text_policy(extraction_, body_, expr, selected, replay_input(expr.at), std::move(completed));
     }
 
     static void bind_bits_result(const Type &type, CheckedOperation &operation) {
@@ -3100,7 +3181,7 @@ class BodyExtraction {
       const auto callee = extraction_.demand_direct_body(method_id, expr.at, std::move(loans.placements));
       BoundCall edge{&expr, callee, {}};
       edge.deferred_to_supplier = deferred && supplied_group();
-      if (!edge.deferred_to_supplier) edge.supplied = call_supplies(deferred);
+      if (!edge.deferred_to_supplier) edge.replay = replay_input(expr.at, deferred);
       if (selected->methods.size() != 1) edge.family = selected;
       edge.owners = call_allocators(target, loans);
       if (!target.result.type) {
@@ -3277,7 +3358,7 @@ class BodyExtraction {
       const auto target = extraction_.demand_body(*method, expr.at);
       BoundCall edge{&expr, target, {}};
       edge.deferred_to_supplier = deferred && supplied_group();
-      if (!edge.deferred_to_supplier) edge.supplied = call_supplies(deferred);
+      if (!edge.deferred_to_supplier) edge.replay = replay_input(expr.at, deferred);
       edge.symbolic_family = family;
       body_.calls.push_back(std::move(edge));
       op.callee = target;
@@ -3285,13 +3366,14 @@ class BodyExtraction {
     }
 
     CheckedOperation publish_handler(const Expression &expr, size_t id, ScopedHandlerTarget target) {
+      body_.installed_selectors.insert(id);
       const auto plan = extraction_.bind_handler_plan(id, target, executable_);
       if (target.kind == ScopedHandlerTarget::frame) {
         BoundCall edge{&expr, target.id, {}, true};
-        edge.supplied = supplied_;
+        edge.replay = replay_input(expr.at);
         body_.calls.push_back(std::move(edge));
       } else {
-        body_.replay_families.push_back({target.id, supplied_});
+        body_.replay_families.push_back({target.id, replay_input(expr.at)});
         body_.handler_installations.push_back(&expr);
       }
       // Ordinary groups do not restore TLS. A different installation in a
@@ -3366,7 +3448,7 @@ class BodyExtraction {
         if (!prepare_handler_operands(expr, op, false)) return op;
         // Perform uses the selected activation's own bindings. Behave
         // needs its family's requirements under the post-operand bindings.
-        if (expr.kind == Kind::behave) body_.ambient_current_uses.push_back({&expr.at, id, supplied_});
+        if (expr.kind == Kind::behave) body_.ambient_current_uses.push_back({&expr.at, id, replay_input(expr.at)});
         if (executable_)
           body_.ambient_calls.push_back(extraction_.demand_ambient_handler(id, expr, operand_types(op)));
         return op;
@@ -3378,12 +3460,12 @@ class BodyExtraction {
       if (target.kind == ScopedHandlerTarget::frame) {
         if (!prepare_independent_arguments(expr, contract.parameters, op)) return op;
         op.callee = target.id;
-        if (current) body_.replay_calls.push_back({target.id, supplied_});
+        if (current) body_.replay_calls.push_back({target.id, replay_input(expr.at)});
       } else {
         const auto method = prepare_procedure_call(expr, declarations().families.at(target.id), op);
         if (!method) return op;
         op.callee = extraction_.demand_body(*method, expr.at);
-        if (current) body_.replay_families.push_back({target.id, supplied_});
+        if (current) body_.replay_families.push_back({target.id, replay_input(expr.at)});
       }
       return op;
     }
@@ -3819,7 +3901,7 @@ class BodyExtraction {
       if (const auto *pending = std::get_if<size_t>(&source)) {
         const auto index = binding->recipes.size();
         binding->recipes.push_back({&item, PreparedTextInitializer{*pending, owner, first, product_field,
-            {selected, selected ? supplied_ : SymbolBindings{}}}});
+            {selected, selected ? replay_input(item.at) : ReplayInput{}}}});
         std::get<PendingFieldWrites>(binding->operands).writes.push_back(index);
         return true;
       }
@@ -3998,7 +4080,7 @@ class BodyExtraction {
       op.owner_arguments.push_back(owner);
       BoundCall edge{&expr, *op.callee, {}};
       if (const auto allocator = allocator_for(owner)) edge.owners.emplace(0, *allocator);
-      edge.supplied = supplied_;
+      edge.replay = replay_input(expr.at);
       body_.calls.push_back(std::move(edge));
       return op;
     }
@@ -4627,7 +4709,7 @@ class BodyExtraction {
         const auto &source = operand(expr, 1);
         auto completed = complete_text_transfer(extraction_, extraction_.owner_facts(body_), expr, selected,
                                                  *prepared, source, form_.kind);
-        return apply_text_policy(extraction_, body_, expr, selected, supplied_, std::move(completed));
+        return apply_text_policy(extraction_, body_, expr, selected, replay_input(expr.at), std::move(completed));
       }
       // Declared transfer methods in this profile match only text places or
       // records with text sources. Their presence leaves other builtin writes available.
@@ -5324,7 +5406,7 @@ class BodyExtraction {
         BoundCall edge{&expr, callee, {}};
         if (operation.sum_constructor) edge.owners.emplace(0, Allocator{Allocator::lexical});
         else if (input.prepared_loans) edge.owners = input.prepared_loans->allocators;
-        edge.supplied = input.supplied;
+        edge.replay = input.replay;
         body.calls.push_back(std::move(edge));
         operation.callee = callee;
       }
@@ -5336,7 +5418,7 @@ class BodyExtraction {
       auto call = plan_initializer(expr, constructors);
       const auto before = binding ? binding->recipes.size() : 0;
       prepare_initializer(expr, binding, call);
-      call.supplied = supplied_;
+      call.replay = replay_input(expr.at);
       if (binding && binding->recipes.size() != before) {
         std::get<PendingFieldWrites>(binding->operands).initializer = std::move(call);
         return operation;
@@ -5392,7 +5474,7 @@ class BodyExtraction {
       if (invokes_initializer) initializer = plan_exception_initializer(expr, type);
       const auto finish = [&](bool completes) {
         if (initializer) {
-          initializer->supplied = supplied_;
+          initializer->replay = replay_input(expr.at);
           if (binding && binding->recipes.size() != before) {
             std::get<PendingFieldWrites>(binding->operands).initializer = std::move(initializer);
           } else {
@@ -6489,7 +6571,7 @@ class BodyExtraction {
           if (!construction_site(input)) source = bind_scalar_value(input, recipes);
           else if (rebind) source = bind_construction(input, AggregateTarget::object, recipes);
           else source = bind_payload_operand(input, recipes);
-          recipes.push_back({&expr, WriteOperands{*pending, source, {selected, selected ? supplied_ : SymbolBindings{}},
+          recipes.push_back({&expr, WriteOperands{*pending, source, {selected, selected ? replay_input(expr.at) : ReplayInput{}},
                                                   builtin}});
           return recipes.size() - 1;
         }
@@ -6502,9 +6584,9 @@ class BodyExtraction {
             if (const auto *ready = std::get_if<const CheckedOperation *>(&source)) {
               auto completed = complete_text_transfer(extraction_, extraction_.owner_facts(body_), expr, selected,
                                                        *prepared, **ready, form_.kind);
-              return &remember(expr, apply_text_policy(extraction_, body_, expr, selected, supplied_, std::move(completed)));
+              return &remember(expr, apply_text_policy(extraction_, body_, expr, selected, replay_input(expr.at), std::move(completed)));
             }
-            recipes.push_back({&expr, WriteOperands{*prepared, source, {selected, selected ? supplied_ : SymbolBindings{}},
+            recipes.push_back({&expr, WriteOperands{*prepared, source, {selected, selected ? replay_input(expr.at) : ReplayInput{}},
                                                     false}});
             return recipes.size() - 1;
           }
@@ -6820,7 +6902,7 @@ class BodyExtraction {
       auto &operation = completed.operation;
       if (operation.native_call && operation.type != Type::never) {
         const auto &native = extraction.declarations_.declarations_.native_operations.at(*operation.native_call);
-        record_foreign_call(body, native.contract.source->kind, call.deferred_to_supplier, call.supplied);
+        record_foreign_call(body, native.contract.source->kind, call.deferred_to_supplier, call.replay.supplied);
       }
       if (!completed.method) return std::move(operation);
       const auto &methods = std::get<OperandMethodFamily>(call.target);
@@ -6833,7 +6915,7 @@ class BodyExtraction {
       if (completed.owners) edge.owners = std::move(completed.owners->allocators);
       else if (methods.prepared_loans) edge.owners = methods.prepared_loans->allocators;
       edge.deferred_to_supplier = call.deferred_to_supplier;
-      if (!edge.deferred_to_supplier) edge.supplied = call.supplied;
+      if (!edge.deferred_to_supplier) edge.replay = call.replay;
       if (methods.family->methods.size() != 1) edge.family = methods.family;
       body.calls.push_back(std::move(edge));
       operation.callee = callee;
@@ -6927,7 +7009,7 @@ class BodyExtraction {
       }
       if (prepared) prepared->allocators = call_allocators(*exemplar, prepared->loans);
       if (operation && call.deferred_to_supplier) require_supplier_defer_arguments(expr, *operation);
-      if (!call.deferred_to_supplier) call.supplied = call_supplies(deferred);
+      if (!call.deferred_to_supplier) call.replay = replay_input(expr.at, deferred);
       if (std::ranges::any_of(call.arguments, [](const auto &operand) { return std::holds_alternative<size_t>(operand); })) {
         recipes.push_back({&expr, std::move(call)});
         return recipes.size() - 1;
@@ -8324,7 +8406,7 @@ class BodyExtraction {
         else if (const auto *field = std::get_if<PreparedTextInitializer>(&recipe.inputs)) policy = &field->policy;
         if (policy) {
           add_operation(body.instance, *recipe.site, apply_text_policy(extraction, body, *recipe.site,
-              policy->family, policy->supplied, std::move(values[i])));
+              policy->family, policy->replay, std::move(values[i])));
           continue;
         }
         const auto *call = std::get_if<OperandCall>(&recipe.inputs);
@@ -8989,7 +9071,7 @@ class BodyExtraction {
     const auto &site = *outline.here;
     // The supplier's iteration effects end before its full-scope drain.
     if (site.before_supplier_iteration) return *site.before_supplier_iteration;
-    return bodies_.at(outline.supplier).replay_calls.at(site.replay_edge).supplied;
+    return bodies_.at(outline.supplier).replay_calls.at(site.replay_edge).replay.supplied;
   }
 
   void collect_replay_edges(BodyDependencies &graph, size_t executable) {
@@ -9010,9 +9092,9 @@ class BodyExtraction {
       seen[body] = true;
       pending.push_back(body);
     };
-    const auto edge = [&](size_t callee, size_t caller, const SymbolBindings &supplied) {
+    const auto edge = [&](size_t callee, size_t caller, const ReplayInput &input) {
       if (callee >= graph.replay_callers.size()) graph.replay_callers.resize(bodies_.size());
-      graph.replay_callers[callee].push_back({caller, supplied});
+      graph.replay_callers[callee].push_back({caller, input});
       demand(callee);
     };
     const auto &program = declarations_.declarations_;
@@ -9042,21 +9124,23 @@ class BodyExtraction {
       if (id >= executable) Frame::collect_body(*this, id, false);
       auto &body = bodies_[id];
       if (!body.ambient_current_uses.empty()) ambient_callers.push_back(id);
-      for (const auto &call : body.replay_calls) edge(call.callee, id, call.supplied);
+      for (const auto &call : body.replay_calls) edge(call.callee, id, call.replay);
       for (const auto &call : body.replay_families)
-        demand_family(call.family).callers.push_back({id, call.supplied});
+        demand_family(call.family).callers.push_back({id, call.replay});
       for (const auto *site : body.instance.delayed_group_sites) {
         const auto &action = *body.instance.operations.at(site).delayed_supplier_defer;
-        edge(action.instance, body.outline->supplier, supplier_drain_supplies(*body.outline));
+        edge(action.instance, body.outline->supplier,
+             {supplier_drain_supplies(*body.outline), {}, &site->at, true});
       }
       for (const auto &call : body.calls) {
         const auto caller = call.deferred_to_supplier ? body.outline->supplier : id;
-        const auto &supplied = call.deferred_to_supplier ? supplier_drain_supplies(*body.outline) : call.supplied;
+        const auto input = call.deferred_to_supplier
+            ? ReplayInput{supplier_drain_supplies(*body.outline), {}, &call.site->at, true} : call.replay;
         if (call.symbolic_family) {
-          demand_family(*call.symbolic_family).callers.push_back({caller, supplied});
+          demand_family(*call.symbolic_family).callers.push_back({caller, input});
           continue;
         }
-        edge(call.callee, caller, supplied);
+        edge(call.callee, caller, input);
         if (!call.family) continue;
         const auto &selected = method(bodies_[call.callee].instance.method);
         for (const auto member : call.family->methods) {
@@ -9067,7 +9151,7 @@ class BodyExtraction {
             if (!owner.unbound_replay) owner.unbound_replay = &source.source->at;
             continue;
           }
-          edge(select_body(member, source.source->at, true), caller, supplied);
+          edge(select_body(member, source.source->at, true), caller, input);
         }
       }
 
@@ -9081,19 +9165,17 @@ class BodyExtraction {
             foreign_targets.push_back(target);
         for (const auto target : foreign_targets) demand(target);
       }
-      for (const auto &supplied : body.foreign_calls) foreign_callers.push_back({id, supplied});
-      if (body.foreign_release) foreign_callers.push_back({id, {}});
+      for (const auto &supplied : body.foreign_calls) foreign_callers.push_back({id, {supplied, {}, nullptr, true}});
+      if (body.foreign_release) foreign_callers.push_back({id, {{}, {}, nullptr, true}});
       if (body.supplier_foreign_call)
-        foreign_callers.push_back({body.outline->supplier, supplier_drain_supplies(*body.outline)});
+        foreign_callers.push_back({body.outline->supplier, {supplier_drain_supplies(*body.outline), {}, nullptr, true}});
     }
     // Include installations found in replay-only bodies. At this point
     // every such installation's capture edge has already visited its target.
-    std::map<size_t, std::optional<ScopedHandlerTarget>> current_views;
+    std::map<size_t, std::vector<size_t>> current_views;
     if (!ambient_callers.empty())
-      for (const auto &[key, plan] : handler_ids_) {
-        const auto [view, first] = current_views.try_emplace(std::get<0>(key), handlers_.at(plan));
-        if (!first) view->second.reset();
-      }
+      for (const auto &[key, plan] : handler_ids_)
+        current_views[std::get<0>(key)].push_back(plan);
 
     const auto foreign = bodies_.size();
     graph.replay_callers.resize(foreign + !foreign_callers.empty());
@@ -9101,14 +9183,19 @@ class BodyExtraction {
       auto &body = bodies_[id];
       for (const auto &call : body.ambient_current_uses) {
         const auto view = current_views.find(call.symbol);
-        if (view == current_views.end() || !view->second) {
+        if (view == current_views.end() ||
+            (view->second.size() > 1 && body.installed_selectors.contains(call.symbol))) {
           if (!body.unbound_replay) body.unbound_replay = call.at;
           continue;
         }
-        const auto target = *view->second;
-        if (target.kind == ScopedHandlerTarget::frame)
-          graph.replay_callers.at(target.id).push_back({id, call.supplied});
-        else families.at(target.id).callers.push_back({id, call.supplied});
+        for (const auto ordinal : view->second) {
+          const auto target = handlers_.at(ordinal);
+          BodyDependencies::ReplayEdge edge{id, call.replay};
+          if (view->second.size() > 1) edge.selector = ReplaySelector{call.symbol, ordinal};
+          if (target.kind == ScopedHandlerTarget::frame)
+            graph.replay_callers.at(target.id).push_back(std::move(edge));
+          else families.at(target.id).callers.push_back(std::move(edge));
+        }
       }
     }
     if (!foreign_callers.empty()) {
@@ -9131,6 +9218,10 @@ class BodyExtraction {
     for (const auto &body : bodies_)
       graph.direct.push_back({body.allocations, body.incoming, body.unbound_replay});
     if (graph.replay_callers.size() > bodies_.size()) graph.direct.resize(graph.replay_callers.size());
+    if (!graph.replay_callers.empty()) {
+      graph.selector_writes.resize(graph.replay_callers.size());
+      for (size_t id = 0; id < bodies_.size(); ++id) graph.selector_writes[id] = std::move(bodies_[id].installed_selectors);
+    }
 
     for (size_t id = 0; id < executable; ++id) {
       const auto &body = bodies_[id];
@@ -9422,15 +9513,17 @@ class BodyExtraction {
       const auto node = target.kind == ScopedHandlerTarget::frame ? target.id : family_nodes.at(target.id);
       return completed.at(node);
     };
-    for (const auto target : std::span(handlers_).first(emitted_plans))
-      program.handler_plans.push_back({target, replay(target).replay});
+    for (const auto target : std::span(handlers_).first(emitted_plans)) {
+      const auto &capture = replay(target);
+      program.handler_plans.push_back({target, capture.replay, capture.conditional_replay});
+    }
     const auto validate_capture = [&](const Location &at, size_t id) {
       const auto &plan = program.handler_plans.at(id);
       const auto &capture = replay(plan.target);
       if (capture.unbound_replay)
         implementation_gap(at, "seed cannot complete a live handler's replay inventory; "
                            "unrepresented dependency at " + location_text(*capture.unbound_replay));
-      for (const auto id : plan.replay) {
+      const auto validate_binding = [&](size_t id) {
         const auto &symbol = program.symbols.at(id);
         if (!symbol.type || (symbol.reference ? !program.bits_reference(symbol)
                                               : !scalar_type(*symbol.type) && !symbol.region_resource() &&
@@ -9439,7 +9532,9 @@ class BodyExtraction {
           implementation_gap(at, "seed needs a supported binding in live handler "
                              "replay for " + canonical + "@" + symbol.name);
         }
-      }
+      };
+      for (const auto id : plan.replay) validate_binding(id);
+      for (const auto &[id, conditions] : plan.conditional_replay) validate_binding(id);
     };
     for (const auto &[method, result] : results)
       if (method < program.methods.size()) program.methods[method].result = result.contract;
