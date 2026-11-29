@@ -517,6 +517,7 @@ struct SymbolOwner { std::string name; Type root; Location at; };
 struct SymbolReference {
   bool nullable;
   bool read_only;
+  bool const_owner = false;
 };
 struct UnitSelection { std::string source, local; Location at; };
 struct SymbolMapping {
@@ -3116,7 +3117,7 @@ public:
         const auto owner = ordinary_name();
         if (owner.text != selected.text) fail(selected.at, "reference symbol must name its declared owner parameter");
         expect("}"); expect(";");
-        form->symbol_reference = SymbolReference{nullable, read_only || const_owner};
+        form->symbol_reference = SymbolReference{nullable, read_only, const_owner};
         append(std::move(form));
         return;
       }

@@ -145,7 +145,8 @@ struct CheckedOperation {
   std::optional<ExceptionRead> exception_read;
   bool owns_exception_result = false;
   std::optional<size_t> region_holder;
-  std::optional<size_t> regional_reference_symbol;
+  // This projection prepares the current symbolic target and its owner together.
+  std::optional<size_t> prepared_reference_symbol;
   // Interpret the selected owner's word as a region controller for this operation.
   bool regional_storage = false;
   bool allocates_scalar_field = false;
@@ -386,8 +387,8 @@ struct CheckedFrame {
   std::map<size_t, std::optional<size_t>> owners;
   // Owning region bindings keep the selected controller in this place.
   std::map<size_t, size_t> region_controllers;
-  // A reference binding can retain its selected controller without owning it.
-  std::set<size_t> region_loan_owners;
+  // A local reference can retain the actual owner selected with its target.
+  std::set<size_t> saved_reference_owners;
   // A named exception owner selects the backing produced at this originating place.
   std::map<size_t, size_t> exception_backings;
   bool operator==(const CheckedFrame &) const = default;
@@ -607,6 +608,9 @@ struct CheckedProgram {
     return scalar_type(type) ||
         (type.kind == Type::sum && !sums.at(type.identity).placement_sensitive()) ||
         (type.kind == Type::product && schemas.at(type.identity).bits);
+  }
+  bool bits_reference(const CheckedSymbol &symbol) const {
+    return symbol.reference && symbol.type && bits_payload(*symbol.type);
   }
   bool reference_sum(const Type &type) const {
     return type.kind == Type::sum && sums.at(type.identity).placement_sensitive();

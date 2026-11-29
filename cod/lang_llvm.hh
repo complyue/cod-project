@@ -145,7 +145,7 @@ class LLVMEmission {
   std::vector<EmissionBinding> bindings_;
   std::map<size_t, llvm::Value *> owner_identities_;
   const std::map<size_t, size_t> *region_controllers_ = nullptr;
-  std::map<size_t, llvm::AllocaInst *> region_loan_owner_slots_;
+  std::map<size_t, llvm::AllocaInst *> saved_reference_owner_slots_;
   const std::map<size_t, size_t> *exception_backings_ = nullptr;
   std::map<size_t, llvm::AllocaInst *> exception_backing_slots_;
   std::map<size_t, llvm::Value *> allocation_capabilities_;
@@ -1408,7 +1408,7 @@ class LLVMEmission {
       const auto controller = region_controllers_->find(owner);
       if (controller != region_controllers_->end()) return load(storage_.at(controller->second));
     }
-    if (const auto loan = region_loan_owner_slots_.find(owner); loan != region_loan_owner_slots_.end())
+    if (const auto loan = saved_reference_owner_slots_.find(owner); loan != saved_reference_owner_slots_.end())
       return load(loan->second);
     if (exception_backings_) {
       const auto origin = exception_backings_->find(owner);
@@ -2858,7 +2858,7 @@ class LLVMEmission {
     b_.SetInsertPoint(done);
     if (failures) finish_deferred_failures(*failures, at);
   }
-  llvm::Value *sequence(const std::vector<const Expression *> &expressions, Projection projection = Projection::value, bool discard_last = false) {
+  llvm::Value *sequence(std::span<const Expr> expressions, Projection projection, bool discard_last) {
     llvm::Value *value = empty_scalar();
     for (size_t i = 0; i < expressions.size(); ++i) {
       if (!reachable()) break;
@@ -2911,12 +2911,12 @@ class LLVMEmission {
     const auto &source = *effect.children.front();
     const auto &symbol = program_->symbols.at(*fact.symbol);
     if (symbol.reference) {
+      if (!symbol.reference_region) {
+        const auto selected = prepare_reference(source);
+        return reachable() ? reference_effect_value(pack_view(selected.address, source), selected.owner) : nullptr;
+      }
       auto *target = emit_expression(source, Projection::target);
-      if (!reachable()) return nullptr;
-      auto *prepared = pack_view(target, source);
-      if (symbol.reference_region) return prepared;
-      auto *owner = selected_owner(source);
-      return reference_effect_value(prepared, owner);
+      return reachable() ? pack_view(target, source) : nullptr;
     }
     auto *value = emit_expression(source);
     return reachable() ? convert_result(effect, source, value) : nullptr;
@@ -3695,14 +3695,21 @@ class LLVMEmission {
     auto *base = region_address(owner, integer(0), llvm::ConstantExpr::getSizeOf(layout));
     return {b_.CreateStructGEP(layout, base, *fact.product_field), owner};
   }
-  SelectedPlace select_regional_reference(const Expression &written, size_t id) {
+  SelectedPlace select_reference_symbol(const Expression &written, size_t id) {
     const auto &expr = ungrouped_expression(written);
     const auto &fact = checked_.at(&expr);
-    if (expr.kind == Expression::Kind::field && fact.operand_type.kind == Type::product) {
+    if (expr.kind == Expression::Kind::block) {
+      const std::span<const Expr> items(expr.children);
+      sequence(items.first(items.size() - 1), Projection::value, true);
+      return reachable() ? select_reference_symbol(*items.back(), id) : SelectedPlace{};
+    }
+    if (expr.kind == Expression::Kind::field && fact.operand_type.kind != Type::region_schema) {
       const auto &parent = *expr.children.front();
-      const auto selected = select_regional_reference(parent, id);
+      const auto selected = select_reference_symbol(parent, id);
       if (!reachable()) return {};
       auto *base = checked_address(selected.address, parent, parent.at);
+      if (fact.sum_constructor)
+        return {sum_field_address(base, *fact.sum_constructor, *fact.product_field), selected.owner};
       auto *layout = product_layout(fact.operand_type.identity);
       return {b_.CreateStructGEP(layout, base, *fact.product_field), selected.owner};
     }
@@ -3710,6 +3717,12 @@ class LLVMEmission {
     auto *binding = symbols_.at(id);
     auto *selected = b_.CreateLoad(binding->getValueType(), binding, "effect.reference.selected");
     return {view_address(b_.CreateExtractValue(selected, 0)), b_.CreateExtractValue(selected, 1)};
+  }
+  SelectedPlace prepare_reference(const Expression &source) {
+    if (const auto symbol = checked_.at(&source).prepared_reference_symbol)
+      return select_reference_symbol(source, *symbol);
+    auto *target = emit_expression(source, Projection::target);
+    return reachable() ? SelectedPlace{target, selected_owner(source)} : SelectedPlace{};
   }
   llvm::Value *prepare_value(const Expression &expr, size_t index, llvm::Value *value) {
     const auto &context = checked_;
@@ -3740,8 +3753,8 @@ class LLVMEmission {
       if (!current_owners) throw std::logic_error("current reference argument lacks owner preparation");
       // Both projections must survive preparation of all later operands.
       if (current_owners->empty()) current_owners->resize(call.argument_count(expr));
-      if (operand.regional_reference_symbol) {
-        const auto selected = select_regional_reference(child, *symbol);
+      if (operand.prepared_reference_symbol) {
+        const auto selected = select_reference_symbol(child, *symbol);
         if (!reachable()) return nullptr;
         (*current_owners)[index] = selected.owner;
         return pack_view(check_selected_target(selected.address), child);
@@ -3871,17 +3884,9 @@ class LLVMEmission {
   }
   llvm::Value *emit_reference_identity(const Expression &expr, bool discard) {
     const auto &fact = checked_.at(&expr);
-    const auto prepare = [&](size_t index) -> SelectedPlace {
-      const auto &input = fact.argument(expr, index);
-      if (const auto symbol = checked_.at(&input).regional_reference_symbol)
-        return select_regional_reference(input, *symbol);
-      auto *value = prepare_argument(expr, index);
-      if (!reachable()) return {};
-      return {view_address(value), selected_owner(input)};
-    };
-    const auto left = prepare(0);
+    const auto left = prepare_reference(fact.argument(expr, 0));
     if (!reachable()) return nullptr;
-    const auto right = prepare(1);
+    const auto right = prepare_reference(fact.argument(expr, 1));
     if (!reachable()) return nullptr;
     if (discard) return empty_scalar();
 
@@ -3977,10 +3982,9 @@ class LLVMEmission {
     }
     if (binding.type == Type::never)
       return emit_expression(*declaration.children.front(), Projection::value, true);
-    if (const auto owner = region_loan_owner_slots_.find(*binding.binding + 1);
-        owner != region_loan_owner_slots_.end()) {
-      const auto &source = *declaration.children.front();
-      const auto saved = select_regional_reference(source, checked_.at(&source).regional_reference_symbol.value());
+    if (const auto owner = saved_reference_owner_slots_.find(*binding.binding + 1);
+        owner != saved_reference_owner_slots_.end()) {
+      const auto saved = prepare_reference(*declaration.children.front());
       if (!reachable()) return nullptr;
       b_.CreateStore(saved.owner, owner->second);
       b_.CreateStore(saved.address, binding_slot(*binding.binding));
@@ -4744,9 +4748,7 @@ class LLVMEmission {
     }
     case K::block: {
       if (expr.receiving) return emit_here_reception(expr, fact);
-      std::vector<const Expression *> expressions;
-      for (const auto &child : expr.children) expressions.push_back(child.get());
-      return sequence(expressions, projection, discard);
+      return sequence(expr.children, projection, discard);
     }
     case K::range_for: {
       auto *first = emit_expression(*expr.children[0]);
@@ -5374,9 +5376,9 @@ class LLVMEmission {
     b_.SetInsertPoint(block("entry")); finish_ = block("completion"); scope_ = nullptr; control_ = nullptr;
     owner_identities_.clear();
     region_controllers_ = frame.region_controllers.empty() ? nullptr : &frame.region_controllers;
-    region_loan_owner_slots_.clear();
-    for (const auto owner : frame.region_loan_owners)
-      region_loan_owner_slots_.emplace(owner, slot(b_.getPtrTy(), "region.loan.owner"));
+    saved_reference_owner_slots_.clear();
+    for (const auto owner : frame.saved_reference_owners)
+      saved_reference_owner_slots_.emplace(owner, slot(b_.getPtrTy(), "reference.loan.owner"));
     exception_backings_ = frame.exception_backings.empty() ? nullptr : &frame.exception_backings;
     exception_backing_slots_.clear();
     for (const auto &[owner, place] : frame.exception_backings)

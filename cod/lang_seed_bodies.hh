@@ -230,7 +230,7 @@ class BodyExtraction {
 
     std::optional<OwnerPlacement> owner_placement(size_t owner) const {
       if (!owner) return OwnerPlacement::lexical;
-      if (region_controller(owner) || frame.exception_backings.contains(owner) || frame.region_loan_owners.contains(owner))
+      if (region_controller(owner) || frame.exception_backings.contains(owner))
         return OwnerPlacement::region;
       if (const auto found = placements.find(owner); found != placements.end()) return found->second;
       // An outlined input may retain its supplier's full lexical owner.
@@ -243,7 +243,7 @@ class BodyExtraction {
 
     bool product_allocation_permitted(size_t owner) const {
       if (const auto place = region_controller(owner)) return !storage[*place].read_only;
-      return !frame.region_loan_owners.contains(owner) && !const_input_owner(owner);
+      return !frame.saved_reference_owners.contains(owner) && !const_input_owner(owner);
     }
 
     std::optional<Allocator> allocator_for(size_t owner) const {
@@ -252,7 +252,8 @@ class BodyExtraction {
         if (!storage[*place].read_only) return Allocator{Allocator::region, *place};
         return {};
       }
-      if (frame.exception_backings.contains(owner) || is_symbol_owner(owner, symbols)) return {};
+      if (frame.exception_backings.contains(owner) || frame.saved_reference_owners.contains(owner) ||
+          is_symbol_owner(owner, symbols)) return {};
       if (owner > first_symbol_owner && !const_input_owner(owner))
         return Allocator{Allocator::input, null_target - 1 - owner};
       return {};
@@ -490,7 +491,7 @@ class BodyExtraction {
     std::map<size_t, Type> targets;
     for (size_t id = 0; id < program.symbols.size(); ++id) {
       const auto &symbol = program.symbols[id];
-      if (!symbol.reference || symbol.reference->nullable || symbol.reference->read_only ||
+      if (!symbol.reference || symbol.reference->nullable || symbol.reference->read_only || symbol.reference->const_owner ||
           !symbol.type || symbol.type->kind != Type::abstract_type) continue;
       std::optional<Type> candidate;
       for (size_t i = 0; i < program.schemas.size(); ++i) {
@@ -970,7 +971,7 @@ class BodyExtraction {
     const auto &owners = input_owners(provider);
     const auto controller = supplier.frame.region_controllers.find(actual);
     const bool regional = controller != supplier.frame.region_controllers.end();
-    const bool saved_loan = supplier.frame.region_loan_owners.contains(actual);
+    const bool saved_loan = supplier.frame.saved_reference_owners.contains(actual);
     const bool read_only = saved_loan || (regional ? supplier.storage.at(controller->second).read_only :
         actual && owners.at(null_target - 1 - actual).read_only);
     outline.owners.push_back(actual);
@@ -983,7 +984,7 @@ class BodyExtraction {
         outline.allocators.emplace(role, allocator);
       }
     }
-    if (saved_loan || (outline.delayed_defer && regional))
+    if (outline.delayed_defer && regional)
       body.input_placements.emplace(owner, OwnerPlacement::region);
     return owner;
   }
@@ -1011,9 +1012,9 @@ class BodyExtraction {
     const bool live_view = source.type.kind == Type::array || feedback_loan || receiving_loan || direct_bits ||
         ((supplying || outlined.source->implicit_scope) && source.type.kind == Type::product &&
          declarations_.declarations_.bits_payload(source.type));
-    const bool saved_region = supplier.frame.region_loan_owners.contains(original.owner);
+    const bool saved_reference = supplier.frame.saved_reference_owners.contains(original.owner);
     const bool local_region = (direct || outlined.delayed_defer || feedback_loan || receiving_loan) &&
-        (saved_region || supplier.frame.region_controllers.contains(original.owner));
+        supplier.frame.region_controllers.contains(original.owner);
     std::optional<OwnerPlacement> captured_aggregate;
     if ((source.fixed || direct) && reference_aggregate(source.type)) {
       const auto placement = supplier_body.input_placements.find(original.owner);
@@ -1047,8 +1048,9 @@ class BodyExtraction {
              "seed needs a readonly scalar or fixed scalar reference capture in a live handler");
     expect(!original.owner || original.owner > first_symbol_owner ||
            (local_region && (source.type.kind == Type::array || captured_aggregate || delayed_ref || feedback_loan || receiving_loan || direct_bits)) ||
-           (saved_region && outlined.handler && scalar_type(source.type)), expr.at,
-           "seed has no capture of a locally owned region view");
+           (saved_reference && (direct_bits || delayed_ref || feedback_loan || receiving_loan ||
+                               (outlined.handler && scalar_type(source.type)))), expr.at,
+           "seed needs an admitted capture of a local owner");
     const auto role = null_target - 1 - capture_owner(body, original.owner, expr.at);
     Parameter parameter{expr.text, source.type, expr.at, false, {}};
     parameter.declaration_kind = handle ? "handle" : source.nullable ? "ptr" : "ref";
@@ -1498,7 +1500,7 @@ class BodyExtraction {
       result.place = source.place;
       result.exception_owner = source.exception_owner;
       result.region_holder = source.region_holder;
-      result.regional_reference_symbol = source.regional_reference_symbol;
+      result.prepared_reference_symbol = source.prepared_reference_symbol;
       if (source.type.kind == Type::region && !source.type.owned) result.symbol = source.symbol;
       if (source.exception_read && source.exception_read->part == CheckedOperation::ExceptionRead::view)
         result.exception_read = source.exception_read;
@@ -2007,18 +2009,19 @@ class BodyExtraction {
       return target->second;
     }
 
-    CheckedOperation value_symbol(const Expression &source, size_t id) const {
-      const auto &symbol = declarations().symbols.at(id);
-      expect(symbol.type && (symbol.reference_region ||
+    static CheckedOperation value_symbol(const CheckedProgram &program, const Expression &source, size_t id) {
+      const auto &symbol = program.symbols.at(id);
+      const bool reference = program.bits_reference(symbol);
+      expect(symbol.type && (reference ||
              (!symbol.reference && (scalar_type(*symbol.type) || symbol.region_resource()))), source.at,
              "seed needs an admitted symbolic binding");
       CheckedOperation op;
       op.symbol = id;
       if (source.kind != Kind::touch) {
         op.type = *symbol.type;
-        op.view = symbol.region_resource() || symbol.reference_region.has_value();
-        if (symbol.reference_region) {
-          op.regional_reference_symbol = id;
+        op.view = symbol.region_resource() || reference;
+        if (reference) {
+          op.prepared_reference_symbol = id;
           op.indexed_target = true;
           op.read_only = symbol.reference->read_only;
           op.nullable_view = symbol.reference->nullable;
@@ -2033,8 +2036,8 @@ class BodyExtraction {
       require_executable_expression(source, use);
       const auto id = selected_symbol(source);
       const auto &symbol = declarations().symbols.at(id);
-      if (!symbol.reference || symbol.reference_region)
-        return remember(source, value_symbol(source, id));
+      if (!symbol.reference || declarations().bits_reference(symbol))
+        return remember(source, value_symbol(declarations(), source, id));
       CheckedOperation operation;
       operation.type = reference_target(source, id);
       operation.symbol = id;
@@ -2593,7 +2596,7 @@ class BodyExtraction {
     static std::optional<size_t> current_reference_symbol(const Expression &source, const CheckedOperation &arg,
                                                            ArgumentMode mode) {
       if (mode == ArgumentMode::value) return {};
-      if (arg.regional_reference_symbol) return arg.regional_reference_symbol;
+      if (arg.prepared_reference_symbol) return arg.prepared_reference_symbol;
       return source.kind == Kind::symbol && arg.view ? arg.symbol : std::nullopt;
     }
 
@@ -2643,7 +2646,7 @@ class BodyExtraction {
       if (current_symbol)
         expect(target.result.type && !region_receiver && target.here.empty() &&
                !parameter.selects_caller_place() && (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref ||
-               (mode == ArgumentMode::borrowed_ptr && arg.regional_reference_symbol)),
+               (mode == ArgumentMode::borrowed_ptr && arg.prepared_reference_symbol)),
                source.at, "seed needs a direct ordinary borrow of the current reference symbol");
       if (mode == ArgumentMode::value) takes_value(arg, formal, source.at);
       else if (mode == ArgumentMode::owning_exception) {
@@ -2665,9 +2668,9 @@ class BodyExtraction {
                  "a non-null caller-place formal requires a ref slot");
         }
         const bool exception_loan = materialized_exception(formal);
-        if (arg.regional_reference_symbol)
-          expect(!deferred, at, "seed needs a synchronous call for a newly selected region loan");
-        const auto owner = arg.regional_reference_symbol ? symbol_owner_key(*arg.regional_reference_symbol)
+        if (arg.prepared_reference_symbol)
+          expect(!deferred, at, "seed needs a synchronous call for a newly selected symbolic loan");
+        const auto owner = arg.prepared_reference_symbol ? symbol_owner_key(*arg.prepared_reference_symbol)
             : exception_loan && arg.exception_owner
             ? exception_storage_owner(*arg.exception_owner) : single_owner(arg, at);
         record_ordinary_owner(declarations(), target, extraction_.owner_facts(body_), {ordinal, owner, aggregate_loan},
@@ -3281,17 +3284,25 @@ class BodyExtraction {
         return finish_region_installation(expr, id, region_source(*expr.children.front()));
       }
       if (symbol.reference) {
-        if (symbol.reference_region) {
+        if (declarations().bits_reference(symbol)) {
           expect(expr.binding == "=" && expr.children.size() == 1, expr.at,
-                 "a region reference effect requires '=' and one target");
+                 "a reference effect requires '=' and one target");
           const auto &view = operand(expr, 0);
           CheckedOperation op;
           op.symbol = id;
           if (view.type == Type::never) op.type = Type::never;
-          else expect(view.view && !view.mixed_view &&
-                      (view.type == *symbol.type || (view.type == Type::null_ref && symbol.reference->nullable)) &&
-                      (symbol.reference->read_only || !view.read_only),
-                      expr.children.front()->at, "region reference effect requires its declared type and access");
+          else {
+            const auto &source = *expr.children.front();
+            expect(view.view && !view.mixed_view &&
+                   (view.type == *symbol.type || (view.type == Type::null_ref && symbol.reference->nullable)) &&
+                   (symbol.reference->read_only || !view.read_only), source.at,
+                   "reference effect requires its declared type and access");
+            if (!symbol.reference_region && !view.prepared_reference_symbol) {
+              expect(view.type != Type::null_ref || !view.owners.empty(), source.at,
+                     "a null reference effect needs an explicit owner");
+              single_owner(view, source.at);
+            }
+          }
           return op;
         }
         const auto &target = reference_target(expr, id);
@@ -3918,6 +3929,13 @@ class BodyExtraction {
           const auto selected = names().enum_members.find(expr.text);
           expect(selected != names().enum_members.end(), expr.at, "seed needs a bound operand");
           return checked_enum_literal(program(), selected->second);
+        }
+        case Kind::symbol: {
+          if (lookup(expr.text) || names().enum_members.contains(expr.text))
+            fail(expr.at, "nearest binding '" + expr.text + "' is not a symbol");
+          const auto selected = names().symbols.find(expr.text);
+          if (selected == names().symbols.end()) fail(expr.at, "unknown symbol '@" + expr.text + "'");
+          return value_symbol(program(), expr, selected->second);
         }
         case Kind::null_ref: {
           CheckedOperation result;
@@ -4589,11 +4607,11 @@ class BodyExtraction {
         if (null && !expr.annotation) fail(expr.at, "a null ptr initializer requires a target type");
         if (null && initial->owners.empty() && !expr.owner_name.empty())
           owner = named_owner(expr.owner_name, expr.at);
-        else if (initial->regional_reference_symbol) {
+        else if (initial->prepared_reference_symbol) {
           expect(!receiving && !in_iteration() && expr.owner_name.empty(), input.at,
-                 "seed needs a lexical binding for a newly selected region loan");
+                 "seed needs a lexical binding for a newly selected symbolic loan");
           owner = body_.instance.bindings.size() + 1;
-          body_.instance.frame.region_loan_owners.insert(owner);
+          body_.instance.frame.saved_reference_owners.insert(owner);
         }
         else if (initial->exception_owner && initial->type.kind == Type::exception) {
           expect(materialized_exception(initial->type), input.at,
@@ -5309,7 +5327,7 @@ class BodyExtraction {
       if (value.type == Type::never) return;
       expect(value.view && !value.mixed_view, input.at,
              "reference identity needs a target view");
-      if (!value.regional_reference_symbol) single_owner(value, input.at);
+      if (!value.prepared_reference_symbol) single_owner(value, input.at);
     }
 
     template<typename Read>
@@ -5703,6 +5721,7 @@ class BodyExtraction {
       op.fixed_binding = base.read_only ||
           (member.storage == PlaceKind::value ? readonly_field(member) : member.source->fixed_binding);
       op.owners = base.owners;
+      if (!sum.placement_sensitive()) op.prepared_reference_symbol = base.prepared_reference_symbol;
       op.nullable_view = member.storage == PlaceKind::pointer;
       if (op.nullable_view) op.targets.insert(null_target);
       return op;
@@ -5726,14 +5745,14 @@ class BodyExtraction {
       if (region_root) {
         expect(!member.direct_text_place(), expr.at, "seed needs a lexical direct String field");
         op.region_holder = base.place;
-        if (!base.type.owned) op.regional_reference_symbol = base.symbol;
+        if (!base.type.owned) op.prepared_reference_symbol = base.symbol;
       }
       else if (!program.bits_payload(type)) {
         const auto placement = placement_of(single_owner(base, expr.at));
         expect(placement.has_value() && reference_product(program, type),
                expr.at, "seed needs an established placement for this reference-bearing product field");
         op.regional_storage = *placement == OwnerPlacement::region;
-      } else op.regional_reference_symbol = base.regional_reference_symbol;
+      } else op.prepared_reference_symbol = base.prepared_reference_symbol;
       op.view = op.indexed_target = true;
       op.read_only = base.read_only || (member.stores_target() ? member.readonly_target() : readonly_field(member));
       op.fixed_binding = base.read_only || (member.direct_text_place() ? readonly_field(member) : member.source->fixed_binding);
@@ -6396,11 +6415,11 @@ class BodyExtraction {
       const auto current_symbol = current_reference_symbol(source, actual, mode);
       if (current_symbol)
         expect(mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref ||
-               (mode == ArgumentMode::borrowed_ptr && actual.regional_reference_symbol),
+               (mode == ArgumentMode::borrowed_ptr && actual.prepared_reference_symbol),
                source.at, "seed needs a direct ordinary borrow of the current reference symbol");
       const bool aggregate_loan = reference_aggregate_loan(program, formal, mode, type);
       const auto ordinal = ordinary_borrow_role(program, target, index, actual, source, aggregate_loan);
-      const auto owner = actual.regional_reference_symbol ? symbol_owner_key(*actual.regional_reference_symbol)
+      const auto owner = actual.prepared_reference_symbol ? symbol_owner_key(*actual.prepared_reference_symbol)
                                                        : single_owner(actual, source.at);
       const CheckedArgument argument{mode, type, false, current_symbol, reference};
       record_ordinary_owner(program, target, facts, {ordinal, owner, aggregate_loan}, argument, false, source.at, loans);
@@ -6922,8 +6941,10 @@ class BodyExtraction {
       if (final && value.view &&
           (scalar_type(value.type) || value.type == Type::null_ref || value.type.kind == Type::region ||
            (inline_aggregate_type(value.type) && declarations().bits_payload(value.type)) ||
-           (text_type(value.type) && value.read_only && value.owners.size() == 1) || here_view_result()))
+           (text_type(value.type) && value.read_only && value.owners.size() == 1) || here_view_result())) {
         preserve_view(result, value);
+        result.prepared_reference_symbol = value.prepared_reference_symbol;
+      }
       return result;
     }
 
@@ -7470,7 +7491,7 @@ class BodyExtraction {
               (supplied_group() || (body_.outline && body_.outline->here && expr.owner_name != "here"))));
         return op;
       case Kind::name: return name(expr);
-      case Kind::symbol: case Kind::touch: return value_symbol(expr, selected_symbol(expr));
+      case Kind::symbol: case Kind::touch: return value_symbol(declarations(), expr, selected_symbol(expr));
       case Kind::callable: return define_local(expr);
       case Kind::membership: {
         const auto target = bind_membership_target(expr);
@@ -9106,8 +9127,8 @@ class BodyExtraction {
                                "unrepresented dependency at " + location_text(*callee.unbound_replay));
           for (const auto id : callee.replay) {
             const auto &symbol = program.symbols.at(id);
-            if (!symbol.reference_region &&
-                (symbol.reference || !symbol.type || (!scalar_type(*symbol.type) && !symbol.region_resource()))) {
+            if (!symbol.type || (symbol.reference ? !program.bits_reference(symbol)
+                                                  : !scalar_type(*symbol.type) && !symbol.region_resource())) {
               const auto canonical = symbol.declaration ? symbol.declaration->filename() + "::" : "";
               implementation_gap(call.site->at, "seed needs a supported binding in live handler "
                                  "replay for " + canonical + "@" + symbol.name);
