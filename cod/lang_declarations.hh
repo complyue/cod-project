@@ -1042,11 +1042,16 @@ class ModuleBinder {
             fail(field.at, "duplicate field '" + field.name + "' in '" + alternative.source->name.text + "'");
           auto type = resolve_type(field.type);
           const bool self_edge = field.declaration_kind == "ref" && type == nominal;
+          const bool text_place = type == Type::string &&
+              (field.declaration_kind.empty() || field.declaration_kind == "val");
           if (!self_edge && ((!field.declaration_kind.empty() && field.declaration_kind != "val") ||
-              (!scalar_type(type) && type.kind != Type::product && type.kind != Type::sum)))
-            implementation_gap(field.at, "sum payload fields outside direct bits and same-sum regional refs");
+              (!scalar_type(type) && type.kind != Type::product && type.kind != Type::sum && !text_place)))
+            implementation_gap(field.at, "sum payload fields outside direct bits, String and same-sum regional refs");
+          if ((text_place && sum.regional_only) || (self_edge && sum.has_text_fields))
+            implementation_gap(field.at, "a regional sum with a direct String field");
           alternative.fields.push_back({&field, std::move(type), self_edge ? PlaceKind::reference : PlaceKind::value});
           sum.regional_only |= self_edge;
+          sum.has_text_fields |= text_place;
         });
         valid &= checked;
         if (diagnostics && !diagnostics->complete()) return false;
@@ -1916,12 +1921,14 @@ class ModuleBinder {
       if (prepared.result.type && text_type(*prepared.result.type) &&
           (prepared.result.mode != ResultMode::borrowed_ref || !prepared.result.read_only))
         fail(form->at, "text results require a readonly, non-null owner-qualified reference");
-      const bool ordinary_bits_aggregate = prepared.result.type && inline_aggregate_type(*prepared.result.type) &&
-          program_.bits_payload(*prepared.result.type) && !form->c_linkage && !form->symbolic &&
+      const bool ordinary_aggregate = prepared.result.type && inline_aggregate_type(*prepared.result.type) &&
+          !form->c_linkage && !form->symbolic &&
           !form->implicit_scope && operation.empty() && !constructor && form->type_parameters.empty();
-      const bool aggregate_value_result = ordinary_bits_aggregate && form->result_kind == "val" &&
+      const bool aggregate_value_result = ordinary_aggregate && program_.bits_payload(*prepared.result.type) &&
+          form->result_kind == "val" &&
           prepared.result.owner.empty();
-      const bool aggregate_borrowed_result = ordinary_bits_aggregate && prepared.result.borrowed();
+      const bool aggregate_borrowed_result = ordinary_aggregate && prepared.result.borrowed() &&
+          (program_.bits_payload(*prepared.result.type) || program_.text_sum(*prepared.result.type));
       const bool generic_value_result = prepared.result.type &&
           (binder(prepared, *prepared.result.type) ||
            (prepared.result.type->kind == Type::product_application && form->result_kind == "val")) &&

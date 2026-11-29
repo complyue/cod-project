@@ -336,8 +336,10 @@ class LLVMEmission {
     std::uint64_t bytes = 0;
     for (const auto &alternative : program_->sums.at(id).alternatives) {
       std::vector<llvm::Type *> fields;
-      for (const auto &field : alternative.fields)
-        fields.push_back(field.stores_target() ? b_.getInt64Ty() : known_inline_layout(field.type));
+      for (const auto &field : alternative.fields) {
+        if (field.direct_text_place()) fields.push_back(b_.getPtrTy());
+        else fields.push_back(field.stores_target() ? b_.getInt64Ty() : known_inline_layout(field.type));
+      }
       auto *payload = llvm::StructType::get(context_, fields);
       if (data.getABITypeAlign(payload) > data.getABITypeAlign(alignment_type)) alignment_type = payload;
       bytes = std::max(bytes, data.getTypeAllocSize(payload).getFixedValue());
@@ -3919,6 +3921,11 @@ class LLVMEmission {
         const auto &receiver = *item.case_bindings[i];
         const auto &binding = checked_.at(&receiver);
         auto *field = sum_field_address(selected, *pattern.constructor, checked.case_payload_fields[i]);
+        if (binding.operand_type == Type::string) {
+          auto *target = b_.CreateLoad(b_.getPtrTy(), field);
+          b_.CreateStore(target, bindings_.at(*binding.binding).reference_slot);
+          continue;
+        }
         if (inline_aggregate_type(binding.operand_type)) {
           b_.CreateCall(bits_transfer(binding.operand_type), {storage_.at(*binding.place), field});
           continue;
@@ -4616,6 +4623,17 @@ class LLVMEmission {
         }
         return !read ? target : discard ? empty_scalar() : load_place(target, expr);
       }
+      if (fact.sum_constructor && fact.product_field) {
+        const auto &parent = *expr.children.front();
+        auto *address = emit_expression(parent, Projection::target);
+        if (!reachable()) return nullptr;
+        address = checked_address(address, parent, expr.at);
+        auto *field = sum_field_address(address, *fact.sum_constructor, *fact.product_field);
+        if (projection != Projection::slot && fact.type == Type::string)
+          field = b_.CreateLoad(b_.getPtrTy(), field);
+        if (!read) return field;
+        return discard ? empty_scalar() : load_place(field, expr);
+      }
       if (fact.product_field) {
         const auto &parent = *expr.children.front();
         auto *address = emit_expression(parent, Projection::target);
@@ -4689,11 +4707,17 @@ class LLVMEmission {
           const auto &item = *items[i];
           const auto &input = *item.children.back();
           const auto index = fact.sum_initializers[i];
-          const auto &type = program_->sums.at(constructor.sum).alternatives.at(constructor.alternative).fields.at(index).type;
+          const auto &member = program_->sums.at(constructor.sum).alternatives.at(constructor.alternative).fields.at(index);
+          const auto &type = member.type;
+          auto *field = sum_field_address(address, constructor, index);
+          if (member.direct_text_place()) {
+            emit_text_transfer(item, field);
+            if (!reachable()) return nullptr;
+            continue;
+          }
           const bool aggregate = inline_aggregate_type(type);
           auto *value = emit_expression(input, aggregate ? Projection::target : Projection::value);
           if (!reachable()) return nullptr;
-          auto *field = sum_field_address(address, constructor, index);
           if (aggregate) b_.CreateCall(bits_transfer(type), {field, checked_address(value, input, input.at)});
           else assign_place(field, convert_result(item, input, value), item, &CheckedOperation::operand_type);
         }

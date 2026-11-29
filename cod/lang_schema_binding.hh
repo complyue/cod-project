@@ -184,16 +184,23 @@ std::vector<CaseField> bind_case_fields(const CheckedProgram &program, const Exp
                                       const CheckedSum::Alternative &alternative, Resolve resolve) {
   std::vector<CaseField> result;
   for (const auto &item : arm.receiving->items) {
-    if (item.declaration_kind != "val" || item.operation != "<-" || !item.owner.empty())
-      implementation_gap(item.at, "sum case reception outside a fresh direct bits value");
     const auto found = std::ranges::find_if(alternative.fields, [&](const auto &field) {
       return field.source->name == item.selector;
     });
     if (found == alternative.fields.end())
       fail(item.at, "unknown field '" + item.selector + "' of '" + alternative.source->name.text + "'");
     const auto type = item.annotation ? resolve(*item.annotation) : found->type;
+    const auto ordinal = static_cast<size_t>(found - alternative.fields.begin());
+    if (found->direct_text_place()) {
+      if (item.declaration_kind != "ref" || item.operation != "=" || type != Type::string)
+        implementation_gap(item.at, "a direct String payload needs a fresh String reference reception");
+      result.push_back({ordinal, type, true});
+      continue;
+    }
+    if (item.declaration_kind != "val" || item.operation != "<-" || !item.owner.empty())
+      implementation_gap(item.at, "sum case reception outside a fresh direct bits value");
     bits_payload_type(program, found->type, type, item.at);
-    result.push_back({static_cast<size_t>(found - alternative.fields.begin()), type, item.read_only || item.fixed_binding});
+    result.push_back({ordinal, type, item.read_only || item.fixed_binding});
   }
   return result;
 }

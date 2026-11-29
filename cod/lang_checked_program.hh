@@ -298,6 +298,7 @@ struct CheckedSum {
   std::vector<Alternative> alternatives;
   bool regional_only = false;
   size_t module = 0;
+  bool has_text_fields = false;
 };
 
 struct CheckedAbstractType {
@@ -582,8 +583,11 @@ struct CheckedProgram {
   }
   bool bits_payload(const Type &type) const {
     return scalar_type(type) ||
-        (type.kind == Type::sum && !sums.at(type.identity).regional_only) ||
+        (type.kind == Type::sum && !sums.at(type.identity).regional_only && !text_sum(type)) ||
         (type.kind == Type::product && schemas.at(type.identity).bits);
+  }
+  bool text_sum(const Type &type) const {
+    return type.kind == Type::sum && sums.at(type.identity).has_text_fields;
   }
   template <typename Visit>
   void visit_inline_fields(const Type &type, const Visit &visit) const {
