@@ -1513,7 +1513,7 @@ class BodyExtraction {
   }
 
   class Frame : private LexicalContext {
-    enum class OperandUse { expression, ordinary_argument, native_target, bits_initializer };
+    enum class OperandUse { expression, ordinary_argument, native_target, case_subject, bits_initializer };
 
     BodyExtraction &extraction_;
     BoundBody &body_;
@@ -7030,7 +7030,7 @@ class BodyExtraction {
       // Without guards or resumption, a later test sees the prepared
       // subject before any selected arm executes.
       if ((enumeration || subject.type == Type::boolean || (sum && declarations().bits_payload(subject.type))) &&
-          !scan.input.nullable_subject && !expr.case_breaks &&
+          !expr.case_breaks &&
           std::ranges::all_of(std::span(expr.children).subspan(1), [&](const auto &arm) {
             return arm->kind == Kind::case_arm && !arm->case_resumes && arm->children.size() == 1 &&
                 (!allow_scope || !implicit_scope_call(*arm->children.front()));
@@ -7048,12 +7048,17 @@ class BodyExtraction {
       return std::ranges::all_of(domain.members, [&](const auto &member) { return scan.covered.contains(member.code); });
     }
 
-    void start_case_arm_replay(const CaseScan &scan, const CasePattern &pattern) {
-      if (!scan.replay) return;
+    bool case_arm_has_input(const CaseScan &scan, const CasePattern &pattern) const {
+      if (scan.catch_all) return false;
       using P = CasePattern::Kind;
-      const bool uncovered = pattern.kind == P::code ? !scan.covers_present && !scan.covered.contains(pattern.code)
-                                                      : !covers_present_case_values(scan);
-      replay_paths_ = !scan.catch_all && pattern.kind != P::null && uncovered ? scan.replay->incoming : ReplayPaths{};
+      const bool unmatched_null = scan.input.nullable_subject && !scan.covers_null;
+      switch (pattern.kind) {
+      case P::null: return unmatched_null;
+      case P::any: return unmatched_null || !covers_present_case_values(scan);
+      case P::present: return !covers_present_case_values(scan);
+      case P::code: return !scan.covers_present && !scan.covered.contains(pattern.code);
+      }
+      throw std::logic_error("unrepresented bound case pattern");
     }
 
     static void cover_case_pattern(CaseScan &scan, const CasePattern &pattern) {
@@ -7070,7 +7075,8 @@ class BodyExtraction {
       const bool ref_arm = !arm.receiving && !arm.case_bindings.empty();
       const auto pattern = ref_arm ? CasePattern{CasePattern::Kind::present} :
           bind_case_pattern(declarations(), scan.subject_type, arm, names().constructors);
-      start_case_arm_replay(scan, pattern);
+      if (scan.replay)
+        replay_paths_ = case_arm_has_input(scan, pattern) ? scan.replay->incoming : ReplayPaths{};
       std::vector<size_t> payload_fields;
       scopes_.emplace_back();
       if (ref_arm) {
@@ -7153,7 +7159,7 @@ class BodyExtraction {
       return type == Type::never;
     }
 
-    using CaseArms = std::variant<BoundCase, PendingValue, CaseBlock>;
+    using CaseArms = std::variant<CaseScan, PendingValue, CaseBlock>;
 
     CaseArms bind_case_arms(CaseScan scan, const CaseStatement *statement = nullptr, bool abrupt_guard = false) {
       const auto &expr = *scan.input.site;
@@ -7194,24 +7200,31 @@ class BodyExtraction {
         else if (scan.input.nullable_subject && !scan.covers_null)
           scan.input.remainder = CaseRemainder::null_only;
       }
+      if (!scan.replay) record_open_replay_departure();
+      return scan;
+    }
+
+    CaseScan bind_case(const Expression &expr, const CheckedOperation &subject, bool allow_scope = false) {
+      return std::get<CaseScan>(bind_case_arms(start_case(expr, subject, allow_scope)));
+    }
+
+    CheckedOperation complete_bound_case(CaseScan scan) {
+      const auto result = extraction_.complete_case(scan.input, {});
       if (scan.replay) {
         auto &replay = *scan.replay;
         replay_paths_ = std::move(replay.continuing);
-        if (scan.input.remainder != CaseRemainder::none)
+        // An unmatched null can leave a void case normally. A value case
+        // uses its existing completion rule before the consumer can resume.
+        if (result.reaches_end)
           replay_paths_ = join_replay_paths(std::move(replay_paths_), std::move(replay.incoming));
-      } else record_open_replay_departure();
-      return std::move(scan.input);
+      }
+      return apply_case(body_.instance, scan.input, result);
     }
 
-    BoundCase bind_case(const Expression &expr, const CheckedOperation &subject, bool allow_scope = false) {
-      return std::get<BoundCase>(bind_case_arms(start_case(expr, subject, allow_scope)));
-    }
-
-    CheckedOperation check_case(const Expression &expr, const CheckedOperation &subject) {
+    CheckedOperation check_case(const Expression &expr) {
+      const auto &subject = extract(*expr.children.front(), false, false, OperandUse::case_subject);
       if (subject.type == Type::never) return abrupt_place();
-      const auto input = bind_case(expr, subject);
-      const auto result = extraction_.complete_case(input, {});
-      return apply_case(body_.instance, input, result);
+      return complete_bound_case(bind_case(expr, subject));
     }
 
     bool returned_case_with_scopes(const Expression &value) const {
@@ -7261,7 +7274,8 @@ class BodyExtraction {
       const auto &value = *expr.children.front();
       if (!returned_case_with_scopes(value)) return false;
       require_executable_expression(value);
-      record_case_return(expr, bind_case(value, operand(value, 0), true));
+      const auto &subject = extract(*value.children.front(), false, false, OperandUse::case_subject);
+      record_case_return(expr, bind_case(value, subject, true).input);
       return true;
     }
 
@@ -8122,8 +8136,9 @@ class BodyExtraction {
       } else {
         expect(operands.count && operands.count <= operands.inputs.size(), expr.at,
                "seed needs a unary or binary scalar operand");
+        const auto operand_use = grouped && use == OperandUse::case_subject ? use : OperandUse::expression;
         for (size_t i = 0; i < operands.count; ++i)
-          operands.inputs[i] = bind_scalar_value(*expr.children[i], recipes);
+          operands.inputs[i] = bind_scalar_value(*expr.children[i], recipes, operand_use);
         if (!grouped) require_scalar_builtin(expr);
       }
       return finish_scalar_node(expr, recipes, std::move(operands));
@@ -8348,7 +8363,8 @@ class BodyExtraction {
       return_operand_ = previous_operand;
       if (auto *pending = std::get_if<PendingValue>(&progress)) return std::move(*pending);
       if (auto *arm = std::get_if<CaseBlock>(&progress)) return std::move(*arm);
-      auto &input = std::get<BoundCase>(progress);
+      auto &bound = std::get<CaseScan>(progress);
+      auto &input = bound.input;
       if ((selection.local || selection.operand) && std::ranges::any_of(input.arms, [](const CaseArm &arm) {
             return std::holds_alternative<ScopeResultUse>(arm.result);
           }))
@@ -8359,7 +8375,7 @@ class BodyExtraction {
         end.type = Type::never;
         return end;
       }
-      return finish_case_statement(selection, apply_case(body_.instance, input, extraction_.complete_case(input, {})), final);
+      return finish_case_statement(selection, complete_bound_case(std::move(bound)), final);
     }
 
     CaseProgress collect_case_statement(const CaseStatement &selection, const CheckedOperation &subject, bool final) {
@@ -8376,7 +8392,8 @@ class BodyExtraction {
 
     BoundOperand bind_case_subject(const Expression &site, std::vector<OperandRecipe> &recipes) {
       const auto &subject = *site.children.front();
-      return scalar_recipe_site(subject) ? bind_scalar_value(subject, recipes) : BoundOperand{&operand(site, 0)};
+      return scalar_recipe_site(subject) ? bind_scalar_value(subject, recipes, OperandUse::case_subject)
+                                         : BoundOperand{&extract(subject, false, false, OperandUse::case_subject)};
     }
 
     CaseProgress prepare_case_statement(const CaseStatement &selection, bool final) {
@@ -8975,7 +8992,7 @@ class BodyExtraction {
       case Kind::behave: case Kind::perform: return invoke_handler(expr);
       case Kind::index: return bind_indexed_place(expr).operation;
       case Kind::field: return field(expr, operand(expr, 0));
-      case Kind::case_expression: return check_case(expr, operand(expr, 0));
+      case Kind::case_expression: return check_case(expr);
       case Kind::case_break:
         expect(expr.children.empty(), expr.at, "seed needs a payload-free case break");
         [[fallthrough]];
@@ -9033,7 +9050,8 @@ class BodyExtraction {
       case Kind::alias: return alias_scalar_place(expr);
       case Kind::grouped:
         return grouped_result(extract(*expr.children.front(), discard_iteration_result, false,
-                                      use == OperandUse::native_target ? use : OperandUse::expression));
+                                      use == OperandUse::native_target || use == OperandUse::case_subject
+                                          ? use : OperandUse::expression));
       case Kind::typed_expression: return typed_expression(expr);
       case Kind::predicate_assertion: return predicate_assertion(expr, operand(expr, 0).type);
       case Kind::block: {
@@ -9345,7 +9363,7 @@ class BodyExtraction {
         return found != body_.instance.operations.end() && !found->second.targets.contains(null_target);
       };
       switch (expr.kind) {
-      case Kind::integer: case Kind::real: case Kind::boolean: case Kind::string_literal:
+      case Kind::integer: case Kind::real: case Kind::boolean: case Kind::string_literal: case Kind::null_ref:
       case Kind::block: case Kind::grouped: case Kind::conditional: case Kind::try_scope: case Kind::range_for:
       case Kind::case_expression:
       case Kind::effect_group: case Kind::pointer_group: case Kind::index: case Kind::native_handle_binding:
@@ -9354,6 +9372,7 @@ class BodyExtraction {
         return op.rebind_native_handle;
       case Kind::name:
         return use == OperandUse::native_target || native_handle_view(op) || op.exception_owner ||
+               (use == OperandUse::case_subject && op.view) ||
                (declarations().bits_payload(op.type) && !op.nullable_view) ||
                (op.type.kind == Type::array && !op.targets.contains(null_target));
       case Kind::field:
@@ -9371,6 +9390,10 @@ class BodyExtraction {
       case Kind::pointer:
         // Binding an independent local adds no failure to an abruptly
         // prepared initializer.
+        if (expr.declaration_kind == "ptr" && op.binding && op.view && !expr.children.empty() &&
+            declarations().bits_payload(op.type) && !op.extent_allocator && !op.here_materialization_owner &&
+            !op.mixed_view && !body_.instance.frame.saved_reference_owners.contains(*op.binding + 1))
+          return true;
         return (scalar_type(op.type) && !op.view) ||
                (inline_aggregate_type(op.type) && declarations().bits_payload(op.type) &&
                 !op.extent_allocator && !op.here_materialization_owner && !op.mixed_view && !expr.children.empty() &&
