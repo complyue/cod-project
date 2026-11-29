@@ -247,6 +247,7 @@ struct CheckedOperation {
     std::vector<const Expression *> places;
     std::vector<size_t> owners;
     std::vector<size_t> lexical_here;
+    bool before_native_operand = false;
     auto operator<=>(const SuppliedHere &) const = default;
   };
   struct ForwardedHere { size_t input; };

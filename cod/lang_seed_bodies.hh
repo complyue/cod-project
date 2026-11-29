@@ -2241,10 +2241,10 @@ class BodyExtraction {
       return input;
     }
 
-    template<typename ResolveType, typename ResolveOwner>
+    template<typename ResolveType, typename CheckOwner>
     static CheckedMethod::ScopeInputs::HereReception bind_here_reception(
-        const Expression &site, const CheckedHereContract &contract, std::span<const std::optional<size_t>> offer_owners,
-        const ResultContract &break_result, ResolveType resolve_type, ResolveOwner resolve_owner) {
+        const Expression &site, const CheckedHereContract &contract, size_t offered_owners,
+        const ResultContract &break_result, ResolveType resolve_type, CheckOwner check_owner) {
       expect(site.definition && site.receiving, site.at, "seed needs a supplied here definition");
       const auto &header = *site.receiving;
       if (header.from_for)
@@ -2252,7 +2252,7 @@ class BodyExtraction {
       const auto &parameters = site.definition->parameters;
       const auto &offers = contract.inputs;
       const bool explicit_reception = header.shape != ReceivingHeader::Shape::ordered;
-      CheckedMethod::ScopeInputs::HereReception reception{offers.size(), {}, offer_owners.size(), {}};
+      CheckedMethod::ScopeInputs::HereReception reception{offers.size(), {}, offered_owners, {}};
       if (header.shape == ReceivingHeader::Shape::labelled) {
         expect(contract.labelled, site.at, "labelled reception requires a labelled here offer");
         for (const auto &item : header.items) {
@@ -2279,29 +2279,23 @@ class BodyExtraction {
           expect(parameter.declaration_kind.empty() || parameter.declaration_kind == mode,
                  parameter.at, "here parameter mode does not match the declared offer");
           if (!parameter.owner.empty() && (!offer.owner ||
-              resolve_owner(parameter.owner, parameter.at) != offer_owners[invocation.owners[i] - 1]))
+              !check_owner(parameter, invocation.owners[i] - 1)))
             fail(parameter.at, "here reception annotation names a different actual owner");
         }
       }
       return reception;
     }
 
-    CheckedOperation::SuppliedHere supply_here(const Expression &call, const Expression &site, size_t slot,
-                                               const CheckedHereContract &contract,
-                                               std::span<const std::optional<size_t>> offer_owners,
-                                               const ResultContract &break_result, std::optional<size_t> break_owner = {},
-                                               std::optional<size_t> result_owner = {}, bool deferred = false,
-                                               HereHandoff handoff = HereHandoff::ordinary) {
-      expect(!body_.outline, site.at, "seed does not supply a here body from an outlined body");
-      auto reception = bind_here_reception(site, contract, offer_owners, break_result,
-          [&](const auto &type, const auto &at) { return resolve_annotation(type, at); },
-          [&](const auto &owner, const auto &at) { return named_owner(owner, at); });
-      auto outlined = outline(*site.definition);
+    CheckedOperation::SuppliedHere finish_here_supply(Outline outlined, HereSupply supply, const Expression &site,
+                                                      const CheckedHereContract &contract,
+                                                      std::span<const std::optional<size_t>> offer_owners,
+                                                      bool deferred = false) {
       if (deferred) outlined.deferred_binding_limit = body_.instance.bindings.size();
-      const bool explicit_reception = site.receiving->shape != ReceivingHeader::Shape::ordered;
-      outlined.here = HereSupply{&call, slot, explicit_reception, break_result, break_owner, std::move(reception),
-                                 result_owner, call_supplies(deferred),
-                                 site.definition->supplied_group ? before_iterations_ : std::nullopt, handoff};
+      const auto &call = *supply.call;
+      const auto handoff = supply.handoff;
+      supply.supplier_supplies = call_supplies(deferred);
+      if (site.definition->supplied_group) supply.before_supplier_iteration = before_iterations_;
+      outlined.here = std::move(supply);
       const auto target = extraction_.bodies_.size();
       extraction_.add_literal(std::move(outlined), site, contract, offer_owners);
       auto inputs = replay_inputs(call.at, deferred);
@@ -2312,6 +2306,23 @@ class BodyExtraction {
           input = {call_supplies(deferred), {}, &call.at, true, false, {}, input.guard, input.drain};
       body_.replay_calls.push_back({target, std::move(inputs)});
       return {target, {}, {}, {}};
+    }
+
+    CheckedOperation::SuppliedHere supply_here(const Expression &call, const Expression &site, size_t slot,
+                                               const CheckedHereContract &contract,
+                                               std::span<const std::optional<size_t>> offer_owners,
+                                               const ResultContract &break_result, std::optional<size_t> break_owner = {},
+                                               std::optional<size_t> result_owner = {}, bool deferred = false) {
+      expect(!body_.outline, site.at, "seed does not supply a here body from an outlined body");
+      auto reception = bind_here_reception(site, contract, offer_owners.size(), break_result,
+          [&](const auto &type, const auto &at) { return resolve_annotation(type, at); },
+          [&](const Parameter &parameter, size_t role) {
+            return named_owner(parameter.owner, parameter.at) == offer_owners[role];
+          });
+      const bool explicit_reception = site.receiving->shape != ReceivingHeader::Shape::ordered;
+      return finish_here_supply(outline(*site.definition),
+          {&call, slot, explicit_reception, break_result, break_owner, std::move(reception),
+           result_owner, {}, {}, HereHandoff::ordinary}, site, contract, offer_owners, deferred);
     }
 
     CheckedOperation supply_delayed_defer(const Expression &site) {
@@ -2475,9 +2486,8 @@ class BodyExtraction {
         implementation_gap(expr.at, "seed needs an owning native handle " + symbol_name(expr, symbol));
     }
 
-    const CheckedOperation &native_operand(const Expression &expr, size_t index, const Type &formal,
+    const CheckedOperation &native_operand(const Expression &source, const Type &formal,
                                            OperandUse use = OperandUse::expression) {
-      const auto &source = *expr.children.at(index);
       if (formal.kind != Type::c_type_marker || source.kind != Kind::symbol)
         return extract(source, false, false, use);
       const auto id = selected_symbol(source);
@@ -2493,9 +2503,9 @@ class BodyExtraction {
       return remember(source, std::move(op), false, use);
     }
 
-    const CheckedOperation &provider_operand(const Expression &expr, size_t index, const CheckedNativeInput &input) {
+    const CheckedOperation &provider_operand(const Expression &source, const CheckedNativeInput &input) {
       const auto use = input.owner ? OperandUse::native_target : OperandUse::expression;
-      const auto &actual = native_operand(expr, index, input.type, use);
+      const auto &actual = native_operand(source, input.type, use);
       // The array loan checks presence before preparation of the next operand.
       if (actual.type != Type::never && input.type.kind == Type::array && actual.targets.contains(null_target))
         record_exception_departure(ExceptionCategory::null_pointer);
@@ -2550,9 +2560,10 @@ class BodyExtraction {
     CheckedOperation provider_invocation(const Expression &expr, size_t id) const {
       const auto &native = declarations().native_operations.at(id);
       const auto &form = *native.contract.source;
-      expect(native.has_here() == expr.has_here_body(), expr.at, "arguments do not match the C provider's here declaration");
-      expect(expr.children.size() == native.inputs.size() + expr.has_here_body(),
-             expr.at, "arguments do not match the C provider declaration");
+      if (!native.has_here()) {
+        expect(!expr.has_here_body(), expr.at, "arguments do not match the C provider's here declaration");
+        expect(expr.children.size() == native.inputs.size(), expr.at, "arguments do not match the C provider declaration");
+      }
       check_native_invocation_kind(&form_, form, expr.at);
       CheckedOperation op;
       op.type = *native.contract.result.type;
@@ -2598,35 +2609,68 @@ class BodyExtraction {
       return abrupt_place(std::move(operation));
     }
 
+    struct NativeHereReception {
+      Outline lexical;
+      CheckedMethod::ScopeInputs::HereReception reception;
+      std::vector<std::pair<size_t, const Location *>> written_owners;
+    };
+
+    NativeHereReception prepare_native_here_reception(const Expression &site, const CheckedHereContract &contract,
+                                                      const ResultContract &result) {
+      expect(!body_.outline, site.at, "seed does not supply a here body from an outlined body");
+      std::vector<std::pair<size_t, const Location *>> written_owners;
+      auto reception = bind_here_reception(site, contract, 1, result,
+          [&](const auto &type, const auto &at) { return resolve_annotation(type, at); },
+          [&](const Parameter &parameter, size_t) {
+            written_owners.emplace_back(established_native_owner(parameter.owner, parameter.at).value(), &parameter.at);
+            return true;
+          });
+      return {outline(*site.definition), std::move(reception), std::move(written_owners)};
+    }
+
     CheckedOperation provider_call(const Expression &expr, size_t id, bool deferred = false) {
       auto op = provider_invocation(expr, id);
       const auto &native = declarations().native_operations.at(id);
       const auto &form = *native.contract.source;
+      const Expression *site = nullptr;
+      bool before_operand = false;
+      std::optional<NativeHereReception> prepared;
+      if (native.has_here()) {
+        const auto actuals = bind_named_actuals(expr, native.contract, op);
+        site = &ungrouped_expression(*actuals.front());
+        expect(site->kind == Kind::here_body, site->at, "a C provider here parameter needs a supplied literal");
+        before_operand = &ungrouped_expression(written_argument(*expr.children.front())) == site;
+        if (before_operand)
+          prepared = prepare_native_here_reception(*site, native.contract.here.front(), native.contract.result);
+      }
       std::map<size_t, size_t> owners;
       for (size_t i = 0; i < native.inputs.size(); ++i) {
         const auto &input = native.inputs[i];
-        const auto &actual = native.has_here() ? native_operand(expr, i, input.type, OperandUse::native_target)
-                                               : provider_operand(expr, i, input);
+        const auto &source = op.argument(expr, i);
+        const auto &actual = provider_operand(source, input);
         if (actual.type == Type::never) return abrupt_provider_call(std::move(op));
         op.arguments.push_back(bind_provider_argument(extraction_.owner_facts(body_), input,
-                                                      actual, form, *expr.children[i], owners));
+                                                      actual, form, source, owners));
       }
       if (form.kind != Form::Kind::function)
         for (auto &input : replay_inputs(expr.at, deferred))
           record_foreign_call(body_, form.kind, deferred && supplied_group(), std::move(input));
-      if (native.has_here()) {
+      if (site) {
         const auto &contract = native.contract.here.front();
         const auto roles = here_input_roles(declarations(), contract, expr.at);
         expect(roles.size() == 1 && roles.front() != 0, expr.at, "native here loan needs a single declared input owner");
         const auto owner = owners.find(roles.front() - 1);
         expect(owner != owners.end(), expr.at, "native here loan needs the prepared actual owner");
-        const auto &site = *expr.children.back();
         const std::optional actual_owner{owner->second};
-        op.here_arguments.emplace_back(supply_here(expr, site, 0, contract, std::span(&actual_owner, 1),
-                                                   {}, {}, {}, false, HereHandoff::native));
-        auto &sources = op.argument_sources.emplace();
-        for (const auto &operand : std::span(expr.children).first(native.inputs.size()))
-          sources.push_back(operand.get());
+        if (!prepared) prepared = prepare_native_here_reception(*site, contract, native.contract.result);
+        for (const auto &[written, at] : prepared->written_owners)
+          if (written != *actual_owner) fail(*at, "here reception annotation names a different actual owner");
+        const bool explicit_reception = site->receiving->shape != ReceivingHeader::Shape::ordered;
+        auto supplied = finish_here_supply(std::move(prepared->lexical),
+            {&expr, 0, explicit_reception, native.contract.result, {}, std::move(prepared->reception),
+             {}, {}, {}, HereHandoff::native}, *site, contract, std::span(&actual_owner, 1));
+        supplied.before_native_operand = before_operand;
+        op.here_arguments.emplace_back(std::move(supplied));
       }
       return op;
     }
@@ -3974,7 +4018,7 @@ class BodyExtraction {
         const auto &input = constructor.inputs[i];
         const auto &at = initializer.children[i]->at;
         const bool handle = input.type.kind == Type::c_type_marker;
-        const auto &actual = native_operand(initializer, i, input.type,
+        const auto &actual = native_operand(*initializer.children[i], input.type,
                                             handle ? OperandUse::native_target : OperandUse::expression);
         if (actual.type == Type::never) return abrupt_place(std::move(op));
         if (!handle) {
@@ -4128,13 +4172,12 @@ class BodyExtraction {
       return remember(placement, std::move(operand), false, OperandUse::native_target);
     }
 
-    std::optional<size_t> established_native_owner(const Expression &expr) const {
-      const auto &name = expr.owner_name;
+    std::optional<size_t> established_native_owner(const std::string &name, const Location &at) const {
       const auto lexical_owner = [&](const Binding &binding, const CheckedInstance &frame) {
         const auto *local = std::get_if<Local>(&binding);
         expect(local && local->place && frame.bindings[local->binding].type.kind == Type::native_handle &&
                (frame.bindings[local->binding].type.owned || local->native_attachment_owner),
-               expr.at, "a borrowed handle declaration needs a live owning handle or a declared input owner");
+               at, "a native loan needs a live owning handle or a declared input owner");
         return local->owner;
       };
       if (const auto *binding = find(name)) return lexical_owner(*binding, body_.instance);
@@ -4157,7 +4200,7 @@ class BodyExtraction {
           return actual;
         }
       }
-      return input_owner(owner_role(name, expr.at));
+      return input_owner(owner_role(name, at));
     }
 
     CheckedOperation bind_native_handle(const Expression &expr) {
@@ -4182,7 +4225,7 @@ class BodyExtraction {
         const auto &initial = operand(expr, 0);
         if (initial.type == Type::never) return operand_result(initial);
         const auto owner = native_loan(initial, marker, expr.children.front()->at);
-        if (!expr.owner_name.empty() && established_native_owner(expr) != owner)
+        if (!expr.owner_name.empty() && established_native_owner(expr.owner_name, expr.at) != owner)
           fail(expr.at, "borrowed handle initializer has a different actual owner");
         op.place = declare(expr.at, expr.text, initial.type, true, initial.read_only, expr.fixed_binding, owner).place;
       }
@@ -4589,8 +4632,11 @@ class BodyExtraction {
             expect(actual != loans.owners.end(), site.at, "here loan needs a prepared actual owner");
             offered.push_back(actual->second);
           }
-          bind_here_reception(site, contract, offered, method.result,
-              [&](const Type &written, const Location &at) { return annotation(written, at); }, owner);
+          bind_here_reception(site, contract, offered.size(), method.result,
+              [&](const Type &written, const Location &at) { return annotation(written, at); },
+              [&](const Parameter &parameter, size_t role) {
+                return owner(parameter.owner, parameter.at) == offered[role];
+              });
         }
       }
 
@@ -7547,7 +7593,7 @@ class BodyExtraction {
         if (native && fixed->complete_provider_inputs) {
           const auto &input = native->inputs[i];
           const auto actual = !input.owner || (text_type(input.type) && scalar_recipe_site(argument))
-              ? bind_scalar_value(argument, recipes) : BoundOperand{&provider_operand(expr, i, input)};
+              ? bind_scalar_value(argument, recipes) : BoundOperand{&provider_operand(argument, input)};
           call.arguments[written] = actual;
           if (const auto *ready = std::get_if<const CheckedOperation *>(&actual); ready && (*ready)->type == Type::never) {
             call.arguments.resize(written + 1);
@@ -7595,7 +7641,7 @@ class BodyExtraction {
           const CheckedOperation *actual;
           if (native) {
             const auto &input = native->inputs[i];
-            actual = &provider_operand(expr, i, input);
+            actual = &provider_operand(argument, input);
             formal = bind_provider_argument(extraction_.owner_facts(body_), input, *actual,
                                             *native->contract.source, argument, owners);
           } else {
@@ -8874,12 +8920,14 @@ class BodyExtraction {
         }
         return;
       }
-      if (body_.native_here_body() && (op.here_exit == HereExit::return_supplier || expr.kind == Kind::continue_value)) {
+      if (body_.native_here_body() && (op.here_exit || expr.kind == Kind::continue_value)) {
         const auto input = expr.children.empty() ? body_.instance.operations.end()
                                                  : body_.instance.operations.find(expr.children.front().get());
         if (input != body_.instance.operations.end() && input->second.type == Type::never) return;
         if (op.here_exit == HereExit::return_supplier)
           record_replay_departure({ReplayCompletion::supplier_return}, replay_paths_);
+        else if (op.here_exit == HereExit::break_call)
+          record_replay_departure({ReplayCompletion::returned}, replay_paths_);
         if (!expr.children.empty() && (input == body_.instance.operations.end() || !scalar_type(op.operand_type)))
           record_open_replay_departure();
         return;
