@@ -14,16 +14,22 @@ namespace cod::language::seed {
 
 // A reached call may resume normally, escape with a known failure, or have
 // an unrepresented exit. Tests are positive and name only completed outcomes
-// of the selected body. No completion operation can request a source visit.
+// of a selected body or one exact callback attachment. No completion operation
+// can request a source visit.
 struct CallCompletions {
   struct Exit {
     enum Kind { normal, supplier_return, thrown, fatal, open } kind;
     size_t category = 0;
     auto operator<=>(const Exit &) const = default;
   };
-  using Fact = std::pair<size_t, Exit>;
+  struct Subject {
+    size_t body = 0;
+    enum Kind { body_exit, attached_call_exit } kind = body_exit;
+    auto operator<=>(const Subject &) const = default;
+  };
+  using Fact = std::pair<Subject, Exit>;
   struct Test {
-    size_t body;
+    Subject subject;
     std::vector<Exit> alternatives;
     auto operator<=>(const Test &) const = default;
   };
@@ -74,7 +80,7 @@ struct CallCompletions {
 
     std::map<Fact, std::vector<Guard>> exit_tests;
     for (const auto &[test, guard] : tests_)
-      for (const auto exit : test.alternatives) exit_tests[{test.body, exit}].push_back(guard);
+      for (const auto exit : test.alternatives) exit_tests[{test.subject, exit}].push_back(guard);
     std::vector<std::vector<Fact>> guarded_exits(guards_.size());
     for (const auto &rule : rules) guarded_exits[rule.guard].push_back(rule.result);
     std::vector<unsigned char> remaining(guards_.size());

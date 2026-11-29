@@ -245,7 +245,7 @@ class BodyExtraction {
   struct ReplayCompletion {
     enum Kind { normal, returned, supplier_return, thrown, fatal, open, called } kind;
     size_t category = 0;
-    size_t callee = 0;
+    CallCompletions::Subject source = {};
     std::vector<size_t> prior_catches = {};
     auto operator<=>(const ReplayCompletion &) const = default;
   };
@@ -353,6 +353,7 @@ class BodyExtraction {
     SymbolBindings supplier_supplies;
     std::optional<SymbolBindings> before_supplier_iteration;
     HereHandoff handoff;
+    bool completes_relay_exits = false;
   };
   struct Outline {
     const Form *source;
@@ -707,6 +708,7 @@ class BodyExtraction {
     std::map<const Expression *, std::vector<DrainArrival>> drain_inputs;
     bool drain_inputs_complete = false;
     std::optional<ReplayDepartures> completions;
+    bool returns_native_handoff = false;
     std::optional<CallCompletions::Guard> unrepresented_completion;
     SymbolBindings installed_selectors;
     std::optional<Outline> outline;
@@ -727,6 +729,13 @@ class BodyExtraction {
         method.result.mode == ResultMode::value &&
         (*method.result.type == Type::void_type || scalar_type(*method.result.type)) &&
         !method.sum_initializer && !method.product_initializer && !method.exception_initializer;
+  }
+
+  static bool native_callback_relay_signature(const CheckedMethod &method) {
+    return !method.source->c_linkage && method.here.size() == 1 && method.result.type &&
+        method.result.mode == ResultMode::value && scalar_type(*method.result.type) &&
+        method.input_parameters().size() == 1 &&
+        method.input_parameters().front().declaration_kind == "handle";
   }
 
   const Declarations &declarations_;
@@ -1708,8 +1717,13 @@ class BodyExtraction {
       return guard;
     }
 
+    bool tracks_here_exits() const {
+      return body_.native_here_body() ||
+          (body_.outline && body_.outline->here && body_.outline->here->completes_relay_exits);
+    }
+
     bool tracks_exits() const {
-      return body_.native_here_body() || (method_ && tracks_call_completions(*method_));
+      return tracks_here_exits() || (method_ && tracks_call_completions(*method_));
     }
 
     void record_unrepresented_completion() {
@@ -2313,7 +2327,8 @@ class BodyExtraction {
                                                const CheckedHereContract &contract,
                                                std::span<const std::optional<size_t>> offer_owners,
                                                const ResultContract &break_result, std::optional<size_t> break_owner = {},
-                                               std::optional<size_t> result_owner = {}, bool deferred = false) {
+                                               std::optional<size_t> result_owner = {}, bool deferred = false,
+                                               bool completes_relay_exits = false) {
       expect(!body_.outline, site.at, "seed does not supply a here body from an outlined body");
       auto reception = bind_here_reception(site, contract, offer_owners.size(), break_result,
           [&](const auto &type, const auto &at) { return resolve_annotation(type, at); },
@@ -2323,7 +2338,7 @@ class BodyExtraction {
       const bool explicit_reception = site.receiving->shape != ReceivingHeader::Shape::ordered;
       return finish_here_supply(outline(*site.definition),
           {&call, slot, explicit_reception, break_result, break_owner, std::move(reception),
-           result_owner, {}, {}, HereHandoff::ordinary}, site, contract, offer_owners, deferred);
+           result_owner, {}, {}, HereHandoff::ordinary, completes_relay_exits}, site, contract, offer_owners, deferred);
     }
 
     CheckedOperation supply_delayed_defer(const Expression &site) {
@@ -3110,7 +3125,9 @@ class BodyExtraction {
           const auto break_owner = method.result.borrowed() ? std::optional{single_owner(operation, actual.at)}
                                                              : std::nullopt;
           operation.here_arguments.emplace_back(
-              supply_here(call, actual, slot, contract, offered, method.result, break_owner, result_owner, deferred));
+              supply_here(call, actual, slot, contract, offered, method.result, break_owner, result_owner, deferred,
+                          replay_departures_ && replay_reachable() && !deferred && !deferred_binding_limit_ &&
+                          native_callback_relay_signature(method)));
           continue;
         }
         const auto source = forwarded_here(actual);
@@ -5667,7 +5684,7 @@ class BodyExtraction {
           auto matching = remaining_call_failures(completion, target);
           if (!matching.empty()) {
             auto arrived = row->second;
-            require_exit(arrived, {completion.callee, std::move(matching)});
+            require_exit(arrived, {completion.source, std::move(matching)});
             paths = join_replay_paths(std::move(paths), std::move(arrived));
           }
           auto rest = completion;
@@ -5692,7 +5709,7 @@ class BodyExtraction {
         if (completion.kind == ReplayCompletion::called) {
           auto alternatives = remaining_call_failures(completion);
           if (alternatives.empty()) return;
-          require_exit(inputs, {completion.callee, std::move(alternatives)});
+          require_exit(inputs, {completion.source, std::move(alternatives)});
         }
         for (auto &path : inputs) path.suspended.push_back(completion);
         paths = join_replay_paths(std::move(paths), std::move(inputs));
@@ -8853,12 +8870,34 @@ class BodyExtraction {
         record_replay_departure({ReplayCompletion::thrown, exception_id(category)}, replay_paths_);
     }
 
-    void record_call_failures(size_t target) {
+    void record_call_failures(CallCompletions::Subject target) {
       record_replay_departure({ReplayCompletion::called, 0, target}, replay_paths_);
       auto open = replay_paths_;
       require_exit(open, {target, {{CallExit::open}}});
       forget_selectors(open);
       record_replay_departure({ReplayCompletion::open}, std::move(open));
+    }
+
+    void record_supplier_return(CallCompletions::Subject target) {
+      auto returning = replay_paths_;
+      require_exit(returning, {target, {{CallExit::supplier_return}}});
+      record_replay_departure({ReplayCompletion::returned}, std::move(returning));
+    }
+
+    bool record_relay_completion(const Expression &expr, const CheckedOperation &op) {
+      if (expr.kind != Kind::call || !op.callee || op.here_arguments.size() != 1) return false;
+      const auto *literal = std::get_if<CheckedOperation::SuppliedHere>(&op.here_arguments.front());
+      if (!literal || !extraction_.bodies_.at(literal->instance).outline->here->completes_relay_exits) return false;
+      // The descriptor belongs to this call alone. Its receiver can be
+      // shared by another call whose callback has different exits.
+      const CallCompletions::Subject target{literal->instance, CallCompletions::Subject::attached_call_exit};
+      record_call_failures(target);
+      record_supplier_return(target);
+      auto fatal = replay_paths_;
+      require_exit(fatal, {target, {{CallExit::fatal}}});
+      record_replay_departure({ReplayCompletion::fatal}, std::move(fatal));
+      // Even an always-throwing callback can be skipped by the provider.
+      return true;
     }
 
     bool record_ordinary_completion(const Expression &expr, const CheckedOperation &op) {
@@ -8871,7 +8910,7 @@ class BodyExtraction {
       if (std::ranges::any_of(op.arguments, [](const CheckedArgument &arg) {
             return arg.mode != ArgumentMode::value || !scalar_type(arg.type);
           })) return false;
-      const auto target = *op.callee;
+      const CallCompletions::Subject target{*op.callee};
       record_call_failures(target);
       auto fatal = replay_paths_;
       require_exit(fatal, {target, {{CallExit::fatal}}});
@@ -8940,10 +8979,8 @@ class BodyExtraction {
         record_replay_departure({ReplayCompletion::fatal}, replay_paths_);
         if (declarations().native_operations.at(*op.native_call).has_here()) {
           if (const auto *literal = std::get_if<CheckedOperation::SuppliedHere>(&op.here_arguments.front())) {
-            record_call_failures(literal->instance);
-            auto returning = replay_paths_;
-            require_exit(returning, {literal->instance, {{CallExit::supplier_return}}});
-            record_replay_departure({ReplayCompletion::returned}, std::move(returning));
+            record_call_failures({literal->instance});
+            record_supplier_return({literal->instance});
           } else {
             // The forwarded group's transfer still targets its original
             // supplier. This receiver has no local callback-return contract.
@@ -8952,7 +8989,7 @@ class BodyExtraction {
         }
         return;
       }
-      if (body_.native_here_body() && (op.here_exit || expr.kind == Kind::continue_value)) {
+      if (tracks_here_exits() && (op.here_exit || expr.kind == Kind::continue_value)) {
         const auto input = expr.children.empty() ? body_.instance.operations.end()
                                                  : body_.instance.operations.find(expr.children.front().get());
         if (input != body_.instance.operations.end() && input->second.type == Type::never) return;
@@ -8973,6 +9010,7 @@ class BodyExtraction {
           std::ranges::all_of(op.arguments, [](const CheckedArgument &argument) {
             return argument.mode == ArgumentMode::value && scalar_type(argument.type);
           })) return;
+      if (!prepared_defer && record_relay_completion(expr, op)) return;
       // A single-brace callback can return to this invocation even if every
       // explicit successor in its ordinary body throws.
       if (std::ranges::any_of(op.here_arguments, [&](const CheckedOperation::HereArgument &argument) {
@@ -9972,7 +10010,31 @@ class BodyExtraction {
                                    std::move(pending_patterns_), std::move(guarded_returns_)};
     }
 
+    bool returns_native_handoff() const {
+      if (!method_ || !native_callback_relay_signature(*method_) || form_.body->children.size() != 1) return false;
+      const auto &statement = *form_.body->children.front();
+      if ((statement.kind != Kind::return_value && statement.kind != Kind::return_tail) ||
+          statement.children.size() != 1) return false;
+      const auto &returned = ungrouped_expression(*statement.children.front());
+      const auto result = body_.instance.operations.find(&returned);
+      if (result == body_.instance.operations.end()) return false;
+      const auto &call = result->second;
+      if (!call.native_call || call.type != method_->result.type || call.here_arguments.size() != 1) return false;
+      const auto *descriptor = std::get_if<CheckedOperation::ForwardedHere>(&call.here_arguments.front());
+      if (!descriptor || descriptor->input != 0) return false;
+
+      // In this relay the sole handle operand selects its already bound
+      // formal. There is no new preparation, handler or cleanup in the relay.
+      const auto &argument = ungrouped_expression(call.argument(returned, 0));
+      if (argument.kind != Kind::name) return false;
+      const auto &loan = body_.instance.operations.at(&argument);
+      return loan.place && std::ranges::any_of(body_.instance.frame.inputs, [&](const auto &input) {
+        return input.mode == ArgumentMode::borrowed_handle && input.place == *loan.place;
+      });
+    }
+
     void finish_body(const CheckedOperation &end) {
+      body_.returns_native_handoff = returns_native_handoff();
       if (tracks_defer_inputs()) {
         body_.drain_inputs_complete = true;
         const auto add_drain = [&](const ReplayPaths &paths) {
@@ -9990,7 +10052,7 @@ class BodyExtraction {
               auto candidates = remaining_call_failures(departure);
               if (candidates.empty()) continue;
               auto escaping = paths;
-              require_exit(escaping, {departure.callee, std::move(candidates)});
+              require_exit(escaping, {departure.source, std::move(candidates)});
               add_drain(escaping);
             } else add_drain(paths);
           }
@@ -10384,6 +10446,29 @@ class BodyExtraction {
     }
   }
 
+  void add_relay_exit_rules(size_t literal, const Outline &outline, const SymbolBindings &categories,
+                            std::vector<CallCompletions::Rule> &rules) {
+    const auto &call = bodies_[outline.supplier].instance.operations.at(outline.here->call);
+    const CallCompletions::Subject attachment{literal, CallCompletions::Subject::attached_call_exit};
+    const bool relays = call.callee && bodies_[*call.callee].returns_native_handoff;
+    if (!relays) {
+      // Retain the opaque continuation for receivers with their own work.
+      rules.push_back({{attachment, {CallExit::open}}, {}});
+    } else {
+      rules.push_back({{attachment, {CallExit::fatal}}, {}});
+      const auto forward = [&](CallExit exit) {
+        const auto reached = completion_guards_.test({{literal}, {exit}});
+        rules.push_back({{attachment, exit}, reached});
+      };
+      forward({CallExit::open});
+      for (const auto category : categories) forward({CallExit::thrown, category});
+    }
+    if (outline.source->supplied_group) {
+      const auto returned = relays ? completion_guards_.test({{literal}, {{CallExit::supplier_return}}}) : 0;
+      rules.push_back({{attachment, {CallExit::supplier_return}}, returned});
+    }
+  }
+
   CallCompletions::Completed complete_call_exits() {
     SymbolBindings categories;
     for (const auto &body : bodies_)
@@ -10394,15 +10479,18 @@ class BodyExtraction {
     std::vector<CallCompletions::Rule> rules;
     const auto types = std::span(declarations_.declarations_.exception_types);
     for (size_t id = 0; id < bodies_.size(); ++id) {
-      const auto &exits = bodies_[id].completions;
+      const auto &body = bodies_[id];
+      if (body.outline && body.outline->here && body.outline->here->completes_relay_exits)
+        add_relay_exit_rules(id, *body.outline, categories, rules);
+      const auto &exits = body.completions;
       if (!exits) {
-        rules.push_back({{id, {CallExit::normal}}, {}});
-        rules.push_back({{id, {CallExit::open}}, {}});
+        rules.push_back({{{id}, {CallExit::normal}}, {}});
+        rules.push_back({{{id}, {CallExit::open}}, {}});
         continue;
       }
       if (const auto pending = bodies_[id].unrepresented_completion) {
-        rules.push_back({{id, {CallExit::normal}}, *pending});
-        rules.push_back({{id, {CallExit::open}}, *pending});
+        rules.push_back({{{id}, {CallExit::normal}}, *pending});
+        rules.push_back({{{id}, {CallExit::open}}, *pending});
       }
       for (const auto &[exit, paths] : *exits) {
         if (exit.kind == ReplayCompletion::called) {
@@ -10411,8 +10499,8 @@ class BodyExtraction {
                   return matches_failure(types, category, prior);
                 })) continue;
             for (const auto &path : paths) {
-              const auto fact = completion_guards_.test({exit.callee, {{CallExit::thrown, category}}});
-              rules.push_back({{id, {CallExit::thrown, category}}, completion_guards_.both(path.guard, fact)});
+              const auto fact = completion_guards_.test({exit.source, {{CallExit::thrown, category}}});
+              rules.push_back({{{id}, {CallExit::thrown, category}}, completion_guards_.both(path.guard, fact)});
             }
           }
         } else {
@@ -10421,7 +10509,7 @@ class BodyExtraction {
               : exit.kind == ReplayCompletion::fatal ? CallExit{CallExit::fatal}
               : exit.kind == ReplayCompletion::supplier_return ? CallExit{CallExit::supplier_return}
               : CallExit{CallExit::normal};
-          for (const auto &path : paths) rules.push_back({{id, outcome}, path.guard});
+          for (const auto &path : paths) rules.push_back({{{id}, outcome}, path.guard});
         }
       }
     }
