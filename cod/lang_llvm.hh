@@ -3712,6 +3712,13 @@ class LLVMEmission {
   }
   llvm::Value *declare_local(const Expression &declaration) {
     const auto &binding = checked_.at(&declaration);
+    llvm::Value *reserved = nullptr;
+    if (const auto allocator = binding.extent_allocator) {
+      auto *layout = inline_layout(binding.operand_type);
+      const auto &data = module_.getDataLayout();
+      reserved = allocate_extent(allocation_capability(*allocator), integer(data.getTypeAllocSize(layout).getFixedValue()),
+                                 data.getABITypeAlign(layout).value(), declaration.at);
+    }
     if (binding.type == Type::never)
       return emit_expression(*declaration.children.front(), Projection::value, true);
     const auto &source = checked_.at(declaration.children.front().get());
@@ -3720,7 +3727,8 @@ class LLVMEmission {
       const std::tuple<bool, bool, bool> mode = std::tuple<bool, bool, bool>{binding.view, binding.mixed_view, same_place};
       const auto [borrowed, mixed, same_place] = mode;
       const auto &binding = checked_.at(&declaration);
-      llvm::Value *address = binding.place ? static_cast<llvm::Value *>(storage_.at(*binding.place)) : null_pointer();
+      auto *address = reserved;
+      if (!address) address = binding.place ? static_cast<llvm::Value *>(storage_.at(*binding.place)) : null_pointer();
       if (binding.here_materialization_owner) {
         const auto &initializer = *declaration.children.front();
         auto *value = emit_expression(initializer);

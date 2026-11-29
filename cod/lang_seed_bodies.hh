@@ -1363,6 +1363,7 @@ class BodyExtraction {
       result.fixed_binding = source.fixed_binding;
       result.view = source.view;
       result.aggregate_value = source.aggregate_value;
+      if (source.aggregate_value) result.operand_type = source.operand_type;
       result.nullable_view = source.nullable_view;
       result.mixed_view = source.mixed_view;
       result.indexed_target = source.indexed_target;
@@ -1551,8 +1552,10 @@ class BodyExtraction {
              expr.at, "here call requires an argument for every declared offer");
       CheckedOperation operation;
       operation.type = formal.contract->result.type;
-      operation.aggregate_value = formal.contract->result.mode == ArgumentMode::value &&
-          inline_aggregate_type(operation.type);
+      if (formal.contract->result.mode == ArgumentMode::value && inline_aggregate_type(operation.type)) {
+        operation.aggregate_value = true;
+        operation.operand_type = operation.type;
+      }
       operation.invokes_here = formal.slot;
       operation.owner_arguments = formal.offer_owners;
       if (formal.result_owner) {
@@ -2291,7 +2294,7 @@ class BodyExtraction {
       }
     }
 
-    enum class CallSite { value, statement, region_binding, exception_source, payload_source, deferred };
+    enum class CallSite { value, statement, region_binding, exception_source, deferred };
 
     void require_deferred_loan(const CheckedOperation &actual, const Location &at) const {
       expect(!actual.binding || !body_.iteration_bindings.contains(*actual.binding), at,
@@ -2538,10 +2541,17 @@ class BodyExtraction {
       return op;
     }
 
+    static void bind_aggregate_result(const ResultContract &result, CheckedOperation &operation) {
+      if (!result.aggregate_value()) return;
+      operation.aggregate_value = true;
+      // Reservation can still need the declared layout when preparation always exits.
+      operation.operand_type = *result.type;
+    }
+
     static void bind_ordinary_result(const CheckedMethod &target, const OrdinaryLoans &loans,
                                      size_t symbols, const Location &at, CheckedOperation &op) {
       op.type = *target.result.type;
-      op.aggregate_value = target.result.aggregate_value();
+      bind_aggregate_result(target.result, op);
       op.owns_exception_result = target.result.owns_exception();
       if (op.owns_exception_result) op.read_only = target.result.read_only;
       if (!target.result.borrowed()) return;
@@ -2653,6 +2663,7 @@ class BodyExtraction {
           ordinary_reference(parameters[i], source, arg);
           CheckedOperation prefix;
           prefix.type = Type::never;
+          bind_aggregate_result(target.result, prefix);
           prefix.argument_sources.emplace();
           for (size_t reached = 0; reached <= written; ++reached) {
             const auto ordinal = op.argument_order.empty() ? reached : op.argument_order[reached];
@@ -4014,6 +4025,32 @@ class BodyExtraction {
       return operand(expr, 0);
     }
 
+    CheckedOperation materialize_aggregate_reference(const Expression &expr, const CheckedOperation &source,
+                                                     const Type &type, bool fixed) {
+      expect(expr.binding == "=" && !expr.receiving && !supplied_group(), expr.at,
+             "seed needs an ordinary reference declaration for this aggregate result");
+      const bool abrupt = source.type == Type::never;
+      bits_payload_type(declarations(), abrupt ? source.operand_type : source.type, type, expr.children.front()->at);
+      const auto owner = named_owner(expr.owner_name, expr.at, false, true);
+      CheckedOperation operation;
+      operation.type = abrupt ? Type{Type::never} : type;
+      operation.operand_type = type;
+      if (owner) {
+        operation.extent_allocator = allocator_for(owner);
+        expect(operation.extent_allocator.has_value(), expr.at,
+               "fresh aggregate reference initialization needs writable allocation access");
+        const auto &allocator = *operation.extent_allocator;
+        if (allocator.kind == Allocator::input) body_.allocations.insert(allocator.place);
+      }
+      if (abrupt) return operation;
+      const auto local = declare(expr.at, expr.text, type, false, expr.read_only, fixed, owner);
+      body_.instance.bindings.at(local.binding).nullable = expr.declaration_kind == "ptr";
+      operation.binding = local.binding;
+      if (!operation.extent_allocator)
+        operation.place = storage(expr.text, type, 0, expr.read_only, false, local.binding);
+      return operation;
+    }
+
     CheckedOperation declaration(const Expression &expr, bool fixed, const CheckedOperation *initializer = nullptr,
                                  const Type *destination = nullptr) {
       const bool value = expr.declaration_kind == "val";
@@ -4029,9 +4066,12 @@ class BodyExtraction {
       if (!initial && !scope_value)
         initial = !value && (!expr.owner_name.empty() || destination)
             ? &contextual_initializer(input, expr.owner_name, destination) : &operand(expr, 0);
-      if (initial && initial->type == Type::never) return operand_result(*initial);
+      const bool aggregate_reference = !value && initial && initial->aggregate_value;
+      if (initial && initial->type == Type::never && !aggregate_reference) return operand_result(*initial);
       const auto type = destination ? *destination :
-          expr.annotation ? resolve_annotation(*expr.annotation, expr.at) : initial->type;
+          expr.annotation ? resolve_annotation(*expr.annotation, expr.at) :
+          aggregate_reference ? initial->operand_type : initial->type;
+      if (aggregate_reference) return materialize_aggregate_reference(expr, *initial, type, fixed);
       const bool receiving = bool(expr.receiving);
       if (value && initial && scalar_type(initial->type) && input.kind == Kind::make_object &&
           !input.initializer_block && !input.constructor_arguments) {
@@ -4069,7 +4109,7 @@ class BodyExtraction {
       size_t owner = 0;
       if (value) {
         if (scope_value) prepare_scope_value(input, type);
-        else if (receiving && inline_aggregate_type(type)) takes_payload(*initial, type, expr.at);
+        else if (inline_aggregate_type(type)) takes_payload(*initial, type, input.at);
         else takes_value(*initial, type, expr.at);
       } else {
         if (scalar_type(type) && expr.annotation && !expr.read_only && initial->read_only)
@@ -5476,7 +5516,7 @@ class BodyExtraction {
         const auto source = bind_payload_operand(*input.children.front(), recipes);
         return finish_scalar_node(input, recipes, {{source}, 1});
       }
-      if (auto call = scalar_method_call(input, CallSite::payload_source))
+      if (auto call = scalar_method_call(input, CallSite::value))
         return bind_scalar_call(input, recipes, std::move(*call));
       if (sum_ctor_site(input)) return bind_construction(input, AggregateTarget::object, recipes);
       if (braced_construction_site(input)) {
@@ -5544,15 +5584,18 @@ class BodyExtraction {
         if (parameters.size() != expr.children.size()) continue;
         if (!method.type_parameters.empty() || method.interpretation || method.scope_inputs || !method.result.type) return {};
         if (method.result.borrowed() && !scalar_type(*method.result.type)) return {};
-        if (site == CallSite::payload_source) {
-          if (!method.result.aggregate_value() || !declarations().bits_payload(*method.result.type)) return {};
-        } else if (method.result.owns_exception()) {
+        if (method.result.owns_exception()) {
           if ((site != CallSite::exception_source && site != CallSite::deferred) ||
               method.source->c_linkage || !single_method || method.result.type->kind != Type::exception) return {};
-        } else if (site == CallSite::exception_source ||
-                   (site != CallSite::deferred &&
-                    ((!method.result.borrowed() && method.result.mode != ResultMode::value) ||
-                     (!scalar_type(*method.result.type) && *method.result.type != Type::void_type)))) return {};
+        } else {
+          if (site == CallSite::exception_source) return {};
+          if (site != CallSite::deferred) {
+            const auto &result = *method.result.type;
+            if (!method.result.borrowed() && method.result.mode != ResultMode::value) return {};
+            if (!scalar_type(result) && result != Type::void_type &&
+                !(method.result.aggregate_value() && declarations().bits_payload(result))) return {};
+          }
+        }
         if (!single_method && !fixed_overload_inputs(declarations(), method, first ? *first : method)) return {};
         for (size_t i = 0; i < parameters.size(); ++i) {
           const auto &parameter = parameters[i];
@@ -5680,6 +5723,7 @@ class BodyExtraction {
       const OrdinaryLoans no_loans;
       if (abrupt) {
         operation.type = Type::never;
+        bind_aggregate_result(selected.result, operation);
         operation.argument_sources.emplace();
         for (size_t i = 0; i < types.size(); ++i) operation.argument_sources->push_back(expr.children[i].get());
       } else {
@@ -7022,20 +7066,24 @@ class BodyExtraction {
       }
 
       const auto &decl = local->declaration();
+      const auto &initializer = pending.expression.back();
+      const bool scope_result = std::holds_alternative<ScopeResultUse>(initializer.inputs);
+      if (decl.declaration_kind != "val" && !scope_result)
+        return &body.instance.operations.at(initializer.site);
       if (type == Type::never) {
         CheckedOperation abrupt;
         abrupt.type = type;
         add_operation(body.instance, decl, std::move(abrupt));
         return type;
       }
-      if (decl.declaration_kind != "val") {
-        const auto &initializer = pending.expression.back();
-        if (std::holds_alternative<ScopeResultUse>(initializer.inputs)) return CompletedScopeInitializer{type};
-        return &body.instance.operations.at(initializer.site);
-      }
+      if (decl.declaration_kind != "val") return CompletedScopeInitializer{type};
       const auto &destination = local->destination ? *local->destination : type;
-      expect(scalar_type(type) && scalar_type(destination) && transfers_value(type, destination),
-             decl.at, "seed needs an admitted value transfer");
+      if (inline_aggregate_type(destination)) {
+        const auto &source = body.instance.operations.at(initializer.site);
+        takes_payload(extraction.declarations_.declarations_, source, destination, decl.children.front()->at);
+      } else
+        expect(scalar_type(type) && scalar_type(destination) && transfers_value(type, destination),
+               decl.at, "seed needs an admitted value transfer");
       require_local_name(extraction.input_owners(body), decl.at, decl.text);
       const bool fixed = local->group->fixed_binding;
       const auto binding = add_local(body, decl.text, destination, true, fixed, fixed, 0);
@@ -7126,10 +7174,12 @@ class BodyExtraction {
         CheckedOperation initializer;
         initializer.type = scope->type;
         frame.remember(decl, frame.declaration(decl, local.group->fixed_binding, &initializer));
-      } else if (const auto *initializer = std::get_if<const CheckedOperation *>(&applied))
-        frame.remember(decl, frame.declaration(decl, local.group->fixed_binding, *initializer,
-                                              local.destination ? &*local.destination : nullptr));
-      else frame.publish_local(decl.at, decl.text, std::get<Local>(applied));
+      } else if (const auto *initializer = std::get_if<const CheckedOperation *>(&applied)) {
+        const auto &result = frame.remember(decl, frame.declaration(decl, local.group->fixed_binding, *initializer,
+                                                  local.destination ? &*local.destination : nullptr));
+        if (result.type == Type::never)
+          return frame.collect_blocks(frame.finish_local_group(frame.local_group_statement(), *local.group, result.type));
+      } else frame.publish_local(decl.at, decl.text, std::get<Local>(applied));
       auto next = frame.continue_local_group(local);
       if (auto *waiting = std::get_if<PendingValue>(&next)) return frame.suspend_value(std::move(*waiting));
       if (const auto *selection = std::get_if<CaseStatement>(&next))
