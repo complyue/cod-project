@@ -780,22 +780,23 @@ class BodyExtraction {
     }
   };
 
-  static bool tracks_call_completions(const CheckedMethod &method) {
-    return !method.source->c_linkage && method.here.empty() && method.result.type &&
-        method.result.mode == ResultMode::value &&
-        (*method.result.type == Type::void_type || scalar_type(*method.result.type)) &&
+  static bool bits_completion_result(const CheckedProgram &program, const ResultContract &result) {
+    return result.type && result.mode == ResultMode::value &&
+        (*result.type == Type::void_type || program.bits_payload(*result.type));
+  }
+
+  static bool tracks_call_completions(const CheckedProgram &program, const CheckedMethod &method) {
+    return !method.source->c_linkage && method.here.empty() && bits_completion_result(program, method.result) &&
         !method.sum_initializer && !method.product_initializer && !method.exception_initializer;
   }
 
-  static bool tracks_receiver_exits(const CheckedMethod &method) {
-    if (method.source->c_linkage || method.here.empty() || !method.result.type ||
-        method.result.mode != ResultMode::value ||
-        (*method.result.type != Type::void_type && !scalar_type(*method.result.type))) return false;
+  static bool tracks_receiver_exits(const CheckedProgram &program, const CheckedMethod &method) {
+    if (method.source->c_linkage || method.here.empty() || !bits_completion_result(program, method.result)) return false;
     const auto parameters = method.input_parameters();
     for (size_t i = 0; i < parameters.size(); ++i) {
       switch (argument_mode(parameters[i])) {
       case ArgumentMode::value:
-        if (!scalar_type(method.parameters[i])) return false;
+        if (!program.bits_payload(method.parameters[i])) return false;
         break;
       case ArgumentMode::borrowed_read: case ArgumentMode::borrowed_ref:
       case ArgumentMode::borrowed_ptr: case ArgumentMode::borrowed_handle:
@@ -1512,7 +1513,7 @@ class BodyExtraction {
   }
 
   class Frame : private LexicalContext {
-    enum class OperandUse { expression, ordinary_argument, native_target };
+    enum class OperandUse { expression, ordinary_argument, native_target, bits_initializer };
 
     BodyExtraction &extraction_;
     BoundBody &body_;
@@ -1801,11 +1802,11 @@ class BodyExtraction {
 
     bool tracks_exits() const {
       return tracks_here_exits() || (method_ &&
-          (tracks_call_completions(*method_) || tracks_receiver_exits(*method_)));
+          (tracks_call_completions(declarations(), *method_) || tracks_receiver_exits(declarations(), *method_)));
     }
 
     bool tracks_deferred_exit() const {
-      return method_ && tracks_receiver_exits(*method_) && (!repeated_registration_ || completes_repetition_);
+      return method_ && tracks_receiver_exits(declarations(), *method_) && (!repeated_registration_ || completes_repetition_);
     }
 
     bool collecting_deferred_exits() const {
@@ -3216,7 +3217,7 @@ class BodyExtraction {
           operation.here_arguments.emplace_back(
               supply_here(call, actual, slot, contract, offered, method.result, break_owner, result_owner, deferred,
                           replay_departures_ && replay_reachable() && !deferred && !deferred_binding_limit_ &&
-                          tracks_receiver_exits(method)));
+                          tracks_receiver_exits(declarations(), method)));
           continue;
         }
         const auto source = forwarded_here(actual);
@@ -4460,7 +4461,9 @@ class BodyExtraction {
       }
       const auto &ready = *std::get<const CheckedOperation *>(source);
       write = finish_field_initializer(declarations(), item, std::move(write), ready, reference);
-      return remember(item, std::move(write)).type != Type::never;
+      const auto use = !reference && !ready.targets.contains(null_target) ? OperandUse::bits_initializer
+                                                                        : OperandUse::expression;
+      return remember(item, std::move(write), false, use).type != Type::never;
     }
 
     static void require_field_coverage(const Expression &expr, bool covered,
@@ -6023,7 +6026,7 @@ class BodyExtraction {
         // Record acquisition can fail after operand effects but before the
         // successful prefix acquires this occurrence.
         if (op.repeated_defer) record_exception_departure(ExceptionCategory::out_of_memory);
-        if (method_ && tracks_receiver_exits(*method_)) {
+        if (method_ && tracks_receiver_exits(declarations(), *method_)) {
           const bool represented = body_.deferred_completions.contains(&site) || body_.deferred_handlers.contains(&site);
           std::map<size_t, size_t> registered;
           for (auto &path : replay_paths_) {
@@ -6051,7 +6054,7 @@ class BodyExtraction {
             return std::holds_alternative<CheckedOperation::ForwardedHere>(actual);
           })) return false;
       const auto &callee = extraction_.bodies_.at(*call.callee);
-      return !callee.outline && tracks_receiver_exits(extraction_.method(callee.instance.method));
+      return !callee.outline && tracks_receiver_exits(declarations(), extraction_.method(callee.instance.method));
     }
 
     void collect_prepared_deferred_exit(const Expression &site, const CheckedOperation &call) {
@@ -8194,6 +8197,12 @@ class BodyExtraction {
       return Type::never;
     }
 
+    void record_aggregate_return(const CheckedOperation &source) {
+      if (source.type == Type::never) return;
+      if (source.view && source.targets.contains(null_target)) record_exception_departure(ExceptionCategory::null_pointer);
+      record_replay_departure({ReplayCompletion::returned}, replay_paths_);
+    }
+
     static bool check_conditional_test(const Expression &expr, const Type &type) {
       expect(type == Type::boolean || type == Type::never, expr.at, "conditional requires a Boolean operand");
       return type == Type::never;
@@ -8442,8 +8451,8 @@ class BodyExtraction {
                 ? bind_scalar_value(source, recipes)
                 : bind_construction(source, AggregateTarget::object, recipes, {}, &*contract.type);
             if (const auto *ready = std::get_if<const CheckedOperation *>(&value)) {
-              if ((*ready)->type != Type::never) record_open_replay_departure();
               op.type = bind_aggregate_return(declarations(), body_, returned, **ready);
+              record_aggregate_return(**ready);
             } else {
               pause->next = PendingValue{returned, std::move(recipes)};
               pause->next_statement = i + 1;
@@ -9210,7 +9219,7 @@ class BodyExtraction {
     bool record_direct_here_completion(const CheckedOperation &op) {
       if (!op.invokes_here) return false;
       if (op.type == Type::never) return true;
-      const bool ordinary = method_ && tracks_receiver_exits(*method_);
+      const bool ordinary = method_ && tracks_receiver_exits(declarations(), *method_);
       if ((!ordinary && !body_.completes_captured_here()) ||
           (deferred_binding_limit_ && !collecting_deferred_exits())) return false;
       const CallCompletions::Subject target{id_, CallCompletions::Subject::formal_exit, *op.invokes_here};
@@ -9227,7 +9236,8 @@ class BodyExtraction {
     bool record_relay_completion(const Expression &expr, const CheckedOperation &op) {
       if (expr.kind != Kind::call || !op.callee || op.here_arguments.empty()) return false;
       const auto &callee = extraction_.bodies_.at(*op.callee);
-      if (callee.outline || !tracks_receiver_exits(extraction_.method(callee.instance.method))) return false;
+      if (callee.outline || !tracks_receiver_exits(declarations(), extraction_.method(callee.instance.method))) return false;
+      if (op.type == Type::never) return true;
       using Completion = CallCompletions;
       std::vector<Completion::Actual> actuals;
       std::set<size_t> forwarded;
@@ -9242,7 +9252,7 @@ class BodyExtraction {
           attaches_group |= group;
           can_capture_here |= !outline.visible_here.empty();
         } else {
-          if (!method_ || !tracks_receiver_exits(*method_) ||
+          if (!method_ || !tracks_receiver_exits(declarations(), *method_) ||
               (deferred_binding_limit_ && !collecting_deferred_exits())) return false;
           const auto input = std::get<CheckedOperation::ForwardedHere>(actual).input;
           actuals.emplace_back(Completion::Forwarded{input});
@@ -9255,7 +9265,7 @@ class BodyExtraction {
       body_.here_exit_calls.push_back(id);
       const Completion::Subject target{id, Completion::Subject::call_exit};
       record_call_failures(target);
-      if (can_capture_here && method_ && tracks_receiver_exits(*method_))
+      if (can_capture_here && method_ && tracks_receiver_exits(declarations(), *method_))
         for (size_t input = 0; input < method_->here.size(); ++input) forwarded.insert(input);
       for (const auto input : forwarded) {
         record_supplier_exits(target, input);
@@ -9274,10 +9284,11 @@ class BodyExtraction {
           std::ranges::any_of(replay_paths_, [](const ReplayPath &path) { return !path.complete_selectors; }))
         return false;
       const auto &callee = extraction_.bodies_.at(*op.callee);
-      if (callee.outline || !tracks_call_completions(extraction_.method(callee.instance.method))) return false;
-      if (std::ranges::any_of(op.arguments, [](const CheckedArgument &arg) {
-            return arg.mode != ArgumentMode::value || !scalar_type(arg.type);
+      if (callee.outline || !tracks_call_completions(declarations(), extraction_.method(callee.instance.method))) return false;
+      if (std::ranges::any_of(op.arguments, [&](const CheckedArgument &arg) {
+            return arg.mode != ArgumentMode::value || !declarations().bits_payload(arg.type);
           })) return false;
+      if (op.type == Type::never) return true;
       const CallCompletions::Subject target{*op.callee};
       record_call_failures(target);
       record_fatal_call_exit(target);
@@ -9288,6 +9299,11 @@ class BodyExtraction {
     // These operations add no exceptional edge beyond those of their
     // already prepared operands. Other operations keep an open completion.
     bool replay_has_no_extra_exit(const Expression &expr, const CheckedOperation &op, OperandUse use) const {
+      if (use == OperandUse::bits_initializer) return true;
+      const auto prepared = [&](const Expression &operand) {
+        const auto found = body_.instance.operations.find(&operand);
+        return found != body_.instance.operations.end() && !found->second.targets.contains(null_target);
+      };
       switch (expr.kind) {
       case Kind::integer: case Kind::real: case Kind::boolean: case Kind::string_literal:
       case Kind::block: case Kind::grouped: case Kind::conditional: case Kind::try_scope: case Kind::range_for:
@@ -9297,9 +9313,11 @@ class BodyExtraction {
         return op.rebind_native_handle;
       case Kind::name:
         return use == OperandUse::native_target || native_handle_view(op) || op.exception_owner ||
-               (scalar_type(op.type) && !op.nullable_view) ||
+               (declarations().bits_payload(op.type) && !op.nullable_view) ||
                (op.type.kind == Type::array && !op.targets.contains(null_target));
       case Kind::field:
+        if (op.product_field && inline_aggregate_type(op.operand_type) && declarations().bits_payload(op.operand_type))
+          return prepared(*expr.children.front());
         // A named live exception supplies its own backing. Direct inline
         // payload access adds no checked dereference after base preparation.
         if (!op.exception_owner || !op.product_field || !nominal_exception(op.operand_type)) return false;
@@ -9313,7 +9331,17 @@ class BodyExtraction {
         // Binding an independent local adds no failure to an abruptly
         // prepared initializer.
         return (scalar_type(op.type) && !op.view) ||
+               (inline_aggregate_type(op.type) && declarations().bits_payload(op.type) &&
+                !op.extent_allocator && !op.here_materialization_owner && !op.mixed_view && !expr.children.empty() &&
+                prepared(*expr.children.front())) ||
                (expr.declaration_kind == "val" && op.type == Type::never);
+      case Kind::make_object:
+        return inline_aggregate_type(op.operand_type) && declarations().bits_payload(op.operand_type) &&
+               !op.callee && !op.regional_storage && !op.lexical_row_allocator;
+      case Kind::transfer:
+        return !op.callee && op.arguments.size() == 2 && !op.arguments.front().binding_slot &&
+               declarations().bits_payload(op.arguments.front().type) &&
+               prepared(op.argument(expr, 0)) && prepared(op.argument(expr, 1));
       case Kind::binary:
         return short_circuit(expr);
       case Kind::typed_expression:
@@ -9351,7 +9379,7 @@ class BodyExtraction {
             record_call_failures({literal->instance});
             record_here_transfer({literal->instance}, CallExit::supplier_return, ReplayCompletion::returned);
           } else if ((!deferred_binding_limit_ || collecting_deferred_exits()) &&
-                     method_ && tracks_receiver_exits(*method_)) {
+                     method_ && tracks_receiver_exits(declarations(), *method_)) {
             const auto input = std::get<CheckedOperation::ForwardedHere>(op.here_arguments.front()).input;
             const CallCompletions::Subject formal{id_, CallCompletions::Subject::formal_exit, input};
             record_call_failures(formal);
@@ -9374,8 +9402,14 @@ class BodyExtraction {
           // Feedback ends the callback after cleanup. It is not a
           // fallthrough from an enclosing protected construct.
           record_replay_departure({ReplayCompletion::feedback}, replay_paths_);
-        if (!expr.children.empty() && (input == body_.instance.operations.end() || !scalar_type(op.operand_type)))
-          record_open_replay_departure();
+        if (!expr.children.empty()) {
+          if (input == body_.instance.operations.end() ||
+              (!scalar_type(op.operand_type) && (op.borrowed_result || !declarations().bits_payload(op.operand_type))))
+            record_open_replay_departure();
+          else if (inline_aggregate_type(op.operand_type) && input->second.view &&
+                   input->second.targets.contains(null_target))
+            record_exception_departure(ExceptionCategory::null_pointer);
+        }
         return;
       }
       if (expr.kind == Kind::deferred && !supplied_group()) return;
@@ -9383,8 +9417,8 @@ class BodyExtraction {
       // Its invocation contributes exits only at the receiver's drain.
       if (prepared_defer && prepared_deferred_here(op)) return;
       if (prepared_defer && (op.invokes_here || op.callee) &&
-          std::ranges::all_of(op.arguments, [](const CheckedArgument &argument) {
-            return argument.mode == ArgumentMode::value && scalar_type(argument.type);
+          std::ranges::all_of(op.arguments, [&](const CheckedArgument &argument) {
+            return argument.mode == ArgumentMode::value && declarations().bits_payload(argument.type);
           })) return;
       if (!prepared_defer && (record_direct_here_completion(op) || record_relay_completion(expr, op))) return;
       // A single-brace callback can return to this invocation even if every
@@ -9443,8 +9477,10 @@ class BodyExtraction {
           !supplied_group() && !op.owns_exception_result) {
         const auto value = expr.children.empty() ? body_.instance.operations.end()
                                                  : body_.instance.operations.find(expr.children.front().get());
-        if (expr.children.empty() || (scalar_type(op.operand_type) && value != body_.instance.operations.end() &&
-                                      value->second.type != Type::never))
+        if (!op.borrowed_result && inline_aggregate_type(op.operand_type) && value != body_.instance.operations.end())
+          record_aggregate_return(value->second);
+        else if (expr.children.empty() || (scalar_type(op.operand_type) && value != body_.instance.operations.end() &&
+                                           value->second.type != Type::never))
           record_replay_departure({ReplayCompletion::returned}, replay_paths_);
         else if (value == body_.instance.operations.end() || value->second.type != Type::never) {
           record_replay_departure({ReplayCompletion::returned}, replay_paths_);
@@ -9877,6 +9913,10 @@ class BodyExtraction {
       if (const auto *end = std::get_if<Type>(&applied)) {
         if (const auto *local = std::get_if<LocalDeclaration>(&continuation.pending.consumer))
           return frame.collect_blocks(frame.finish_local_group(frame.local_group_statement(), *local->group, *end));
+        if (std::holds_alternative<AggregateReturn>(continuation.pending.consumer)) {
+          const auto &source = frame.body_.instance.operations.at(continuation.pending.expression.back().site);
+          frame.record_aggregate_return(source);
+        }
         CheckedOperation operation;
         operation.type = *end;
         return frame.collect_blocks(std::move(operation));
@@ -10282,6 +10322,7 @@ class BodyExtraction {
             }
             if (contract.aggregate_value() && source.type != Type::void_type) {
               end.type = bind_aggregate_return(declarations(), body_, {outer, *contract.type}, source);
+              record_aggregate_return(source);
               return end;
             }
             const bool guarded = !contract.type && (result_guarded_ || patterns_before != pending_patterns_.size());
@@ -11244,7 +11285,7 @@ class BodyExtraction {
 
       // Body-wide consumers use conservative formal facts. Applications
       // replace the relevant queries with the exact supplied outlines.
-      const bool ordinary = !body.outline && tracks_receiver_exits(method(body.instance.method));
+      const bool ordinary = !body.outline && tracks_receiver_exits(declarations_.declarations_, method(body.instance.method));
       const auto inputs = ordinary ? method(body.instance.method).here.size() : captures.size();
       for (size_t input = 0; input < inputs; ++input) {
         const Completion::Subject formal{id, Completion::Subject::formal_exit, input};
