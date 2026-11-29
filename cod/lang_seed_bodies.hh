@@ -198,11 +198,15 @@ class BodyExtraction {
     std::array<ScalarOperand, 2> inputs;
     size_t count;
   };
-  struct ScalarCall {
+  struct ScalarMethodFamily {
     const CheckedFamily *family;
     std::vector<size_t> candidates;
+  };
+  struct ScalarCall {
+    std::variant<ScalarMethodFamily, CheckedOperation> target;
     std::vector<ScalarOperand> arguments;
     SymbolBindings supplied;
+    bool deferred_to_supplier = false;
   };
   struct ScalarTransfer {
     CheckedOperation destination;
@@ -825,8 +829,9 @@ class BodyExtraction {
       bool discard_result, discard_guard;
     };
     struct StatementValue {};
+    struct DeferredStatement { const Expression *site; };
     struct PendingValue {
-      std::variant<LocalDeclaration, ScalarReturn, ConditionalStatement, StatementValue> consumer;
+      std::variant<LocalDeclaration, ScalarReturn, ConditionalStatement, StatementValue, DeferredStatement> consumer;
       std::vector<ScalarRecipe> expression;
     };
     struct BlockPause {
@@ -1281,13 +1286,12 @@ class BodyExtraction {
       return &here_.emplace(expr.text, std::move(formal)).first->second;
     }
 
-    CheckedOperation invoke_here(const Expression &expr, const HereFormal &formal) {
+    CheckedOperation here_invocation(const Expression &expr, const HereFormal &formal) {
       const auto &offers = formal.contract->inputs;
       expect(!expr.has_here_body() && expr.children.size() == offers.size(),
              expr.at, "here call requires an argument for every declared offer");
       CheckedOperation operation;
       operation.type = formal.contract->result.type;
-      const auto invocation = invocation_type(*formal.contract);
       operation.invokes_here = formal.slot;
       operation.owner_arguments = formal.offer_owners;
       if (formal.result_owner) {
@@ -1314,6 +1318,14 @@ class BodyExtraction {
           operation.argument_order.push_back(index);
         }
       }
+      if (std::ranges::is_sorted(operation.argument_order)) operation.argument_order.clear();
+      return operation;
+    }
+
+    CheckedOperation invoke_here(const Expression &expr, const HereFormal &formal) {
+      auto operation = here_invocation(expr, formal);
+      const auto &offers = formal.contract->inputs;
+      const auto invocation = invocation_type(*formal.contract);
       operation.arguments.resize(offers.size());
       for (size_t written = 0; written < offers.size(); ++written) {
         const auto i = operation.argument_order.empty() ? written : operation.argument_order[written];
@@ -1337,7 +1349,6 @@ class BodyExtraction {
         }
         operation.arguments[i] = {offer.mode, offer.type};
       }
-      if (std::ranges::is_sorted(operation.argument_order)) operation.argument_order.clear();
       return operation;
     }
 
@@ -1562,7 +1573,7 @@ class BodyExtraction {
       return remember(source, std::move(operation));
     }
 
-    CheckedOperation provider_call(const Expression &expr, size_t id, bool deferred = false) {
+    CheckedOperation provider_invocation(const Expression &expr, size_t id) const {
       const auto &native = declarations().native_operations.at(id);
       const auto &form = *native.contract.source;
       expect(native.has_here() == expr.has_here_body(), expr.at, "arguments do not match the C provider's here declaration");
@@ -1572,6 +1583,21 @@ class BodyExtraction {
       CheckedOperation op;
       op.type = *native.contract.result.type;
       op.native_call = id;
+      return op;
+    }
+
+    static void record_foreign_call(BoundBody &body, Form::Kind kind, bool deferred_to_supplier,
+                                    const SymbolBindings &supplied) {
+      // An explicit supplied callback has its own edge regardless of kind.
+      if (kind == Form::Kind::function) return;
+      if (deferred_to_supplier) body.supplier_foreign_call = true;
+      else body.foreign_calls.push_back(supplied);
+    }
+
+    CheckedOperation provider_call(const Expression &expr, size_t id, bool deferred = false) {
+      auto op = provider_invocation(expr, id);
+      const auto &native = declarations().native_operations.at(id);
+      const auto &form = *native.contract.source;
       std::map<size_t, size_t> owners;
       for (size_t i = 0; i < native.inputs.size(); ++i) {
         const auto &input = native.inputs[i];
@@ -1594,12 +1620,7 @@ class BodyExtraction {
         bind_native_owner(owners, *input.owner, owner, at);
         op.arguments.push_back({handle ? ArgumentMode::borrowed_handle : ArgumentMode::borrowed_ref, actual.type});
       }
-      // A native func has no independent procedure reentry. An explicit
-      // supplied descriptor has its own edge regardless of callable kind.
-      if (form.kind != Form::Kind::function) {
-        if (deferred && supplied_group()) body_.supplier_foreign_call = true;
-        else body_.foreign_calls.push_back(call_supplies(deferred));
-      }
+      record_foreign_call(body_, form.kind, deferred && supplied_group(), call_supplies(deferred));
       if (native.has_here()) {
         const auto &contract = native.contract.here.front();
         const auto roles = extraction_.here_input_roles(contract, expr.at);
@@ -2965,6 +2986,9 @@ class BodyExtraction {
              expr.at, "seed needs an independently draining invocation for defer");
       expect(expr.binding.empty() || (expr.children.size() > 1 && expr.children[1]->kind == Kind::handler),
              expr.at, "seed needs a catch on a bodyless defer");
+      if (supplied_group())
+        expect(!body_.outline->deferred_binding_limit, expr.at,
+               "defer cannot register work into its currently draining supplier");
     }
 
     CheckedOperation deferred_registration() {
@@ -3422,7 +3446,7 @@ class BodyExtraction {
       return &remember(expr, std::move(destination));
     }
 
-    std::optional<ScalarCall> scalar_call(const Expression &expr) const {
+    std::optional<ScalarCall> scalar_call(const Expression &expr, bool deferred = false) const {
       if (expr.kind != Kind::call || expr.intrinsic || expr.text == "[]<-" || expr.children.empty() ||
           expr.has_here_body() || visible_local(expr.text) || visible_here_formal(expr.text) ||
           names().native_operations.contains(expr.text) || names().text_primitives.contains(expr.text) ||
@@ -3433,24 +3457,67 @@ class BodyExtraction {
       const auto *selected = family(expr.text);
       if (!selected || selected->symbol || !selected->declarations.empty()) return {};
 
-      ScalarCall call{selected, {}, {}, {}};
+      ScalarMethodFamily methods{selected, {}};
       for (const auto id : selected->methods) {
         const auto &method = extraction_.declarations_.method(id);
         const auto parameters = method.input_parameters();
         if (!method.here.empty() || std::ranges::any_of(parameters, &Parameter::variadic)) return {};
         if (parameters.size() != expr.children.size()) continue;
         if (!method.type_parameters.empty() || method.interpretation || method.scope_inputs ||
-            !method.input_owners().empty() || !method.result.type || method.result.mode != ResultMode::value ||
-            (!scalar_type(*method.result.type) && *method.result.type != Type::void_type)) return {};
+            !method.input_owners().empty() || !method.result.type) return {};
+        if (deferred) {
+          if (method.result.owns_exception() && (method.source->c_linkage || selected->methods.size() != 1 ||
+                                               !nominal_exception(*method.result.type))) return {};
+          if (method.result.borrowed()) return {};
+        } else if (method.result.mode != ResultMode::value ||
+                   (!scalar_type(*method.result.type) && *method.result.type != Type::void_type)) return {};
         for (size_t i = 0; i < parameters.size(); ++i) {
           const auto &parameter = parameters[i];
           if (argument_mode(parameter) != ArgumentMode::value || parameter.automatic_conversion ||
               parameter.not_init_ref || parameter.selects_caller_place() || !scalar_type(method.parameters[i])) return {};
         }
-        call.candidates.push_back(id);
+        methods.candidates.push_back(id);
       }
-      if (call.candidates.empty()) return {};
-      return call;
+      if (methods.candidates.empty()) return {};
+      return ScalarCall{std::move(methods), {}, {}};
+    }
+
+    std::optional<ScalarCall> scalar_deferred_call(const Expression &expr) {
+      if (std::ranges::none_of(expr.children, [](const auto &argument) {
+            return scalar_recipe_site(written_argument(*argument));
+          })) return {};
+      if (auto ordinary = scalar_call(expr, true)) return ordinary;
+      if (expr.kind != Kind::call || expr.intrinsic || expr.children.empty() || expr.has_here_body() ||
+          visible_local(expr.text) || std::ranges::any_of(expr.children, [](const auto &argument) {
+            const auto &actual = written_argument(*argument);
+            return actual.kind == Kind::here_body || actual.spread || actual.checked_ref_argument;
+          })) return {};
+
+      if (const auto *formal = find_here(expr)) {
+        const auto &contract = *formal->contract;
+        if (supplied_group() || std::ranges::any_of(contract.inputs, [](const auto &input) {
+              return input.mode != ArgumentMode::value || !scalar_type(input.type);
+            })) return {};
+        auto operation = here_invocation(expr, *formal);
+        for (const auto &offer : contract.inputs) operation.arguments.push_back({offer.mode, offer.type});
+        return ScalarCall{std::move(operation), {}, {}};
+      }
+
+      const auto selected = names().native_operations.find(expr.text);
+      if (selected == names().native_operations.end() || names().text_primitives.contains(expr.text)) return {};
+      const auto &native = declarations().native_operations.at(selected->second);
+      if (native.has_here() || std::ranges::any_of(native.inputs, [](const auto &input) {
+            return input.owner || !scalar_type(input.type);
+          }) || std::ranges::any_of(expr.children, [](const auto &input) {
+            return input->kind == Kind::named_argument;
+          })) return {};
+      auto operation = provider_invocation(expr, selected->second);
+      for (const auto &input : native.inputs) operation.arguments.push_back({ArgumentMode::value, input.type});
+      return ScalarCall{std::move(operation), {}, {}};
+    }
+
+    static size_t written_formal(const CheckedOperation *invocation, size_t index) {
+      return invocation && !invocation->argument_order.empty() ? invocation->argument_order[index] : index;
     }
 
     static bool bare_numeric_argument(const Expression &expr) {
@@ -3466,26 +3533,36 @@ class BodyExtraction {
     template<typename Read>
     static CompletedScalar complete_scalar_call(const BodyExtraction &extraction, const Expression &expr,
                                                  const ScalarCall &call, Form::Kind caller, Read read, bool pending) {
+      if (const auto *operation = std::get_if<CheckedOperation>(&call.target)) {
+        for (size_t written = 0; written < call.arguments.size(); ++written) {
+          const auto i = written_formal(operation, written);
+          takes_value(read(call.arguments[i]), operation->arguments[i].type, operation->argument(expr, i).at);
+        }
+        return {*operation};
+      }
+      const auto &methods = std::get<ScalarMethodFamily>(call.target);
       std::vector<Type> types;
       types.reserve(call.arguments.size());
       for (size_t i = 0; i < call.arguments.size(); ++i) {
         const auto &type = read(call.arguments[i]).type;
         const auto &source = *expr.children[i];
         if (pending && bare_numeric_argument(source)) {
-          expect(std::ranges::all_of(call.candidates, [&](size_t id) {
+          expect(std::ranges::all_of(methods.candidates, [&](size_t id) {
             return extraction.declarations_.method(id).parameters[i] == type;
           }), source.at, "seed needs completed numeric literal dispatch for this argument");
         }
         types.push_back(type);
       }
-      const auto method = call.family->methods.size() == 1 ? call.candidates.front()
-          : rank_overload(extraction, expr, *call.family, call.candidates, types);
+      const auto method = methods.family->methods.size() == 1 ? methods.candidates.front()
+          : rank_overload(extraction, expr, *methods.family, methods.candidates, types);
       const auto &selected = extraction.declarations_.method(method);
       if (caller == Form::Kind::function && selected.source->kind != Form::Kind::function)
         fail(expr.at, "a function cannot invoke a procedure");
 
       CheckedOperation operation;
       operation.type = *selected.result.type;
+      operation.owns_exception_result = selected.result.owns_exception();
+      if (operation.owns_exception_result) operation.read_only = selected.result.read_only;
       for (size_t i = 0; i < types.size(); ++i) {
         const auto &formal = selected.parameters[i];
         takes_value(read(call.arguments[i]), formal, expr.children[i]->at);
@@ -3496,22 +3573,37 @@ class BodyExtraction {
 
     static CheckedOperation apply_scalar_call(BodyExtraction &extraction, BoundBody &body, const Expression &expr,
                                               const ScalarCall &call, CompletedScalar completed) {
+      auto &operation = completed.operation;
+      if (operation.native_call) {
+        const auto &native = extraction.declarations_.declarations_.native_operations.at(*operation.native_call);
+        record_foreign_call(body, native.contract.source->kind, call.deferred_to_supplier, call.supplied);
+      }
+      if (!completed.method) return std::move(operation);
       const auto callee = extraction.select_body(*completed.method, expr.at);
       BoundCall edge{&expr, callee, {}};
-      edge.supplied = call.supplied;
-      if (call.family->methods.size() != 1) edge.family = call.family;
+      edge.deferred_to_supplier = call.deferred_to_supplier;
+      if (!edge.deferred_to_supplier) edge.supplied = call.supplied;
+      const auto *family = std::get<ScalarMethodFamily>(call.target).family;
+      if (family->methods.size() != 1) edge.family = family;
       body.calls.push_back(std::move(edge));
-      completed.operation.callee = callee;
-      return std::move(completed.operation);
+      operation.callee = callee;
+      return std::move(operation);
     }
 
-    ScalarOperand bind_scalar_call(const Expression &expr, std::vector<ScalarRecipe> &recipes, ScalarCall call) {
-      call.arguments.reserve(expr.children.size());
-      for (const auto &argument : expr.children) {
-        if (argument->kind == Kind::symbol) call.arguments.emplace_back(&ordinary_operand(*argument));
-        else call.arguments.push_back(bind_scalar_value(*argument, recipes));
+    ScalarOperand bind_scalar_call(const Expression &expr, std::vector<ScalarRecipe> &recipes, ScalarCall call,
+                                   bool deferred = false) {
+      const auto *fixed = std::get_if<CheckedOperation>(&call.target);
+      call.arguments.resize(expr.children.size());
+      for (size_t written = 0; written < call.arguments.size(); ++written) {
+        const auto i = written_formal(fixed, written);
+        const auto &argument = fixed ? fixed->argument(expr, i) : *expr.children[i];
+        if (fixed && argument.kind == Kind::named_argument)
+          fail(argument.at, "an ordered here offer has no named label");
+        if (!fixed && argument.kind == Kind::symbol) call.arguments[i] = &ordinary_operand(argument);
+        else call.arguments[i] = bind_scalar_value(argument, recipes);
       }
-      call.supplied = supplied_;
+      call.deferred_to_supplier = deferred && supplied_group();
+      if (!call.deferred_to_supplier) call.supplied = call_supplies(deferred);
       if (std::ranges::any_of(call.arguments, [](const auto &operand) { return std::holds_alternative<size_t>(operand); })) {
         recipes.push_back({&expr, std::move(call)});
         return recipes.size() - 1;
@@ -3726,7 +3818,7 @@ class BodyExtraction {
           op.type = Type::void_type;
           continue;
         }
-        const auto *returned = pause && scalar_value_return(item) ? item.children.front().get() : nullptr;
+        const auto *returned = pause && !supplied_group() && scalar_value_return(item) ? item.children.front().get() : nullptr;
         if (returned && !implicit_scope_call(*returned) && scalar_recipe_site(*returned)) {
           require_executable_expression(item);
           const bool inferred = item.kind == Kind::return_value && !result_contract().type;
@@ -3782,6 +3874,21 @@ class BodyExtraction {
         }
         if (pause) {
           std::vector<ScalarRecipe> recipes;
+          if (item.kind == Kind::deferred && item.children.front()->kind == Kind::call) {
+            const auto &invocation = *item.children.front();
+            if (auto call = scalar_deferred_call(invocation)) {
+              require_executable_expression(item);
+              require_defer_registration(item);
+              require_executable_expression(invocation);
+              if (std::holds_alternative<const CheckedOperation *>(bind_scalar_call(invocation, recipes, std::move(*call), true))) {
+                op.type = remember(item, deferred_registration()).type;
+                continue;
+              }
+              pause->next = PendingValue{DeferredStatement{&item}, std::move(recipes)};
+              pause->next_statement = i + 1;
+              break;
+            }
+          }
           std::optional<ScalarOperand> value;
           if (transfer_recipe_site(item)) value = bind_scalar_value(item, recipes);
           else if (auto call = scalar_call(item)) {
@@ -3997,11 +4104,7 @@ class BodyExtraction {
       case Kind::deferred: {
         require_defer_registration(expr);
         const auto &body = *expr.children.front();
-        if (supplied_group()) {
-          expect(!body_.outline->deferred_binding_limit, expr.at,
-                 "defer cannot register work into its currently draining supplier");
-          if (body.kind == Kind::block) return supply_delayed_defer(expr);
-        }
+        if (supplied_group() && body.kind == Kind::block) return supply_delayed_defer(expr);
         if (body.kind == Kind::block) {
           auto supplied = supplied_;
           supplied_ = call_supplies(true);
@@ -4243,7 +4346,7 @@ class BodyExtraction {
     };
 
     using BodyBinding = std::variant<std::monostate, ValueContinuation, PendingReturnBindings>;
-    using AppliedValue = std::variant<Local, Type, ConditionalStatement, StatementValue>;
+    using AppliedValue = std::variant<Local, Type, ConditionalStatement, StatementValue, DeferredStatement>;
 
     static BodyBinding collect_body(BodyExtraction &extraction, size_t id, bool executable) {
       Frame frame(extraction, id, executable);
@@ -4291,8 +4394,9 @@ class BodyExtraction {
         const auto &recipe = pending.expression[i];
         // The call adapter attaches captures and the ABI to scope operands.
         if (std::holds_alternative<ScopeResultUse>(recipe.inputs)) continue;
-        auto operation = values[i].method
-            ? apply_scalar_call(extraction, body, *recipe.site, std::get<ScalarCall>(recipe.inputs), std::move(values[i]))
+        const auto *call = std::get_if<ScalarCall>(&recipe.inputs);
+        auto operation = call
+            ? apply_scalar_call(extraction, body, *recipe.site, *call, std::move(values[i]))
             : std::move(values[i].operation);
         add_operation(body.instance, *recipe.site, std::move(operation));
       }
@@ -4301,6 +4405,7 @@ class BodyExtraction {
         return *condition;
       }
       if (std::holds_alternative<StatementValue>(pending.consumer)) return StatementValue{};
+      if (const auto *deferred = std::get_if<DeferredStatement>(&pending.consumer)) return *deferred;
       const auto *local = std::get_if<LocalDeclaration>(&pending.consumer);
       if (!local)
         return bind_scalar_return(body, std::get<ScalarReturn>(pending.consumer), type, continuation.guarded_returns);
@@ -4341,6 +4446,10 @@ class BodyExtraction {
       const auto &pending = continuation.pending;
       const auto &cursor = frame.blocks_.back();
       const bool final = cursor.next_statement == cursor.block->children.size();
+      if (const auto *deferred = std::get_if<DeferredStatement>(&applied)) {
+        frame.remember(*deferred->site, frame.deferred_registration());
+        return frame.collect_blocks();
+      }
       if (std::holds_alternative<StatementValue>(applied)) {
         const auto &operation = frame.body_.instance.operations.at(pending.expression.back().site);
         if (final || operation.type == Type::never)
@@ -4437,9 +4546,9 @@ class BodyExtraction {
       }
       const bool discard_group_result = supplied_group() && result_contract().type == Type::void_type;
       if (executable_ && (method_ ? !method_->product_initializer && result_contract().type.has_value()
-                                  : direct_scope_body()) &&
+                                  : direct_scope_body() || body_.outline->here.has_value()) &&
           form_.body->kind == Kind::block && !form_.body->scoped && !form_.body->receiving) {
-        enter_block(*form_.body);
+        enter_block(*form_.body, discard_group_result);
         return collect_blocks();
       }
       const auto &end = method_ && method_->product_initializer ? extract_pointer_field_initializers()
