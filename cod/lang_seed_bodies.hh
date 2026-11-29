@@ -2184,6 +2184,9 @@ class BodyExtraction {
         if (mode != ArgumentMode::borrowed_ptr && arg.targets.contains(null_target))
           fail(at, "a non-null formal requires a present target");
         const auto owner = single_owner(arg, at);
+        if (body_.instance.frame.exception_controllers.contains(owner))
+          expect(!deferred && parameter.read_only && role->read_only && target.here.empty() && !target.result.borrowed(),
+                 at, "seed needs a synchronous readonly inspection of an exception payload");
         if (native_handle && !role->read_only && const_input_owner(owner))
           fail(at, "const owner cannot supply a writable native handle owner");
         if (declarations().builder_type(formal) && !role->read_only && const_input_owner(owner))
@@ -2693,7 +2696,7 @@ class BodyExtraction {
       CheckedOperation op;
       op.type = op.operand_type = type;
       op.view = true;
-      op.owners.insert(owner);
+      if (target != AggregateTarget::inline_field) op.owners.insert(owner);
       if (!owner) {
         if (in_iteration() && target == AggregateTarget::object) {
           // An earlier construction can still be selected by a reference in this full scope.
@@ -3216,6 +3219,8 @@ class BodyExtraction {
           owner = named_owner(expr.owner_name, expr.at);
         else
           owner = single_owner(*initial, expr.at);
+        if (body_.instance.frame.exception_controllers.contains(owner))
+          implementation_gap(input.at, "storing an exception payload loan");
         if (!expr.owner_name.empty() && owner != named_owner(expr.owner_name, expr.at, receiving))
           fail(expr.at, "reference initializer has a different owner from its declaration");
       }
@@ -3305,7 +3310,7 @@ class BodyExtraction {
                selected->second.kind == Type::exception, handler.at, "catch needs a resolved exception category");
         type = selected->second;
       }
-      if (nominal_exception(type)) scalar_exception_schema(declarations(), type, handler.at);
+      if (nominal_exception(type)) exception_payload_schema(declarations(), type, handler.at);
       scopes_.emplace_back();
       const auto local = declare(handler.at, handler.text, type, true, handler.read_only, true, 0);
       exception_holders_.insert(*local.place);
@@ -3629,7 +3634,7 @@ class BodyExtraction {
           fail(expr.initializer_items().front()->at, declarations().exception_display_name(type.identity, expr.annotation->name) +
                " has no written constructor arguments or initializer fields");
       } else {
-        schema = &scalar_exception_schema(declarations(), type, expr.at);
+        schema = &exception_payload_schema(declarations(), type, expr.at);
       }
       CheckedOperation op;
       op.type = op.operand_type = type;
@@ -3700,9 +3705,15 @@ class BodyExtraction {
       for (size_t i = 0; i < fields.size(); ++i) {
         const auto &item = *expr.initializer_items()[i];
         const auto &field = schema->fields[fields[i]];
+        const auto &input = *item.children.back();
         CheckedOperation write;
         write.type = write.operand_type = field.type;
         write.product_field = fields[i];
+        write.initialize_nested_product = field.type.kind == Type::product &&
+            input.kind == Kind::make_object && input.owner_name.empty() && input.initializer_block;
+        if (field.stores_target())
+          expect(write.initialize_nested_product, input.at,
+                 "seed needs a braced product made in the exception field's owner");
         if (!bind_value_field(item, std::move(write), binding)) return finish(false);
       }
       require_field_coverage(expr, std::set(fields.begin(), fields.end()).size() == schema->fields.size(),
@@ -3838,7 +3849,7 @@ class BodyExtraction {
         return op;
       }
       const auto *schema = nominal_exception(base.type)
-          ? &scalar_exception_schema(declarations(), base.type, expr.at) : nullptr;
+          ? &exception_payload_schema(declarations(), base.type, expr.at) : nullptr;
       if ((expr.text == "category" || expr.text == "site") &&
           (!schema || std::ranges::none_of(schema->fields, [&](const auto &field) { return field.source->name == expr.text; })))
         return read_exception_cause(Read{*base.exception_owner, nullptr, Read::view},
@@ -3846,11 +3857,19 @@ class BodyExtraction {
       expect(schema, expr.at, "seed needs a nominal payload or a direct exception projection");
       const auto index = product_field(*schema, expr);
       CheckedOperation op;
-      op.type = schema->fields[index].type;
+      const auto &member = schema->fields[index];
+      op.type = member.type;
       op.operand_type = base.type;
       op.product_field = index;
       op.exception_owner = base.exception_owner;
       op.read_only = true;
+      if (inline_aggregate_type(member.type)) {
+        const auto holder = *base.exception_owner;
+        const auto owner = body_.instance.storage.at(holder).binding + 1;
+        body_.instance.frame.exception_controllers.try_emplace(owner, holder);
+        op.owners.insert(owner);
+        op.view = true;
+      }
       return op;
     }
 

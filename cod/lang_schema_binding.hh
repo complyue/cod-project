@@ -42,9 +42,22 @@ inline void check_native_invocation_kind(const Form *caller, const Form &callee,
   }
 }
 
-inline const CheckedSchema &scalar_exception_schema(const CheckedProgram &program, const Type &type, const Location &at) {
+inline const CheckedSchema &exception_schema(const CheckedProgram &program, const Type &type, const Location &at) {
   if (!nominal_exception(type)) fail(at, "braced throw requires a concrete library-defined exception type");
-  const auto &schema = program.schemas.at(*program.exception_types.at(type.identity).schema);
+  return program.schemas.at(*program.exception_types.at(type.identity).schema);
+}
+inline const CheckedSchema &exception_payload_schema(const CheckedProgram &program, const Type &type, const Location &at) {
+  const auto &schema = exception_schema(program, type, at);
+  for (const auto &field : schema.fields) {
+    const bool direct = field.storage == PlaceKind::value;
+    const bool regional_product = field.storage == PlaceKind::reference && field.type.kind == Type::product;
+    if ((!direct && !regional_product) || !program.bits_payload(field.type))
+      implementation_gap(field.source->at, "exception payload field outside the inline bits or same-owner product profile");
+  }
+  return schema;
+}
+inline const CheckedSchema &scalar_exception_schema(const CheckedProgram &program, const Type &type, const Location &at) {
+  const auto &schema = exception_schema(program, type, at);
   if (!std::ranges::all_of(schema.fields, [](const auto &field) {
         return field.storage == PlaceKind::value && scalar_type(field.type);
       })) implementation_gap(at, "owned exception fields other than direct scalar bits");

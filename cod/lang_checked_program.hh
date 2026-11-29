@@ -370,6 +370,8 @@ struct CheckedFrame {
   std::map<size_t, std::optional<size_t>> owners;
   // Lexical owning region declarations store the live controller in this place.
   std::map<size_t, size_t> region_controllers;
+  // Inspection loans obtain storage from the named exception's live holder.
+  std::map<size_t, size_t> exception_controllers;
   bool operator==(const CheckedFrame &) const = default;
 };
 struct CheckedInstance {

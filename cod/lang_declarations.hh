@@ -920,7 +920,7 @@ class ModuleBinder {
   }
 
   void register_exception_initializer(const Form &form, const Type &type) {
-    const auto &schema = scalar_exception_schema(program_, type, form.at);
+    const auto &schema = exception_payload_schema(program_, type, form.at);
     if (schema.source->at.source != form.at.source || form.c_linkage || form.exporting || !form.body ||
         form.result_type || !form.result_owner.empty() || !form.type_parameters.empty() ||
         form.explicit_captures || form.conversion ||
@@ -941,6 +941,8 @@ class ModuleBinder {
       if (!names.insert(owner.name).second) fail(owner.at, "duplicate initializer owner name");
     }
     for (const auto &field : schema.fields) {
+      if (field.stores_target())
+        implementation_gap(field.source->at, "constructor initialization of exception reference fields");
       if (readonly_field(field))
         implementation_gap(field.source->at, "a readonly field in a business exception constructor");
       names.insert(field.source->name);

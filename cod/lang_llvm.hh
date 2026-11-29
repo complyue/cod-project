@@ -144,6 +144,7 @@ class LLVMEmission {
   std::vector<EmissionBinding> bindings_;
   std::map<size_t, llvm::Value *> owner_identities_;
   const std::map<size_t, size_t> *region_controllers_ = nullptr;
+  const std::map<size_t, size_t> *exception_controllers_ = nullptr;
   std::map<size_t, llvm::Value *> allocation_capabilities_;
   llvm::AllocaInst *lexical_allocations_ = nullptr;
   bool owns_lexical_allocations_ = false;
@@ -682,7 +683,7 @@ class LLVMEmission {
   }
   llvm::StructType *exception_layout(size_t category) {
     auto *payload = standard_wrapper(category)
-        ? llvm::StructType::get(context_) : product_layout(*program_->exception_types.at(category).schema);
+        ? llvm::StructType::get(context_) : regional_product_layout(*program_->exception_types.at(category).schema);
     return llvm::StructType::get(context_, {exception_header_, payload});
   }
   llvm::Value *failure_owner(llvm::Value *outcome) {
@@ -1240,14 +1241,8 @@ class LLVMEmission {
         propagate(invoke_prepared_native(methods_.at(instance.method), arguments));
         return;
       }
-      for (const auto &initializer : expr.initializer_items()) {
-        const auto &input = *initializer->children.front();
-        auto *value = emit_expression(input);
-        if (!reachable()) break;
-        const auto index = *checked_.at(initializer.get()).product_field;
-        assign_place(b_.CreateStructGEP(layout, payload, index), convert_result(*initializer, input, value),
-                     *initializer, &CheckedOperation::operand_type);
-      }
+      if (const auto schema = program_->exception_types.at(category).schema)
+        emit_product_fields(expr, *schema, layout, payload, region);
     }, capacity, cause);
   }
   void emit_rethrow(const Expression &expr, const CheckedOperation &fact) {
@@ -1361,6 +1356,10 @@ class LLVMEmission {
     if (region_controllers_) {
       const auto controller = region_controllers_->find(owner);
       if (controller != region_controllers_->end()) return load(storage_.at(controller->second));
+    }
+    if (exception_controllers_) {
+      const auto holder = exception_controllers_->find(owner);
+      if (holder != exception_controllers_->end()) return exception_storage(load(exception_holder_slots_.at(holder->second)));
     }
     if (is_symbol_owner(owner, program_->symbols.size())) {
       // A selected incoming view can survive a shadow in this activation.
@@ -4532,14 +4531,19 @@ class LLVMEmission {
         return discard ? empty_scalar() : load_place(member, expr);
       }
       if (fact.exception_owner) {
-        auto *layout = exception_layout(fact.operand_type.identity);
+        const auto category = fact.operand_type.identity;
+        auto *layout = exception_layout(category);
         const auto holder = *fact.exception_owner;
-        auto *owner = load(exception_holder_slots_.at(holder));
+        auto *region = exception_storage(load(exception_holder_slots_.at(holder)));
         auto *object = exception_object_offset(holder);
-        auto *address = region_address(exception_storage(owner), object, llvm::ConstantExpr::getSizeOf(layout));
+        auto *address = region_address(region, object, llvm::ConstantExpr::getSizeOf(layout));
         auto *payload = b_.CreateStructGEP(layout, address, 1);
         auto *member = b_.CreateStructGEP(llvm::cast<llvm::StructType>(layout->getElementType(1)),
                                           payload, *fact.product_field);
+        const auto &fields = program_->schemas.at(*program_->exception_types.at(category).schema).fields;
+        const auto &field = fields[*fact.product_field];
+        if (field.stores_target())
+          member = regional_target(region, b_.CreateLoad(b_.getInt64Ty(), member), regional_product_layout(field.type.identity));
         if (!read) return member;
         return discard ? empty_scalar() : load_place(member, expr);
       }
@@ -4758,6 +4762,11 @@ class LLVMEmission {
   void emit_product_initializers(const Expression &expr, llvm::Value *address, llvm::Value *regional_owner = nullptr) {
     const auto schema_id = checked_.at(&expr).operand_type.identity;
     auto *layout = regional_owner ? regional_product_layout(schema_id) : product_layout(schema_id);
+    emit_product_fields(expr, schema_id, layout, address, regional_owner);
+  }
+
+  void emit_product_fields(const Expression &expr, size_t schema_id, llvm::StructType *layout,
+                           llvm::Value *address, llvm::Value *regional_owner) {
     const auto &schema = program_->schemas.at(schema_id);
     for (const auto &initializer : expr.initializer_items()) {
       const auto &input = *initializer->children.back();
@@ -4767,6 +4776,13 @@ class LLVMEmission {
       const bool direct = member.storage == PlaceKind::value;
       if (regional_owner && !direct) {
         auto *slot = b_.CreateStructGEP(layout, address, index);
+        if (write.initialize_nested_product) {
+          auto *target = reserve_regional_row(regional_owner, regional_product_layout(member.type.identity), input.at);
+          emit_product_initializers(input, target, regional_owner);
+          if (!reachable()) return;
+          b_.CreateStore(regional_locator(regional_owner, target), slot);
+          continue;
+        }
         const bool preparations = write.allocates_scalar_field;
         [&](bool fresh) -> llvm::Value * {
           llvm::Value *offset;
@@ -4962,6 +4978,7 @@ class LLVMEmission {
     b_.SetInsertPoint(block("entry")); finish_ = block("completion"); scope_ = nullptr; control_ = nullptr;
     owner_identities_.clear();
     region_controllers_ = frame.region_controllers.empty() ? nullptr : &frame.region_controllers;
+    exception_controllers_ = frame.exception_controllers.empty() ? nullptr : &frame.exception_controllers;
     exception_holder_slots_.clear();
     caught_exceptions_.clear();
     exception_parameter_slots_.clear();
