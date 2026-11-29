@@ -3330,6 +3330,8 @@ class LLVMEmission {
   }
   llvm::Value *declare_local(const Expression &declaration) {
     const auto &binding = checked_.at(&declaration);
+    if (binding.type == Type::never)
+      return emit_expression(*declaration.children.front(), Projection::value, true);
     const auto &source = checked_.at(declaration.children.front().get());
     const bool same_place = binding.place && binding.place == source.place;
     {
