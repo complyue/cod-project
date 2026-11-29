@@ -198,9 +198,21 @@ class BodyExtraction {
     std::array<ScalarOperand, 2> inputs;
     size_t count;
   };
+  enum class ProductPlacement { lexical, region };
+  using ProductPlacements = std::map<size_t, ProductPlacement>;
+  struct OrdinaryLoans {
+    std::map<size_t, size_t> owners;
+    ProductPlacements products;
+  };
+  struct PreparedMethodLoans {
+    std::vector<std::optional<CheckedArgument>> arguments;
+    OrdinaryLoans loans;
+    std::map<size_t, Allocator> allocators;
+  };
   struct ScalarMethodFamily {
     const CheckedFamily *family;
     std::vector<size_t> candidates;
+    std::optional<PreparedMethodLoans> prepared_loans = {};
   };
   struct FixedScalarCall {
     CheckedOperation operation;
@@ -228,9 +240,6 @@ class BodyExtraction {
     const Expression *site;
     std::variant<Type, ScopeResultUse> source;
   };
-  enum class ProductPlacement { lexical, region };
-  using ProductPlacements = std::map<size_t, ProductPlacement>;
-
   struct BoundBody {
     CheckedInstance instance;
     ProductPlacements input_products;
@@ -1998,29 +2007,109 @@ class BodyExtraction {
         }), at, "seed needs a deferred loan whose owner remains live after the iteration");
     }
 
-    void require_supplier_defer_arguments(const Expression &call, const CheckedOperation &invocation) const {
+    void require_supplier_defer_argument(const Expression &operand, const CheckedArgument &argument) const {
+      if (argument.mode == ArgumentMode::value) {
+        expect(scalar_type(argument.type), operand.at, "seed needs a saved scalar argument for this supplier defer");
+        return;
+      }
       const auto &outline = *body_.outline;
       const auto &supplier = extraction_.bodies_.at(outline.supplier);
       const auto captures = std::span(body_.instance.frame.inputs).subspan(outline.parameters.size());
-      for (size_t i = 0; i < invocation.arguments.size(); ++i) {
-        const auto &argument = invocation.arguments[i];
-        const auto &operand = invocation.argument(call, i);
-        if (argument.mode == ArgumentMode::value) {
-          expect(scalar_type(argument.type), operand.at, "seed needs a saved scalar argument for this supplier defer");
-          continue;
+      const auto &actual = body_.instance.operations.at(&operand);
+      const bool direct_target = !argument.binding_slot && ungrouped_expression(operand).kind == Kind::name;
+      if (direct_target && actual.binding && supplier_lived_receivers_.contains(*actual.binding)) return;
+      const auto capture = std::ranges::find(captures, actual.place, [](const auto &input) {
+        return std::optional{input.place};
+      });
+      expect(direct_target && (scalar_type(argument.type) || argument.type.kind == Type::array) && capture != captures.end(),
+             operand.at, "seed needs a supplier-lived target for a deferred loan");
+      const auto &original = outline.captures.at(capture - captures.begin()).source;
+      expect(!supplier.iteration_bindings.contains(original.binding), operand.at,
+             "a supplier defer cannot retain an iteration-local place");
+    }
+
+    void require_supplier_defer_arguments(const Expression &call, const CheckedOperation &invocation) const {
+      for (size_t i = 0; i < invocation.arguments.size(); ++i)
+        require_supplier_defer_argument(invocation.argument(call, i), invocation.arguments[i]);
+    }
+
+    CheckedArgument bind_ordinary_argument(const CheckedMethod &target, size_t index,
+                                            const Expression &source, const CheckedOperation &arg,
+                                            bool single_method, bool region_receiver, bool deferred,
+                                            OrdinaryLoans &loans) {
+      const auto &parameter = target.input_parameters()[index];
+      const auto mode = argument_mode(parameter);
+      if (deferred && mode != ArgumentMode::value) require_deferred_loan(arg, source.at);
+      const auto &formal = target.parameters.at(index);
+      const auto current_symbol = source.kind == Kind::symbol && arg.view ? arg.symbol : std::nullopt;
+      if (current_symbol)
+        expect(target.result.type && !region_receiver && target.here.empty() &&
+               !parameter.selects_caller_place() && (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref),
+               source.at, "seed needs a direct ordinary borrow of the current reference symbol");
+      if (mode == ArgumentMode::value) takes_value(arg, formal, source.at);
+      else if (mode == ArgumentMode::owning_exception) {
+        expect(single_method && ungrouped_expression(source).kind == Kind::name &&
+               arg.exception_owner && arg.type == formal && (parameter.read_only || !arg.read_only),
+               source.at, "seed needs a named exception holder of the formal's exact type and access");
+      } else {
+        const auto &at = source.at;
+        const auto &roles = target.input_owners();
+        const auto role = std::ranges::find(roles, parameter.owner, &OwnerParameter::name);
+        const bool native_handle = mode == ArgumentMode::borrowed_handle && formal.kind == Type::native_handle;
+        const bool product_loan = single_method && !target.source->c_linkage &&
+            reference_product_loan(parameter, mode, formal);
+        expect(role != roles.end() && !role->root && !role->explicit_parameter &&
+               !parameter.not_init_ref && (!parameter.selects_caller_place() || parameter.selects_caller_ref_slot()) &&
+               (native_handle || product_loan || extraction_.ordinary_loan(parameter, mode, formal)) &&
+               (arg.type == formal || (mode == ArgumentMode::borrowed_ptr && arg.type == Type::null_ref)) &&
+               (parameter.read_only || !arg.read_only),
+               at, "seed needs the declared ordinary borrow and access");
+        if (parameter.selects_caller_ref_slot()) check_slot(arg, at);
+        if (mode != ArgumentMode::borrowed_ptr && arg.targets.contains(null_target))
+          fail(at, "a non-null formal requires a present target");
+        const auto owner = single_owner(arg, at);
+        if (native_handle && !role->read_only && const_input_owner(owner))
+          fail(at, "const owner cannot supply a writable native handle owner");
+        if (declarations().builder_type(formal) && !role->read_only && const_input_owner(owner))
+          fail(at, "const owner cannot supply a writable builder owner");
+        const auto ordinal = static_cast<size_t>(role - roles.begin());
+        if (product_loan) {
+          const auto placement = product_placement(owner);
+          expect(placement.has_value(), at, "seed needs a prepared lexical or regional placement for a product loan");
+          if (!role->read_only && !product_allocation_permitted(owner))
+            fail(at, "const owner cannot supply a writable product owner");
+          loans.products.emplace(input_owner(ordinal), *placement);
         }
-        const auto &actual = body_.instance.operations.at(&operand);
-        const bool direct_target = !argument.binding_slot && ungrouped_expression(operand).kind == Kind::name;
-        if (direct_target && actual.binding && supplier_lived_receivers_.contains(*actual.binding)) continue;
-        const auto capture = std::ranges::find(captures, actual.place, [](const auto &input) {
-          return std::optional{input.place};
-        });
-        expect(direct_target && (scalar_type(argument.type) || argument.type.kind == Type::array) && capture != captures.end(),
-               operand.at, "seed needs a supplier-lived target for a deferred loan");
-        const auto &original = outline.captures.at(capture - captures.begin()).source;
-        expect(!supplier.iteration_bindings.contains(original.binding), operand.at,
-               "a supplier defer cannot retain an iteration-local place");
+        const auto [first, inserted] = loans.owners.emplace(ordinal, owner);
+        expect(inserted || (!current_symbol && !is_symbol_owner(first->second, declarations().symbols.size())),
+               at, "seed needs a separate ordinary owner role for a current reference symbol");
+        expect(inserted || first->second == owner, at, "one formal owner needs the same actual owner");
       }
+      return {mode, formal, parameter.selects_caller_ref_slot(), current_symbol};
+    }
+
+    std::map<size_t, Allocator> call_allocators(const CheckedMethod &target, const OrdinaryLoans &loans) const {
+      std::map<size_t, Allocator> allocators;
+      for (const auto &[role, owner] : loans.owners) if (!target.input_owners()[role].read_only)
+        if (const auto allocator = allocator_for(owner)) allocators.emplace(role, *allocator);
+      return allocators;
+    }
+
+    static void bind_ordinary_result(const CheckedMethod &target, const OrdinaryLoans &loans,
+                                     size_t symbols, const Location &at, CheckedOperation &op) {
+      op.type = *target.result.type;
+      op.owns_exception_result = target.result.owns_exception();
+      if (op.owns_exception_result) op.read_only = target.result.read_only;
+      if (!target.result.borrowed()) return;
+      const auto &roles = target.input_owners();
+      const auto role = std::ranges::find(roles, target.result.owner, &OwnerParameter::name);
+      const auto actual = loans.owners.find(static_cast<size_t>(role - roles.begin()));
+      expect(actual != loans.owners.end() && !is_symbol_owner(actual->second, symbols),
+             at, "seed needs an established ordinary result owner");
+      op.borrowed_result = op.view = true;
+      op.read_only = target.result.read_only;
+      op.owners.insert(actual->second);
+      if (target.result.nullable()) op.targets.insert(null_target);
     }
 
     std::optional<CheckedOperation> call(const Expression &expr, CallSite site = CallSite::value) {
@@ -2108,70 +2197,21 @@ class BodyExtraction {
       } else {
         here_actuals = bind_here_arguments(expr, target, op);
       }
-      std::map<size_t, size_t> actual_owners;
-      ProductPlacements product_inputs;
+      OrdinaryLoans loans;
       op.arguments.resize(parameters.size());
       for (size_t written = 0; written < parameters.size(); ++written) {
         const auto i = op.argument_order.empty() ? written : op.argument_order[written];
-        const auto &parameter = parameters[i];
-        const auto mode = argument_mode(parameter);
         const auto &source = op.argument(expr, i);
         const auto &arg = operands.empty() ? ordinary_operand(source) : *operands[i];
-        if (deferred && mode != ArgumentMode::value) require_deferred_loan(arg, source.at);
-        const auto &formal = target.parameters[i];
-        const auto current_symbol = source.kind == Kind::symbol && arg.view ? arg.symbol : std::nullopt;
-        if (current_symbol)
-          expect(target.result.type && !region_receiver && target.here.empty() &&
-                 !parameter.selects_caller_place() && (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref),
-                 source.at, "seed needs a direct ordinary borrow of the current reference symbol");
-        if (mode == ArgumentMode::value) takes_value(arg, formal, source.at);
-        else if (mode == ArgumentMode::owning_exception) {
-          expect(selected->methods.size() == 1 && ungrouped_expression(source).kind == Kind::name &&
-                 arg.exception_owner && arg.type == formal && (parameter.read_only || !arg.read_only),
-                 source.at, "seed needs a named exception holder of the formal's exact type and access");
-        } else {
-          const auto &at = source.at;
-          const auto &roles = target.input_owners();
-          const auto role = std::ranges::find(roles, parameter.owner, &OwnerParameter::name);
-          const bool native_handle = mode == ArgumentMode::borrowed_handle && formal.kind == Type::native_handle;
-          const bool product_loan = selected->methods.size() == 1 && !target.source->c_linkage &&
-              reference_product_loan(parameter, mode, formal);
-          expect(role != roles.end() && !role->root && !role->explicit_parameter &&
-                 !parameter.not_init_ref && (!parameter.selects_caller_place() || parameter.selects_caller_ref_slot()) &&
-                 (native_handle || product_loan || extraction_.ordinary_loan(parameter, mode, formal)) &&
-                 (arg.type == formal || (mode == ArgumentMode::borrowed_ptr && arg.type == Type::null_ref)) &&
-                 (parameter.read_only || !arg.read_only),
-                 at, "seed needs the declared ordinary borrow and access");
-          if (parameter.selects_caller_ref_slot()) check_slot(arg, at);
-          if (mode != ArgumentMode::borrowed_ptr && arg.targets.contains(null_target))
-            fail(at, "a non-null formal requires a present target");
-          const auto owner = single_owner(arg, at);
-          if (native_handle && !role->read_only && const_input_owner(owner))
-            fail(at, "const owner cannot supply a writable native handle owner");
-          if (declarations().builder_type(formal) && !role->read_only && const_input_owner(owner))
-            fail(at, "const owner cannot supply a writable builder owner");
-          const auto ordinal = static_cast<size_t>(role - roles.begin());
-          if (product_loan) {
-            const auto placement = product_placement(owner);
-            expect(placement.has_value(), at, "seed needs a prepared lexical or regional placement for a product loan");
-            if (!role->read_only && !product_allocation_permitted(owner))
-              fail(at, "const owner cannot supply a writable product owner");
-            product_inputs.emplace(input_owner(ordinal), *placement);
-          }
-          const auto [first, inserted] = actual_owners.emplace(ordinal, owner);
-          expect(inserted || (!current_symbol && !is_symbol_owner(first->second, declarations().symbols.size())),
-                 at, "seed needs a separate ordinary owner role for a current reference symbol");
-          expect(inserted || first->second == owner, at, "one formal owner needs the same actual owner");
-        }
-        op.arguments[i] = {mode, formal, parameter.selects_caller_ref_slot(), current_symbol};
+        op.arguments[i] = bind_ordinary_argument(target, i, source, arg, selected->methods.size() == 1,
+                                                 region_receiver, deferred, loans);
       }
-      const auto callee = extraction_.demand_body(method_id, expr.at, std::move(product_inputs));
+      const auto callee = extraction_.demand_body(method_id, expr.at, std::move(loans.products));
       BoundCall edge{&expr, callee, {}};
       edge.deferred_to_supplier = deferred && supplied_group();
       if (!edge.deferred_to_supplier) edge.supplied = call_supplies(deferred);
       if (selected->methods.size() != 1) edge.family = selected;
-      for (const auto &[role, owner] : actual_owners) if (!target.input_owners()[role].read_only)
-        if (const auto allocator = allocator_for(owner)) edge.owners.emplace(role, *allocator);
+      edge.owners = call_allocators(target, loans);
       if (!target.result.type) {
         if (edge.deferred_to_supplier) require_supplier_defer_arguments(expr, op);
         edge.pending_result_arguments.emplace(std::move(op.arguments));
@@ -2179,22 +2219,9 @@ class BodyExtraction {
         return {};
       }
       body_.calls.push_back(std::move(edge));
-      op.type = *target.result.type;
       op.callee = callee;
-      op.owns_exception_result = target.result.owns_exception();
-      if (op.owns_exception_result) op.read_only = target.result.read_only;
-      if (target.result.borrowed()) {
-        const auto &roles = target.input_owners();
-        const auto role = std::ranges::find(roles, target.result.owner, &OwnerParameter::name);
-        const auto actual = actual_owners.find(static_cast<size_t>(role - roles.begin()));
-        expect(actual != actual_owners.end() && !is_symbol_owner(actual->second, declarations().symbols.size()),
-               expr.at, "seed needs an established ordinary result owner");
-        op.borrowed_result = op.view = true;
-        op.read_only = target.result.read_only;
-        op.owners.insert(actual->second);
-        if (target.result.nullable()) op.targets.insert(null_target);
-      }
-      prepare_here_arguments(expr, target, here_actuals, actual_owners, op, deferred);
+      bind_ordinary_result(target, loans, declarations().symbols.size(), expr.at, op);
+      prepare_here_arguments(expr, target, here_actuals, loans.owners, op, deferred);
       return op;
     }
 
@@ -3488,27 +3515,44 @@ class BodyExtraction {
       if (!selected || selected->symbol || !selected->declarations.empty()) return {};
 
       ScalarMethodFamily methods{selected, {}};
+      const bool single_method = selected->methods.size() == 1;
+      const CheckedMethod *first = nullptr;
       for (const auto id : selected->methods) {
         const auto &method = extraction_.declarations_.method(id);
         const auto parameters = method.input_parameters();
         if (!method.here.empty() || std::ranges::any_of(parameters, &Parameter::variadic)) return {};
         if (parameters.size() != expr.children.size()) continue;
-        if (!method.type_parameters.empty() || method.interpretation || method.scope_inputs ||
-            !method.input_owners().empty() || !method.result.type) return {};
+        if (!method.type_parameters.empty() || method.interpretation || method.scope_inputs || !method.result.type) return {};
+        if (method.result.borrowed() && !scalar_type(*method.result.type)) return {};
         if (deferred) {
-          if (method.result.owns_exception() && (method.source->c_linkage || selected->methods.size() != 1 ||
+          if (method.result.owns_exception() && (method.source->c_linkage || !single_method ||
                                                !nominal_exception(*method.result.type))) return {};
-          if (method.result.borrowed()) return {};
-        } else if (method.result.mode != ResultMode::value ||
+        } else if ((!method.result.borrowed() && method.result.mode != ResultMode::value) ||
                    (!scalar_type(*method.result.type) && *method.result.type != Type::void_type)) return {};
+        if (!single_method && !fixed_overload_inputs(extraction_, method, first ? *first : method)) return {};
         for (size_t i = 0; i < parameters.size(); ++i) {
           const auto &parameter = parameters[i];
-          if (argument_mode(parameter) != ArgumentMode::value || parameter.automatic_conversion ||
-              parameter.not_init_ref || parameter.selects_caller_place() || !scalar_type(method.parameters[i])) return {};
+          if (parameter.automatic_conversion || parameter.not_init_ref ||
+              (parameter.selects_caller_place() && !parameter.selects_caller_ref_slot())) return {};
+          if (argument_mode(parameter) == ArgumentMode::value) {
+            if (!scalar_type(method.parameters[i])) return {};
+          } else if (first && first->parameters[i] != method.parameters[i]) return {};
         }
+        if (!first) first = &method;
         methods.candidates.push_back(id);
       }
-      if (methods.candidates.empty()) return {};
+      if (!first) return {};
+      const auto parameters = first->input_parameters();
+      if (std::ranges::any_of(parameters, [](const auto &parameter) { return argument_mode(parameter) != ArgumentMode::value; })) {
+        bool dependent_scalar = false;
+        for (size_t i = 0; i < parameters.size(); ++i)
+          if (argument_mode(parameters[i]) == ArgumentMode::value && scalar_recipe_site(*expr.children[i])) {
+            dependent_scalar = true;
+            break;
+          }
+        if (!dependent_scalar) return {};
+        methods.prepared_loans.emplace().arguments.resize(parameters.size());
+      }
       return ScalarCall{std::move(methods), {}, {}};
     }
 
@@ -3581,6 +3625,7 @@ class BodyExtraction {
         return {operation};
       }
       const auto &methods = std::get<ScalarMethodFamily>(call.target);
+      const auto &prepared = methods.prepared_loans;
       std::vector<Type> types;
       types.reserve(call.arguments.size());
       for (size_t i = 0; i < call.arguments.size(); ++i) {
@@ -3600,10 +3645,14 @@ class BodyExtraction {
         fail(expr.at, "a function cannot invoke a procedure");
 
       CheckedOperation operation;
-      operation.type = *selected.result.type;
-      operation.owns_exception_result = selected.result.owns_exception();
-      if (operation.owns_exception_result) operation.read_only = selected.result.read_only;
+      const OrdinaryLoans no_loans;
+      bind_ordinary_result(selected, prepared ? prepared->loans : no_loans,
+                           extraction.declarations_.declarations_.symbols.size(), expr.at, operation);
       for (size_t i = 0; i < types.size(); ++i) {
+        if (prepared && prepared->arguments[i]) {
+          operation.arguments.push_back(*prepared->arguments[i]);
+          continue;
+        }
         const auto &formal = selected.parameters[i];
         takes_value(read(call.arguments[i]), formal, expr.children[i]->at);
         operation.arguments.push_back({ArgumentMode::value, formal});
@@ -3619,12 +3668,16 @@ class BodyExtraction {
         record_foreign_call(body, native.contract.source->kind, call.deferred_to_supplier, call.supplied);
       }
       if (!completed.method) return std::move(operation);
-      const auto callee = extraction.select_body(*completed.method, expr.at);
+      const auto &methods = std::get<ScalarMethodFamily>(call.target);
+      extraction.require_callable_body(*completed.method, expr.at, false);
+      const auto callee = methods.prepared_loans
+          ? extraction.demand_body(*completed.method, expr.at, methods.prepared_loans->loans.products)
+          : extraction.demand_body(*completed.method, expr.at);
       BoundCall edge{&expr, callee, {}};
+      if (methods.prepared_loans) edge.owners = methods.prepared_loans->allocators;
       edge.deferred_to_supplier = call.deferred_to_supplier;
       if (!edge.deferred_to_supplier) edge.supplied = call.supplied;
-      const auto *family = std::get<ScalarMethodFamily>(call.target).family;
-      if (family->methods.size() != 1) edge.family = family;
+      if (methods.family->methods.size() != 1) edge.family = methods.family;
       body.calls.push_back(std::move(edge));
       operation.callee = callee;
       return std::move(operation);
@@ -3637,14 +3690,27 @@ class BodyExtraction {
       const auto *native = operation && operation->native_call
           ? &declarations().native_operations.at(*operation->native_call) : nullptr;
       const auto here = fixed && fixed->here ? std::optional{invocation_type(*fixed->here)} : std::nullopt;
+      auto *methods = std::get_if<ScalarMethodFamily>(&call.target);
+      auto *prepared = methods && methods->prepared_loans ? &*methods->prepared_loans : nullptr;
+      const auto *exemplar = prepared ? &extraction_.declarations_.method(methods->candidates.front()) : nullptr;
+      call.deferred_to_supplier = deferred && supplied_group();
       std::map<size_t, size_t> owners;
       call.arguments.resize(expr.children.size());
       for (size_t written = 0; written < call.arguments.size(); ++written) {
         const auto i = written_formal(operation, written);
         const auto &argument = operation ? operation->argument(expr, i) : *expr.children[i];
         if (!operation) {
-          call.arguments[i] = argument.kind == Kind::symbol ? ScalarOperand{&ordinary_operand(argument)}
-                                                           : bind_scalar_value(argument, recipes);
+          if (exemplar && argument_mode(exemplar->input_parameters()[i]) != ArgumentMode::value) {
+            const auto &actual = ordinary_operand(argument);
+            auto checked = bind_ordinary_argument(*exemplar, i, argument, actual, methods->family->methods.size() == 1,
+                                                  false, deferred, prepared->loans);
+            if (call.deferred_to_supplier) require_supplier_defer_argument(argument, checked);
+            prepared->arguments[i] = std::move(checked);
+            call.arguments[i] = &actual;
+          } else {
+            call.arguments[i] = argument.kind == Kind::symbol ? ScalarOperand{&ordinary_operand(argument)}
+                                                             : bind_scalar_value(argument, recipes);
+          }
           continue;
         }
         auto &formal = operation->arguments[i];
@@ -3668,7 +3734,7 @@ class BodyExtraction {
         if (const auto *ready = std::get_if<const CheckedOperation *>(&actual)) takes_value(**ready, formal.type, argument.at);
         call.arguments[i] = actual;
       }
-      call.deferred_to_supplier = deferred && supplied_group();
+      if (exemplar) prepared->allocators = call_allocators(*exemplar, prepared->loans);
       if (operation && call.deferred_to_supplier) require_supplier_defer_arguments(expr, *operation);
       if (!call.deferred_to_supplier) call.supplied = call_supplies(deferred);
       if (std::ranges::any_of(call.arguments, [](const auto &operand) { return std::holds_alternative<size_t>(operand); })) {
