@@ -155,7 +155,8 @@ class LLVMEmission {
     llvm::Value *matched, *tip, *owner;
   };
   std::map<size_t, CaughtException> caught_exceptions_;
-  std::vector<llvm::AllocaInst *> exception_parameter_slots_;
+  std::map<size_t, llvm::AllocaInst *> region_parameter_slots_;
+  std::vector<std::pair<llvm::AllocaInst *, bool>> owning_parameters_;
   ResultMode result_mode_ = ResultMode::value;
   std::vector<llvm::Value *> here_arguments_;
   llvm::Value *here_destination_ = nullptr;
@@ -3293,6 +3294,12 @@ class LLVMEmission {
     if (action == scope_->actions.end()) throw std::logic_error("uncollected region release");
     return action;
   }
+  llvm::Value *region_custody(size_t holder) {
+    if (const auto input = region_parameter_slots_.find(holder); input != region_parameter_slots_.end())
+      return input->second;
+    const auto action = region_cleanup(holder);
+    return b_.CreateStructGEP(action->layout, action->activation_record, 1);
+  }
   llvm::Value *acquire_region(const Expression &binding) {
     auto *owner = emit_region_source(*binding.children.front());
     if (!reachable()) return nullptr;
@@ -3686,6 +3693,13 @@ class LLVMEmission {
       auto *carrier = b_.CreateInsertValue(empty_scalar(), b_.CreatePtrToInt(input, b_.getInt64Ty()), 0);
       return b_.CreateInsertValue(carrier, b_.getInt32(tag(argument.type)), 1);
     }
+    if (argument.mode == ArgumentMode::owning_region) {
+      if (!temporary_owner) return pack_address(region_custody(operand.region_holder.value()));
+      auto *owner = emit_region_source(child);
+      if (!reachable()) return nullptr;
+      b_.CreateStore(owner, temporary_owner);
+      return pack_address(temporary_owner);
+    }
     if (operand.type.kind == Type::abstract_type) {
       const auto *source = &child;
       while (source->kind == Expression::Kind::grouped) source = source->children.front().get();
@@ -3712,14 +3726,17 @@ class LLVMEmission {
     std::vector<llvm::AllocaInst *> temporary_owners;
     Control preparing{control_, nullptr};
     for (size_t i = 0; i < arguments.size(); ++i) {
-      if (fact.arguments.at(i).mode != ArgumentMode::owning_exception ||
-          checked_.at(&fact.argument(expr, i)).exception_owner) continue;
+      const auto mode = fact.arguments.at(i).mode;
+      const bool region = mode == ArgumentMode::owning_region;
+      if (!region && mode != ArgumentMode::owning_exception) continue;
+      const auto &operand = checked_.at(&fact.argument(expr, i));
+      if (region ? operand.region_holder.has_value() : operand.exception_owner.has_value()) continue;
       if (delayed) throw std::logic_error("deferred call has a temporary owning argument");
       if (temporary_owners.empty()) {
         temporary_owners.resize(arguments.size());
         preparing.exit = block("arguments.abandoned");
       }
-      auto *owner = slot(b_.getPtrTy(), "exception.argument.owner");
+      auto *owner = slot(b_.getPtrTy(), region ? "region.argument.owner" : "exception.argument.owner");
       b_.CreateStore(null_pointer(), owner);
       temporary_owners[i] = owner;
     }
@@ -3740,7 +3757,8 @@ class LLVMEmission {
       // argument descriptors still refer to the caller's live holders.
       for (size_t written = arguments.size(); written > 0; --written) {
         const auto i = fact.argument_order.empty() ? written - 1 : fact.argument_order.at(written - 1);
-        if (auto *owner = temporary_owners[i]) release_failure_owner(b_, take_pointer(b_, owner));
+        if (auto *owner = temporary_owners[i])
+          release_result_owner(take_pointer(b_, owner), fact.arguments[i].mode == ArgumentMode::owning_region);
       }
       b_.CreateBr(control_->exit);
       if (ready) b_.SetInsertPoint(ready);
@@ -4452,9 +4470,7 @@ class LLVMEmission {
     case K::name: {
       if (fact.region_holder) {
         // Moving custody leaves the backing address used by earlier loans intact.
-        const auto action = region_cleanup(*fact.region_holder);
-        auto *custody = b_.CreateStructGEP(action->layout, action->activation_record, 1);
-        auto *owner = take_pointer(b_, custody);
+        auto *owner = take_pointer(b_, region_custody(*fact.region_holder));
         if (!discard) return pack_address(owner);
         release_result_owner(owner, true);
         return empty_scalar();
@@ -5257,7 +5273,8 @@ class LLVMEmission {
       exception_backing_slots_.emplace(place, slot(b_.getPtrTy(), "exception.backing"));
     exception_holder_slots_.clear();
     caught_exceptions_.clear();
-    exception_parameter_slots_.clear();
+    region_parameter_slots_.clear();
+    owning_parameters_.clear();
     result_mode_ = ResultMode::value;
     inspected_result_ = nullptr;
     aggregate_body_result_ = nullptr;
@@ -5328,7 +5345,16 @@ class LLVMEmission {
         auto *value = b_.CreateLoad(scalar_, source);
         store_incoming(place, b_.CreateInsertValue(value, b_.getInt32(tag(storage.at(place).type)), 1));
         exception_holder_slots_.emplace(place, holder);
-        exception_parameter_slots_.push_back(holder);
+        owning_parameters_.emplace_back(holder, false);
+        continue;
+      }
+      if (input.mode == ArgumentMode::owning_region) {
+        auto *owner = take_pointer(b_, view_address(arguments_[i]));
+        auto *holder = slot(b_.getPtrTy(), "region.parameter");
+        b_.CreateStore(owner, holder);
+        b_.CreateStore(owner, storage_.at(place));
+        region_parameter_slots_.emplace(place, holder);
+        owning_parameters_.emplace_back(holder, true);
         continue;
       }
       if (input.mode != ArgumentMode::value) {
@@ -5380,8 +5406,8 @@ class LLVMEmission {
     call_scope(method, layout);
     control_ = nullptr;
     b_.SetInsertPoint(finish_);
-    for (auto i = exception_parameter_slots_.rbegin(); i != exception_parameter_slots_.rend(); ++i)
-      release_failure_owner(b_, take_pointer(b_, *i));
+    for (const auto &[holder, region] : std::ranges::reverse_view(owning_parameters_))
+      release_result_owner(take_pointer(b_, holder), region);
     auto *value = load(completion_.value);
     if (call.native_borrow_destination) {
       auto *native = b_.getTrue();

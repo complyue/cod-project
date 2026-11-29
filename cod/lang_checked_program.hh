@@ -73,6 +73,7 @@ struct CheckedArgument {
 };
 inline ArgumentMode argument_mode(const Parameter &parameter) {
   if (parameter.type.kind == Type::exception_holder) return ArgumentMode::owning_exception;
+  if (parameter.type.kind == Type::region && parameter.type.owned) return ArgumentMode::owning_region;
   if (parameter.selects_caller_ref_slot()) return ArgumentMode::borrowed_ref;
   if (parameter.selects_caller_place()) return ArgumentMode::borrowed_ptr;
   if (parameter.owner.empty()) return ArgumentMode::value;
@@ -382,7 +383,7 @@ struct CheckedFrame {
   // Ordinary methods name a representative operand. Outlined scopes can
   // instead supply the identity from their prepared owner mapping.
   std::map<size_t, std::optional<size_t>> owners;
-  // Lexical owning region declarations store the live controller in this place.
+  // Owning region bindings keep the selected controller in this place.
   std::map<size_t, size_t> region_controllers;
   // A named exception owner selects the backing produced at this originating place.
   std::map<size_t, size_t> exception_backings;

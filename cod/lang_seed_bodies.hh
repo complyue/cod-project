@@ -258,7 +258,7 @@ class BodyExtraction {
     }
   };
   struct OrdinaryLoans {
-    std::set<size_t> consumed_exceptions;
+    std::set<size_t> consumed_holders;
     std::map<size_t, size_t> owners;
     OwnerPlacements placements;
   };
@@ -923,12 +923,13 @@ class BodyExtraction {
                        mode != ArgumentMode::borrowed_handle;
     const bool text_place = parameter.selects_caller_place() && !parameter.selects_caller_ref_slot() &&
         type == Type::string;
+    const bool local_region = mode == ArgumentMode::owning_region;
     auto &frame = body.instance.frame;
-    if (owner) frame.owners.try_emplace(owner, frame.inputs.size());
+    if (owner && !local_region) frame.owners.try_emplace(owner, frame.inputs.size());
     const auto local = add_local(body, parameter.name, type, value,
         text_place || parameter.read_only || (mode == ArgumentMode::value && parameter.fixed_binding),
         parameter.fixed_binding || mode == ArgumentMode::borrowed_handle || (type == Type::string && !text_place),
-        owner, true);
+        owner, !local_region);
     // A borrowed reference slot is present even when its current target is null.
     auto &binding = body.instance.bindings.at(local.binding);
     binding.nullable = (mode == ArgumentMode::borrowed_ptr && !text_place) ||
@@ -1491,6 +1492,7 @@ class BodyExtraction {
       result.binding = source.binding;
       result.place = source.place;
       result.exception_owner = source.exception_owner;
+      result.region_holder = source.region_holder;
       if (source.exception_read && source.exception_read->part == CheckedOperation::ExceptionRead::view)
         result.exception_read = source.exception_read;
       result.owners = source.owners;
@@ -1598,7 +1600,8 @@ class BodyExtraction {
       const auto mode = argument_mode(parameter);
       const bool slot = parameter.selects_caller_ref_slot();
       const bool native_handle = mode == ArgumentMode::borrowed_handle && type.kind == Type::native_handle;
-      const auto owner = parameter.owner.empty() ? size_t{0} : input_owner(owner_role(parameter.owner, parameter.at));
+      const auto owner = mode == ArgumentMode::owning_region ? body_.instance.bindings.size() + 1
+          : parameter.owner.empty() ? size_t{0} : input_owner(owner_role(parameter.owner, parameter.at));
       const bool text_destination = method_ && method_->operation == "<-" &&
           &parameter == &method_->input_parameters().front();
       const bool text_place = text_destination && parameter.selects_caller_place() && !slot && type == Type::string;
@@ -1613,6 +1616,7 @@ class BodyExtraction {
              (!parameter.selects_caller_place() || slot || text_place) &&
              (mode == ArgumentMode::value ? (here_input ? extraction_.here_value_input(type) : scalar_type(type)) :
                 (mode == ArgumentMode::owning_exception && type.kind == Type::exception) ||
+                (mode == ArgumentMode::owning_region && type.kind == Type::region) ||
                 native_handle || aggregate_loan || text_place || (method_ && method_->product_initializer) ||
                 ordinary_loan(declarations(), parameter, mode, type)),
              parameter.at, "seed needs an admitted scalar, array, product, text or native handle formal");
@@ -1620,6 +1624,7 @@ class BodyExtraction {
              parameter.at, "seed has no lexical shadow of an owner name");
       const auto local = add_input(body_, parameter, type, mode, owner, method_ && method_->product_initializer);
       if (mode == ArgumentMode::owning_exception) exception_holders_.emplace(*local.place, *local.place);
+      if (mode == ArgumentMode::owning_region) body_.instance.frame.region_controllers.emplace(owner, *local.place);
       publish_local(parameter.at, parameter.name, local);
     }
 
@@ -2618,6 +2623,10 @@ class BodyExtraction {
         expect(ungrouped_expression(source).kind == Kind::name && arg.exception_owner, source.at,
                "seed needs a named exception holder for a consuming argument");
         bind_consuming_exception(declarations(), source, arg, formal, parameter.read_only, loans);
+      } else if (mode == ArgumentMode::owning_region) {
+        expect(!deferred && single_method && target.here.empty(), source.at,
+               "seed needs a fixed synchronous consuming region call");
+        bind_consuming_region(source, arg, formal, parameter.read_only, loans);
       } else {
         const auto &at = source.at;
         const bool aggregate_loan = single_method && !target.source->c_linkage &&
@@ -2892,7 +2901,9 @@ class BodyExtraction {
       for (size_t written = 0; written < parameters.size(); ++written) {
         const auto i = op.argument_order.empty() ? written : op.argument_order[written];
         const auto &source = op.argument(expr, i);
-        const auto &arg = operands.empty() ? ordinary_operand(source, OperandUse::ordinary_argument) : *operands[i];
+        const auto &arg = !operands.empty() ? *operands[i]
+            : argument_mode(parameters[i]) == ArgumentMode::owning_region ? region_source(source)
+            : ordinary_operand(source, OperandUse::ordinary_argument);
         if (arg.type == Type::never) {
           ordinary_reference(parameters[i], source, arg);
           CheckedOperation prefix;
@@ -3128,10 +3139,40 @@ class BodyExtraction {
       expect(!value.read_only || read_only, source.at, "owning region handoff cannot grant writable access");
     }
 
-    void prepare_fresh_region_result(const Expression &written, const Type &type) {
-      const auto &make = ungrouped_expression(written);
-      expect(make.kind == Kind::make_region, make.at, "seed needs a direct fresh region return");
-      require_region_result(make, remember(make, fresh_region(make)), type);
+    std::optional<CheckedOperation> named_region_source(const Expression &source) {
+      const auto *local = std::get_if<Local>(find(source.text));
+      if (!local || !local->place || region_controller(local->owner) != local->place) return {};
+      auto value = name(source);
+      value.view = false;
+      value.region_holder = local->place;
+      return value;
+    }
+
+    const CheckedOperation &region_source(const Expression &source) {
+      require_executable_expression(source);
+      if (source.kind == Kind::grouped)
+        return remember(source, grouped_result(region_source(*source.children.front())));
+      if (source.kind == Kind::name)
+        if (auto named = named_region_source(source)) return remember(source, std::move(*named));
+      if (source.kind == Kind::make_region) return remember(source, fresh_region(source));
+      if (source.kind == Kind::raise) return extract(source);
+      if (source.kind == Kind::call && !source.intrinsic)
+        return remember(source, call(source, CallSite::region_binding).value());
+      fail(source.at, "seed needs a named region, fresh construction or direct owning region factory");
+    }
+
+    BoundOperand bind_region_operand(const Expression &source, std::vector<OperandRecipe> &recipes) {
+      if (source.kind == Kind::grouped) {
+        require_executable_expression(source);
+        const auto value = bind_region_operand(*source.children.front(), recipes);
+        return finish_scalar_node(source, recipes, {{value}, 1});
+      }
+      if (source.kind == Kind::make_region) return bind_construction(source, AggregateTarget::object, recipes);
+      if (source.kind == Kind::try_scope) return bind_try_operand(source, recipes, NamedArmResult::region);
+      if (source.kind == Kind::raise) return bind_scalar_value(source, recipes);
+      if (auto call = method_operand_call(source, CallSite::region_binding))
+        return bind_operand_call(source, recipes, std::move(*call));
+      return &region_source(source);
     }
 
     CheckedOperation finish_region_binding(const Expression &expr, const CheckedOperation &value) {
@@ -3150,13 +3191,7 @@ class BodyExtraction {
     }
 
     CheckedOperation bind_region(const Expression &expr) {
-      const auto &initializer = ungrouped_expression(*expr.children.front());
-      expect(initializer.kind == Kind::make_region ||
-             (initializer.kind == Kind::call && !initializer.intrinsic),
-             initializer.at, "seed needs a fresh region or a direct owning region factory");
-      const auto &value = remember(initializer, initializer.kind == Kind::make_region
-          ? fresh_region(initializer) : call(initializer, CallSite::region_binding).value());
-      return finish_region_binding(expr, value);
+      return finish_region_binding(expr, region_source(*expr.children.front()));
     }
 
     CheckedOperation::NativeAcquisition native_acquisition(const Expression &initializer, const Type &declared) {
@@ -3735,7 +3770,8 @@ class BodyExtraction {
             takes_value(actual, formal, site.at);
             continue;
           }
-          expect(mode != ArgumentMode::owning_exception && mode != ArgumentMode::borrowed_handle &&
+          expect(mode != ArgumentMode::owning_exception && mode != ArgumentMode::owning_region &&
+                 mode != ArgumentMode::borrowed_handle &&
                  !materialized_exception(formal) && !program().builder_type(formal), site.at,
                  "seed needs an ordinary scalar, product or array operand for this query loan");
           const bool aggregate_loan = single && reference_aggregate_loan(program(), parameters[i], mode, formal);
@@ -5310,8 +5346,17 @@ class BodyExtraction {
                                          OrdinaryLoans &loans) {
       check_exception_source(program, expr, source, type, read_only);
       if (source.exception_owner)
-        expect(loans.consumed_exceptions.insert(*source.exception_owner).second, expr.at,
+        expect(loans.consumed_holders.insert(*source.exception_owner).second, expr.at,
                "one call cannot consume the same exception holder twice");
+    }
+
+    static void bind_consuming_region(const Expression &expr, const CheckedOperation &source,
+                                      const Type &type, bool read_only, OrdinaryLoans &loans) {
+      require_region_result(expr, source, type, read_only);
+      expect(!source.view, expr.at, "seed needs an owning region argument");
+      if (source.region_holder)
+        expect(loans.consumed_holders.insert(*source.region_holder).second, expr.at,
+               "one call cannot consume the same region holder twice");
     }
 
     void prepare_exception_source(const Expression &expr, const Type &type, bool read_only) {
@@ -5345,17 +5390,16 @@ class BodyExtraction {
       const auto kind = ungrouped_expression(*expr.children.front()).kind;
       const bool region = kind == Kind::make_region;
       const bool protected_result = kind == Kind::try_scope;
-      if (expr.kind == Kind::raise && kind == Kind::call) return OwningOperandUse{&expr};
-      if (!region && kind != Kind::make_exception && !protected_result && kind != Kind::call) return {};
-      if ((region || protected_result) && expr.kind == Kind::region_binding)
+      const bool exception_source = protected_result || kind == Kind::call || kind == Kind::make_exception;
+      const bool region_source = protected_result || kind == Kind::call || kind == Kind::name || region;
+      if (region_source && expr.kind == Kind::region_binding)
         return OwningOperandUse{&expr};
-      if (!region && (expr.kind == Kind::exception_binding || expr.kind == Kind::raise))
+      if (exception_source && (expr.kind == Kind::exception_binding || expr.kind == Kind::raise))
         return OwningOperandUse{&expr};
       if (expr.kind == Kind::return_tail && supplied_group()) return {};
 
       const auto matches = [&](const ResultContract &result) {
-        if (protected_result) return result.owns_region() || result.owns_exception();
-        return region ? result.owns_region() : result.owns_exception();
+        return (result.owns_region() && region_source) || (result.owns_exception() && exception_source);
       };
       if (supplied_group() && (expr.kind == Kind::return_value || expr.kind == Kind::break_value)) {
         const auto &outline = *body_.outline;
@@ -5401,22 +5445,20 @@ class BodyExtraction {
         return bind_construction(expr, AggregateTarget::object, recipes);
       if (expr.kind == Kind::make_exception)
         return bind_exception_operand(expr, recipes);
-      if (expr.kind == Kind::name && named_result != NamedArmResult::none) {
-        const auto *local = std::get_if<Local>(find(expr.text));
-        if (!local || !local->place) return {};
-        const bool exception = named_result == NamedArmResult::exception;
-        if (exception) {
-          if (!exception_holders_.contains(*local->place)) return {};
-        } else {
-          const auto &controllers = body_.instance.frame.region_controllers;
-          const auto controller = controllers.find(local->owner);
-          if (controller == controllers.end() || controller->second != *local->place) return {};
+      if (expr.kind == Kind::name && named_result == NamedArmResult::region) {
+        if (auto value = named_region_source(expr)) {
+          require_executable_expression(expr);
+          return &remember(expr, std::move(*value));
         }
+        return {};
+      }
+      if (expr.kind == Kind::name && named_result == NamedArmResult::exception) {
+        const auto *local = std::get_if<Local>(find(expr.text));
+        if (!local || !local->place || !exception_holders_.contains(*local->place)) return {};
         require_executable_expression(expr);
         auto value = name(expr);
         value.view = false;
-        if (exception) value.owns_exception_result = true;
-        else value.region_holder = local->place;
+        value.owns_exception_result = true;
         return &remember(expr, std::move(value));
       }
       if (expr.kind != Kind::call || expr.intrinsic || visible_local(expr.text) || visible_here_formal(expr.text) ||
@@ -6146,7 +6188,8 @@ class BodyExtraction {
         if (mode == ArgumentMode::value) dependent_scalar |= scalar_recipe_site(argument);
         else {
           borrowed_input = true;
-          if (mode == ArgumentMode::owning_exception) {
+          if (mode == ArgumentMode::owning_region) nested_loan = true;
+          else if (mode == ArgumentMode::owning_exception) {
             const auto kind = ungrouped_expression(argument).kind;
             nested_loan |= kind == Kind::make_exception || kind == Kind::try_scope || kind == Kind::call;
           } else {
@@ -6232,11 +6275,15 @@ class BodyExtraction {
       const auto &formal = target.input_parameters()[index];
       const auto mode = argument_mode(formal);
       const auto &type = target.parameters[index];
+      const auto reference = ordinary_reference(formal, source, actual);
       if (mode == ArgumentMode::owning_exception) {
         bind_consuming_exception(program, source, actual, type, formal.read_only, loans);
         return {mode, type};
       }
-      const auto reference = ordinary_reference(formal, source, actual);
+      if (mode == ArgumentMode::owning_region) {
+        bind_consuming_region(source, actual, type, formal.read_only, loans);
+        return {mode, type};
+      }
       const auto current_symbol = source.kind == Kind::symbol && actual.view ? actual.symbol : std::nullopt;
       if (current_symbol)
         expect(mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref,
@@ -6406,14 +6453,18 @@ class BodyExtraction {
         }
         if (!operation) {
           if (exemplar && argument_mode(exemplar->input_parameters()[i]) != ArgumentMode::value && methods->complete_loans) {
-            if (argument_mode(exemplar->input_parameters()[i]) == ArgumentMode::owning_exception)
+            const auto mode = argument_mode(exemplar->input_parameters()[i]);
+            if (mode == ArgumentMode::owning_exception)
               call.arguments[written] = bind_exception_operand(argument, recipes);
+            else if (mode == ArgumentMode::owning_region)
+              call.arguments[written] = bind_region_operand(argument, recipes);
             else
               call.arguments[written] = loan_recipe_site(argument)
                   ? bind_scalar_value(argument, recipes, OperandUse::ordinary_argument)
                   : BoundOperand{&ordinary_operand(argument, OperandUse::ordinary_argument)};
           } else if (prepared && argument_mode(exemplar->input_parameters()[i]) != ArgumentMode::value) {
-            const auto &actual = ordinary_operand(argument, OperandUse::ordinary_argument);
+            const auto &actual = argument_mode(exemplar->input_parameters()[i]) == ArgumentMode::owning_region
+                ? region_source(argument) : ordinary_operand(argument, OperandUse::ordinary_argument);
             call.arguments[written] = &actual;
             if (actual.type == Type::never) ordinary_reference(exemplar->input_parameters()[i], argument, actual);
             else {
@@ -6947,9 +6998,8 @@ class BodyExtraction {
             const auto *initializer = item.kind == Kind::raise ? plain_throw_initializer(input) : nullptr;
             if (item.kind == Kind::raise && input.kind == Kind::call && !initializer) require_throw_call_cause(input);
             const bool region = item.kind == Kind::region_binding || (use->result && use->result->owns_region());
-            const auto source = input.kind == Kind::make_region ? bind_construction(input, AggregateTarget::object, recipes)
-                : input.kind == Kind::try_scope && region ? bind_try_operand(input, recipes, NamedArmResult::region)
-                : bind_exception_operand(input, recipes, initializer);
+            const auto source = region ? bind_region_operand(input, recipes)
+                                       : bind_exception_operand(input, recipes, initializer);
             if (const auto *ready = std::get_if<const CheckedOperation *>(&source)) {
               op = remember(item, finish_owning_operand_use(*use, **ready));
               if (op.type == Type::never) break;
@@ -7474,7 +7524,7 @@ class BodyExtraction {
           } else {
             const auto &source = *expr.children.front();
             if (result.owns_exception()) prepare_exception_source(source, *result.type, result.read_only);
-            else if (result.owns_region()) prepare_fresh_region_result(source, *result.type);
+            else if (result.owns_region()) require_region_result(source, region_source(source), *result.type);
             else if (!borrowed && implicit_scope_call(source)) prepare_scope_value(source, *result.type);
             else {
               const auto &value = operand(expr, 0);
@@ -7512,8 +7562,9 @@ class BodyExtraction {
           prepare_exception_source(*expr.children.front(), *result.type, result.read_only);
           op.owns_exception_result = true;
         } else if (result.owns_region()) {
-          expect(expr.children.size() == 1, expr.at, "return needs a fresh region");
-          prepare_fresh_region_result(*expr.children.front(), *result.type);
+          expect(expr.children.size() == 1, expr.at, "return needs an owning region");
+          const auto &source = *expr.children.front();
+          require_region_result(source, region_source(source), *result.type);
         } else if (expr.children.empty()) expect(result.type == Type::void_type, expr.at, "return needs a value");
         else prepare_return(*expr.children.front(), result_operand(expr, result), op);
         op.type = Type::never;

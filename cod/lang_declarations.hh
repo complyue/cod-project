@@ -1898,6 +1898,16 @@ class ModuleBinder {
           prepared.parameters.push_back(type);
           continue;
         }
+        if (mode == ArgumentMode::owning_region) {
+          if (!parameter.type.target || !parameter.owner.empty() || parameter.variadic ||
+              form->c_linkage || form->symbolic || !operation.empty() || here || constructor ||
+              !form->type_parameters.empty() || !form->body)
+            implementation_gap(parameter.at, "owning region parameter outside a fixed ordinary CoD callable");
+          const auto root = resolve_signature(*parameter.type.target, parameter.at);
+          direct_region_roots(program_, root, parameter.at);
+          prepared.parameters.push_back(owned_region_type(root));
+          continue;
+        }
         prepared.parameters.push_back(resolve_signature(parameter.type, parameter.at));
         require_ordinary_callable_type(prepared.parameters.back(), parameter.at);
         if (constructor) {
