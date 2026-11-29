@@ -235,17 +235,22 @@ class BodyExtraction {
     std::optional<size_t> selector;
     std::optional<size_t> input;
   };
-  struct ScalarField {
+  struct PreparedValueField {
     CheckedOperation write;
-    BoundOperand input;
+    size_t input;
   };
   struct PendingArrayOperands {
     std::optional<size_t> length;
     std::optional<size_t> fill;
   };
+  struct PendingFieldWrites {
+    std::vector<size_t> writes;
+    const char *missing_field_error = nullptr;
+  };
+  using ConstructionOperands = std::variant<PendingFieldWrites, PendingArrayOperands>;
   struct PreparedConstruction {
     CheckedOperation operation;
-    PendingArrayOperands array;
+    ConstructionOperands operands;
   };
   struct LexicalScope {
     std::map<std::string, Binding> names;
@@ -277,11 +282,11 @@ class BodyExtraction {
   struct OperandRecipe {
     const Expression *site;
     std::variant<ScopeResultUse, ScalarOperands, ScalarCall, IndexedPlace,
-                 PreparedWrite, ScalarField, PreparedConstruction, std::unique_ptr<CaseOperand>> inputs;
+                 PreparedWrite, PreparedValueField, PreparedConstruction, std::unique_ptr<CaseOperand>> inputs;
   };
   struct ConstructionBinding {
     std::vector<OperandRecipe> &recipes;
-    PendingArrayOperands array = {};
+    ConstructionOperands operands = PendingFieldWrites{};
   };
   struct CompletedOperand {
     CheckedOperation operation;
@@ -1266,9 +1271,9 @@ class BodyExtraction {
     void prepare_return(const Expression &expr, const CheckedOperation &value, CheckedOperation &exit) {
       const auto &contract = result_contract();
       exit.operand_type = *contract.type;
-      if (!contract.borrowed()) return takes_complete_value(expr, value, *contract.type);
-      exit.borrowed_result = true;
+      exit.borrowed_result = contract.borrowed();
       if (value.type == Type::never) return;
+      if (!contract.borrowed()) return takes_complete_value(expr, value, *contract.type);
       check_borrowed_result(contract, borrowed_result_owner(contract, expr.at), value, expr.at);
     }
 
@@ -2646,33 +2651,64 @@ class BodyExtraction {
       return op;
     }
 
-    static void check_scalar_field(const CheckedProgram &program, const CheckedOperation &write,
-                                   const CheckedOperation &source, const Expression &item) {
-      if (write.product_field) takes_value(source, write.operand_type, item.children.back()->at);
-      else takes_payload(program, source, write.operand_type, item.at);
+    static CheckedOperation finish_value_field(const CheckedProgram &program, const Expression &item,
+                                               CheckedOperation write, const CheckedOperation &source) {
+      if (source.type == Type::never) write.type = Type::never;
+      else if (!write.initialize_nested_product) {
+        const auto &input = *item.children.back();
+        if (write.product_field && !inline_aggregate_type(write.operand_type))
+          takes_value(source, write.operand_type, input.at);
+        else takes_payload(program, source, write.operand_type, write.product_field ? input.at : item.at);
+      }
+      return write;
     }
 
-    void bind_scalar_field(const Expression &item, CheckedOperation write, std::vector<OperandRecipe> *recipes) {
+    BoundOperand bind_inline_product(const Expression &input, const Type &type, ConstructionBinding *parent) {
+      if (!parent) return &remember(input, make_product(input, type, AggregateTarget::inline_field));
+      ConstructionBinding child{parent->recipes};
+      const auto before = child.recipes.size();
+      auto operation = make_product(input, type, AggregateTarget::inline_field, &child);
+      return finish_construction(input, std::move(operation), std::move(child), before);
+    }
+
+    bool bind_value_field(const Expression &item, CheckedOperation write, ConstructionBinding *binding) {
       const auto &input = *item.children.back();
-      if (implicit_scope_call(input)) {
-        prepare_scope_value(input, write.operand_type);
-      } else if (recipes && scalar_recipe_site(input)) {
-        const auto value = bind_scalar_value(input, *recipes);
-        if (const auto *ready = std::get_if<const CheckedOperation *>(&value))
-          check_scalar_field(declarations(), write, **ready, item);
-        else {
-          recipes->push_back({&item, ScalarField{std::move(write), value}});
-          return;
-        }
-      } else {
-        const auto &value = write.product_field ? extract(input) : bits_copy_operand(input, recipes);
-        check_scalar_field(declarations(), write, value, item);
+      const auto &type = write.operand_type;
+      BoundOperand source;
+      if (write.initialize_nested_product) source = bind_inline_product(input, type, binding);
+      else if (binding && scalar_type(type) && scalar_recipe_site(input))
+        source = bind_scalar_value(input, binding->recipes);
+      else if (scalar_type(type) && implicit_scope_call(input)) {
+        prepare_scope_value(input, type);
+        remember(item, std::move(write));
+        return true;
+      } else if (inline_aggregate_type(type)) {
+        source = binding ? bind_payload_operand(input, binding->recipes) : BoundOperand{&bits_copy_operand(input)};
+      } else source = &extract(input);
+
+      if (const auto *pending = std::get_if<size_t>(&source)) {
+        const auto index = binding->recipes.size();
+        binding->recipes.push_back({&item, PreparedValueField{std::move(write), *pending}});
+        std::get<PendingFieldWrites>(binding->operands).writes.push_back(index);
+        return true;
       }
-      remember(item, std::move(write));
+      const auto &ready = *std::get<const CheckedOperation *>(source);
+      if (ready.type != Type::never && write.product_field && !write.initialize_nested_product && inline_aggregate_type(type))
+        takes_complete_value(input, ready, type);
+      else write = finish_value_field(declarations(), item, std::move(write), ready);
+      return remember(item, std::move(write)).type != Type::never;
+    }
+
+    static void require_field_coverage(const Expression &expr, bool covered,
+                                       const char *error, ConstructionBinding *binding) {
+      if (covered) return;
+      if (!binding || std::get<PendingFieldWrites>(binding->operands).writes.empty())
+        implementation_gap(expr.at, error);
+      std::get<PendingFieldWrites>(binding->operands).missing_field_error = error;
     }
 
     CheckedOperation make_product(const Expression &expr, const Type &type, AggregateTarget target,
-                                  std::vector<OperandRecipe> *recipes = nullptr) {
+                                  ConstructionBinding *binding = nullptr) {
       expect(expr.kind == Kind::make_object && expr.annotation &&
              !expr.construction_type_query && !expr.constructor_arguments &&
              expr.initializer_block && resolve_annotation(*expr.annotation, expr.at) == type,
@@ -2685,8 +2721,6 @@ class BodyExtraction {
       auto op = aggregate_construction(type, owner, target, expr.at);
       const auto &schema = declarations().schemas.at(type.identity);
       const auto order = product_initializers(schema, expr);
-      expect(std::set(order.begin(), order.end()).size() == schema.fields.size(), expr.at,
-             "seed needs an initializer for each product field");
       for (size_t i = 0; i < order.size(); ++i) {
         const auto &item = *expr.initializer_items()[i];
         const auto &field = schema.fields[order[i]];
@@ -2695,25 +2729,26 @@ class BodyExtraction {
         write.type = write.operand_type = field.type;
         write.product_field = order[i];
         if (field.storage != PlaceKind::value) {
-          expect(admits_reference(extract(input), field.type, owner, field.storage == PlaceKind::pointer,
+          const auto &source = extract(input);
+          if (source.type == Type::never) {
+            write.type = Type::never;
+            remember(item, std::move(write));
+            return abrupt_place(std::move(op));
+          }
+          expect(admits_reference(source, field.type, owner, field.storage == PlaceKind::pointer,
                                   field.readonly_target(), input.at),
                  input.at, "reference field initializer must preserve type, owner and target access");
+          remember(item, std::move(write));
         } else {
           expect(declarations().bits_payload(field.type), item.at,
                  "seed needs an inline bits field in a braced product initializer");
-          if (field.type.kind == Type::product && input.kind == Kind::make_object &&
-              input.owner_name.empty() && input.initializer_block) {
-            remember(input, make_product(input, field.type, AggregateTarget::inline_field, recipes));
-            write.initialize_nested_product = true;
-          } else if (inline_aggregate_type(field.type)) {
-            takes_complete_value(input, bits_copy_operand(input, recipes), field.type);
-          } else if (scalar_type(field.type)) {
-            bind_scalar_field(item, std::move(write), recipes);
-            continue;
-          } else takes_value(extract(input), field.type, input.at);
+          write.initialize_nested_product = field.type.kind == Type::product && input.kind == Kind::make_object &&
+              input.owner_name.empty() && input.initializer_block;
+          if (!bind_value_field(item, std::move(write), binding)) return abrupt_place(std::move(op));
         }
-        remember(item, std::move(write));
       }
+      require_field_coverage(expr, std::set(order.begin(), order.end()).size() == schema.fields.size(),
+                             "seed needs an initializer for each product field", binding);
       return op;
     }
 
@@ -2783,26 +2818,23 @@ class BodyExtraction {
 
     std::variant<OperandCompletion, size_t> bind_array_operand(const Expression &expr, const Type &destination,
                                                                bool length, ConstructionBinding *binding) {
-      const bool indexed_fill = !length && ungrouped_expression(expr).kind == Kind::index;
-      if (binding && (indexed_fill || (scalar_type(destination) && scalar_recipe_site(expr)))) {
-        const auto input = bind_scalar_value(expr, binding->recipes);
-        if (const auto *pending = std::get_if<size_t>(&input)) return *pending;
-        return check_array_operand(declarations(), *std::get<const CheckedOperation *>(input),
-                                   destination, expr.at, length);
-      }
-      if (scalar_type(destination) && implicit_scope_call(expr)) {
+      BoundOperand input;
+      if (binding && scalar_type(destination) && scalar_recipe_site(expr))
+        input = bind_scalar_value(expr, binding->recipes);
+      else if (scalar_type(destination) && implicit_scope_call(expr)) {
         prepare_scope_value(expr, destination);
         return OperandCompletion::normal;
-      }
-      const auto &input = length ? extract(expr) : bits_copy_operand(expr, binding ? &binding->recipes : nullptr);
-      return check_array_operand(declarations(), input, destination, expr.at, length);
+      } else if (length) input = &extract(expr);
+      else input = binding ? bind_payload_operand(expr, binding->recipes) : BoundOperand{&bits_copy_operand(expr)};
+      if (const auto *pending = std::get_if<size_t>(&input)) return *pending;
+      return check_array_operand(declarations(), *std::get<const CheckedOperation *>(input),
+                                 destination, expr.at, length);
     }
 
     CheckedOperation make(const Expression &expr, AggregateTarget target = AggregateTarget::object,
                           ConstructionBinding *binding = nullptr) {
       expect(!expr.construction_type_query && expr.annotation,
              expr.at, "seed needs a declared construction type");
-      auto *recipes = binding ? &binding->recipes : nullptr;
       CheckedOperation op;
       const auto &spelling = expr.annotation->name;
       const auto found = expr.annotation->kind == Type::named && expr.annotation->parameters.empty()
@@ -2828,14 +2860,11 @@ class BodyExtraction {
           expect(supplied.insert(ordinal).second, label->at, "seed needs a single initializer per field");
           CheckedOperation initializer;
           initializer.operand_type = field->type;
-          if (scalar_type(field->type)) bind_scalar_field(*item, std::move(initializer), recipes);
-          else {
-            takes_payload(bits_copy_operand(*item->children.back(), recipes), field->type, item->at);
-            remember(*item, std::move(initializer));
-          }
           op.sum_initializers.push_back(ordinal);
+          if (!bind_value_field(*item, std::move(initializer), binding)) return abrupt_place(std::move(op));
         }
-        expect(supplied.size() == arm.fields.size(), expr.at, "sum construction has a field without an initializer");
+        require_field_coverage(expr, supplied.size() == arm.fields.size(),
+                               "sum construction has a field without an initializer", binding);
         return op;
       }
       const auto type = resolve_annotation(*expr.annotation, expr.at);
@@ -2847,7 +2876,7 @@ class BodyExtraction {
         if (schema.application)
           if (const auto initializer = declarations().product_templates.at(schema.application->identity).initializer)
             return make_initialized_product(expr, type, *initializer);
-        return make_product(expr, type, target, recipes);
+        return make_product(expr, type, target, binding);
       }
       expect(type.kind == Type::array && expr.constructor_arguments &&
              expr.children.size() == 2 && !family(spelling),
@@ -2877,18 +2906,16 @@ class BodyExtraction {
       };
       const bool completes = prepare(*expr.children.front(), Type::uint64, true, pending.length) &&
                             prepare(*expr.children.back(), array.element, false, pending.fill);
-      if (binding) binding->array = pending;
+      if (binding) binding->operands = pending;
       return completes ? std::move(op) : abrupt_place(std::move(op));
     }
 
-    const CheckedOperation &bits_copy_operand(const Expression &input, std::vector<OperandRecipe> *recipes = nullptr) {
+    const CheckedOperation &bits_copy_operand(const Expression &input) {
       if (input.kind != Kind::make_object || input.constructor_arguments || !input.owner_name.empty())
         return extract(input);
       // Only the completed payload leaves this operand. It cannot publish the scratch address.
       require_executable_expression(input);
-      if (!recipes) return remember(input, make(input, AggregateTarget::copy_scratch));
-      ConstructionBinding binding{*recipes};
-      return remember(input, make(input, AggregateTarget::copy_scratch, &binding));
+      return remember(input, make(input, AggregateTarget::copy_scratch));
     }
 
     // Retain the preparation metadata used by LLVM while dropping the
@@ -3785,16 +3812,31 @@ class BodyExtraction {
       return expr.kind == Kind::rebind && expr.children.size() == 2 && construction_site(*expr.children.back());
     }
 
+    BoundOperand finish_construction(const Expression &expr, CheckedOperation construction,
+                                      ConstructionBinding binding, size_t before) {
+      auto &recipes = binding.recipes;
+      if (recipes.size() == before) return &remember(expr, std::move(construction));
+      construction.discarded_view = construction.view;
+      recipes.push_back({&expr, PreparedConstruction{std::move(construction), std::move(binding.operands)}});
+      return recipes.size() - 1;
+    }
+
     BoundOperand bind_construction(const Expression &expr, AggregateTarget target,
                                     std::vector<OperandRecipe> &recipes) {
       require_executable_expression(expr);
       const auto before = recipes.size();
       ConstructionBinding binding{recipes};
       auto construction = make(expr, target, &binding);
-      if (recipes.size() == before) return &remember(expr, std::move(construction));
-      construction.discarded_view = true;
-      recipes.push_back({&expr, PreparedConstruction{std::move(construction), binding.array}});
-      return recipes.size() - 1;
+      return finish_construction(expr, std::move(construction), std::move(binding), before);
+    }
+
+    BoundOperand bind_payload_operand(const Expression &input, std::vector<OperandRecipe> &recipes) {
+      if (braced_construction_site(input)) {
+        const auto target = input.owner_name.empty() ? AggregateTarget::copy_scratch : AggregateTarget::object;
+        return bind_construction(input, target, recipes);
+      }
+      if (ungrouped_expression(input).kind == Kind::index) return bind_scalar_value(input, recipes);
+      return &bits_copy_operand(input);
     }
 
     BoundOperand bind_write(const Expression &expr, std::vector<OperandRecipe> &recipes) {
@@ -3819,13 +3861,8 @@ class BodyExtraction {
       } else {
         BoundOperand source;
         if (rebind) source = bind_construction(input, AggregateTarget::object, recipes);
-        else if (inline_aggregate_type(destination.type) && braced_construction_site(input)) {
-          const auto target = input.owner_name.empty() ? AggregateTarget::copy_scratch : AggregateTarget::object;
-          source = bind_construction(input, target, recipes);
-        } else if ((scalar_type(destination.type) && scalar_recipe_site(input)) ||
-                   ungrouped_expression(input).kind == Kind::index) {
-          source = bind_scalar_value(input, recipes);
-        } else source = &bits_copy_operand(input);
+        else if (scalar_type(destination.type) && scalar_recipe_site(input)) source = bind_scalar_value(input, recipes);
+        else source = bind_payload_operand(input, recipes);
         if (const auto *ready = std::get_if<const CheckedOperation *>(&source))
           destination = bind_write_source(declarations(), expr, std::move(destination), **ready);
         else pending_input = std::get<size_t>(source);
@@ -4269,8 +4306,11 @@ class BodyExtraction {
 
     static Type bind_constructed_return(const CheckedProgram &program, BoundBody &body, const ConstructedReturn &returned,
                                         const CheckedOperation &source) {
-      takes_payload(program, source, returned.destination, returned.site->children.front()->at);
-      add_operation(body.instance, *returned.site, value_return(returned.destination));
+      if (source.type == Type::never) add_operation(body.instance, *returned.site, abrupt_place());
+      else {
+        takes_payload(program, source, returned.destination, returned.site->children.front()->at);
+        add_operation(body.instance, *returned.site, value_return(returned.destination));
+      }
       return Type::never;
     }
 
@@ -5122,20 +5162,28 @@ class BodyExtraction {
           if (destination.type != Type::never && write->input)
             destination = bind_write_source(program, site, std::move(destination), values.at(*write->input).operation);
           values.push_back({std::move(destination)});
-        } else if (const auto *field = std::get_if<ScalarField>(&recipe.inputs)) {
-          check_scalar_field(program, field->write, read(field->input), site);
-          values.push_back({field->write});
+        } else if (const auto *field = std::get_if<PreparedValueField>(&recipe.inputs)) {
+          values.push_back({finish_value_field(program, site, field->write, values.at(field->input).operation)});
         } else if (const auto *construction = std::get_if<PreparedConstruction>(&recipe.inputs)) {
-          const auto &operands = construction->array;
           auto operation = construction->operation;
-          if (operands.length && check_array_operand(program, values.at(*operands.length).operation, Type::uint64,
-                                                     site.children.front()->at, true) == OperandCompletion::abrupt)
-            operation = abrupt_place(std::move(operation));
-          if (operation.type != Type::never && operands.fill) {
-            const auto &element = program.arrays.at(operation.operand_type.identity).element;
-            if (check_array_operand(program, values.at(*operands.fill).operation, element,
-                                    site.children.back()->at, false) == OperandCompletion::abrupt)
+          if (const auto *fields = std::get_if<PendingFieldWrites>(&construction->operands)) {
+            if (std::ranges::any_of(fields->writes, [&](size_t field) {
+                  return values.at(field).operation.type == Type::never;
+                }))
               operation = abrupt_place(std::move(operation));
+            if (operation.type != Type::never && fields->missing_field_error)
+              implementation_gap(site.at, fields->missing_field_error);
+          } else {
+            const auto &operands = std::get<PendingArrayOperands>(construction->operands);
+            if (operands.length && check_array_operand(program, values.at(*operands.length).operation, Type::uint64,
+                                                       site.children.front()->at, true) == OperandCompletion::abrupt)
+              operation = abrupt_place(std::move(operation));
+            if (operation.type != Type::never && operands.fill) {
+              const auto &element = program.arrays.at(operation.operand_type.identity).element;
+              if (check_array_operand(program, values.at(*operands.fill).operation, element,
+                                      site.children.back()->at, false) == OperandCompletion::abrupt)
+                operation = abrupt_place(std::move(operation));
+            }
           }
           values.push_back({std::move(operation)});
         } else values.push_back({scalar_node(site, std::get<ScalarOperands>(recipe.inputs), read)});
