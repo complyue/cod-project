@@ -1574,6 +1574,10 @@ class BodyExtraction {
 
       const Expression &subject() const { return *site->children.front(); }
     };
+    struct CaseReplay {
+      ReplayPaths incoming;
+      ReplayPaths continuing = {};
+    };
     struct CaseScan {
       BoundCase input;
       Type subject_type;
@@ -1584,6 +1588,7 @@ class BodyExtraction {
       bool catch_all = false, covers_null = false, covers_present = false;
       size_t next = 1;
       std::optional<CaseHeader> waiting = {};
+      std::optional<CaseReplay> replay = {};
     };
     struct CaseGuard {
       CaseStatement statement;
@@ -7021,7 +7026,34 @@ class BodyExtraction {
       BoundCase input{&expr, {}};
       input.nullable_subject = subject.targets.contains(null_target);
       input.regional_subject = placement == OwnerPlacement::region;
-      return {std::move(input), subject.type, subject.view ? &subject : nullptr, supplied_, borrowed, sum, allow_scope};
+      CaseScan scan{std::move(input), subject.type, subject.view ? &subject : nullptr, supplied_, borrowed, sum, allow_scope};
+      // Without guards or resumption, a later test sees the prepared
+      // subject before any selected arm executes.
+      if ((enumeration || subject.type == Type::boolean || (sum && declarations().bits_payload(subject.type))) &&
+          !scan.input.nullable_subject && !expr.case_breaks &&
+          std::ranges::all_of(std::span(expr.children).subspan(1), [&](const auto &arm) {
+            return arm->kind == Kind::case_arm && !arm->case_resumes && arm->children.size() == 1 &&
+                (!allow_scope || !implicit_scope_call(*arm->children.front()));
+          })) scan.replay = CaseReplay{replay_paths_};
+      else forget_replay_paths();
+      return scan;
+    }
+
+    bool covers_present_case_values(const CaseScan &scan) const {
+      if (scan.covers_present) return true;
+      if (scan.sum) return scan.covered.size() == declarations().sums.at(scan.subject_type.identity).alternatives.size();
+      if (scan.subject_type == Type::boolean) return scan.covered.size() == 2;
+      if (scan.subject_type.kind != Type::enumeration) return false;
+      const auto &domain = declarations().enums.at(scan.subject_type.identity);
+      return std::ranges::all_of(domain.members, [&](const auto &member) { return scan.covered.contains(member.code); });
+    }
+
+    void start_case_arm_replay(const CaseScan &scan, const CasePattern &pattern) {
+      if (!scan.replay) return;
+      using P = CasePattern::Kind;
+      const bool uncovered = pattern.kind == P::code ? !scan.covers_present && !scan.covered.contains(pattern.code)
+                                                      : !covers_present_case_values(scan);
+      replay_paths_ = !scan.catch_all && pattern.kind != P::null && uncovered ? scan.replay->incoming : ReplayPaths{};
     }
 
     static void cover_case_pattern(CaseScan &scan, const CasePattern &pattern) {
@@ -7038,6 +7070,7 @@ class BodyExtraction {
       const bool ref_arm = !arm.receiving && !arm.case_bindings.empty();
       const auto pattern = ref_arm ? CasePattern{CasePattern::Kind::present} :
           bind_case_pattern(declarations(), scan.subject_type, arm, names().constructors);
+      start_case_arm_replay(scan, pattern);
       std::vector<size_t> payload_fields;
       scopes_.emplace_back();
       if (ref_arm) {
@@ -7051,7 +7084,9 @@ class BodyExtraction {
           fail(binding.at, "a readonly target cannot supply a writable ref pattern");
         const auto local = declare(binding.at, binding.text, scan.subject_type, false, binding.read_only,
                                    binding.fixed_binding, owner);
-        remember(binding, place_operand(body_.instance, local));
+        auto operation = place_operand(body_.instance, local);
+        if (scan.replay) add_operation(body_.instance, binding, std::move(operation));
+        else remember(binding, std::move(operation));
       } else if (arm.receiving) {
         const auto constructor = *pattern.constructor;
         const auto &alternative = declarations().sums.at(constructor.sum).alternatives.at(constructor.alternative);
@@ -7081,13 +7116,21 @@ class BodyExtraction {
           binding.type = saved.type;
           binding.operand_type = field.type;
           payload_fields.push_back(saved.field);
-          remember(receiver, std::move(binding));
+          if (scan.replay) add_operation(body_.instance, receiver, std::move(binding));
+          else remember(receiver, std::move(binding));
         }
       }
       return {&arm, pattern, std::move(payload_fields)};
     }
 
-    void finish_case_body(CaseScan &scan, CaseArm arm) {
+    void finish_case_body(CaseScan &scan, CaseArm arm, const CheckedOperation *result = nullptr) {
+      if (scan.replay && result && result->type != Type::never) {
+        // A scalar returned as a nullable view can still need a checked load
+        // during value projection. Retain its conservative failure edge.
+        if (result->view && result->targets.contains(null_target)) record_open_replay_departure();
+        auto &continuing = scan.replay->continuing;
+        continuing = join_replay_paths(std::move(continuing), std::move(replay_paths_));
+      }
       scan.input.arms.push_back(std::move(arm));
       scopes_.pop_back();
     }
@@ -7101,7 +7144,7 @@ class BodyExtraction {
         finish_case_body(scan, {std::move(header), ScopeResultUse{call_full_scope(value)}});
       } else {
         const auto &result = extract(value);
-        finish_case_body(scan, {std::move(header), ArmValue{result.type, result.view}});
+        finish_case_body(scan, {std::move(header), ArmValue{result.type, result.view}}, &result);
       }
     }
 
@@ -7146,20 +7189,17 @@ class BodyExtraction {
       }
       supplied_ = std::move(scan.incoming);
       if (!scan.catch_all) {
-        if (scan.sum)
-          scan.covers_present |= scan.covered.size() == declarations().sums.at(scan.subject_type.identity).alternatives.size();
-        if (scan.subject_type.kind == Type::enumeration) {
-          const auto &domain = declarations().enums.at(scan.subject_type.identity);
-          scan.covers_present |= std::ranges::all_of(domain.members, [&](const auto &member) {
-            return scan.covered.contains(member.code);
-          });
-        }
-        if (scan.subject_type == Type::boolean) scan.covers_present |= scan.covered.size() == 2;
-        if (!scan.covers_present)
+        if (!covers_present_case_values(scan))
           scan.input.remainder = CaseRemainder::may_be_present;
         else if (scan.input.nullable_subject && !scan.covers_null)
           scan.input.remainder = CaseRemainder::null_only;
       }
+      if (scan.replay) {
+        auto &replay = *scan.replay;
+        replay_paths_ = std::move(replay.continuing);
+        if (scan.input.remainder != CaseRemainder::none)
+          replay_paths_ = join_replay_paths(std::move(replay_paths_), std::move(replay.incoming));
+      } else record_open_replay_departure();
       return std::move(scan.input);
     }
 
@@ -7168,7 +7208,7 @@ class BodyExtraction {
     }
 
     CheckedOperation check_case(const Expression &expr, const CheckedOperation &subject) {
-      forget_replay_paths();
+      if (subject.type == Type::never) return abrupt_place();
       const auto input = bind_case(expr, subject);
       const auto result = extraction_.complete_case(input, {});
       return apply_case(body_.instance, input, result);
@@ -8340,12 +8380,12 @@ class BodyExtraction {
     }
 
     CaseProgress prepare_case_statement(const CaseStatement &selection, bool final) {
-      forget_replay_paths();
       require_executable_expression(*selection.site);
       std::vector<OperandRecipe> recipes;
       const auto subject = bind_case_subject(*selection.site, recipes);
       if (const auto *ready = std::get_if<const CheckedOperation *>(&subject))
         return collect_case_statement(selection, **ready, final);
+      forget_replay_paths();
       return PendingValue{selection, std::move(recipes)};
     }
 
@@ -9307,6 +9347,7 @@ class BodyExtraction {
       switch (expr.kind) {
       case Kind::integer: case Kind::real: case Kind::boolean: case Kind::string_literal:
       case Kind::block: case Kind::grouped: case Kind::conditional: case Kind::try_scope: case Kind::range_for:
+      case Kind::case_expression:
       case Kind::effect_group: case Kind::pointer_group: case Kind::index: case Kind::native_handle_binding:
         return true;
       case Kind::rebind:
@@ -9470,6 +9511,10 @@ class BodyExtraction {
             op.check_predicate_assertion && boolean_literal(*expr.children.front()) != true)
           record_replay_departure({ReplayCompletion::thrown, exception_id(ExceptionCategory::assertion_failed)},
                                   replay_paths_);
+        return;
+      }
+      if (expr.kind == Kind::case_failure) {
+        record_exception_departure(ExceptionCategory::unexpected_case);
         return;
       }
       if (expr.kind == Kind::return_tail && op.type == Type::void_type) return;
@@ -10211,7 +10256,7 @@ class BodyExtraction {
 
     CaseProgress finish_case_block(CaseBlock state, const CheckedOperation &result, bool final) {
       return_operand_ = state.outer_return_operand;
-      finish_case_body(state.scan, {std::move(state.header), ArmValue{result.type, result.view}});
+      finish_case_body(state.scan, {std::move(state.header), ArmValue{result.type, result.view}}, &result);
       return collect_case_arms(state.statement, std::move(state.scan), final);
     }
 
