@@ -217,7 +217,7 @@ class LLVMEmission {
     llvm::StructType *layout;
     std::optional<size_t> native_constructor = {};
     llvm::AllocaInst *activation_record = nullptr;
-    std::optional<size_t> native_symbol = {};
+    std::optional<size_t> effect_symbol = {};
     bool region_release = false;
     bool exception_release = false;
     size_t saved_arguments = 0;
@@ -244,7 +244,7 @@ class LLVMEmission {
   static constexpr uint32_t no_deferred_clause = std::numeric_limits<uint32_t>::max();
   llvm::StructType *cleanup_header_ = llvm::StructType::get(context_, {b_.getPtrTy(), b_.getInt64Ty()});
   Scope *scope_ = nullptr;
-  Scope *native_effect_scope_ = nullptr;
+  Scope *resource_effect_scope_ = nullptr;
   struct EagerOperation {
     std::vector<Type> inputs;
     const CheckedOperation *operation;
@@ -1941,22 +1941,28 @@ class LLVMEmission {
     b_.SetInsertPoint(good);
     return b_.CreateExtractValue(result, 0);
   }
-  void collect_cleanup(const Expression &expr, Scope &scope, bool only_native_effects = false,
+  void collect_cleanup(const Expression &expr, Scope &scope, bool only_resource_effects = false,
                        bool nested_iteration = false) {
     using K = Expression::Kind;
     for (size_t i = 0; i < expr.children.size(); ++i)
-      collect_cleanup(*expr.children[i], scope, only_native_effects,
+      collect_cleanup(*expr.children[i], scope, only_resource_effects,
                       nested_iteration || (expr.kind == K::range_for && i >= 2));
     if (expr.kind == K::effect && !nested_iteration) {
       const auto effect = checked_.operations->find(&expr);
-      if (effect != checked_.operations->end() && effect->second.native_acquisition) {
+      if (effect != checked_.operations->end()) {
         const auto &op = effect->second;
-        auto *layout = llvm::StructType::get(context_, {cleanup_header_, native_handle_pair(), scalar_});
-        scope.actions.push_back({&expr, layout, op.native_acquisition->constructor,
-                                 slot(layout, "native.effect.record"), op.symbol});
+        if (op.native_acquisition) {
+          auto *layout = llvm::StructType::get(context_, {cleanup_header_, native_handle_pair(), scalar_});
+          scope.actions.push_back({&expr, layout, op.native_acquisition->constructor,
+                                   slot(layout, "native.effect.record"), op.symbol});
+        } else if (op.type != Type::never && op.publishes_effect && op.symbol &&
+                   program_->symbols.at(*op.symbol).region_resource()) {
+          auto *layout = llvm::StructType::get(context_, {cleanup_header_, b_.getPtrTy(), b_.getPtrTy()});
+          scope.actions.push_back({&expr, layout, {}, slot(layout, "region.effect.record"), op.symbol, true});
+        }
       }
     }
-    if (only_native_effects) return;
+    if (only_resource_effects) return;
     if (expr.kind == K::deferred && checked_.operations->contains(&expr)) {
       if (here_destination_ || checked_.at(&expr).type == Type::never) return;
       if (expr.children.front()->kind == K::block)
@@ -2807,6 +2813,11 @@ class LLVMEmission {
         auto *destroy = block("region.release");
         dispatch->addCase(integer(i), destroy);
         b_.SetInsertPoint(destroy);
+        if (descriptor.effect_symbol) {
+          auto *binding = symbols_.at(*descriptor.effect_symbol);
+          auto *previous = b_.CreateLoad(binding->getValueType(), b_.CreateStructGEP(descriptor.layout, record, 2));
+          b_.CreateStore(previous, binding);
+        }
         release_result_owner(take_pointer(b_, b_.CreateStructGEP(descriptor.layout, record, 1)), true);
         b_.CreateBr(next);
         continue;
@@ -2825,9 +2836,9 @@ class LLVMEmission {
         dispatch->addCase(integer(i), destroy);
         b_.SetInsertPoint(destroy);
         auto *resource_address = b_.CreateStructGEP(descriptor.layout, record, 1);
-        if (descriptor.native_symbol) {
+        if (descriptor.effect_symbol) {
           auto *previous = b_.CreateLoad(scalar_, b_.CreateStructGEP(descriptor.layout, record, 2));
-          b_.CreateStore(previous, symbols_.at(*descriptor.native_symbol));
+          b_.CreateStore(previous, symbols_.at(*descriptor.effect_symbol));
           resource_address = b_.CreateStructGEP(native_handle_pair(), resource_address, 0);
         }
         auto *resource = b_.CreateLoad(b_.getInt64Ty(), resource_address);
@@ -2857,7 +2868,8 @@ class LLVMEmission {
     if (expr.kind == K::callable) return;
     if (expr.kind == K::effect || expr.kind == K::procedure_effect) {
       const auto effect = checked_.operations->find(&expr);
-      if (effect != checked_.operations->end() && effect->second.publishes_effect && !effect->second.native_acquisition)
+      if (effect != checked_.operations->end() && effect->second.publishes_effect && !effect->second.native_acquisition &&
+          !program_->symbols.at(*effect->second.symbol).region_resource())
         symbols.insert(*effect->second.symbol);
     }
     const size_t children = expr.kind == K::range_for ? 2 : expr.children.size();
@@ -2886,25 +2898,25 @@ class LLVMEmission {
     return empty_scalar();
   }
   llvm::Value *iteration(const Expression &expr, bool discard) {
-    Scope native{nullptr, nullptr, nullptr, {}};
-    collect_cleanup(expr, native, true);
+    Scope resources{nullptr, nullptr, nullptr, {}};
+    collect_cleanup(expr, resources, true);
     const auto saved = save_effects({&expr});
-    if (saved.empty() && native.actions.empty()) return emit_expression(expr, Projection::value, discard);
+    if (saved.empty() && resources.actions.empty()) return emit_expression(expr, Projection::value, discard);
     Control control{control_, block("iteration.restore")};
     control_ = &control;
-    auto *outer_native = native_effect_scope_;
-    if (!native.actions.empty()) {
-      native.cleanup = control.exit;
-      native.head = slot(b_.getPtrTy(), "iteration.native.head");
-      b_.CreateStore(null_pointer(), native.head);
-      native_effect_scope_ = &native;
+    auto *outer_resources = resource_effect_scope_;
+    if (!resources.actions.empty()) {
+      resources.cleanup = control.exit;
+      resources.head = slot(b_.getPtrTy(), "iteration.resource.head");
+      b_.CreateStore(null_pointer(), resources.head);
+      resource_effect_scope_ = &resources;
     }
     auto *result = slot(scalar_, "iteration.value");
     auto *value = emit_expression(expr, Projection::value, discard);
     if (reachable()) { b_.CreateStore(value, result); b_.CreateBr(control.exit); }
     b_.SetInsertPoint(control.exit);
-    if (!native.actions.empty()) drain(native, expr.at);
-    native_effect_scope_ = outer_native;
+    if (!resources.actions.empty()) drain(resources, expr.at);
+    resource_effect_scope_ = outer_resources;
     restore_effects(saved);
     control_ = control.parent;
     auto *continuation = block("iteration.continue");
@@ -2923,12 +2935,12 @@ class LLVMEmission {
     const auto &result = *instance.result.type;
     const bool ordinary_completion = !delayed;
     const bool supplies_value = method.here_group && result != Type::void_type;
-    auto *outer_native = native_effect_scope_;
+    auto *outer_resources = resource_effect_scope_;
     Scope scope{scope_, block("scope.cleanup"), slot(b_.getPtrTy(), "defer.head"), {}};
     Control control{control_, scope.cleanup};
     control_ = &control;
     scope_ = &scope;
-    native_effect_scope_ = &scope;
+    resource_effect_scope_ = &scope;
     b_.CreateStore(null_pointer(), scope.head);
     if (instance.receives_group_defers) {
       scope.receives_delayed_group_defers = instance.receives_delayed_group_defers;
@@ -2988,7 +3000,7 @@ class LLVMEmission {
       b_.CreateBr(done);
       b_.SetInsertPoint(done);
     }
-    scope_ = scope.parent; native_effect_scope_ = outer_native; control_ = control.parent;
+    scope_ = scope.parent; resource_effect_scope_ = outer_resources; control_ = control.parent;
     if (ordinary_completion && method.source->completion_requires_return(result)) {
       auto *missing = block("return.missing");
       auto *unprepared = b_.CreateICmpEQ(load(completion_.kind), b_.getInt8(0));
@@ -3395,31 +3407,42 @@ class LLVMEmission {
     b_.CreateStore(record, scope_->head);
     return empty_scalar();
   }
+  auto resource_effect_cleanup(const Expression &effect) {
+    auto &actions = resource_effect_scope_->actions;
+    const auto action = std::ranges::find(actions, &effect, &CleanupAction::action);
+    if (action == actions.end()) throw std::logic_error("uncollected resource effect release");
+    return action;
+  }
+  llvm::Value *publish_resource_effect(std::vector<CleanupAction>::iterator action,
+                                      llvm::Value *selected) {
+    auto &scope = *resource_effect_scope_;
+    auto *record = action->activation_record;
+    auto *binding = symbols_.at(*action->effect_symbol);
+    // Preparation may itself call into a scope with a shadow. Save the
+    // previous binding only at the successful publication boundary.
+    b_.CreateStore(b_.CreateLoad(binding->getValueType(), binding), b_.CreateStructGEP(action->layout, record, 2));
+    prepare_cleanup_record(scope.head, record, std::distance(scope.actions.begin(), action));
+    b_.CreateStore(selected, binding);
+    b_.CreateStore(record, scope.head);
+    return empty_scalar();
+  }
+  llvm::Value *install_region_effect(const Expression &effect) {
+    auto *owner = emit_region_source(*effect.children.front());
+    if (!reachable()) return nullptr;
+    const auto action = resource_effect_cleanup(effect);
+    b_.CreateStore(owner, b_.CreateStructGEP(action->layout, action->activation_record, 1));
+    return publish_resource_effect(action, owner);
+  }
   llvm::Value *install_native_effect(const Expression &effect) {
-    using Plan = std::pair<size_t, CheckedOperation::NativeAcquisition>;
-    const auto &operation = checked_.at(&effect);
-    {
-      const Plan plan = Plan{*operation.symbol, *operation.native_acquisition};
-      const auto &[symbol, acquisition] = plan;
-      auto &scope = *native_effect_scope_;
-      const auto action = std::ranges::find_if(scope.actions, [&](const auto &item) {
-        return item.action == &effect && item.native_constructor == acquisition.constructor && item.native_symbol == symbol;
-      });
-      if (action == scope.actions.end()) throw std::logic_error("uncollected native effect release");
-      auto *record = action->activation_record;
-      auto *pair_type = native_handle_pair();
-      auto *pair = b_.CreateStructGEP(action->layout, record, 1);
-      auto *resource = b_.CreateStructGEP(pair_type, pair, 0);
-      if (!call_native_constructor(acquisition, resource)) return nullptr;
-      b_.CreateStore(b_.CreateLoad(b_.getInt64Ty(), resource), b_.CreateStructGEP(pair_type, pair, 1));
-      auto *binding = symbols_.at(symbol);
-      b_.CreateStore(b_.CreateLoad(scalar_, binding), b_.CreateStructGEP(action->layout, record, 2));
-      prepare_cleanup_record(scope.head, record, std::distance(scope.actions.begin(), action));
-      auto *selected = b_.CreateInsertValue(empty_scalar(), b_.CreatePtrToInt(pair, b_.getInt64Ty()), 0);
-      b_.CreateStore(selected, binding);
-      b_.CreateStore(record, scope.head);
-      return empty_scalar();
-    }
+    const auto action = resource_effect_cleanup(effect);
+    const auto &acquisition = *checked_.at(&effect).native_acquisition;
+    auto *pair_type = native_handle_pair();
+    auto *pair = b_.CreateStructGEP(action->layout, action->activation_record, 1);
+    auto *resource = b_.CreateStructGEP(pair_type, pair, 0);
+    if (!call_native_constructor(acquisition, resource)) return nullptr;
+    b_.CreateStore(b_.CreateLoad(b_.getInt64Ty(), resource), b_.CreateStructGEP(pair_type, pair, 1));
+    auto *selected = b_.CreateInsertValue(empty_scalar(), b_.CreatePtrToInt(pair, b_.getInt64Ty()), 0);
+    return publish_resource_effect(action, selected);
   }
   llvm::Value *emit_attached_native_handle(const Expression &expr) {
     {
@@ -4424,6 +4447,7 @@ class LLVMEmission {
     case K::touch: return empty_scalar();
     case K::effect: {
       if (fact.native_acquisition) return install_native_effect(expr);
+      if (program_->symbols.at(*fact.symbol).region_resource()) return install_region_effect(expr);
       auto *binding = symbols_.at(*fact.symbol);
       if (program_->symbols.at(*fact.symbol).reference) {
         const auto &source = *expr.children.front();
@@ -4791,9 +4815,11 @@ class LLVMEmission {
     }
     case K::field: {
       if (fact.type == Type::never) return emit_expression(*expr.children.front(), Projection::value, true);
-      if (fact.region_holder) {
+      if (fact.operand_type.kind == Type::region_schema) {
         auto *layout = product_layout(fact.operand_type.identity);
-        auto *owner = load(storage_.at(*fact.region_holder));
+        auto *owner = fact.region_holder ? load(storage_.at(*fact.region_holder))
+                                        : emit_expression(*expr.children.front(), Projection::target);
+        if (!reachable()) return nullptr;
         auto *address = region_address(owner, integer(0), llvm::ConstantExpr::getSizeOf(layout));
         auto *member = b_.CreateStructGEP(layout, address, *fact.product_field);
         if (!read) return member;
@@ -5711,7 +5737,7 @@ public:
       llvm::GlobalVariable *slot = nullptr;
       if (used_symbols.contains(i) && symbol.type) {
         llvm::Type *layout = scalar_;
-        if (symbol.live_scope) layout = b_.getPtrTy();
+        if (symbol.live_scope || symbol.region_resource()) layout = b_.getPtrTy();
         else if (symbol.reference) layout = llvm::StructType::get(context_, {scalar_, b_.getPtrTy()});
         slot = new llvm::GlobalVariable(module_, layout, false, llvm::GlobalValue::InternalLinkage,
             llvm::Constant::getNullValue(layout), "cod.symbol." + std::to_string(i));

@@ -508,6 +508,7 @@ struct CheckedSymbol {
   bool live_scope = false;
   std::optional<size_t> scoped_instance = {};
   std::optional<Location> declaration = {};
+  bool region_resource() const { return type && type->kind == Type::region; }
 };
 // Borrowed symbol inputs occupy a separate range from scope and formal owner roles.
 inline constexpr size_t first_symbol_owner = null_target / 2;

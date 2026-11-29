@@ -1133,6 +1133,7 @@ class BodyExtraction {
       const Expression *site;
       const ResultContract *result = nullptr;
       std::optional<HereExit> here_exit = {};
+      std::optional<size_t> region_symbol = {};
     };
     struct ConditionalStatement {
       const Expression *site;
@@ -2000,13 +2001,18 @@ class BodyExtraction {
       return target->second;
     }
 
-    CheckedOperation scalar_symbol(const Expression &source, size_t id) const {
+    CheckedOperation value_symbol(const Expression &source, size_t id) const {
       const auto &symbol = declarations().symbols.at(id);
-      expect(!symbol.reference && symbol.type && scalar_type(*symbol.type), source.at,
-             "seed needs a scalar symbolic binding");
+      expect(!symbol.reference && symbol.type && (scalar_type(*symbol.type) || symbol.region_resource()), source.at,
+             "seed needs a scalar or typed region symbolic binding");
       CheckedOperation op;
       op.symbol = id;
-      if (source.kind != Kind::touch) op.type = *symbol.type;
+      if (source.kind != Kind::touch) {
+        op.type = *symbol.type;
+        // The dynamic region can supply a direct root projection. A new
+        // reference binding would also need to preserve the selected owner.
+        op.view = symbol.region_resource();
+      }
       return op;
     }
 
@@ -2015,7 +2021,7 @@ class BodyExtraction {
       require_executable_expression(source);
       const auto id = selected_symbol(source);
       if (!declarations().symbols.at(id).reference)
-        return remember(source, scalar_symbol(source, id));
+        return remember(source, value_symbol(source, id));
       CheckedOperation operation;
       operation.type = reference_target(source, id);
       operation.symbol = id;
@@ -3154,6 +3160,11 @@ class BodyExtraction {
         return remember(source, grouped_result(region_source(*source.children.front())));
       if (source.kind == Kind::name)
         if (auto named = named_region_source(source)) return remember(source, std::move(*named));
+      if (source.kind == Kind::symbol) {
+        const auto &symbol = declarations().symbols.at(selected_symbol(source));
+        if (symbol.region_resource())
+          fail(source.at, "cannot take ownership from " + symbol_name(source, symbol));
+      }
       if (source.kind == Kind::make_region) return remember(source, fresh_region(source));
       if (source.kind == Kind::raise) return extract(source);
       if (source.kind == Kind::call && !source.intrinsic)
@@ -3223,9 +3234,29 @@ class BodyExtraction {
       return {id, &initializer};
     }
 
+    void require_region_installation(const Expression &expr, size_t id) const {
+      const auto &symbol = declarations().symbols.at(id);
+      if (supplied_body() || expr.binding != "<-" || expr.children.size() != 1)
+        implementation_gap(expr.at, "seed needs a synchronous owning '<-' installation for " + symbol_name(expr, symbol));
+    }
+
+    CheckedOperation finish_region_installation(const Expression &expr, size_t id, const CheckedOperation &source) {
+      const auto &input = *expr.children.front();
+      const auto &symbol = declarations().symbols.at(id);
+      require_region_result(input, source, owned_region_type(*symbol.type->target));
+      CheckedOperation op;
+      op.symbol = id;
+      if (source.type == Type::never) op.type = Type::never;
+      return op;
+    }
+
     CheckedOperation install_effect(const Expression &expr) {
       const auto id = selected_symbol(expr);
       const auto &symbol = declarations().symbols.at(id);
+      if (symbol.region_resource()) {
+        require_region_installation(expr, id);
+        return finish_region_installation(expr, id, region_source(*expr.children.front()));
+      }
       if (symbol.reference) {
         const auto &target = reference_target(expr, id);
         expect(!supplied_body() && (!body_.outline || form_.implicit_scope) &&
@@ -5387,6 +5418,14 @@ class BodyExtraction {
 
     std::optional<OwningOperandUse> owning_operand_use(const Expression &expr) const {
       if (expr.children.size() != 1) return {};
+      if (expr.kind == Kind::effect && !expr.definition) {
+        const auto selected = names().symbols.find(expr.text);
+        if (selected != names().symbols.end() && declarations().symbols.at(selected->second).region_resource()) {
+          const auto id = selected_symbol(expr);
+          require_region_installation(expr, id);
+          return OwningOperandUse{&expr, nullptr, {}, id};
+        }
+      }
       const auto kind = ungrouped_expression(*expr.children.front()).kind;
       const bool region = kind == Kind::make_region;
       const bool protected_result = kind == Kind::try_scope;
@@ -5419,6 +5458,7 @@ class BodyExtraction {
 
     CheckedOperation finish_owning_operand_use(const OwningOperandUse &use, const CheckedOperation &source) {
       const auto &expr = *use.site;
+      if (use.region_symbol) return finish_region_installation(expr, *use.region_symbol, source);
       if (expr.kind == Kind::raise)
         return finish_throw_operand(ungrouped_expression(*expr.children.front()), source);
       if (expr.kind == Kind::region_binding) return finish_region_binding(expr, source);
@@ -5604,9 +5644,10 @@ class BodyExtraction {
     template<typename Placement>
     static CheckedOperation product_field_operand(const CheckedProgram &program, const Expression &expr,
                                                    const CheckedOperation &base, Placement placement_of) {
-      const bool region_root = base.type.kind == Type::region && base.type.owned && base.type.target && base.place;
+      const bool region_root = base.type.kind == Type::region && base.type.target &&
+          (base.type.owned ? base.place.has_value() : base.view);
       expect(region_root || (base.type.kind == Type::product && base.view),
-             expr.at, "seed needs a field of a product or owned region");
+             expr.at, "seed needs a field of a product or typed region");
       const auto &type = region_root ? *base.type.target : base.type;
       const auto &schema = program.schemas.at(type.identity);
       const auto index = product_field(schema, expr);
@@ -6997,7 +7038,8 @@ class BodyExtraction {
             const auto &input = ungrouped_expression(*item.children.front());
             const auto *initializer = item.kind == Kind::raise ? plain_throw_initializer(input) : nullptr;
             if (item.kind == Kind::raise && input.kind == Kind::call && !initializer) require_throw_call_cause(input);
-            const bool region = item.kind == Kind::region_binding || (use->result && use->result->owns_region());
+            const bool region = item.kind == Kind::region_binding || use->region_symbol ||
+                                (use->result && use->result->owns_region());
             const auto source = region ? bind_region_operand(input, recipes)
                                        : bind_exception_operand(input, recipes, initializer);
             if (const auto *ready = std::get_if<const CheckedOperation *>(&source)) {
@@ -7358,7 +7400,7 @@ class BodyExtraction {
               (supplied_group() || (body_.outline && body_.outline->here && expr.owner_name != "here"))));
         return op;
       case Kind::name: return name(expr);
-      case Kind::symbol: case Kind::touch: return scalar_symbol(expr, selected_symbol(expr));
+      case Kind::symbol: case Kind::touch: return value_symbol(expr, selected_symbol(expr));
       case Kind::callable: return define_local(expr);
       case Kind::membership: {
         const auto target = bind_membership_target(expr);
@@ -8990,9 +9032,9 @@ class BodyExtraction {
                                "unrepresented dependency at " + location_text(*callee.unbound_replay));
           for (const auto id : callee.replay) {
             const auto &symbol = program.symbols.at(id);
-            if (symbol.reference || !symbol.type || !scalar_type(*symbol.type)) {
+            if (symbol.reference || !symbol.type || (!scalar_type(*symbol.type) && !symbol.region_resource())) {
               const auto canonical = symbol.declaration ? symbol.declaration->filename() + "::" : "";
-              implementation_gap(call.site->at, "seed needs a supported scalar binding in live handler "
+              implementation_gap(call.site->at, "seed needs a supported binding in live handler "
                                  "replay for " + canonical + "@" + symbol.name);
             }
           }

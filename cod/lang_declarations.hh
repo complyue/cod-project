@@ -1659,6 +1659,12 @@ class ModuleBinder {
           if (type.kind != Type::c_type_marker || program_.schemas.at(type.identity).native_owner)
             fail(form->at, "an owning native symbol requires an owning 'handle type'");
           type = native_handle_type(std::move(type), true);
+        } else if (type.kind == Type::region) {
+          if (!type.target || type.owned || form->symbol_reference)
+            implementation_gap(form->at, "a region symbol without an explicitly declared root schema");
+          auto root = resolve_type(*type.target);
+          direct_region_roots(program_, root, form->at);
+          type.target = std::make_shared<Type>(std::move(root));
         } else {
           CheckedMethod contract; contract.source = form.get();
           signature_type(contract, type, form->at, false, form->symbol_reference.has_value());
