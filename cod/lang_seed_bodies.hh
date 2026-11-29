@@ -838,6 +838,7 @@ class BodyExtraction {
       SymbolBindings incoming;
       size_t clause = 0;
       bool terminates = false;
+      std::optional<SymbolBindings> registration_supplies = {};
     };
     struct ConditionalBlock {
       ConditionalStatement statement;
@@ -1696,7 +1697,7 @@ class BodyExtraction {
       const auto &callable = *expr.children.front();
       const auto &source = *callable.definition;
       const bool lexical_call = !body_.outline ? bool(body_.instance.result.type)
-          : direct_scope_body() || (body_.outline->here && !body_.outline->delayed_defer);
+          : direct_scope_body() || body_.outline->here || delayed_supplier_body();
       expect(lexical_call && !source.case_scan_scope && source.parameters.empty(), expr.at,
              "seed needs a supported immediate full-scope call");
       const auto callee = extraction_.bodies_.size();
@@ -2913,7 +2914,7 @@ class BodyExtraction {
     const Expression &enter_protected_clause(const ProtectedBlock &state) {
       const auto &clause = *state.statement->children[state.clause];
       if (state.clause == 0) {
-        ++protected_depth_;
+        if (state.statement->children.size() > 1) ++protected_depth_;
         return clause;
       }
       supplied_ = state.incoming;
@@ -2931,7 +2932,7 @@ class BodyExtraction {
                "seed needs an effect-only protected body");
       const bool terminates = type == Type::never;
       if (state.clause == 0) {
-        --protected_depth_;
+        if (state.statement->children.size() > 1) --protected_depth_;
         state.terminates = terminates;
       } else if (handler) {
         leave_catch();
@@ -2947,14 +2948,33 @@ class BodyExtraction {
       return op;
     }
 
-    CheckedOperation try_statement(const Expression &expr, bool discard_result = false) {
-      ProtectedBlock state{&expr, supplied_, expr.binding == "fallback" ? size_t{1} : size_t{0}};
+    CheckedOperation try_statement(const Expression &expr) {
+      const bool deferred = expr.kind == Kind::deferred;
+      ProtectedBlock state{&expr, supplied_, first_protected_clause(expr)};
       while (state.clause < expr.children.size()) {
         const auto &body = enter_protected_clause(state);
-        const auto &result = discard_result ? extract_discarded_defer(body) : extract(body);
-        leave_protected_clause(state, body, result.type, discard_result);
+        const auto &result = deferred ? extract_discarded_defer(body) : extract(body);
+        leave_protected_clause(state, body, result.type, deferred);
       }
       return protected_result(std::move(state));
+    }
+
+    void require_defer_registration(const Expression &expr) const {
+      expect(!deferred_binding_limit_, expr.at, "defer cannot register work in its currently draining scope");
+      expect(!form_.case_scan_scope && (!body_.outline || !body_.outline->handler),
+             expr.at, "seed needs an independently draining invocation for defer");
+      expect(expr.binding.empty() || (expr.children.size() > 1 && expr.children[1]->kind == Kind::handler),
+             expr.at, "seed needs a catch on a bodyless defer");
+    }
+
+    CheckedOperation deferred_registration() {
+      CheckedOperation op;
+      if (supplied_group()) body_.instance.registers_supplier_defer = true;
+      else {
+        op.repeated_defer = repeated_registration_;
+        body_.instance.has_deferred_actions = true;
+      }
+      return op;
     }
 
     CheckedOperation braced_exception(const Expression &expr) {
@@ -3670,9 +3690,13 @@ class BodyExtraction {
       return expr.kind == Kind::block && !expr.scoped && !expr.receiving && !augmented_transfer(expr);
     }
 
-    static bool resumable_arms(const Expression &expr) {
-      return expr.kind == Kind::conditional && expr.children.front()->kind != Kind::return_test &&
-          ordinary_block(*expr.children[1]) && ordinary_block(*expr.children[2]);
+    bool resumable_arms(const Expression &expr) const {
+      if (expr.kind != Kind::conditional || !ordinary_block(*expr.children[1]) || !ordinary_block(*expr.children[2]))
+        return false;
+      const auto &test = *expr.children.front();
+      // An inferred payload match has its own continuation after result sealing.
+      return test.kind != Kind::return_test || test.binding.empty() || !deferred_binding_limit_ ||
+          !direct_scope_body() || result_contract().type.has_value();
     }
 
     CheckedOperation bind_block_statements(const Expression &expr, size_t first, bool discard_iteration_result,
@@ -3681,6 +3705,7 @@ class BodyExtraction {
       for (size_t i = first; i < expr.children.size(); ++i) {
         const auto &item = *expr.children[i];
         if (pause && (ordinary_block(item) || item.kind == Kind::range_for ||
+                      (item.kind == Kind::deferred && item.children.front()->kind == Kind::block && !supplied_group()) ||
                       (item.kind == Kind::try_scope && item.binding != "fallback"))) {
           pause->next = &item;
           pause->next_statement = i + 1;
@@ -3732,6 +3757,11 @@ class BodyExtraction {
               &conditional, returned ? &item : nullptr, pending_patterns_.size(),
               !returned && (discard_iteration_result || (intermediate && guarded_full_scope(item))),
               !returned && intermediate && item.braced_if_with_empty_alternative()};
+          if (conditional.children.front()->kind == Kind::return_test) {
+            pause->next = condition;
+            pause->next_statement = i + 1;
+            break;
+          }
           const auto *previous_operand = return_operand_;
           if (inferred_conditional_return(condition)) return_operand_ = &conditional;
           std::vector<ScalarRecipe> recipes;
@@ -3829,15 +3859,22 @@ class BodyExtraction {
         return op;
       }
       auto after_test = supplied_;
-      CheckedOperation unselected;
-      unselected.type = Type::never;
-      const auto &yes = possible ? extract(*expr.children[1], discard_result) : unselected;
+      const auto &yes = possible ? extract(*expr.children[1], discard_result) : unselected_arm();
       scopes_.pop_back();
       auto after_yes = std::exchange(supplied_, std::move(after_test));
       scopes_.emplace_back();
       const auto &no = extract(*expr.children[2], discard_result);
       scopes_.pop_back();
       return join_conditional_arms(expr, yes, no, std::move(after_yes), discard_result || discard_guard);
+    }
+
+    static const CheckedOperation &unselected_arm() {
+      static const auto unreachable = [] {
+        CheckedOperation op;
+        op.type = Type::never;
+        return op;
+      }();
+      return unreachable;
     }
 
     CheckedOperation join_conditional_arms(const Expression &expr, const CheckedOperation &yes,
@@ -3958,11 +3995,7 @@ class BodyExtraction {
       case Kind::raise: return throw_exception(expr);
       case Kind::try_scope: return try_statement(expr);
       case Kind::deferred: {
-        expect(!deferred_binding_limit_, expr.at, "defer cannot register work in its currently draining scope");
-        expect(!form_.case_scan_scope && (!body_.outline || !body_.outline->handler),
-               expr.at, "seed needs an independently draining invocation for defer");
-        expect(expr.binding.empty() || (expr.children.size() > 1 && expr.children[1]->kind == Kind::handler),
-               expr.at, "seed needs a catch on a bodyless defer");
+        require_defer_registration(expr);
         const auto &body = *expr.children.front();
         if (supplied_group()) {
           expect(!body_.outline->deferred_binding_limit, expr.at,
@@ -3973,8 +4006,7 @@ class BodyExtraction {
           auto supplied = supplied_;
           supplied_ = call_supplies(true);
           deferred_binding_limit_ = body_.instance.bindings.size();
-          if (expr.children.size() == 1) extract_discarded_defer(body);
-          else try_statement(expr, true);
+          try_statement(expr);
           deferred_binding_limit_.reset();
           supplied_ = std::move(supplied);
         } else {
@@ -3999,12 +4031,7 @@ class BodyExtraction {
             remember(body, std::move(*invocation));
           }
         }
-        if (supplied_group()) body_.instance.registers_supplier_defer = true;
-        else {
-          op.repeated_defer = repeated_registration_;
-          body_.instance.has_deferred_actions = true;
-        }
-        return op;
+        return deferred_registration();
       }
       case Kind::rebind: case Kind::transfer: return assign(expr);
       case Kind::alias: return alias_scalar_place(expr);
@@ -4208,6 +4235,8 @@ class BodyExtraction {
       bool repeated_registration;
       std::optional<SymbolBindings> before_iterations;
       const Expression *return_operand;
+      std::optional<size_t> deferred_binding_limit;
+      const Expression *discarded_defer_block;
       SymbolBindings supplied;
       std::vector<PendingReturnPattern> patterns;
       std::vector<ValueReturn> guarded_returns;
@@ -4299,6 +4328,8 @@ class BodyExtraction {
       frame.repeated_registration_ = continuation.repeated_registration;
       frame.before_iterations_ = std::move(continuation.before_iterations);
       frame.return_operand_ = continuation.return_operand;
+      frame.deferred_binding_limit_ = continuation.deferred_binding_limit;
+      frame.discarded_defer_block_ = continuation.discarded_defer_block;
       frame.supplied_ = std::move(continuation.supplied);
       frame.pending_patterns_ = std::move(continuation.patterns);
       frame.guarded_returns_ = std::move(continuation.guarded_returns);
@@ -4317,7 +4348,7 @@ class BodyExtraction {
         return frame.collect_blocks();
       }
       if (const auto *condition = std::get_if<ConditionalStatement>(&applied)) {
-        if (resumable_arms(*condition->site)) {
+        if (frame.resumable_arms(*condition->site)) {
           frame.enter_conditional_block(*condition);
           return frame.collect_blocks();
         }
@@ -4378,9 +4409,8 @@ class BodyExtraction {
       if (delayed_supplier_body()) {
         const auto &action = *body_.outline->delayed_defer->site;
         deferred_binding_limit_ = 0;
-        if (action.children.size() == 1) extract(*action.children.front(), true);
-        else try_statement(action, true);
-        return {};
+        enter_protected_block({&action, supplied_, first_protected_clause(action)});
+        return collect_blocks();
       }
       if (method_) {
         const auto parameters = method_->input_parameters();
@@ -4426,7 +4456,7 @@ class BodyExtraction {
     ValueContinuation suspend_value(PendingValue pending) {
       return {std::move(pending), std::move(blocks_), std::move(scopes_), std::move(here_), std::move(catches_),
               std::move(exception_holders_), protected_depth_, repeated_registration_, std::move(before_iterations_),
-              return_operand_, std::move(supplied_),
+              return_operand_, deferred_binding_limit_, discarded_defer_block_, std::move(supplied_),
               std::move(pending_patterns_), std::move(guarded_returns_)};
     }
 
@@ -4439,23 +4469,59 @@ class BodyExtraction {
 
     void enter_protected_block(ProtectedBlock state) {
       const auto &block = enter_protected_clause(state);
-      enter_block(block, false, std::move(state));
+      const bool deferred = state.statement->kind == Kind::deferred;
+      if (deferred && direct_scope_body() && !result_contract().type) discarded_defer_block_ = &block;
+      enter_block(block, deferred, std::move(state));
+    }
+
+    static size_t first_protected_clause(const Expression &statement) {
+      return statement.binding == "fallback" ? 1 : 0;
+    }
+
+    void enter_deferred_block(const Expression &statement) {
+      require_defer_registration(statement);
+      auto after_registration = supplied_;
+      supplied_ = call_supplies(true);
+      deferred_binding_limit_ = body_.instance.bindings.size();
+      ProtectedBlock state{&statement, supplied_, first_protected_clause(statement)};
+      state.registration_supplies.emplace(std::move(after_registration));
+      enter_protected_block(std::move(state));
     }
 
     const CheckedOperation *finish_protected_block(ProtectedBlock state, const Expression &block, const Type &type) {
-      leave_protected_clause(state, block, type);
+      const bool deferred = state.statement->kind == Kind::deferred;
+      leave_protected_clause(state, block, type, deferred);
       if (state.clause < state.statement->children.size()) {
         enter_protected_block(std::move(state));
         return nullptr;
       }
       const auto &statement = *state.statement;
+      if (deferred) {
+        if (!state.registration_supplies) return nullptr;
+        discarded_defer_block_ = nullptr;
+        deferred_binding_limit_.reset();
+        supplied_ = std::move(*state.registration_supplies);
+        return &remember(statement, deferred_registration());
+      }
       return &remember(statement, protected_result(std::move(state)));
     }
 
     void enter_conditional_block(ConditionalStatement condition) {
       const auto *outer = return_operand_;
       if (inferred_conditional_return(condition)) return_operand_ = condition.site;
-      enter_block(*condition.site->children[1], condition.discard_result, ConditionalBlock{condition, supplied_, outer});
+      ConditionalBlock state{condition, supplied_, outer};
+      const auto &test = *condition.site->children.front();
+      if (test.kind == Kind::return_test) {
+        require_executable_expression(test);
+        scopes_.emplace_back();
+        if (!remember(test, bind_return_test(test)).return_test->possible) {
+          scopes_.pop_back();
+          state.then_result = &unselected_arm();
+          enter_block(*condition.site->children[2], condition.discard_result, std::move(state));
+          return;
+        }
+      }
+      enter_block(*condition.site->children[1], condition.discard_result, std::move(state));
     }
 
     std::optional<CheckedOperation> finish_conditional_block(ConditionalBlock state, const CheckedOperation &arm,
@@ -4463,6 +4529,7 @@ class BodyExtraction {
       const auto condition = state.statement;
       const auto &statement = *condition.site;
       if (!state.then_result) {
+        if (statement.children.front()->kind == Kind::return_test) scopes_.pop_back();
         state.then_result = &arm;
         // Start the alternate arm with the supplies established by the test.
         state.supplies = std::exchange(supplied_, std::move(state.supplies));
@@ -4515,6 +4582,9 @@ class BodyExtraction {
             if (nested->kind == Kind::try_scope) {
               require_executable_expression(*nested);
               enter_protected_block({nested, supplied_});
+            } else if (nested->kind == Kind::deferred) {
+              require_executable_expression(*nested);
+              enter_deferred_block(*nested);
             } else if (nested->kind == Kind::range_for) {
               require_executable_expression(*nested);
               auto header = prepare_range_bounds(*nested);
@@ -4531,6 +4601,12 @@ class BodyExtraction {
         scopes_.pop_back();
         const auto &result = remember(*finished.block, std::move(*end));
         if (blocks_.empty()) {
+          if (auto *action = std::get_if<ProtectedBlock>(&finished.exit)) {
+            finish_protected_block(std::move(*action), *finished.block, result.type);
+            if (blocks_.empty()) return {};
+            end.reset();
+            continue;
+          }
           finish_body(result);
           return take_pending_patterns();
         }
