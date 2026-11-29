@@ -362,6 +362,7 @@ class BodyExtraction {
   using TypeKey = std::pair<Type::Kind, size_t>;
   std::map<std::pair<size_t, std::vector<TypeKey>>, size_t> specialization_ids_;
   std::map<size_t, Specialization> specializations_;
+  std::map<std::pair<size_t, OwnerPlacements>, size_t> placement_instances_;
   std::map<std::pair<size_t, OwnerPlacement>, size_t> product_initializers_;
   std::map<size_t, size_t> sum_initializers_;
   std::deque<BoundBody> bodies_;
@@ -681,6 +682,32 @@ class BodyExtraction {
              "seed needs one placement per owner role of an ordinary body");
     }
     return row->second;
+  }
+
+  size_t demand_direct_body(size_t method_id, const Location &at, OwnerPlacements placements) {
+    const auto selected = selected_.find(method_id);
+    if (selected == selected_.end()) return demand_body(method_id, at, std::move(placements));
+
+    const auto &original = bodies_[selected->second].input_placements;
+    if (original == placements) return selected->second;
+
+    const auto &target = method(method_id);
+    // Specialize only an established representation for the same prepared roles.
+    const auto same_role = [](const auto &left, const auto &right) { return left.first == right.first; };
+    if (target.source->c_linkage || target.scope_inputs || !target.here.empty() ||
+        !std::ranges::equal(original, placements, same_role))
+      return demand_body(method_id, at, std::move(placements));
+
+    const auto next = declarations_.declarations_.methods.size() + generated_methods_;
+    const auto [id, first] = placement_instances_.try_emplace(std::pair{method_id, placements}, next);
+    if (first) {
+      std::vector<Type> arguments;
+      if (const auto generic = specializations_.find(method_id); generic != specializations_.end())
+        arguments = generic->second.arguments;
+      specializations_.emplace(next, Specialization{target, std::move(arguments)});
+      ++generated_methods_;
+    }
+    return demand_body(id->second, at, std::move(placements));
   }
 
   size_t select_body(size_t method, const Location &at, bool allow_omitted_void = false) {
@@ -2536,7 +2563,7 @@ class BodyExtraction {
         fail(expr.at, "a function cannot invoke a procedure");
       extraction_.require_callable_body(winner->first, expr.at, false);
       const auto &loans = winner->second;
-      const auto callee = extraction_.demand_body(winner->first, expr.at, loans.placements);
+      const auto callee = extraction_.demand_direct_body(winner->first, expr.at, loans.placements);
       BoundCall edge{&expr, callee, call_allocators(method, loans)};
       edge.supplied = supplied_;
       if (selected->methods.size() != 1) edge.family = selected;
@@ -2687,7 +2714,7 @@ class BodyExtraction {
         op.arguments[i] = bind_ordinary_argument(target, i, source, arg, selected->methods.size() == 1,
                                                  region_receiver, deferred, loans);
       }
-      const auto callee = extraction_.demand_body(method_id, expr.at, std::move(loans.placements));
+      const auto callee = extraction_.demand_direct_body(method_id, expr.at, std::move(loans.placements));
       BoundCall edge{&expr, callee, {}};
       edge.deferred_to_supplier = deferred && supplied_group();
       if (!edge.deferred_to_supplier) edge.supplied = call_supplies(deferred);
@@ -5775,7 +5802,7 @@ class BodyExtraction {
       const auto &methods = std::get<ScalarMethodFamily>(call.target);
       extraction.require_callable_body(*completed.method, expr.at, false);
       const auto callee = methods.prepared_loans
-          ? extraction.demand_body(*completed.method, expr.at, methods.prepared_loans->loans.placements)
+          ? extraction.demand_direct_body(*completed.method, expr.at, methods.prepared_loans->loans.placements)
           : extraction.demand_body(*completed.method, expr.at);
       BoundCall edge{&expr, callee, {}};
       if (methods.prepared_loans) edge.owners = methods.prepared_loans->allocators;
@@ -7705,15 +7732,16 @@ class BodyExtraction {
         const auto &supplied = call.deferred_to_supplier ? supplier_drain_supplies(*body.outline) : call.supplied;
         edge(call.callee, caller, supplied);
         if (!call.family) continue;
-        for (const auto method : call.family->methods) {
-          if (method == bodies_[call.callee].instance.method) continue;
-          const auto &source = declarations_.method(method);
+        const auto &selected = method(bodies_[call.callee].instance.method);
+        for (const auto member : call.family->methods) {
+          const auto &source = declarations_.method(member);
+          if (source.definition == selected.definition && source.interpretation == selected.interpretation) continue;
           if (!source.here.empty()) {
             auto &owner = bodies_.at(caller);
             if (!owner.unbound_replay) owner.unbound_replay = &source.source->at;
             continue;
           }
-          edge(select_body(method, source.source->at, true), caller, supplied);
+          edge(select_body(member, source.source->at, true), caller, supplied);
         }
       }
 
@@ -8008,7 +8036,7 @@ class BodyExtraction {
       results.emplace(method, complete_scope_result(body, results));
       return;
     }
-    const auto &source = body.outline ? *body.outline->source : *declarations_.method(method).source;
+    const auto &source = body.outline ? *body.outline->source : *this->method(method).source;
     expect(body.void_exit, source.at, "seed needs independent evidence of a normal no-value exit");
     results.emplace(method, CompletedResult{ResultContract{Type{Type::void_type}}, true});
   }
@@ -8018,13 +8046,13 @@ class BodyExtraction {
     return results;
   }
 
-  using CompletedCases = std::map<const Expression *, CaseResult>;
+  using CompletedCases = std::map<std::pair<size_t, const Expression *>, CaseResult>;
 
   CompletedCases complete_case_returns(size_t executable, const CompletedResults &results) const {
     CompletedCases cases;
     for (size_t id = 0; id < executable; ++id)
       for (const auto &pending : bodies_[id].case_returns)
-        cases.emplace(pending.site, complete_case(pending.input, results));
+        cases.emplace(std::pair{id, pending.site}, complete_case(pending.input, results));
     return cases;
   }
 
@@ -8044,8 +8072,10 @@ class BodyExtraction {
         seal_outline(program, i, results, completed[i].allocations);
       } else if (const auto found = specializations_.find(body.instance.method); found != specializations_.end()) {
         if (found->first != program.methods.size())
-          throw std::logic_error("generic method order changed before emission");
+          throw std::logic_error("generated method order changed before emission");
         program.methods.push_back(std::move(found->second.method));
+        if (!program.methods.back().result.type)
+          program.methods.back().result = results.at(found->first).contract;
       }
     }
     for (size_t i = 0; i < executable; ++i) {
@@ -8061,7 +8091,7 @@ class BodyExtraction {
         if (void_tail) body.instance.operations.at(body.outline->source->body.get()).type = Type::void_type;
       }
       for (const auto &pending : body.case_returns)
-        apply_case_return(body.instance, pending, cases.at(pending.site));
+        apply_case_return(body.instance, pending, cases.at({i, pending.site}));
       for (const auto &call : body.calls) {
         if (call.pending_result_arguments) {
           const auto target = bodies_[call.callee].instance.method;
