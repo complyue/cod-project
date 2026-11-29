@@ -811,6 +811,11 @@ class BodyExtraction {
       const Expression *continuation = nullptr;
       size_t next_statement = 0;
     };
+    struct ReturnPatternCursor {
+      std::vector<PendingReturnPattern> patterns;
+      size_t next = 0;
+      bool in_suffix = false;
+    };
     struct LocalDeclaration {
       const Expression *group;
       size_t declarator;
@@ -878,6 +883,7 @@ class BodyExtraction {
     };
     std::vector<BlockCursor> blocks_;
     std::vector<PendingReturnPattern> pending_patterns_;
+    std::optional<ReturnPatternCursor> return_patterns_;
     std::vector<ValueReturn> guarded_returns_;
     bool result_guarded_ = false;
     const Expression *return_operand_ = nullptr;
@@ -3724,10 +3730,10 @@ class BodyExtraction {
           (result.type ? result.mode == ResultMode::value && scalar_type(*result.type) : direct_scope_body());
     }
 
-    static Type bind_scalar_return(BoundBody &body, ScalarReturn returned, const Type &type,
+    static Type bind_scalar_return(BoundBody &body, const ResultContract &contract, ScalarReturn returned, const Type &type,
                                    std::vector<ValueReturn> &guarded_returns) {
       const auto &expr = *returned.site;
-      if (!body.instance.result.type) {
+      if (!contract.type) {
         if (expr.kind == Kind::return_tail && type == Type::void_type)
           return add_operation(body.instance, expr, {}).type;
         auto &returns = returned.guarded ? guarded_returns : body.value_returns;
@@ -3738,7 +3744,7 @@ class BodyExtraction {
           operation.type = type;
           return add_operation(body.instance, expr, std::move(operation)).type;
         }
-        const auto &destination = *body.instance.result.type;
+        const auto &destination = *contract.type;
         expect(scalar_type(type) && transfers_value(type, destination), expr.children.front()->at,
                "seed needs an admitted value transfer");
         add_operation(body.instance, expr, value_return(destination));
@@ -3774,7 +3780,7 @@ class BodyExtraction {
       const bool guarded = inferred_conditional_return(condition) &&
           (result_guarded_ || pending_patterns_.size() != condition.patterns_before);
       CheckedOperation end;
-      end.type = bind_scalar_return(body_, {condition.returned_by, guarded}, result.type, guarded_returns_);
+      end.type = bind_scalar_return(body_, result_contract(), {condition.returned_by, guarded}, result.type, guarded_returns_);
       return end;
     }
 
@@ -3848,7 +3854,7 @@ class BodyExtraction {
           return_operand_ = previous_operand;
           const ScalarReturn returned{&item, inferred && (result_guarded_ || pending_patterns_.size() != before)};
           if (const auto *ready = std::get_if<const CheckedOperation *>(&value))
-            op.type = bind_scalar_return(body_, returned, (*ready)->type, guarded_returns_);
+            op.type = bind_scalar_return(body_, result_contract(), returned, (*ready)->type, guarded_returns_);
           else {
             pause->next = PendingValue{returned, std::move(recipes)};
             pause->next_statement = i + 1;
@@ -4388,6 +4394,8 @@ class BodyExtraction {
       SymbolBindings supplied;
       std::vector<PendingReturnPattern> patterns;
       std::vector<ValueReturn> guarded_returns;
+      std::optional<ReturnPatternCursor> return_patterns;
+      const ResultContract *sealed_result;
     };
 
     using BodyBinding = std::variant<std::monostate, ValueContinuation, PendingReturnBindings>;
@@ -4457,8 +4465,10 @@ class BodyExtraction {
       if (const auto *deferred = std::get_if<DeferredStatement>(&pending.consumer)) return *deferred;
       if (const auto *range = std::get_if<RangeBound>(&pending.consumer)) return CompletedRangeBound{*range, type};
       const auto *local = std::get_if<LocalDeclaration>(&pending.consumer);
-      if (!local)
-        return bind_scalar_return(body, std::get<ScalarReturn>(pending.consumer), type, continuation.guarded_returns);
+      if (!local) {
+        const auto &contract = continuation.sealed_result ? *continuation.sealed_result : body.instance.result;
+        return bind_scalar_return(body, contract, std::get<ScalarReturn>(pending.consumer), type, continuation.guarded_returns);
+      }
 
       const auto &decl = local->declaration();
       const auto &destination = local->destination ? *local->destination : type;
@@ -4488,6 +4498,8 @@ class BodyExtraction {
       frame.supplied_ = std::move(continuation.supplied);
       frame.pending_patterns_ = std::move(continuation.patterns);
       frame.guarded_returns_ = std::move(continuation.guarded_returns);
+      frame.return_patterns_ = std::move(continuation.return_patterns);
+      frame.sealed_result_ = continuation.sealed_result;
       if (const auto *end = std::get_if<Type>(&applied)) {
         CheckedOperation operation;
         operation.type = *end;
@@ -4530,15 +4542,19 @@ class BodyExtraction {
       return frame.collect_blocks();
     }
 
-    static void apply_return_patterns(BodyExtraction &extraction, size_t id, PendingReturnBindings pending,
-                                      const CompletedResult &result) {
+    static BodyBinding collect_return_patterns(BodyExtraction &extraction, size_t id, PendingReturnBindings pending,
+                                               const CompletedResult &result) {
       expect(result.may_complete_normally, pending.patterns.front().conditional->children.front()->at,
              "seed needs independent result evidence before a bound return pattern");
+      publish_guarded_returns(extraction.bodies_.at(id).instance, pending.guarded_returns, result.contract);
       Frame fragment(extraction, id, true);
       fragment.scopes_.front() = std::move(pending.inputs);
       fragment.here_ = std::move(pending.here);
       fragment.exception_holders_ = std::move(pending.exception_holders);
-      fragment.bind_pending_patterns(pending.patterns, pending.guarded_returns, result.contract);
+      fragment.sealed_result_ = &result.contract;
+      fragment.return_patterns_.emplace(ReturnPatternCursor{std::move(pending.patterns)});
+      if (fragment.enter_return_pattern()) return fragment.collect_blocks();
+      return {};
     }
 
   private:
@@ -4621,7 +4637,7 @@ class BodyExtraction {
       return {std::move(pending), std::move(blocks_), std::move(scopes_), std::move(here_), std::move(catches_),
               std::move(exception_holders_), protected_depth_, repeated_registration_, std::move(before_iterations_),
               return_operand_, deferred_binding_limit_, discarded_defer_block_, std::move(supplied_),
-              std::move(pending_patterns_), std::move(guarded_returns_)};
+              std::move(pending_patterns_), std::move(guarded_returns_), std::move(return_patterns_), sealed_result_};
     }
 
     void enter_block(const Expression &block, bool discard_result = false, BlockExit exit = {}) {
@@ -4783,6 +4799,15 @@ class BodyExtraction {
         auto finished = std::move(active);
         blocks_.pop_back();
         scopes_.pop_back();
+        if (blocks_.empty() && return_patterns_) {
+          if (!return_patterns_->in_suffix) {
+            const auto &matched = remember(*finished.block, std::move(*end));
+            finish_return_pattern(matched.type);
+          }
+          end.reset();
+          if (blocks_.empty() && !enter_return_pattern()) return {};
+          continue;
+        }
         const auto &result = remember(*finished.block, std::move(*end));
         if (blocks_.empty()) {
           if (auto *action = std::get_if<ProtectedBlock>(&finished.exit)) {
@@ -4827,16 +4852,21 @@ class BodyExtraction {
         if (end.type == Type::void_type && !body_.void_exit) body_.void_exit = form_.body.get();
       }
     }
-    void bind_pending_patterns(std::vector<PendingReturnPattern> &patterns,
-                               const std::vector<ValueReturn> &guarded_returns, const ResultContract &result) {
-      sealed_result_ = &result;
+    static void publish_guarded_returns(CheckedInstance &instance, const std::vector<ValueReturn> &guarded_returns,
+                                        const ResultContract &result) {
       for (const auto &returned : guarded_returns) {
         const auto &type = std::get<Type>(returned.source);
         expect(type == Type::never || transfers_value(type, *result.type), returned.site->at,
                "a return controlled by a pending match needs a compatible independent result");
-        add_operation(body_.instance, *returned.site, value_return(*result.type));
+        add_operation(instance, *returned.site, value_return(*result.type));
       }
-      for (auto &pending : patterns) {
+    }
+
+    bool enter_return_pattern() {
+      auto &cursor = *return_patterns_;
+      cursor.in_suffix = false;
+      while (cursor.next < cursor.patterns.size()) {
+        auto &pending = cursor.patterns[cursor.next++];
         const auto &conditional = *pending.conditional;
         const auto &test = *conditional.children.front();
         scopes_.resize(1);
@@ -4848,16 +4878,23 @@ class BodyExtraction {
         protected_depth_ = pending.protected_depth;
         deferred_binding_limit_ = pending.deferred_binding_limit;
         if (!remember(test, bind_return_test(test)).return_test->possible) continue;
-        const auto &matched = extract(*conditional.children[1], pending.discarded);
-        expect(pending.discarded || matched.type == Type::never ||
-               matched.type == body_.instance.operations.at(&conditional).type,
-               conditional.at, "seed needs compatible conditional results");
-        scopes_.pop_back();
-        // With a terminating false arm, only a normally completing match
-        // can reach these statements. They add no independent result evidence.
-        if (pending.continuation && matched.type != Type::never)
-          bind_block_statements(*pending.continuation, pending.next_statement, true);
+        enter_block(*conditional.children[1], pending.discarded);
+        return true;
       }
+      return false;
+    }
+
+    void finish_return_pattern(const Type &matched) {
+      auto &cursor = *return_patterns_;
+      const auto &pending = cursor.patterns[cursor.next - 1];
+      const auto &conditional = *pending.conditional;
+      expect(pending.discarded || matched == Type::never || matched == body_.instance.operations.at(&conditional).type,
+             conditional.at, "seed needs compatible conditional results");
+      scopes_.pop_back();
+      if (!pending.continuation || matched == Type::never) return;
+      // Only a completing match reaches the as-yet unbound statements in this block.
+      cursor.in_suffix = true;
+      blocks_.push_back({pending.continuation, pending.next_statement, true, {}});
     }
   };
 
@@ -4990,8 +5027,7 @@ class BodyExtraction {
       return results_.at(extraction_.bodies_[id].instance.method);
     }
 
-    void collect(size_t id) {
-      auto binding = Frame::collect_body(extraction_, id, true);
+    Frame::BodyBinding resume_values(size_t id, Frame::BodyBinding binding) {
       while (auto *continuation = std::get_if<Frame::ValueContinuation>(&binding)) {
         const auto &pending = continuation->pending;
         for (const auto &recipe : pending.expression)
@@ -5002,6 +5038,17 @@ class BodyExtraction {
         const auto applied = Frame::apply_scalar_value(extraction_, body, *continuation, std::move(values));
         binding = Frame::collect_remainder(extraction_, id, std::move(*continuation), applied);
       }
+      return binding;
+    }
+
+    void collect_patterns(size_t id, Frame::PendingReturnBindings pending) {
+      auto binding = resume_values(id, Frame::collect_return_patterns(extraction_, id, std::move(pending), result(id)));
+      if (!std::holds_alternative<std::monostate>(binding))
+        throw std::logic_error("a sealed result left an unbound return pattern");
+    }
+
+    void collect(size_t id) {
+      auto binding = resume_values(id, Frame::collect_body(extraction_, id, true));
       auto *patterns = std::get_if<Frame::PendingReturnBindings>(&binding);
       if (!patterns) return;
       const auto &body = extraction_.bodies_[id];
@@ -5012,7 +5059,7 @@ class BodyExtraction {
         return;
       }
       extraction_.complete_result(id, results_);
-      Frame::apply_return_patterns(extraction_, id, std::move(*patterns), result(id));
+      collect_patterns(id, std::move(*patterns));
     }
 
     void complete_child(size_t parent, size_t id) {
@@ -5021,7 +5068,7 @@ class BodyExtraction {
       if (results_.contains(body.instance.method)) return;
       // The driver can pull a fresh lexical child ahead of the first-visit
       // cursor. Result completion itself has no binding operation.
-      if (id > next_ && visited_ahead_.insert(id).second) collect(id);
+      if (id >= next_ && visited_ahead_.insert(id).second) collect(id);
       if (results_.contains(body.instance.method)) return;
       for (const auto &returned : body.value_returns)
         if (const auto *scope = std::get_if<ScopeResultUse>(&returned.source)) complete_child(id, scope->child);
@@ -5032,14 +5079,12 @@ class BodyExtraction {
     explicit ExecutableBinding(BodyExtraction &extraction) : extraction_(extraction) {}
 
     CompletedResults run() {
-      while (next_ < extraction_.bodies_.size()) {
+      while (next_ < extraction_.bodies_.size() || !pending_patterns_.empty()) {
         for (; next_ < extraction_.bodies_.size(); ++next_)
           if (!visited_ahead_.erase(next_)) collect(next_);
-        for (const auto &[id, patterns] : pending_patterns_) extraction_.complete_result(id, results_);
-        for (auto &[id, patterns] : pending_patterns_)
-          Frame::apply_return_patterns(extraction_, id, std::move(patterns), result(id));
-        // A pattern can demand another body without changing its own result.
-        pending_patterns_.clear();
+        auto patterns = std::exchange(pending_patterns_, {});
+        for (const auto &row : patterns) extraction_.complete_result(row.first, results_);
+        for (auto &[id, pending] : patterns) collect_patterns(id, std::move(pending));
       }
       return std::move(results_);
     }
