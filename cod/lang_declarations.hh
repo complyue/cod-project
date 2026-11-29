@@ -2268,12 +2268,11 @@ public:
       return family == names.end() ? nullptr : &declarations_.families.at(family->second);
     }
 
-    const CheckedFamily *procedure_family(size_t module, const std::string &spelling) const {
+    std::optional<size_t> procedure_family(size_t module, const std::string &spelling) const {
       const auto &names = modules_.at(module);
       if (const auto selection = names.selected_symbols.find(spelling);
-          selection != names.selected_symbols.end() && selection->second.identity_only) return nullptr;
-      const auto family = ModuleBinder::symbol_family(names, spelling);
-      return family ? &declarations_.families.at(*family) : nullptr;
+          selection != names.selected_symbols.end() && selection->second.identity_only) return {};
+      return ModuleBinder::symbol_family(names, spelling);
     }
   };
 

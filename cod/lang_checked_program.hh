@@ -127,7 +127,7 @@ struct CheckedOperation {
   Type type;
   Type operand_type;
   std::optional<size_t> symbol;
-  std::optional<size_t> scoped_effect;
+  bool installs_handler = false;
   bool publishes_effect = true;
   std::optional<size_t> callee;
   std::optional<size_t> place;
@@ -417,8 +417,6 @@ struct CheckedInstance {
   // Completed capability arguments for this executable frame. An empty
   // layout is valid. A missing layout cannot supply the LLVM call ABI.
   std::optional<std::set<size_t>> allocator_roles = {};
-  // The completed snapshot suffix for a publishing scoped handler frame.
-  std::set<size_t> scoped_replay_bindings = {};
 };
 struct CheckedHereContract {
   struct Component {
@@ -507,12 +505,23 @@ struct CheckedMethod {
     return scope_inputs ? scope_inputs->owners : source->owner_parameters;
   }
 };
+struct ScopedHandlerTarget {
+  enum Kind { frame, family } kind;
+  size_t id;
+  bool operator==(const ScopedHandlerTarget &) const = default;
+};
+
+struct ScopedHandlerPlan {
+  ScopedHandlerTarget target;
+  std::set<size_t> replay;
+};
+
 struct CheckedSymbol {
   std::optional<Type> type;
   bool intrinsic_print = false;
   std::string name;
   std::optional<SymbolReference> reference = {};
-  std::optional<size_t> scoped_instance = {};
+  std::optional<ScopedHandlerPlan> handler = {};
   std::optional<Location> declaration = {};
   std::optional<size_t> reference_region = {};
   bool region_resource() const { return type && type->kind == Type::region; }

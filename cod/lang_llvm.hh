@@ -3134,22 +3134,25 @@ class LLVMEmission {
     b_.CreateStore(record, scope_->head);
     return empty_scalar();
   }
-  llvm::StructType *scoped_effect_layout(const CheckedInstance &instance) {
-    const auto &target = program_->methods.at(instance.method);
-    const auto &call = call_layouts_.at(instance.method);
-    const auto explicit_inputs = target.scope_inputs ? target.scope_inputs->named->explicit_parameters : call.operands;
-    std::vector<llvm::Type *> fields(call.operands - explicit_inputs, scalar_);
-    fields.insert(fields.end(), call.owners, b_.getPtrTy());
-    fields.insert(fields.end(), call.allocation_owners.size(), allocation_capability_);
-    for (const auto symbol : instance.scoped_replay_bindings)
+  llvm::StructType *scoped_effect_layout(const ScopedHandlerPlan &plan) {
+    std::vector<llvm::Type *> fields;
+    if (plan.target.kind == ScopedHandlerTarget::frame) {
+      const auto method = program_->instances.at(plan.target.id).method;
+      const auto &target = program_->methods.at(method);
+      const auto &call = call_layouts_.at(method);
+      const auto explicit_inputs = target.scope_inputs->named->explicit_parameters;
+      fields.insert(fields.end(), call.operands - explicit_inputs, scalar_);
+      fields.insert(fields.end(), call.owners, b_.getPtrTy());
+      fields.insert(fields.end(), call.allocation_owners.size(), allocation_capability_);
+    }
+    for (const auto symbol : plan.replay)
       fields.push_back(symbols_.at(symbol)->getValueType());
     return llvm::StructType::get(context_, fields);
   }
   llvm::Value *install_scoped_effect(const Expression &expr, const CheckedOperation &operation) {
     if (!operation.publishes_effect) return empty_scalar();
-    const auto &instance = program_->instances.at(*operation.scoped_effect);
-    const auto method = instance.method;
-    auto *layout = scoped_effect_layout(instance);
+    const auto &plan = *program_->symbols.at(*operation.symbol).handler;
+    auto *layout = scoped_effect_layout(plan);
     auto *record = slot(layout, "scoped.effect.activation");
     unsigned field = 0;
     for (size_t i = 0; i < operation.arguments.size(); ++i) {
@@ -3159,15 +3162,18 @@ class LLVMEmission {
       if (!reachable()) return nullptr;
       b_.CreateStore(pack_view(address, input), b_.CreateStructGEP(layout, record, field++));
     }
-    for (const auto &[owner, input] : input_frame(method).owners) {
-      auto *identity = owner_identity(operation.owner_arguments.at(null_target - 1 - owner), expr.at);
-      b_.CreateStore(identity, b_.CreateStructGEP(layout, record, field++));
+    if (plan.target.kind == ScopedHandlerTarget::frame) {
+      const auto method = program_->instances.at(plan.target.id).method;
+      for (const auto &[owner, input] : input_frame(method).owners) {
+        auto *identity = owner_identity(operation.owner_arguments.at(null_target - 1 - owner), expr.at);
+        b_.CreateStore(identity, b_.CreateStructGEP(layout, record, field++));
+      }
+      for (const auto role : call_layouts_.at(method).allocation_owners) {
+        auto *capability = allocation_capability(operation.allocator_arguments->at(role));
+        b_.CreateStore(capability, b_.CreateStructGEP(layout, record, field++));
+      }
     }
-    for (const auto role : call_layouts_.at(method).allocation_owners) {
-      auto *capability = allocation_capability(operation.allocator_arguments->at(role));
-      b_.CreateStore(capability, b_.CreateStructGEP(layout, record, field++));
-    }
-    for (const auto symbol : instance.scoped_replay_bindings) {
+    for (const auto symbol : plan.replay) {
       auto *binding = symbols_.at(symbol);
       auto *saved = b_.CreateLoad(binding->getValueType(), binding, "scoped.replay.capture");
       b_.CreateStore(saved, b_.CreateStructGEP(layout, record, field++));
@@ -3184,8 +3190,8 @@ class LLVMEmission {
       arguments.push_back(prepare_argument(expr, i));
       if (!reachable()) return nullptr;
     }
-    const auto target = program_->symbols.at(symbol).scoped_instance.value();
-    const auto &instance = program_->instances.at(target);
+    const auto &plan = *program_->symbols.at(symbol).handler;
+    const auto &instance = program_->instances.at(invocation.callee.value());
     const auto method = instance.method;
     auto *callee = methods_.at(method);
     auto *valid = block("scoped.effect.installed"), *missing = block("scoped.effect.unbound");
@@ -3193,8 +3199,8 @@ class LLVMEmission {
     b_.SetInsertPoint(missing);
     fail_path(ExceptionCategory::unsound_runtime_typing, expr.at);
     b_.SetInsertPoint(valid);
-    auto *layout = scoped_effect_layout(instance);
-    const auto &replay = instance.scoped_replay_bindings;
+    auto *layout = scoped_effect_layout(plan);
+    const auto &replay = plan.replay;
     const auto inputs = layout->getNumElements() - replay.size();
     for (unsigned field = 0; field < inputs; ++field)
       arguments.push_back(b_.CreateLoad(layout->getElementType(field), b_.CreateStructGEP(layout, record, field)));
@@ -4506,7 +4512,7 @@ class LLVMEmission {
       }
       return eager_builtin(expr, arguments, operation);
     }
-    if (fact.scoped_effect) return install_scoped_effect(expr, fact);
+    if (fact.installs_handler) return install_scoped_effect(expr, fact);
     switch (expr.kind) {
     case K::membership: return emit_membership(expr, fact, discard);
     case K::grouped: {
@@ -4635,7 +4641,7 @@ class LLVMEmission {
     }
     case K::value_call: case K::call: case K::behave: case K::perform: case K::pipeline: case K::processor_composition: {
       if (fact.owns_exception_result) return discard_exception(expr);
-      if (fact.symbol && program_->symbols[*fact.symbol].scoped_instance)
+      if (fact.symbol && program_->symbols[*fact.symbol].handler)
         return invoke_scoped_effect(expr, *fact.symbol);
       if (fact.builtin == BuiltinOperation::text_size || fact.builtin == BuiltinOperation::text_byte ||
           fact.builtin == BuiltinOperation::text_slice)
@@ -5808,11 +5814,12 @@ public:
         }
         if (operation.callee) retain_method(program.instances[*operation.callee].method);
         if (operation.delayed_supplier_defer) retain_method(program.instances[operation.delayed_supplier_defer->instance].method);
-        if (operation.scoped_effect) {
-          const auto &target = program.instances[*operation.scoped_effect];
-          retain_method(target.method);
+        if (operation.installs_handler) {
+          const auto &plan = *program.symbols[*operation.symbol].handler;
+          if (plan.target.kind == ScopedHandlerTarget::frame)
+            retain_method(program.instances.at(plan.target.id).method);
           if (operation.publishes_effect)
-            used_symbols.insert(target.scoped_replay_bindings.begin(), target.scoped_replay_bindings.end());
+            used_symbols.insert(plan.replay.begin(), plan.replay.end());
         }
         for (const auto &input : operation.here_arguments)
           if (const auto *literal = std::get_if<CheckedOperation::SuppliedHere>(&input)) {
@@ -5821,7 +5828,7 @@ public:
           }
         const bool installation = expr->kind == Expression::Kind::effect || expr->kind == Expression::Kind::procedure_effect;
         if (operation.symbol && (expr->kind == Expression::Kind::symbol || (installation && operation.publishes_effect) ||
-            program.symbols[*operation.symbol].scoped_instance))
+            program.symbols[*operation.symbol].handler))
           used_symbols.insert(*operation.symbol);
         if (operation.symbol && installation && operation.publishes_effect && operation.type != Type::never)
           if (const auto owner = program.symbols[*operation.symbol].reference_region) used_symbols.insert(*owner);
@@ -5836,7 +5843,7 @@ public:
       llvm::GlobalVariable *slot = nullptr;
       if (used_symbols.contains(i) && symbol.type) {
         llvm::Type *layout = scalar_;
-        if (symbol.scoped_instance || symbol.region_resource()) layout = b_.getPtrTy();
+        if (symbol.handler || symbol.region_resource()) layout = b_.getPtrTy();
         else if (symbol.reference) layout = reference_effect_layout();
         slot = new llvm::GlobalVariable(module_, layout, false, llvm::GlobalValue::InternalLinkage,
             llvm::Constant::getNullValue(layout), "cod.symbol." + std::to_string(i));

@@ -43,6 +43,7 @@ struct BodyDependencies {
   std::vector<Requirements> direct;
   std::map<Role, std::vector<Role>> allocating_callers;
   std::vector<std::vector<ReplayEdge>> replay_callers;
+  std::map<size_t, size_t> family_nodes;
 
   std::vector<Requirements> complete() const {
     auto result = direct;
@@ -98,12 +99,17 @@ class BodyExtraction {
     bool installs_handler = false;
     std::unique_ptr<const PendingCallInputs> pending_inputs = {};
     const CheckedFamily *family = nullptr;
+    std::optional<size_t> symbolic_family = {};
     SymbolBindings supplied = {};
     std::optional<Type> result_destination = {};
     bool deferred_to_supplier = false;
   };
   struct ReplayCall {
     size_t callee;
+    SymbolBindings supplied;
+  };
+  struct ReplayFamilyUse {
+    size_t family;
     SymbolBindings supplied;
   };
   struct Local {
@@ -390,7 +396,7 @@ class BodyExtraction {
   };
   struct LexicalScope {
     std::map<std::string, Binding> names;
-    std::map<size_t, size_t> handlers;
+    std::map<size_t, ScopedHandlerTarget> handlers;
     std::set<size_t> moved_exceptions;
     // An ordinary group tracks control locally but its names belong to the enclosing scope.
     bool grouped = false;
@@ -460,6 +466,8 @@ class BodyExtraction {
     std::set<size_t> allocations;
     std::vector<BoundCall> calls;
     std::vector<ReplayCall> replay_calls;
+    std::vector<ReplayFamilyUse> replay_families;
+    std::vector<const Expression *> handler_installations;
     std::vector<SymbolBindings> foreign_calls;
     SymbolBindings incoming;
     std::optional<Outline> outline;
@@ -489,7 +497,7 @@ class BodyExtraction {
   std::map<size_t, size_t> sum_initializers_;
   std::deque<BoundBody> bodies_;
   std::vector<LocalDefinition> local_definitions_;
-  std::map<size_t, size_t> installed_handlers_;
+  std::map<size_t, ScopedHandlerTarget> installed_handlers_;
   size_t generated_methods_ = 0;
 
   explicit BodyExtraction(Declarations &declarations)
@@ -2357,8 +2365,9 @@ class BodyExtraction {
       const auto &source = *first.source;
       const auto &written = expr.kind == Kind::make_exception || expr.kind == Kind::make_object
           ? expr.annotation->name : expr.text;
-      auto name = "'" + written + "'";
-      if (source.name != written) name += " (canonical " + source.at.filename() + "::" + source.name + ")";
+      const std::string prefix = source.symbolic ? "@" : "";
+      auto name = "'" + prefix + written + "'";
+      if (source.name != written) name += " (canonical " + source.at.filename() + "::" + prefix + source.name + ")";
       return name;
     }
 
@@ -3117,59 +3126,111 @@ class BodyExtraction {
       return *symbol.type;
     }
 
-    size_t named_procedure(const Expression &expr, size_t id) const {
+    size_t named_procedure_family(const Expression &expr, size_t id) const {
       const auto &contract = handler_contract(id, expr);
       const auto name = symbol_name(expr, declarations().symbols.at(id));
-      const auto *family = extraction_.declarations_.procedure_family(module_, expr.text);
-      if (!family || family->symbol != id) fail(expr.at, "no selected lexical procedure family for " + name);
-      if (family->methods.size() != 1 || !family->declarations.empty())
-        implementation_gap(expr.at, "seed needs a complete single-method procedure family for " + name);
-      const auto method_id = family->methods.front();
-      const auto &method = extraction_.declarations_.method(method_id);
-      const auto &source = *method.source;
-      if (!source.body || !source.symbolic || source.c_linkage || method.interpretation ||
-          !method.operation.empty() || !method.type_parameters.empty() || source.explicit_captures ||
-          !method.here.empty() || !method.input_owners().empty() ||
-          !std::ranges::all_of(method.input_parameters(), [](const Parameter &parameter) {
-               return argument_mode(parameter) == ArgumentMode::value && !parameter.variadic &&
-                   !parameter.automatic_conversion && !parameter.selects_caller_place() && !parameter.not_init_ref;
-             }))
-        implementation_gap(expr.at, "seed needs a fixed independent procedure method for " + name);
-      if (method.result.mode != ResultMode::value || method.result.type != *contract.target ||
-          method.parameters != contract.parameters || method.throws_types != contract.throws_types)
-        implementation_gap(expr.at, "selected procedure method must implement the exact contract of " + name);
-      return method_id;
+      const auto family_id = extraction_.declarations_.procedure_family(module_, expr.text);
+      if (!family_id || declarations().families.at(*family_id).symbol != id)
+        fail(expr.at, "no selected lexical procedure family for " + name);
+      const auto &family = declarations().families.at(*family_id);
+      if (family.methods.empty() || !family.declarations.empty())
+        implementation_gap(expr.at, "seed needs a complete procedure family for " + name);
+      for (const auto member : family.methods) {
+        const auto &method = extraction_.declarations_.method(member);
+        const auto &source = *method.source;
+        if (!source.body || !source.symbolic || source.c_linkage || method.interpretation ||
+            !method.operation.empty() || !method.type_parameters.empty() || source.explicit_captures ||
+            !method.here.empty() || !method.input_owners().empty() ||
+            !std::ranges::all_of(method.input_parameters(), [](const Parameter &parameter) {
+              return argument_mode(parameter) == ArgumentMode::value && !parameter.variadic &&
+                  !parameter.automatic_conversion && !parameter.selects_caller_place() && !parameter.not_init_ref;
+            }) || !std::ranges::all_of(method.parameters, [&](const Type &type) {
+              return declarations().bits_payload(type);
+            }))
+          implementation_gap(expr.at, "seed needs fixed independent procedure methods for " + name);
+        if (method.result.mode != ResultMode::value || method.result.type != *contract.target ||
+            method.parameters.size() != contract.parameters.size() || method.throws_types != contract.throws_types ||
+            (family.methods.size() == 1 && method.parameters != contract.parameters))
+          implementation_gap(expr.at, "seed needs compatible fixed procedure signatures for " + name);
+      }
+      return *family_id;
+    }
+
+    std::optional<size_t> prepare_procedure_call(const Expression &expr, const CheckedFamily &family,
+                                                 CheckedOperation &op, bool lexical) {
+      const auto first = family.methods.front();
+      if (family.methods.size() == 1) {
+        const auto &method = extraction_.declarations_.method(first);
+        if (lexical) bind_ordinary_actuals(expr, method, op);
+        if (!prepare_independent_arguments(expr, method.parameters, op)) return {};
+        return first;
+      }
+
+      auto candidates = overload_candidates(extraction_.declarations_, expr, family);
+      std::vector<Type> types;
+      std::vector<const CheckedOperation *> values;
+      for (const auto &source : expr.children) {
+        expect(!bare_numeric_argument(*source), source->at,
+               "seed needs an explicit numeric type for this procedure overload argument");
+        const auto &value = bits_copy_operand(*source);
+        types.push_back(value.type);
+        values.push_back(&value);
+        if (value.type == Type::never) {
+          op.type = Type::never;
+          op.argument_sources.emplace();
+          for (size_t i = 0; i < types.size(); ++i) {
+            // All admitted value adaptations are infallible. An unreachable
+            // call needs the reached operand effects, with no formal storage.
+            op.arguments.push_back({ArgumentMode::value, types[i]});
+            op.argument_sources->push_back(expr.children[i].get());
+          }
+          return {};
+        }
+      }
+      const auto selected = rank_overload(extraction_.declarations_, expr, first, std::move(candidates), types);
+      const auto &formals = extraction_.declarations_.method(selected).parameters;
+      for (size_t i = 0; i < formals.size(); ++i) {
+        takes_complete_value(*expr.children[i], *values[i], formals[i]);
+        op.arguments.push_back({ArgumentMode::value, formals[i]});
+      }
+      return selected;
     }
 
     CheckedOperation call_named_procedure(const Expression &expr, bool deferred) {
-      const auto method_id = named_procedure(expr, selected_symbol(expr));
-      const auto &method = extraction_.declarations_.method(method_id);
+      const auto symbol = selected_symbol(expr);
+      const auto family = named_procedure_family(expr, symbol);
       CheckedOperation op;
-      op.type = *method.result.type;
-      bind_bits_result(method.result, op);
-      bind_ordinary_actuals(expr, method, op);
-      if (!prepare_independent_arguments(expr, method.parameters, op)) return op;
-      const auto target = extraction_.demand_body(method_id, expr.at);
+      op.type = *declarations().symbols.at(symbol).type->target;
+      bind_bits_result(op.type, op);
+      const auto method = prepare_procedure_call(expr, declarations().families.at(family), op, true);
+      if (!method) return op;
+      const auto target = extraction_.demand_body(*method, expr.at);
       BoundCall edge{&expr, target, {}};
       edge.deferred_to_supplier = deferred && supplied_group();
       if (!edge.deferred_to_supplier) edge.supplied = call_supplies(deferred);
+      edge.symbolic_family = family;
       body_.calls.push_back(std::move(edge));
       op.callee = target;
       return op;
     }
 
-    CheckedOperation publish_handler(const Expression &expr, size_t id, size_t callee) {
+    CheckedOperation publish_handler(const Expression &expr, size_t id, ScopedHandlerTarget target) {
       if (executable_) {
-        const auto [layout, added] = extraction_.installed_handlers_.try_emplace(id, callee);
-        expect(added || layout->second == callee, expr.at, "seed needs one live handler layout per symbol");
+        const auto [layout, added] = extraction_.installed_handlers_.try_emplace(id, target);
+        expect(added || layout->second == target, expr.at, "seed needs one live handler layout per symbol");
       }
-      BoundCall edge{&expr, callee, {}, true};
-      edge.supplied = supplied_;
-      body_.calls.push_back(std::move(edge));
-      scopes_.back().handlers.insert_or_assign(id, callee);
+      if (target.kind == ScopedHandlerTarget::frame) {
+        BoundCall edge{&expr, target.id, {}, true};
+        edge.supplied = supplied_;
+        body_.calls.push_back(std::move(edge));
+      } else {
+        body_.replay_families.push_back({target.id, supplied_});
+        body_.handler_installations.push_back(&expr);
+      }
+      scopes_.back().handlers.insert_or_assign(id, target);
       CheckedOperation op;
       op.symbol = id;
-      op.scoped_effect = callee;
+      op.installs_handler = true;
       return op;
     }
 
@@ -3178,8 +3239,7 @@ class BodyExtraction {
       expect(!body_.outline && !in_iteration(), expr.at,
              "seed needs a live handler in an ordinary procedure frame");
       if (!expr.definition) {
-        const auto method = named_procedure(expr, id);
-        return publish_handler(expr, id, extraction_.demand_body(method, expr.at));
+        return publish_handler(expr, id, {ScopedHandlerTarget::family, named_procedure_family(expr, id)});
       }
       const auto &contract = handler_contract(id, expr);
       const auto &source = *expr.definition;
@@ -3197,7 +3257,7 @@ class BodyExtraction {
              "live handler must implement the selected symbol's exact contract");
       const auto callee = extraction_.bodies_.size();
       extraction_.add_outline(std::move(outlined), {result});
-      return publish_handler(expr, id, callee);
+      return publish_handler(expr, id, {ScopedHandlerTarget::frame, callee});
     }
 
     CheckedOperation invoke_handler(const Expression &expr) {
@@ -3219,16 +3279,24 @@ class BodyExtraction {
       const auto active = std::ranges::find_if(scopes_.rbegin(), scopes_.rend(),
           [&](const auto &scope) { return scope.handlers.contains(id); });
       expect(active != scopes_.rend(), expr.at, "seed needs a selected live handler in the current invocation");
-      const auto callee = active->handlers.at(id);
+      const auto target = active->handlers.at(id);
       expect(expr.children.size() == contract.parameters.size() && !expr.has_here_body(), expr.at,
              "live handler invocation needs its declared positional arguments");
       CheckedOperation op;
       op.symbol = id;
       op.type = *contract.target;
       bind_bits_result(op.type, op);
-      if (!prepare_independent_arguments(expr, contract.parameters, op)) return op;
-      // Perform obtains the body's bindings from the selected activation.
-      if (expr.kind == Kind::behave) body_.replay_calls.push_back({callee, supplied_});
+      const bool current = expr.kind == Kind::behave;
+      if (target.kind == ScopedHandlerTarget::frame) {
+        if (!prepare_independent_arguments(expr, contract.parameters, op)) return op;
+        op.callee = target.id;
+        if (current) body_.replay_calls.push_back({target.id, supplied_});
+      } else {
+        const auto method = prepare_procedure_call(expr, declarations().families.at(target.id), op, false);
+        if (!method) return op;
+        op.callee = extraction_.demand_body(*method, expr.at);
+        if (current) body_.replay_families.push_back({target.id, supplied_});
+      }
       return op;
     }
 
@@ -8833,6 +8901,11 @@ class BodyExtraction {
     std::vector<bool> seen(executable);
     std::vector<BodyDependencies::ReplayEdge> foreign_callers;
     std::vector<size_t> foreign_targets;
+    struct FamilyEdges {
+      std::vector<size_t> members;
+      std::vector<BodyDependencies::ReplayEdge> callers;
+    };
+    std::map<size_t, FamilyEdges> families;
     const auto demand = [&](size_t body) {
       if (body >= seen.size()) seen.resize(bodies_.size());
       if (seen[body]) return;
@@ -8845,7 +8918,21 @@ class BodyExtraction {
       demand(callee);
     };
     const auto &program = declarations_.declarations_;
-    for (const auto &[symbol, target] : installed_handlers_) demand(target);
+    const auto demand_family = [&](size_t family) -> FamilyEdges & {
+      const auto [row, added] = families.try_emplace(family);
+      if (added) {
+        const auto &view = program.families.at(family);
+        for (const auto method : view.methods) {
+          const auto member = demand_body(method, view.at);
+          row->second.members.push_back(member);
+          demand(member);
+        }
+      }
+      return row->second;
+    };
+    for (const auto &[symbol, target] : installed_handlers_)
+      if (target.kind == ScopedHandlerTarget::frame) demand(target.id);
+      else demand_family(target.id);
     std::ranges::sort(pending);
 
     for (size_t i = 0; i < pending.size(); ++i) {
@@ -8855,6 +8942,8 @@ class BodyExtraction {
       if (id >= executable) Frame::collect_body(*this, id, false);
       auto &body = bodies_[id];
       for (const auto &call : body.replay_calls) edge(call.callee, id, call.supplied);
+      for (const auto &call : body.replay_families)
+        demand_family(call.family).callers.push_back({id, call.supplied});
       for (const auto *site : body.instance.delayed_group_sites) {
         const auto &action = *body.instance.operations.at(site).delayed_supplier_defer;
         edge(action.instance, body.outline->supplier, supplier_drain_supplies(*body.outline));
@@ -8862,6 +8951,10 @@ class BodyExtraction {
       for (const auto &call : body.calls) {
         const auto caller = call.deferred_to_supplier ? body.outline->supplier : id;
         const auto &supplied = call.deferred_to_supplier ? supplier_drain_supplies(*body.outline) : call.supplied;
+        if (call.symbolic_family) {
+          demand_family(*call.symbolic_family).callers.push_back({caller, supplied});
+          continue;
+        }
         edge(call.callee, caller, supplied);
         if (!call.family) continue;
         const auto &selected = method(bodies_[call.callee].instance.method);
@@ -8898,6 +8991,14 @@ class BodyExtraction {
       for (const auto target : foreign_targets) graph.replay_callers[target].push_back({foreign, {}});
       graph.replay_callers[foreign] = std::move(foreign_callers);
     }
+    // Allocate family graph nodes after all replay-only bodies have stable
+    // indices. Each member feeds its view once; each use subtracts its supplies.
+    for (auto &[family, edges] : families) {
+      const auto node = graph.replay_callers.size();
+      graph.family_nodes.emplace(family, node);
+      graph.replay_callers.push_back(std::move(edges.callers));
+      for (const auto member : edges.members) graph.replay_callers[member].push_back({node, {}});
+    }
   }
 
   BodyDependencies freeze_dependencies(size_t executable) {
@@ -8905,7 +9006,7 @@ class BodyExtraction {
     collect_replay_edges(graph, executable);
     for (const auto &body : bodies_)
       graph.direct.push_back({body.allocations, body.incoming, body.unbound_replay});
-    if (graph.replay_callers.size() > bodies_.size()) graph.direct.emplace_back();
+    if (graph.replay_callers.size() > bodies_.size()) graph.direct.resize(graph.replay_callers.size());
 
     for (size_t id = 0; id < executable; ++id) {
       const auto &body = bodies_[id];
@@ -9190,11 +9291,31 @@ class BodyExtraction {
   }
 
   void seal(CheckedProgram &program, size_t executable, const CompletedResults &results, const CompletedCases &cases,
-            const std::vector<BodyDependencies::Requirements> &completed) {
+            const std::vector<BodyDependencies::Requirements> &completed,
+            const std::map<size_t, size_t> &family_nodes) {
+    const auto replay = [&](ScopedHandlerTarget target) -> const BodyDependencies::Requirements & {
+      const auto node = target.kind == ScopedHandlerTarget::frame ? target.id : family_nodes.at(target.id);
+      return completed.at(node);
+    };
     for (const auto &[symbol, target] : installed_handlers_) {
-      program.symbols.at(symbol).scoped_instance = target;
-      bodies_[target].instance.scoped_replay_bindings = completed[target].replay;
+      program.symbols.at(symbol).handler = ScopedHandlerPlan{target, replay(target).replay};
     }
+    const auto validate_capture = [&](const Location &at, size_t id) {
+      const auto &plan = *program.symbols.at(id).handler;
+      const auto &capture = replay(plan.target);
+      if (capture.unbound_replay)
+        implementation_gap(at, "seed cannot complete a live handler's replay inventory; "
+                           "unrepresented dependency at " + location_text(*capture.unbound_replay));
+      for (const auto id : plan.replay) {
+        const auto &symbol = program.symbols.at(id);
+        if (!symbol.type || (symbol.reference ? !program.bits_reference(symbol)
+                                              : !scalar_type(*symbol.type) && !symbol.region_resource())) {
+          const auto canonical = symbol.declaration ? symbol.declaration->filename() + "::" : "";
+          implementation_gap(at, "seed needs a supported binding in live handler "
+                             "replay for " + canonical + "@" + symbol.name);
+        }
+      }
+    };
     for (const auto &[method, result] : results)
       if (method < program.methods.size()) program.methods[method].result = result.contract;
     for (const auto &entry : program.native_entries)
@@ -9218,6 +9339,8 @@ class BodyExtraction {
     for (size_t i = 0; i < executable; ++i) {
       auto &body = bodies_[i];
       if (!body.instance.result.type) body.instance.result = results.at(body.instance.method).contract;
+      for (const auto *site : body.handler_installations)
+        validate_capture(site->at, *body.instance.operations.at(site).symbol);
       for (const auto &returned : body.value_returns) {
         const bool void_tail = returned.site->kind == Expression::Kind::return_tail &&
             returned_type(returned, results) == Type::void_type;
@@ -9249,20 +9372,7 @@ class BodyExtraction {
         }
         auto &operation = body.instance.operations.at(call.site);
         const auto &callee = completed[call.callee];
-        if (call.installs_handler) {
-          if (callee.unbound_replay)
-            implementation_gap(call.site->at, "seed cannot complete a live handler's replay inventory; "
-                               "unrepresented dependency at " + location_text(*callee.unbound_replay));
-          for (const auto id : callee.replay) {
-            const auto &symbol = program.symbols.at(id);
-            if (!symbol.type || (symbol.reference ? !program.bits_reference(symbol)
-                                                  : !scalar_type(*symbol.type) && !symbol.region_resource())) {
-              const auto canonical = symbol.declaration ? symbol.declaration->filename() + "::" : "";
-              implementation_gap(call.site->at, "seed needs a supported binding in live handler "
-                                 "replay for " + canonical + "@" + symbol.name);
-            }
-          }
-        }
+        if (call.installs_handler) validate_capture(call.site->at, *operation.symbol);
         if (const auto &outline = bodies_[call.callee].outline; outline && !outline->here)
           prepare_local_captures(program, call, operation);
         if (callee.allocations.empty()) continue;
@@ -9288,9 +9398,10 @@ public:
     const auto executable = extraction.bodies_.size();
     const auto results = extraction.complete_results(executable, std::move(early_results));
     const auto cases = extraction.complete_case_returns(executable, results);
-    const auto dependencies = extraction.freeze_dependencies(executable).complete();
+    const auto graph = extraction.freeze_dependencies(executable);
+    const auto dependencies = graph.complete();
     auto program = std::move(declarations.declarations_);
-    extraction.seal(program, executable, results, cases, dependencies);
+    extraction.seal(program, executable, results, cases, dependencies, graph.family_nodes);
     return {std::move(declarations.source_), std::move(program)};
   }
 };
