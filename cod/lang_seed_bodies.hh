@@ -1040,11 +1040,12 @@ class BodyExtraction {
     const bool lexical_text = outlined.source->implicit_scope && text &&
         (!original.owner || (direct && placement != supplier_body.input_placements.end() &&
                              placement->second == OwnerPlacement::lexical));
-    const bool scalar_input = outlined.source->implicit_scope && scalar_type(source.type);
+    const bool scalar_input = (outlined.here || outlined.source->implicit_scope) && scalar_type(source.type);
     const bool incoming_loan = (handle || text || scalar_input) && original.place && original.owner > first_symbol_owner &&
         std::ranges::any_of(supplier.frame.inputs, [&](const auto &input) {
-          return input.place == *original.place && !input.binding_slot &&
-                 input.mode == (handle ? ArgumentMode::borrowed_handle : ArgumentMode::borrowed_ref);
+          if (input.place != *original.place || input.binding_slot) return false;
+          return handle ? input.mode == ArgumentMode::borrowed_handle :
+              input.mode == ArgumentMode::borrowed_ref || (scalar_input && input.mode == ArgumentMode::borrowed_read);
         });
     const bool delayed_handle = outlined.delayed_defer && handle && original.place && original.owner > first_symbol_owner;
     expect((!source.nullable || delayed_ref || feedback_loan || receiving_loan || direct_bits || direct_aggregate) &&
@@ -2542,18 +2543,26 @@ class BodyExtraction {
       }
       const auto &outline = *body_.outline;
       const auto &supplier = extraction_.bodies_.at(outline.supplier);
-      const auto captures = std::span(body_.instance.frame.inputs).subspan(outline.parameters.size());
       const auto &actual = body_.instance.operations.at(&operand);
-      const bool direct_target = !argument.binding_slot && ungrouped_expression(operand).kind == Kind::name;
-      if (direct_target && actual.binding && supplier_lived_receivers_.contains(*actual.binding)) return;
-      const auto capture = std::ranges::find(captures, actual.place, [](const auto &input) {
-        return std::optional{input.place};
-      });
-      expect(direct_target && (scalar_type(argument.type) || argument.type.kind == Type::array) && capture != captures.end(),
+      if (!argument.binding_slot && ungrouped_expression(operand).kind == Kind::name &&
+          actual.binding && supplier_lived_receivers_.contains(*actual.binding)) return;
+      expect(!argument.binding_slot && actual.view && !actual.mixed_view &&
+             (declarations().bits_payload(argument.type) || argument.type.kind == Type::array),
              operand.at, "seed needs a supplier-lived target for a deferred loan");
-      const auto &original = outline.captures.at(capture - captures.begin()).source;
-      expect(!supplier.iteration_bindings.contains(original.binding), operand.at,
-             "a supplier defer cannot retain an iteration-local place");
+      // Ordinary argument preparation already supplies the selected pair.
+      if (argument.prepares_reference_owner && actual.prepared_reference) return;
+      if (actual.place) {
+        const auto capture = std::ranges::find(outline.captures, actual.place,
+            [](const Capture &capture) { return capture.received.place; });
+        if (capture != outline.captures.end())
+          expect(!supplier.iteration_bindings.contains(capture->source.binding), operand.at,
+                 "a supplier defer cannot retain an iteration-local place");
+      }
+      if (actual.owners.size() == 1 && *actual.owners.begin() < null_target) {
+        const auto role = null_target - 1 - *actual.owners.begin();
+        if (role < outline.owners.size() && outline.owners[role]) return;
+      }
+      implementation_gap(operand.at, "seed needs a supplier-lived target for a deferred loan");
     }
 
     void require_supplier_defer_arguments(const Expression &call, const CheckedOperation &invocation) const {
