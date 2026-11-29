@@ -3610,7 +3610,7 @@ class LLVMEmission {
   }
   llvm::Value *emit_attached_native_handle(const Expression &expr) {
     const auto &plan = *checked_.at(&expr).native_acquisition;
-    auto *owner = native_reborrow(load(storage_.at(plan.parent_place.value())));
+    auto *owner = emit_expression(*expr.children.back(), Projection::target);
     auto arguments = prepare_native_constructor(plan);
     if (!reachable()) return nullptr;
     auto *pair = native_handle_pair();

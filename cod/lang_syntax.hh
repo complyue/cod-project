@@ -417,7 +417,7 @@ struct Expression {
   bool constructor_arguments = false;
   bool construction_type_query = false;
   bool construction_label = false;
-  // An explicit placement operand follows the initializer operands in children.
+  // Explicit exception and native handle placement follows initializer operands in children.
   ExceptionPlacement exception_placement = ExceptionPlacement::default_region;
   const Expression *construction_initializer() const {
     const auto index = construction_type_query || kind == Kind::make_region ? 1u : 0u;
@@ -2152,7 +2152,8 @@ class Parser {
         arguments(*expr, false);
         if (!owns_handle) {
           expect("in");
-          expr->owner_name = ordinary_name().text;
+          const auto owner = ordinary_name();
+          expr->children.push_back(make(Expression::Kind::name, owner));
         }
         return expr;
       }

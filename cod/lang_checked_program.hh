@@ -168,7 +168,6 @@ struct CheckedOperation {
   struct NativeAcquisition {
     size_t constructor;
     const Expression *initializer;
-    std::optional<size_t> parent_place = {};
     auto operator<=>(const NativeAcquisition &) const = default;
   };
   std::optional<NativeAcquisition> native_acquisition;

@@ -23,7 +23,8 @@ inline size_t select_native_constructor(const CheckedProgram &program, const Typ
     fail(expr.at, "make handle requires a borrow-only CType with a declared owning CType");
   const auto constructor = std::ranges::find(program.native_constructors, constructed, &CheckedNativeConstructor::handle);
   if (constructor == program.native_constructors.end()) fail(expr.at, "no C constructor declared for '" + constructed.name + "'");
-  if (constructor->inputs.size() != expr.children.size()) fail(expr.at, "wrong number of C constructor arguments");
+  if (expr.children.size() != constructor->inputs.size() + (attached ? 1 : 0))
+    fail(expr.at, "wrong number of C constructor arguments");
   return std::distance(program.native_constructors.begin(), constructor);
 }
 
