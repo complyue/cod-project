@@ -714,6 +714,10 @@ class BodyExtraction {
     std::vector<CaseReturn> case_returns;
     const Expression *scope_feedback = nullptr;
     std::set<size_t> iteration_bindings;
+
+    bool native_here_body() const {
+      return outline && outline->here && outline->here->handoff == HereHandoff::native;
+    }
   };
 
   static bool tracks_call_completions(const CheckedMethod &method) {
@@ -1691,12 +1695,8 @@ class BodyExtraction {
       return guard;
     }
 
-    bool native_here_body() const {
-      return body_.outline && body_.outline->here && body_.outline->here->handoff != HereHandoff::ordinary;
-    }
-
     bool tracks_exits() const {
-      return native_here_body() || (method_ && tracks_call_completions(*method_));
+      return body_.native_here_body() || (method_ && tracks_call_completions(*method_));
     }
 
     void record_unrepresented_completion() {
@@ -8785,7 +8785,7 @@ class BodyExtraction {
         }
         return;
       }
-      if (native_here_body() && (op.here_exit == HereExit::return_supplier || expr.kind == Kind::continue_value)) {
+      if (body_.native_here_body() && (op.here_exit == HereExit::return_supplier || expr.kind == Kind::continue_value)) {
         const auto input = expr.children.empty() ? body_.instance.operations.end()
                                                  : body_.instance.operations.find(expr.children.front().get());
         if (input != body_.instance.operations.end() && input->second.type == Type::never) return;
@@ -10192,12 +10192,12 @@ class BodyExtraction {
 
       if (body.foreign_calls.empty()) continue;
       if (foreign_callers.empty()) {
-        // Native code can reach the generated C entries and the live
-        // synchronous descriptors of this output. No TLS accessor is exported.
+        // Native code can enter a generated C entry or invoke a descriptor
+        // handed to a native bridge. CoD-only descriptors are reached by
+        // following calls and forwarding from those entries and relays.
         for (const auto &entry : program.native_entries) foreign_targets.push_back(selected_.at(entry.method));
         for (size_t target = 0; target < executable; ++target)
-          if (const auto &outline = bodies_[target].outline; outline && outline->here)
-            foreign_targets.push_back(target);
+          if (bodies_[target].native_here_body()) foreign_targets.push_back(target);
         for (const auto target : foreign_targets) demand(target);
       }
       for (const auto &call : body.foreign_calls) {
