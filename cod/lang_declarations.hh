@@ -1946,7 +1946,11 @@ class ModuleBinder {
         if (!parameter.selects_caller_place() && text_type(prepared.parameters.back()) &&
             (mode != ArgumentMode::borrowed_ref || !parameter.read_only))
           fail(parameter.at, "text parameters require a readonly, non-null owner-qualified reference");
-        signature_type(prepared, prepared.parameters.back(), parameter.at, false, mode != ArgumentMode::value);
+        const auto &input = prepared.parameters.back();
+        const bool aggregate_value = mode == ArgumentMode::value && parameter.owner.empty() &&
+            !form->c_linkage && !form->symbolic && !constructor && operation.empty() &&
+            (nominal_application(input) || (inline_aggregate_type(input) && program_.bits_payload(input)));
+        if (!aggregate_value) signature_type(prepared, input, parameter.at, false, mode != ArgumentMode::value);
       }
       if (operation == "<-") {
         const auto inputs = prepared.input_parameters();

@@ -69,6 +69,7 @@ struct CheckedArgument {
   bool binding_slot = false;
   bool prepares_reference_owner = false;
   ReferencePreparation reference = ReferencePreparation::operation_default;
+  bool aggregate_value() const { return mode == ArgumentMode::value && inline_aggregate_type(type); }
   bool operator==(const CheckedArgument &) const = default;
 };
 inline ArgumentMode argument_mode(const Parameter &parameter) {

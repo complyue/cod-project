@@ -604,10 +604,6 @@ class BodyExtraction {
     return roles.size();
   }
 
-  bool here_value_input(const Type &type) const {
-    return scalar_type(type) || (inline_aggregate_type(type) && declarations_.declarations_.bits_payload(type));
-  }
-
   static std::vector<size_t> here_input_roles(const CheckedProgram &program, const CheckedHereContract &contract,
                                               const Location &at) {
     const auto &result = contract.result;
@@ -1558,9 +1554,14 @@ class BodyExtraction {
       takes_payload(declarations(), value, to, at);
     }
 
+    static void takes_complete_value(const CheckedProgram &program, const CheckedOperation &value, const Type &to,
+                                     const Location &at) {
+      if (inline_aggregate_type(to)) takes_payload(program, value, to, at);
+      else takes_value(value, to, at);
+    }
+
     void takes_complete_value(const Expression &expr, const CheckedOperation &value, const Type &to) const {
-      if (inline_aggregate_type(to)) takes_payload(value, to, expr.at);
-      else takes_value(value, to, expr.at);
+      takes_complete_value(declarations(), value, to, expr.at);
     }
 
     void prepare_return(const Expression &expr, const CheckedOperation &value, CheckedOperation &exit) {
@@ -1625,14 +1626,15 @@ class BodyExtraction {
       const bool text_place = text_destination && parameter.selects_caller_place() && !slot && type == Type::string;
       const bool aggregate_loan = reference_aggregate_loan(declarations(), parameter, mode, type) &&
           (body_.input_placements.contains(owner) || handed_invocation_owner(owner));
-      const bool here_input = body_.outline && body_.outline->here;
+      const bool value_input = method_ && method_->source->c_linkage ? scalar_type(type)
+                                                                     : declarations().bits_payload(type);
       if (materialized_exception(type) && mode != ArgumentMode::owning_exception)
         expect(method_ && !method_->source->c_linkage && method_->here.empty() && const_input_owner(owner) &&
                ordinary_loan(declarations(), parameter, mode, type),
                parameter.at, "seed needs a synchronous exception formal with a const owner");
       expect(!parameter.not_init_ref && !parameter.variadic && !parameter.automatic_conversion &&
              (!parameter.selects_caller_place() || slot || text_place) &&
-             (mode == ArgumentMode::value ? (here_input ? extraction_.here_value_input(type) : scalar_type(type)) :
+             (mode == ArgumentMode::value ? value_input :
                 (mode == ArgumentMode::owning_exception && type.kind == Type::exception) ||
                 (mode == ArgumentMode::owning_region && type.kind == Type::region) ||
                 native_handle || aggregate_loan || text_place || (method_ && method_->product_initializer) ||
@@ -2283,7 +2285,7 @@ class BodyExtraction {
         if (parameter.automatic_conversion || parameter.not_init_ref || parameter.selects_caller_place() ||
             mode != argument_mode(prior)) return false;
         if (mode == ArgumentMode::value) {
-          if (!scalar_type(type)) return false;
+          if (!program.bits_payload(type)) return false;
         } else if (mode == ArgumentMode::owning_exception) {
           if (type.kind != Type::exception || parameter.read_only != prior.read_only) return false;
         } else {
@@ -2538,7 +2540,8 @@ class BodyExtraction {
 
     void require_supplier_defer_argument(const Expression &operand, const CheckedArgument &argument) const {
       if (argument.mode == ArgumentMode::value) {
-        expect(scalar_type(argument.type), operand.at, "seed needs a saved scalar argument for this supplier defer");
+        expect(declarations().bits_payload(argument.type), operand.at,
+               "seed needs a saved bits argument for this supplier defer");
         return;
       }
       const auto &outline = *body_.outline;
@@ -2676,7 +2679,7 @@ class BodyExtraction {
                !parameter.selects_caller_place() && (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref ||
                (mode == ArgumentMode::borrowed_ptr && arg.prepared_reference)),
                source.at, "seed needs a direct ordinary borrow of the prepared reference");
-      if (mode == ArgumentMode::value) takes_value(arg, formal, source.at);
+      if (mode == ArgumentMode::value) takes_complete_value(source, arg, formal);
       else if (mode == ArgumentMode::owning_exception) {
         expect(ungrouped_expression(source).kind == Kind::name && arg.exception_owner, source.at,
                "seed needs a named exception holder for a consuming argument");
@@ -3904,7 +3907,7 @@ class BodyExtraction {
           const auto mode = argument_mode(parameters[i]);
           const auto &formal = method.parameters[i];
           if (mode == ArgumentMode::value) {
-            takes_value(actual, formal, site.at);
+            takes_complete_value(program(), actual, formal, site.at);
             continue;
           }
           expect(mode != ArgumentMode::owning_exception && mode != ArgumentMode::owning_region &&
@@ -6335,7 +6338,7 @@ class BodyExtraction {
           if (parameter.automatic_conversion || parameter.not_init_ref ||
               (parameter.selects_caller_place() && !parameter.selects_caller_ref_slot())) return {};
           if (argument_mode(parameter) == ArgumentMode::value) {
-            if (!scalar_type(method.parameters[i])) return {};
+            if (!declarations().bits_payload(method.parameters[i])) return {};
           } else if (first && first->parameters[i] != method.parameters[i]) return {};
         }
         if (!first) first = &method;
@@ -6553,7 +6556,8 @@ class BodyExtraction {
           }
           ordinary_reference(selected.input_parameters()[i], source, actual);
         }
-        if (actual.type != Type::never) takes_value(actual, formal, source.at);
+        if (actual.type != Type::never)
+          takes_complete_value(extraction.declarations_.declarations_, actual, formal, source.at);
         argument = {ArgumentMode::value, formal};
       }
       if (abrupt) return {std::move(operation)};

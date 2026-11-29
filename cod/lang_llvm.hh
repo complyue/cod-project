@@ -2044,20 +2044,20 @@ class LLVMEmission {
         if (inputs[i].type.kind == Type::array) copies.push_back({Location::pointer, i, native_array_view_});
         else if (inputs[i].type.kind == Type::c_type_marker) copies.push_back({Location::pointer, i, native_handle_pair()});
       }
-    } else if (fact.invokes_here) {
-      // The descriptor entry word precedes the prepared offers in the record.
+    } else if (fact.invokes_here || fact.callee) {
+      // A here invocation saves its entry before the prepared offers.
+      const size_t offset = fact.invokes_here ? 1 : 0;
       for (size_t i = 0; i < fact.arguments.size(); ++i) {
         const auto &argument = fact.arguments[i];
-        if (argument.mode == ArgumentMode::value && inline_aggregate_type(argument.type))
-          copies.push_back({Location::packed_address, i + 1, inline_layout(argument.type), &argument.type});
+        if (argument.aggregate_value())
+          copies.push_back({Location::packed_address, i + offset, inline_layout(argument.type), &argument.type});
+        else if (!offset && argument.mode == ArgumentMode::borrowed_handle)
+          copies.push_back({Location::packed_address, i, native_handle_pair()});
+        else if (!offset && argument.mode == ArgumentMode::owning_exception)
+          copies.push_back({Location::packed_address, i, exception_input_layout()});
       }
-    } else if (fact.callee) {
+      if (fact.invokes_here || fact.here_arguments.empty()) return copies;
       const auto method = program_->instances.at(*fact.callee).method;
-      for (size_t i = 0; i < fact.arguments.size(); ++i) {
-        const auto mode = fact.arguments[i].mode;
-        if (mode == ArgumentMode::borrowed_handle) copies.push_back({Location::packed_address, i, native_handle_pair()});
-        else if (mode == ArgumentMode::owning_exception) copies.push_back({Location::packed_address, i, exception_input_layout()});
-      }
       const auto first_here = call_layouts_.at(method).here_index();
       for (size_t i = 0; i < fact.here_arguments.size(); ++i) {
         const auto *literal = std::get_if<CheckedOperation::SuppliedHere>(&fact.here_arguments[i]);
@@ -3767,11 +3767,11 @@ class LLVMEmission {
       (*current_owners)[index] = b_.CreateExtractValue(selected, 1, "effect.argument.owner");
       return b_.CreateExtractValue(selected, 0, "effect.argument.selection");
     }
-    if (call.invokes_here && argument.mode == ArgumentMode::value && inline_aggregate_type(argument.type)) {
+    if (argument.aggregate_value()) {
       auto *source = emit_aggregate_source(child);
       if (!reachable()) return nullptr;
       // Retain the current payload before later operands can mutate its source.
-      auto *snapshot = slot(inline_layout(argument.type), "here.offer");
+      auto *snapshot = slot(inline_layout(argument.type), "argument.snapshot");
       b_.CreateCall(bits_transfer(argument.type), {snapshot, source});
       return pack_address(snapshot);
     }
