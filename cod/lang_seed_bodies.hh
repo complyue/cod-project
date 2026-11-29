@@ -876,8 +876,7 @@ class BodyExtraction {
   static std::vector<size_t> here_input_roles(const CheckedProgram &program, const CheckedHereContract &contract,
                                               const Location &at) {
     const auto &result = contract.result;
-    expect(contract.here.empty() &&
-           !contract.feedback && !contract.throws_root && contract.throws_categories.empty() &&
+    expect(contract.here.empty() && !contract.feedback &&
            ((result.mode == ArgumentMode::value && result.type == Type::void_type) ||
             program.bits_payload(result.type)),
            at, "seed needs leaf here offers and a supported scalar, finite-bits or void result");
@@ -1357,9 +1356,9 @@ class BodyExtraction {
         captured_aggregate = placement->second;
     }
     const bool direct_aggregate = direct && captured_aggregate.has_value();
-    const bool direct_native_owner = direct && source.type.kind == Type::native_handle &&
+    const bool native_attachment_owner = (direct || outlined.here) && source.type.kind == Type::native_handle &&
         (source.type.owned || original.native_attachment_owner);
-    const bool handle = source.type.kind == Type::native_handle && (!source.type.owned || direct_native_owner);
+    const bool handle = source.type.kind == Type::native_handle && (!source.type.owned || native_attachment_owner);
     const bool text = text_type(source.type) && source.read_only;
     const bool builder = outlined.source->implicit_scope && declarations_.declarations_.builder_type(source.type);
     const auto placement = supplier_body.input_placements.find(original.owner);
@@ -1376,18 +1375,18 @@ class BodyExtraction {
     const bool delayed_handle = outlined.delayed_defer && handle && original.place && original.owner > first_symbol_owner;
     expect((!source.nullable || delayed_ref || feedback_loan || receiving_loan || direct_bits || direct_aggregate) &&
            (live_view || delayed_ref || captured_aggregate || builder || lexical_text || incoming_loan || delayed_handle ||
-            direct_native_owner ||
+            native_attachment_owner ||
             (scalar_type(source.type) && (source.value_binding || source.fixed))),
            expr.at, "seed needs an admitted lexical capture");
     if (outlined.handler && scalar_type(source.type))
       expect(source.read_only || (source.fixed && source.requires_initialized), expr.at,
              "seed needs a readonly scalar or fixed scalar reference capture in a live handler");
-    expect(!original.owner || original.owner > first_symbol_owner || direct_native_owner ||
+    expect(!original.owner || original.owner > first_symbol_owner || native_attachment_owner ||
            (local_region && (source.type.kind == Type::array || captured_aggregate || delayed_ref || feedback_loan || receiving_loan || direct_bits)) ||
            (saved_reference && (direct_bits || delayed_ref || feedback_loan || receiving_loan ||
                                (outlined.handler && scalar_type(source.type)))), expr.at,
            "seed needs an admitted capture of a local owner");
-    const auto role = null_target - 1 - capture_owner(body, original.owner, expr.at, direct_native_owner);
+    const auto role = null_target - 1 - capture_owner(body, original.owner, expr.at, native_attachment_owner);
     Parameter parameter{expr.text, handle ? native_handle_type(source.type, false) : source.type, expr.at, false, {}};
     parameter.declaration_kind = handle ? "handle" : source.nullable ? "ptr" : "ref";
     parameter.owner = outlined.owner_parameters.at(role).name;
@@ -1406,7 +1405,7 @@ class BodyExtraction {
     expect(handle || captured_aggregate || ordinary_loan(declarations_.declarations_, parameter, mode, parameter.type),
            expr.at, "seed needs an admitted lexical capture input");
     auto received = add_input(body, parameter, parameter.type, mode, input_owner(role));
-    received.native_attachment_owner = direct_native_owner;
+    received.native_attachment_owner = native_attachment_owner;
     outlined.captures.push_back({&expr, original, std::move(parameter), received});
     return received;
   }
@@ -2466,7 +2465,7 @@ class BodyExtraction {
 
     void require_owning_symbol(const Expression &expr, size_t id) const {
       const auto &symbol = declarations().symbols.at(id);
-      expect(!supplied_body(), expr.at, "seed has no owning dynamic effects in a supplied body");
+      expect(!delayed_supplier_body(), expr.at, "seed has no owning native effect in a supplier-deferred body");
       if (symbol.reference || !symbol.type || symbol.type->kind != Type::native_handle || !symbol.type->owned)
         implementation_gap(expr.at, "seed needs an owning native handle " + symbol_name(expr, symbol));
     }
@@ -2617,7 +2616,6 @@ class BodyExtraction {
         const auto owner = owners.find(roles.front() - 1);
         expect(owner != owners.end(), expr.at, "native here loan needs the prepared actual owner");
         const auto &site = *expr.children.back();
-        expect(!site.scoped, site.at, "seed needs a single-brace here body for the C provider");
         const std::optional actual_owner{owner->second};
         op.here_arguments.emplace_back(supply_here(expr, site, 0, contract, std::span(&actual_owner, 1),
                                                    {}, {}, {}, false, HereHandoff::native));
@@ -3029,11 +3027,13 @@ class BodyExtraction {
         require_executable_expression(actual);
         const auto *source = actual.kind == Kind::name && !visible_local(actual.text) ? find_here(actual) : nullptr;
         expect(source, actual.at, "seed needs an attached here body or an enclosing here formal");
+        const auto &supplied = *source->contract;
+        const bool compatible_failures = contract.throws_root ||
+            (!supplied.throws_root && std::ranges::includes(contract.throws_categories, supplied.throws_categories));
         using Component = CheckedHereContract::Component;
-        expect(invocation_type(*source->contract) == invocation_type(contract) &&
-               std::ranges::equal(source->contract->inputs, contract.inputs, {}, &Component::label, &Component::label) &&
-               source->contract->result.mode == contract.result.mode &&
-               source->contract->result.read_only == contract.result.read_only,
+        expect(invocation_type(supplied) == invocation_type(contract) && compatible_failures &&
+               std::ranges::equal(supplied.inputs, contract.inputs, {}, &Component::label, &Component::label) &&
+               supplied.result.mode == contract.result.mode && supplied.result.read_only == contract.result.read_only,
                actual.at, "forwarded here formal has a different invocation contract");
         const bool matches_offers = std::ranges::equal(source->offer_owners, offered,
             [](size_t bound, const auto &prepared) { return prepared == bound; });
@@ -4107,7 +4107,7 @@ class BodyExtraction {
 
     const CheckedOperation &bind_native_attachment(const Expression &expr, const Type &parent) {
       const auto &placement = *expr.children.back();
-      expect(!supplied_body(), placement.at, "seed needs a direct lexical C handle attachment");
+      expect(!delayed_supplier_body(), placement.at, "seed needs a synchronous C handle attachment");
       const auto required = "make handle requires a live owned '" + parent.name + "' handle";
       if (!visible_local(placement.text)) fail(placement.at, required);
       auto operand = name(placement);
@@ -4121,12 +4121,13 @@ class BodyExtraction {
     }
 
     CheckedOperation bind_native_handle(const Expression &expr) {
-      expect(!supplied_body() && expr.annotation && expr.children.size() == 1, expr.at,
-             "seed needs a direct lexical C handle declaration");
+      expect(!delayed_supplier_body() && expr.annotation && expr.children.size() == 1, expr.at,
+             "seed needs a lexical C handle declaration in an independent full scope");
+      if (supplied_group() || in_iteration())
+        fail(expr.at, "a here group or loop body needs a nested full scope for a C handle declaration");
       const auto marker = resolve_annotation(*expr.annotation, expr.at);
       CheckedOperation op;
       if (expr.binding == "<-") {
-        if (in_iteration()) fail(expr.at, "a loop-body variable declaration requires a nested per-iteration {{ ... }} scope");
         const auto &initializer = ungrouped_expression(*expr.children.front());
         expect(initializer.kind == Kind::make_owned_handle && initializer.annotation, initializer.at,
                "seed needs a fresh owning C handle initializer");
