@@ -274,7 +274,14 @@ class BodyExtraction {
     CallCompletions::Guard reached;
   };
   using CleanupChoice = std::array<CleanupAlternative, 2>;
-  using CleanupStep = std::variant<CleanupAction, CleanupChoice>;
+  struct CleanupRepeat {
+    // The last iteration's selected history is relative to its own entry.
+    // Preceding iterations either reached the exact count or any prefix.
+    size_t earlier, partial, iteration;
+    uint64_t count;
+    bool prefix;
+  };
+  using CleanupStep = std::variant<CleanupAction, CleanupChoice, CleanupRepeat>;
 
   struct ReplayPath {
     SymbolBindings supplied;
@@ -661,6 +668,7 @@ class BodyExtraction {
     std::map<size_t, size_t> exception_holders_;
     size_t protected_depth_ = 0;
     bool repeated_registration_ = false;
+    bool completes_repetition_ = false;
     std::optional<size_t> deferred_binding_limit_;
     std::optional<SymbolBindings> before_iterations_;
     const Expression *discarded_defer_block_ = nullptr;
@@ -747,6 +755,7 @@ class BodyExtraction {
     std::map<const Expression *, ReplayDepartures> deferred_completions;
     std::map<const Expression *, BodylessDeferredReplay> deferred_handlers;
     std::vector<CleanupStep> cleanup_steps;
+    std::vector<std::vector<CleanupAlternative>> cleanup_iterations;
     std::optional<CallCompletions::Guard> unrepresented_completion;
     SymbolBindings installed_selectors;
     std::optional<Outline> outline;
@@ -1639,6 +1648,8 @@ class BodyExtraction {
       std::optional<std::uint64_t> count;
       ReplayPaths inputs, nonempty;
       std::optional<ReplayDepartures> parent_departures;
+      bool enclosing_replay_repetition;
+      bool completes_repetition;
     };
     struct OperandBoundary {};
     using BlockExit = std::variant<std::monostate, ProtectedBlock, ConditionalBlock, RangeBlock, CaseBlock,
@@ -1779,7 +1790,7 @@ class BodyExtraction {
     }
 
     bool tracks_deferred_exit() const {
-      return method_ && native_callback_receiver(*method_) && !repeated_registration_;
+      return method_ && native_callback_receiver(*method_) && (!repeated_registration_ || completes_repetition_);
     }
 
     bool collecting_deferred_exits() const {
@@ -5829,7 +5840,8 @@ class BodyExtraction {
       if (!state.replay) {
         state.replay.emplace(ProtectedReplay{std::exchange(replay_departures_, std::nullopt), {}, {}});
         if (deferred) {
-          state.completes_defer = tracks_deferred_exit();
+          state.completes_defer = tracks_deferred_exit() &&
+              (!repeated_registration_ || state.statement->binding != "fallback");
           forget_replay_paths();
           if (state.completes_defer && state.statement->binding == "fallback") {
             state.bodyless.emplace();
@@ -5991,6 +6003,9 @@ class BodyExtraction {
       else {
         op.repeated_defer = repeated_registration_;
         body_.instance.has_deferred_actions = true;
+        // Record acquisition can fail after operand effects but before the
+        // successful prefix acquires this occurrence.
+        if (op.repeated_defer) record_exception_departure(ExceptionCategory::out_of_memory);
         if (method_ && native_callback_receiver(*method_)) {
           const bool represented = body_.deferred_completions.contains(&site) || body_.deferred_handlers.contains(&site);
           std::map<size_t, size_t> registered;
@@ -6013,7 +6028,7 @@ class BodyExtraction {
     }
 
     bool prepared_deferred_relay(const CheckedOperation &call) const {
-      if (!method_ || !native_callback_receiver(*method_) || in_iteration() ||
+      if (!tracks_deferred_exit() ||
           !call.callee || call.here_arguments.size() != 1) return false;
       const auto *forwarded = std::get_if<CheckedOperation::ForwardedHere>(&call.here_arguments.front());
       if (!forwarded || forwarded->input != 0) return false;
@@ -8732,9 +8747,13 @@ class BodyExtraction {
       return nonempty ? *last - *first : 0;
     }
 
-    void start_range_arm(const RangeBlock &state, bool reached) {
+    void start_range_arm(const RangeBlock &state, bool reached, bool repeating = false) {
       replay_paths_ = reached ? state.inputs : ReplayPaths{};
-      for (size_t i = 0; i < replay_paths_.size(); ++i) replay_paths_[i].iteration_inputs.push_back(i);
+      for (size_t i = 0; i < replay_paths_.size(); ++i) {
+        auto &path = replay_paths_[i];
+        path.iteration_inputs.push_back(i);
+        if (repeating) path.cleanup = 0;
+      }
       if (state.parent_departures) replay_departures_.emplace();
     }
 
@@ -8760,6 +8779,40 @@ class BodyExtraction {
         }
     }
 
+    void complete_range_registrations(const RangeBlock &state, bool completes) {
+      // Collect the relative successful histories for each incoming path.
+      // An abrupt iteration contributes its own prefix after those of any
+      // completed iterations. All indices refer to already recorded steps.
+      std::vector<size_t> iterations;
+      for (size_t i = 0; i < state.inputs.size(); ++i) {
+        iterations.push_back(body_.cleanup_iterations.size());
+        body_.cleanup_iterations.emplace_back();
+      }
+      if (completes)
+        for (const auto &path : replay_paths_)
+          body_.cleanup_iterations[iterations[path.iteration_inputs.back()]].push_back({path.cleanup, path.guard});
+
+      const auto attach = [&](ReplayPath &path, bool prefix) {
+        const auto input = path.iteration_inputs.back();
+        const auto earlier = state.inputs[input].cleanup;
+        const auto iteration = iterations[input];
+        const auto &normal = body_.cleanup_iterations[iteration];
+        const auto count = *state.count - 1;
+        const auto partial = path.cleanup;
+        if (!partial && (!count || std::ranges::all_of(normal,
+              [](const CleanupAlternative &alternative) { return alternative.history == 0; }))) {
+          path.cleanup = earlier;
+          return;
+        }
+        body_.cleanup_steps.emplace_back(CleanupRepeat{earlier, partial, iteration, count, prefix});
+        path.cleanup = body_.cleanup_steps.size();
+      };
+      if (completes)
+        for (auto &path : replay_paths_) attach(path, false);
+      for (auto &[departure, paths] : *replay_departures_)
+        for (auto &path : paths) attach(path, true);
+    }
+
     RangeBlock begin_range_body(RangeSite site, CheckedOperation op) {
       const auto &expr = *site.range;
       const bool outermost = !in_iteration();
@@ -8768,17 +8821,22 @@ class BodyExtraction {
       if (outermost) before_iterations_ = after_bounds;
       scopes_.emplace_back();
       op.place = declare(expr.at, expr.text, op.operand_type, true, true, true, 0).place;
+      const bool completes_repetition = count && *count != 0 && replay_departures_ && tracks_deferred_exit();
+      const bool enclosing_replay_repetition = std::exchange(completes_repetition_, completes_repetition);
       const bool enclosing_repetition = std::exchange(repeated_registration_, true);
       RangeBlock state{site, std::move(op), std::move(after_bounds), outermost, enclosing_repetition, {},
-                       count, std::move(replay_paths_), {}, std::exchange(replay_departures_, std::nullopt)};
-      start_range_arm(state, count != 0);
+                       count, std::move(replay_paths_), {}, std::exchange(replay_departures_, std::nullopt),
+                       enclosing_replay_repetition, completes_repetition};
+      start_range_arm(state, count != 0, completes_repetition);
       return state;
     }
 
     void finish_range_body(RangeBlock &state, const Type &type) {
       repeated_registration_ = state.enclosing_repetition;
+      completes_repetition_ = state.enclosing_replay_repetition;
       scopes_.pop_back();
       state.body_terminates = type == Type::never;
+      if (state.completes_repetition) complete_range_registrations(state, !*state.body_terminates);
       finish_range_arm(state, !*state.body_terminates);
       state.nonempty = std::move(replay_paths_);
     }
@@ -9169,7 +9227,7 @@ class BodyExtraction {
     bool replay_has_no_extra_exit(const Expression &expr, const CheckedOperation &op, OperandUse use) const {
       switch (expr.kind) {
       case Kind::integer: case Kind::real: case Kind::boolean: case Kind::string_literal:
-      case Kind::block: case Kind::grouped: case Kind::conditional: case Kind::try_scope:
+      case Kind::block: case Kind::grouped: case Kind::conditional: case Kind::try_scope: case Kind::range_for:
       case Kind::effect_group: case Kind::pointer_group: case Kind::index: case Kind::native_handle_binding:
         return true;
       case Kind::rebind:
@@ -9251,11 +9309,7 @@ class BodyExtraction {
           record_open_replay_departure();
         return;
       }
-      if (expr.kind == Kind::deferred && !supplied_group()) {
-        if (op.type != Type::never && op.repeated_defer)
-          record_exception_departure(ExceptionCategory::out_of_memory);
-        return;
-      }
+      if (expr.kind == Kind::deferred && !supplied_group()) return;
       // The selected descriptor and handle operands are already prepared.
       // Its invocation contributes exits only at the receiver's drain.
       if (prepared_defer && prepared_deferred_relay(op)) return;
@@ -10729,37 +10783,146 @@ class BodyExtraction {
     auto operator<=>(const DrainOutcome &) const = default;
   };
 
-  static DrainOutcome apply_deferred_exit(DrainOutcome state, const DeferredExit &action, bool keep_categories) {
+  struct DrainChange {
+    std::optional<CallExit> replacement = {};
+    bool residual = false, fatal = false, opaque = false;
+    auto operator<=>(const DrainChange &) const = default;
+  };
+
+  static DrainChange deferred_change(const DeferredExit &action) {
     switch (action.outcome.kind) {
     case CallExit::normal:
-      if (action.returns && state.pending.kind != CallExit::fatal && !protected_supplier_exit(state.pending))
-        state.pending = action.outcome;
-      break;
-    case CallExit::thrown:
-      if (keep_categories) state.queued.push_back(action.outcome.category);
-      else state.residual = true;
-      break;
-    case CallExit::fatal:
-      state.fatal = true;
-      break;
-    case CallExit::open:
-      // A later action cannot establish that an unknown earlier action
-      // left no queued failure or supplier transfer.
-      state.opaque = true;
-      break;
-    default:
-      // A new protected supplier transfer replaces the pending completion.
-      state.pending = action.outcome;
-      break;
+      return action.returns ? DrainChange{action.outcome} : DrainChange{};
+    case CallExit::thrown: return {.residual = true};
+    case CallExit::fatal: return {.fatal = true};
+    case CallExit::open: return {.opaque = true};
+    default: return {action.outcome};
     }
+  }
+
+  static DrainOutcome apply_drain_change(DrainOutcome state, const DrainChange &change) {
+    if (change.replacement && (protected_supplier_exit(*change.replacement) ||
+        (state.pending.kind != CallExit::fatal && !protected_supplier_exit(state.pending))))
+      state.pending = *change.replacement;
+    state.residual |= change.residual;
+    state.fatal |= change.fatal;
+    state.opaque |= change.opaque;
     return state;
   }
 
-  using DrainArrivals = std::map<DrainOutcome, CallCompletions::Guard>;
+  static DrainOutcome apply_deferred_exit(DrainOutcome state, const DeferredExit &action, bool keep_categories) {
+    auto change = deferred_change(action);
+    if (keep_categories && change.residual) {
+      state.queued.push_back(action.outcome.category);
+      change.residual = false;
+    }
+    return apply_drain_change(std::move(state), change);
+  }
 
-  void join_drain_arrival(DrainArrivals &arrivals, DrainOutcome state, CallCompletions::Guard reached) {
+  using DrainArrivals = std::map<DrainOutcome, CallCompletions::Guard>;
+  using DrainChanges = std::map<DrainChange, CallCompletions::Guard>;
+
+  template<typename State>
+  void join_drain_arrival(std::map<State, CallCompletions::Guard> &arrivals, State state,
+                          CallCompletions::Guard reached) {
     const auto [row, added] = arrivals.try_emplace(std::move(state), reached);
     if (!added) row->second = completion_guards_.either(row->second, reached);
+  }
+
+  void join_drain_changes(DrainChanges &to, const DrainChanges &from, CallCompletions::Guard reached = 0) {
+    for (const auto &[change, guard] : from)
+      join_drain_arrival(to, change, completion_guards_.both(reached, guard));
+  }
+
+  DrainChanges sequence_drain_changes(const DrainChanges &newest, const DrainChanges &older) {
+    DrainChanges result;
+    for (const auto &[first, reached] : newest)
+      for (const auto &[second, follows] : older) {
+        auto merged = first;
+        // A receiver-local return cannot replace a supplier transfer.
+        // Two receiver-local returns have the same completion kind.
+        if (second.replacement && (protected_supplier_exit(*second.replacement) || !first.replacement))
+          merged.replacement = second.replacement;
+        merged.residual |= second.residual;
+        merged.fatal |= second.fatal;
+        merged.opaque |= second.opaque;
+        join_drain_arrival(result, merged, completion_guards_.both(reached, follows));
+      }
+    return result;
+  }
+
+  DrainChanges repeat_drain_changes(DrainChanges block, uint64_t count, bool prefixes) {
+    const DrainChanges identity{{DrainChange{}, 0}};
+    auto exact = identity;
+    DrainChanges earlier;
+    auto block_prefixes = identity;
+    // For each binary block carry its exact length and its shorter prefixes.
+    // Composition also allows distinct outcomes for successive occurrences.
+    for (; count; count >>= 1) {
+      if (count & 1) {
+        if (prefixes) join_drain_changes(earlier, sequence_drain_changes(exact, block_prefixes));
+        exact = sequence_drain_changes(exact, block);
+      }
+      if (count > 1) {
+        if (prefixes) join_drain_changes(block_prefixes, sequence_drain_changes(block, block_prefixes));
+        block = sequence_drain_changes(block, block);
+      }
+    }
+    if (prefixes) join_drain_changes(exact, earlier);
+    return exact;
+  }
+
+  template<typename CompleteAction>
+  std::vector<DrainChanges> complete_repetitions(const BoundBody &body, CompleteAction complete_action) {
+    const auto size = body.cleanup_steps.size();
+    std::vector<bool> needed(size + 1);
+    const auto require = [&](size_t history) { if (history != opaque_cleanup) needed[history] = true; };
+    for (size_t i = size; i; --i) {
+      const auto &step = body.cleanup_steps[i - 1];
+      if (const auto *repeat = std::get_if<CleanupRepeat>(&step)) {
+        require(repeat->partial);
+        if (repeat->count)
+          for (const auto &arm : body.cleanup_iterations[repeat->iteration]) require(arm.history);
+        if (needed[i]) require(repeat->earlier);
+      } else if (needed[i]) {
+        if (const auto *action = std::get_if<CleanupAction>(&step)) require(action->earlier);
+        else for (const auto &arm : std::get<CleanupChoice>(step)) require(arm.history);
+      }
+    }
+
+    std::vector<DrainChanges> histories(size + 1), repeats(size + 1);
+    histories[0].emplace(DrainChange{}, 0);
+    const DrainChanges unknown{{DrainChange{.opaque = true}, 0}};
+    const auto history = [&](size_t i) -> const DrainChanges & {
+      return i == opaque_cleanup ? unknown : histories[i];
+    };
+    std::map<std::tuple<size_t, uint64_t, bool>, DrainChanges> powers;
+    for (size_t i = 1; i <= size; ++i) {
+      const auto &step = body.cleanup_steps[i - 1];
+      if (const auto *repeat = std::get_if<CleanupRepeat>(&step)) {
+        const auto [power, fresh] = powers.try_emplace({repeat->iteration, repeat->count, repeat->prefix});
+        if (fresh) {
+          DrainChanges iteration;
+          if (repeat->count)
+            for (const auto &arm : body.cleanup_iterations[repeat->iteration])
+              join_drain_changes(iteration, history(arm.history), arm.reached);
+          power->second = repeat_drain_changes(std::move(iteration), repeat->count, repeat->prefix);
+        }
+        repeats[i] = sequence_drain_changes(history(repeat->partial), power->second);
+        if (needed[i]) histories[i] = sequence_drain_changes(repeats[i], history(repeat->earlier));
+      } else if (needed[i]) {
+        if (const auto *action = std::get_if<CleanupAction>(&step)) {
+          DrainChanges changes;
+          for (const auto &exit : complete_action(action->site))
+            join_drain_arrival(changes, deferred_change(exit), exit.reached);
+          histories[i] = sequence_drain_changes(changes, history(action->earlier));
+        } else {
+          for (const auto &arm : std::get<CleanupChoice>(step))
+            join_drain_changes(histories[i], history(arm.history), arm.reached);
+        }
+      }
+    }
+    return repeats;
   }
 
   struct DeferredHandlerExits {
@@ -10820,15 +10983,39 @@ class BodyExtraction {
     }
   }
 
-  static size_t max_deferred_members(const BoundBody &body) {
-    // Each fixed entry can add one failure. Matching a member removes it
-    // before the handler can append its replacement.
-    return body.deferred_completions.size() + body.deferred_handlers.size();
+  static bool deferred_extent_fits(const BoundBody &body) {
+    const auto limit = cod_lang_deferred_max_members() + 1;
+    const auto add = [&](uint64_t left, uint64_t right) {
+      return left >= limit - right ? limit : left + right;
+    };
+    const auto multiply = [&](uint64_t count, uint64_t members) {
+      return members && count > limit / members ? limit : count * members;
+    };
+    std::vector<uint64_t> counts(body.cleanup_steps.size() + 1);
+    const auto bound = [&](size_t history) { return history == opaque_cleanup ? limit : counts[history]; };
+    for (size_t i = 0; i < body.cleanup_steps.size(); ++i) {
+      const auto &step = body.cleanup_steps[i];
+      auto &members = counts[i + 1];
+      if (const auto *action = std::get_if<CleanupAction>(&step)) members = add(1, bound(action->earlier));
+      else if (const auto *choice = std::get_if<CleanupChoice>(&step))
+        for (const auto &arm : *choice) members = std::max(members, bound(arm.history));
+      else {
+        const auto &repeat = std::get<CleanupRepeat>(step);
+        uint64_t iteration = 0;
+        for (const auto &arm : body.cleanup_iterations[repeat.iteration])
+          iteration = std::max(iteration, bound(arm.history));
+        members = add(add(bound(repeat.earlier), bound(repeat.partial)), multiply(repeat.count, iteration));
+      }
+    }
+    for (const auto &[exit, paths] : *body.completions)
+      for (const auto &path : paths)
+        if (path.cleanup != opaque_cleanup && bound(path.cleanup) == limit) return false;
+    return true;
   }
 
   template<typename Publish>
   void complete_deferred_exits(const BoundBody &body, const SymbolBindings &categories, Publish publish) {
-    const bool extent_fits = cod_lang_deferred_extent_fits(max_deferred_members(body));
+    const bool extent_fits = deferred_extent_fits(body);
     const auto finish = [&](const DrainOutcome &state, CallCompletions::Guard reached) {
       if (state.fatal) {
         publish(CallExit{CallExit::fatal}, reached);
@@ -10840,8 +11027,9 @@ class BodyExtraction {
       else {
         publish(CallExit{CallExit::thrown, deferred_aggregate_id}, reached);
         publish(CallExit{CallExit::thrown, exception_id(ExceptionCategory::out_of_memory)}, reached);
-        if (!extent_fits)
-          publish(CallExit{CallExit::thrown, exception_id(ExceptionCategory::invalid_capacity)}, reached);
+        // The registration bound includes actions that might never fail.
+        // It cannot prove a typed capacity failure.
+        if (!extent_fits) publish(CallExit{CallExit::open}, reached);
       }
     };
 
@@ -10855,10 +11043,9 @@ class BodyExtraction {
       const auto &step = body.cleanup_steps[i];
       if (const auto *choice = std::get_if<CleanupChoice>(&step))
         observes_queue[i + 1] = std::ranges::any_of(*choice, [&](const auto &path) { return observes(path.history); });
-      else {
-        const auto &action = std::get<CleanupAction>(step);
-        observes_queue[i + 1] = body.deferred_handlers.contains(action.site) || observes(action.earlier);
-      }
+      else if (const auto *action = std::get_if<CleanupAction>(&step))
+        observes_queue[i + 1] = body.deferred_handlers.contains(action->site) || observes(action->earlier);
+      else observes_queue[i + 1] = observes(std::get<CleanupRepeat>(step).earlier);
     }
 
     // History edges point to earlier successful registrations. Join equal
@@ -10886,6 +11073,13 @@ class BodyExtraction {
       return result;
     };
     std::map<const Expression *, std::vector<DeferredExit>> actions;
+    const auto complete_action = [&](const Expression *site) -> const std::vector<DeferredExit> & {
+      const auto [row, added] = actions.try_emplace(site);
+      if (added) row->second = complete(body.deferred_completions.at(site));
+      return row->second;
+    };
+    const auto repeated = body.cleanup_iterations.empty()
+        ? std::vector<DrainChanges>{} : complete_repetitions(body, complete_action);
     std::map<const Expression *, DeferredHandlerExits> handlers;
     for (size_t history = body.cleanup_steps.size(); history != 0; --history) {
       if (arriving[history].empty()) continue;
@@ -10894,6 +11088,20 @@ class BodyExtraction {
         for (const auto &alternative : *choice)
           for (const auto &[state, reached] : arriving[history])
             enter(alternative.history, state, completion_guards_.both(reached, alternative.reached));
+        continue;
+      }
+      if (const auto *repeat = std::get_if<CleanupRepeat>(&step)) {
+        for (const auto &[state, reached] : arriving[history])
+          for (const auto &[change, guard] : repeated[history]) {
+            auto applied = change;
+            if (observes(repeat->earlier) && applied.residual) {
+              // The finite ordinary transition carries residual presence.
+              // An older bodyless handler needs the actual FIFO categories.
+              applied.opaque = true;
+              applied.residual = false;
+            }
+            enter(repeat->earlier, apply_drain_change(state, applied), completion_guards_.both(reached, guard));
+          }
         continue;
       }
       const auto &registered = std::get<CleanupAction>(step);
@@ -10911,10 +11119,9 @@ class BodyExtraction {
         for (const auto &[state, reached] : arriving[history])
           visit_bodyless_defer(state, reached, row->second, keep_categories, proceed);
       } else {
-        const auto [row, added] = actions.try_emplace(registered.site);
-        if (added) row->second = complete(body.deferred_completions.at(registered.site));
+        const auto &exits = complete_action(registered.site);
         for (const auto &[state, reached] : arriving[history])
-          for (const auto &action : row->second)
+          for (const auto &action : exits)
             proceed(apply_deferred_exit(state, action, keep_categories), completion_guards_.both(reached, action.reached));
       }
     }
@@ -10933,11 +11140,9 @@ class BodyExtraction {
         for (const auto &clause : handler.clauses) add_categories(clause.exits);
         if (handler.finalizer) add_categories(*handler.finalizer);
       }
-      if (const auto members = max_deferred_members(body)) {
+      if (!body.deferred_completions.empty() || !body.deferred_handlers.empty()) {
         categories.insert(deferred_aggregate_id);
         categories.insert(exception_id(ExceptionCategory::out_of_memory));
-        if (!cod_lang_deferred_extent_fits(members))
-          categories.insert(exception_id(ExceptionCategory::invalid_capacity));
       }
     }
 

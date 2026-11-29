@@ -17,7 +17,11 @@ struct cod_deferred_aggregate {
     struct cod_retained_exception body;
 };
 
-static inline int cod_lang_deferred_extent_fits(uint64_t members) {
-    return members <= ((size_t)PTRDIFF_MAX - sizeof(struct cod_deferred_aggregate)) /
+static inline uint64_t cod_lang_deferred_max_members(void) {
+    return ((size_t)PTRDIFF_MAX - sizeof(struct cod_deferred_aggregate)) /
         sizeof(struct cod_retained_exception);
+}
+
+static inline int cod_lang_deferred_extent_fits(uint64_t members) {
+    return members <= cod_lang_deferred_max_members();
 }
