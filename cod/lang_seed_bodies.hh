@@ -1555,10 +1555,21 @@ class BodyExtraction {
       return expr.text == "&&" || expr.text == "||";
     }
 
+    static std::optional<bool> boolean_literal(const Expression &expr) {
+      const auto &value = ungrouped_expression(expr);
+      if (value.kind == Kind::boolean) return value.text == "true";
+      return {};
+    }
+
     static CheckedOperation logical_operation(const Expression &expr, const Type &left, const Type &right) {
-      expect(left == Type::boolean && right == Type::boolean, expr.at, "logical operations require Boolean inputs");
+      expect(left == Type::never || (left == Type::boolean && (right == Type::boolean || right == Type::never)),
+             expr.at, "logical operations require Boolean inputs");
       CheckedOperation op;
-      op.type = Type::boolean;
+      op.type = left;
+      // Preserve the Boolean skip path unless a written literal requires the
+      // right operand. An always-abrupt test supplies no conditional successor.
+      if (right == Type::never && boolean_literal(*expr.children.front()) == (expr.text == "&&"))
+        op.type = Type::never;
       return op;
     }
 
@@ -1566,6 +1577,7 @@ class BodyExtraction {
       if (short_circuit(expr)) {
         expect(expr.children.size() == 2, expr.at, "logical operations require two inputs");
         const auto &left = operand(expr, 0);
+        if (left.type == Type::never) return operand_result(left);
         auto after_left = supplied_;
         const auto &right = operand(expr, 1);
         supplied_ = std::move(after_left);
@@ -3707,8 +3719,8 @@ class BodyExtraction {
 
     static bool operand_statement(const Expression &expr) {
       const auto &value = ungrouped_expression(expr);
-      return value.kind == Kind::index || transfer_expression(value) || construction_rebind_site(value) ||
-          augmented_transfer(value) || discarded_operand(value);
+      return value.kind == Kind::index || value.kind == Kind::predicate_assertion || transfer_expression(value) ||
+          construction_rebind_site(value) || augmented_transfer(value) || discarded_operand(value);
     }
 
     static bool scalar_recipe_site(const Expression &expr) {
@@ -4047,6 +4059,8 @@ class BodyExtraction {
         if (read(operands.inputs.front()).type == Type::never) operation.type = Type::never;
         return operation;
       }
+      if (expr.kind == Kind::predicate_assertion)
+        return predicate_assertion(expr, read(operands.inputs.front()).type);
       if (short_circuit(expr))
         return logical_operation(expr, read(operands.inputs[0]).type, read(operands.inputs[1]).type);
       std::vector<Type> types;
@@ -4070,6 +4084,10 @@ class BodyExtraction {
 
     BoundOperand bind_scalar_value(const Expression &expr, std::vector<OperandRecipe> &recipes) {
       require_executable_expression(expr);
+      if (expr.kind == Kind::predicate_assertion) {
+        const auto test = bind_scalar_value(*expr.children.front(), recipes);
+        return finish_scalar_node(expr, recipes, {{test}, 1});
+      }
       if (expr.kind == Kind::case_expression) {
         std::vector<OperandRecipe> subject_recipes;
         const auto subject = bind_case_subject(expr, subject_recipes);
@@ -4118,6 +4136,9 @@ class BodyExtraction {
       if (short_circuit(expr)) {
         expect(operands.count == 2, expr.at, "logical operations require two inputs");
         operands.inputs[0] = bind_scalar_value(*expr.children[0], recipes);
+        if (const auto *left = std::get_if<const CheckedOperation *>(&operands.inputs[0]);
+            left && (*left)->type == Type::never)
+          return &remember(expr, operand_result(**left));
         auto after_left = supplied_;
         operands.inputs[1] = bind_scalar_value(*expr.children[1], recipes);
         // A possible right operand cannot supply a binding after the join.
@@ -4209,8 +4230,24 @@ class BodyExtraction {
       return Type::never;
     }
 
-    static void require_boolean_condition(const Expression &expr, const Type &type) {
-      expect(type == Type::boolean, expr.at, "conditional requires a Boolean operand");
+    static bool check_conditional_test(const Expression &expr, const Type &type) {
+      expect(type == Type::boolean || type == Type::never, expr.at, "conditional requires a Boolean operand");
+      return type == Type::never;
+    }
+
+    static CheckedOperation predicate_assertion(const Expression &expr, const Type &type) {
+      if (expr.children.size() > 1)
+        implementation_gap(expr.children[1]->at, "quoted assertion messages are outside the seed translation profile");
+      const auto &predicate = *expr.children.front();
+      expect(type == Type::boolean || type == Type::never, predicate.at, "assert requires a Boolean predicate");
+      CheckedOperation op;
+      if (type == Type::never) op.type = Type::never;
+      else {
+        const auto known = boolean_literal(predicate);
+        op.check_predicate_assertion = known != true;
+        if (known == false) op.type = Type::never;
+      }
+      return op;
     }
 
     CheckedOperation statement_result(const CheckedOperation &value, bool final) const {
@@ -4239,6 +4276,11 @@ class BodyExtraction {
       CheckedOperation end;
       end.type = bind_scalar_return(body_, result_contract(), {condition.returned_by, guarded}, result.type, guarded_returns_);
       return end;
+    }
+
+    CheckedOperation finish_abrupt_condition(const ConditionalStatement &condition, bool final) {
+      const auto &result = remember(*condition.site, unselected_arm());
+      return finish_conditional_statement(condition, result, final);
     }
 
     CheckedOperation collect_conditional_statement(const ConditionalStatement &condition, bool final) {
@@ -4439,7 +4481,10 @@ class BodyExtraction {
                                                  : &operand(conditional, 0);
           return_operand_ = previous_operand;
           if (const auto *ready = std::get_if<const CheckedOperation *>(&test)) {
-            require_boolean_condition(conditional, (*ready)->type);
+            if (check_conditional_test(conditional, (*ready)->type)) {
+              op = finish_abrupt_condition(condition, !intermediate);
+              break;
+            }
             if (!suspendable_arms) {
               op = collect_conditional_statement(condition, !intermediate);
               if (op.type == Type::never) break;
@@ -4748,6 +4793,7 @@ class BodyExtraction {
       case Kind::alias: return alias_scalar_place(expr);
       case Kind::grouped: return operand_result(extract(*expr.children.front(), discard_iteration_result));
       case Kind::typed_expression: return typed_expression(expr);
+      case Kind::predicate_assertion: return predicate_assertion(expr, operand(expr, 0).type);
       case Kind::block: {
         expect(!expr.scoped, expr.at, "seed has no extracted full-scope body");
         if (expr.receiving) {
@@ -4771,7 +4817,10 @@ class BodyExtraction {
         const bool returning = test.kind == Kind::return_test;
         if (returning && !test.binding.empty() && deferred_binding_limit_ && direct_scope_body() && !result_contract().type)
           return postpone_return_pattern(expr, discard_iteration_result || discard_statement_guard);
-        if (!returning) require_boolean_condition(expr, operand(expr, 0).type);
+        if (!returning) {
+          const auto &input = operand(expr, 0);
+          if (check_conditional_test(expr, input.type)) return operand_result(input);
+        }
         return bind_conditional_arms(expr, returning, discard_iteration_result, discard_statement_guard);
       }
       case Kind::range_for: {
@@ -4949,10 +4998,11 @@ class BodyExtraction {
     };
     using BodyBinding = std::variant<std::monostate, ValueContinuation, PendingReturnBindings, FinishedCaseOperand>;
     struct CompletedRangeBound { RangeBound bound; Type type; };
+    struct CompletedConditionalTest { bool abrupt; };
     struct CompletedCaseSubject { CaseStatement selection; Type type; };
     struct CompletedCaseGuard { bool abrupt; };
     struct CompletedCaseResult { CaseResult result; };
-    using AppliedValue = std::variant<Local, const CheckedOperation *, Type, ConditionalStatement,
+    using AppliedValue = std::variant<Local, const CheckedOperation *, Type, CompletedConditionalTest,
                                       StatementValue, DeferredStatement, CompletedRangeBound,
                                       CompletedCaseSubject, CompletedCaseGuard, CompletedCaseResult>;
 
@@ -5056,10 +5106,8 @@ class BodyExtraction {
             : std::move(values[i].operation);
         add_operation(body.instance, *recipe.site, std::move(operation));
       }
-      if (const auto *condition = std::get_if<ConditionalStatement>(&pending.consumer)) {
-        require_boolean_condition(*condition->site, type);
-        return *condition;
-      }
+      if (const auto *condition = std::get_if<ConditionalStatement>(&pending.consumer))
+        return CompletedConditionalTest{check_conditional_test(*condition->site, type)};
       if (const auto *selection = std::get_if<CaseStatement>(&pending.consumer))
         return CompletedCaseSubject{*selection, type};
       if (const auto *guard = std::get_if<CaseGuard>(&pending.consumer))
@@ -5129,12 +5177,14 @@ class BodyExtraction {
           return frame.collect_blocks(frame.statement_result(operation, final));
         return frame.collect_blocks();
       }
-      if (const auto *condition = std::get_if<ConditionalStatement>(&applied)) {
-        if (frame.resumable_arms(*condition->site)) {
-          frame.enter_conditional_block(*condition);
+      if (const auto *test = std::get_if<CompletedConditionalTest>(&applied)) {
+        const auto &condition = std::get<ConditionalStatement>(pending.consumer);
+        if (test->abrupt) return frame.collect_blocks(frame.finish_abrupt_condition(condition, final));
+        if (frame.resumable_arms(*condition.site)) {
+          frame.enter_conditional_block(condition);
           return frame.collect_blocks();
         }
-        auto end = frame.collect_conditional_statement(*condition, final);
+        auto end = frame.collect_conditional_statement(condition, final);
         if (final || end.type == Type::never) return frame.collect_blocks(std::move(end));
         return frame.collect_blocks();
       }
