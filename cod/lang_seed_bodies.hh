@@ -5,6 +5,7 @@
 
 #include <array>
 #include <numeric>
+#include <ranges>
 #include <variant>
 
 namespace cod::language::seed {
@@ -2205,6 +2206,27 @@ class BodyExtraction {
       return std::move(op);
     }
 
+    template <std::ranges::input_range Inputs>
+    bool prepare_independent_arguments(const Expression &expr, const Inputs &inputs, CheckedOperation &call) {
+      size_t i = 0;
+      for (const auto &type : inputs) {
+        const auto &source = *expr.children[i];
+        const auto &value = inline_aggregate_type(type) ? bits_copy_operand(source) : extract(source);
+        if (value.type == Type::never) {
+          call.arguments.push_back({ArgumentMode::value, Type::never});
+          call.argument_sources.emplace();
+          for (size_t reached = 0; reached <= i; ++reached)
+            call.argument_sources->push_back(expr.children[reached].get());
+          call.type = Type::never;
+          return false;
+        }
+        takes_complete_value(source, value, type);
+        call.arguments.push_back({ArgumentMode::value, type});
+        ++i;
+      }
+      return true;
+    }
+
     CheckedOperation call_local(const Expression &expr, const LocalProcedure &local, bool region_receiver, bool deferred) {
       auto &known = extraction_.local_definitions_.at(local.definition);
       if (!known.body) {
@@ -2219,12 +2241,10 @@ class BodyExtraction {
       if (form_.kind == Form::Kind::function) fail(expr.at, "a function cannot invoke a procedure");
       CheckedOperation op;
       op.type = *callee.instance.result.type;
+      bind_bits_result(callee.instance.result, op);
+      const auto inputs = definition.parameters | std::views::transform(&Parameter::type);
+      if (!prepare_independent_arguments(expr, inputs, op)) return op;
       op.callee = id;
-      for (size_t i = 0; i < definition.parameters.size(); ++i) {
-        const auto &type = definition.parameters[i].type;
-        takes_value(operand(expr, i), type, expr.children[i]->at);
-        op.arguments.push_back({ArgumentMode::value, type});
-      }
       BoundCall edge{&expr, id, {}};
       edge.supplied = call_supplies(deferred);
       body_.calls.push_back(std::move(edge));
@@ -3043,7 +3063,7 @@ class BodyExtraction {
                (parameter.declaration_kind.empty() || parameter.declaration_kind == "val"),
                parameter.at, "seed needs independent lexical procedure inputs");
         parameter.type = resolve_annotation(parameter.type, parameter.at);
-        expect(scalar_type(parameter.type), parameter.at, "seed needs a scalar lexical procedure input");
+        expect(declarations().bits_payload(parameter.type), parameter.at, "seed needs a finite-bits lexical procedure input");
       }
     }
 
@@ -3136,11 +3156,8 @@ class BodyExtraction {
       CheckedOperation op;
       op.symbol = id;
       op.type = *contract.target;
-      for (size_t i = 0; i < contract.parameters.size(); ++i) {
-        const auto &type = contract.parameters[i];
-        takes_value(operand(expr, i), type, expr.children[i]->at);
-        op.arguments.push_back({ArgumentMode::value, type});
-      }
+      bind_bits_result(op.type, op);
+      if (!prepare_independent_arguments(expr, contract.parameters, op)) return op;
       // Perform obtains the body's bindings from the selected activation.
       if (expr.kind == Kind::behave) body_.replay_calls.push_back({callee, supplied_});
       return op;

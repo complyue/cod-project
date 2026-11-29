@@ -233,8 +233,8 @@ class ModuleBinder {
     if (type.kind == Type::c_type_marker)
       fail(at, "handle type '" + type.name + "' has no by-value representation");
   }
-  static void signature_type(const CheckedMethod &method, const Type &type, const Location &at, bool result = false,
-                             bool borrowed_target = false) {
+  void signature_type(const CheckedMethod &method, const Type &type, const Location &at, bool result = false,
+                      bool borrowed_target = false) const {
     reject_c_type_payload(type, at);
     if (owning_exception(type)) {
       if (!result && borrowed_target && materialized_exception(type)) return;
@@ -250,7 +250,11 @@ class ModuleBinder {
       if (type.variadic || !type.capture_owners.empty() || !type.capture_regions.empty() ||
           (type.owners.empty() && std::any_of(type.nullable_views.begin(), type.nullable_views.end(), [](bool v) { return v; })))
         implementation_gap(at, "callable view captures, owners or nullable passing modes");
-      for (const auto &parameter : type.parameters) signature_type(method, parameter, at);
+      for (const auto &parameter : type.parameters) {
+        if (!type.pure_callable && type.owners.empty() && type.argument_modes.empty() &&
+            program_.bits_payload(parameter)) continue;
+        signature_type(method, parameter, at);
+      }
       signature_type(method, *type.target, at, true);
       if (type.owners.empty() && !type.value_result)
         implementation_gap(at, "callable result mode without an owner or explicit generic value contract");
@@ -1654,6 +1658,9 @@ class ModuleBinder {
           fail(form->at, "symbol declaration conflicts with type name '" + form->name + "'");
         auto type = resolve_type(*form->result_type);
         // Nominal layouts have completed before symbolic declarations are registered.
+        if (type.kind == Type::procedure && !type.pure_callable && !form->symbol_reference)
+          for (auto &input : type.parameters)
+            if (nominal_application(input)) input = nominal_layouts_.resolve(input, form->at);
         if (form->explicit_value_symbol && !program_.bits_payload(type))
           fail(form->at, "val symbol requires a bits type");
         if (form->owning_handle_symbol) {

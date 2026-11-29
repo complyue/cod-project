@@ -3179,7 +3179,8 @@ class LLVMEmission {
   llvm::Value *invoke_scoped_effect(const Expression &expr, size_t symbol) {
     auto *record = b_.CreateLoad(b_.getPtrTy(), symbols_.at(symbol), "scoped.effect.selected");
     std::vector<llvm::Value *> arguments;
-    for (size_t i = 0; i < expr.children.size(); ++i) {
+    const auto &invocation = checked_.at(&expr);
+    for (size_t i = 0; i < invocation.argument_count(expr); ++i) {
       arguments.push_back(prepare_argument(expr, i));
       if (!reachable()) return nullptr;
     }
