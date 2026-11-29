@@ -138,7 +138,8 @@ using "./CaseSchemas.cod" {
         StoredArrayElementReference, BitsPlaceTransfer, SumValueResult,
         IndexedAggregateLoan, IndexedAggregateDestination, LexicalSumReference, LexicalProductReference, LexicalSumRebind,
         FreshSumInvocation, AggregateLoanInvocation, FreshSumArgument, BitsConstruction, BitsFieldInitializer,
-        FixedReferenceRecordConstruction, ReferenceFieldInitializer, StoredProductReference, StoredProductAlias }
+        FixedReferenceRecordConstruction, ReferenceFieldInitializer, ScalarFieldInitializer,
+        StoredProductReference, StoredProductAlias }
 }
 using "./ExceptionPayload.cod" {
     CaughtFieldUses, CaughtFieldUse { CaughtField }, unknown_exception_field
@@ -7100,6 +7101,8 @@ func check_fixed_reference_record(nodes:const ExprNodes in N, facts:OperandFacts
     if (record >= used || owner_site >= used) return invalid_operand_tree();
     val item <- begin;
     val ready <- 0u64;
+    val field <- no_node();
+    val diagnostic <- 0u8;
     for (unused in 0u64 .. used) {
         if (item == no_node()) {
             if (ready != count) return missing_product_initializer();
@@ -7109,10 +7112,11 @@ func check_fixed_reference_record(nodes:const ExprNodes in N, facts:OperandFacts
         if (item >= at) return invalid_operand_tree();
         case cases[item] of {
             ReferenceFieldInitializer {
-                val parent <- construction, val field <-, val operand <-,
+                val parent <- construction, val member <- field, val operand <-,
                 val target <-, val readonly <-,
             } -> {
-                if (parent != at || operand >= item || field >= used) return invalid_operand_tree();
+                if (parent != at || operand >= item || member >= used) return invalid_operand_tree();
+                field <- member;
                 if (facts[field].last_initializer == at) return repeated_readonly_initializer();
                 if (facts[operand].kind == never_result()) {
                     set_result(facts, at, never_result());
@@ -7126,11 +7130,27 @@ func check_fixed_reference_record(nodes:const ExprNodes in N, facts:OperandFacts
                 if (facts[operand].target_presence != present_target()) return unproved_nonnull_borrow();
                 if (facts[operand].owner != owner_site)
                     return owner_conflict(nodes, owner_site, facts[operand].owner);
-                if (!readonly && facts[operand].target_readonly != 0u8) return expected_writable_place();
-                facts[field].last_initializer <- at;
-                (ready <- ready + 1u64):void
+                if (!readonly && facts[operand].target_readonly != 0u8) return expected_writable_place()
+            };
+            ScalarFieldInitializer {
+                val parent <- construction, val member <- field, val operand <-,
+                val field_type <- value_type, val readonly <-,
+            } -> {
+                if (parent != at || operand >= item || member >= used) return invalid_operand_tree();
+                field <- member;
+                if (readonly && facts[field].last_initializer == at) return repeated_readonly_initializer();
+                if (facts[operand].kind == never_result()) {
+                    set_result(facts, at, never_result());
+                    return 0u8
+                };
+                diagnostic <- check_bits_field_value(facts, operand, field_type, binds_local_storage(nodes, operand));
+                if (diagnostic != 0u8) return diagnostic
             };
             _ -> { return invalid_operand_tree() }
+        };
+        if (facts[field].last_initializer != at) {
+            facts[field].last_initializer <- at;
+            (ready <- ready + 1u64):void
         };
         if (item == last) { (item <- no_node()):void }
         else {

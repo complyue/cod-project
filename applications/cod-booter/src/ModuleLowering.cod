@@ -2674,7 +2674,7 @@ export func lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
             return false
         };
     };
-    ref state = make LoweringState {
+    const ref state = make LoweringState {
         here = here;
         return_identity <- no_node(); supplier_return <- no_node();
         supplier_call <- no_node(); descriptor <- no_node();

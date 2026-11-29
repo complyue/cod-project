@@ -103,6 +103,9 @@ export data ConstructorCaseFact =
     ReferenceFieldInitializer {
         construction:UInt64, field:UInt64, operand:UInt64, target:DeclaredType, readonly:bool,
     } |
+    ScalarFieldInitializer {
+        construction:UInt64, field:UInt64, operand:UInt64, value_type:DeclaredType, readonly:bool,
+    } |
     StoredProductReference {
         receiver:UInt64, owner_site:UInt64, record:DeclaredType, target:DeclaredType,
     } |
@@ -388,6 +391,14 @@ func read_local_reference_field(nodes:const ExprNodes in N, names:const NameBind
     return true
 }
 
+func read_workspace_scalar_field(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, field:UInt64, used:UInt64, revision:UInt64,
+    type:DeclaredType in R, readonly:bool in R) -> bool
+    where {const owner N, const owner B, const owner E, owner R} {
+    return read_inline_field_type(nodes, names, selected, field, used, revision, type, readonly) &&
+        (type.kind == builtin_u64() || type.kind == builtin_bool() || type.kind == builtin_u8())
+}
+
 func local_reference_field_record(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, interfaces:const ModuleInterfaces in I, published:UInt64,
     aggregate:const AggregateFacts in A, work:const NameWork in W, declaration:UInt64, fixed_fields:bool,
@@ -407,11 +418,20 @@ func local_reference_field_record(nodes:const ExprNodes in N, names:const NameBi
         element_kind <- 0u8; element_module <- 0u64; element_identity <- no_node();
         fixed <- false; readonly <- false
     };
+    ref field_type = make DeclaredType { kind <- 0u8; defining_module <- 0u64; identity <- no_node() };
+    ref readonly = make bool { false };
+    val has_reference <- false;
     val field <- first;
     for (step in 0u64 .. used) {
-        if (!read_local_reference_field(nodes, names, selected, interfaces, published, aggregate,
-            field, array, used, revision) || ((fixed_fields || first != record.entries) && !array.fixed)) return false;
-        if (field == record.entries) return true;
+        if (read_local_reference_field(nodes, names, selected, interfaces, published, aggregate,
+            field, array, used, revision)) {
+            if ((fixed_fields || first != record.entries) && !array.fixed) return false;
+            (has_reference <- true):void
+        } else {
+            if (!read_workspace_scalar_field(nodes, names, selected, field, used, revision, field_type, readonly))
+                return false
+        };
+        if (field == record.entries) return has_reference;
         if (work[field].next <= field) return false;
         (field <- work[field].next):void
     };
@@ -1006,10 +1026,10 @@ func prepare_borrowed_field_sum_case(source:const SourceBytes in S, nodes:const 
     val origin <- if (names[receiver].kind == formal_binding()) { (names[receiver].declaration) } else { (receiver) };
     if (origin >= subject ||
         (!describe_inline_product(facts, origin, record) &&
+         describe_prepared_bits_element(nodes, names, facts, receiver, used, revision, record_type(), index, record) ==
+            (NoLexicalArray:LexicalArrayAccess) &&
          !describe_indexed_case_loan(nodes, names, selected, interfaces, published, receiver, used, revision, record_type(), ReferenceFormal, index, record)))
         return true;
-    if (!case_bits_type(record, aggregate, interfaces, published))
-        return case_problem(report, subject, unproved_sum_subject());
     ref sum = make DeclaredType { kind <- record.kind; defining_module <- record.defining_module; identity <- record.identity };
     ref ordinal = make UInt64 { no_node() };
     ref readonly = make bool { false };
@@ -1017,6 +1037,8 @@ func prepare_borrowed_field_sum_case(source:const SourceBytes in S, nodes:const 
         published, projection.field, used, revision, true, sum, ordinal, readonly) || ordinal == no_node())
         return case_problem(report, projection.field, unproved_case_field());
     if (sum.kind != sum_type()) return true;
+    if (!case_bits_type(record, aggregate, interfaces, published))
+        return case_problem(report, subject, unproved_sum_subject());
     if (!case_bits_type(sum, aggregate, interfaces, published))
         return case_problem(report, projection.field, unproved_case_field());
     ref count = make UInt64 { sum_case_extent(nodes, work, interfaces, published, sum, used, revision) };
@@ -1148,6 +1170,12 @@ func describe_inline_product(facts:const ConstructorCaseFacts in F, site:UInt64,
             type.identity <- product.identity;
             return true
         };
+        ArrayFieldRecordFormal { val product <- value_type, } -> {
+            type.kind <- product.kind;
+            type.defining_module <- product.defining_module;
+            type.identity <- product.identity;
+            return true
+        };
         StoredArrayElementReference { val product <- value_type, } -> {
             type.kind <- product.kind;
             type.defining_module <- product.defining_module;
@@ -1160,6 +1188,12 @@ func describe_inline_product(facts:const ConstructorCaseFacts in F, site:UInt64,
                     type.kind <- product.kind;
                     type.defining_module <- product.defining_module;
                     type.identity <- product.identity;
+                    true
+                };
+                FixedReferenceRecordConstruction { val record <-, } -> {
+                    type.kind <- record_type();
+                    type.defining_module <- 0u64;
+                    type.identity <- record;
                     true
                 };
                 _ -> false
@@ -1402,35 +1436,48 @@ func remember_stored_reference_field(facts:ConstructorCaseFacts in F, site:UInt6
     }):void
 }
 
-func prepare_stored_reference_fields(source:const SourceBytes in S, nodes:const ExprNodes in N,
+func prepare_stored_reference_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
     names:const NameBindings in B, selected:const SelectedExports in E, work:const NameWork in W,
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
     published:UInt64, aggregate:const AggregateFacts in A, facts:ConstructorCaseFacts in F,
-    used:UInt64, revision:UInt64) -> void
+    site:UInt64, used:UInt64, revision:UInt64) -> void
     where {const owner S, const owner N, const owner B, const owner E, const owner W, const owner G, const owner A, owner F} {
     ref selection = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
+    if (!inspect_field_selection(nodes, revision, used, site, selection) ||
+        (names[selection.receiver].kind != formal_binding() && names[selection.receiver].kind != local_binding()))
+        return;
+    val origin <- names[selection.receiver].declaration;
+    if (origin >= selection.receiver) return;
+    ref record = make DeclaredType { kind <- record_type(); defining_module <- 0u64; identity <- no_node() };
+    val owner_site <- no_node();
+    val readonly <- false;
+    case facts[origin] of {
+        ArrayFieldRecordFormal { val type <- value_type, val origin_owner <- owner_site, val access <- readonly, } -> {
+            record.identity <- type.identity;
+            record.defining_module <- type.defining_module;
+            owner_site <- origin_owner;
+            (readonly <- access):void
+        };
+        LexicalProductReference { val construction <-, val origin_owner <- owner_site, val access <- readonly, } -> {
+            case facts[construction] of {
+                FixedReferenceRecordConstruction { val identity <- record, } -> {
+                    record.identity <- identity;
+                    owner_site <- origin_owner;
+                    (readonly <- access):void
+                };
+                _ -> { return }
+            }
+        };
+        _ -> { return }
+    };
     ref array = make StoredReferenceType {
         target_kind <- 0u8; target_module <- 0u64; target_identity <- no_node();
         element_kind <- 0u8; element_module <- 0u64; element_identity <- no_node();
         fixed <- false; readonly <- false
     };
-    val origin <- no_node();
-    for (site in 0u64 .. used) {
-        if (inspect_field_selection(nodes, revision, used, site, selection) &&
-            names[selection.receiver].kind == formal_binding()) {
-            origin <- names[selection.receiver].declaration;
-            if (origin < site) {
-                case facts[origin] of {
-                    ArrayFieldRecordFormal { val record <- value_type, val owner_site <-, val readonly <-, } -> {
-                        if (read_stored_reference_member(source, nodes, names, selected, work, spellings, spelling_used,
-                            interfaces, published, aggregate, record, selection.field, used, revision, array)) {
-                            remember_stored_reference_field(facts, site, selection.receiver, owner_site, record, array, readonly)
-                        }
-                    };
-                    _ -> {}
-                }
-            };
-        }
+    if (read_stored_reference_member(source, nodes, names, selected, work, spellings, spelling_used,
+        interfaces, published, aggregate, record, selection.field, used, revision, array)) {
+        remember_stored_reference_field(facts, site, selection.receiver, owner_site, record, array, readonly)
     }
 }
 
@@ -2049,9 +2096,11 @@ func prepare_fixed_reference_record(source:const SourceBytes in S, nodes:const E
         fixed <- false; readonly <- false
     };
     ref target = make DeclaredType { kind <- 0u8; defining_module <- 0u64; identity <- no_node() };
+    ref readonly = make bool { false };
     val item <- first;
     val field <- no_node();
     val label <- no_node();
+    val transfer <- FieldRebind;
     for (unused in 0u64 .. used) {
         if (item == no_node()) {
             facts[at] <- make FixedReferenceRecordConstruction {
@@ -2060,23 +2109,35 @@ func prepare_fixed_reference_record(source:const SourceBytes in S, nodes:const E
             };
             return true
         };
-        if (inspect_sequence_entry(nodes, revision, at, item, entry) != BlockSequence ||
-            inspect_assignment(nodes, revision, at, entry.item, assignment) != FieldRebind ||
+        if (inspect_sequence_entry(nodes, revision, at, item, entry) != BlockSequence)
+            return case_problem(report, item, unsupported_bits_construction());
+        transfer <- inspect_assignment(nodes, revision, at, entry.item, assignment);
+        if ((transfer != FieldRebind && transfer != FieldTransfer) ||
             names[assignment.destination].kind != record_initializer_label())
             return case_problem(report, entry.item, unsupported_bits_construction());
         label <- ungrouped(nodes, revision, used, assignment.destination);
         field <- locate_named_field(source, nodes, work, schema.entries, label,
             revision, used, ordinal);
         if (field == no_node()) return case_problem(report, assignment.destination, unknown_inline_field());
-        if (!read_local_reference_field(nodes, names, selected, interfaces, published, aggregate,
-            field, array, used, revision) || !array.fixed)
-            return case_problem(report, assignment.destination, unsupported_bits_construction());
-        target.kind <- array.target_kind;
-        target.defining_module <- array.target_module;
-        target.identity <- array.target_identity;
-        facts[item] <- make ReferenceFieldInitializer {
-            construction <- at; field <- field; operand <- assignment.input;
-            target <- target; readonly <- array.readonly
+        if (transfer == FieldRebind) {
+            if (!read_local_reference_field(nodes, names, selected, interfaces, published, aggregate,
+                field, array, used, revision) || !array.fixed)
+                return case_problem(report, assignment.destination, unsupported_bits_construction());
+            target.kind <- array.target_kind;
+            target.defining_module <- array.target_module;
+            target.identity <- array.target_identity;
+            (facts[item] <- make ReferenceFieldInitializer {
+                construction <- at; field <- field; operand <- assignment.input;
+                target <- target; readonly <- array.readonly
+            }):void
+        } else {
+            if (names[entry.item].kind != 0u8 ||
+                !read_workspace_scalar_field(nodes, names, selected, field, used, revision, target, readonly))
+                return case_problem(report, assignment.destination, unsupported_bits_construction());
+            (facts[item] <- make ScalarFieldInitializer {
+                construction <- at; field <- field; operand <- assignment.input;
+                value_type <- target; readonly <- readonly
+            }):void
         };
         if (item == tail) { (item <- no_node()):void } else {
             if (work[item].next <= item || work[item].next > tail)
@@ -2646,8 +2707,6 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             if (work[at].sum_loan_formals && first == no_node()) { (first <- at):void }
         }
     };
-    prepare_stored_reference_fields(source, nodes, names, selected, work, spellings, spelling_used,
-        interfaces, published, aggregate, facts, used, revision);
     ref local = make LocalBindingSites {
         binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false;
     };
@@ -2664,6 +2723,8 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
     ref returned = make UInt64 { no_node() };
     val scope <- no_node();
     for (at in 0u64 .. used) {
+        prepare_stored_reference_field(source, nodes, names, selected, work, spellings, spelling_used,
+            interfaces, published, aggregate, facts, at, used, revision);
         if (completion_syntax(nodes, at) == ReturnCompletion &&
             completion_operand(nodes, revision, used, at, returned) && returned < at) {
             scope <- names[at].scope;
