@@ -293,6 +293,9 @@ class BodyExtraction {
     CheckedOperation operation;
     std::optional<size_t> selector;
   };
+  struct FieldProjection {
+    size_t base;
+  };
   struct PreparedWrite {
     CheckedOperation destination;
     std::optional<size_t> selector;
@@ -372,7 +375,7 @@ class BodyExtraction {
   };
   struct OperandRecipe {
     const Expression *site;
-    std::variant<ScopeResultUse, ScalarOperands, OperandCall, IndexedPlace, PreparedMembership,
+    std::variant<ScopeResultUse, ScalarOperands, OperandCall, IndexedPlace, FieldProjection, PreparedMembership,
                  PreparedWrite, PreparedFieldInitializer, PreparedConstruction, std::unique_ptr<CaseOperand>> inputs;
   };
   struct ConstructionBinding {
@@ -5165,8 +5168,15 @@ class BodyExtraction {
       return op;
     }
 
-    CheckedOperation field(const Expression &expr) {
-      const auto &base = operand(expr, 0);
+    static CheckedOperation stored_field(const CheckedProgram &program, const OwnerFacts &facts,
+                                         const Expression &expr, const CheckedOperation &base) {
+      if (base.type == Type::never) return abrupt_place();
+      const auto placement = [&](size_t owner) { return facts.owner_placement(owner); };
+      if (base.type.kind == Type::sum) return sum_field_operand(program, expr, base, placement);
+      return product_field_operand(program, expr, base, placement);
+    }
+
+    CheckedOperation field(const Expression &expr, const CheckedOperation &base) {
       using Read = CheckedOperation::ExceptionRead;
       if (base.exception_read && base.exception_read->part == Read::view) {
         if (expr.text == "cause") {
@@ -5180,9 +5190,7 @@ class BodyExtraction {
         return read_exception_cause(*base.exception_read, expr.text == "category" ? Read::category : Read::site);
       }
       if (base.type.kind == Type::exception) return exception_field(expr, base);
-      const auto placement = [&](size_t owner) { return owner_placement(owner); };
-      if (base.type.kind == Type::sum) return sum_field_operand(declarations(), expr, base, placement);
-      return product_field_operand(declarations(), expr, base, placement);
+      return stored_field(declarations(), extraction_.owner_facts(body_), expr, base);
     }
 
     template<typename Placement>
@@ -5566,7 +5574,8 @@ class BodyExtraction {
       if (expr.kind != Kind::typed_expression || expr.annotation != Type::void_type || expr.children.size() != 1)
         return false;
       const auto &operand = ungrouped_expression(*expr.children.front());
-      return operand.kind == Kind::index || operand.kind == Kind::make_exception || transfer_expression(operand) ||
+      return operand.kind == Kind::index || pending_field_site(operand) || operand.kind == Kind::make_exception ||
+          transfer_expression(operand) ||
           sum_ctor_site(operand) || construction_rebind_site(operand) || augmented_transfer(operand) ||
           (operand.kind == Kind::binary && identity_operation(operand.text)) ||
           (operand.kind == Kind::call && !operand.children.empty());
@@ -5574,7 +5583,8 @@ class BodyExtraction {
 
     bool operand_statement(const Expression &expr) const {
       const auto &value = ungrouped_expression(expr);
-      return value.kind == Kind::index || value.kind == Kind::predicate_assertion || value.kind == Kind::make_exception ||
+      return value.kind == Kind::index || pending_field_site(value) ||
+          value.kind == Kind::predicate_assertion || value.kind == Kind::make_exception ||
           (value.kind == Kind::raise && value.annotation) || transfer_expression(value) ||
           sum_ctor_site(value) || construction_rebind_site(value) || augmented_transfer(value) || discarded_operand(value);
     }
@@ -5584,6 +5594,15 @@ class BodyExtraction {
       return value.kind == Kind::case_expression || value.kind == Kind::membership || scalar_operator(value) ||
           implicit_scope_call(value) || operand_statement(value) ||
           (value.kind == Kind::call && !value.children.empty());
+    }
+
+    bool pending_field_site(const Expression &expr) const {
+      return expr.kind == Kind::field && scalar_recipe_site(*expr.children.front());
+    }
+
+    bool loan_recipe_site(const Expression &expr) const {
+      const auto &value = ungrouped_expression(expr);
+      return value.kind == Kind::call || pending_field_site(value);
     }
 
     static bool braced_construction_site(const Expression &expr) {
@@ -5639,7 +5658,7 @@ class BodyExtraction {
         const auto target = input.owner_name.empty() ? AggregateTarget::copy_scratch : AggregateTarget::object;
         return bind_construction(input, target, recipes);
       }
-      if (ungrouped_expression(input).kind == Kind::index) return bind_scalar_value(input, recipes);
+      if (input.kind == Kind::index || pending_field_site(input)) return bind_scalar_value(input, recipes);
       return &bits_copy_operand(input);
     }
 
@@ -5747,7 +5766,7 @@ class BodyExtraction {
           borrowed_input = true;
           plain_call &= !parameters[i].selects_caller_place() && mode != ArgumentMode::borrowed_handle &&
               mode != ArgumentMode::owning_exception && !materialized_exception(first->parameters[i]);
-          nested_loan |= ungrouped_expression(argument).kind == Kind::call;
+          nested_loan |= loan_recipe_site(argument);
         }
       }
       if (borrowed_input) {
@@ -5972,7 +5991,7 @@ class BodyExtraction {
         const auto &argument = methods ? methods->argument(expr, i) : operation->argument(expr, i);
         if (!operation) {
           if (exemplar && argument_mode(exemplar->input_parameters()[i]) != ArgumentMode::value && methods->complete_loans) {
-            const bool nested = ungrouped_expression(argument).kind == Kind::call;
+            const bool nested = loan_recipe_site(argument);
             call.arguments[written] = nested ? bind_scalar_value(argument, recipes, OperandUse::ordinary_argument)
                                              : BoundOperand{&ordinary_operand(argument, OperandUse::ordinary_argument)};
           } else if (prepared && argument_mode(exemplar->input_parameters()[i]) != ArgumentMode::value) {
@@ -6115,6 +6134,12 @@ class BodyExtraction {
       }
       if (implicit_scope_call(expr)) {
         recipes.push_back({&expr, ScopeResultUse{call_full_scope(expr)}});
+        return recipes.size() - 1;
+      }
+      if (expr.kind == Kind::field) {
+        const auto base = bind_scalar_value(*expr.children.front(), recipes);
+        if (const auto *ready = std::get_if<const CheckedOperation *>(&base)) return &remember(expr, field(expr, **ready));
+        recipes.push_back({&expr, FieldProjection{std::get<size_t>(base)}});
         return recipes.size() - 1;
       }
       if (expr.kind == Kind::index) return bind_indexed_read(expr, recipes);
@@ -6489,7 +6514,7 @@ class BodyExtraction {
         if (pause && !supplied_group() && result_contract().borrowed() &&
             (item.kind == Kind::return_value || item.kind == Kind::return_tail) && item.children.size() == 1) {
           const auto &input = *item.children.front();
-          if (ungrouped_expression(input).kind == Kind::call && scalar_recipe_site(input)) {
+          if (loan_recipe_site(input) && scalar_recipe_site(input)) {
             require_executable_expression(item);
             const auto &contract = result_contract();
             const BorrowedReturn returned{&item, borrowed_result_owner(contract, input.at)};
@@ -6832,7 +6857,7 @@ class BodyExtraction {
         return install_handler(expr);
       case Kind::behave: case Kind::perform: return invoke_handler(expr);
       case Kind::index: return bind_indexed_place(expr).operation;
-      case Kind::field: return field(expr);
+      case Kind::field: return field(expr, operand(expr, 0));
       case Kind::case_expression: return check_case(expr, operand(expr, 0));
       case Kind::case_break:
         expect(expr.children.empty(), expr.at, "seed needs a payload-free case break");
@@ -7180,6 +7205,9 @@ class BodyExtraction {
           values.push_back({finish_membership(program, site, test->target, values.at(test->operand).operation)});
         else if (const auto *indexed = std::get_if<IndexedPlace>(&recipe.inputs)) {
           values.push_back({finish_index_operand(program, site, indexed->operation, values.at(*indexed->selector).operation)});
+        } else if (const auto *field = std::get_if<FieldProjection>(&recipe.inputs)) {
+          const auto &base = values.at(field->base).operation;
+          values.push_back({stored_field(program, extraction.owner_facts(body), site, base)});
         } else if (const auto *write = std::get_if<PreparedWrite>(&recipe.inputs)) {
           auto destination = write->destination;
           if (write->selector)

@@ -4655,6 +4655,7 @@ class LLVMEmission {
       return !read ? address : discard ? empty_scalar() : load_place(address, expr);
     }
     case K::field: {
+      if (fact.type == Type::never) return emit_expression(*expr.children.front(), Projection::value, true);
       if (fact.region_holder) {
         auto *layout = product_layout(fact.operand_type.identity);
         auto *owner = load(storage_.at(*fact.region_holder));
