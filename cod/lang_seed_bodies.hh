@@ -897,6 +897,14 @@ class BodyExtraction {
 
       const Expression &expression() const { return *scan.waiting->site->children.front(); }
     };
+    struct CaseBlock {
+      CaseStatement statement;
+      CaseScan scan;
+      CaseHeader header;
+      const Expression *outer_return_operand = nullptr;
+
+      const Expression &body() const { return *header.site->children.back(); }
+    };
     struct StatementValue {};
     struct DeferredStatement { const Expression *site; };
     struct RangeSite {
@@ -915,7 +923,7 @@ class BodyExtraction {
       std::vector<OperandRecipe> expression;
     };
     struct BlockPause {
-      std::variant<std::monostate, PendingValue, const Expression *, ConditionalStatement, RangeSite> next;
+      std::variant<std::monostate, PendingValue, const Expression *, ConditionalStatement, RangeSite, CaseBlock> next;
       size_t next_statement = 0;
     };
     struct ProtectedBlock {
@@ -939,7 +947,7 @@ class BodyExtraction {
       bool enclosing_repetition;
       std::optional<bool> body_terminates;
     };
-    using BlockExit = std::variant<std::monostate, ProtectedBlock, ConditionalBlock, RangeBlock>;
+    using BlockExit = std::variant<std::monostate, ProtectedBlock, ConditionalBlock, RangeBlock, CaseBlock>;
     struct BlockCursor {
       const Expression *block;
       size_t next_statement = 0;
@@ -3470,19 +3478,23 @@ class BodyExtraction {
       return {&arm, pattern, std::move(payload_fields)};
     }
 
-    void bind_case_body(CaseScan &scan, CaseHeader header, bool abrupt_guard = false) {
+    void finish_case_body(CaseScan &scan, CaseArm arm) {
+      scan.input.arms.push_back(std::move(arm));
+      scopes_.pop_back();
+    }
+
+    void bind_case_body(CaseScan &scan, CaseHeader header, bool abrupt_guard) {
       const auto &value = *header.site->children.back();
       if (abrupt_guard) {
-        scan.input.arms.push_back({std::move(header), ArmValue{Type::never, false}});
+        finish_case_body(scan, {std::move(header), ArmValue{Type::never, false}});
       } else if (scan.allow_scope && implicit_scope_call(value)) {
         require_executable_expression(value);
         const auto body = call_full_scope(value);
-        scan.input.arms.push_back({std::move(header), extraction_.bodies_.at(body).instance.method});
+        finish_case_body(scan, {std::move(header), extraction_.bodies_.at(body).instance.method});
       } else {
         const auto &result = extract(value);
-        scan.input.arms.push_back({std::move(header), ArmValue{result.type, result.view}});
+        finish_case_body(scan, {std::move(header), ArmValue{result.type, result.view}});
       }
-      scopes_.pop_back();
     }
 
     static bool check_case_guard(const Expression &guard, const Type &type) {
@@ -3490,42 +3502,39 @@ class BodyExtraction {
       return type == Type::never;
     }
 
-    void finish_case_guard(CaseScan &scan, CaseHeader header, bool abrupt) {
-      if (abrupt) cover_case_pattern(scan, header.pattern);
-      // A declining guard can change the selected borrowed tag before the
-      // next header. Retain coverage only from the following tests.
-      else if (scan.view) scan.covered.clear();
-      bind_case_body(scan, std::move(header), abrupt);
-    }
-
-    using CaseArms = std::variant<BoundCase, PendingValue>;
+    using CaseArms = std::variant<BoundCase, PendingValue, CaseBlock>;
 
     CaseArms bind_case_arms(CaseScan scan, const CaseStatement *statement = nullptr, bool abrupt_guard = false) {
-      if (scan.waiting) {
-        auto header = std::move(*scan.waiting);
-        scan.waiting.reset();
-        finish_case_guard(scan, std::move(header), abrupt_guard);
-      }
       const auto &expr = *scan.input.site;
-      for (; scan.next < expr.children.size();) {
-        supplied_ = scan.incoming;
-        const auto &arm = *expr.children[scan.next++];
-        auto header = bind_case_header(scan, arm);
-        if (arm.children.size() == 1) {
+      while (scan.waiting || scan.next < expr.children.size()) {
+        auto resumed = std::exchange(scan.waiting, std::nullopt);
+        if (!resumed) supplied_ = scan.incoming;
+        auto header = resumed ? std::move(*resumed) : bind_case_header(scan, *expr.children[scan.next++]);
+        const auto &arm = *header.site;
+        const bool guarded = arm.children.size() == 2;
+        bool abrupt = resumed && abrupt_guard;
+        if (guarded && !resumed) {
+          const auto &guard = *arm.children.front();
+          std::vector<OperandRecipe> recipes;
+          const auto result = statement && scalar_recipe_site(guard)
+              ? bind_scalar_value(guard, recipes) : BoundOperand{&extract(guard)};
+          if (const auto *ready = std::get_if<const CheckedOperation *>(&result)) {
+            abrupt = check_case_guard(guard, (*ready)->type);
+          } else {
+            scan.waiting.emplace(std::move(header));
+            return PendingValue{CaseGuard{*statement, std::move(scan)}, std::move(recipes)};
+          }
+        }
+        if (!guarded || abrupt) {
           cover_case_pattern(scan, header.pattern);
-          bind_case_body(scan, std::move(header));
-          continue;
+        } else if (scan.view) {
+          // A declining guard can change the selected borrowed tag before
+          // the next header. Retain coverage only from following tests.
+          scan.covered.clear();
         }
-        const auto &guard = *arm.children.front();
-        std::vector<OperandRecipe> recipes;
-        const auto result = statement && scalar_recipe_site(guard)
-            ? bind_scalar_value(guard, recipes) : BoundOperand{&extract(guard)};
-        if (const auto *ready = std::get_if<const CheckedOperation *>(&result)) {
-          finish_case_guard(scan, std::move(header), check_case_guard(guard, (*ready)->type));
-        } else {
-          scan.waiting.emplace(std::move(header));
-          return PendingValue{CaseGuard{*statement, std::move(scan)}, std::move(recipes)};
-        }
+        if (statement && !abrupt && ordinary_block(*arm.children.back()))
+          return CaseBlock{*statement, std::move(scan), std::move(header)};
+        bind_case_body(scan, std::move(header), abrupt);
       }
       supplied_ = std::move(scan.incoming);
       if (!scan.catch_all) {
@@ -4188,7 +4197,7 @@ class BodyExtraction {
       return end;
     }
 
-    using CaseProgress = std::variant<CheckedOperation, PendingValue>;
+    using CaseProgress = std::variant<CheckedOperation, PendingValue, CaseBlock>;
 
     CaseProgress collect_case_arms(const CaseStatement &selection, CaseScan scan, bool final, bool abrupt_guard = false) {
       const bool allow_scope = scan.allow_scope;
@@ -4197,6 +4206,7 @@ class BodyExtraction {
       auto progress = bind_case_arms(std::move(scan), &selection, abrupt_guard);
       return_operand_ = previous_operand;
       if (auto *pending = std::get_if<PendingValue>(&progress)) return std::move(*pending);
+      if (auto *arm = std::get_if<CaseBlock>(&progress)) return std::move(*arm);
       auto &input = std::get<BoundCase>(progress);
       if (allow_scope) {
         record_case_return(*selection.returned_by, std::move(input));
@@ -4296,6 +4306,7 @@ class BodyExtraction {
           if (const auto *ready = std::get_if<const CheckedOperation *>(&subject)) {
             auto progress = collect_case_statement(consumer, **ready, i + 1 == expr.children.size());
             if (auto *pending = std::get_if<PendingValue>(&progress)) pause->next = std::move(*pending);
+            else if (auto *arm = std::get_if<CaseBlock>(&progress)) pause->next = std::move(*arm);
             else {
               op = std::move(std::get<CheckedOperation>(progress));
               if (op.type == Type::never) break;
@@ -4376,7 +4387,8 @@ class BodyExtraction {
             }
           }
           std::optional<BoundOperand> value;
-          if (operand_statement(item)) value = bind_scalar_value(item, recipes);
+          if (operand_statement(item) || (!intermediate && scalar_operator(ungrouped_expression(item))))
+            value = bind_scalar_value(item, recipes);
           else if (auto call = scalar_invocation(item)) {
             require_executable_expression(item);
             value = bind_scalar_call(item, recipes, std::move(*call));
@@ -5034,10 +5046,10 @@ class BodyExtraction {
         return frame.collect_blocks();
       }
       const auto finish_case = [&](CaseProgress progress) -> BodyBinding {
-        if (auto *waiting = std::get_if<PendingValue>(&progress)) return frame.suspend_value(std::move(*waiting));
-        auto &end = std::get<CheckedOperation>(progress);
-        if (final || end.type == Type::never) return frame.collect_blocks(std::move(end));
-        return frame.collect_blocks();
+        std::optional<CheckedOperation> end;
+        if (auto waiting = frame.advance_case(std::move(progress), final, end))
+          return frame.suspend_value(std::move(*waiting));
+        return frame.collect_blocks(std::move(end));
       };
       if (const auto *selection = std::get_if<CompletedCaseSubject>(&applied)) {
         const auto &site = selection->selection.subject();
@@ -5226,6 +5238,32 @@ class BodyExtraction {
       enter_block(*condition.site->children[1], condition.discard_result, std::move(state));
     }
 
+    void enter_case_block(CaseBlock state) {
+      state.outer_return_operand = return_operand_;
+      if (state.statement.returned_by && !result_contract().type) return_operand_ = state.statement.site;
+      const auto &body = state.body();
+      // The header already owns its receiver scope. The ordinary block adds
+      // the body scope, and both survive an operand suspension in that body.
+      enter_block(body, false, std::move(state));
+    }
+
+    CaseProgress finish_case_block(CaseBlock state, const CheckedOperation &result, bool final) {
+      return_operand_ = state.outer_return_operand;
+      finish_case_body(state.scan, {std::move(state.header), ArmValue{result.type, result.view}});
+      return collect_case_arms(state.statement, std::move(state.scan), final);
+    }
+
+    std::optional<PendingValue> advance_case(CaseProgress progress, bool final, std::optional<CheckedOperation> &end) {
+      end.reset();
+      if (auto *pending = std::get_if<PendingValue>(&progress)) return std::move(*pending);
+      if (auto *arm = std::get_if<CaseBlock>(&progress)) enter_case_block(std::move(*arm));
+      else {
+        auto &result = std::get<CheckedOperation>(progress);
+        if (final || result.type == Type::never) end = std::move(result);
+      }
+      return {};
+    }
+
     std::optional<CheckedOperation> finish_conditional_block(ConditionalBlock state, const CheckedOperation &arm,
                                                             bool final) {
       const auto condition = state.statement;
@@ -5295,6 +5333,10 @@ class BodyExtraction {
             enter_conditional_block(*conditional);
             continue;
           }
+          if (auto *arm = std::get_if<CaseBlock>(&pause.next)) {
+            enter_case_block(std::move(*arm));
+            continue;
+          }
           if (const auto *range = std::get_if<RangeSite>(&pause.next)) {
             for (auto *wrapper = range->statement; wrapper != range->range; wrapper = wrapper->children.front().get())
               require_executable_expression(*wrapper);
@@ -5343,6 +5385,11 @@ class BodyExtraction {
         }
         const auto &parent = blocks_.back();
         const bool final = parent.next_statement == parent.block->children.size();
+        if (auto *arm = std::get_if<CaseBlock>(&finished.exit)) {
+          if (auto pending = advance_case(finish_case_block(std::move(*arm), result, final), final, end))
+            return suspend_value(std::move(*pending));
+          continue;
+        }
         end = finish_nested_block(finished, result, final);
         if (end && !final && end->type != Type::never) end.reset();
       }
