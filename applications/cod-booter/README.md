@@ -660,6 +660,8 @@ Both source commands check `NativeDeclarations.prepare_module_calls` through the
 
 The workspace contracts for `CaseSchemas.prepare_constructor_cases` and `DeclarationTypes.check_declared_expressions` also carry an initialized writable `UInt64` place for the first case site. The importer checks the scalar target and its owner alongside the table and diagnostic loans. The scalar place and diagnostic record can borrow from the same owner. The case contract uses the completed local control-transfer facts for the bare case break in `remember_case_constructor`.
 
+The source commands apply a completed workspace interface to the `collect_here_objects` call in `ModuleLowering`. It borrows the parse result and the readonly syntax and checking tables, writes the initialized `HereObjectSites` table, and returns an independent `UInt64`. The defining visit checks the body and entered dependencies before publishing, including the bounds and lexical allocation outcomes. Callers prepare their own loans under the actual owners and distinguish failures in operand preparation from failures after entry.
+
 On unchanged `ModuleGraph.cod`, both source commands check `prepare_module_calls`, `prepare_constructor_cases` and `check_declared_expressions`. The first remaining diagnostic is at the call to `NativeDiagnostics.report_graph_rejection` in `compile_graph_unit`. Its imported signature combines a writable diagnostic handle and run table, readonly source and path tables, and a nominal `CompilerStatus` result. Completion of the actual `@followDependency` body remains open.
 
 ### Readonly queries

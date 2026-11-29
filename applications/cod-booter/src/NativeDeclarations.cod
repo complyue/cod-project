@@ -3374,6 +3374,7 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
     val scalar_loans <- 0u64;
     val publication_signature <- false;
     val indexed_product_outputs <- false;
+    val row_plan <- false;
     val element <- 0u8;
     val previous_writable <- no_node();
     val adjacent_arrays <- false;
@@ -3392,6 +3393,10 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
             # under one owner. The result promises no particular field write.
             indexed_product_outputs <- result_kind == builtin_u64() && readonly_arrays != 0u64 &&
                 !reads_record && writable_arrays == 0u64 && writable_records == 2u64 && shared_product_owner;
+            # A planner can return a status or a site index while filling one
+            # finite-bits row table from its checked source workspaces.
+            row_plan <- result_kind == builtin_u64() && reads_record && readonly_arrays != 0u64 &&
+                writable_arrays == 1u64 && writable_record_array && writable_records == 0u64;
             # Member and schema validation give a Boolean with a report.
             # Member selection also writes product rows using source bytes.
             # Case preparation and expression checking also update an initialized first-site slot.
@@ -3408,7 +3413,7 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
             publication_signature <- (scalar_loans == 1u64 && result_kind == builtin_bool() && !reads_record &&
                 readonly_bytes && writable_arrays == 2u64 && writable_record_array && writable_records == 1u64 &&
                 (readonly_arrays == 5u64 || (readonly_arrays == 8u64 && writable_sum_array))) ||
-                (scalar_loans == 0u64 && (indexed_product_outputs || (published_result &&
+                (scalar_loans == 0u64 && (indexed_product_outputs || row_plan || (published_result &&
                 ((reads_record && readonly_arrays != 0u64 &&
                     ((writable_arrays == 0u64 && writable_records == 1u64) ||
                      (writable_arrays == 1u64 && writable_record_array && writable_records <= 1u64))) ||
