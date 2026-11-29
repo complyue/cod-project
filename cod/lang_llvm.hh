@@ -1196,9 +1196,9 @@ class LLVMEmission {
   }
   OwnedException construct_exception(const Expression &expr, size_t category) {
     const auto &fact = checked_.at(&expr);
-    std::vector<llvm::Value *> arguments;
+    std::vector<llvm::Value *> arguments, current_owners;
     if (fact.invokes_exception_initializer) {
-      arguments = prepare_arguments(expr);
+      arguments = prepare_arguments(expr, nullptr, &current_owners);
       if (!reachable()) return {};
     }
     llvm::Value *capacity = integer(COD_LANG_EXCEPTION_REGION_DEFAULT);
@@ -1232,12 +1232,12 @@ class LLVMEmission {
     return initialize_exception(expr.at, exception_layout(category), integer(category), origin,
                                 [&](llvm::StructType *layout, llvm::Value *payload, llvm::Value *region) {
       if (fact.invokes_exception_initializer) {
-        const auto method = program_->instances.at(*fact.callee).method;
+        const auto &instance = program_->instances.at(*fact.callee);
         const auto &fields = program_->schemas.at(*program_->exception_types.at(category).schema).fields;
         for (unsigned i = 0; i < fields.size(); ++i)
           arguments.push_back(pack_address(b_.CreateStructGEP(layout, payload, i)));
-        if (!fields.empty()) arguments.push_back(region);
-        propagate(invoke_prepared_native(methods_.at(method), arguments));
+        prepare_native_inputs(expr, fact, instance, arguments, current_owners, region);
+        propagate(invoke_prepared_native(methods_.at(instance.method), arguments));
         return;
       }
       for (const auto &initializer : expr.initializer_items()) {
@@ -1622,13 +1622,17 @@ class LLVMEmission {
   };
   void prepare_native_inputs(const Expression &expr, const CheckedOperation &invocation,
                              const CheckedInstance &instance, std::vector<llvm::Value *> &prepared,
-                             std::span<llvm::Value *const> current_owners) {
+                             std::span<llvm::Value *const> current_owners, llvm::Value *exception_region = nullptr) {
     const auto &layout = call_layouts_.at(instance.method);
     if (prepared.size() != layout.operands) throw std::logic_error("unchecked native call arity");
     const auto &definition = program_->methods[instance.method];
     for (const auto &[owner, input] : instance.frame.owners) {
-      if (definition.scope_inputs) {
-        prepared.push_back(owner_identity(invocation.owner_arguments.at(null_target - 1 - owner), expr.at));
+      const auto role = null_target - 1 - owner;
+      if (definition.exception_initializer && role == definition.source->owner_parameters.size()) {
+        if (!exception_region) throw std::logic_error("initializer lacks its prepared exception owner");
+        prepared.push_back(exception_region);
+      } else if (definition.scope_inputs && !definition.exception_initializer) {
+        prepared.push_back(owner_identity(invocation.owner_arguments.at(role), expr.at));
       } else {
         const auto operand = input.value();
         prepared.push_back(!current_owners.empty() && current_owners[operand]

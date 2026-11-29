@@ -244,7 +244,9 @@ class BodyExtraction {
     std::optional<size_t> fill;
   };
   struct ExceptionInitializerOperands {
+    std::vector<size_t> candidates, order;
     std::vector<BoundOperand> arguments;
+    std::optional<PreparedMethodLoans> prepared_loans;
     SymbolBindings supplied;
   };
   struct PendingFieldWrites {
@@ -1895,8 +1897,8 @@ class BodyExtraction {
       const auto first_parameters = first.input_parameters();
       const auto &roles = method.input_owners();
       const auto &first_roles = first.input_owners();
-      if (method.interpretation || method.scope_inputs || !method.type_parameters.empty() ||
-          !method.here.empty() || parameters.size() != method.parameters.size() ||
+      if (method.interpretation || (method.scope_inputs && !method.exception_initializer) ||
+          !method.type_parameters.empty() || !method.here.empty() || parameters.size() != method.parameters.size() ||
           roles.size() != first_roles.size()) return false;
       for (size_t i = 0; i < roles.size(); ++i)
         if (roles[i].root || roles[i].explicit_parameter || roles[i].read_only != first_roles[i].read_only)
@@ -1998,7 +2000,7 @@ class BodyExtraction {
       if (candidates.empty()) fail(expr.at, "no applicable method for " + call_name());
       const auto &first = definition(candidates.front());
       for (const auto id : std::span(candidates).subspan(1))
-        expect(first.exception_initializer || fixed_overload_inputs(extraction, definition(id), first), expr.at,
+        expect(fixed_overload_inputs(extraction, definition(id), first), expr.at,
                "seed needs possibly applicable overloads with common input modes, access and owner roles");
       for (const bool widening : {false, true}) {
         std::vector<size_t> applicable;
@@ -3440,32 +3442,18 @@ class BodyExtraction {
       return &type->second;
     }
 
-    template<typename Read>
-    static CompletedOperand complete_exception_initializer(const BodyExtraction &extraction, const Expression &expr,
-                                                             CheckedOperation op, const ExceptionInitializerOperands &input,
-                                                             Read read) {
-      const auto &program = extraction.declarations_.declarations_;
-      const auto &constructors = program.exception_initializers.at(op.operand_type.identity);
+    ExceptionInitializerOperands plan_exception_initializer(const Expression &expr, const Type &type) const {
+      const auto family = declarations().exception_initializers.find(type.identity);
+      if (family == declarations().exception_initializers.end())
+        fail(expr.at, "no constructor declared for " + declarations().exception_display_name(
+            type.identity, expr.annotation ? expr.annotation->name : expr.text));
+      const auto &constructors = family->second;
       const auto written = expr.initializer_items();
-      auto &sources = op.argument_sources.emplace();
-      std::vector<Type> types;
-      for (size_t i = 0; i < input.arguments.size(); ++i) {
-        const auto &source = written_argument(*written[i]);
-        const auto &actual = read(input.arguments[i]);
-        types.push_back(actual.type);
-        sources.push_back(&source);
-        if (actual.type == Type::never) {
-          for (const auto &type : types) op.arguments.push_back({ArgumentMode::value, type});
-          return {abrupt_place(std::move(op))};
-        }
-      }
-
-      std::vector<size_t> candidates;
-      std::vector<size_t> order;
+      ExceptionInitializerOperands input;
       for (const auto id : constructors) {
-        const auto &method = extraction.declarations_.method(id);
+        const auto &method = extraction_.method(id);
         const auto formals = method.input_parameters();
-        if (formals.size() != sources.size()) continue;
+        if (formals.size() != written.size()) continue;
         std::vector<size_t> positions;
         std::vector<bool> used(formals.size());
         bool reordered = false;
@@ -3480,35 +3468,121 @@ class BodyExtraction {
           used[index] = true;
           positions.push_back(index);
         }
-        if (positions.size() != sources.size()) continue;
-        if (candidates.empty()) order = std::move(positions);
-        else expect(order == positions, expr.at, "seed needs common argument positions for constructor overloads");
-        candidates.push_back(id);
+        if (positions.size() != written.size()) continue;
+        if (input.candidates.empty()) input.order = std::move(positions);
+        else expect(input.order == positions, expr.at, "seed needs common argument positions for constructor overloads");
+        input.candidates.push_back(id);
       }
       const auto first = constructors.front();
-      if (candidates.empty())
-        fail(expr.at, "no initializer matches the written arguments for " + overload_name(expr, extraction.method(first)));
+      if (input.candidates.empty())
+        fail(expr.at, "no initializer matches the written arguments for " + overload_name(expr, extraction_.method(first)));
 
+      const auto &exemplar = extraction_.method(input.candidates.front());
+      const auto formals = exemplar.input_parameters();
+      const auto has_loans = [&](size_t id) {
+        return std::ranges::any_of(extraction_.method(id).input_parameters(), [](const auto &parameter) {
+          return argument_mode(parameter) != ArgumentMode::value;
+        });
+      };
+      if (std::ranges::any_of(input.candidates, has_loans)) {
+        for (const auto id : input.candidates) {
+          const auto &method = extraction_.method(id);
+          expect(fixed_overload_inputs(extraction_, method, exemplar), expr.at,
+                 "seed needs common input modes, access and owner roles for constructor loans");
+          for (size_t i = 0; i < formals.size(); ++i)
+            if (argument_mode(formals[i]) != ArgumentMode::value)
+              expect(exemplar.parameters[i] == method.parameters[i], expr.at,
+                     "seed needs one declared loan type per position in a constructor overload set");
+        }
+        input.prepared_loans.emplace().arguments.resize(formals.size());
+      }
+      return input;
+    }
+
+    bool prepare_exception_initializer(const Expression &expr, ConstructionBinding *binding,
+                                       ExceptionInitializerOperands &call) {
+      const auto &exemplar = extraction_.method(call.candidates.front());
+      const auto written = expr.initializer_items();
+      auto *loans = call.prepared_loans ? &*call.prepared_loans : nullptr;
+      for (size_t index = 0; index < written.size(); ++index) {
+        const auto &item = *written[index];
+        expect(item.kind != Kind::named_argument || item.children.size() == 1, item.at,
+               "seed needs a written constructor argument");
+        const auto &input = written_argument(item);
+        require_executable_expression(input);
+        const auto ordinal = call.order[index];
+        if (loans && argument_mode(exemplar.input_parameters()[ordinal]) != ArgumentMode::value) {
+          const auto &operand = ordinary_operand(input);
+          call.arguments.push_back(&operand);
+          if (operand.type == Type::never) return false;
+          loans->arguments[ordinal] = bind_ordinary_argument(exemplar, ordinal, input, operand,
+              call.candidates.size() == 1, false, false, loans->loans);
+        } else {
+          auto bound = binding ? bind_scalar_value(input, binding->recipes) : BoundOperand{&extract(input)};
+          call.arguments.push_back(bound);
+          if (const auto *known = std::get_if<const CheckedOperation *>(&bound); known && (*known)->type == Type::never)
+            return false;
+        }
+      }
+      if (loans) loans->allocators = call_allocators(exemplar, loans->loans);
+      return true;
+    }
+
+    template<typename Read>
+    static CompletedOperand complete_exception_initializer(const BodyExtraction &extraction, const Expression &expr,
+                                                             CheckedOperation op, const ExceptionInitializerOperands &input,
+                                                             Read read) {
+      const auto written = expr.initializer_items();
+      const auto loan_at = [&](size_t ordinal) -> const CheckedArgument * {
+        if (!input.prepared_loans) return nullptr;
+        const auto &loan = input.prepared_loans->arguments[ordinal];
+        return loan ? &*loan : nullptr;
+      };
+      auto &sources = op.argument_sources.emplace();
+      std::vector<Type> types;
+      for (size_t i = 0; i < input.arguments.size(); ++i) {
+        const auto &actual = read(input.arguments[i]);
+        types.push_back(actual.type);
+        sources.push_back(&written_argument(*written[i]));
+        if (actual.type == Type::never) {
+          for (size_t before = 0; before < types.size(); ++before) {
+            if (const auto *loan = loan_at(input.order[before])) op.arguments.push_back(*loan);
+            else op.arguments.push_back({ArgumentMode::value, types[before]});
+          }
+          return {abrupt_place(std::move(op))};
+        }
+      }
+
+      auto candidates = input.candidates;
       std::vector<Type> by_formal(types.size());
       std::vector<const Expression *> operands(types.size());
-      for (size_t i = 0; i < order.size(); ++i) {
-        const auto ordinal = order[i];
+      for (size_t i = 0; i < input.order.size(); ++i) {
+        const auto ordinal = input.order[i];
         operands[ordinal] = sources[i];
+        if (const auto *loan = loan_at(ordinal)) {
+          by_formal[ordinal] = loan->type;
+          continue;
+        }
         by_formal[ordinal] = types[i];
         if (candidates.size() > 1 && bare_numeric_argument(*sources[i]))
           expect(std::ranges::all_of(candidates, [&](size_t id) {
             return extraction.method(id).parameters[ordinal] == types[i];
           }), sources[i]->at, "seed needs completed numeric literal dispatch for this argument");
       }
-      const auto selected = candidates.size() == 1 ? candidates.front()
+      const auto first = candidates.front();
+      const auto selected = candidates.size() == 1 ? first
           : rank_overload(extraction, expr, first, std::move(candidates), by_formal);
       const auto &target = extraction.method(selected);
-      for (size_t i = 0; i < order.size(); ++i) {
-        takes_value(read(input.arguments[i]), target.parameters[order[i]], sources[i]->at);
+      for (size_t i = 0; i < input.order.size(); ++i) {
+        const auto ordinal = input.order[i];
+        if (!loan_at(ordinal)) takes_value(read(input.arguments[i]), target.parameters[ordinal], sources[i]->at);
       }
-      if (!std::ranges::is_sorted(order)) op.argument_order = std::move(order);
+      if (!std::ranges::is_sorted(input.order)) op.argument_order = input.order;
       sources = std::move(operands);
-      for (const auto &type : target.parameters) op.arguments.push_back({ArgumentMode::value, type});
+      for (size_t i = 0; i < target.parameters.size(); ++i) {
+        if (const auto *loan = loan_at(i)) op.arguments.push_back(*loan);
+        else op.arguments.push_back({ArgumentMode::value, target.parameters[i]});
+      }
       return {std::move(op), selected};
     }
 
@@ -3520,6 +3594,7 @@ class BodyExtraction {
       if (completed.method && operation.type != Type::never) {
         const auto callee = extraction.demand_body(*completed.method, expr.at);
         BoundCall edge{&expr, callee, {}};
+        if (input.prepared_loans) edge.owners = input.prepared_loans->allocators;
         edge.supplied = input.supplied;
         body.calls.push_back(std::move(edge));
         operation.callee = callee;
@@ -3562,7 +3637,7 @@ class BodyExtraction {
       op.invokes_exception_initializer = invokes_initializer;
       std::optional<ExceptionInitializerOperands> initializer;
       const auto before = binding ? binding->recipes.size() : 0;
-      if (invokes_initializer) initializer.emplace();
+      if (invokes_initializer) initializer = plan_exception_initializer(expr, type);
       const auto finish = [&](bool completes) {
         if (initializer) {
           initializer->supplied = supplied_;
@@ -3584,21 +3659,7 @@ class BodyExtraction {
         return std::move(op);
       };
 
-      if (initializer) {
-        const auto selected = declarations().exception_initializers.find(type.identity);
-        if (selected == declarations().exception_initializers.end())
-          fail(expr.at, "no constructor declared for " + declarations().exception_display_name(
-              type.identity, plain_initializer ? expr.text : expr.annotation->name));
-        for (const auto &item : expr.initializer_items()) {
-          expect(item->kind != Kind::named_argument || item->children.size() == 1, item->at,
-                 "seed needs a written scalar constructor argument");
-          const auto &input = written_argument(*item);
-          auto bound = binding ? bind_scalar_value(input, binding->recipes) : BoundOperand{&extract(input)};
-          initializer->arguments.push_back(bound);
-          if (const auto *known = std::get_if<const CheckedOperation *>(&bound); known && (*known)->type == Type::never)
-            return finish(false);
-        }
-      }
+      if (initializer && !prepare_exception_initializer(expr, binding, *initializer)) return finish(false);
 
       if (yields_owner) {
         if (expr.exception_placement == Placement::cause) {
@@ -5937,7 +5998,7 @@ class BodyExtraction {
           const auto &fields = declarations().schemas.at(*declarations().exception_types.at(*initializer).schema).fields;
           for (const auto &field : fields) {
             auto input = *field.source;
-            input.owner = method_->input_owners().front().name;
+            input.owner = method_->input_owners().back().name;
             input.declaration_kind = "ref";
             input.fixed_binding = true;
             bind_input(input, field.type);

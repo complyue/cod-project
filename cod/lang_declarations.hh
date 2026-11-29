@@ -923,7 +923,7 @@ class ModuleBinder {
     const auto &schema = scalar_exception_schema(program_, type, form.at);
     if (schema.source->at.source != form.at.source || form.c_linkage || form.exporting || !form.body ||
         form.result_type || !form.result_owner.empty() || !form.type_parameters.empty() ||
-        !form.owner_parameters.empty() || form.explicit_captures || form.conversion ||
+        form.explicit_captures || form.conversion ||
         form.kind != Form::Kind::function)
       implementation_gap(form.at, "exception initializer outside the local fixed function profile");
 
@@ -933,15 +933,13 @@ class ModuleBinder {
     method.definition = program_.methods.size();
     method.exception_initializer = type.identity;
     method.result.type = Type::void_type;
-    if (!schema.fields.empty()) {
-      auto &inputs = method.scope_inputs.emplace();
-      inputs.parameters = form.parameters;
-      // This role carries the actual destination owner. The initializer has
-      // no independently named allocator role in this profile.
-      inputs.owners.push_back({"$exception", {}, form.at, false, true});
-    }
-
     std::set<std::string> names;
+    std::map<std::string, bool> supplied_owners;
+    for (const auto &owner : form.owner_parameters) {
+      if (owner.root || owner.explicit_parameter)
+        implementation_gap(owner.at, "exception initializer requires ordinary owner roles for its arguments");
+      if (!names.insert(owner.name).second) fail(owner.at, "duplicate initializer owner name");
+    }
     for (const auto &field : schema.fields) {
       if (readonly_field(field))
         implementation_gap(field.source->at, "a readonly field in a business exception constructor");
@@ -949,12 +947,36 @@ class ModuleBinder {
     }
     for (const auto &parameter : form.parameters) {
       auto argument = resolve_type(parameter.type);
+      const auto mode = argument_mode(parameter);
+      const bool loan = mode == ArgumentMode::borrowed_ref || mode == ArgumentMode::borrowed_read ||
+                        mode == ArgumentMode::borrowed_ptr;
+      const bool loan_type = scalar_type(argument) || argument.kind == Type::array ||
+          (inline_aggregate_type(argument) && program_.bits_payload(argument)) ||
+          (text_type(argument) && mode == ArgumentMode::borrowed_ref && parameter.read_only);
       if (parameter.here || parameter.variadic || parameter.automatic_conversion || parameter.not_init_ref ||
-          parameter.selects_caller_place() || argument_mode(parameter) != ArgumentMode::value || !scalar_type(argument))
-        implementation_gap(parameter.at, "exception initializer argument outside the fixed scalar value profile");
+          parameter.selects_caller_place() || !(mode == ArgumentMode::value ? scalar_type(argument) : loan && loan_type))
+        implementation_gap(parameter.at, "exception initializer needs a fixed scalar input or an admitted ordinary loan");
+      if (loan) {
+        if (std::ranges::find(form.owner_parameters, parameter.owner, &OwnerParameter::name) == form.owner_parameters.end())
+          fail(parameter.at, "unknown parameter owner '" + parameter.owner + "'");
+        supplied_owners[parameter.owner] |= !parameter.read_only;
+      }
       if (!names.insert(parameter.name).second)
         fail(parameter.at, "duplicate initializer input or field name '" + parameter.name + "'");
       method.parameters.push_back(std::move(argument));
+    }
+    for (const auto &owner : form.owner_parameters) {
+      const auto actual = supplied_owners.find(owner.name);
+      if (actual == supplied_owners.end()) fail(owner.at, "initializer owner requires an input loan");
+      if (!owner.read_only && !actual->second)
+        fail(owner.at, "readonly inputs require 'const owner " + owner.name + "'");
+    }
+    if (!schema.fields.empty()) {
+      auto &inputs = method.scope_inputs.emplace();
+      inputs.parameters = form.parameters;
+      inputs.owners = form.owner_parameters;
+      // The exception region is independent of every declared input role.
+      inputs.owners.push_back({"$exception", {}, form.at, false, true});
     }
     for (const auto &written : form.throws_types) {
       const auto failure = resolve_type(written);
@@ -964,7 +986,9 @@ class ModuleBinder {
 
     auto &initializers = program_.exception_initializers[type.identity];
     if (std::ranges::any_of(initializers, [&](size_t previous) {
-          return program_.methods[previous].parameters == method.parameters;
+          const auto &other = program_.methods[previous];
+          return implies(method, other) && implies(other, method) && same_access(method, other) &&
+                 implies_owners(method, other) && implies_owners(other, method);
         }))
       fail(form.at, "duplicate initializer signature for '" + form.name + "'");
     initializers.push_back(program_.methods.size());
