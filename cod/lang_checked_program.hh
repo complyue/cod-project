@@ -209,8 +209,9 @@ struct CheckedOperation {
   bool mixed_view = false;
   bool scalar_value_join = false;
   bool borrowed_result = false;
-  // The result protocol delivers independent aggregate backing on success.
-  bool aggregate_value = false;
+  // The selected result contract supplies this layout even if preparation exits.
+  bool independent_bits_result = false;
+  bool aggregate_value() const { return independent_bits_result && inline_aggregate_type(operand_type); }
   BuiltinOperation builtin = BuiltinOperation::none;
   std::string builtin_name; // Selected eager operation, independent of source spelling.
   std::vector<CheckedArgument> arguments;

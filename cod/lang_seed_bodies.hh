@@ -1362,8 +1362,8 @@ class BodyExtraction {
       result.read_only = source.read_only;
       result.fixed_binding = source.fixed_binding;
       result.view = source.view;
-      result.aggregate_value = source.aggregate_value;
-      if (source.aggregate_value) result.operand_type = source.operand_type;
+      result.independent_bits_result = source.independent_bits_result;
+      if (source.independent_bits_result) result.operand_type = source.operand_type;
       result.nullable_view = source.nullable_view;
       result.mixed_view = source.mixed_view;
       result.indexed_target = source.indexed_target;
@@ -1393,7 +1393,7 @@ class BodyExtraction {
     static void takes_payload(const CheckedProgram &program, const CheckedOperation &value, const Type &to,
                               const Location &at) {
       bits_payload_type(program, value.type, to, at);
-      expect(!inline_aggregate_type(to) || value.view || value.aggregate_value, at,
+      expect(!inline_aggregate_type(to) || value.view || value.aggregate_value(), at,
              "seed needs a complete aggregate source for bits transfer");
     }
 
@@ -1552,10 +1552,7 @@ class BodyExtraction {
              expr.at, "here call requires an argument for every declared offer");
       CheckedOperation operation;
       operation.type = formal.contract->result.type;
-      if (formal.contract->result.mode == ArgumentMode::value && inline_aggregate_type(operation.type)) {
-        operation.aggregate_value = true;
-        operation.operand_type = operation.type;
-      }
+      if (formal.contract->result.mode == ArgumentMode::value) bind_bits_result(operation.type, operation);
       operation.invokes_here = formal.slot;
       operation.owner_arguments = formal.offer_owners;
       if (formal.result_owner) {
@@ -1731,15 +1728,24 @@ class BodyExtraction {
       return {};
     }
 
+    static CheckedOperation abrupt_bits_result(const Type &type) {
+      CheckedOperation operation;
+      operation.type = Type::never;
+      operation.operand_type = type;
+      operation.independent_bits_result = true;
+      return operation;
+    }
+
     static CheckedOperation logical_operation(const Expression &expr, const Type &left, const Type &right) {
       expect(left == Type::never || (left == Type::boolean && (right == Type::boolean || right == Type::never)),
              expr.at, "logical operations require Boolean inputs");
-      CheckedOperation op;
-      op.type = left;
       // Preserve the Boolean skip path unless a written literal requires the
       // right operand. An always-abrupt test supplies no conditional successor.
-      if (right == Type::never && boolean_literal(*expr.children.front()) == (expr.text == "&&"))
-        op.type = Type::never;
+      if (left == Type::never ||
+          (right == Type::never && boolean_literal(*expr.children.front()) == (expr.text == "&&")))
+        return abrupt_bits_result(Type::boolean);
+      CheckedOperation op;
+      op.type = Type::boolean;
       return op;
     }
 
@@ -1747,7 +1753,7 @@ class BodyExtraction {
       if (short_circuit(expr)) {
         expect(expr.children.size() == 2, expr.at, "logical operations require two inputs");
         const auto &left = operand(expr, 0);
-        if (left.type == Type::never) return operand_result(left);
+        if (left.type == Type::never) return abrupt_bits_result(Type::boolean);
         auto after_left = supplied_;
         const auto &right = operand(expr, 1);
         supplied_ = std::move(after_left);
@@ -1767,9 +1773,11 @@ class BodyExtraction {
     static CheckedOperation scalar_operation(const Expression &expr, const std::vector<Type> &types) {
       const auto types_resolved = eager_types(expr.text, types);
       if (!types_resolved.error.empty()) fail(expr.at, types_resolved.error);
-      CheckedOperation op;
-      op.type = types_resolved.result;
-      op.operand_type = types_resolved.operand;
+      auto op = types_resolved.completes ? CheckedOperation{} : abrupt_bits_result(types_resolved.result);
+      if (types_resolved.completes) {
+        op.type = types_resolved.result;
+        op.operand_type = types_resolved.operand;
+      }
       op.builtin = types_resolved.unary ? BuiltinOperation::unary : BuiltinOperation::binary;
       op.builtin_name = expr.text;
       return op;
@@ -2541,17 +2549,20 @@ class BodyExtraction {
       return op;
     }
 
-    static void bind_aggregate_result(const ResultContract &result, CheckedOperation &operation) {
-      if (!result.aggregate_value()) return;
-      operation.aggregate_value = true;
-      // Reservation can still need the declared layout when preparation always exits.
-      operation.operand_type = *result.type;
+    static void bind_bits_result(const Type &type, CheckedOperation &operation) {
+      if (!scalar_type(type) && !inline_aggregate_type(type)) return;
+      operation.independent_bits_result = true;
+      operation.operand_type = type;
+    }
+
+    static void bind_bits_result(const ResultContract &result, CheckedOperation &operation) {
+      if (result.mode == ResultMode::value && result.type) bind_bits_result(*result.type, operation);
     }
 
     static void bind_ordinary_result(const CheckedMethod &target, const OrdinaryLoans &loans,
                                      size_t symbols, const Location &at, CheckedOperation &op) {
       op.type = *target.result.type;
-      bind_aggregate_result(target.result, op);
+      bind_bits_result(target.result, op);
       op.owns_exception_result = target.result.owns_exception();
       if (op.owns_exception_result) op.read_only = target.result.read_only;
       if (!target.result.borrowed()) return;
@@ -2663,7 +2674,7 @@ class BodyExtraction {
           ordinary_reference(parameters[i], source, arg);
           CheckedOperation prefix;
           prefix.type = Type::never;
-          bind_aggregate_result(target.result, prefix);
+          bind_bits_result(target.result, prefix);
           prefix.argument_sources.emplace();
           for (size_t reached = 0; reached <= written; ++reached) {
             const auto ordinal = op.argument_order.empty() ? reached : op.argument_order[reached];
@@ -4025,20 +4036,24 @@ class BodyExtraction {
       return operand(expr, 0);
     }
 
-    CheckedOperation materialize_aggregate_reference(const Expression &expr, const CheckedOperation &source,
-                                                     const Type &type, bool fixed) {
+    CheckedOperation materialize_bits_reference(const Expression &expr, const CheckedOperation &source,
+                                                const Type &type, bool fixed) {
       expect(expr.binding == "=" && !expr.receiving && !supplied_group(), expr.at,
-             "seed needs an ordinary reference declaration for this aggregate result");
+             "seed needs an ordinary reference declaration for this bits initializer");
       const bool abrupt = source.type == Type::never;
-      bits_payload_type(declarations(), abrupt ? source.operand_type : source.type, type, expr.children.front()->at);
+      const auto &source_type = abrupt ? source.operand_type : source.type;
       const auto owner = named_owner(expr.owner_name, expr.at, false, true);
+      if (source_type == Type::never) {
+        if (!owner) return abrupt_place();
+        expect(scalar_type(type), expr.at, "fresh reference reservation needs a declared scalar destination");
+      } else bits_payload_type(declarations(), source_type, type, expr.children.front()->at);
       CheckedOperation operation;
       operation.type = abrupt ? Type{Type::never} : type;
       operation.operand_type = type;
       if (owner) {
         operation.extent_allocator = allocator_for(owner);
         expect(operation.extent_allocator.has_value(), expr.at,
-               "fresh aggregate reference initialization needs writable allocation access");
+               "fresh reference initialization needs writable allocation access");
         const auto &allocator = *operation.extent_allocator;
         if (allocator.kind == Allocator::input) body_.allocations.insert(allocator.place);
       }
@@ -4066,12 +4081,12 @@ class BodyExtraction {
       if (!initial && !scope_value)
         initial = !value && (!expr.owner_name.empty() || destination)
             ? &contextual_initializer(input, expr.owner_name, destination) : &operand(expr, 0);
-      const bool aggregate_reference = !value && initial && initial->aggregate_value;
-      if (initial && initial->type == Type::never && !aggregate_reference) return operand_result(*initial);
+      const bool fresh_reference = !value && initial && !initial->view &&
+          (scalar_type(initial->type) || initial->independent_bits_result);
+      if (initial && initial->type == Type::never && !fresh_reference) return operand_result(*initial);
       const auto type = destination ? *destination :
           expr.annotation ? resolve_annotation(*expr.annotation, expr.at) :
-          aggregate_reference ? initial->operand_type : initial->type;
-      if (aggregate_reference) return materialize_aggregate_reference(expr, *initial, type, fixed);
+          initial->type == Type::never ? initial->operand_type : initial->type;
       const bool receiving = bool(expr.receiving);
       if (value && initial && scalar_type(initial->type) && input.kind == Kind::make_object &&
           !input.initializer_block && !input.constructor_arguments) {
@@ -4091,17 +4106,7 @@ class BodyExtraction {
                "seed needs a new ref control in a single-brace group for scalar materialization");
         return materialize_here_scalar(expr, *initial, type, fixed);
       }
-      if (!value && !initial->view && scalar_type(initial->type)) {
-        expect(!receiving && !supplied_group() && (expr.owner_name.empty() || expr.owner_name == "here"),
-               expr.at, "fresh scalar reference initialization needs the enclosing lexical owner");
-        takes_value(*initial, type, input.at);
-        const auto local = declare(expr.at, expr.text, type, false, expr.read_only, fixed, 0);
-        body_.instance.bindings.at(local.binding).nullable = nullable;
-        auto op = local_declaration(type, local, false);
-        op.place = storage(expr.text, type, 0, expr.read_only, false, local.binding);
-        op.view = false;
-        return op;
-      }
+      if (fresh_reference) return materialize_bits_reference(expr, *initial, type, fixed);
       const bool null = initial && initial->type == Type::null_ref;
       if (!value && type != initial->type && !widens_text(initial->type, type) && !(nullable && null))
         fail(expr.at, "reference initializer does not match the declared target type");
@@ -4775,9 +4780,10 @@ class BodyExtraction {
 
     static CheckedOperation finish_membership(const CheckedProgram &program, const Expression &expr,
                                               const MembershipTarget &target, const CheckedOperation &source) {
+      if (source.type == Type::never) return abrupt_bits_result(Type::boolean);
       CheckedOperation op;
-      op.type = source.type == Type::never ? Type::never : Type::boolean;
-      if (source.type == Type::never || source.type == Type::null_ref) return op;
+      op.type = Type::boolean;
+      if (source.type == Type::null_ref) return op;
       const auto &type = source.type;
       expect(!source.mixed_view && (scalar_type(type) || inline_aggregate_type(type) ||
              type.kind == Type::array || text_type(type)), expr.at,
@@ -4822,6 +4828,7 @@ class BodyExtraction {
       } else {
         op.type = prepare(*expr.children[1]) ? Type::boolean : Type::never;
       }
+      if (op.type == Type::never) bind_bits_result(Type::boolean, op);
       return op;
     }
 
@@ -4830,6 +4837,7 @@ class BodyExtraction {
       CheckedOperation op;
       const bool abrupt = selected.type == Type::never;
       op.type = abrupt ? Type::never : Type::boolean;
+      if (abrupt) bind_bits_result(Type::boolean, op);
       op.builtin = BuiltinOperation::null_test;
       op.argument_sources.emplace(1, &input);
       op.arguments.push_back({abrupt ? ArgumentMode::value : ArgumentMode::borrowed_ptr, selected.type});
@@ -5028,6 +5036,7 @@ class BodyExtraction {
       if (source.type != type && source.type != Type::never)
         fail(expr.at, "type assertion cannot match enum '" + type.name + "'");
       auto op = source;
+      if (op.type == Type::never && op.independent_bits_result) bind_bits_result(type, op);
       op.enum_assertion = true;
       op.enum_literal = op.enum_decode = false;
       return op;
@@ -5144,7 +5153,7 @@ class BodyExtraction {
       const auto text_placement = declarations().text_sum(subject.type) && subject.view && subject.owners.size() == 1
           ? owner_placement(*subject.owners.begin()) : std::nullopt;
       const bool sum = text_placement || (subject.type.kind == Type::sum && declarations().bits_payload(subject.type) &&
-          (subject.view || subject.aggregate_value));
+          (subject.view || subject.aggregate_value()));
       const bool enumeration = subject.type.kind == Type::enumeration;
       const bool borrowed = subject.view && (text_placement || declarations().bits_payload(subject.type) ||
           (subject.owners.size() == 1 && (subject.type.kind == Type::array ||
@@ -5723,7 +5732,7 @@ class BodyExtraction {
       const OrdinaryLoans no_loans;
       if (abrupt) {
         operation.type = Type::never;
-        bind_aggregate_result(selected.result, operation);
+        bind_bits_result(selected.result, operation);
         operation.argument_sources.emplace();
         for (size_t i = 0; i < types.size(); ++i) operation.argument_sources->push_back(expr.children[i].get());
       } else {
@@ -5944,7 +5953,7 @@ class BodyExtraction {
         operands.inputs[0] = bind_scalar_value(*expr.children[0], recipes);
         if (const auto *left = std::get_if<const CheckedOperation *>(&operands.inputs[0]);
             left && (*left)->type == Type::never)
-          return &remember(expr, operand_result(**left));
+          return &remember(expr, abrupt_bits_result(Type::boolean));
         auto after_left = supplied_;
         operands.inputs[1] = bind_scalar_value(*expr.children[1], recipes);
         // A possible right operand cannot supply a binding after the join.

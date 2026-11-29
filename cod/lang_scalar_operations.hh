@@ -11,7 +11,7 @@ namespace cod::language {
 
 struct EagerTypes {
   Type result, operand;
-  bool unary = false, failing = false;
+  bool unary = false, completes = true;
   std::string error;
 };
 inline std::optional<Type> common_value_type(const std::vector<Type> &values) {
@@ -38,22 +38,29 @@ inline EagerTypes eager_types(std::string_view name, const std::vector<Type> &ar
   types.unary = arguments.size() == 1 && (name == "+" || name == "-" || name == "!");
   const auto error = [&](const std::string &message) { types.error = message; return types; };
   if (!types.unary && (arguments.size() != 2 || name == "!")) return error("builtin operator argument count does not match");
-  const bool completes = std::none_of(arguments.begin(), arguments.end(), [](const Type &type) { return type == Type::never; });
+  types.completes = std::ranges::none_of(arguments, [](const Type &type) { return type == Type::never; });
   if (types.unary) {
     const auto &argument = arguments.front();
-    if (!completes) { types.result = types.operand = Type::never; return types; }
+    if (!types.completes) {
+      types.operand = Type::never;
+      types.result = name == "!" ? Type::boolean : Type::never;
+      return types;
+    }
     if (name == "!") {
       if (argument != Type::boolean) return error("logical negation requires bool");
     } else if (argument != Type::integer && !(name == "-" && floating(argument)))
       return error("numeric unary operation requires Int64, or floating point for negation");
     types.result = types.operand = argument;
-    types.failing = name == "-" && argument == Type::integer;
   } else {
     const bool equality = name == "==" || name == "!=";
     const bool comparison = equality || name == "<" || name == ">" || name == "<=" || name == ">=";
     std::vector<Type> values;
     for (const auto &type : arguments) if (type != Type::never) values.push_back(type);
-    if (values.empty()) { types.result = types.operand = Type::never; return types; }
+    if (values.empty()) {
+      types.operand = Type::never;
+      types.result = comparison ? Type::boolean : Type::never;
+      return types;
+    }
     if (equality && (values.front() == Type::boolean || values.front().kind == Type::enumeration) &&
         std::ranges::all_of(values, [&](const auto &type) { return type == values.front(); })) types.operand = values.front();
     else if (comparison && values.size() == 2 && supplies_enum_code(values[0], values[1])) types.operand = values[1];
@@ -64,8 +71,7 @@ inline EagerTypes eager_types(std::string_view name, const std::vector<Type> &ar
       else return error("numeric operands have no lossless common type");
       if (name == "%" && floating(types.operand)) return error("remainder requires integer operands");
     }
-    types.result = !completes ? Type{Type::never} : comparison ? Type{Type::boolean} : types.operand;
-    types.failing = completes && !comparison && integral(types.operand);
+    types.result = comparison ? Type{Type::boolean} : types.operand;
   }
   return types;
 }
