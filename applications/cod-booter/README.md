@@ -672,7 +672,11 @@ Both source commands read the completed `DeclarationDemand.discover_declaration_
 
 Both source commands check the imported `collect_text_outcomes` workspace interface. The defining body projects exit flags from the selected method row into the initialized `ScopedTextOutcomes` table. The same workspace matching applies to the checked predicate, routine and writer completion calls. The caller retains the nominal arrays and actual owners for the mutable view and exit tables and for the scoped routine contract and report.
 
-The unchanged booter entry passes `compile_bound_commands` in `ModuleGraph.compile_graph_unit` on both source commands. In `check_graph_exception_body` it passes declaration demand, operand checking and text outcome collection. The first remaining diagnostic is at the intervening `check_exception_construction` import. Completion of the actual `@followDependency` body remains open.
+The named-exception construction checker publishes an ordinary procedure interface after checking the construction and completing its reached effects. That interface carries the readonly syntax and schema inputs, the writable `ExceptionConstructionFacts` table, and the initialized diagnostic record. An imported procedure whose scoped exits are still open prevents publication. The caller retains ordinary procedure permissions and checks both writable destinations before entry.
+
+The array completion loop uses completed interfaces for indexed updates to `SuppliedViews`. A completed reader or enum-byte outcome goes to its selected row. A slot failure record is copied into an available row and an occupied row keeps its previous value when the update returns false.
+
+Both source commands on the unchanged booter entry check `compile_bound_commands` and the full `check_graph_exception_body` routine. The next diagnostic is at the `stage_closed_type` import in `prepare_generic_constructions`. Completion of the actual `@followDependency` body remains open.
 
 ### Readonly queries
 

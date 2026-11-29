@@ -2,7 +2,7 @@ using "./Deque.cod" { deque, push_back, pop_back };
 using "./CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { BitsConstruction, FixedReferenceRecordConstruction,
     LexicalProductReference, LexicalSumReference, LexicalSumRebind } };
 using "./ParserStorage.cod" {
-    CallableSites, inspect_callable, is_scope_block, inspect_invocation, DirectCallSites,
+    CallableSites, inspect_callable, is_function, is_scope_block, inspect_invocation, DirectCallSites,
     InvocationSyntax { OrdinaryInvocation }, CallableSyntax { ModuleCallable }, LocalMode { ValueLocal, ReferenceLocal },
     SignatureSites, inspect_signature, find_signature_clause, SignatureSyntax { SignatureHead },
     first_sequence_entry, inspect_sequence_entry, SequenceEntry, SequenceSyntax { ArgumentSequence, FormalSequence },
@@ -39,12 +39,15 @@ using "./NameResolution.cod" { NameBindings, NameWork, callable_binding, formal_
 using "./NativeDeclarations.cod" {
     SuppliedViews, forwarded_predicate_call,
     SuppliedView { ReadonlyTextPredicate, ReadonlyTextPredicateBody, CheckedReadonlyReader, CheckedProductWriter,
-        CheckedAggregateWriter, CheckedScalarPredicate, CheckedScalarFunction, CheckedParserWriter, CheckedWorkspaceWriter, CheckedArrayInspector, CheckedArrayProcedure, PreparedArrayProcedure, PreparedArrayConstruction, EmptySumArrayFill, PreparedGenericConstruction, BoundGenericCall, PreparedSynchronousHere, CheckedTextWriterMethod }
+        CheckedAggregateWriter, CheckedScalarPredicate, CheckedScalarFunction, CheckedParserWriter, CheckedWorkspaceWriter,
+        CheckedWorkspaceWriterCall, CheckedArrayInspector, CheckedArrayProcedure, PreparedArrayProcedure, PreparedArrayConstruction,
+        EmptySumArrayFill, PreparedGenericConstruction, BoundGenericCall, PreparedSynchronousHere, CheckedTextWriterMethod }
 };
 using "./OperandChecking.cod" { OperandFacts, scalar_bool, ScopedTextOutcomes };
 using "./CompletionChecking.cod" { CompletionSites, can_continue };
 using "./ModuleExportStorage.cod" {
-    enum_type, ScopedRoutineExits, ScopedRoutineExit, ArrayReadCompletion { NoArrayRead, CheckedArrayRead, ArrayReadMayFailBounds }
+    enum_type, ScopedRoutineExits, ScopedRoutineExit, InterfaceCallableKind { CheckedProcedure },
+    ArrayReadCompletion { NoArrayRead, CheckedArrayRead, ArrayReadMayFailBounds }
 };
 
 enum ContractOperationKind:UInt8 {
@@ -720,7 +723,9 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
                 };
                 # This contract represents ordinary outward completion. Leave
                 # protected/contextual exits and opaque handoffs unavailable.
-                if ((ordinary && checked_call && !text_operation && !imported_effects &&
+                if ((entered && !text_operation && work[at].imported_callable_kind == CheckedProcedure &&
+                     (case views[at] of { CheckedWorkspaceWriterCall -> false; _ -> true })) ||
+                    (ordinary && checked_call && !text_operation && !imported_effects &&
                         (prepared_native_function(views, at, revision) ||
                          (work[at].imported_interface != no_node() && work[at].imported_array_read_completion == NoArrayRead))) ||
                     (case nodes[at] of {
@@ -912,7 +917,8 @@ export func finish_closed_source_functions(nodes:const ExprNodes in N, names:con
         };
         # A checked writer that allocates needs the workspace interface's
         # allocation outcome as well as its ordered loans.
-        if (available && (prepared_workspace_writer(views, at) ||
+        if (available && ((prepared_workspace_writer(views, at) &&
+             (is_function(nodes, at) || !outcomes[at].open_scoped_exit)) ||
             (outcomes[at].allocates && prepared_parser_writer(views, at)))) {
             (views[at] <- make CheckedWorkspaceWriter {
                 completion <- if (outcomes[at].bounds) { ArrayReadMayFailBounds } else { CheckedArrayRead };

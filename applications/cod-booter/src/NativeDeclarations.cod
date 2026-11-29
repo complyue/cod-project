@@ -3328,7 +3328,7 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
         work[at].next_method != no_node() || work[at].active != no_node() ||
         !(case views[at] of { NoSuppliedView -> true; _ -> false })) return;
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
-    if (inspect_callable(nodes, revision, used, at, callable) != ModuleCallable || !callable.function_form) return;
+    if (inspect_callable(nodes, revision, used, at, callable) != ModuleCallable) return;
     val result <- owner_result_site(nodes, callable.signature, used, revision);
     ref clause = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
@@ -3338,13 +3338,14 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
     if (result_form == ValueResultClause) {
         if (clause.annotation >= used) return;
         result_kind <- names[clause.annotation].kind;
+        if (!callable.function_form && result_kind != builtin_bool()) return;
         if ((result_kind != builtin_bool() && result_kind != builtin_void() &&
              result_kind != builtin_u64() && result_kind != builtin_u8()) ||
             inspect_signature(nodes, revision, used, clause.previous, clause) != SignatureHead) return;
     } else {
         # A statement call can prepare local workspace loans using the head.
         # An omitted result remains unknown here and qualifies no publication.
-        if (result_form != SignatureHead) return;
+        if (!callable.function_form || result_form != SignatureHead) return;
     };
     val published_result <- result_kind == builtin_bool() || result_kind == builtin_void();
     ref first = make UInt64 { no_node() };
@@ -3376,11 +3377,21 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
     val indexed_product_outputs <- false;
     val row_plan <- false;
     val table_updates <- false;
+    val indexed_sum_update <- false;
     val element <- 0u8;
     val previous_writable <- no_node();
     val adjacent_arrays <- false;
     for (unused in 0u64 .. used) {
         if (formal == no_node()) {
+            # A construction checker writes a sum table and a report. Its
+            # procedure contract also needs closed exits from the body.
+            if (!callable.function_form) {
+                if (!reads_record && readonly_bytes && writable_arrays == 1u64 && writable_sum_array &&
+                    writable_records == 1u64 && scalar_loans == 0u64) {
+                    (views[at] <- make PreparedWorkspaceLoans { publication_signature <- true }):void
+                };
+                return
+            };
             # Name binding receives a parse record and paired writable tables.
             # Operand checking lends the parse record with readonly tables
             # and two writable result arrays separated by input loans. Each
@@ -3406,6 +3417,13 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
                 writable_records == 0u64 &&
                 ((writable_arrays == 1u64 && (writable_record_array || writable_sum_array)) ||
                  (writable_arrays == 2u64 && writable_record_array && writable_sum_array));
+            # A completion consumer can also update a single sum table at
+            # an independent index, with a completed outcome as input.
+            indexed_sum_update <- writable_arrays == 1u64 && writable_sum_array &&
+                readonly_arrays == 0u64 && writable_records == 0u64 && first < used &&
+                previous_writable == first &&
+                independent_scalar_formal(nodes, names, work[first].next, used, revision, builtin_u64()) &&
+                ((!reads_record && result_kind == builtin_void()) || (reads_record && result_kind == builtin_bool()));
             # Member and schema validation give a Boolean with a report.
             # Member selection also writes product rows using source bytes.
             # Case preparation and expression checking also update an initialized first-site slot.
@@ -3424,7 +3442,7 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
                 ((readonly_arrays != 0u64 && writable_arrays == 1u64 && writable_records == 0u64) ||
                  (readonly_bytes && writable_arrays == 2u64 && writable_records == 1u64 &&
                     (readonly_arrays == 5u64 || (readonly_arrays == 8u64 && writable_sum_array))))) ||
-                (scalar_loans == 0u64 && (indexed_product_outputs || row_plan || table_updates || (published_result &&
+                (scalar_loans == 0u64 && (indexed_product_outputs || row_plan || table_updates || indexed_sum_update || (published_result &&
                 ((reads_record && readonly_arrays != 0u64 &&
                     ((writable_arrays == 0u64 && writable_records == 1u64) ||
                      (writable_arrays == 1u64 && writable_record_array && writable_records <= 1u64))) ||
