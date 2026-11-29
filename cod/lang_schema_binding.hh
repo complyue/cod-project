@@ -50,8 +50,9 @@ inline const CheckedSchema &exception_payload_schema(const CheckedProgram &progr
   const auto &schema = exception_schema(program, type, at);
   for (const auto &field : schema.fields) {
     const bool direct = field.storage == PlaceKind::value;
-    const bool regional_product = field.storage == PlaceKind::reference && field.type.kind == Type::product;
-    if ((!direct && !regional_product) || !program.bits_payload(field.type))
+    const bool regional_product = field.storage != PlaceKind::value && field.type.kind == Type::product &&
+                                  !program.builder_type(field.type);
+    if (!regional_product && !(direct && program.bits_payload(field.type)))
       implementation_gap(field.source->at, "exception payload field outside the inline bits or same-owner product profile");
   }
   return schema;

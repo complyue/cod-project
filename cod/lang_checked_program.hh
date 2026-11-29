@@ -40,7 +40,7 @@ inline bool owning_exception(const Type &type) { return type.kind == Type::excep
 inline bool bits_type(const Type &type) { return scalar_type(type) || (type.kind == Type::exception && !owning_exception(type)); }
 inline bool inline_aggregate_type(const Type &type) { return type.kind == Type::product || type.kind == Type::sum; }
 enum class BuiltinOperation {
-  none, unary, binary, identity, array_length, array_transfer, reference_swap, bits_swap, print,
+  none, unary, binary, identity, null_test, array_length, array_transfer, reference_swap, bits_swap, print,
   builder_append, text_size, text_byte, text_slice
 };
 inline std::optional<BuiltinOperation> text_access(std::optional<cod_lang_export_kind> primitive) {
@@ -371,8 +371,8 @@ struct CheckedFrame {
   std::map<size_t, std::optional<size_t>> owners;
   // Lexical owning region declarations store the live controller in this place.
   std::map<size_t, size_t> region_controllers;
-  // Inspection loans obtain storage from the named exception's live holder.
-  std::map<size_t, size_t> exception_controllers;
+  // A named exception owner selects the backing produced at this originating place.
+  std::map<size_t, size_t> exception_backings;
   bool operator==(const CheckedFrame &) const = default;
 };
 struct CheckedInstance {

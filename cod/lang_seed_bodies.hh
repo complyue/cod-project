@@ -268,6 +268,7 @@ class BodyExtraction {
   struct LexicalScope {
     std::map<std::string, Binding> names;
     std::map<size_t, size_t> handlers;
+    std::set<size_t> moved_exceptions;
   };
   struct ActiveCatch { size_t place, protected_depth; };
   struct LexicalContext {
@@ -275,7 +276,8 @@ class BodyExtraction {
     std::map<std::string, HereFormal> here_;
     SymbolBindings supplied_;
     std::vector<ActiveCatch> catches_;
-    std::set<size_t> exception_holders_;
+    // A direct move preserves the originating place for the backing.
+    std::map<size_t, size_t> exception_holders_;
     size_t protected_depth_ = 0;
     bool repeated_registration_ = false;
     std::optional<size_t> deferred_binding_limit_;
@@ -744,6 +746,8 @@ class BodyExtraction {
 
     const auto &provider = bodies_.at(outline.supplier);
     const auto &supplier = provider.instance;
+    expect(!supplier.frame.exception_backings.contains(actual), at,
+           "seed cannot capture a named exception owner in an outlined body");
     const auto &owners = input_owners(provider);
     const auto controller = supplier.frame.region_controllers.find(actual);
     const bool regional = controller != supplier.frame.region_controllers.end();
@@ -1115,12 +1119,29 @@ class BodyExtraction {
       return actual;
     }
 
-    size_t named_owner(const std::string &name, const Location &at, bool from_supplier = false) {
+    void require_unmoved_exception(size_t holder, const Location &at) const {
+      expect(std::ranges::none_of(scopes_, [&](const auto &scope) { return scope.moved_exceptions.contains(holder); }),
+             at, "exception holder has been moved");
+    }
+
+    size_t named_owner(const std::string &name, const Location &at, bool from_supplier = false,
+                       bool allocate = false) {
       const bool supplier_context = from_supplier || delayed_supplier_body();
       if (name.empty() || name == "here")
         return supplier_context ? capture_outer_owner(body_.outline->supplier, 0, at) : 0;
       if (const auto *binding = from_supplier ? nullptr : find(name)) {
         const auto *local = std::get_if<Local>(binding);
+        if (local && local->place && exception_holders_.contains(*local->place)) {
+          require_unmoved_exception(*local->place, at);
+          expect(materialized_exception(body_.instance.bindings.at(local->binding).type),
+                 at, "seed needs a named materialized exception owner");
+          expect(!deferred_binding_limit_ || local->binding >= *deferred_binding_limit_,
+                 at, "seed cannot retain this named exception owner for deferred execution");
+          if (allocate)
+            expect(!body_.instance.bindings.at(local->binding).read_only, at,
+                   "exception owner must be writable for placed construction");
+          return exception_storage_owner(*local->place);
+        }
         expect(local && local->place && region_controller(local->owner) == local->place,
                at, "seed needs an owning region or an input owner");
         return local->owner;
@@ -1197,7 +1218,8 @@ class BodyExtraction {
 
     std::optional<ProductPlacement> product_placement(size_t owner) const {
       if (!owner) return ProductPlacement::lexical;
-      if (region_controller(owner)) return ProductPlacement::region;
+      if (region_controller(owner) || body_.instance.frame.exception_backings.contains(owner))
+        return ProductPlacement::region;
       const auto found = body_.input_products.find(owner);
       if (found != body_.input_products.end()) return found->second;
       // An outlined input may retain its supplier's full lexical owner.
@@ -1221,7 +1243,8 @@ class BodyExtraction {
         if (!body_.instance.storage.at(*place).read_only) return Allocator{Allocator::region, *place};
         return {};
       }
-      if (is_symbol_owner(owner, declarations().symbols.size())) return std::nullopt;
+      if (body_.instance.frame.exception_backings.contains(owner) ||
+          is_symbol_owner(owner, declarations().symbols.size())) return std::nullopt;
       if (owner > first_symbol_owner && !const_input_owner(owner))
         return Allocator{Allocator::input, null_target - 1 - owner};
       return {};
@@ -1361,7 +1384,7 @@ class BodyExtraction {
       expect(std::ranges::find(owners(), parameter.name, &OwnerParameter::name) == owners().end(),
              parameter.at, "seed has no lexical shadow of an owner name");
       const auto local = add_input(body_, parameter, type, mode, owner, method_ && method_->product_initializer);
-      if (mode == ArgumentMode::owning_exception) exception_holders_.insert(*local.place);
+      if (mode == ArgumentMode::owning_exception) exception_holders_.emplace(*local.place, *local.place);
       publish_local(parameter.at, parameter.name, local);
     }
 
@@ -1399,10 +1422,13 @@ class BodyExtraction {
              expr.at, "a deferred block cannot retain an iteration-local binding");
       auto op = place_operand(body_.instance, *local);
       if (op.place && exception_holders_.contains(*op.place)) {
+        require_unmoved_exception(*op.place, expr.at);
         op.exception_owner = op.place;
         if (deferred_binding_limit_ && local->binding < *deferred_binding_limit_)
           require_deferred_loan(op, expr.at);
       }
+      if (deferred_binding_limit_ && body_.instance.frame.exception_backings.contains(local->owner))
+        implementation_gap(expr.at, "retaining a named exception loan in deferred execution");
       if (op.type.kind == Type::native_handle && op.type.owned) {
         op.type.owned = false;
         op.reborrows_native_owner = true;
@@ -2121,6 +2147,8 @@ class BodyExtraction {
     void require_deferred_loan(const CheckedOperation &actual, const Location &at) const {
       expect(!actual.binding || !body_.iteration_bindings.contains(*actual.binding), at,
              "a deferred call cannot retain an iteration-local place");
+      if (actual.owners.size() == 1 && body_.instance.frame.exception_backings.contains(*actual.owners.begin()))
+        implementation_gap(at, "retaining a named exception loan in a deferred call");
       if (actual.exception_owner)
         expect(std::ranges::find(catches_, *actual.exception_owner, &ActiveCatch::place) == catches_.end(), at,
                "a deferred call cannot retain a catch-local exception holder");
@@ -2193,7 +2221,7 @@ class BodyExtraction {
         const bool exception_loan = materialized_exception(formal);
         const auto owner = exception_loan && arg.exception_owner
             ? exception_storage_owner(*arg.exception_owner) : single_owner(arg, at);
-        if (exception_loan || body_.instance.frame.exception_controllers.contains(owner))
+        if (exception_loan || body_.instance.frame.exception_backings.contains(owner))
           expect(!deferred && !target.source->c_linkage && role->read_only &&
                  target.here.empty() && !target.result.borrowed(),
                  at, "seed needs a synchronous exception loan with a const owner");
@@ -2202,8 +2230,8 @@ class BodyExtraction {
         if (declarations().builder_type(formal) && !role->read_only && const_input_owner(owner))
           fail(at, "const owner cannot supply a writable builder owner");
         const auto ordinal = static_cast<size_t>(role - roles.begin());
-        if (product_loan) {
-          const auto placement = product_placement(owner);
+        if (product_loan || exception_loan) {
+          const auto placement = exception_loan ? std::optional{ProductPlacement::region} : product_placement(owner);
           expect(placement.has_value(), at, "seed needs a prepared lexical or regional placement for a product loan");
           if (!role->read_only && !product_allocation_permitted(owner))
             fail(at, "const owner cannot supply a writable product owner");
@@ -2792,7 +2820,7 @@ class BodyExtraction {
              !expr.construction_type_query && !expr.constructor_arguments &&
              expr.initializer_block && resolve_annotation(*expr.annotation, expr.at) == type,
              expr.at, "seed needs a complete braced product initializer");
-      const auto owner = named_owner(expr.owner_name, expr.at);
+      const auto owner = named_owner(expr.owner_name, expr.at, false, true);
       if (!owner)
         expect(declarations().bits_payload(type) ||
                (target == AggregateTarget::object && !in_iteration() && extraction_.reference_product(type)),
@@ -2873,7 +2901,9 @@ class BodyExtraction {
     CheckedOperation make_initialized_product(const Expression &expr, const Type &type, size_t initializer) {
       expect(expr.constructor_arguments && expr.children.empty(), expr.at,
              "seed needs the niladic initializer for this generic product");
-      const auto owner = named_owner(expr.owner_name, expr.at);
+      const auto owner = named_owner(expr.owner_name, expr.at, false, true);
+      if (body_.instance.frame.exception_backings.contains(owner))
+        implementation_gap(expr.at, "allocating by a product constructor in a named exception owner");
       auto op = aggregate_construction(type, owner, AggregateTarget::object, expr.at);
       const auto placement = op.regional_storage ? ProductPlacement::region : ProductPlacement::lexical;
       op.callee = extraction_.product_initializer(initializer, type, placement, expr.at);
@@ -2926,7 +2956,7 @@ class BodyExtraction {
                expr.at, "seed needs an initializer-free bits sum alternative");
         expect(expr.initializer_block || arm.fields.empty(), expr.at,
                "seed needs a complete initializer for a sum alternative with fields");
-        const auto owner = named_owner(expr.owner_name, expr.at);
+        const auto owner = named_owner(expr.owner_name, expr.at, false, true);
         op = aggregate_construction(Type{Type::sum, sum.source->name, selected.sum}, owner, target, expr.at);
         op.sum_constructor = selected;
         std::set<size_t> supplied;
@@ -3080,12 +3110,14 @@ class BodyExtraction {
       if (target.targets.contains(null_target)) op.targets.insert(null_target);
       op.read_only = target.read_only;
       const auto &destination = body_.instance.operations.at(&ungrouped_expression(*expr.children.front()));
-      if (destination.operand_type.kind == Type::product && destination.product_field) {
-        const auto &field = declarations().schemas.at(destination.operand_type.identity)
-            .fields.at(*destination.product_field);
+      const auto &container = destination.operand_type;
+      if (destination.product_field && (container.kind == Type::product || container.kind == Type::exception)) {
+        const auto schema = container.kind == Type::exception
+            ? *declarations().exception_types.at(container.identity).schema : container.identity;
+        const auto &field = declarations().schemas.at(schema).fields.at(*destination.product_field);
         expect(field.storage != PlaceKind::value && !destination.fixed_binding,
                expr.at, "seed needs a writable stored reference field slot");
-        op.regional_storage = destination.regional_storage;
+        op.regional_storage = container.kind == Type::exception || destination.regional_storage;
       } else check_slot(target, expr.at);
       return op;
     }
@@ -3130,12 +3162,14 @@ class BodyExtraction {
       const auto &input = *expr.children[1];
       const bool scope_value = expr.kind == Kind::transfer && implicit_scope_call(input);
       const CheckedOperation *source = nullptr;
+      if (expr.kind == Kind::rebind && target.type.kind != Type::native_handle) {
+        auto slot = reference_slot(expr, target);
+        return bind_write_source(declarations(), expr, std::move(slot), operand(expr, 1));
+      }
       if (!scope_value)
         source = expr.kind == Kind::rebind ? &operand(expr, 1) : &bits_copy_operand(input);
       CheckedOperation op;
       if (expr.kind == Kind::rebind) {
-        if (target.type.kind != Type::native_handle)
-          return bind_write_source(declarations(), expr, reference_slot(expr, target), *source);
         op.type = op.operand_type = target.type;
         op.view = true;
         op.owners = target.owners;
@@ -3227,10 +3261,13 @@ class BodyExtraction {
         if (null && !expr.annotation) fail(expr.at, "a null ptr initializer requires a target type");
         if (null && initial->owners.empty() && !expr.owner_name.empty())
           owner = named_owner(expr.owner_name, expr.at);
+        else if (initial->exception_owner)
+          owner = exception_storage_owner(*initial->exception_owner);
         else
           owner = single_owner(*initial, expr.at);
-        if (body_.instance.frame.exception_controllers.contains(owner))
-          implementation_gap(input.at, "storing an exception payload loan");
+        if (body_.instance.frame.exception_backings.contains(owner))
+          expect(!receiving && !deferred_binding_limit_, expr.at,
+                 "seed needs a local exception loan outside deferred execution");
         if (!expr.owner_name.empty() && owner != named_owner(expr.owner_name, expr.at, receiving))
           fail(expr.at, "reference initializer has a different owner from its declaration");
       }
@@ -3323,7 +3360,7 @@ class BodyExtraction {
       if (nominal_exception(type)) exception_payload_schema(declarations(), type, handler.at);
       scopes_.emplace_back();
       const auto local = declare(handler.at, handler.text, type, true, handler.read_only, true, 0);
-      exception_holders_.insert(*local.place);
+      exception_holders_.emplace(*local.place, *local.place);
       CheckedOperation receipt;
       receipt.type = type;
       receipt.place = local.place;
@@ -3721,9 +3758,14 @@ class BodyExtraction {
         write.product_field = fields[i];
         write.initialize_nested_product = field.type.kind == Type::product &&
             input.kind == Kind::make_object && input.owner_name.empty() && input.initializer_block;
+        if (field.storage == PlaceKind::pointer && input.kind == Kind::null_ref && input.owner_name.empty()) {
+          extract(input);
+          remember(item, std::move(write));
+          continue;
+        }
         if (field.stores_target())
           expect(write.initialize_nested_product, input.at,
-                 "seed needs a braced product made in the exception field's owner");
+                 "seed needs a braced product made in the exception field's owner or null for a pointer field");
         if (!bind_value_field(item, std::move(write), binding)) return finish(false);
       }
       require_field_coverage(expr, std::set(fields.begin(), fields.end()).size() == schema->fields.size(),
@@ -3748,6 +3790,7 @@ class BodyExtraction {
     }
 
     void require_current_catch_transfer(const ActiveCatch &caught, const Location &at) const {
+      require_unmoved_exception(caught.place, at);
       expect(!deferred_binding_limit_ ||
              body_.instance.storage.at(caught.place).binding >= *deferred_binding_limit_,
              at, "a deferred block cannot retain a catch-local exception holder");
@@ -3819,11 +3862,6 @@ class BodyExtraction {
       return forward_exception(caught.place, false);
     }
 
-    static bool exception_projection(const Expression &expr) {
-      const auto &site = ungrouped_expression(expr);
-      return site.kind == Kind::field && (site.text == "cause" || site.text == "tip");
-    }
-
     static CheckedOperation read_exception_cause(CheckedOperation::ExceptionRead read,
                                                   CheckedOperation::ExceptionRead::Part part) {
       using Read = CheckedOperation::ExceptionRead;
@@ -3834,18 +3872,36 @@ class BodyExtraction {
       return op;
     }
 
-    static const Expression *exception_null_test(const Expression &expr) {
+    static const Expression *null_test_operand(const Expression &expr) {
       if (expr.kind != Kind::binary || !identity_operation(expr.text)) return nullptr;
       const auto &left = ungrouped_expression(*expr.children[0]);
       const auto &right = ungrouped_expression(*expr.children[1]);
-      if (exception_projection(left) && right.kind == Kind::null_ref && right.owner_name.empty()) return &left;
-      if (exception_projection(right) && left.kind == Kind::null_ref && left.owner_name.empty()) return &right;
+      const auto is_place = [](const Expression &site) { return site.kind == Kind::name || site.kind == Kind::field; };
+      if (is_place(left) && right.kind == Kind::null_ref && right.owner_name.empty()) return &left;
+      if (is_place(right) && left.kind == Kind::null_ref && left.owner_name.empty()) return &right;
       return nullptr;
     }
 
+    CheckedOperation bind_null_test(const Expression &expr, const Expression &input) {
+      const auto &selected = extract(input);
+      using Read = CheckedOperation::ExceptionRead;
+      if (selected.exception_read && selected.exception_read->part == Read::view)
+        return read_exception_cause(*selected.exception_read, expr.text == "is" ? Read::is_null : Read::is_present);
+      expect(selected.type == Type::never ||
+             (selected.view && selected.owners.size() == 1 && selected.targets.contains(null_target)),
+             expr.at, "seed needs a nullable reference place with an established owner for a null test");
+      CheckedOperation op;
+      op.type = selected.type == Type::never ? Type::never : Type::boolean;
+      op.builtin = BuiltinOperation::null_test;
+      op.argument_sources.emplace(1, &input);
+      op.arguments.push_back({ArgumentMode::borrowed_ptr, selected.type});
+      return op;
+    }
+
     size_t exception_storage_owner(size_t holder) {
+      holder = exception_holders_.at(holder);
       const auto owner = body_.instance.storage.at(holder).binding + 1;
-      body_.instance.frame.exception_controllers.try_emplace(owner, holder);
+      body_.instance.frame.exception_backings.try_emplace(owner, holder);
       return owner;
     }
 
@@ -3885,6 +3941,8 @@ class BodyExtraction {
       op.exception_owner = base.exception_owner;
       op.read_only = base.read_only || (member.stores_target() ? member.readonly_target() : readonly_field(member));
       op.view = op.indexed_target = true;
+      op.fixed_binding = base.read_only || member.source->fixed_binding;
+      if (member.storage == PlaceKind::pointer) op.targets.insert(null_target);
       if (base.exception_owner) op.owners.insert(exception_storage_owner(*base.exception_owner));
       else op.owners = base.owners;
       return op;
@@ -3921,7 +3979,10 @@ class BodyExtraction {
       CheckedOperation op;
       const auto local = declare(expr.at, expr.text, type, true, expr.read_only, true, 0);
       op.place = local.place;
-      exception_holders_.insert(*local.place);
+      const auto place = *op.place;
+      const auto origin = source.exception_owner ? exception_holders_.at(*source.exception_owner) : place;
+      exception_holders_.emplace(place, origin);
+      if (source.exception_owner) scopes_.back().moved_exceptions.insert(*source.exception_owner);
       return op;
     }
 
@@ -4729,7 +4790,7 @@ class BodyExtraction {
 
     BoundOperand bind_scalar_value(const Expression &expr, std::vector<OperandRecipe> &recipes) {
       require_executable_expression(expr);
-      if (exception_null_test(expr)) return &extract(expr);
+      if (null_test_operand(expr)) return &extract(expr);
       if (expr.kind == Kind::make_exception || (expr.kind == Kind::raise && expr.annotation))
         return bind_exception_construction(expr, recipes);
       if (expr.kind == Kind::predicate_assertion) {
@@ -5402,13 +5463,7 @@ class BodyExtraction {
       case Kind::symbol: case Kind::touch: return scalar_symbol(expr, selected_symbol(expr));
       case Kind::callable: return define_local(expr);
       case Kind::binary:
-        if (const auto *cause = exception_null_test(expr)) {
-          const auto &selected = extract(*cause);
-          expect(selected.exception_read && selected.exception_read->part == CheckedOperation::ExceptionRead::view,
-                 expr.at, "seed needs a direct exception cause for a null test");
-          return read_exception_cause(*selected.exception_read, expr.text == "is"
-              ? CheckedOperation::ExceptionRead::is_null : CheckedOperation::ExceptionRead::is_present);
-        }
+        if (const auto *input = null_test_operand(expr)) return bind_null_test(expr, *input);
         [[fallthrough]];
       case Kind::unary: return eager(expr);
       case Kind::call:
@@ -5672,7 +5727,7 @@ class BodyExtraction {
     struct PendingReturnBindings {
       LexicalScope inputs;
       std::map<std::string, HereFormal> here;
-      std::set<size_t> exception_holders;
+      std::map<size_t, size_t> exception_holders;
       std::vector<PendingReturnPattern> patterns;
       std::vector<ValueReturn> guarded_returns;
     };
