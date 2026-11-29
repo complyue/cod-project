@@ -721,8 +721,8 @@ class BodyExtraction {
 
   bool ordinary_loan(const Parameter &parameter, ArgumentMode mode, const Type &type) const {
     if (materialized_exception(type))
-      return mode == ArgumentMode::borrowed_ref && parameter.read_only &&
-             !parameter.owner.empty() && !parameter.selects_caller_place();
+      return mode == ArgumentMode::borrowed_ref && !parameter.owner.empty() &&
+             !parameter.selects_caller_place();
     if (type == Type::string)
       return mode == ArgumentMode::borrowed_ref && parameter.read_only &&
              !parameter.owner.empty() && !parameter.selects_caller_place();
@@ -1350,7 +1350,7 @@ class BodyExtraction {
       if (materialized_exception(type) && mode != ArgumentMode::owning_exception)
         expect(method_ && !method_->source->c_linkage && method_->here.empty() && const_input_owner(owner) &&
                extraction_.ordinary_loan(parameter, mode, type),
-               parameter.at, "seed needs a synchronous readonly exception formal with a const owner");
+               parameter.at, "seed needs a synchronous exception formal with a const owner");
       expect(!parameter.not_init_ref && !parameter.variadic && !parameter.automatic_conversion &&
              (!parameter.selects_caller_place() || slot) &&
              (mode == ArgumentMode::value ? (here_input ? extraction_.here_value_input(type) : scalar_type(type)) :
@@ -2194,9 +2194,9 @@ class BodyExtraction {
         const auto owner = exception_loan && arg.exception_owner
             ? exception_storage_owner(*arg.exception_owner) : single_owner(arg, at);
         if (exception_loan || body_.instance.frame.exception_controllers.contains(owner))
-          expect(!deferred && !target.source->c_linkage && parameter.read_only && role->read_only &&
+          expect(!deferred && !target.source->c_linkage && role->read_only &&
                  target.here.empty() && !target.result.borrowed(),
-                 at, "seed needs a synchronous readonly exception inspection");
+                 at, "seed needs a synchronous exception loan with a const owner");
         if (native_handle && !role->read_only && const_input_owner(owner))
           fail(at, "const owner cannot supply a writable native handle owner");
         if (declarations().builder_type(formal) && !role->read_only && const_input_owner(owner))
@@ -3852,9 +3852,9 @@ class BodyExtraction {
     CheckedOperation exception_field(const Expression &expr, const CheckedOperation &base) {
       const auto &input = *expr.children.front();
       const bool loan = !base.exception_owner && materialized_exception(base.type) &&
-                        base.view && base.read_only && base.owners.size() == 1;
+                        base.view && base.owners.size() == 1;
       expect(ungrouped_expression(input).kind == Kind::name && (base.exception_owner || loan),
-             expr.at, "seed needs a named exception holder or concrete readonly loan for inspection");
+             expr.at, "seed needs a named exception holder or concrete loan for inspection");
       using Read = CheckedOperation::ExceptionRead;
       const auto origin = base.exception_owner ? Read::Origin{*base.exception_owner} : Read::Origin{&input};
       if (expr.text == "cause" || expr.text == "tip") {
@@ -3883,12 +3883,10 @@ class BodyExtraction {
       op.operand_type = base.type;
       op.product_field = index;
       op.exception_owner = base.exception_owner;
-      op.read_only = true;
-      if (inline_aggregate_type(member.type)) {
-        if (base.exception_owner) op.owners.insert(exception_storage_owner(*base.exception_owner));
-        else op.owners = base.owners;
-        op.view = true;
-      }
+      op.read_only = base.read_only || (member.stores_target() ? member.readonly_target() : readonly_field(member));
+      op.view = op.indexed_target = true;
+      if (base.exception_owner) op.owners.insert(exception_storage_owner(*base.exception_owner));
+      else op.owners = base.owners;
       return op;
     }
 
