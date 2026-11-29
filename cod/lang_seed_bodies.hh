@@ -202,12 +202,12 @@ class BodyExtraction {
     std::array<BoundOperand, 2> inputs;
     size_t count;
   };
-  enum class ProductPlacement { lexical, region };
-  using ProductPlacements = std::map<size_t, ProductPlacement>;
+  enum class OwnerPlacement { lexical, region };
+  using OwnerPlacements = std::map<size_t, OwnerPlacement>;
   struct OrdinaryLoans {
     std::set<size_t> consumed_exceptions;
     std::map<size_t, size_t> owners;
-    ProductPlacements products;
+    OwnerPlacements placements;
   };
   struct PreparedMethodLoans {
     std::vector<std::optional<CheckedArgument>> arguments;
@@ -326,7 +326,7 @@ class BodyExtraction {
   };
   struct BoundBody {
     CheckedInstance instance;
-    ProductPlacements input_products;
+    OwnerPlacements input_placements;
     std::set<size_t> allocations;
     std::vector<BoundCall> calls;
     std::vector<ReplayCall> replay_calls;
@@ -354,7 +354,7 @@ class BodyExtraction {
   using TypeKey = std::pair<Type::Kind, size_t>;
   std::map<std::pair<size_t, std::vector<TypeKey>>, size_t> specialization_ids_;
   std::map<size_t, Specialization> specializations_;
-  std::map<std::pair<size_t, ProductPlacement>, size_t> product_initializers_;
+  std::map<std::pair<size_t, OwnerPlacement>, size_t> product_initializers_;
   std::deque<BoundBody> bodies_;
   std::vector<LocalDefinition> local_definitions_;
   std::set<size_t> handler_layouts_;
@@ -566,7 +566,7 @@ class BodyExtraction {
     return id->second;
   }
 
-  size_t product_initializer(size_t base, const Type &type, ProductPlacement placement, const Location &at) {
+  size_t product_initializer(size_t base, const Type &type, OwnerPlacement placement, const Location &at) {
     const auto next = declarations_.declarations_.methods.size() + generated_methods_;
     const auto [id, first] = product_initializers_.try_emplace(std::pair{type.identity, placement}, next);
     if (first) {
@@ -600,7 +600,8 @@ class BodyExtraction {
     const auto &method = this->method(method_id);
     const auto &source = *method.source;
     const bool borrowed_result = method.result.borrowed() && !source.c_linkage && method.result.type &&
-        (method.result.native_borrow() || declarations_.declarations_.bits_payload(*method.result.type) ||
+        (method.result.native_borrow() || text_type(*method.result.type) ||
+         declarations_.declarations_.bits_payload(*method.result.type) ||
          (method.here.empty() && reference_product(*method.result.type)));
     expect(source.body && !source.implicit_scope && !source.supplied_scope && !source.supplied_group &&
            !source.case_scan_scope && !source.symbolic && !method.interpretation &&
@@ -615,7 +616,7 @@ class BodyExtraction {
            at, "seed needs a fixed ordinary callable body");
   }
 
-  size_t demand_body(size_t method_id, const Location &at, ProductPlacements placements = {}) {
+  size_t demand_body(size_t method_id, const Location &at, OwnerPlacements placements = {}) {
     const auto &method = this->method(method_id);
     if (method.result.borrowed() && reference_product(*method.result.type)) {
       const auto &owners = method.input_owners();
@@ -629,10 +630,10 @@ class BodyExtraction {
       auto &body = bodies_.emplace_back();
       body.instance.method = method_id;
       body.instance.result = method.result;
-      body.input_products = std::move(placements);
+      body.input_placements = std::move(placements);
     } else {
-      expect(bodies_[row->second].input_products == placements, at,
-             "seed needs one product placement per owner role of an ordinary body");
+      expect(bodies_[row->second].input_placements == placements, at,
+             "seed needs one placement per owner role of an ordinary body");
     }
     return row->second;
   }
@@ -743,7 +744,7 @@ class BodyExtraction {
     if (materialized_exception(type))
       return mode == ArgumentMode::borrowed_ref && !parameter.owner.empty() &&
              !parameter.selects_caller_place();
-    if (type == Type::string)
+    if (text_type(type))
       return mode == ArgumentMode::borrowed_ref && parameter.read_only &&
              !parameter.owner.empty() && !parameter.selects_caller_place();
     if (program.builder_type(type))
@@ -782,7 +783,7 @@ class BodyExtraction {
       }
     }
     if (outline.delayed_defer && regional)
-      body.input_products.emplace(owner, ProductPlacement::region);
+      body.input_placements.emplace(owner, OwnerPlacement::region);
     return owner;
   }
 
@@ -811,17 +812,17 @@ class BodyExtraction {
          declarations_.declarations_.bits_payload(source.type));
     const bool local_region = (direct || outlined.delayed_defer || feedback_loan || receiving_loan) &&
         supplier.frame.region_controllers.contains(original.owner);
-    std::optional<ProductPlacement> captured_product;
+    std::optional<OwnerPlacement> captured_product;
     if (source.fixed && reference_product(source.type)) {
-      const auto placement = supplier_body.input_products.find(original.owner);
-      if (local_region) captured_product = ProductPlacement::region;
-      else if ((supplying || direct) && !original.owner) captured_product = ProductPlacement::lexical;
-      else if (placement != supplier_body.input_products.end() &&
-               (direct || (outlined.handler && placement->second == ProductPlacement::region)))
+      const auto placement = supplier_body.input_placements.find(original.owner);
+      if (local_region) captured_product = OwnerPlacement::region;
+      else if ((supplying || direct) && !original.owner) captured_product = OwnerPlacement::lexical;
+      else if (placement != supplier_body.input_placements.end() &&
+               (direct || (outlined.handler && placement->second == OwnerPlacement::region)))
         captured_product = placement->second;
     }
     const bool handle = source.type.kind == Type::native_handle && !source.type.owned;
-    const bool text = source.type == Type::string && source.read_only;
+    const bool text = text_type(source.type) && source.read_only;
     const bool builder = outlined.source->implicit_scope && declarations_.declarations_.builder_type(source.type);
     const bool lexical_text = outlined.source->implicit_scope && text && !original.owner;
     const bool scalar_input = outlined.source->implicit_scope && scalar_type(source.type);
@@ -854,7 +855,7 @@ class BodyExtraction {
       if (outlined.delayed_defer || outlined.handler || feedback_loan || receiving_loan || direct)
         parameter.fixed_binding = source.fixed;
     }
-    if (captured_product) body.input_products.emplace(input_owner(role), *captured_product);
+    if (captured_product) body.input_placements.emplace(input_owner(role), *captured_product);
     const auto mode = argument_mode(parameter);
     expect(handle || captured_product || ordinary_loan(declarations_.declarations_, parameter, mode, parameter.type),
            expr.at, "seed needs an admitted lexical capture input");
@@ -1236,17 +1237,17 @@ class BodyExtraction {
       return found->second;
     }
 
-    std::optional<ProductPlacement> product_placement(size_t owner) const {
-      if (!owner) return ProductPlacement::lexical;
+    std::optional<OwnerPlacement> owner_placement(size_t owner) const {
+      if (!owner) return OwnerPlacement::lexical;
       if (region_controller(owner) || body_.instance.frame.exception_backings.contains(owner))
-        return ProductPlacement::region;
-      const auto found = body_.input_products.find(owner);
-      if (found != body_.input_products.end()) return found->second;
+        return OwnerPlacement::region;
+      const auto found = body_.input_placements.find(owner);
+      if (found != body_.input_placements.end()) return found->second;
       // An outlined input may retain its supplier's full lexical owner.
       if (const auto &outline = body_.outline; outline && owner < null_target) {
         const auto role = null_target - 1 - owner;
         if (role < outline->owners.size() && outline->owners[role].value_or(0) == 0)
-          return ProductPlacement::lexical;
+          return OwnerPlacement::lexical;
       }
       return {};
     }
@@ -1365,7 +1366,7 @@ class BodyExtraction {
           fail(at, "null result has a different owner from the declared result");
         return;
       }
-      if (value.type != *contract.type || !value.view)
+      if ((value.type != *contract.type && !widens_text(value.type, *contract.type)) || !value.view)
         fail(at, "borrowed result requires a target of its declared type");
       if (single_owner(value, at) != owner)
         fail(at, "borrowed result has a different owner from the declared result");
@@ -1400,7 +1401,7 @@ class BodyExtraction {
       const bool native_handle = mode == ArgumentMode::borrowed_handle && type.kind == Type::native_handle;
       const auto owner = parameter.owner.empty() ? size_t{0} : input_owner(owner_role(parameter.owner, parameter.at));
       const bool product_loan = reference_product_loan(declarations(), parameter, mode, type) &&
-          (body_.input_products.contains(owner) || handed_invocation_owner(owner));
+          (body_.input_placements.contains(owner) || handed_invocation_owner(owner));
       const bool here_input = body_.outline && body_.outline->here;
       if (materialized_exception(type) && mode != ArgumentMode::owning_exception)
         expect(method_ && !method_->source->c_linkage && method_->here.empty() && const_input_owner(owner) &&
@@ -1890,7 +1891,7 @@ class BodyExtraction {
                "seed needs a text slice owned by the enclosing full scope");
         op.view = op.read_only = true;
         op.owners.insert(0);
-        op.lexical_allocation = CheckedOperation::LexicalAllocation{0, CheckedOperation::LexicalAllocation::text_slice};
+        op.lexical_allocation = CheckedOperation::LexicalAllocation{CheckedOperation::LexicalAllocation::text_slice};
       }
       return op;
     }
@@ -2004,13 +2005,20 @@ class BodyExtraction {
       return true;
     }
 
+    static bool c_string_literal(const Expression &source) {
+      const auto &literal = ungrouped_expression(source);
+      return literal.kind == Kind::string_literal && literal.text.find('\0') == std::string::npos;
+    }
+
     static bool matches_fixed_inputs(const CheckedProgram &program, const CheckedMethod &method,
-                                     std::span<const Type> types, bool widening) {
+                                     std::span<const Type> types, bool widening, const Expression *call = nullptr) {
       for (size_t i = 0; i < types.size(); ++i) {
         const auto mode = argument_mode(method.input_parameters()[i]);
         const auto &formal = method.parameters[i];
         if (types[i] == formal || (mode == ArgumentMode::borrowed_ref && widens_text(types[i], formal))) continue;
         if (!widening) return false;
+        if (mode == ArgumentMode::borrowed_ref && formal == Type::c_string && call &&
+            types[i] == Type::string && c_string_literal(*call->children[i])) continue;
         if (mode == ArgumentMode::owning_exception && program.covers_exception_type(types[i], formal)) continue;
         if (mode != ArgumentMode::value || !accepts_argument(types[i], formal, mode)) return false;
       }
@@ -2083,7 +2091,7 @@ class BodyExtraction {
       // A type-incompatible signature cannot change operand preparation.
       // Keep possible lossless conversions until the ordinary ranking phase.
       std::erase_if(candidates, [&](size_t id) {
-        return !matches_fixed_inputs(program, definition(id), types, true);
+        return !matches_fixed_inputs(program, definition(id), types, true, &expr);
       });
       if (candidates.empty()) fail(expr.at, "no applicable method for " + call_name());
       const auto &first = definition(candidates.front());
@@ -2093,7 +2101,7 @@ class BodyExtraction {
       for (const bool widening : {false, true}) {
         std::vector<size_t> applicable;
         for (const auto id : candidates)
-          if (matches_fixed_inputs(program, definition(id), types, widening)) applicable.push_back(id);
+          if (matches_fixed_inputs(program, definition(id), types, widening, &expr)) applicable.push_back(id);
         if (applicable.empty()) continue;
         std::optional<size_t> best;
         for (const auto id : applicable) {
@@ -2258,19 +2266,22 @@ class BodyExtraction {
     }
 
     static size_t ordinary_borrow_role(const CheckedProgram &program, const CheckedMethod &target, size_t index,
-                                       const CheckedOperation &arg, const Location &at, bool product_loan) {
+                                       const CheckedOperation &arg, const Expression &source, bool product_loan) {
       const auto &parameter = target.input_parameters()[index];
       const auto mode = argument_mode(parameter);
       const auto &formal = target.parameters.at(index);
       const auto &roles = target.input_owners();
       const auto role = std::ranges::find(roles, parameter.owner, &OwnerParameter::name);
       const bool native_handle = mode == ArgumentMode::borrowed_handle && formal.kind == Type::native_handle;
+      const bool text_loan = mode == ArgumentMode::borrowed_ref &&
+          (widens_text(arg.type, formal) ||
+           (formal == Type::c_string && arg.type == Type::string && c_string_literal(source)));
       expect(role != roles.end() && !role->root && !role->explicit_parameter &&
              !parameter.not_init_ref && (!parameter.selects_caller_place() || parameter.selects_caller_ref_slot()) &&
              (native_handle || product_loan || ordinary_loan(program, parameter, mode, formal)) &&
-             (arg.type == formal || (mode == ArgumentMode::borrowed_ptr && arg.type == Type::null_ref)) &&
+             (arg.type == formal || text_loan || (mode == ArgumentMode::borrowed_ptr && arg.type == Type::null_ref)) &&
              (parameter.read_only || !arg.read_only),
-             at, "seed needs the declared ordinary borrow and access");
+             source.at, "seed needs the declared ordinary borrow and access");
       return static_cast<size_t>(role - roles.begin());
     }
 
@@ -2315,7 +2326,7 @@ class BodyExtraction {
         const bool native_handle = mode == ArgumentMode::borrowed_handle && formal.kind == Type::native_handle;
         const bool product_loan = single_method && !target.source->c_linkage &&
             reference_product_loan(declarations(), parameter, mode, formal);
-        const auto ordinal = ordinary_borrow_role(declarations(), target, index, arg, at, product_loan);
+        const auto ordinal = ordinary_borrow_role(declarations(), target, index, arg, source, product_loan);
         const auto &role = target.input_owners()[ordinal];
         if (parameter.selects_caller_ref_slot()) {
           check_slot(arg, at);
@@ -2334,11 +2345,15 @@ class BodyExtraction {
         if (declarations().builder_type(formal) && !role.read_only && const_input_owner(owner))
           fail(at, "const owner cannot supply a writable builder owner");
         if (product_loan || exception_loan) {
-          const auto placement = exception_loan ? std::optional{ProductPlacement::region} : product_placement(owner);
+          const auto placement = exception_loan ? std::optional{OwnerPlacement::region} : owner_placement(owner);
           expect(placement.has_value(), at, "seed needs a prepared lexical or regional placement for a product loan");
           if (!role.read_only && !product_allocation_permitted(owner))
             fail(at, "const owner cannot supply a writable product owner");
-          loans.products.emplace(input_owner(ordinal), *placement);
+          loans.placements.emplace(input_owner(ordinal), *placement);
+        } else if (target.result.type && text_type(*target.result.type) &&
+                   target.result.owner == role.name && !role.read_only) {
+          if (const auto placement = owner_placement(owner))
+            loans.placements.emplace(input_owner(ordinal), *placement);
         }
         const auto [first, inserted] = loans.owners.emplace(ordinal, owner);
         expect(inserted || (!current_symbol && !is_symbol_owner(first->second, declarations().symbols.size())),
@@ -2473,7 +2488,7 @@ class BodyExtraction {
         op.arguments[i] = bind_ordinary_argument(target, i, source, arg, selected->methods.size() == 1,
                                                  region_receiver, deferred, loans);
       }
-      const auto callee = extraction_.demand_body(method_id, expr.at, std::move(loans.products));
+      const auto callee = extraction_.demand_body(method_id, expr.at, std::move(loans.placements));
       BoundCall edge{&expr, callee, {}};
       edge.deferred_to_supplier = deferred && supplied_group();
       if (!edge.deferred_to_supplier) edge.supplied = call_supplies(deferred);
@@ -2865,10 +2880,10 @@ class BodyExtraction {
         return op;
       }
 
-      const auto placement = product_placement(owner);
+      const auto placement = owner_placement(owner);
       expect(target == AggregateTarget::object && placement && product_allocation_permitted(owner),
              at, "seed needs a known writable owner for placed construction");
-      if (*placement == ProductPlacement::region) op.regional_storage = true;
+      if (*placement == OwnerPlacement::region) op.regional_storage = true;
       else {
         const auto role = null_target - 1 - owner;
         op.lexical_row_allocator = Allocator{Allocator::input, role};
@@ -3023,28 +3038,35 @@ class BodyExtraction {
       return op;
     }
 
-    CheckedOperation make_lexical_text(const Expression &expr, const Type &type, bool builder) {
-      expect(expr.owner_name.empty() && !in_iteration() && !supplied_body(), expr.at,
-             "seed needs lexical text in the enclosing full scope");
+    CheckedOperation make_lexical_text(const Expression &expr, const Type &type, bool builder,
+                                      const std::string &contextual_owner) {
+      expect((!builder || expr.owner_name.empty() || expr.owner_name == "here") &&
+             !in_iteration() && !supplied_body(), expr.at, "seed needs text in an admitted lexical owner");
+      const auto &written_owner = !builder && expr.owner_name.empty() ? contextual_owner : expr.owner_name;
+      const auto owner = named_owner(written_owner, expr.at);
+      const auto allocator = allocator_for(owner);
+      expect(owner_placement(owner) == OwnerPlacement::lexical && allocator,
+             expr.at, "seed needs a writable lexical allocation owner for text");
       const auto count = expr.children.size();
       if (!expr.constructor_arguments || (builder ? count != 0 && count != 2 : count != 1))
         fail(expr.at, builder ? "a lexical text builder requires zero arguments or two positional text pieces"
                              : "make String requires one positional text operand");
       using Allocation = CheckedOperation::LexicalAllocation;
-      Allocation plan{0, builder ? Allocation::builder : Allocation::text};
+      CheckedOperation op;
+      op.type = op.operand_type = type;
+      op.view = true;
+      op.read_only = !builder;
+      op.owners.insert(owner);
+      auto &plan = op.lexical_allocation.emplace(builder ? Allocation::builder : Allocation::text);
+      if (owner) op.extent_allocator = allocator;
       for (size_t i = 0; i < count; ++i) {
         const auto &piece = operand(expr, i);
+        if (piece.type == Type::never) return abrupt_place(std::move(op));
         if (!text_piece(piece.type)) fail(expr.children[i]->at, "text construction requires a text piece");
         single_owner(piece, expr.children[i]->at);
         if (declarations().builder_type(piece.type)) plan.builder_inputs |= 1u << i;
       }
       if (!builder && plan.builder_inputs) plan.kind = Allocation::builder_snapshot;
-      CheckedOperation op;
-      op.type = op.operand_type = type;
-      op.view = true;
-      op.read_only = !builder;
-      op.owners.insert(0);
-      op.lexical_allocation = plan;
       return op;
     }
 
@@ -3055,7 +3077,7 @@ class BodyExtraction {
       if (body_.instance.frame.exception_backings.contains(owner))
         implementation_gap(expr.at, "allocating by a product constructor in a named exception owner");
       auto op = aggregate_construction(type, owner, AggregateTarget::object, expr.at);
-      const auto placement = op.regional_storage ? ProductPlacement::region : ProductPlacement::lexical;
+      const auto placement = op.regional_storage ? OwnerPlacement::region : OwnerPlacement::lexical;
       op.callee = extraction_.product_initializer(initializer, type, placement, expr.at);
       op.owner_arguments.push_back(owner);
       BoundCall edge{&expr, *op.callee, {}};
@@ -3218,7 +3240,7 @@ class BodyExtraction {
                  !materialized_exception(formal) && !program().builder_type(formal), site.at,
                  "seed needs an ordinary scalar, product or array operand for this query loan");
           const bool product_loan = single && reference_product_loan(program(), parameters[i], mode, formal);
-          const auto role = ordinary_borrow_role(program(), method, i, actual, site.at, product_loan);
+          const auto role = ordinary_borrow_role(program(), method, i, actual, site, product_loan);
           const auto selected_owner = single_owner(actual, site.at);
           if (product_loan) {
             expect(placement(selected_owner).has_value(), site.at,
@@ -3326,7 +3348,7 @@ class BodyExtraction {
       const auto &input = *expr.children.front();
       const ConstructionTypeQuery query{extraction_.declarations_, module_, form_.kind,
           [&](const auto &name) { return query_name(name); },
-          [&](size_t owner) { return product_placement(owner); },
+          [&](size_t owner) { return owner_placement(owner); },
           [&](size_t owner) { return product_allocation_permitted(owner); },
           [&](const auto &name, const auto &at) { return query_owner(name, at); }};
       auto type = query.read(input).type;
@@ -3337,7 +3359,7 @@ class BodyExtraction {
     }
 
     CheckedOperation make(const Expression &expr, AggregateTarget target = AggregateTarget::object,
-                          ConstructionBinding *binding = nullptr) {
+                          ConstructionBinding *binding = nullptr, const std::string &contextual_owner = {}) {
       CheckedOperation op;
       const auto &spelling = expr.annotation ? expr.annotation->name : expr.text;
       const auto found = expr.annotation && expr.annotation->kind == Type::named && expr.annotation->parameters.empty()
@@ -3373,7 +3395,7 @@ class BodyExtraction {
       const auto type = construction_type(expr);
       if (scalar_type(type)) return make_scalar(expr, type);
       const bool builder = declarations().builder_type(type);
-      if (builder || type == Type::string) return make_lexical_text(expr, type, builder);
+      if (builder || type == Type::string) return make_lexical_text(expr, type, builder, contextual_owner);
       if (type.kind == Type::product) {
         const auto &schema = declarations().schemas.at(type.identity);
         if (schema.application)
@@ -3620,6 +3642,18 @@ class BodyExtraction {
       return op;
     }
 
+    const CheckedOperation &reference_initializer(const Expression &expr, const std::string &owner) {
+      if (expr.kind == Kind::grouped) {
+        require_executable_expression(expr);
+        return remember(expr, grouped_result(reference_initializer(*expr.children.front(), owner)));
+      }
+      if (expr.kind == Kind::make_object && expr.owner_name.empty()) {
+        require_executable_expression(expr);
+        return remember(expr, make(expr, AggregateTarget::object, nullptr, owner));
+      }
+      return extract(expr);
+    }
+
     CheckedOperation declaration(const Expression &expr, bool fixed, const CheckedOperation *initializer = nullptr) {
       const bool value = expr.declaration_kind == "val";
       const bool nullable = expr.declaration_kind == "ptr";
@@ -3628,7 +3662,10 @@ class BodyExtraction {
              expr.at, "seed needs an initialized ref, ptr with '=' or scalar val");
       const auto &input = *expr.children.front();
       const bool scope_value = value && expr.annotation && implicit_scope_call(input);
-      const auto *initial = initializer ? initializer : scope_value ? nullptr : &operand(expr, 0);
+      const auto *initial = initializer;
+      if (!initial && !scope_value)
+        initial = !value && !expr.owner_name.empty()
+            ? &reference_initializer(input, expr.owner_name) : &operand(expr, 0);
       if (initial && initial->type == Type::never) return operand_result(*initial);
       const auto type = expr.annotation ? resolve_annotation(*expr.annotation, expr.at) : initial->type;
       const bool receiving = bool(expr.receiving);
@@ -3662,7 +3699,7 @@ class BodyExtraction {
         return op;
       }
       const bool null = initial && initial->type == Type::null_ref;
-      if (!value && type != initial->type && !(nullable && null))
+      if (!value && type != initial->type && !widens_text(initial->type, type) && !(nullable && null))
         fail(expr.at, "reference initializer does not match the declared target type");
       expect(!initial || initial->type.kind != Type::native_handle, expr.at, "a native handle view needs a handle declaration");
       size_t owner = 0;
@@ -4547,9 +4584,13 @@ class BodyExtraction {
       expect(type == Type::c_string, expr.at,
              "seed supports enum, void and CString result assertions");
       auto op = operand_result(operand(expr, 0));
+      if (op.type == Type::never) return op;
       expect(text_type(op.type) && op.view && op.read_only && op.owners.size() == 1,
              expr.at, "seed needs a readonly String loan for a CString assertion");
-      op.check_c_string = op.type == Type::string;
+      const auto &source = ungrouped_expression(*expr.children.front());
+      if (source.kind == Kind::string_literal && !c_string_literal(source))
+        fail(source.at, "a CString literal cannot contain NUL");
+      op.check_c_string = op.type == Type::string && source.kind != Kind::string_literal;
       op.type = Type::c_string;
       return op;
     }
@@ -4569,7 +4610,7 @@ class BodyExtraction {
         return read_exception_cause(*base.exception_read, expr.text == "category" ? Read::category : Read::site);
       }
       if (base.type.kind == Type::exception) return exception_field(expr, base);
-      return product_field_operand(declarations(), expr, base, [&](size_t owner) { return product_placement(owner); });
+      return product_field_operand(declarations(), expr, base, [&](size_t owner) { return owner_placement(owner); });
     }
 
     template<typename Placement>
@@ -4591,7 +4632,7 @@ class BodyExtraction {
         const auto placement = placement_of(single_owner(base, expr.at));
         expect(placement.has_value() && reference_product(program, type) && !member.direct_text_place(),
                expr.at, "seed needs an established placement for this reference-bearing product field");
-        op.regional_storage = *placement == ProductPlacement::region;
+        op.regional_storage = *placement == OwnerPlacement::region;
       }
       op.view = op.indexed_target = true;
       op.read_only = base.read_only || (member.stores_target() ? member.readonly_target() : readonly_field(member));
@@ -4609,7 +4650,7 @@ class BodyExtraction {
       const bool borrowed = subject.view && (declarations().bits_payload(subject.type) ||
           (subject.owners.size() == 1 && (subject.type.kind == Type::array ||
             (extraction_.reference_product(subject.type) &&
-             product_placement(*subject.owners.begin()).has_value()))));
+             owner_placement(*subject.owners.begin()).has_value()))));
       expect((sum || enumeration || subject.type == Type::boolean || borrowed) && !expr.case_resumes,
              expr.at, "seed needs a Boolean, enum, bits sum or an admitted borrowed case subject");
       BoundCase input{&expr, {}};
@@ -5179,7 +5220,7 @@ class BodyExtraction {
       const auto &methods = std::get<ScalarMethodFamily>(call.target);
       extraction.require_callable_body(*completed.method, expr.at, false);
       const auto callee = methods.prepared_loans
-          ? extraction.demand_body(*completed.method, expr.at, methods.prepared_loans->loans.products)
+          ? extraction.demand_body(*completed.method, expr.at, methods.prepared_loans->loans.placements)
           : extraction.demand_body(*completed.method, expr.at);
       BoundCall edge{&expr, callee, {}};
       if (methods.prepared_loans) edge.owners = methods.prepared_loans->allocators;
@@ -5777,7 +5818,8 @@ class BodyExtraction {
           }
         }
         const auto ordinal = pending_patterns_.size();
-        if ((intermediate || discard_iteration_result) && implicit_scope_call(item)) {
+        const bool procedure_statement = form_.ordinary_procedure() && &expr == form_.body.get();
+        if ((intermediate || discard_iteration_result || procedure_statement) && implicit_scope_call(item)) {
           require_executable_expression(item);
           call_full_scope(item);
           op.type = Type::void_type;
@@ -6188,7 +6230,7 @@ class BodyExtraction {
 
     static void record_extent_allocation(BoundBody &body, const CheckedOperation &operation) {
       const auto &allocator = operation.extent_allocator;
-      // Arrays prepare the length and fill before allocation. A scalar
+      // Arrays and text prepare their operands before allocation. A scalar
       // reserves before running its initializer, even if the latter throws.
       if (allocator && allocator->kind == Allocator::input &&
           (operation.type != Type::never || scalar_type(operation.operand_type)))

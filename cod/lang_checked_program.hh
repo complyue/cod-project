@@ -176,7 +176,6 @@ struct CheckedOperation {
   bool check_c_string = false;
   bool check_predicate_assertion = false;
   struct LexicalAllocation {
-    size_t owner;
     enum Kind { text, builder_snapshot, builder, text_slice } kind;
     unsigned builder_inputs = 0;
     auto operator<=>(const LexicalAllocation &) const = default;

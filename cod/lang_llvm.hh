@@ -3594,6 +3594,7 @@ class LLVMEmission {
          (expr.kind == Expression::Kind::transfer && index == 0)))
       value = checked_address(value, child, child.at);
     if (save_selection && argument.mode == ArgumentMode::borrowed_handle) value = snapshot_native_handle(value);
+    if (text_type(argument.type)) return pack_view(check_selected_target(value), argument.type);
     return pack_view(check_selected_target(value), child);
   }
   std::vector<llvm::Value *> prepare_arguments(const Expression &expr, llvm::Value *first_place = nullptr,
@@ -3760,7 +3761,7 @@ class LLVMEmission {
     if (!reachable()) return nullptr;
     past = unpack(past, Type::uint64);
     auto *result = slot(b_.getPtrTy(), "text.slice");
-    auto *owner = owner_identity(checked_.at(&expr).lexical_allocation.value().owner, expr.at);
+    auto *owner = lexical_allocation_owner();
     auto slice = runtime("cod_lang_lexical_text_slice", b_.getInt32Ty(),
         {b_.getPtrTy(), b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty(), b_.getPtrTy()});
     auto *status = b_.CreateCall(slice, {owner, view, first, past, result});
@@ -4723,7 +4724,9 @@ class LLVMEmission {
           if (!reachable()) return nullptr;
         }
         const auto &plan = *fact.lexical_allocation;
-        auto *owner = owner_identity(plan.owner, expr.at);
+        auto *owner = fact.extent_allocator
+            ? b_.CreateExtractValue(allocation_capability(*fact.extent_allocator), 1)
+            : lexical_allocation_owner();
         llvm::Value *value;
         if (plan.kind == Allocation::builder) {
           auto create = runtime("cod_lang_lexical_builder_create", b_.getPtrTy(),
