@@ -601,6 +601,9 @@ struct CheckedProgram {
         (type.kind == Type::sum && !sums.at(type.identity).regional_only && !text_sum(type)) ||
         (type.kind == Type::product && schemas.at(type.identity).bits);
   }
+  bool regional_sum(const Type &type) const {
+    return type.kind == Type::sum && sums.at(type.identity).regional_only;
+  }
   bool text_sum(const Type &type) const {
     return type.kind == Type::sum && sums.at(type.identity).has_text_fields;
   }

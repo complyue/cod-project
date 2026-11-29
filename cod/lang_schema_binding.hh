@@ -185,7 +185,7 @@ struct CaseField {
   size_t field;
   Type type;
   bool read_only;
-  bool reference = false;
+  PlaceKind storage = PlaceKind::value;
 };
 
 template <typename Resolve>
@@ -217,15 +217,25 @@ std::vector<CaseField> bind_case_fields(const CheckedProgram &program, const Exp
     if (field.direct_text_place()) {
       if (item.declaration_kind != "ref" || item.operation != "=" || type != Type::string)
         implementation_gap(item.at, "a direct String payload needs a fresh String reference reception");
-      result.push_back({ordinal, type, true, true});
+      result.push_back({ordinal, type, true, PlaceKind::reference});
+      continue;
+    }
+    if (field.stores_target()) {
+      const bool nullable = item.declaration_kind == "ptr";
+      if ((!nullable && item.declaration_kind != "ref") || item.operation != "=" || type != field.type ||
+          (!nullable && field.storage == PlaceKind::pointer))
+        implementation_gap(item.at, "a stored sum edge needs an exact ref or ptr receiver with compatible nullability");
+      if (field.readonly_target() && !item.read_only)
+        fail(item.at, "a readonly sum edge cannot supply a writable receiver");
+      result.push_back({ordinal, type, item.read_only, place_kind(false, !nullable)});
       continue;
     }
     if (item.declaration_kind == "ref" && (positional || item.operation == "=")) {
-      if (field.stores_target() || type != field.type || !program.bits_payload(type))
+      if (type != field.type || !program.bits_payload(type))
         implementation_gap(item.at, "a borrowed sum field receiver needs the exact direct bits type");
       if (readonly_field(field) && !item.read_only)
         fail(item.at, "a readonly sum field cannot supply a writable ref receiver");
-      result.push_back({ordinal, type, item.read_only, true});
+      result.push_back({ordinal, type, item.read_only, PlaceKind::reference});
       continue;
     }
     if (item.declaration_kind != "val" || (!positional && item.operation != "<-") || !item.owner.empty())

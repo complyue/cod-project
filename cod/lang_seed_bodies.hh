@@ -547,7 +547,7 @@ class BodyExtraction {
   bool reference_product(const Type &type) const { return reference_product(declarations_.declarations_, type); }
 
   static bool reference_aggregate(const CheckedProgram &program, const Type &type) {
-    return reference_product(program, type) || program.text_sum(type);
+    return reference_product(program, type) || program.text_sum(type) || program.regional_sum(type);
   }
   bool reference_aggregate(const Type &type) const { return reference_aggregate(declarations_.declarations_, type); }
 
@@ -2425,7 +2425,8 @@ class BodyExtraction {
           fail(at, "const owner cannot supply a writable builder owner");
         if (aggregate_loan || exception_loan) {
           const auto placement = exception_loan ? std::optional{OwnerPlacement::region} : owner_placement(owner);
-          expect(placement.has_value(), at, "seed needs a prepared lexical or regional placement for an aggregate loan");
+          expect(placement && (!declarations().regional_sum(formal) || *placement == OwnerPlacement::region),
+                 at, "seed needs an admitted actual placement for an aggregate loan");
           if (!role.read_only && !product_allocation_permitted(owner))
             fail(at, "const owner cannot supply a writable aggregate owner");
           loans.placements.emplace(input_owner(ordinal), *placement);
@@ -3459,8 +3460,9 @@ class BodyExtraction {
           const auto role = ordinary_borrow_role(program(), method, i, actual, site, aggregate_loan);
           const auto selected_owner = single_owner(actual, site.at);
           if (aggregate_loan) {
-            expect(placement(selected_owner).has_value(), site.at,
-                   "seed needs a prepared lexical or regional placement for an aggregate loan");
+            const auto owner_placement = placement(selected_owner);
+            expect(owner_placement && (!program().regional_sum(formal) || *owner_placement == OwnerPlacement::region),
+                   site.at, "seed needs an admitted actual placement for an aggregate loan");
             if (!method.input_owners()[role].read_only && !writable(selected_owner))
               fail(site.at, "const owner cannot supply a writable aggregate owner");
           }
@@ -3665,10 +3667,10 @@ class BodyExtraction {
           return bind_sum_initializer(expr, std::move(op), binding, constructors);
         }
         if (!constructors.empty()) fail(expr.at, display() + " has a visible constructor overload and requires make by ctor");
-        expect(!sum.regional_only && !family(spelling), expr.at, "seed needs an initializer-free sum alternative");
-        expect(expr.initializer_block || arm.fields.empty(), expr.at,
+        expect(!family(spelling), expr.at, "seed needs an initializer-free sum alternative");
+        expect(expr.initializer_block || arm.fields.empty() || sum.regional_only, expr.at,
                "seed needs a complete initializer for a sum alternative with fields");
-        const auto &placement = (sum.has_text_fields || visible->generic) && expr.owner_name.empty()
+        const auto &placement = (sum.regional_only || sum.has_text_fields || visible->generic) && expr.owner_name.empty()
             ? contextual_owner : expr.owner_name;
         const auto owner = named_owner(placement, expr.at, false, true);
         if (sum.has_text_fields)
@@ -3677,19 +3679,27 @@ class BodyExtraction {
         const auto type = visible->generic ? *destination : Type{Type::sum, sum.source->name, selected.sum};
         op = aggregate_construction(type, owner, target, expr.at);
         op.sum_constructor = selected;
+        if (sum.regional_only) {
+          expect(op.regional_storage, expr.at, "seed needs an established writable region for a same-sum reference field");
+          if (!expr.initializer_block) return op;
+        }
         if (arm.source->positional)
           return bind_positional_sum(expr, arm, std::move(op), binding);
         std::set<size_t> supplied;
         for (const auto &item : expr.initializer_items()) {
           const auto *label = item->initializer_field_label();
-          expect(label && item->kind == Kind::transfer, item->at, "sum initializer needs a named value transfer");
+          expect(label, item->at, "sum initializer needs a named field");
           const auto field = std::ranges::find_if(arm.fields, [&](const auto &field) { return field.source->name == label->text; });
-          expect(field != arm.fields.end() && (!field->stores_target() || field->direct_text_place()),
-                 label->at, "sum initializer field is unavailable");
+          expect(field != arm.fields.end(), label->at, "sum initializer field is unavailable");
+          const bool reference = field->storage != PlaceKind::value;
+          expect(item->kind == (reference ? Kind::rebind : Kind::transfer), label->at,
+                 reference ? "a stored sum reference requires binding '='" :
+                             "a direct sum field requires value transfer '<-'");
           const auto ordinal = static_cast<size_t>(field - arm.fields.begin());
           const bool first = supplied.insert(ordinal).second;
-          expect(first || (field->direct_text_place() && !readonly_field(*field)),
-                 label->at, "seed needs a single initializer per field");
+          const bool repeated = reference ? !field->source->fixed_binding :
+              (field->direct_text_place() || sum.regional_only) && !readonly_field(*field);
+          expect(first || repeated, label->at, "seed needs a single initializer for this sum field");
           op.sum_initializers.push_back(ordinal);
           if (field->direct_text_place()) {
             if (!bind_text_field(*item, owner, first)) return abrupt_place(std::move(op));
@@ -3697,7 +3707,11 @@ class BodyExtraction {
           }
           CheckedOperation initializer;
           initializer.operand_type = field->type;
-          if (!bind_field_initializer(*item, std::move(initializer), binding)) return abrupt_place(std::move(op));
+          const auto edge = reference
+              ? std::optional{ReferenceField{{owner, op.regional_storage}, field->storage, field->readonly_target()}}
+              : std::nullopt;
+          if (!bind_field_initializer(*item, std::move(initializer), binding, edge))
+            return abrupt_place(std::move(op));
         }
         require_field_coverage(expr, supplied.size() == arm.fields.size(),
                                "sum construction has a field without an initializer", binding);
@@ -3886,8 +3900,8 @@ class BodyExtraction {
       const auto &destination = body_.instance.operations.at(&ungrouped_expression(*expr.children.front()));
       const auto &container = destination.operand_type;
       if (destination.sum_constructor && destination.product_field) {
-        expect(sum_field(destination).direct_text_place() && !destination.fixed_binding,
-               expr.at, "seed needs a writable direct String field of the sum");
+        expect(sum_field(destination).stores_target() && !destination.fixed_binding,
+               expr.at, "seed needs a writable stored reference field of the sum");
         op.regional_storage = destination.regional_storage;
       } else if (destination.product_field && (container.kind == Type::product || container.kind == Type::exception)) {
         const auto schema = container.kind == Type::exception
@@ -5086,13 +5100,13 @@ class BodyExtraction {
     }
 
     CheckedOperation ordinary_sum_field(const Expression &expr, const CheckedOperation &base) const {
-      expect(base.view && (declarations().bits_payload(base.type) || declarations().text_sum(base.type)),
-             expr.at, "seed needs a borrowed sum with an admitted field layout");
+      expect(base.view, expr.at, "seed needs a borrowed sum for field selection");
       const auto &sum = declarations().sums.at(base.type.identity);
       CheckedOperation op;
-      if (sum.has_text_fields) {
+      if (sum.has_text_fields || sum.regional_only) {
         const auto placement = owner_placement(single_owner(base, expr.at));
-        expect(placement.has_value(), expr.at, "seed needs an established placement for this sum field");
+        expect(placement && (!sum.regional_only || *placement == OwnerPlacement::region),
+               expr.at, "seed needs an established placement for this sum field");
         op.regional_storage = *placement == OwnerPlacement::region;
       }
       for (size_t alternative = 0; alternative < sum.alternatives.size(); ++alternative) {
@@ -5110,9 +5124,12 @@ class BodyExtraction {
       op.type = member.type;
       op.operand_type = base.type;
       op.view = op.indexed_target = true;
-      op.read_only = base.read_only || member.direct_text_place() || readonly_field(member);
-      op.fixed_binding = base.read_only || readonly_field(member);
+      op.read_only = base.read_only || (member.stores_target() ? member.readonly_target() : readonly_field(member));
+      op.fixed_binding = base.read_only ||
+          (member.storage == PlaceKind::value ? readonly_field(member) : member.source->fixed_binding);
       op.owners = base.owners;
+      op.nullable_view = member.storage == PlaceKind::pointer;
+      if (op.nullable_view) op.targets.insert(null_target);
       return op;
     }
 
@@ -5150,12 +5167,14 @@ class BodyExtraction {
     }
 
     CaseScan start_case(const Expression &expr, const CheckedOperation &subject, bool allow_scope) {
-      const auto text_placement = declarations().text_sum(subject.type) && subject.view && subject.owners.size() == 1
-          ? owner_placement(*subject.owners.begin()) : std::nullopt;
-      const bool sum = text_placement || (subject.type.kind == Type::sum && declarations().bits_payload(subject.type) &&
+      const auto *schema = subject.type.kind == Type::sum ? &declarations().sums.at(subject.type.identity) : nullptr;
+      const auto placement = schema && (schema->has_text_fields || schema->regional_only) &&
+          subject.view && subject.owners.size() == 1 ? owner_placement(*subject.owners.begin()) : std::nullopt;
+      const bool placed_sum = placement && (schema->has_text_fields || *placement == OwnerPlacement::region);
+      const bool sum = placed_sum || (schema && declarations().bits_payload(subject.type) &&
           (subject.view || subject.aggregate_value()));
       const bool enumeration = subject.type.kind == Type::enumeration;
-      const bool borrowed = subject.view && (text_placement || declarations().bits_payload(subject.type) ||
+      const bool borrowed = subject.view && (placed_sum || declarations().bits_payload(subject.type) ||
           (subject.owners.size() == 1 && (subject.type.kind == Type::array ||
             (extraction_.reference_product(subject.type) &&
              owner_placement(*subject.owners.begin()).has_value()))));
@@ -5163,7 +5182,7 @@ class BodyExtraction {
              expr.at, "seed needs a Boolean, enum, sum or an admitted borrowed case subject");
       BoundCase input{&expr, {}};
       input.nullable_subject = subject.targets.contains(null_target);
-      input.regional_subject = text_placement == OwnerPlacement::region;
+      input.regional_subject = placed_sum && placement == OwnerPlacement::region;
       return {std::move(input), subject.type, subject.view ? &subject : nullptr, supplied_, borrowed, sum, allow_scope};
     }
 
@@ -5205,19 +5224,21 @@ class BodyExtraction {
           const auto &receiver = *arm.case_bindings.at(i);
           const auto &saved = receiving[i];
           const auto &field = alternative.fields.at(saved.field);
-          if (saved.reference) {
+          const bool reference = saved.storage != PlaceKind::value;
+          if (reference) {
             expect(scan.view, receiver.at, "seed needs an addressable sum subject for a ref field receiver");
             if (!saved.read_only && scan.view->read_only)
               fail(receiver.at, "a readonly sum subject cannot supply a writable ref receiver");
           }
-          const auto owner = saved.reference ? single_owner(*scan.view, receiver.at) : 0;
+          const auto owner = reference ? single_owner(*scan.view, receiver.at) : 0;
           const auto &written_owner = receiver.owner_name;
-          if (saved.reference && !written_owner.empty() && named_owner(written_owner, receiver.at) != owner)
+          if (reference && !written_owner.empty() && named_owner(written_owner, receiver.at) != owner)
             fail(receiver.at, field.direct_text_place() ? "String reception requires the subject's actual owner" :
                                                          "sum field reception requires the subject's actual owner");
-          const auto local = declare(receiver.at, receiver.text, saved.type, !saved.reference, saved.read_only,
+          const auto local = declare(receiver.at, receiver.text, saved.type, !reference, saved.read_only,
                                      receiver.fixed_binding, owner);
-          auto binding = saved.reference ? place_operand(body_.instance, local) : CheckedOperation{};
+          body_.instance.bindings.at(local.binding).nullable = saved.storage == PlaceKind::pointer;
+          auto binding = reference ? place_operand(body_.instance, local) : CheckedOperation{};
           binding.place = local.place;
           binding.type = saved.type;
           binding.operand_type = field.type;

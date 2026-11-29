@@ -1083,15 +1083,16 @@ class ModuleBinder {
           if (!positional && !names.insert(field.name).second)
             fail(field.at, "duplicate field '" + field.name + "' in '" + alternative.source->name.text + "'");
           auto type = expand_field_type(field.type, field.at, members);
-          const bool self_edge = field.declaration_kind == "ref" && type == nominal;
+          const bool self_edge = !positional && (field.declaration_kind == "ref" || field.declaration_kind == "ptr") &&
+              type == nominal;
           const bool text_place = !positional && type == Type::string &&
               (field.declaration_kind.empty() || field.declaration_kind == "val");
           if (!self_edge && ((!field.declaration_kind.empty() && field.declaration_kind != "val") ||
               (!scalar_type(type) && type.kind != Type::product && type.kind != Type::sum && !text_place)))
-            implementation_gap(field.at, "sum payload fields outside direct bits, String and same-sum regional refs");
+            implementation_gap(field.at, "sum payload fields outside direct bits, String and same-sum regional refs or ptrs");
           if ((text_place && sum.regional_only) || (self_edge && sum.has_text_fields))
             implementation_gap(field.at, "a regional sum with a direct String field");
-          alternative.fields.push_back({&field, std::move(type), self_edge ? PlaceKind::reference : PlaceKind::value});
+          alternative.fields.push_back({&field, std::move(type), place_kind(!self_edge, field.declaration_kind == "ref")});
           sum.regional_only |= self_edge;
           sum.has_text_fields |= text_place;
         });
@@ -1819,7 +1820,8 @@ class ModuleBinder {
           form->result_kind == "val" &&
           prepared.result.owner.empty();
       const bool aggregate_borrowed_result = ordinary_aggregate && prepared.result.borrowed() &&
-          (program_.bits_payload(*prepared.result.type) || program_.text_sum(*prepared.result.type));
+          (program_.bits_payload(*prepared.result.type) || program_.text_sum(*prepared.result.type) ||
+           program_.regional_sum(*prepared.result.type));
       const bool generic_value_result = prepared.result.type &&
           (binder(prepared, *prepared.result.type) ||
            (nominal_application(*prepared.result.type) && form->result_kind == "val")) &&

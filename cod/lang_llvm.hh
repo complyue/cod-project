@@ -409,6 +409,13 @@ class LLVMEmission {
     auto *payload = b_.CreateStructGEP(layout.storage, storage, 1);
     return b_.CreateStructGEP(layout.alternatives.at(constructor.alternative).payload, payload, field);
   }
+  llvm::Value *sum_field_target(const Expression &subject, const CheckedSchema::Field &field,
+                                llvm::Value *slot, bool regional) {
+    if (!regional) return b_.CreateLoad(b_.getPtrTy(), slot);
+    auto *owner = selected_owner(subject);
+    auto *offset = b_.CreateLoad(b_.getInt64Ty(), slot);
+    return regional_target(owner, offset, regional_field_target_layout(field.type));
+  }
   llvm::Value *sum_tag_matches(llvm::Value *storage, SumConstructor constructor) {
     const auto &layout = sum_layout(constructor.sum);
     auto *tag = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(layout.storage, storage, 0));
@@ -4005,16 +4012,13 @@ class LLVMEmission {
       for (size_t i = 0; i < checked.case_payload_fields.size(); ++i) {
         const auto &receiver = *item.case_bindings[i];
         const auto &binding = checked_.at(&receiver);
-        auto *field = sum_field_address(selected, *pattern.constructor, checked.case_payload_fields[i], regional);
-        if (binding.operand_type == Type::string) {
-          auto *target = regional
-              ? regional_target(selected_owner(subject), b_.CreateLoad(b_.getInt64Ty(), field), b_.getInt64Ty())
-              : b_.CreateLoad(b_.getPtrTy(), field);
-          b_.CreateStore(target, bindings_.at(*binding.binding).reference_slot);
-          continue;
-        }
+        const auto constructor = *pattern.constructor;
+        const auto ordinal = checked.case_payload_fields[i];
+        const auto &member = program_->sums.at(constructor.sum).alternatives.at(constructor.alternative).fields.at(ordinal);
+        auto *field = sum_field_address(selected, constructor, ordinal, regional);
         if (binding.view) {
-          b_.CreateStore(field, bindings_.at(*binding.binding).reference_slot);
+          auto *target = member.stores_target() ? sum_field_target(subject, member, field, regional) : field;
+          b_.CreateStore(target, bindings_.at(*binding.binding).reference_slot);
           continue;
         }
         if (inline_aggregate_type(binding.operand_type)) {
@@ -4665,12 +4669,12 @@ class LLVMEmission {
         if (!reachable()) return nullptr;
         address = checked_address(address, parent, expr.at);
         auto *field = sum_field_address(address, *fact.sum_constructor, *fact.product_field, fact.regional_storage);
-        if (projection != Projection::slot && fact.type == Type::string) {
-          if (fact.regional_storage)
-            field = regional_target(selected_owner(expr), b_.CreateLoad(b_.getInt64Ty(), field), b_.getInt64Ty());
-          else field = b_.CreateLoad(b_.getPtrTy(), field);
-        }
+        const auto &member = program_->sums.at(fact.sum_constructor->sum).alternatives.at(
+            fact.sum_constructor->alternative).fields.at(*fact.product_field);
+        if (projection != Projection::slot && member.stores_target())
+          field = sum_field_target(parent, member, field, fact.regional_storage);
         if (!read) return field;
+        field = checked_address(field, expr, expr.at);
         return discard ? empty_scalar() : load_place(field, expr);
       }
       if (fact.product_field) {
@@ -4750,6 +4754,12 @@ class LLVMEmission {
             if (member.direct_text_place()) {
               emit_text_transfer(item, field);
               if (!reachable()) return nullptr;
+              continue;
+            }
+            if (member.stores_target()) {
+              auto *target = emit_expression(input, Projection::target);
+              if (!reachable()) return nullptr;
+              b_.CreateStore(regional_locator(owner, target), field);
               continue;
             }
             const bool aggregate = inline_aggregate_type(type);
