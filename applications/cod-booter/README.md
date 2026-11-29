@@ -670,7 +670,9 @@ The completed `ModuleCompiler.compile_bound_commands` interface also covers the 
 
 Both source commands read the completed `DeclarationDemand.discover_declaration_demand` interface. The writable `DeclarationDemands` table and `UInt64` diagnostic place retain their access and owner roles alongside the nominal readonly inputs. The defining visit accounts for checked generic deque operations, including allocation failure after a push is entered. Failure preparing an argument precedes that allocation.
 
-The unchanged booter entry passes `compile_bound_commands` in `ModuleGraph.compile_graph_unit` on both source commands. In `check_graph_exception_body` it passes declaration demand and operand checking, then stops at the `collect_text_outcomes` import. Completion of the actual `@followDependency` body remains open.
+Both source commands check the imported `collect_text_outcomes` workspace interface. The defining body projects exit flags from the selected method row into the initialized `ScopedTextOutcomes` table. The same workspace matching applies to the checked predicate, routine and writer completion calls. The caller retains the nominal arrays and actual owners for the mutable view and exit tables and for the scoped routine contract and report.
+
+The unchanged booter entry passes `compile_bound_commands` in `ModuleGraph.compile_graph_unit` on both source commands. In `check_graph_exception_body` it passes declaration demand, operand checking and text outcome collection. The first remaining diagnostic is at the intervening `check_exception_construction` import. Completion of the actual `@followDependency` body remains open.
 
 ### Readonly queries
 
