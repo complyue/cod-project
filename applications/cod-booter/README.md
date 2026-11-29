@@ -786,6 +786,8 @@ Demanded source bodies can call a directly selected ordinary function proved to 
 
 ### Fixed scalar value bindings
 
+The declaration and provider commands check duplicate definitions in local fixed overload families with by-value `bool`, `UInt8`, `UInt64` or nominal enum inputs and an explicit scalar or `void` result. They complete the family signatures even when there is no call. A demanded call in this profile uses those completed rows for ordinary positional selection, including preference for an exact enum type over its backing type. Imported overloaded families and defaulted parameter lists require separate coverage.
+
 An initialized `const val` local evaluates its initializer once and holds an independent readonly scalar on normal completion. Both source commands check the initializer and enforce readonly access even in a private unused body. A readonly loan is allowed, and copying the value into a writable local gives that local independent storage. The source commands also check a fixed scalar initialized from a field of a supported indexed product formal, including the array owner and bounds at the read. The object command emits fixed locals with supported scalar initializers.
 
 Ordinary definitions can use `const val n:T` for a supported scalar `T`. The parameter receives its own copy at the written argument position. Its storage allows reads and readonly loans. The source commands check that restriction even in a private unused definition, and the object command emits supported module calls.

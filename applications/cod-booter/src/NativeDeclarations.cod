@@ -2163,7 +2163,7 @@ func prepare_source_byte_read(nodes:const ExprNodes in N, names:const NameBindin
     };
 }
 
-func independent_formal_type(nodes:const ExprNodes in N, formal:UInt64, used:UInt64, revision:UInt64)
+export func independent_formal_type(nodes:const ExprNodes in N, formal:UInt64, used:UInt64, revision:UInt64)
     -> UInt64 where {const owner N} {
     ref shape = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
     ref binding = make BindingSites {

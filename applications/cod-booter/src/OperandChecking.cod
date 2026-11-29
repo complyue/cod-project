@@ -8,7 +8,9 @@ using "./ModuleExportStorage.cod" {
 };
 using "./GenericTypes.cod" { Products, TypeKeys, TypeKey, TypeCategory { BitsNominal, ScalarType }, matches_member_application };
 using "./NameResolution.cod" { source_aggregate_formal, source_call_scalar, source_place_scalar };
-using "./NativeDeclarations.cod" { checked_source_array_call, published_sum_array, prepared_text_writer, prepared_formatting_method };
+using "./NativeDeclarations.cod" {
+    checked_source_array_call, published_sum_array, prepared_text_writer, prepared_formatting_method, independent_formal_type,
+};
 using "./NameResolution.cod" direct_source_using;
 using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter, ProductWriter, AggregateWriter, ParserWriter, ArrayInspector, WorkspaceWriter };
 using "./ParserStorage.cod" AssignmentSyntax { AugmentedPlaceTransfer };
@@ -228,6 +230,7 @@ export data OperandFact {
     predicate_assertion_check:bool,
     text_intrinsic:UInt8,
     omitted_result:bool,
+    fixed_value_signature:bool,
     statement_operand:bool,
     text_method:UInt64,
     text_call:bool,
@@ -800,6 +803,7 @@ func check_formals(nodes:const ExprNodes in N, names:const NameBindings in B, li
         report.diagnostic <- check_formal(nodes, names, facts, views, selected, cases, source_only, formal,
             definition, revision, used);
         if (report.diagnostic != 0u8) { report.node <- formal; return; } else {};
+        if (facts[definition].fixed_value_signature) { (facts[formal].fixed_value_signature <- true):void };
         formal <- links[formal].next;
     };
 }
@@ -1488,6 +1492,7 @@ func supported_transfer_signature(nodes:const ExprNodes in N, links:const NameWo
 func check_transfer_signatures(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
                                definition:UInt64, used:UInt64, revision:UInt64) -> UInt8 where {const owner N, const owner L, const owner F} {
     val first <- binary_formals(nodes, links, definition, revision, used);
+    if (first == no_node()) return unsupported_transfer_signature();
     val second <- links[first].next;
     val member <- links[definition].next_method;
     val other <- no_node();
@@ -1495,7 +1500,7 @@ func check_transfer_signatures(nodes:const ExprNodes in N, links:const NameWork 
     for (unused in 0u64 .. syntax_len(nodes)) {
         if (member == no_node()) return 0u8;
         other <- binary_formals(nodes, links, member, revision, used);
-        if (is_function(nodes, definition) != is_function(nodes, member))
+        if (other == no_node() || is_function(nodes, definition) != is_function(nodes, member))
             return unsupported_transfer_signature();
         other_second <- links[other].next;
         if (same_operand_type(facts, first, other) && same_operand_type(facts, second, other_second) &&
@@ -2541,6 +2546,49 @@ func fixed_value_clauses(nodes:const ExprNodes in N, signature:UInt64, used:UInt
     return false
 }
 
+func admitted_value_type(names:const NameBindings in B, selected:const SelectedExports in E,
+    annotation:UInt64, used:UInt64) -> bool where {const owner B, const owner E} {
+    return annotation < used && (declared_scalar(names[annotation].kind) != 0u8 ||
+        imported_enum_selection(names, selected, annotation) != no_node())
+}
+
+func source_value_signature(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, selected:const SelectedExports in E, definition:UInt64,
+    used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B, const owner L, const owner E} {
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable) return false;
+    ref clause = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
+    };
+    if (inspect_signature(nodes, revision, used, callable.signature, clause) != ValueResultClause ||
+        clause.annotation >= used || (names[clause.annotation].kind != builtin_void() &&
+            !admitted_value_type(names, selected, clause.annotation, used)) ||
+        inspect_signature(nodes, revision, used, clause.previous, clause) != SignatureHead)
+        return false;
+    val formal <- no_node();
+    val annotation <- no_node();
+    if (!callable_formals(nodes, revision, used, definition, false, formal)) return false;
+    for (unused in 0u64 .. used) {
+        if (formal == no_node()) return true;
+        annotation <- independent_formal_type(nodes, formal, used, revision);
+        if (!admitted_value_type(names, selected, annotation, used)) return false;
+        (formal <- links[formal].next):void
+    };
+    return false
+}
+
+func source_value_family(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, selected:const SelectedExports in E, head:UInt64,
+    used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B, const owner L, const owner E} {
+    val member <- head;
+    for (unused in 0u64 .. used) {
+        if (member == no_node()) return true;
+        if (!source_value_signature(nodes, names, links, selected, member, used, revision)) return false;
+        (member <- links[member].next_method):void
+    };
+    return false
+}
+
 func supported_value_method(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
                             definition:UInt64, first:UInt64, used:UInt64, revision:UInt64) -> bool
     where {const owner N, const owner L, const owner F} {
@@ -2583,10 +2631,11 @@ func prior_value_signature(nodes:const ExprNodes in N, links:const NameWork in L
     val earlier <- family;
     ref parameters = make UInt64 { no_node() };
     for (unused in 0u64 .. used) {
-        if (earlier == current) return 0u8;
-        if (earlier == no_node() || !callable_formals(nodes, revision, used, earlier, false, parameters))
-            return invalid_operand_tree();
-        if (same_value_signature(links, facts, formals, parameters, used)) return duplicate_value_signature();
+        if (earlier == no_node()) return 0u8;
+        if (earlier < current) {
+            if (!callable_formals(nodes, revision, used, earlier, false, parameters)) return invalid_operand_tree();
+            if (same_value_signature(links, facts, formals, parameters, used)) return duplicate_value_signature()
+        };
         (earlier <- links[earlier].next_method):void
     };
     return invalid_operand_tree()
@@ -2599,17 +2648,66 @@ func check_value_family(nodes:const ExprNodes in N, links:const NameWork in L, f
     val method <- family;
     ref formals = make UInt64 { no_node() };
     val issue <- 0u8;
+    val first_duplicate <- no_node();
     for (unused in 0u64 .. used) {
-        if (method == no_node()) return true;
+        if (method == no_node()) {
+            if (first_duplicate == no_node()) return true;
+            return operand_problem(report, first_duplicate, duplicate_value_signature())
+        };
         if (is_function(nodes, method) != function_form ||
             !callable_formals(nodes, revision, used, method, false, formals) ||
             (!text_writer && !supported_value_method(nodes, links, facts, method, formals, used, revision)))
             return operand_problem(report, method, unsupported_value_family());
         issue <- prior_value_signature(nodes, links, facts, family, method, formals, used, revision);
-        if (issue != 0u8) return operand_problem(report, method, issue);
+        if (issue == duplicate_value_signature()) {
+            if (method < first_duplicate) { (first_duplicate <- method):void }
+        } else {
+            if (issue != 0u8) return operand_problem(report, method, issue)
+        };
         (method <- links[method].next_method):void
     };
     return operand_problem(report, family, invalid_operand_tree())
+}
+
+func collect_source_value_signatures(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, selected:const SelectedExports in E, views:const SuppliedViews in V,
+    cases:const ConstructorCaseFacts in C, facts:OperandFacts in F, head:UInt64, used:UInt64,
+    revision:UInt64, report:OperandCheckResult in R) -> bool
+    where {const owner N, const owner B, const owner L, const owner E, const owner V, const owner C, owner F, owner R} {
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    val member <- head;
+    for (unused in 0u64 .. used) {
+        if (member == no_node()) return true;
+        if (inspect_callable(nodes, revision, used, member, callable) != ModuleCallable)
+            return operand_problem(report, member, invalid_operand_tree());
+        facts[member].fixed_value_signature <- true;
+        check_signature(nodes, names, links, facts, views, selected, cases, true, false,
+            report, member, used, revision, callable);
+        if (report.diagnostic != 0u8) return false;
+        (member <- links[member].next_method):void
+    };
+    return operand_problem(report, head, invalid_operand_tree())
+}
+
+# Complete these fixed signatures even if no body or call needs checking.
+# The operand pass consumes the same rows when a body is demanded.
+export func check_source_value_families(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    names:const NameBindings in B, links:const NameWork in L, selected:const SelectedExports in E,
+    views:const SuppliedViews in V, cases:const ConstructorCaseFacts in C, facts:OperandFacts in F,
+    used:UInt64, revision:UInt64, report:OperandCheckResult in R) -> bool
+    where {const owner S, const owner N, const owner B, const owner L, const owner E, const owner V,
+        const owner C, owner F, owner R} {
+    for (head in 0u64 .. used) {
+        if (names[head].kind == callable_binding() && names[head].declaration == head &&
+            links[head].next_method != no_node() &&
+            !transfer_name(source, nodes, definition_name(nodes, revision, used, head)) &&
+            source_value_family(nodes, names, links, selected, head, used, revision)) {
+            if (!collect_source_value_signatures(nodes, names, links, selected, views, cases, facts, head,
+                used, revision, report)) return false;
+            if (!check_value_family(nodes, links, facts, head, used, revision, false, report)) return false
+        }
+    };
+    return true
 }
 
 enum ValueApplicability:UInt8 { InapplicableValue, ApplicableValue, UnrepresentedValue, }
@@ -2869,9 +2967,10 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
         }
     };
     if (links[definition].next_method != no_node()) {
-        if ((source_only && !text_writer && !formatting) ||
-            transfer_name(source, nodes, definition_name(nodes, revision, used, definition)))
+        if (transfer_name(source, nodes, definition_name(nodes, revision, used, definition)))
             return unsupported_transfer_signature();
+        if (source_only && !text_writer && !formatting && !facts[definition].fixed_value_signature)
+            return unsupported_value_family();
         val issue <- select_value_method(nodes, links, facts, definition, argument, used, revision, definition);
         if (issue != 0u8) return issue
     };
@@ -8684,7 +8783,7 @@ export func check_module_operands(source:const SourceBytes in S, nodes:const Exp
         return false;
     } else {};
     for (at in 0u64 .. tree.used) {
-        set_fact(facts, at, 0u8, 0u8, no_node(), 0u64, 0u8);
+        if (!facts[at].fixed_value_signature) { set_fact(facts, at, 0u8, 0u8, no_node(), 0u64, 0u8) };
         facts[at].needs_target <- 0u8;
         facts[at].discarded_result <- 0u8;
         facts[at].arm_result <- 0u8;
@@ -8767,7 +8866,8 @@ export func check_module_operands(source:const SourceBytes in S, nodes:const Exp
     ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
     for (at in 0u64 .. tree.used) {
         form <- inspect_callable(nodes, tree.revision, tree.used, at, callable);
-        if (needs_signature_check(demand, at) && (form == ModuleCallable || (source_only &&
+        if (!facts[at].fixed_value_signature && needs_signature_check(demand, at) &&
+            (form == ModuleCallable || (source_only &&
             (form == CEntry || form == LexicalCallable)))) {
             check_signature(nodes, names, links, facts, views, selected, cases, source_only,
                             form == ModuleCallable && needs_body_check(demand, at), report, at, tree.used, tree.revision, callable);
@@ -8789,14 +8889,13 @@ export func check_module_operands(source:const SourceBytes in S, nodes:const Exp
     };
     val text_writer <- false;
     for (at in 0u64 .. tree.used) {
-        if (needs_signature_check(demand, at) && inspect_callable(nodes, tree.revision, tree.used,
+        if (!facts[at].fixed_value_signature && needs_signature_check(demand, at) && inspect_callable(nodes, tree.revision, tree.used,
             at, callable) == ModuleCallable && links[at].next_method != no_node()) {
             text_writer <- source_only && (prepared_text_writer(views, at) || prepared_formatting_method(views, at));
-            if ((source_only && !text_writer) ||
-                transfer_name(source, nodes, definition_name(nodes, tree.revision, tree.used, at))) {
+            if (transfer_name(source, nodes, definition_name(nodes, tree.revision, tree.used, at))) {
                 (report.diagnostic <- check_transfer_signatures(nodes, links, facts, at, tree.used, tree.revision)):void
             } else {
-                if (names[at].declaration == at &&
+                if (names[at].declaration == at && (!source_only || text_writer) &&
                     !check_value_family(nodes, links, facts, at, tree.used, tree.revision, text_writer, report)) return false
             };
             if (report.diagnostic != 0u8) { report.node <- at; return false; };
