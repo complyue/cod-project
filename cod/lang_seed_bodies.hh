@@ -170,10 +170,13 @@ class BodyExtraction {
     Type type;
     bool view;
   };
-  struct CaseArm {
+  struct CaseHeader {
     const Expression *site;
     CasePattern pattern;
     std::vector<size_t> payload_fields;
+  };
+  struct CaseArm {
+    CaseHeader header;
     // An index here identifies the implicit scope's method.
     std::variant<ArmValue, size_t> result;
   };
@@ -346,8 +349,8 @@ class BodyExtraction {
       output.arms.push_back(type);
       if (type == Type::never) continue;
       expect(type == Type::void_type || scalar_type(type),
-             arm.site->at, "seed needs case arms with void or independent scalar results");
-      expect(output.type == Type::never || output.type == type, arm.site->at, "case arms require one result type");
+             arm.header.site->at, "seed needs case arms with void or independent scalar results");
+      expect(output.type == Type::never || output.type == type, arm.header.site->at, "case arms require one result type");
       output.type = type;
       output.scalar_value_join |= known && known->view;
     }
@@ -361,7 +364,7 @@ class BodyExtraction {
 
   static CheckedOperation apply_case(CheckedInstance &instance, const BoundCase &input, const CaseResult &result) {
     for (size_t i = 0; i < input.arms.size(); ++i) {
-      const auto &arm = input.arms[i];
+      const auto &arm = input.arms[i].header;
       CheckedOperation op;
       op.case_pattern = arm.pattern;
       op.case_payload_fields = arm.payload_fields;
@@ -877,6 +880,23 @@ class BodyExtraction {
 
       const Expression &subject() const { return *site->children.front(); }
     };
+    struct CaseScan {
+      BoundCase input;
+      Type subject_type;
+      const CheckedOperation *view;
+      SymbolBindings incoming;
+      bool borrowed, sum, allow_scope;
+      std::set<std::uint64_t> covered = {};
+      bool catch_all = false, covers_null = false, covers_present = false;
+      size_t next = 1;
+      std::optional<CaseHeader> waiting = {};
+    };
+    struct CaseGuard {
+      CaseStatement statement;
+      CaseScan scan;
+
+      const Expression &expression() const { return *scan.waiting->site->children.front(); }
+    };
     struct StatementValue {};
     struct DeferredStatement { const Expression *site; };
     struct RangeSite {
@@ -890,7 +910,7 @@ class BodyExtraction {
       const Expression &operand() const { return *site.range->children[lower ? 1 : 0]; }
     };
     struct PendingValue {
-      std::variant<LocalDeclaration, ScalarReturn, ConstructedReturn, ConditionalStatement, CaseStatement,
+      std::variant<LocalDeclaration, ScalarReturn, ConstructedReturn, ConditionalStatement, CaseStatement, CaseGuard,
                    StatementValue, DeferredStatement, RangeBound> consumer;
       std::vector<OperandRecipe> expression;
     };
@@ -3385,7 +3405,7 @@ class BodyExtraction {
       return op;
     }
 
-    BoundCase bind_case(const Expression &expr, const CheckedOperation &subject, bool allow_scope = false) {
+    CaseScan start_case(const Expression &expr, const CheckedOperation &subject, bool allow_scope) {
       const bool sum = subject.type.kind == Type::sum && declarations().bits_payload(subject.type) &&
           (subject.view || direct_value_call(*expr.children.front()));
       const bool enumeration = subject.type.kind == Type::enumeration;
@@ -3395,93 +3415,136 @@ class BodyExtraction {
              product_placement(*subject.owners.begin()).has_value()))));
       expect((sum || enumeration || subject.type == Type::boolean || borrowed) && !expr.case_resumes,
              expr.at, "seed needs a Boolean, enum, bits sum or an admitted borrowed case subject");
-      std::set<std::uint64_t> covered;
-      bool catch_all = false, covers_null = false, covers_present = false;
       BoundCase input{&expr, {}};
       input.nullable_subject = subject.targets.contains(null_target);
-      const auto incoming = supplied_;
-      for (const auto &entry : std::span(expr.children).subspan(1)) {
-        supplied_ = incoming;
-        const auto &arm = *entry;
-        expect(arm.kind == Kind::case_arm && !arm.case_resumes &&
-               (arm.children.size() == 1 || arm.children.size() == 2), arm.at,
-               "seed needs a case arm without resumption");
-        const bool guarded = arm.children.size() == 2;
-        const bool ref_arm = !arm.receiving && !arm.case_bindings.empty();
-        const auto pattern = ref_arm ? CasePattern{CasePattern::Kind::present} :
-            bind_case_pattern(declarations(), subject.type, arm, names().constructors);
-        std::vector<size_t> payload_fields;
-        if (!guarded) {
-          if (pattern.kind == CasePattern::Kind::any) catch_all = true;
-          else if (pattern.kind == CasePattern::Kind::null) covers_null = true;
-          else if (pattern.kind == CasePattern::Kind::present) covers_present = true;
-          else covered.insert(pattern.code);
+      return {std::move(input), subject.type, subject.view ? &subject : nullptr, supplied_, borrowed, sum, allow_scope};
+    }
+
+    static void cover_case_pattern(CaseScan &scan, const CasePattern &pattern) {
+      if (pattern.kind == CasePattern::Kind::any) scan.catch_all = true;
+      else if (pattern.kind == CasePattern::Kind::null) scan.covers_null = true;
+      else if (pattern.kind == CasePattern::Kind::present) scan.covers_present = true;
+      else scan.covered.insert(pattern.code);
+    }
+
+    CaseHeader bind_case_header(const CaseScan &scan, const Expression &arm) {
+      expect(arm.kind == Kind::case_arm && !arm.case_resumes &&
+             (arm.children.size() == 1 || arm.children.size() == 2), arm.at,
+             "seed needs a case arm without resumption");
+      const bool ref_arm = !arm.receiving && !arm.case_bindings.empty();
+      const auto pattern = ref_arm ? CasePattern{CasePattern::Kind::present} :
+          bind_case_pattern(declarations(), scan.subject_type, arm, names().constructors);
+      std::vector<size_t> payload_fields;
+      scopes_.emplace_back();
+      if (ref_arm) {
+        const auto &binding = *arm.case_bindings.front();
+        expect(scan.borrowed && resolve_annotation(*binding.annotation, binding.at) == scan.subject_type,
+               binding.at, "seed needs an exact typed ref pattern on a borrowed target");
+        const auto owner = single_owner(*scan.view, binding.at);
+        if (!binding.owner_name.empty() && named_owner(binding.owner_name, binding.at) != owner)
+          fail(binding.at, "ref pattern requires the subject's actual owner");
+        if (scan.view->read_only && !binding.read_only)
+          fail(binding.at, "a readonly target cannot supply a writable ref pattern");
+        const auto local = declare(binding.at, binding.text, scan.subject_type, false, binding.read_only,
+                                   binding.fixed_binding, owner);
+        remember(binding, place_operand(body_.instance, local));
+      } else if (arm.receiving) {
+        const auto constructor = *pattern.constructor;
+        const auto &alternative = declarations().sums.at(constructor.sum).alternatives.at(constructor.alternative);
+        const auto receiving = bind_case_fields(declarations(), arm, alternative, [&](const Type &type) {
+          return resolve_annotation(type, arm.at);
+        });
+        for (size_t i = 0; i < receiving.size(); ++i) {
+          const auto &receiver = *arm.case_bindings.at(i);
+          const auto &saved = receiving[i];
+          const auto local = declare(receiver.at, receiver.text, saved.type, true, saved.read_only,
+                                     receiver.fixed_binding, 0);
+          CheckedOperation binding;
+          binding.place = local.place;
+          binding.type = saved.type;
+          binding.operand_type = alternative.fields.at(saved.field).type;
+          payload_fields.push_back(saved.field);
+          remember(receiver, std::move(binding));
         }
-        scopes_.emplace_back();
-        if (ref_arm) {
-          const auto &binding = *arm.case_bindings.front();
-          expect(borrowed && resolve_annotation(*binding.annotation, binding.at) == subject.type,
-                 binding.at, "seed needs an exact typed ref pattern on a borrowed target");
-          const auto owner = single_owner(subject, binding.at);
-          if (!binding.owner_name.empty() && named_owner(binding.owner_name, binding.at) != owner)
-            fail(binding.at, "ref pattern requires the subject's actual owner");
-          if (subject.read_only && !binding.read_only)
-            fail(binding.at, "a readonly target cannot supply a writable ref pattern");
-          const auto local = declare(binding.at, binding.text, subject.type, false, binding.read_only,
-                                     binding.fixed_binding, owner);
-          remember(binding, place_operand(body_.instance, local));
-        } else if (arm.receiving) {
-          const auto constructor = *pattern.constructor;
-          const auto &alternative = declarations().sums.at(constructor.sum).alternatives.at(constructor.alternative);
-          const auto receiving = bind_case_fields(declarations(), arm, alternative, [&](const Type &type) {
-            return resolve_annotation(type, arm.at);
-          });
-          for (size_t i = 0; i < receiving.size(); ++i) {
-            const auto &receiver = *arm.case_bindings.at(i);
-            const auto &saved = receiving[i];
-            const auto local = declare(receiver.at, receiver.text, saved.type, true, saved.read_only,
-                                       receiver.fixed_binding, 0);
-            CheckedOperation binding;
-            binding.place = local.place;
-            binding.type = saved.type;
-            binding.operand_type = alternative.fields.at(saved.field).type;
-            payload_fields.push_back(saved.field);
-            remember(receiver, std::move(binding));
-          }
+      }
+      return {&arm, pattern, std::move(payload_fields)};
+    }
+
+    void bind_case_body(CaseScan &scan, CaseHeader header, bool abrupt_guard = false) {
+      const auto &value = *header.site->children.back();
+      if (abrupt_guard) {
+        scan.input.arms.push_back({std::move(header), ArmValue{Type::never, false}});
+      } else if (scan.allow_scope && implicit_scope_call(value)) {
+        require_executable_expression(value);
+        const auto body = call_full_scope(value);
+        scan.input.arms.push_back({std::move(header), extraction_.bodies_.at(body).instance.method});
+      } else {
+        const auto &result = extract(value);
+        scan.input.arms.push_back({std::move(header), ArmValue{result.type, result.view}});
+      }
+      scopes_.pop_back();
+    }
+
+    static bool check_case_guard(const Expression &guard, const Type &type) {
+      expect(type == Type::boolean || type == Type::never, guard.at, "seed needs a Boolean result for the case guard");
+      return type == Type::never;
+    }
+
+    void finish_case_guard(CaseScan &scan, CaseHeader header, bool abrupt) {
+      if (abrupt) cover_case_pattern(scan, header.pattern);
+      // A declining guard can change the selected borrowed tag before the
+      // next header. Retain coverage only from the following tests.
+      else if (scan.view) scan.covered.clear();
+      bind_case_body(scan, std::move(header), abrupt);
+    }
+
+    using CaseArms = std::variant<BoundCase, PendingValue>;
+
+    CaseArms bind_case_arms(CaseScan scan, const CaseStatement *statement = nullptr, bool abrupt_guard = false) {
+      if (scan.waiting) {
+        auto header = std::move(*scan.waiting);
+        scan.waiting.reset();
+        finish_case_guard(scan, std::move(header), abrupt_guard);
+      }
+      const auto &expr = *scan.input.site;
+      for (; scan.next < expr.children.size();) {
+        supplied_ = scan.incoming;
+        const auto &arm = *expr.children[scan.next++];
+        auto header = bind_case_header(scan, arm);
+        if (arm.children.size() == 1) {
+          cover_case_pattern(scan, header.pattern);
+          bind_case_body(scan, std::move(header));
+          continue;
         }
-        if (guarded) {
-          const auto &guard = *arm.children.front();
-          expect(extract(guard).type == Type::boolean, guard.at,
-                 "seed needs a Boolean result for the case guard");
-          // A declining guard can change a borrowed subject through an alias.
-          // Only the following tests can establish coverage of its new tag.
-          if (subject.view) covered.clear();
-        }
-        const auto &value = *arm.children.back();
-        if (allow_scope && implicit_scope_call(value)) {
-          require_executable_expression(value);
-          const auto body = call_full_scope(value);
-          const auto method = extraction_.bodies_.at(body).instance.method;
-          input.arms.push_back({&arm, pattern, std::move(payload_fields), method});
+        const auto &guard = *arm.children.front();
+        std::vector<OperandRecipe> recipes;
+        const auto result = statement && scalar_recipe_site(guard)
+            ? bind_scalar_value(guard, recipes) : BoundOperand{&extract(guard)};
+        if (const auto *ready = std::get_if<const CheckedOperation *>(&result)) {
+          finish_case_guard(scan, std::move(header), check_case_guard(guard, (*ready)->type));
         } else {
-          const auto &result = extract(value);
-          input.arms.push_back({&arm, pattern, std::move(payload_fields), ArmValue{result.type, result.view}});
+          scan.waiting.emplace(std::move(header));
+          return PendingValue{CaseGuard{*statement, std::move(scan)}, std::move(recipes)};
         }
-        scopes_.pop_back();
       }
-      supplied_ = incoming;
-      if (!catch_all) {
-        if (sum) covers_present |= covered.size() == declarations().sums.at(subject.type.identity).alternatives.size();
-        if (enumeration) {
-          const auto &domain = declarations().enums.at(subject.type.identity);
-          covers_present |= std::ranges::all_of(domain.members, [&](const auto &member) {
-            return covered.contains(member.code);
+      supplied_ = std::move(scan.incoming);
+      if (!scan.catch_all) {
+        if (scan.sum)
+          scan.covers_present |= scan.covered.size() == declarations().sums.at(scan.subject_type.identity).alternatives.size();
+        if (scan.subject_type.kind == Type::enumeration) {
+          const auto &domain = declarations().enums.at(scan.subject_type.identity);
+          scan.covers_present |= std::ranges::all_of(domain.members, [&](const auto &member) {
+            return scan.covered.contains(member.code);
           });
         }
-        if (subject.type == Type::boolean) covers_present |= covered.size() == 2;
-        input.reaches_end = !covers_present || (input.nullable_subject && !covers_null);
+        if (scan.subject_type == Type::boolean) scan.covers_present |= scan.covered.size() == 2;
+        scan.input.reaches_end = !scan.covers_present || (scan.input.nullable_subject && !scan.covers_null);
       }
-      return input;
+      return std::move(scan.input);
+    }
+
+    BoundCase bind_case(const Expression &expr, const CheckedOperation &subject, bool allow_scope = false) {
+      return std::get<BoundCase>(bind_case_arms(start_case(expr, subject, allow_scope)));
     }
 
     CheckedOperation check_case(const Expression &expr, const CheckedOperation &subject) {
@@ -3498,9 +3561,8 @@ class BodyExtraction {
           });
     }
 
-    void bind_case_return(const Expression &returned, const Expression &value, const CheckedOperation &subject) {
-      auto input = bind_case(value, subject, true);
-      expect(!input.reaches_end, value.at, "seed needs an exhaustive returned case with a full-scope arm");
+    void record_case_return(const Expression &returned, BoundCase input) {
+      expect(!input.reaches_end, input.site->at, "seed needs an exhaustive returned case with a full-scope arm");
       body_.case_returns.push_back({&returned, std::move(input)});
     }
 
@@ -3530,7 +3592,7 @@ class BodyExtraction {
       const auto &value = *expr.children.front();
       if (!returned_case_with_scopes(value)) return false;
       require_executable_expression(value);
-      bind_case_return(expr, value, operand(value, 0));
+      record_case_return(expr, bind_case(value, operand(value, 0), true));
       return true;
     }
 
@@ -4106,37 +4168,54 @@ class BodyExtraction {
       return finish_conditional_statement(condition, result, final);
     }
 
-    CheckedOperation collect_case_statement(const CaseStatement &selection, const CheckedOperation &subject, bool final) {
+    CheckedOperation finish_case_statement(const CaseStatement &selection, CheckedOperation operation, bool final) {
       const auto &site = *selection.site;
       const auto *returned = selection.returned_by;
-      CheckedOperation operation;
-      if (subject.type == Type::never) operation.type = Type::never;
-      else if (returned && returned->kind == Kind::return_value && returned_case_with_scopes(*selection.value)) {
-        bind_case_return(*returned, site, subject);
-        operation.type = Type::never;
-        return operation;
-      } else {
-        const bool inferred = returned && !result_contract().type;
-        const auto *previous_operand = return_operand_;
-        if (inferred) return_operand_ = &site;
-        operation = check_case(site, subject);
-        return_operand_ = previous_operand;
-      }
-      const CheckedOperation *result = &remember(site, std::move(operation));
+      const auto &result = remember(site, std::move(operation));
       for (auto *group = selection.value; group != &site; group = group->children.front().get()) {
         require_executable_expression(*group);
-        remember(*group, operand_result(*result));
+        remember(*group, operand_result(result));
       }
-      if (!returned) return statement_result(*result, final);
+      if (!returned) return statement_result(result, final);
       const auto &contract = result_contract();
-      if (result->type == Type::never) {
+      if (result.type == Type::never) {
         remember(*returned, value_return(contract.type.value_or(Type::void_type)));
-        return statement_result(*result, final);
+        return statement_result(result, final);
       }
       const bool guarded = !contract.type && (result_guarded_ || selection.patterns_before != pending_patterns_.size());
       CheckedOperation end;
-      end.type = bind_scalar_return(body_, contract, {returned, guarded}, result->type, guarded_returns_);
+      end.type = bind_scalar_return(body_, contract, {returned, guarded}, result.type, guarded_returns_);
       return end;
+    }
+
+    using CaseProgress = std::variant<CheckedOperation, PendingValue>;
+
+    CaseProgress collect_case_arms(const CaseStatement &selection, CaseScan scan, bool final, bool abrupt_guard = false) {
+      const bool allow_scope = scan.allow_scope;
+      const auto *previous_operand = return_operand_;
+      if (selection.returned_by && !result_contract().type) return_operand_ = selection.site;
+      auto progress = bind_case_arms(std::move(scan), &selection, abrupt_guard);
+      return_operand_ = previous_operand;
+      if (auto *pending = std::get_if<PendingValue>(&progress)) return std::move(*pending);
+      auto &input = std::get<BoundCase>(progress);
+      if (allow_scope) {
+        record_case_return(*selection.returned_by, std::move(input));
+        CheckedOperation end;
+        end.type = Type::never;
+        return end;
+      }
+      return finish_case_statement(selection, apply_case(body_.instance, input, complete_case(input, {})), final);
+    }
+
+    CaseProgress collect_case_statement(const CaseStatement &selection, const CheckedOperation &subject, bool final) {
+      if (subject.type == Type::never) {
+        CheckedOperation operation;
+        operation.type = Type::never;
+        return finish_case_statement(selection, std::move(operation), final);
+      }
+      const auto *returned = selection.returned_by;
+      const bool allow_scope = returned && returned->kind == Kind::return_value && returned_case_with_scopes(*selection.value);
+      return collect_case_arms(selection, start_case(*selection.site, subject, allow_scope), final);
     }
 
     static bool ordinary_block(const Expression &expr) {
@@ -4207,18 +4286,22 @@ class BodyExtraction {
         const auto *returned = pause && !supplied_group() && scalar_value_return(item) ? item.children.front().get() : nullptr;
         const auto &written = returned ? *returned : item;
         const auto &selection = ungrouped_expression(written);
-        if (pause && selection.kind == Kind::case_expression && scalar_recipe_site(*selection.children.front())) {
+        if (pause && selection.kind == Kind::case_expression) {
           require_executable_expression(item);
           require_executable_expression(selection);
           const CaseStatement consumer{&selection, &written, returned ? &item : nullptr, pending_patterns_.size()};
           std::vector<OperandRecipe> recipes;
-          const auto subject = bind_scalar_value(consumer.subject(), recipes);
+          const auto subject = scalar_recipe_site(consumer.subject()) ? bind_scalar_value(consumer.subject(), recipes)
+                                                                       : BoundOperand{&operand(selection, 0)};
           if (const auto *ready = std::get_if<const CheckedOperation *>(&subject)) {
-            op = collect_case_statement(consumer, **ready, i + 1 == expr.children.size());
-            if (op.type == Type::never) break;
-            continue;
-          }
-          pause->next = PendingValue{consumer, std::move(recipes)};
+            auto progress = collect_case_statement(consumer, **ready, i + 1 == expr.children.size());
+            if (auto *pending = std::get_if<PendingValue>(&progress)) pause->next = std::move(*pending);
+            else {
+              op = std::move(std::get<CheckedOperation>(progress));
+              if (op.type == Type::never) break;
+              continue;
+            }
+          } else pause->next = PendingValue{consumer, std::move(recipes)};
           pause->next_statement = i + 1;
           break;
         }
@@ -4780,8 +4863,10 @@ class BodyExtraction {
     using BodyBinding = std::variant<std::monostate, ValueContinuation, PendingReturnBindings>;
     struct CompletedRangeBound { RangeBound bound; Type type; };
     struct CompletedCaseSubject { CaseStatement selection; Type type; };
+    struct CompletedCaseGuard { bool abrupt; };
     using AppliedValue = std::variant<Local, const CheckedOperation *, Type, ConditionalStatement,
-                                      StatementValue, DeferredStatement, CompletedRangeBound, CompletedCaseSubject>;
+                                      StatementValue, DeferredStatement, CompletedRangeBound,
+                                      CompletedCaseSubject, CompletedCaseGuard>;
 
     static BodyBinding collect_body(BodyExtraction &extraction, size_t id, bool executable) {
       Frame frame(extraction, id, executable);
@@ -4800,6 +4885,7 @@ class BodyExtraction {
       };
       const auto *range = std::get_if<RangeBound>(&pending.consumer);
       const auto *selection = std::get_if<CaseStatement>(&pending.consumer);
+      const auto *guard = std::get_if<CaseGuard>(&pending.consumer);
       for (const auto &recipe : pending.expression) {
         const auto &site = *recipe.site;
         if (const auto *scope = std::get_if<ScopeResultUse>(&recipe.inputs)) {
@@ -4812,7 +4898,9 @@ class BodyExtraction {
               &ungrouped_expression(range->operand()) == &site;
           const bool abrupt_subject = selection && operand.type == Type::never &&
               &ungrouped_expression(selection->subject()) == &site;
-          expect(scalar_type(operand.type) || abrupt_bound || abrupt_subject, site.at, initializer
+          const bool abrupt_guard = guard && operand.type == Type::never &&
+              &ungrouped_expression(guard->expression()) == &site;
+          expect(scalar_type(operand.type) || abrupt_bound || abrupt_subject || abrupt_guard, site.at, initializer
                  ? "seed needs an independently completing scalar result for this local initializer"
                  : "seed needs an independently completing scalar result for this operand");
           values.push_back({std::move(operand)});
@@ -4868,6 +4956,8 @@ class BodyExtraction {
       }
       if (const auto *selection = std::get_if<CaseStatement>(&pending.consumer))
         return CompletedCaseSubject{*selection, type};
+      if (const auto *guard = std::get_if<CaseGuard>(&pending.consumer))
+        return CompletedCaseGuard{check_case_guard(guard->expression(), type)};
       if (std::holds_alternative<StatementValue>(pending.consumer)) return StatementValue{};
       if (const auto *deferred = std::get_if<DeferredStatement>(&pending.consumer)) return *deferred;
       if (const auto *range = std::get_if<RangeBound>(&pending.consumer)) return CompletedRangeBound{*range, type};
@@ -4943,6 +5033,12 @@ class BodyExtraction {
         if (final || end.type == Type::never) return frame.collect_blocks(std::move(end));
         return frame.collect_blocks();
       }
+      const auto finish_case = [&](CaseProgress progress) -> BodyBinding {
+        if (auto *waiting = std::get_if<PendingValue>(&progress)) return frame.suspend_value(std::move(*waiting));
+        auto &end = std::get<CheckedOperation>(progress);
+        if (final || end.type == Type::never) return frame.collect_blocks(std::move(end));
+        return frame.collect_blocks();
+      };
       if (const auto *selection = std::get_if<CompletedCaseSubject>(&applied)) {
         const auto &site = selection->selection.subject();
         // A direct scope's call row is sealed later. Its completed scalar
@@ -4950,9 +5046,11 @@ class BodyExtraction {
         CheckedOperation scalar;
         scalar.type = selection->type;
         const auto &subject = implicit_scope_call(site) ? scalar : frame.body_.instance.operations.at(&site);
-        auto end = frame.collect_case_statement(selection->selection, subject, final);
-        if (final || end.type == Type::never) return frame.collect_blocks(std::move(end));
-        return frame.collect_blocks();
+        return finish_case(frame.collect_case_statement(selection->selection, subject, final));
+      }
+      if (const auto *guard = std::get_if<CompletedCaseGuard>(&applied)) {
+        auto &waiting = std::get<CaseGuard>(continuation.pending.consumer);
+        return finish_case(frame.collect_case_arms(waiting.statement, std::move(waiting.scan), final, guard->abrupt));
       }
       const auto &local = std::get<LocalDeclaration>(pending.consumer);
       const auto &decl = local.declaration();
