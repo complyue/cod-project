@@ -243,7 +243,7 @@ class BodyExtraction {
   using CallExit = CallCompletions::Exit;
 
   struct ReplayCompletion {
-    enum Kind { normal, returned, thrown, fatal, open, called } kind;
+    enum Kind { normal, returned, supplier_return, thrown, fatal, open, called } kind;
     size_t category = 0;
     size_t callee = 0;
     std::vector<size_t> prior_catches = {};
@@ -339,6 +339,7 @@ class BodyExtraction {
     Parameter parameter;
     Local received;
   };
+  enum class HereHandoff { ordinary, native };
   struct HereSupply {
     const Expression *call;
     size_t slot;
@@ -349,6 +350,7 @@ class BodyExtraction {
     std::optional<size_t> result_owner;
     SymbolBindings supplier_supplies;
     std::optional<SymbolBindings> before_supplier_iteration;
+    HereHandoff handoff;
   };
   struct Outline {
     const Form *source;
@@ -1689,8 +1691,16 @@ class BodyExtraction {
       return guard;
     }
 
+    bool native_here_body() const {
+      return body_.outline && body_.outline->here && body_.outline->here->handoff != HereHandoff::ordinary;
+    }
+
+    bool tracks_exits() const {
+      return native_here_body() || (method_ && tracks_call_completions(*method_));
+    }
+
     void record_unrepresented_completion() {
-      if (!method_ || !tracks_call_completions(*method_)) return;
+      if (!tracks_exits()) return;
       if (const auto reached = reaching_guard()) {
         auto &prior = body_.unrepresented_completion;
         prior = prior ? extraction_.completion_guards_.either(*prior, *reached) : *reached;
@@ -2266,7 +2276,8 @@ class BodyExtraction {
                                                const CheckedHereContract &contract,
                                                std::span<const std::optional<size_t>> offer_owners,
                                                const ResultContract &break_result, std::optional<size_t> break_owner = {},
-                                               std::optional<size_t> result_owner = {}, bool deferred = false) {
+                                               std::optional<size_t> result_owner = {}, bool deferred = false,
+                                               HereHandoff handoff = HereHandoff::ordinary) {
       expect(!body_.outline, site.at, "seed does not supply a here body from an outlined body");
       auto reception = bind_here_reception(site, contract, offer_owners, break_result,
           [&](const auto &type, const auto &at) { return resolve_annotation(type, at); },
@@ -2276,7 +2287,7 @@ class BodyExtraction {
       const bool explicit_reception = site.receiving->shape != ReceivingHeader::Shape::ordered;
       outlined.here = HereSupply{&call, slot, explicit_reception, break_result, break_owner, std::move(reception),
                                  result_owner, call_supplies(deferred),
-                                 site.definition->supplied_group ? before_iterations_ : std::nullopt};
+                                 site.definition->supplied_group ? before_iterations_ : std::nullopt, handoff};
       const auto target = extraction_.bodies_.size();
       extraction_.add_literal(std::move(outlined), site, contract, offer_owners);
       // A supplied body's receiver can change the selector before invoking it.
@@ -2575,7 +2586,7 @@ class BodyExtraction {
       std::map<size_t, size_t> owners;
       for (size_t i = 0; i < native.inputs.size(); ++i) {
         const auto &input = native.inputs[i];
-        const auto &actual = native.has_here() ? native_operand(expr, i, input.type)
+        const auto &actual = native.has_here() ? native_operand(expr, i, input.type, OperandUse::native_target)
                                                : provider_operand(expr, i, input);
         if (!native.has_here() && actual.type == Type::never) return abrupt_provider_call(std::move(op));
         op.arguments.push_back(bind_provider_argument(extraction_.owner_facts(body_), input,
@@ -2587,13 +2598,14 @@ class BodyExtraction {
       if (native.has_here()) {
         const auto &contract = native.contract.here.front();
         const auto roles = here_input_roles(declarations(), contract, expr.at);
-      expect(roles.size() == 1 && roles.front() != 0, expr.at, "native here loan needs a single declared input owner");
+        expect(roles.size() == 1 && roles.front() != 0, expr.at, "native here loan needs a single declared input owner");
         const auto owner = owners.find(roles.front() - 1);
         expect(owner != owners.end(), expr.at, "native here loan needs the prepared actual owner");
         const auto &site = *expr.children.back();
         expect(!site.scoped, site.at, "seed needs a single-brace here body for the C provider");
-      const std::optional actual_owner{owner->second};
-      op.here_arguments.emplace_back(supply_here(expr, site, 0, contract, std::span(&actual_owner, 1), {}));
+        const std::optional actual_owner{owner->second};
+        op.here_arguments.emplace_back(supply_here(expr, site, 0, contract, std::span(&actual_owner, 1),
+                                                   {}, {}, {}, false, HereHandoff::native));
         auto &sources = op.argument_sources.emplace();
         for (const auto &operand : std::span(expr.children).first(native.inputs.size()))
           sources.push_back(operand.get());
@@ -8701,6 +8713,14 @@ class BodyExtraction {
         record_replay_departure({ReplayCompletion::thrown, exception_id(category)}, replay_paths_);
     }
 
+    void record_call_failures(size_t target) {
+      record_replay_departure({ReplayCompletion::called, 0, target}, replay_paths_);
+      auto open = replay_paths_;
+      require_exit(open, {target, {{CallExit::open}}});
+      forget_selectors(open);
+      record_replay_departure({ReplayCompletion::open}, std::move(open));
+    }
+
     bool record_ordinary_completion(const Expression &expr, const CheckedOperation &op) {
       if (expr.kind != Kind::call || expr.lexical_symbol_call || !op.callee || op.invokes_handler || op.native_call ||
           !op.here_arguments.empty() || deferred_binding_limit_ ||
@@ -8712,14 +8732,10 @@ class BodyExtraction {
             return arg.mode != ArgumentMode::value || !scalar_type(arg.type);
           })) return false;
       const auto target = *op.callee;
-      record_replay_departure({ReplayCompletion::called, 0, target}, replay_paths_);
+      record_call_failures(target);
       auto fatal = replay_paths_;
       require_exit(fatal, {target, {{CallExit::fatal}}});
       record_replay_departure({ReplayCompletion::fatal}, std::move(fatal));
-      auto open = replay_paths_;
-      require_exit(open, {target, {{CallExit::open}}});
-      forget_selectors(open);
-      record_replay_departure({ReplayCompletion::open}, std::move(open));
       require_exit(replay_paths_, {target, {{CallExit::normal}}});
       return true;
     }
@@ -8755,12 +8771,28 @@ class BodyExtraction {
     void observe_replay_completion(const Expression &expr, const CheckedOperation &op, bool prepared_defer,
                                    OperandUse use) {
       if (!replay_departures_) return;
-      if (expr.kind == Kind::call && op.native_call &&
-          !declarations().native_operations.at(*op.native_call).has_here()) {
-        // The ordinary C ABI reports an invalid status as fatal. Preparation
-        // exits have already been recorded at the corresponding operand.
-        if (!prepared_defer && op.type != Type::never)
-          record_replay_departure({ReplayCompletion::fatal}, replay_paths_);
+      if (expr.kind == Kind::call && op.native_call) {
+        if (prepared_defer || op.type == Type::never) return;
+        // Invalid status is fatal. A here bridge can also deliver the exact
+        // protected outcome left by the callback after its cleanup.
+        record_replay_departure({ReplayCompletion::fatal}, replay_paths_);
+        if (declarations().native_operations.at(*op.native_call).has_here()) {
+          const auto callback = std::get<CheckedOperation::SuppliedHere>(op.here_arguments.front()).instance;
+          record_call_failures(callback);
+          auto returning = replay_paths_;
+          require_exit(returning, {callback, {{CallExit::supplier_return}}});
+          record_replay_departure({ReplayCompletion::returned}, std::move(returning));
+        }
+        return;
+      }
+      if (native_here_body() && (op.here_exit == HereExit::return_supplier || expr.kind == Kind::continue_value)) {
+        const auto input = expr.children.empty() ? body_.instance.operations.end()
+                                                 : body_.instance.operations.find(expr.children.front().get());
+        if (input != body_.instance.operations.end() && input->second.type == Type::never) return;
+        if (op.here_exit == HereExit::return_supplier)
+          record_replay_departure({ReplayCompletion::supplier_return}, replay_paths_);
+        if (!expr.children.empty() && (input == body_.instance.operations.end() || !scalar_type(op.operand_type)))
+          record_open_replay_departure();
         return;
       }
       if (expr.kind == Kind::deferred && !supplied_group()) {
@@ -9393,7 +9425,7 @@ class BodyExtraction {
     }
 
     BodyBinding extract_body() {
-      if (tracks_defer_inputs() || (method_ && tracks_call_completions(*method_))) replay_departures_.emplace();
+      if (tracks_defer_inputs() || tracks_exits()) replay_departures_.emplace();
       if (delayed_supplier_body()) {
         const auto &action = *body_.outline->delayed_defer->site;
         deferred_binding_limit_ = 0;
@@ -9794,7 +9826,7 @@ class BodyExtraction {
             } else add_drain(paths);
           }
       }
-      if (method_ && tracks_call_completions(*method_)) {
+      if (tracks_exits()) {
         if (end.type != Type::never) record_replay_departure({ReplayCompletion::normal}, replay_paths_);
         body_.completions = std::move(replay_departures_);
       }
@@ -10051,7 +10083,9 @@ class BodyExtraction {
         } else {
           const auto outcome = exit.kind == ReplayCompletion::thrown ? CallExit{CallExit::thrown, exit.category}
               : exit.kind == ReplayCompletion::open ? CallExit{CallExit::open}
-              : exit.kind == ReplayCompletion::fatal ? CallExit{CallExit::fatal} : CallExit{CallExit::normal};
+              : exit.kind == ReplayCompletion::fatal ? CallExit{CallExit::fatal}
+              : exit.kind == ReplayCompletion::supplier_return ? CallExit{CallExit::supplier_return}
+              : CallExit{CallExit::normal};
           for (const auto &path : paths) rules.push_back({{id, outcome}, path.guard});
         }
       }

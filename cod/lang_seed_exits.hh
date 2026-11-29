@@ -17,7 +17,7 @@ namespace cod::language::seed {
 // of the selected body. No completion operation can request a source visit.
 struct CallCompletions {
   struct Exit {
-    enum Kind { normal, thrown, fatal, open } kind;
+    enum Kind { normal, supplier_return, thrown, fatal, open } kind;
     size_t category = 0;
     auto operator<=>(const Exit &) const = default;
   };
