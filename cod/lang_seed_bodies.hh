@@ -301,11 +301,17 @@ class BodyExtraction {
     std::optional<size_t> selector;
     std::optional<size_t> input;
   };
-  struct ProjectedWrite {
-    size_t target;
+  struct TextDestination {
+    const CheckedOperation *view;
+    size_t owner;
+    bool field;
+  };
+  struct WriteOperands {
+    std::variant<size_t, TextDestination> target;
     BoundOperand input;
     const CheckedFamily *transfer_family;
     bool builtin;
+    SymbolBindings supplied;
   };
   struct FieldPlacement {
     std::optional<size_t> owner;
@@ -382,7 +388,7 @@ class BodyExtraction {
   struct OperandRecipe {
     const Expression *site;
     std::variant<ScopeResultUse, ScalarOperands, OperandCall, IndexedPlace, FieldProjection, PreparedMembership,
-                 PreparedWrite, ProjectedWrite, PreparedFieldInitializer, PreparedConstruction,
+                 PreparedWrite, WriteOperands, PreparedFieldInitializer, PreparedConstruction,
                  std::unique_ptr<CaseOperand>> inputs;
   };
   struct ConstructionBinding {
@@ -2559,8 +2565,8 @@ class BodyExtraction {
       return call_allocators(target, extraction_.owner_facts(body_), loans);
     }
 
-    std::optional<OrdinaryLoans> text_policy_loans(const CheckedMethod &method, size_t destination, size_t source,
-                                                   const Location &at) const {
+    static std::optional<OrdinaryLoans> text_policy_loans(const OwnerFacts &facts, const CheckedMethod &method,
+                                                         size_t destination, size_t source, const Location &at) {
       OrdinaryLoans loans;
       const auto &owners = method.input_owners();
       const auto add = [&](size_t input, size_t actual) {
@@ -2568,31 +2574,39 @@ class BodyExtraction {
         const auto role = std::ranges::find(owners, formal.owner, &OwnerParameter::name);
         expect(role != owners.end() && !role->root && !role->explicit_parameter,
                at, "seed needs input-bound owners in this String transfer policy");
-        if (!role->read_only && !allocator_for(actual)) return false;
+        if (!role->read_only && !facts.allocator_for(actual)) return false;
         const auto ordinal = static_cast<size_t>(role - owners.begin());
         return loans.owners.try_emplace(ordinal, actual).first->second == actual;
       };
       if (!add(0, destination) || !add(1, source)) return {};
       const auto role = std::ranges::find(owners, method.input_parameters().front().owner, &OwnerParameter::name);
-      loans.placements.emplace(input_owner(role - owners.begin()), owner_placement(destination).value());
+      loans.placements.emplace(input_owner(role - owners.begin()), facts.owner_placement(destination).value());
       return loans;
     }
 
-    CheckedOperation bind_text_policy(const Expression &expr, const CheckedFamily *selected, const Type &type,
-                                      size_t destination_owner, bool field, const CheckedOperation &source,
-                                      bool initializing = false) {
+    struct TextPolicyTarget {
+      const Type &type;
+      size_t owner;
+      bool field;
+    };
+
+    static CompletedOperand complete_text_policy(const BodyExtraction &extraction, const OwnerFacts &facts,
+                                                 const Expression &expr, const CheckedFamily *selected,
+                                                 TextPolicyTarget target, const CheckedOperation &source,
+                                                 Form::Kind caller, bool initializing = false) {
+      const auto &[type, destination_owner, field] = target;
       const auto preparation = CheckedArgument::ReferencePreparation::direct;
       CheckedOperation op;
       op.arguments = {{field ? ArgumentMode::borrowed_ptr : ArgumentMode::borrowed_ref, type, field, {}, preparation},
                       {ArgumentMode::borrowed_ref, source.type, false, {}, preparation}};
       if (source.type == Type::never) {
         op.arguments.back().mode = ArgumentMode::value;
-        return abrupt_place(std::move(op));
+        return {abrupt_place(std::move(op))};
       }
       const auto &input = *expr.children.back();
       expect(text_type(source.type) && source.read_only && !source.nullable_view,
              input.at, "String transfer requires a readonly, non-null text target");
-      expect(owner_placement(destination_owner).has_value(),
+      expect(facts.owner_placement(destination_owner).has_value(),
              expr.at, "seed needs an established placement for the String destination");
       if (!selected || selected->methods.empty()) fail(expr.at, "a String transfer requires a visible '<-' method");
       expect(selected->declarations.empty(), expr.at, "seed needs a complete visible String transfer family");
@@ -2600,7 +2614,7 @@ class BodyExtraction {
 
       std::vector<std::pair<size_t, OrdinaryLoans>> applicable;
       for (const auto id : selected->methods) {
-        const auto &method = extraction_.method(id);
+        const auto &method = extraction.method(id);
         const auto parameters = method.input_parameters();
         expect(parameters.size() == 2 && method.type_parameters.empty() &&
                !std::ranges::any_of(parameters, &Parameter::variadic), expr.at,
@@ -2610,7 +2624,7 @@ class BodyExtraction {
         const auto &formal = method.parameters.back();
         if (source.type != formal && !widens_text(source.type, formal) &&
             !(source.type == Type::string && formal == Type::c_string && c_string_literal(input))) continue;
-        if (auto loans = text_policy_loans(method, destination_owner, source_owner, expr.at))
+        if (auto loans = text_policy_loans(facts, method, destination_owner, source_owner, expr.at))
           applicable.emplace_back(id, std::move(*loans));
       }
       if (applicable.empty())
@@ -2618,45 +2632,63 @@ class BodyExtraction {
                                     "no applicable String transfer method for these operands");
 
       if (source.type == Type::string && std::ranges::any_of(applicable, [&](const auto &candidate) {
-            return extraction_.method(candidate.first).parameters.back() == Type::string;
+            return extraction.method(candidate.first).parameters.back() == Type::string;
           })) {
         std::erase_if(applicable, [&](const auto &candidate) {
-          return extraction_.method(candidate.first).parameters.back() == Type::c_string;
+          return extraction.method(candidate.first).parameters.back() == Type::c_string;
         });
       }
       const auto implies = [](const CheckedMethod &narrow, const CheckedMethod &broad) {
         return accepts_argument(narrow.parameters.back(), broad.parameters.back(), ArgumentMode::borrowed_ref) &&
             Declarations::implies_owners(narrow, broad);
       };
-      const std::pair<size_t, OrdinaryLoans> *winner = nullptr;
-      for (const auto &candidate : applicable) {
-        const auto &method = extraction_.method(candidate.first);
+      std::pair<size_t, OrdinaryLoans> *winner = nullptr;
+      for (auto &candidate : applicable) {
+        const auto &method = extraction.method(candidate.first);
         if (std::ranges::any_of(applicable, [&](const auto &other) {
-              const auto &alternative = extraction_.method(other.first);
+              const auto &alternative = extraction.method(other.first);
               return implies(alternative, method) && !implies(method, alternative);
             })) continue;
         if (winner)
           fail(expr.at, "ambiguous String transfer methods: " +
-               location_text(extraction_.method(winner->first).source->at) + " " + location_text(method.source->at));
+               location_text(extraction.method(winner->first).source->at) + " " + location_text(method.source->at));
         winner = &candidate;
       }
       if (!winner) fail(expr.at, "no unique most-specific String transfer method");
-      const auto &method = extraction_.method(winner->first);
-      if (form_.kind == Form::Kind::function && method.source->kind != Form::Kind::function)
+      const auto &method = extraction.method(winner->first);
+      if (caller == Form::Kind::function && method.source->kind != Form::Kind::function)
         fail(expr.at, "a function cannot invoke a procedure");
-      extraction_.require_callable_body(winner->first, expr.at, false);
-      const auto &loans = winner->second;
-      const auto callee = extraction_.demand_direct_body(winner->first, expr.at, loans.placements);
-      BoundCall edge{&expr, callee, call_allocators(method, loans)};
-      edge.supplied = supplied_;
-      if (selected->methods.size() != 1) edge.family = selected;
-      body_.calls.push_back(std::move(edge));
-      op.callee = callee;
+      extraction.require_callable_body(winner->first, expr.at, false);
+      auto &loans = winner->second;
       op.arguments.back().type = method.parameters.back();
       op.owner_arguments.resize(method.input_owners().size());
       for (const auto &[role, owner] : loans.owners) op.owner_arguments[role] = owner;
-      bind_ordinary_result(method, loans, declarations().symbols.size(), expr.at, op);
-      return op;
+      bind_ordinary_result(method, loans, facts.symbols, expr.at, op);
+      auto allocators = call_allocators(method, facts, loans);
+      return {std::move(op), winner->first,
+              std::make_unique<CompletedCallOwners>(CompletedCallOwners{std::move(loans.placements), std::move(allocators)})};
+    }
+
+    static CheckedOperation apply_text_policy(BodyExtraction &extraction, BoundBody &body, const Expression &expr,
+                                              const CheckedFamily *family, const SymbolBindings &supplied,
+                                              CompletedOperand completed) {
+      if (completed.method) {
+        const auto callee = extraction.demand_direct_body(*completed.method, expr.at, completed.owners->placements);
+        BoundCall edge{&expr, callee, std::move(completed.owners->allocators)};
+        edge.supplied = supplied;
+        if (family->methods.size() != 1) edge.family = family;
+        body.calls.push_back(std::move(edge));
+        completed.operation.callee = callee;
+      }
+      return std::move(completed.operation);
+    }
+
+    CheckedOperation bind_text_policy(const Expression &expr, const CheckedFamily *selected, const Type &type,
+                                      size_t destination_owner, bool field, const CheckedOperation &source,
+                                      bool initializing = false) {
+      auto completed = complete_text_policy(extraction_, extraction_.owner_facts(body_), expr, selected,
+          {type, destination_owner, field}, source, form_.kind, initializing);
+      return apply_text_policy(extraction_, body_, expr, selected, supplied_, std::move(completed));
     }
 
     static void bind_bits_result(const Type &type, CheckedOperation &operation) {
@@ -2735,7 +2767,7 @@ class BodyExtraction {
                }), expr.at, "seed needs positional operands for an immediate String transfer");
         const auto &target = operand(expr, 0);
         if (target.type == Type::never) return abrupt_write_target(expr);
-        return text_transfer(expr, target, selected, true);
+        return explicit_text_transfer(expr, target, selected);
       }
       std::vector<const CheckedOperation *> operands;
       auto method_id = selected->methods.size() == 1 ? selected->methods.front() :
@@ -3958,26 +3990,43 @@ class BodyExtraction {
           .fields.at(*destination.product_field);
     }
 
-    bool direct_text_place(const CheckedOperation &destination) const {
+    static bool direct_text_field(const CheckedProgram &program, const CheckedOperation &destination) {
       if (destination.type != Type::string) return false;
-      if (destination.binding && body_.instance.bindings.at(*destination.binding).direct_text_place) return true;
       if (destination.sum_constructor && destination.product_field)
-        return sum_field(declarations(), destination).direct_text_place();
+        return sum_field(program, destination).direct_text_place();
       return destination.product_field && destination.operand_type.kind == Type::product &&
-          declarations().schemas.at(destination.operand_type.identity).fields.at(*destination.product_field).direct_text_place();
+          program.schemas.at(destination.operand_type.identity).fields.at(*destination.product_field).direct_text_place();
     }
 
-    CheckedOperation text_transfer(const Expression &expr, const CheckedOperation &target,
-                                   const CheckedFamily *selected, bool explicit_call = false) {
+    bool direct_text_place(const CheckedOperation &destination) const {
+      return (destination.type == Type::string && destination.binding &&
+              body_.instance.bindings.at(*destination.binding).direct_text_place) ||
+          direct_text_field(declarations(), destination);
+    }
+
+    static TextDestination text_destination(const Expression &expr, const CheckedOperation &target,
+                                            const CheckedOperation &place, bool field) {
+      const auto &at = expr.children.front()->at;
+      expect(field ? !place.fixed_binding : target.type.kind == Type::product && !target.read_only,
+             at, "String transfer requires a writable destination place");
+      return {&target, single_owner(target, at), field};
+    }
+
+    static CompletedOperand complete_text_transfer(const BodyExtraction &extraction, const OwnerFacts &facts,
+                                                   const Expression &expr, const CheckedFamily *selected,
+                                                   TextDestination target, const CheckedOperation &source,
+                                                   Form::Kind caller) {
+      if (!target.field && source.type != Type::never && !text_type(source.type))
+        return {bind_write_source(extraction.declarations_.declarations_, expr, transfer_target(expr, *target.view), source)};
+      return complete_text_policy(extraction, facts, expr, selected, {target.view->type, target.owner, target.field},
+                                  source, caller);
+    }
+
+    CheckedOperation explicit_text_transfer(const Expression &expr, const CheckedOperation &target,
+                                            const CheckedFamily *selected) {
       const auto &destination = body_.instance.operations.at(&ungrouped_expression(*expr.children.front()));
-      const bool field = direct_text_place(destination);
-      expect(field ? !destination.fixed_binding : target.type.kind == Type::product && !target.read_only,
-             expr.children.front()->at, "String transfer requires a writable destination place");
-      const auto owner = single_owner(target, expr.children.front()->at);
-      const auto &source = operand(expr, 1);
-      if (!field && !explicit_call && source.type != Type::never && !text_type(source.type))
-        return bind_write_source(declarations(), expr, transfer_target(expr, target), source);
-      return bind_text_policy(expr, selected, target.type, owner, field, source);
+      const auto prepared = text_destination(expr, target, destination, direct_text_place(destination));
+      return bind_text_policy(expr, selected, target.type, prepared.owner, prepared.field, operand(expr, 1));
     }
 
     static bool product_transfer_policy(const BodyExtraction &extraction, const CheckedFamily *selected,
@@ -3988,13 +4037,25 @@ class BodyExtraction {
           });
     }
 
-    std::optional<CheckedOperation> transfer_policy(const Expression &expr, const CheckedOperation &target) {
-      const auto *selected = expr.intrinsic ? nullptr : family("<-");
+    std::optional<TextDestination> selected_text_destination(const Expression &expr, const CheckedOperation &target,
+                                                             const CheckedFamily *selected) const {
       if (target.type == Type::string) {
         const auto &destination = body_.instance.operations.at(&ungrouped_expression(*expr.children.front()));
-        if (direct_text_place(destination)) return text_transfer(expr, target, selected);
+        if (direct_text_place(destination)) return text_destination(expr, target, destination, true);
       }
-      if (product_transfer_policy(extraction_, selected, target.type)) return text_transfer(expr, target, selected);
+      if (product_transfer_policy(extraction_, selected, target.type))
+        return text_destination(expr, target, target, false);
+      return {};
+    }
+
+    std::optional<CheckedOperation> transfer_policy(const Expression &expr, const CheckedOperation &target) {
+      const auto *selected = expr.intrinsic ? nullptr : family("<-");
+      if (const auto prepared = selected_text_destination(expr, target, selected)) {
+        const auto &source = operand(expr, 1);
+        auto completed = complete_text_transfer(extraction_, extraction_.owner_facts(body_), expr, selected,
+                                                 *prepared, source, form_.kind);
+        return apply_text_policy(extraction_, body_, expr, selected, supplied_, std::move(completed));
+      }
       // Declared transfer methods in this profile match only text places or
       // records with text sources. Their presence leaves other builtin writes available.
       if (!selected || selected->operation != "<-") confirm_intrinsic(expr, "<-");
@@ -5711,12 +5772,27 @@ class BodyExtraction {
           if (!construction_site(input)) source = bind_scalar_value(input, recipes);
           else if (rebind) source = bind_construction(input, AggregateTarget::object, recipes);
           else source = bind_payload_operand(input, recipes);
-          recipes.push_back({&expr, ProjectedWrite{*pending, source, selected, builtin}});
+          recipes.push_back({&expr, WriteOperands{*pending, source, selected, builtin,
+                                                  selected ? supplied_ : SymbolBindings{}}});
           return recipes.size() - 1;
         }
         const auto &target = **std::get_if<const CheckedOperation *>(&bound);
-        if (!rebind && target.type != Type::never)
-          if (auto policy = transfer_policy(expr, target)) return &remember(expr, std::move(*policy));
+        if (!rebind && target.type != Type::never) {
+          const auto *selected = expr.intrinsic ? nullptr : family("<-");
+          if (const auto prepared = selected_text_destination(expr, target, selected)) {
+            const auto &input = *expr.children.back();
+            const auto source = scalar_recipe_site(input) ? bind_scalar_value(input, recipes) : BoundOperand{&operand(expr, 1)};
+            if (const auto *ready = std::get_if<const CheckedOperation *>(&source)) {
+              auto completed = complete_text_transfer(extraction_, extraction_.owner_facts(body_), expr, selected,
+                                                       *prepared, **ready, form_.kind);
+              return &remember(expr, apply_text_policy(extraction_, body_, expr, selected, supplied_, std::move(completed)));
+            }
+            recipes.push_back({&expr, WriteOperands{*prepared, source, selected, false,
+                                                    selected ? supplied_ : SymbolBindings{}}});
+            return recipes.size() - 1;
+          }
+          if (!selected || selected->operation != "<-") confirm_intrinsic(expr, "<-");
+        }
         destination = target.type == Type::never ? abrupt_write_target(expr)
             : rebind ? reference_slot(expr, target) : transfer_target(expr, target);
       }
@@ -7258,19 +7334,27 @@ class BodyExtraction {
           if (destination.type != Type::never && write->input)
             destination = bind_write_source(program, site, std::move(destination), values.at(*write->input).operation);
           values.push_back({std::move(destination)});
-        } else if (const auto *projected = std::get_if<ProjectedWrite>(&recipe.inputs)) {
-          const auto &target = values.at(projected->target).operation;
+        } else if (const auto *write = std::get_if<WriteOperands>(&recipe.inputs)) {
+          if (const auto *prepared = std::get_if<TextDestination>(&write->target)) {
+            values.push_back(complete_text_transfer(extraction, extraction.owner_facts(body), site,
+                                                   write->transfer_family, *prepared, read(write->input), caller));
+            continue;
+          }
+          const auto &target = values.at(std::get<size_t>(write->target)).operation;
           if (target.type == Type::never) {
             values.push_back({abrupt_write_target(site)});
             continue;
           }
-          const auto &source = read(projected->input);
+          const auto &source = read(write->input);
           if (site.kind == Kind::transfer) {
-            const bool product_policy = product_transfer_policy(extraction, projected->transfer_family, target.type);
-            expect(projected->builtin || product_policy,
-                   site.at, "seed needs a builtin operation without an unresolved override");
-            expect(target.type != Type::string && (!text_type(source.type) || !product_policy),
-                   site.at, "seed needs a completed transfer policy for this projected field");
+            const bool field = direct_text_field(program, target);
+            if (field || product_transfer_policy(extraction, write->transfer_family, target.type)) {
+              const auto prepared = text_destination(site, target, target, field);
+              values.push_back(complete_text_transfer(extraction, extraction.owner_facts(body), site,
+                                                     write->transfer_family, prepared, source, caller));
+              continue;
+            }
+            expect(write->builtin, site.at, "seed needs a builtin operation without an unresolved override");
           }
           auto destination = site.kind == Kind::rebind
               ? reference_slot(program, body.instance.bindings, site, target, target) : transfer_target(site, target);
@@ -7362,6 +7446,11 @@ class BodyExtraction {
         // fragment already published its original expression's row.
         if (std::holds_alternative<ScopeResultUse>(recipe.inputs) ||
             std::holds_alternative<std::unique_ptr<CaseOperand>>(recipe.inputs)) continue;
+        if (const auto *write = std::get_if<WriteOperands>(&recipe.inputs)) {
+          add_operation(body.instance, *recipe.site, apply_text_policy(extraction, body, *recipe.site,
+              write->transfer_family, write->supplied, std::move(values[i])));
+          continue;
+        }
         const auto *call = std::get_if<OperandCall>(&recipe.inputs);
         auto operation = call
             ? apply_operand_call(extraction, body, *recipe.site, *call, std::move(values[i]))
