@@ -827,9 +827,25 @@ class BodyExtraction {
     struct StatementValue {};
     struct PendingValue {
       std::variant<LocalDeclaration, ScalarReturn, ConditionalStatement, StatementValue> consumer;
-      size_t next_statement;
       std::vector<ScalarRecipe> expression;
     };
+    struct BlockPause {
+      std::optional<PendingValue> value;
+      const Expression *nested = nullptr;
+      size_t next_statement = 0;
+    };
+    struct ProtectedBlock {
+      const Expression *statement;
+      SymbolBindings incoming;
+      size_t clause = 0;
+      bool terminates = false;
+    };
+    struct BlockCursor {
+      const Expression *block;
+      size_t next_statement = 0;
+      std::optional<ProtectedBlock> protected_block = {};
+    };
+    std::vector<BlockCursor> blocks_;
     std::vector<PendingReturnPattern> pending_patterns_;
     std::vector<ValueReturn> guarded_returns_;
     bool result_guarded_ = false;
@@ -2857,57 +2873,73 @@ class BodyExtraction {
       return result;
     }
 
-    CheckedOperation try_statement(const Expression &expr, bool discard_result = false) {
-      const auto check_body = [&](const Expression &body) {
-        const auto &result = discard_result ? extract_discarded_defer(body) : extract(body);
-        expect(discard_result || result.type == Type::never || result.type == Type::void_type, body.at,
-               "seed needs an effect-only protected body");
-        return result.type == Type::never;
-      };
-      const auto incoming = supplied_;
-      auto clauses = std::span(expr.children).subspan(1);
-      const Expression *finalizer = nullptr;
-      if (!clauses.empty() && clauses.back()->kind == Kind::block) {
-        finalizer = clauses.back().get();
-        clauses = clauses.first(clauses.size() - 1);
-      }
-      bool terminates = false;
-      if (expr.binding != "fallback") {
+    void enter_catch(const Expression &handler) {
+      expect(handler.kind == Kind::handler && handler.annotation && handler.annotation->kind == Type::named,
+             handler.at, "seed needs a named exception catch");
+      const auto type = names().types.find(handler.annotation->name);
+      expect(type != names().types.end() && type->second.kind == Type::exception, handler.at,
+             "catch needs a resolved exception category");
+      if (nominal_exception(type->second)) scalar_exception_schema(declarations(), type->second, handler.at);
+      scopes_.emplace_back();
+      const auto local = declare(handler.at, handler.text, type->second, true, handler.read_only, true, 0);
+      exception_holders_.insert(*local.place);
+      CheckedOperation receipt;
+      receipt.type = type->second;
+      receipt.place = local.place;
+      body_.instance.operations.emplace(&handler, std::move(receipt));
+      catches_.push_back({*local.place, protected_depth_});
+    }
+
+    void leave_catch() {
+      catches_.pop_back();
+      scopes_.pop_back();
+    }
+
+    const Expression &enter_protected_clause(const ProtectedBlock &state) {
+      const auto &clause = *state.statement->children[state.clause];
+      if (state.clause == 0) {
         ++protected_depth_;
-        terminates = check_body(*expr.children.front());
+        return clause;
+      }
+      supplied_ = state.incoming;
+      if (clause.kind == Kind::block) return clause;
+      enter_catch(clause);
+      return *clause.children.front();
+    }
+
+    void leave_protected_clause(ProtectedBlock &state, const Expression &body, const Type &type,
+                                 bool discard_result = false) {
+      const auto &clause = *state.statement->children[state.clause];
+      const bool handler = state.clause != 0 && clause.kind != Kind::block;
+      if (state.clause == 0 || handler)
+        expect(discard_result || type == Type::never || type == Type::void_type, body.at,
+               "seed needs an effect-only protected body");
+      const bool terminates = type == Type::never;
+      if (state.clause == 0) {
         --protected_depth_;
-      }
-      for (const auto &handler : clauses) {
-        supplied_ = incoming;
-        expect(handler->kind == Kind::handler && handler->annotation && handler->annotation->kind == Type::named,
-               handler->at, "seed needs a named exception catch");
-        const auto type = names().types.find(handler->annotation->name);
-        expect(type != names().types.end() && type->second.kind == Type::exception, handler->at,
-               "catch needs a resolved exception category");
-        if (nominal_exception(type->second)) scalar_exception_schema(declarations(), type->second, handler->at);
-        scopes_.emplace_back();
-        const auto local = declare(handler->at, handler->text, type->second, true, handler->read_only, true, 0);
-        exception_holders_.insert(*local.place);
-        CheckedOperation receipt;
-        receipt.type = type->second;
-        receipt.place = local.place;
-        body_.instance.operations.emplace(handler.get(), std::move(receipt));
-        catches_.push_back({*local.place, protected_depth_});
-        terminates = check_body(*handler->children.front()) && terminates;
-        catches_.pop_back();
-        scopes_.pop_back();
-      }
-      supplied_ = incoming;
-      if (finalizer) {
-        // Cleanup has its own completion. Its normal value is discarded,
-        // and a terminating finalizer leaves no local continuation.
-        const auto &cleanup = discard_result ? extract_discarded_defer(*finalizer) : extract(*finalizer);
-        terminates = cleanup.type == Type::never || terminates;
-        supplied_ = incoming;
-      }
+        state.terminates = terminates;
+      } else if (handler) {
+        leave_catch();
+        state.terminates &= terminates;
+      } else state.terminates |= terminates;
+      ++state.clause;
+    }
+
+    CheckedOperation protected_result(ProtectedBlock state) {
+      supplied_ = std::move(state.incoming);
       CheckedOperation op;
-      if (terminates) op.type = Type::never;
+      if (state.terminates) op.type = Type::never;
       return op;
+    }
+
+    CheckedOperation try_statement(const Expression &expr, bool discard_result = false) {
+      ProtectedBlock state{&expr, supplied_, expr.binding == "fallback" ? size_t{1} : size_t{0}};
+      while (state.clause < expr.children.size()) {
+        const auto &body = enter_protected_clause(state);
+        const auto &result = discard_result ? extract_discarded_defer(body) : extract(body);
+        leave_protected_clause(state, body, result.type, discard_result);
+      }
+      return protected_result(std::move(state));
     }
 
     CheckedOperation braced_exception(const Expression &expr) {
@@ -3540,7 +3572,7 @@ class BodyExtraction {
           else {
             auto destination = item.annotation ? std::optional{resolve_annotation(*item.annotation, item.at)}
                                                : std::nullopt;
-            pending->emplace(PendingValue{LocalDeclaration{&group, i, std::move(destination)}, 0, std::move(recipes)});
+            pending->emplace(PendingValue{LocalDeclaration{&group, i, std::move(destination)}, std::move(recipes)});
             return;
           }
         }
@@ -3614,24 +3646,30 @@ class BodyExtraction {
     }
 
     CheckedOperation bind_block_statements(const Expression &expr, size_t first, bool discard_iteration_result,
-                                           std::optional<PendingValue> *pending = nullptr) {
+                                           BlockPause *pause = nullptr) {
       CheckedOperation op;
       for (size_t i = first; i < expr.children.size(); ++i) {
         const auto &item = *expr.children[i];
+        if (pause && ((item.kind == Kind::block && !item.scoped && !item.receiving && !augmented_transfer(item)) ||
+                      (item.kind == Kind::try_scope && item.binding != "fallback"))) {
+          pause->nested = &item;
+          pause->next_statement = i + 1;
+          break;
+        }
         const auto &statement = item.kind == Kind::return_tail ? *item.children.front() : item;
-        if (pending && statement.kind == Kind::pointer_group) {
+        if (pause && statement.kind == Kind::pointer_group) {
           require_executable_expression(item);
           if (&statement != &item) require_executable_expression(statement);
-          bind_local_declarations(statement, 0, pending);
-          if (*pending) {
-            (*pending)->next_statement = i + 1;
+          bind_local_declarations(statement, 0, &pause->value);
+          if (pause->value) {
+            pause->next_statement = i + 1;
             break;
           }
           finish_local_group(item, statement);
           op.type = Type::void_type;
           continue;
         }
-        const auto *returned = pending && scalar_value_return(item) ? item.children.front().get() : nullptr;
+        const auto *returned = pause && scalar_value_return(item) ? item.children.front().get() : nullptr;
         if (returned && !implicit_scope_call(*returned) && scalar_recipe_site(*returned)) {
           require_executable_expression(item);
           const bool inferred = item.kind == Kind::return_value && !result_contract().type;
@@ -3644,12 +3682,15 @@ class BodyExtraction {
           const ScalarReturn returned{&item, inferred && (result_guarded_ || pending_patterns_.size() != before)};
           if (const auto *ready = std::get_if<const CheckedOperation *>(&value))
             op.type = bind_scalar_return(body_, returned, (*ready)->type, guarded_returns_);
-          else pending->emplace(PendingValue{returned, i + 1, std::move(recipes)});
+          else {
+            pause->value.emplace(PendingValue{returned, std::move(recipes)});
+            pause->next_statement = i + 1;
+          }
           break;
         }
         const bool intermediate = i + 1 < expr.children.size();
         const auto &conditional = returned ? ungrouped_expression(*returned) : item;
-        if (pending && conditional.kind == Kind::conditional && scalar_recipe_site(*conditional.children.front())) {
+        if (pause && conditional.kind == Kind::conditional && scalar_recipe_site(*conditional.children.front())) {
           require_executable_expression(item);
           if (&conditional != &item) require_executable_expression(conditional);
           const ConditionalStatement condition{
@@ -3668,10 +3709,11 @@ class BodyExtraction {
             if (op.type == Type::never) break;
             continue;
           }
-          pending->emplace(PendingValue{condition, i + 1, std::move(recipes)});
+          pause->value.emplace(PendingValue{condition, std::move(recipes)});
+          pause->next_statement = i + 1;
           break;
         }
-        if (pending) {
+        if (pause) {
           std::vector<ScalarRecipe> recipes;
           std::optional<ScalarOperand> value;
           if (transfer_recipe_site(item)) value = bind_scalar_value(item, recipes);
@@ -3685,7 +3727,8 @@ class BodyExtraction {
               if (op.type == Type::never) break;
               continue;
             }
-            pending->emplace(PendingValue{StatementValue{}, i + 1, std::move(recipes)});
+            pause->value.emplace(PendingValue{StatementValue{}, std::move(recipes)});
+            pause->next_statement = i + 1;
             break;
           }
         }
@@ -4092,9 +4135,12 @@ class BodyExtraction {
 
     struct ValueContinuation {
       PendingValue pending;
+      std::vector<BlockCursor> blocks;
       std::vector<LexicalScope> scopes;
       std::map<std::string, HereFormal> here;
+      std::vector<ActiveCatch> catches;
       std::set<size_t> exception_holders;
+      size_t protected_depth;
       SymbolBindings supplied;
       std::vector<PendingReturnPattern> patterns;
       std::vector<ValueReturn> guarded_returns;
@@ -4177,41 +4223,42 @@ class BodyExtraction {
     static BodyBinding collect_remainder(BodyExtraction &extraction, size_t id, ValueContinuation continuation,
                                          const AppliedValue &applied) {
       Frame frame(extraction, id, true);
+      frame.blocks_ = std::move(continuation.blocks);
       frame.scopes_ = std::move(continuation.scopes);
       frame.here_ = std::move(continuation.here);
+      frame.catches_ = std::move(continuation.catches);
       frame.exception_holders_ = std::move(continuation.exception_holders);
+      frame.protected_depth_ = continuation.protected_depth;
       frame.supplied_ = std::move(continuation.supplied);
       frame.pending_patterns_ = std::move(continuation.patterns);
       frame.guarded_returns_ = std::move(continuation.guarded_returns);
       if (const auto *end = std::get_if<Type>(&applied)) {
         CheckedOperation operation;
         operation.type = *end;
-        return frame.finish_callable_block(std::move(operation));
+        return frame.collect_blocks(std::move(operation));
       }
       const auto &pending = continuation.pending;
+      const auto &cursor = frame.blocks_.back();
+      const bool final = cursor.next_statement == cursor.block->children.size();
       if (std::holds_alternative<StatementValue>(applied)) {
-        if (pending.next_statement < frame.form_.body->children.size())
-          return frame.bind_callable_block(pending.next_statement);
         const auto &operation = frame.body_.instance.operations.at(pending.expression.back().site);
-        return frame.finish_callable_block(frame.statement_result(operation, true));
+        if (final || operation.type == Type::never)
+          return frame.collect_blocks(frame.statement_result(operation, final));
+        return frame.collect_blocks();
       }
       if (const auto *condition = std::get_if<ConditionalStatement>(&applied)) {
-        const bool final = pending.next_statement == frame.form_.body->children.size();
         auto end = frame.collect_conditional_statement(*condition, final);
-        if (final || end.type == Type::never) return frame.finish_callable_block(std::move(end));
-        return frame.bind_callable_block(pending.next_statement);
+        if (final || end.type == Type::never) return frame.collect_blocks(std::move(end));
+        return frame.collect_blocks();
       }
       const auto &local = std::get<LocalDeclaration>(pending.consumer);
       const auto &decl = local.declaration();
       frame.publish_local(decl.at, decl.text, std::get<Local>(applied));
       std::optional<PendingValue> next;
       frame.bind_local_declarations(*local.group, local.declarator + 1, &next);
-      if (next) {
-        next->next_statement = pending.next_statement;
-        return frame.suspend_value(std::move(*next));
-      }
-      frame.finish_local_group(*frame.form_.body->children[pending.next_statement - 1], *local.group);
-      return frame.bind_callable_block(pending.next_statement);
+      if (next) return frame.suspend_value(std::move(*next));
+      frame.finish_local_group(*cursor.block->children[cursor.next_statement - 1], *local.group);
+      return frame.collect_blocks();
     }
 
     static void apply_return_patterns(BodyExtraction &extraction, size_t id, PendingReturnBindings pending,
@@ -4285,13 +4332,11 @@ class BodyExtraction {
         for (const auto &offered : body_.outline->parameters) bind_input(offered, offered.type);
       }
       const bool discard_group_result = supplied_group() && result_contract().type == Type::void_type;
-      // Only the callable body block can yield an untouched lexical remainder.
       if (executable_ && (method_ ? !method_->product_initializer && result_contract().type.has_value()
                                   : direct_scope_body()) &&
           form_.body->kind == Kind::block && !form_.body->scoped && !form_.body->receiving) {
-        require_executable_expression(*form_.body);
-        scopes_.emplace_back();
-        return bind_callable_block(0);
+        enter_block(*form_.body);
+        return collect_blocks();
       }
       const auto &end = method_ && method_->product_initializer ? extract_pointer_field_initializers()
                                                                : extract(*form_.body, discard_group_result);
@@ -4305,21 +4350,68 @@ class BodyExtraction {
     }
 
     ValueContinuation suspend_value(PendingValue pending) {
-      return {std::move(pending), std::move(scopes_), std::move(here_), std::move(exception_holders_), std::move(supplied_),
+      return {std::move(pending), std::move(blocks_), std::move(scopes_), std::move(here_), std::move(catches_),
+              std::move(exception_holders_), protected_depth_, std::move(supplied_),
               std::move(pending_patterns_), std::move(guarded_returns_)};
     }
 
-    BodyBinding bind_callable_block(size_t first) {
-      std::optional<PendingValue> pending;
-      auto end = bind_block_statements(*form_.body, first, false, &pending);
-      if (pending) return suspend_value(std::move(*pending));
-      return finish_callable_block(std::move(end));
+    void enter_block(const Expression &block, std::optional<ProtectedBlock> after = {}) {
+      require_executable_expression(block);
+      expect(!block.scoped && !block.receiving, block.at, "seed needs an ordinary lexical block");
+      scopes_.emplace_back();
+      blocks_.push_back({&block, 0, std::move(after)});
     }
 
-    BodyBinding finish_callable_block(CheckedOperation end) {
-      scopes_.pop_back();
-      finish_body(remember(*form_.body, std::move(end)));
-      return take_pending_patterns();
+    void enter_protected_block(ProtectedBlock state) {
+      const auto &block = enter_protected_clause(state);
+      enter_block(block, std::move(state));
+    }
+
+    const CheckedOperation *finish_protected_block(ProtectedBlock state, const Expression &block, const Type &type) {
+      leave_protected_clause(state, block, type);
+      if (state.clause < state.statement->children.size()) {
+        enter_protected_block(std::move(state));
+        return nullptr;
+      }
+      const auto &statement = *state.statement;
+      return &remember(statement, protected_result(std::move(state)));
+    }
+
+    BodyBinding collect_blocks(std::optional<CheckedOperation> end = {}) {
+      while (true) {
+        auto &active = blocks_.back();
+        if (!end) {
+          BlockPause pause;
+          auto result = bind_block_statements(*active.block, active.next_statement, false, &pause);
+          if (pause.value || pause.nested) active.next_statement = pause.next_statement;
+          if (pause.value) return suspend_value(std::move(*pause.value));
+          if (const auto *nested = pause.nested) {
+            if (nested->kind == Kind::try_scope) {
+              require_executable_expression(*nested);
+              enter_protected_block({nested, supplied_});
+            } else enter_block(*nested);
+            continue;
+          }
+          end = std::move(result);
+        }
+
+        auto finished = std::move(active);
+        blocks_.pop_back();
+        scopes_.pop_back();
+        const auto *result = &remember(*finished.block, std::move(*end));
+        end.reset();
+        if (finished.protected_block) {
+          result = finish_protected_block(std::move(*finished.protected_block), *finished.block, result->type);
+          if (!result) continue;
+        }
+        if (blocks_.empty()) {
+          finish_body(*result);
+          return take_pending_patterns();
+        }
+        const auto &parent = blocks_.back();
+        const bool final = parent.next_statement == parent.block->children.size();
+        if (final || result->type == Type::never) end = statement_result(*result, final);
+      }
     }
 
     BodyBinding take_pending_patterns() {
