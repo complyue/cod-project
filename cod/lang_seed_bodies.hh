@@ -703,6 +703,7 @@ class BodyExtraction {
     std::vector<BoundCall> calls;
     std::vector<ReplayCall> replay_calls;
     std::vector<BoundHereInvocation> here_invocations;
+    std::set<size_t> forwarded_exit_targets;
     std::vector<ReplayFamilyUse> replay_families;
     std::vector<AmbientCurrentUse> ambient_current_uses;
     std::vector<const Expression *> handler_installations;
@@ -738,10 +739,17 @@ class BodyExtraction {
   }
 
   static bool native_callback_receiver(const CheckedMethod &method) {
-    return !method.source->c_linkage && method.here.size() == 1 && method.result.type &&
-        method.result.mode == ResultMode::value && scalar_type(*method.result.type) &&
-        method.input_parameters().size() == 1 &&
-        method.input_parameters().front().declaration_kind == "handle";
+    if (method.source->c_linkage || method.here.size() != 1 || !method.result.type ||
+        method.result.mode != ResultMode::value ||
+        (*method.result.type != Type::void_type && !scalar_type(*method.result.type))) return false;
+    bool handle = false;
+    const auto parameters = method.input_parameters();
+    for (size_t i = 0; i < parameters.size(); ++i) {
+      const auto mode = argument_mode(parameters[i]);
+      if (mode == ArgumentMode::borrowed_handle) handle = true;
+      else if (mode != ArgumentMode::value || !scalar_type(method.parameters[i])) return false;
+    }
+    return handle;
   }
 
   const Declarations &declarations_;
@@ -8908,19 +8916,39 @@ class BodyExtraction {
       record_replay_departure({completion}, std::move(departing));
     }
 
-    bool record_relay_completion(const Expression &expr, const CheckedOperation &op) {
-      if (expr.kind != Kind::call || !op.callee || op.here_arguments.size() != 1) return false;
-      const auto *literal = std::get_if<CheckedOperation::SuppliedHere>(&op.here_arguments.front());
-      if (!literal || !extraction_.bodies_.at(literal->instance).outline->here->completes_relay_exits) return false;
-      // The descriptor belongs to this call alone. Its receiver can be
-      // shared by another call whose callback has different exits.
-      const CallCompletions::Subject target{literal->instance, CallCompletions::Subject::attached_call_exit};
-      record_call_failures(target);
-      record_here_transfer(target, CallExit::supplier_return, ReplayCompletion::returned);
+    void record_fatal_call_exit(CallCompletions::Subject target) {
       auto fatal = replay_paths_;
       require_exit(fatal, {target, {{CallExit::fatal}}});
       record_replay_departure({ReplayCompletion::fatal}, std::move(fatal));
-      require_exit(replay_paths_, {target, {{CallExit::normal}, {CallExit::supplier_break}, {CallExit::open}}});
+    }
+
+    bool record_relay_completion(const Expression &expr, const CheckedOperation &op) {
+      if (expr.kind != Kind::call || !op.callee || op.here_arguments.size() != 1) return false;
+      using Subject = CallCompletions::Subject;
+      const auto &actual = op.here_arguments.front();
+      if (const auto *literal = std::get_if<CheckedOperation::SuppliedHere>(&actual)) {
+        if (!extraction_.bodies_.at(literal->instance).outline->here->completes_relay_exits) return false;
+        const Subject target{literal->instance, Subject::attached_call_exit};
+        record_call_failures(target);
+        record_here_transfer(target, CallExit::supplier_return, ReplayCompletion::returned);
+        record_fatal_call_exit(target);
+        require_exit(replay_paths_, {target, {{CallExit::normal}, {CallExit::supplier_break}, {CallExit::open}}});
+        return true;
+      }
+      if (!method_ || deferred_binding_limit_ || !native_callback_receiver(*method_) ||
+          std::get<CheckedOperation::ForwardedHere>(actual).input != 0) return false;
+      const auto &callee = extraction_.bodies_.at(*op.callee);
+      if (callee.outline || !native_callback_receiver(extraction_.method(callee.instance.method))) return false;
+
+      const Subject target{*op.callee, Subject::forwarded_call_exit};
+      if (!replay_reachable()) return true;
+      body_.forwarded_exit_targets.insert(*op.callee);
+      record_call_failures(target);
+      record_call_failures(target, true);
+      record_here_transfer(target, CallExit::supplier_return, ReplayCompletion::supplier_return);
+      record_here_transfer(target, CallExit::supplier_break, ReplayCompletion::supplier_break);
+      record_fatal_call_exit(target);
+      require_exit(replay_paths_, {target, {{CallExit::normal}, {CallExit::open}}});
       return true;
     }
 
@@ -8936,9 +8964,7 @@ class BodyExtraction {
           })) return false;
       const CallCompletions::Subject target{*op.callee};
       record_call_failures(target);
-      auto fatal = replay_paths_;
-      require_exit(fatal, {target, {{CallExit::fatal}}});
-      record_replay_departure({ReplayCompletion::fatal}, std::move(fatal));
+      record_fatal_call_exit(target);
       require_exit(replay_paths_, {target, {{CallExit::normal}}});
       return true;
     }
@@ -10501,12 +10527,30 @@ class BodyExtraction {
     body_rules.push_back(rules.size());
 
     using Subject = CallCompletions::Subject;
-    std::vector<CallCompletions::Attachment> attachments;
+    const auto exits = [&](auto use) {
+      for (const auto kind : {CallExit::normal, CallExit::supplier_return, CallExit::supplier_break,
+                             CallExit::fatal, CallExit::open, CallExit::supplier_open})
+        use(CallExit{kind});
+      for (const auto category : categories) {
+        use(CallExit{CallExit::thrown, category});
+        use(CallExit{CallExit::supplier_thrown, category});
+      }
+    };
+    const auto forward_exit = [&](Subject source, CallExit before, Subject target, CallExit after) {
+      rules.push_back({{target, after}, completion_guards_.test({source, {before}})});
+    };
+
+    std::set<size_t> generic_targets;
+    std::set<std::pair<size_t, size_t>> receivers;
+    std::vector<CallCompletions::ReceiverApplication> applications;
+    const auto demand = [&](size_t receiver, size_t literal, bool group) {
+      if (receivers.emplace(receiver, literal).second)
+        applications.push_back({receiver, literal, body_rules[receiver], body_rules[receiver + 1], group});
+    };
     for (size_t id = 0; id < bodies_.size(); ++id) {
       const auto &body = bodies_[id];
+      generic_targets.insert(body.forwarded_exit_targets.begin(), body.forwarded_exit_targets.end());
       if (!body.outline && native_callback_receiver(method(body.instance.method))) {
-        // Body-wide replay still merges possible entries for this shared
-        // receiver. Its exact outcomes are consumed only at an attachment.
         const Subject formal{id, Subject::formal_exit};
         for (const auto kind : {CallExit::open, CallExit::supplier_open, CallExit::supplier_return, CallExit::supplier_break})
           rules.push_back({{formal, {kind}}, {}});
@@ -10514,19 +10558,36 @@ class BodyExtraction {
       if (!body.outline || !body.outline->here || !body.outline->here->completes_relay_exits) continue;
       const auto &outline = *body.outline;
       const auto receiver = bodies_[outline.supplier].instance.operations.at(outline.here->call).callee.value();
+      demand(receiver, id, outline.source->supplied_group);
+      const Subject root{receiver, Subject::receiver_exit, id};
       const Subject result{id, Subject::attached_call_exit};
-      attachments.push_back({{receiver, Subject::formal_exit}, {id}, result,
-                             body_rules[receiver], body_rules[receiver + 1], outline.source->supplied_group});
-      // An open receiver can still relay its supplied group's transfer.
-      if (outline.source->supplied_group) {
-        const auto open = completion_guards_.test({result, {{CallExit::open}}});
-        for (const auto kind : {CallExit::supplier_return, CallExit::supplier_break}) {
-          const auto transfers = completion_guards_.test({{id}, {{kind}}});
-          rules.push_back({{result, {kind}}, completion_guards_.both(open, transfers)});
-        }
+      exits([&](CallExit exit) {
+        auto delivered = exit;
+        if (exit.kind == CallExit::supplier_thrown) delivered.kind = CallExit::thrown;
+        if (exit.kind == CallExit::supplier_open) delivered.kind = CallExit::open;
+        forward_exit(root, exit, result, delivered);
+      });
+    }
+    // Body-wide consumers still use the conservative formal inputs. Within
+    // an attachment, only the bound receivers of that literal are expanded.
+    for (const auto target : generic_targets)
+      exits([&](CallExit exit) {
+        forward_exit({target}, exit, {target, Subject::forwarded_call_exit}, exit);
+      });
+
+    for (size_t i = 0; i < applications.size(); ++i) {
+      const auto application = applications[i];
+      const auto receiver = application.receiver, literal = application.attachment;
+      for (const auto target : bodies_[receiver].forwarded_exit_targets) demand(target, literal, application.group);
+      if (!application.group) continue;
+      const Subject input{receiver, Subject::receiver_exit, literal};
+      const auto open = completion_guards_.test({input, {{CallExit::open}}});
+      for (const auto kind : {CallExit::supplier_return, CallExit::supplier_break}) {
+        const auto transfers = completion_guards_.test({{literal}, {{kind}}});
+        rules.push_back({{input, {kind}}, completion_guards_.both(open, transfers)});
       }
     }
-    completion_guards_.bind_attachments(attachments, rules);
+    completion_guards_.bind_receivers(applications, rules);
     return completion_guards_.complete(rules);
   }
 

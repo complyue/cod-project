@@ -24,7 +24,8 @@ struct CallCompletions {
   };
   struct Subject {
     size_t body = 0;
-    enum Kind { body_exit, attached_call_exit, formal_exit } kind = body_exit;
+    enum Kind { body_exit, attached_call_exit, formal_exit, forwarded_call_exit, receiver_exit } kind = body_exit;
+    size_t attachment = 0;
     auto operator<=>(const Subject &) const = default;
   };
   using Fact = std::pair<Subject, Exit>;
@@ -39,8 +40,8 @@ struct CallCompletions {
     Guard guard = 0;
   };
 
-  struct Attachment {
-    Subject receiver, literal, result;
+  struct ReceiverApplication {
+    size_t receiver, attachment;
     size_t first_rule, past_rule;
     bool group;
   };
@@ -70,21 +71,23 @@ struct CallCompletions {
     return combine(left, right, false);
   }
 
-  // Apply the frozen receiver equations at one exact attachment. The
-  // selected formal is replaced by the actual body's outcomes. Independent
-  // tests keep their existing IDs, and each dependent gate is mapped once.
-  void bind_attachments(std::span<const Attachment> attachments, std::vector<Rule> &rules) {
-    if (attachments.empty()) return;
+  // Bind each receiver to one original attachment. A native handoff reads
+  // its literal's outcomes, and a forwarding call reads the selected next
+  // receiver under the same attachment. The equations still close together.
+  void bind_receivers(std::span<const ReceiverApplication> applications, std::vector<Rule> &rules) {
+    if (applications.empty()) return;
     std::vector<const Test *> predicates(guards_.size());
     for (const auto &[test, guard] : tests_) predicates[guard] = &test;
     std::vector<bool> relative(guards_.size());
     for (Guard id = 1; id < guards_.size(); ++id) {
       const auto &gate = guards_[id];
-      relative[id] = predicates[id] ? predicates[id]->subject.kind == Subject::formal_exit
-                                    : relative[gate.left] || relative[gate.right];
+      relative[id] = predicates[id]
+          ? predicates[id]->subject.kind == Subject::formal_exit ||
+            predicates[id]->subject.kind == Subject::forwarded_call_exit
+          : relative[gate.left] || relative[gate.right];
     }
     std::vector<Guard> pending;
-    for (const auto &attachment : attachments) {
+    for (const auto &application : applications) {
       std::map<Guard, Guard> bound;
       const auto mapped = [&](Guard guard) {
         return relative[guard] ? bound.at(guard) : guard;
@@ -96,13 +99,16 @@ struct CallCompletions {
           const auto id = pending.back();
           if (const auto *predicate = predicates[id]) {
             auto replaced = *predicate;
-            if (replaced.subject == attachment.receiver) {
-              replaced.subject = attachment.literal;
+            if (replaced.subject.kind == Subject::forwarded_call_exit) {
+              replaced.subject.kind = Subject::receiver_exit;
+              replaced.subject.attachment = application.attachment;
+            } else if (replaced.subject == Subject{application.receiver, Subject::formal_exit}) {
+              replaced.subject = {application.attachment};
               // Group failures bypass receiver catches. A full-scope block
               // supplies ordinary failures to the receiver instead.
               std::erase_if(replaced.alternatives, [&](const Exit &exit) {
-                if (exit.kind == Exit::thrown || exit.kind == Exit::open) return attachment.group;
-                if (exit.kind == Exit::supplier_thrown || exit.kind == Exit::supplier_open) return !attachment.group;
+                if (exit.kind == Exit::thrown || exit.kind == Exit::open) return application.group;
+                if (exit.kind == Exit::supplier_thrown || exit.kind == Exit::supplier_open) return !application.group;
                 return false;
               });
               for (auto &exit : replaced.alternatives) exit = delivered_exit(exit);
@@ -125,10 +131,11 @@ struct CallCompletions {
         }
         return mapped(root);
       };
-      for (size_t i = attachment.first_rule; i < attachment.past_rule; ++i) {
+      const Subject receiver{application.receiver, Subject::receiver_exit, application.attachment};
+      for (size_t i = application.first_rule; i < application.past_rule; ++i) {
         const auto exit = rules[i].result.second;
         const auto reached = apply(rules[i].guard);
-        rules.push_back({{attachment.result, delivered_exit(exit)}, reached});
+        rules.push_back({{receiver, exit}, reached});
       }
     }
   }
