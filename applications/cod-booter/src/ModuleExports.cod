@@ -890,9 +890,10 @@ export func checked_selection_site(selections:const CheckedSelections in F, used
 
 export func project_public_import(selections:const CheckedSelections in F, used:UInt64,
     row:UInt64, revision:UInt64, site:UInt64, graph_used:UInt64, facade:UInt64,
-    output:ModuleExport in R) -> bool
+    output:ModuleExports in R, output_row:UInt64) -> bool
     where {const owner F, owner R} {
-    if (row >= used || used > intrinsic (len)(selections) || facade == 0u64) return false;
+    if (row >= used || used > intrinsic (len)(selections) || facade == 0u64 ||
+        output_row >= intrinsic (len)(output)) return false;
     return case selections[row] of {
         SelectedResource {
             val origin <- revision, val directive <- site, val verb <- mode, val local <- local,
@@ -902,25 +903,20 @@ export func project_public_import(selections:const CheckedSelections in F, used:
         } -> {
             if (origin != revision || directive != site || verb != ImportResource ||
                 publisher == 0u64 || publisher == facade || kind == 0u8) return false;
-            case local of {
+            return case local of {
                 GraphSpelling { val span <- span, } -> {
                     if (span.first >= span.past || span.past > graph_used) return false;
-                    output.name_first <- span.first;
-                    (output.name_past <- span.past):void
+                    output[output_row] <- make ModuleExport {
+                        module_first <- 0u64; module_past <- 0u64;
+                        name_first <- span.first; name_past <- span.past;
+                        identity <- identity; kind <- kind; checked <- checked;
+                        publishing_module <- facade; origin_module <- definition;
+                        owner_module <- owner_module; owner_identity <- owner_identity; shape <- shape
+                    };
+                    true
                 };
-                _ -> { return false; }
-            };
-            output.publishing_module <- facade;
-            output.origin_module <- definition;
-            output.identity <- identity;
-            output.kind <- kind;
-            output.checked <- checked;
-            output.owner_module <- owner_module;
-            output.owner_identity <- owner_identity;
-            output.shape <- shape;
-            output.module_first <- 0u64;
-            output.module_past <- 0u64;
-            return true
+                _ -> false
+            }
         };
         UnpublishedSelection -> false
     }
