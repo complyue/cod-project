@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Allow an explicit return of a void expression
+
+<a id="h-return-void-expression-20261130"></a>
+**H-RETURN-VOID-EXPRESSION-20261130.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) selected explicit return of a void expression so ordinary forwarding also works for the result type `void`. [D-24 r14→15](design/CallableResultInference.md#explicit-return-of-a-void-expression) covers `return flush()` and `return {{ return; }}`. Evaluate the operand once, complete its cleanup and establish the enclosing void return on success. An abrupt operand keeps its ordinary failure or control destination. The [prior result and normal completion rules](https://github.com/complyue/cod-project/blob/f428b4dc66d239936c6e1183ec17f06b1879f87d/design/CallableResultInference.md#completion-without-a-value) continue.
+
 ## 2026-11-30 — Reserve the constructor target before preparing arguments
 
 <a id="h-ctor-reservation-order-20261130"></a>
