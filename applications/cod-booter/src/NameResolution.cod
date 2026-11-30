@@ -1774,14 +1774,14 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         };
         val imported_enum <- state.source_only && shape == BracedConstruction && kind == ordinary_selection() &&
             bindings[definition].imported_kind == enum_export();
-        array_initializer <- (state.source_only || construction.placement == no_node()) && shape == PositionalConstruction &&
+        array_initializer <- shape == PositionalConstruction &&
             !text_initializer && !builder_initializer && !record_initializer &&
             ((kind == array_type() &&
               (construction.placement != no_node() || state.lexical_reference_initializer == at)) ||
              (kind == ordinary_selection() &&
               (((construction.placement != no_node() || state.lexical_reference_initializer == at) &&
                 bindings[definition].imported_kind == array_export()) ||
-               (construction.placement != no_node() &&
+               (state.source_only && construction.placement != no_node() &&
                 bindings[requested].module_use == (SelectedType:ModuleNameUse)))));
         if (!text_initializer && !builder_initializer && !record_initializer && !array_initializer && !imported_enum &&
             !native_scalar(kind) && kind != builtin_void() && kind != enum_type()) {

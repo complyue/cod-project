@@ -337,10 +337,9 @@ func prepare_array_allocation(views:const SuppliedViews in V, layouts:const Aggr
     where {const owner V, const owner L, const owner I, const owner K, const owner B, const owner C, owner P} {
     return case views[at] of {
         PreparedArrayConstruction {
-            val placement <-, val length <-, val fill <-, val element <-,
+            val length <-, val fill <-, val element <-,
             val module <- element_module, val identity <- element_identity,
         } -> {{
-            if (placement != no_node()) return false;
             if (element != ProductArrayElement && element != SumArrayElement) {
                 plans[at] <- make ConstructArray { length <- length; fill <- fill; words <- 1u64; layout <- no_node(); packed_byte <- element == ByteArrayElement; c_layout <- no_node() };
                 return true

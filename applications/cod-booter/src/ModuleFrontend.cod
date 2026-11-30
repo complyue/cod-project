@@ -34,7 +34,7 @@ using "./ParserStorage.cod" SelectionSyntax { SelectionReady };
 using "./ParserStorage.cod" LocalMode { ExceptionLocal, ReferenceLocal, ValueLocal };
 using "./ParserStorage.cod" FormalMode {
     ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal, ExceptionFormal,
-    HandleFormal, RetainedHandleFormal, ReferenceSlotFormal, IdentityOnlyRefFormal,
+    HandleFormal, RetainedHandleFormal, IdentityOnlyRefFormal,
 };
 using "./CaseSchemas.cod" ConstructorCaseFacts;
 using "./ParserStorage.cod" {
@@ -315,9 +315,6 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                 ReferenceIdentity -> unsupported_reference_identity();
                 ReturningCondition -> unsupported_returning_condition();
                 (Formal { val mode <- mode, val fixed <- binding_const, val binding <-, }) -> {
-                    # The graph's source route validates this reception against a bound callable.
-                    if (mode == ReferenceSlotFormal && emit_object)
-                        return unsupported_reference_slot_formal();
                     if (mode == IdentityOnlyRefFormal) return unsupported_identity_reference();
                     if (fixed) {
                         if (mode != ExplicitValueFormal)

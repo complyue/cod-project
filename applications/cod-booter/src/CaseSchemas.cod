@@ -8,7 +8,7 @@ using "./NativeDeclarations.cod" {
 using "./SourceStorage.cod" SourceBytes;
 using "./SourceAccess.cod" same_bytes;
 using "./ParserStorage.cod" {
-    AstSlot { Occupied }, ExprPayload { ArrayLength },
+    AstSlot { Occupied }, ExprPayload { ArrayLength, Formal },
     ExprNodes, no_node, checked_ref_argument, block_tail, ungrouped, binds_local_storage, syntax_first, syntax_past, DeclarationSites, inspect_declaration,
     SumArmSites, inspect_sum_arm, first_sequence_entry, FormalSites, inspect_formal, formal_binding_is_fixed,
     BindingSites, inspect_binding, DeclarationSyntax { ArrayTypeDeclaration, NativeRecord, NominalRecord, NominalSum, NamedRegion },
@@ -140,7 +140,11 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, work:const N
         if (inspect_field_selection(nodes, revision, used, at, field) &&
             inspect_field_selection(nodes, revision, used, field.receiver, field)) return true;
         if (case nodes[at] of {
-            Occupied { val syntax <- node, } -> case syntax.payload of { ArrayLength -> true; _ -> false };
+            Occupied { val syntax <- node, } -> case syntax.payload of {
+                ArrayLength -> true;
+                Formal { val mode <-, } -> mode == ReferenceSlotFormal;
+                _ -> false
+            };
             _ -> false
         }) return true
     };
@@ -2625,9 +2629,9 @@ func remember_indexed_aggregate_destination(nodes:const ExprNodes in N, facts:Co
     return
 }
 
-# Whole product transfer borrows two initialized elements. The source
+# Whole aggregate transfer borrows two initialized elements. The source
 # slot and the selected backing remain distinct from its borrowed element.
-func prepare_indexed_product_copy(nodes:const ExprNodes in N, names:const NameBindings in B,
+func prepare_indexed_aggregate_copy(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, interfaces:const ModuleInterfaces in G, published:UInt64,
     aggregate:const AggregateFacts in A, views:const SuppliedViews in V, facts:ConstructorCaseFacts in F,
     transfer:UInt64, assignment:const AssignmentSites in S, used:UInt64, revision:UInt64)
@@ -2656,26 +2660,29 @@ func prepare_indexed_product_copy(nodes:const ExprNodes in N, names:const NameBi
     };
     ref type = make DeclaredType { kind <- 0u8; defining_module <- 0u64; identity <- no_node() };
     ref supplied = make DeclaredType { kind <- 0u8; defining_module <- 0u64; identity <- no_node() };
-    if (describe_prepared_bits_element(nodes, names, facts, destination, used, revision,
-        record_type(), target, type) == (NoLexicalArray:LexicalArrayAccess) &&
-        !describe_indexed_case_loan(nodes, names, selected, interfaces, published, destination, used,
-            revision, record_type(), ReferenceFormal, target, type)) return false;
-    val ordinary <- describe_indexed_case_loan(nodes, names, selected, interfaces, published, input, used,
-        revision, record_type(), ReferenceFormal, source, supplied);
-    if (!ordinary && !describe_indexed_case_loan(nodes, names, selected, interfaces, published, input,
-        used, revision, record_type(), ReferenceSlotFormal, source, supplied)) return false;
-    val formal <- names[source.array].declaration;
     val object_copy <- case views[input] of { ObjectScalarIndex -> true; _ -> false };
+    val expected <- if (object_copy) { 0u8 } else { record_type() };
+    val ordinary <- describe_indexed_case_loan(nodes, names, selected, interfaces, published, input, used,
+        revision, expected, ReferenceFormal, source, supplied);
+    if (!ordinary && !describe_indexed_case_loan(nodes, names, selected, interfaces, published, input,
+        used, revision, expected, ReferenceSlotFormal, source, supplied)) return false;
+    if (!case_bits_type(supplied, aggregate, interfaces, published)) return false;
+    if (describe_prepared_bits_element(nodes, names, facts, destination, used, revision,
+        supplied.kind, target, type) == (NoLexicalArray:LexicalArrayAccess) &&
+        !describe_indexed_case_loan(nodes, names, selected, interfaces, published, destination, used,
+            revision, supplied.kind, ReferenceFormal, target, type)) return false;
+    val formal <- names[source.array].declaration;
+    val sum <- supplied.kind == sum_type();
     if (formal >= intrinsic (len)(views) ||
         (case views[formal] of {
             ArraySlotFormal {
                 val slot <-, val element <-, val owner_site <-, val type_module <-, val type_identity <-, val c_record <-,
-            } -> slot == ordinary || element != ProductArrayElement || (object_copy && !c_record) ||
+            } -> slot == ordinary ||
+                (if (sum) { element != SumArrayElement } else { element != ProductArrayElement || (object_copy && !c_record) }) ||
                 owner_site != source.owner_site ||
                 type_module != source.array_module || type_identity != source.array_type;
             _ -> true
-        }) || type.identity != supplied.identity || type.defining_module != supplied.defining_module ||
-        !case_bits_type(type, aggregate, interfaces, published)) return false;
+        }) || type.identity != supplied.identity || type.defining_module != supplied.defining_module) return false;
     remember_indexed_aggregate_destination(nodes, facts, destination, transfer, assignment.input, target, type);
     remember_indexed_aggregate_loan(nodes, facts, transfer, source, supplied, false);
     return true
@@ -3007,7 +3014,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             PreparedArrayConstruction {
                 val fill <-, val kind <- element, val module <- element_module, val identity <- element_identity,
             } -> {
-                sum <- kind == SumArrayElement && module != 0u64;
+                sum <- kind == SumArrayElement;
                 if (kind == ProductArrayElement || sum) {
                     element.kind <- if (sum) { sum_type() } else { record_type() };
                     element.defining_module <- module;
@@ -3057,7 +3064,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
         if (transfer == PlaceTransfer &&
             (prepare_indexed_local_product_copy(nodes, names, selected, interfaces, published, aggregate,
                 facts, at, assignment, used, revision) ||
-             prepare_indexed_product_copy(nodes, names, selected, interfaces, published, aggregate,
+             prepare_indexed_aggregate_copy(nodes, names, selected, interfaces, published, aggregate,
                 views, facts, at, assignment, used, revision))) {
             if (first == no_node()) { (first <- at):void }
         };

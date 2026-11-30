@@ -194,6 +194,7 @@ export data OperandFact {
     array_element_identity:UInt64,
     loans_array_slot:bool,
     array_slot:UInt64,
+    aliases_array_slot:bool,
     target_readonly:UInt8,
     needs_target:UInt8,
     target_presence:UInt8,
@@ -411,6 +412,7 @@ func set_fact(facts:OperandFacts in F, at:UInt64, kind:UInt8, reception:UInt8,
     facts[at].array_element_identity <- no_node();
     facts[at].loans_array_slot <- false;
     facts[at].array_slot <- no_node();
+    facts[at].aliases_array_slot <- false;
     facts[at].target_readonly <- 0u8;
     facts[at].writable_text_place <- 0u8;
     facts[at].selection <- no_node();
@@ -706,7 +708,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, fac
     val readonly <- if (binding.readonly || fixed_value) { 1u8 } else { 0u8 };
     val place <- form == PlaceFormal || form == InitializingPlaceFormal;
     if (binding.owner_name != no_node()) {
-        val slot <- source_only && form == ReferenceSlotFormal;
+        val slot <- form == ReferenceSlotFormal;
         if (form != ReferenceFormal && form != PointerFormal && !place && !slot)
             return unproved_operand();
         val target <- binding.target_type;
@@ -716,7 +718,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, fac
             imported_enum_selection(names, selected, target)
         } else { no_node() };
         val array <- (source_only || (formal < intrinsic (len)(views) &&
-            (case views[formal] of { ArraySlotFormal { val aliases <- slot, } -> !aliases; _ -> false }))) &&
+            (case views[formal] of { ArraySlotFormal -> true; _ -> false }))) &&
             (names[target].kind == array_type() ||
             (names[target].kind == ordinary_selection() &&
                 selected[names[target].declaration].kind == array_export()));
@@ -757,7 +759,8 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, fac
                         (facts[formal].array_element_identity <- element_identity):void;
                         # An ordinary ref formal owns a local reference binding.
                         # Ref var instead aliases the slot selected by the caller.
-                        (facts[formal].array_slot <- formal):void
+                        facts[formal].array_slot <- formal;
+                        (facts[formal].aliases_array_slot <- slot):void
                     };
                     _ -> {}
                 }
@@ -2272,13 +2275,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
             });
         if (inline_sum && (!scoped_aggregate_call || !independent_loan_result || facts[actual].selection != actual))
             return unproved_owner();
-        val receives_slot <- false;
-        if (kind == source_array_loan() && facts[formal].array_slot != no_node()) {
-            ref parameter = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
-            if (inspect_formal(nodes, revision, used, formal, parameter) != OrdinaryFormal) return invalid_operand_tree();
-            (receives_slot <- parameter.mode == ReferenceSlotFormal):void
-        };
-        if (receives_slot) {
+        if (facts[formal].aliases_array_slot) {
             val slot <- bound_array_slot(nodes, names, links, facts, actual, invocation, used, revision);
             if (slot == no_node() ||
                 facts[actual].array_element_identity != facts[formal].array_element_identity ||
@@ -3182,13 +3179,10 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
     val loans_local_handle <- false;
     val loans_scoped_aggregate <- false;
     val loans_array_slot <- false;
-    val checks_slot_call <- false;
-    if (source_only) {
-        ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
-        inspect_callable(nodes, revision, used, definition, callable);
-        (checks_slot_call <- prepared_array_signature(nodes, links, views,
-            callable.signature, used, revision) == (ArrayReferenceSlotFormal:SourceArrayFormals)):void
-    };
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    inspect_callable(nodes, revision, used, definition, callable);
+    val checks_slot_call <- prepared_array_signature(nodes, links, views,
+        callable.signature, used, revision) == (ArrayReferenceSlotFormal:SourceArrayFormals);
     val checked_mixed_loan <- mixed_aggregate_loan || (source_only && prepared_workspace_loans(views, definition));
     val checks_scoped_call <- checked_mixed_loan || (at < intrinsic (len)(cases) &&
         (case cases[at] of {
@@ -3375,7 +3369,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
                 };
             };
             facts[at].loans_scoped_aggregate <- scoped_call;
-            facts[at].loans_array_slot <- slot_call;
+            facts[at].loans_array_slot <- slot_call || slot != no_node();
             facts[at].loans_local_handle <- loans_local_handle;
             return diagnostic;
         };
@@ -3552,7 +3546,8 @@ func bind_imported_call(nodes:const ExprNodes in N, links:NameWork in L, contrac
                 }
             }
         };
-        links[argument].imported_ref_slot <- slot_signature && contracts[row].slot_target_invariant;
+        links[argument].imported_ref_slot <- contracts[row].field_mode == ReferenceSlotFormal &&
+            contracts[row].slot_target_invariant;
         links[argument].imported_reception <- if (array_loan || product_loan || sum_loan || handles || string_loan || builder_loan ||
             (contracts[row].field_mode == ReferenceFormal &&
                 (slot_signature || (source_declared_signature && source_place_scalar(kind))))) {
@@ -5216,6 +5211,8 @@ func interface_parameter(nodes:const ExprNodes in N, facts:const OperandFacts in
     if (facts[formal].writable_text_place != 0u8) return false;
     if (mode == borrowed_ref()) {
         if (source_only && kind == source_handle_loan()) return syntax.mode == HandleFormal;
+        if (syntax.mode == ReferenceSlotFormal)
+            return !source_only && kind == source_array_loan() && facts[formal].aliases_array_slot;
         if (syntax.mode == ReferenceFormal) {
             if (kind == source_product_loan() ||
                 (kind == source_array_loan() && (!source_only || has_slot_array(facts, formal)))) return true;
@@ -5558,7 +5555,10 @@ func publish_callable_parameter(nodes:const ExprNodes in N, links:const NameWork
     if (row.value_kind == product_kind()) { (row.value_kind <- source_product_loan()):void };
     if (nominal_source_loan(row.value_kind)) {
         publish_nominal_identity(facts, formal, module_id, row);
-        row.field_mode <- if (row.value_kind == source_handle_loan()) { HandleFormal } else { ReferenceFormal };
+        row.field_mode <- if (row.value_kind == source_handle_loan()) { HandleFormal } else {
+            if (facts[formal].aliases_array_slot) { ReferenceSlotFormal } else { ReferenceFormal }
+        };
+        row.slot_target_invariant <- facts[formal].aliases_array_slot;
         (row.source_allocates <- facts[binder].owner_chain != no_node()):void
     };
     # A role is the position of the first parameter that establishes this owner.
@@ -7569,14 +7569,14 @@ func check_indexed_bits_transfer(names:const NameBindings in B, facts:OperandFac
         names[input].kind == local_binding() && declaration < input &&
         facts[input].kind == product_kind() && facts[input].target_presence == present_target() &&
         completed_lexical_bits_target(facts, input, names[declaration].scope);
-    val indexed_product <- type.kind == record_type() && facts[input].kind == source_product_loan() &&
+    val indexed_aggregate <- facts[input].kind == target_kind &&
         facts[input].reception == borrowed_ref() && facts[input].target_presence == present_target() &&
         facts[input].selection == input && facts[input].checks_array_bounds &&
         (case cases[input] of {
             IndexedAggregateLoan { val consumer <-, val writable <-, } -> consumer == at && !writable;
             _ -> false
         });
-    if (!copied_product && !indexed_product && (facts[input].kind != value_kind || facts[input].reception != independent_value() ||
+    if (!copied_product && !indexed_aggregate && (facts[input].kind != value_kind || facts[input].reception != independent_value() ||
         (case cases[input] of { BitsConstruction { val transfer <-, } -> transfer != at; _ -> true })))
         return wrong_operand_type();
     only_void(facts, at);
@@ -8263,7 +8263,6 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     if (!valid_array_slot_element(element, declared_element, element_module, used))
                         return invalid_operand_tree()
                 };
-                if (!source_only && placement != no_node()) return unproved_owner();
                 array_problem <- check_prepared_array_construction(nodes, names, selected, facts, at, used, revision,
                     requested, placement, length, fill, owner_site, module, identity, element, element_module, declared_element);
                 if (!source_only && array_problem == 0u8 && facts[at].allocation_owner != no_node()) {
@@ -8700,8 +8699,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 _ -> {}
             }
         };
-        if (source_only && facts[destination].kind == source_array_loan() &&
-            (facts[destination].array_slot != no_node() || has_slot_array(facts, destination))) {
+        if (facts[destination].kind == source_array_loan()) {
             if (bound_array_slot(nodes, names, links, facts, destination, at, used, revision) == no_node())
                 return expected_writable_place();
             return check_array_rebind(nodes, facts, at, destination, assignment.input,

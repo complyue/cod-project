@@ -665,17 +665,22 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         plan.diagnostic <- native_unsupported();
         return
     };
-    if (facts[argument].reception == independent_value()) {
-        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
-        if (state.live) { emit(code, plan, copy_word(), slot(argument), slot(actual)); } else {};
+    if (facts[argument].array_slot != no_node()) {
+        prepare_array_slot_address(names, facts, code, plan,
+            facts[argument].array_slot, actual, slot(argument))
     } else {
-        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
-        if (state.live && checked_ref_argument(nodes, argument) && facts[actual].reception == nullable_ptr()) {
-            check_target_presence(sites, code, plan, state, actual, syntax_first(nodes, state.syntax_used, argument));
-        } else {};
-        if (state.live) {
-            storage_operation(code, plan, copy_word(), slot(argument), slot(actual), facts[actual].reservation, actual);
-        } else {};
+        if (facts[argument].reception == independent_value()) {
+            lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
+            if (state.live) { emit(code, plan, copy_word(), slot(argument), slot(actual)); } else {}
+        } else {
+            lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
+            if (state.live && checked_ref_argument(nodes, argument) && facts[actual].reception == nullable_ptr()) {
+                check_target_presence(sites, code, plan, state, actual, syntax_first(nodes, state.syntax_used, argument));
+            } else {};
+            if (state.live) {
+                storage_operation(code, plan, copy_word(), slot(argument), slot(actual), facts[actual].reservation, actual);
+            } else {}
+        }
     };
     if (state.live && facts[argument].owner_chain != no_node()) {
         prepare_owner_address(nodes, facts, code, plan, facts[argument].owner, slot(facts[argument].owner_chain), state.syntax_revision, state.syntax_used);
@@ -1231,11 +1236,32 @@ func lower_transfer_call(nodes:const ExprNodes in N, names:const NameBindings in
     propagate_invocation_failure(code, plan, state, slot(at), no_node());
 }
 
+# A local binding stores its array view. A ref var formal stores the
+# address of that binding in the supplying activation.
+func prepare_array_slot_address(names:const NameBindings in B, facts:const OperandFacts in F,
+    code:NativeCommands in C, plan:NativePlan in P, declaration:UInt64, use:UInt64, destination:UInt64)
+    -> void where {const owner B, const owner F, owner C, owner P} {
+    if (names[declaration].guarded_local != 0u8) {
+        storage_operation(code, plan, use_local(), 0u64, 0u64, declaration, use)
+    };
+    emit(code, plan, if (facts[declaration].aliases_array_slot) { copy_word() } else { place_address() },
+        destination, slot(declaration))
+}
+
 func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                       facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                       plan:NativePlan in P, state:LoweringState in R, at:UInt64,
                       place:UInt64, input:UInt64, rebind:bool) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
+    if (rebind && facts[place].array_slot != no_node()) {
+        prepare_array_slot_address(names, facts, code, plan, facts[place].array_slot, place, slot(place));
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
+        if (state.live) {
+            emit(code, plan, store_target(), slot(place), slot(input));
+            emit(code, plan, copy_word(), slot(at), slot(input))
+        };
+        return
+    };
     if (rebind && (scalar_kind(facts[place].kind) || facts[place].kind == source_sum_target())) {
         val declaration <- names[place].declaration;
         if (names[declaration].guarded_local != 0u8) {
@@ -2566,6 +2592,10 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     if (facts[at].kind == received_product() || facts[at].kind == received_sum()) {
         emit(code, plan, copy_word(), slot(at), slot(declaration));
+        return
+    };
+    if (facts[at].array_slot != no_node() && facts[declaration].aliases_array_slot) {
+        emit(code, plan, load_target(), slot(at), slot(declaration));
         return
     };
     val kind <- facts[at].kind;

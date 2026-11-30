@@ -5821,8 +5821,9 @@ export func prepare_object_array_operands(nodes:const ExprNodes in N, names:cons
                 _ -> {}
             }
         };
-        if (!prepare_array_slot_formal(nodes, names, work, selected, contracts, published,
-            aggregate, views, at, used, revision, report)) return false;
+        if (!names[at].object_body_deferred &&
+            !prepare_array_slot_formal(nodes, names, work, selected, contracts, published,
+                aggregate, views, at, used, revision, report)) return false;
         prepare_array_length_method(nodes, names, selected, work, views, at, used, revision)
     };
     return true
