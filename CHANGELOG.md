@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Read LLVM acquisition failures through a readonly catch
+
+<a id="k-booter-object-llvm-open-catch-20261130"></a>
+**K-BOOTER-OBJECT-LLVM-OPEN-CATCH-20261130.** The [object writer](https://github.com/complyue/cod-project/commit/432f6da7a68f1fb09a2346d65e62a692d1897cdd) borrows its caught `LLVMOpenException` as readonly when reporting the status. A linked control injects status 37 in the actual native session constructor and reads 37 in the catch. The enlarged self-object command passes the writer's catch and preserves the previous object at `ObjectCompiler.cod:240:12` during the graph traversal call's operand checking.
+
 ## 2026-11-30 — Pass the LLVM command records through the object writer
 
 <a id="k-booter-object-llvm-wire-rows-20261130"></a>
