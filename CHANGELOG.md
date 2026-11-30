@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Lend the inline scratch plan to the local workspace writer
+
+<a id="k-booter-object-workspace-inline-loan-20261130"></a>
+**K-BOOTER-OBJECT-WORKSPACE-INLINE-LOAN-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/0b1438e0c503dc0bf7a10f28addcf810b176e4ca) applies the selected writable formal to the completed inline field path at `plan_module_source(source, workspace.source)`. The real `ModuleWorkspace` emits and passes both source commands. Its linked client observes allowances 32, 96 and 128 and checks all nested counts. A later operand bounds failure leaves the selected field at 7, and a subsequent successful call updates it to 9 while its sibling stays 42. A readonly field loan rejects and preserves the previous object. The enlarged diagnostic self-object run passes the workspace and keeps its previous output at the private `@followDependency` declaration in `ModuleGraph.cod:1851:1`.
+
 ## 2026-11-30 — Copy nested finite-bits products during table growth
 
 <a id="k-booter-object-default-table-copy-20261130"></a>
