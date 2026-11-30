@@ -5,6 +5,11 @@
 <a id="k-seed-tested-exits-20261130"></a>
 **K-SEED-TESTED-EXITS-20261130.** The [completion index](https://github.com/complyue/cod-project/commit/e5e4a74490eb94bc3c58dc089ca387fe4b9c2e72) links a guarded result only when its exact subject and exit have a test after binding receivers. Exit rule collection and the completed guard interface retain their existing form. A focused C++ control agrees with the previous implementation for a seeded recursive cycle, a disconnected cycle, a forwarded two-slot return and differing captured application and input identities. This checks the completion operation directly.
 
+## 2026-11-30 — Draft namespace modules and relative private selection
+
+<a id="h-namespace-module-draft-20261130"></a>
+**H-NAMESPACE-MODULE-DRAFT-20261130.** In the CoD project conversation the project user requested `__modu__.cod` as the source module selected by a namespace path, with access to non-exported bindings when that file selects other modules via relative `using` or `import`. They designated bundled `string/__modu__.cod` and `using "string"` as the first migration and asked to favor this style for other modules. [Draft 1](design/NamespaceModules.md) records the requested direction and its candidate rules for relative shorthand, nested namespace boundaries, public selection and compatibility. [D-15-NAMESPACE-MODULE](design/DesignAuthorityRegistry.md#d-15-namespace-module), P-800/P-801, is pending review. D-15 r95→96 adds navigation from the [previous source path contract](https://github.com/complyue/cod-project/blob/495e28619bf10e90a2bd8352ec7b99f5307b2626/design/ModuleWorlds.md#resolving-source-module-paths). The [bundled source](https://github.com/complyue/cod-project/blob/495e28619bf10e90a2bd8352ec7b99f5307b2626/cod/library/string.cod) supplies the migration workload. Registry r1423→1424.
+
 ## 2026-11-30 — Build the full booter with the normal object command
 
 <a id="k-booter-default-self-object-20261130"></a>

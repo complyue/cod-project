@@ -1,8 +1,10 @@
 # Module worlds and flat TLS bindings
 
-Design revision: 95 · Recorded: 2026-11-30 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
+Design revision: 96 · Recorded: 2026-11-30 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
 
 ## Design authority
+
+At r96 the source-path section links the [namespace module draft](NamespaceModules.md). The r95 contract continues. The proposed carrier and relative private-selection rule have their own [review scope](DesignAuthorityRegistry.md#d-15-namespace-module).
 
 At r95 [Entry default decision](../CHANGELOG.md#h-entry-procedure-defaults-20261130) applies [entry procedure family defaults](AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults) to D-15 entry composition. The r94 identity, extension permission, source interpretation and once-only module initialization rules continue. P-339 governs default versus explicit activation.
 
@@ -378,6 +380,8 @@ Classify the decoded path by its spelling **before** filesystem normalization. A
 Bootstrap package lookup uses the project root and its [hand-prepared dependency roots](CodProjectStructureAndPkgMgmt.md#directory-layout). Distinct eligible package modules claiming the same logical path are ambiguous. Directory enumeration and the invoking process’s working directory cannot give one package priority over another. CoD has no Java-style classpath. A failed read or check of a selected module reports that module's error. Only an absent package module selects the bundled fallback. The active compiler supplies its bundled library location from its toolchain root. The physical installation layout and the development-tree mapping are implementation concerns. Existing intrinsic resources with catalog identities such as `std:exceptions` retain their checked identity. A matching source spelling cannot grant an intrinsic capability.
 
 When the package selection shadows a bundled module at the same logical path, use the package module and **warn** at lookup. Identify the requested path, selected package module and shadowed bundled module. An explicit `./` request only selects its local file. The warning follows directly from these resolver inputs in the seed and booter. Reaching the same module under two valid spellings preserves its identity and executes its initialization once under the existing module rules. Record the resolved dependency for reuse. A change in the selected package set or a new package module shadowing a previously used builtin must invalidate a stale selection.
+
+The [namespace module proposal](NamespaceModules.md) describes a directory’s `__modu__.cod` as the target of `using "string"` and `import "string"`, and specifies how that source can select an implementation module’s private bindings. See its [worked example](NamespaceModules.md#assemble-an-interface-from-private-definitions) and [migration choices](NamespaceModules.md#choices-for-review).
 
 ### Default and complete public selections
 
