@@ -45,17 +45,17 @@ using "./ParserStorage.cod" {
 };
 using "./NameResolution.cod" {
     NameBindings, NameWork, locate_record_field, formal_binding, local_binding,
-    ordinary_selection, record_type, array_type, native_scalar, enum_value, find_enum_member, find_enum_code,
+    ordinary_selection, callable_binding, record_type, array_type, native_scalar, enum_value, find_enum_member, find_enum_code,
     is_lexical_builder, lexical_builder_record, lexical_builder_type, abstract_type_binding,
     builtin_i64, builtin_u64, builtin_u32, builtin_u8, builtin_bool, builtin_string, builtin_c_string, text_type, owner_binding,
 };
 using "./NameResolution.cod" EnumAssertion { FoldedEnumOperand, ConstantEnumAssertion, ValueEnumAssertion };
 using "./ModuleExports.cod" {
-    SelectedExports, record_export, array_export, enum_export, enum_spelling, sum_export, abstract_type_export
+    SelectedExports, callable_export, ordinary_callable_shape, record_export, array_export, enum_export, enum_spelling, sum_export, abstract_type_export
 };
 using "./ModuleExportStorage.cod" {
     ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, write_payload_row, enum_type, sum_type, constructor_type, checked_sum_constructor,
-    ExceptionSchema { OrdinarySchema },
+    ExceptionSchema { OrdinarySchema }, FamilyMembership { FixedMethods },
     InterfacePayload { SumInterface, ConstructorReference, ConstructorInterface, ConstructorField },
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, NonBitsAggregate },
 };
@@ -243,6 +243,29 @@ export func describe_record_member(source:const SourceBytes in S, nodes:const Ex
         used, inline_only, result, ordinal, readonly)
 }
 
+# An ordinary fixed object signature already identifies its independent
+# enum result. Call preparation still checks the written operands and entry.
+func trace_imported_enum_result(names:const NameBindings in B, selected:const SelectedExports in E,
+    interfaces:const ModuleInterfaces in I, published:UInt64, callee:UInt64, result:DeclaredType in R)
+    -> bool where {const owner B, const owner E, const owner I, owner R} {
+    if (names[callee].kind != ordinary_selection()) return false;
+    val selection <- names[callee].declaration;
+    if (selected[selection].kind != callable_export() || selected[selection].shape != ordinary_callable_shape()) return false;
+    val header <- find_interface(interfaces, published, selected[selection].origin_module, selected[selection].identity);
+    if (header == no_node() || interfaces[header].interface_kind != callable_binding() ||
+        interfaces[header].membership != FixedMethods || interfaces[header].has_here != 0u8 ||
+        interfaces[header].native_function == no_node() || interfaces[header].owner_role != no_node()) return false;
+    val module <- interfaces[header].type_module;
+    val identity <- interfaces[header].type_identity;
+    if (module == 0u64 || identity == no_node()) return false;
+    val domain <- find_interface(interfaces, published, module, identity);
+    if (domain == no_node() || interfaces[domain].interface_kind != enum_type()) return false;
+    result.kind <- enum_type();
+    result.defining_module <- module;
+    (result.identity <- identity):void;
+    return true
+}
+
 # Follow only syntax and bound declarations here. The result carries the
 # nominal type, with no claim about target readiness or a readable loan.
 func trace_type(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -318,10 +341,12 @@ func trace_type(source:const SourceBytes in S, nodes:const ExprNodes in N, names
     };
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
     ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node(); colon <- 0u64; };
-    if (direct_invocation(nodes, revision, used, at, call) == DirectInvocationReady ||
-        inspect_here_invocation(nodes, revision, used, at, here_sites) == HereReady ||
+    val direct <- direct_invocation(nodes, revision, used, at, call) == DirectInvocationReady;
+    if (direct || inspect_here_invocation(nodes, revision, used, at, here_sites) == HereReady ||
         inspect_type_assertion(nodes, revision, used, at, assertion)) {
-        if (work[at].value_kind == 0u8) return false;
+        if (work[at].value_kind == 0u8) {
+            return direct && trace_imported_enum_result(names, selected, interfaces, interface_count, call.callee, result)
+        };
         result.kind <- work[at].value_kind;
         result.defining_module <- work[at].value_module;
         result.identity <- work[at].value_identity;
