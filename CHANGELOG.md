@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Verify the booter's full second-generation build
+
+<a id="k-booter-second-generation-20261130"></a>
+**K-BOOTER-SECOND-GENERATION-20261130.** [Constructor binding](https://github.com/complyue/cod-project/commit/db361b2ca3aeb924876628d19b9b76f6a1b25e38) resolves each selected defining sum’s alternatives once and seals the exact exposed spellings before binding uses. Renamed and re-exported selections, equal-length names and lexical shadowing produce 42, 73, 0 and 19 in the linked control. Conflict, missing member and type-only controls keep their diagnostics and previous artifacts in all three commands. The object-built booter checks its unchanged full source and generates both C provider files byte for byte with the default seed. The normal second-generation object has the same SHA-256 as the first, `1cf48e83a74ddd69d1944f1cb56734df17af2806de71f268d66973fc4bb3827d`. The x86-64 Linux artifact names 71 distinct CoD files totaling 3,349,185 bytes. The three commands on that linked compiler peak at 607,376, 608,664 and 1,470,888 KiB RSS. After the lookup replacement the full declaration command completes where the earlier build hit its 780-second guard. In the separate focused dense run, the object-built provider command measured 73,860 KiB against the older comparable-build budget of 73,728 KiB. The published budgets remain in force.
+
 ## 2026-11-30 — Index only exits named by a completed seed test
 
 <a id="k-seed-tested-exits-20261130"></a>
