@@ -2405,11 +2405,16 @@ func check_prepared_here_call(nodes:const ExprNodes in N, links:const NameWork i
 }
 
 func check_prepared_native_text(nodes:const ExprNodes in N, facts:const OperandFacts in F,
-    input:UInt64, used:UInt64, revision:UInt64) -> UInt8 where {const owner N, const owner F} {
-    val literal <- text_literal_syntax(nodes, used, ungrouped(nodes, revision, used, input));
-    if (literal == InteriorNulLiteral) return interior_literal_nul();
-    if (facts[input].kind != c_string_kind() && literal != NulFreeLiteral)
-        return c_string_operand_required();
+    input:UInt64, expected:UInt8, used:UInt64, revision:UInt64) -> UInt8 where {const owner N, const owner F} {
+    if (expected == builtin_string()) {
+        if (!text_conforms(facts[input].kind, string_kind())) return string_operand_required()
+    } else {
+        if (expected != builtin_c_string()) return wrong_operand_type();
+        val literal <- text_literal_syntax(nodes, used, ungrouped(nodes, revision, used, input));
+        if (literal == InteriorNulLiteral) return interior_literal_nul();
+        if (facts[input].kind != c_string_kind() && literal != NulFreeLiteral)
+            return c_string_operand_required()
+    };
     if (facts[input].reception != borrowed_ref() || facts[input].owner == no_node() ||
         facts[input].target_readonly == 0u8) return unproved_owner();
     return 0u8
@@ -2521,8 +2526,7 @@ func check_prepared_native_operand(nodes:const ExprNodes in N, names:const NameB
                     view <- ungrouped(nodes, revision, used, input);
                     copy_fact(facts, argument, view)
                 } else {
-                    if (kind != builtin_c_string()) return wrong_operand_type();
-                    diagnostic <- check_prepared_native_text(nodes, facts, input, used, revision);
+                    diagnostic <- check_prepared_native_text(nodes, facts, input, kind, used, revision);
                     if (diagnostic != 0u8) return diagnostic;
                     copy_fact(facts, argument, input)
                 }

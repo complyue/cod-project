@@ -5140,33 +5140,16 @@ func imported_native_loan_profile(contracts:const ModuleInterfaces in C, publish
     if (published > intrinsic (len)(contracts) || head >= published) return false;
     val arity <- contracts[head].entry_count;
     if (arity >= published - head) return false;
-    if (contracts[head].callable_kind == CheckedFunction) {
-        if (!native_loan_scalar_result(contracts[head].result_kind)) return false;
-        for (row in head + 1u64 .. head + 1u64 + arity) {
-            if (contracts[row].value_kind == array_type() || contracts[row].value_kind == c_handle_type())
-                return true
-        };
-        return false
+    val kind <- contracts[head].callable_kind;
+    val result <- contracts[head].result_kind;
+    if ((kind != CheckedFunction && kind != CheckedProcedure) || !native_loan_scalar_result(result))
+        return false;
+    if (kind == CheckedProcedure && result == builtin_bool()) return false;
+    for (row in head + 1u64 .. head + 1u64 + arity) {
+        if (contracts[row].value_kind == array_type() || contracts[row].value_kind == c_handle_type())
+            return true
     };
-    # Procedure calls keep the existing closed signature profiles.
-    if (contracts[head].callable_kind != CheckedProcedure) return false;
-    if (contracts[head].result_kind == builtin_u64() && arity == 6u64) {
-        return contracts[head + 1u64].value_kind == array_type() &&
-            contracts[head + 4u64].value_kind == array_type()
-    };
-    if (arity == 2u64 &&
-        (contracts[head].result_kind == builtin_u8() || contracts[head].result_kind == builtin_u64())) {
-        val second <- contracts[head + 2u64].value_kind;
-        return contracts[head + 1u64].value_kind == c_handle_type() &&
-            (second == c_handle_type() ||
-                (contracts[head].result_kind == builtin_u8() && second == builtin_c_string()))
-    };
-    return contracts[head].result_kind == enum_type() && arity == 5u64 &&
-        contracts[head + 1u64].value_kind == c_handle_type() &&
-        contracts[head + 2u64].value_kind == c_handle_type() &&
-        contracts[head + 3u64].value_kind == c_handle_type() &&
-        contracts[head + 4u64].value_kind == array_type() &&
-        contracts[head + 5u64].value_kind == array_type()
+    return false
 }
 
 func checked_native_loan_row(row:const ModuleInterfaceRow in R, roles:UInt64) -> bool
@@ -5180,8 +5163,8 @@ func checked_native_loan_row(row:const ModuleInterfaceRow in R, roles:UInt64) ->
     if (row.value_kind == array_type())
         return row.type_module != 0u64 && row.type_identity != no_node() && row.field_mode == ReferenceFormal &&
             row.target_readonly == 1u8 && row.owner_readonly == 1u8;
-    return row.value_kind == builtin_c_string() && row.target_readonly == 1u8 &&
-        row.owner_readonly == 1u8
+    return text_type(row.value_kind) && row.field_mode == ReferenceFormal &&
+        row.target_readonly == 1u8 && row.owner_readonly == 1u8
 }
 
 func checked_native_value_row(row:const ModuleInterfaceRow in R) -> bool where {const owner R} {
@@ -5268,18 +5251,12 @@ func prepare_imported_native_loans(nodes:const ExprNodes in N, names:const NameB
     val roles <- contracts[head].owner_count;
     val arity <- contracts[head].entry_count;
     val function_form <- contracts[head].callable_kind == CheckedFunction;
-    val byte_procedure <- !function_form && arity == 6u64 && contracts[head].result_kind == builtin_u64();
     if (contracts[head].failure_module != 0u64 || contracts[head].failure_identity != 0u64 ||
         contracts[head].failure_checked != 0u8 || roles == 0u64 || roles > arity ||
         contracts[head].owner_role != no_node() ||
         !checked_native_loan_result(contracts, published, head)) {
         reject_declaration(report, at, invalid_native_parameter());
         return false;
-    };
-    if (byte_procedure && (roles > 2u64 ||
-        (roles == 2u64 && contracts[head + 1u64].owner_role == contracts[head + 4u64].owner_role))) {
-        reject_declaration(report, at, invalid_native_parameter());
-        return false
     };
     val argument <- first;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
@@ -5289,7 +5266,6 @@ func prepare_imported_native_loans(nodes:const ExprNodes in N, names:const NameB
     val kind <- 0u8;
     val type <- no_node();
     val requires_body <- !function_form;
-    val value_parameter <- false;
     for (position in 0u64 .. arity) {
         row <- head + 1u64 + position;
         if (argument >= at ||
@@ -5299,14 +5275,7 @@ func prepare_imported_native_loans(nodes:const ExprNodes in N, names:const NameB
             return false
         };
         kind <- contracts[row].value_kind;
-        value_parameter <- checked_native_value_row(contracts[row]);
-        if (byte_procedure &&
-            (if (position == 0u64 || position == 3u64) { kind != array_type() }
-             else { kind != builtin_u64() || !value_parameter })) {
-            reject_declaration(report, entry.item, invalid_native_parameter());
-            return false
-        };
-        if (!(value_parameter && (function_form || byte_procedure)) &&
+        if (!checked_native_value_row(contracts[row]) &&
             !checked_native_loan_row(contracts[row], roles)) {
             reject_declaration(report, entry.item, invalid_native_parameter());
             return false
@@ -5325,10 +5294,6 @@ func prepare_imported_native_loans(nodes:const ExprNodes in N, names:const NameB
             type <- find_interface(contracts, published, contracts[row].type_module, contracts[row].type_identity);
             if (type == no_node() || contracts[type].interface_kind != array_type() ||
                 contracts[type].entry_count != 0u64 || contracts[type].array_index_kind != builtin_u64()) {
-                reject_declaration(report, entry.item, invalid_native_parameter());
-                return false
-            };
-            if (byte_procedure && contracts[type].element_kind != builtin_u8()) {
                 reject_declaration(report, entry.item, invalid_native_parameter());
                 return false
             };

@@ -720,7 +720,9 @@ The receiving holder can supply placement for a finite named array and for a che
 
 Both source commands check a trailing ordinary `here` body that receives readonly named arrays under one owner role alongside independent scalar offers. The check uses the actual owner determined by the supplier call's ordinary arguments. The callback retains each array's nominal type and position, and checks scalar, void or nominal enum feedback. Inline and forwarded array offers and mixed-array object lowering remain outside this profile.
 
-On the unchanged compiler entry both commands pass the earlier callback binding limit and reach `llvm_construct_units` in `ObjectCompiler.write_object`. This imported native procedure needs its checked handle, array and scalar arguments supported together. Provider mode preserves its existing files at that diagnostic. Named regions remain outside the booter’s object profile.
+Both commands check the imported C calls in `ObjectCompiler.write_object`. They use the live installed `LLVMSession`, the five readonly arrays under one actual owner, and the six independent counts for `llvm_construct_units`. `llvm_verify` borrows the same session with readonly access. `llvm_emit_object` prepares the explicit `CString` assertion before entering the provider. The ordered matcher also checks the borrowed directory and two immutable `String` inputs to `publish_provider_pair` in the double-brace body supplied by `publish_rendered_providers`. These source checks retain the published C interface, including the distinction between an ordinary scalar status and a failure at the call boundary. [Native operand preparation](docs/ModuleGraph.md#checking-handles-and-readonly-array-loans-in-one-native-call)
+
+On the unchanged compiler entry both commands now reach the `measure_provider_primitives` call in `ObjectCompiler.measure_primitives`. The selected CoD helper's signature combines a borrowed layout handle and a writable array under independent actual owners. That call still stops at the source check, and provider mode preserves its previous files. Named regions remain outside the booter's object profile.
 
 ### Readonly queries
 
