@@ -1,8 +1,10 @@
 # Idiomatics guideline
 
-Guideline revision: 6 · Updated: 2026-11-27
+Guideline revision: 7 · Updated: 2026-11-30
 
 ## Design authority
+
+At r7 [D-10-FORMAT-POLICY](../design/DesignAuthorityRegistry.md#d-10-format-policy) gives wrapped sum declarations one line per alternative and aligns the leading separators. The r6 field grammar, token boundaries and 100-column limit continue. [User decision](../CHANGELOG.md#h-multiline-sum-style-20261130)
 
 At r6 the [comma-list decision](../CHANGELOG.md#h-comma-field-and-receive-lists-20261127) applies to field schemas, enum members and receiving entries in source examples. The r5 formatting policy continues.
 
@@ -162,6 +164,11 @@ Preserve meaning while formatting. In particular, retain necessary separators an
 attachment, and preserve the distinction between grouping and a full scope. Follow the confirmed
 [semicolon and whitespace rules](../design/SymbolicDynamicScope.md#semicolon-omission-and-syntax-ux).
 Use commas when wrapping [field, member and receiving lists](../design/DomainLanguageDesign.md#comma-separated-fields-and-receivers). Preserve statement boundaries in a labeled make by init block.
+When a sum declaration wraps its alternatives onto separate lines, put the head on its own line.
+Start the first alternative with `=` and align each following `|` with it. The alternative names
+then start in the same column. This formats the existing tokens. Moving the newline across `=`
+preserves the parse. [Shipment example](IdiomaticCoD.md#model-the-states-your-program-can-observe)
+
 Canonical layout cannot replace an author's semantic choices about ownership, callable kind,
 dynamic context or control flow.
 

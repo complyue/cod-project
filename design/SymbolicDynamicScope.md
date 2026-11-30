@@ -1,8 +1,10 @@
 # CoD symbols, dynamic scope and callable kinds
 
-Design revision: 296 · Recorded: 2026-11-30 · Phase: language/application co-design.
+Design revision: 297 · Recorded: 2026-11-30 · Phase: language/application co-design.
 
 ## Design authority
+
+At r297 the reserved token entry follows the [D-16 fraction spelling](FixedWidthFractions.md#purpose-and-type-model). The r296 token boundaries and expression rules continue.
 
 At r296 [D-10-SEMICOLON-UX](DesignAuthorityRegistry.md#d-10-semicolon-ux) states the whitespace rule for all token gaps, including line comments. The r295 bracket grouping and the existing newline, token spelling and source location rules continue. [User clarification](../CHANGELOG.md#h-comments-as-whitespace-20261130)
 
@@ -2327,7 +2329,7 @@ The [selected library vocabulary](JuliaPackagePortability.md#operator-grouping-b
 
 At the start of a symbolic token, the lexer consumes the longest contiguous run of operator characters. Its spelling and source span are fixed before grammar, module lookup or type checking. The current alphabet is `!`, `$`, `%`, `&`, `*`, `+`, `-`, `.`, `/`, `:`, `<`, `=`, `>` and `|`. Whitespace (including a newline), identifiers and structural delimiters `()[]{};,` end a run. Symbol names beginning with `@`, comments beginning with `#`, quoted text and numeric literals follow their own lexical rules. In particular, `1e-3` has an exponent sign, `1.5` has a decimal point, and `1..3` has a range token between two integers. In `1..=3`, the inclusive range token is the whole `..=` run. [Bounds and contextual step](RangedForAndGenerators.md#stepped-range-values)
 
-Classify the exact spelling. For example, `->`, `=>`, `<:`, `:=`, `..` and the five augmented transfers are each one token. Grammar still determines where each can occur. Exact `//` is reserved for fraction construction and exact `::` retains its existing rejection. A longer run beginning with either spelling is still a single token. An unsupported spelling such as `<+>` retains its whole span for an error at its use. [Fraction construction and comments](FixedWidthFractions.md#construction-comments-and-output)
+Classify the exact spelling. For example, `->`, `=>`, `<:`, `:=`, `..` and the five augmented transfers are each one token. Grammar still determines where each can occur. Exact `//` is reserved for fraction types and fraction construction and exact `::` retains its existing rejection. A longer run beginning with either spelling is still a single token. An unsupported spelling such as `<+>` retains its whole span for an error at its use. [Fraction construction and comments](FixedWidthFractions.md#construction-comments-and-output)
 
 Write `n <- -1` to store negative one, `! !flag` or `not not flag` to negate twice, and `a && !b` for a conjunction with a negated operand. The joined forms contain the single spellings `<--`, `!!` and `&&!` respectively, each currently unsupported. A single known operator may touch an identifier or literal, as in `n+1`. The same boundaries apply in operator names and in source emitted by tools.
 

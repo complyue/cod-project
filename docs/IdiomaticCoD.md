@@ -13,6 +13,8 @@ dependencies are identified where needed. For a compact reference to the source 
 
 ## Design authority
 
+Guide revision 24 applies the [canonical multiline sum style](IdiomaticsGuideline.md#canonical-code-style) to the r23 shipment example.
+
 Guide revision 23 applies the [postfix annotation decision](../design/NumericLiterals.md#postfix-type-annotations) to the r22 guidance on choosing a literal’s type.
 
 Guide revision 22 uses [commas in field and receiver lists](../design/DomainLanguageDesign.md#comma-separated-fields-and-receivers), including the ASCII vocabulary. The r21 distinction between make by ctor and make by init continues.
@@ -59,19 +61,19 @@ dispatched carton count; a dispatched shipment does. Keeping the count inside it
 that relationship part of the type.
 
 ```cod
-export data Shipment =
-    Queued {}
-  | Dispatched { cartons:u64 }
+export data Shipment
+  = Queued {}
+  | Dispatched { cartons:UInt64 }
 
 """Returns the dispatched carton count for [Shipment](Shipment)."""
-export func cartons_sent(shipment:const Shipment in O) -> u64 where {const owner O} {
+export func cartons_sent(shipment:const Shipment in O) -> UInt64 where {const owner O} {
     case shipment of {
         Dispatched { val count <- cartons } -> count;
         Queued -> 0:UInt64
     }
 }
 
-func sample_count() -> u64 {
+func sample_count() -> UInt64 {
     ref sent:Shipment = make Dispatched { cartons <- 3:UInt64 }
     cartons_sent(sent)
 }

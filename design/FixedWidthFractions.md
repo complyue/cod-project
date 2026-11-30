@@ -1,8 +1,10 @@
 # Fixed-width fractions and representation-independent units
 
-Discussion revision: 8 · Recorded: 2026-11-24 · Status: design draft; implementation deferred.
+Discussion revision: 9 · Recorded: 2026-11-30 · Status: design draft; implementation deferred.
 
 ## Design authority
+
+At r9 [D-16](DesignAuthorityRegistry.md#d-16) uses one separator for the integer component types and the constructed pair. This replaces the r8 type spelling under P-223. The component widths, validity rules and deferred implementation scope continue. [User decision](../CHANGELOG.md#h-fraction-type-separator-20261130)
 
 [Scope reconciliation](../CHANGELOG.md#k-design-scope-audit-20261124) updates the dependency on ordinary regional scalar-field construction. Fraction validity and implementation retain their recorded scope.
 
@@ -12,10 +14,10 @@ Discussion revision: 8 · Recorded: 2026-11-24 · Status: design draft; implemen
 
 - **Field storage:** [H-311](../CHANGELOG.md#h-311)/[K-438](../CHANGELOG.md#k-438) distinguishes unmodified/val fields storing bits directly from ref/ptr fields storing references, even to scalar targets. C-72/P-277 clarifies P-276: the reference rule applies only to reference-marked fields. Direct bits fields store their payload inline. [D-22](ConstructionAndAcquisition.md#initializing-a-regional-scalar-ref-field) specifies fresh target allocation for admitted independent scalar initializers and shared target identity for existing views. The fraction validity requirements below still apply. Existing owners, access, relocation and fixed numeric payload constraints remain. Acceptance must distinguish all three field forms and reference rebinding from payload transfer; this revision records design only.
 
-- **Registry / scope:** [D-16](DesignAuthorityRegistry.md#d-16), revision 8, all sections. The complete document and candidate value path remain `pending-human`; the scoped decisions below are recorded in H-254/H-255. H-256 separately prioritizes the comment reservation and representation-independent UoM prerequisites; fraction implementation itself remains deferred. [K-401](../CHANGELOG.md#k-401) records H-255/H-256 comment reservation and H-260/H-261 quantity/widening decisions; full fraction execution remains deferred. [K-402](../CHANGELOG.md#k-402) records the implemented quantity/widening subset and56 focused checks.
+- **Registry / scope:** [D-16](DesignAuthorityRegistry.md#d-16), revision 9, all sections. The complete document and candidate value path remain `pending-human`; the scoped decisions below are recorded in H-254/H-255. H-256 separately prioritizes the comment reservation and representation-independent UoM prerequisites; fraction implementation itself remains deferred. [K-401](../CHANGELOG.md#k-401) records H-255/H-256 comment reservation and H-260/H-261 quantity/widening decisions; full fraction execution remains deferred. [K-402](../CHANGELOG.md#k-402) records the implemented quantity/widening subset and56 focused checks.
 - **Value lineage:** C-61/P-221 separates numerical representation from C-49's unit identity; C-62/P-222 relates explicit exact-number semantics to C-10/P-14/C-01 and the charter's inspectable typed business intent. D-16/P-223 organizes that numerical contract. These are candidate derivations, not retrospectively confirmed charter paths.
 - **Dependencies:** P-224 depends on D-11 for unit identity, conversion selection and typed arithmetic. P-227 depends on D-10 for bits access, function/effect boundaries and borrow validity. These dependencies confer no implementation authority. Fractions contain bits, not owned regional objects or pointers.
-- **Human baseline:** H-254 accepts independently sized integer components, fraction type spelling, unreduced ordinary arithmetic, explicit same-type canonicalization, representation-independent UoM, fixed bits storage and future conflict review. H-255 reserves `//` for construction/output and `#` for line comments in the planned grammar. H-256 subsequently requests prompt implementation planning for reserving `//` and the representation-independent UoM refactor; it does not schedule fraction arithmetic/storage implementation.
+- **Human baseline:** H-254 accepts independently sized integer components, the original type spelling, unreduced ordinary arithmetic, explicit same-type canonicalization, representation-independent UoM, fixed bits storage and future conflict review. H-255 reserves `//` for construction/output and `#` for line comments in the planned grammar. H-256 subsequently requests prompt implementation planning for reserving `//` and the representation-independent UoM refactor; it does not schedule fraction arithmetic/storage implementation.
 - **Invariants / non-goals:** Nonzero denominator; numerical equality; exact representable results; no implicit reduction, floating fallback, hidden heap allocation, denominator UoM, owner transfer or host-struct ABI assumption. Arbitrary precision, promotion tables and a full grammar/ABI are outside this draft's selected scope.
 - **Acceptance:** The design examples and future checks below define the intended observations. There is no native fraction implementation or validation claim. [K-397](../CHANGELOG.md#k-397) records the initial draft; [K-398](../CHANGELOG.md#k-398) records the H-256 priority prerequisites and main-chat handoff scope; it does not qualify the full document.
 
@@ -32,19 +34,25 @@ These priorities supersede only the blanket deferral of those two prerequisites.
 
 A fraction is an intrinsic numerical bits type. It represents an exact ratio using a numerator and a nonzero denominator, each with its own fixed-width integer type. Its representation is independent of any unit of measure. A denominator is a component role, not a UoM; multiplying fractions does not manufacture powers of a denominator unit.
 
-In a type position, `i64/i64` and `i64/i32` specify the two component types. In an expression, `/` remains an arithmetic operator and `//` constructs a fraction. Nested fraction component types such as `i64/i32/i16` are excluded from the initial scope. The complete signed/unsigned type family and promotion rules remain to be specified before implementation.
+The fraction type spells its numerator and denominator types in order, separated by `//`. The same token separates the two values at construction. In the planned language:
 
-An illustrative quantity annotation is `i64/i32 (m)`: the numeric representation is the integer pair and the unit identity is `m`. This is not a new unit identity for each storage width. Different units remain distinct even when their numerical representations match. Exact qualifier/annotation grammar must be coordinated with D-11 and D-10.
+```cod
+val ratio:Int64//Int32 <- 1//3
+```
+
+Here the declaration specifies a 64-bit signed numerator and a 32-bit signed denominator. Ordinary expression division uses `/`. Nested fraction component types such as `Int64//Int32//Int16` are excluded from the initial scope. The complete signed/unsigned type family and promotion rules remain to be specified before implementation.
+
+An illustrative quantity annotation is `Int64//Int32 (m)`: the numeric representation is the integer pair and the unit identity is `m`. This is not a new unit identity for each storage width. Different units remain distinct even when their numerical representations match. Exact qualifier/annotation grammar must be coordinated with D-11 and D-10.
 
 ## Construction, comments and output
 
 The planned constructor is `numerator // denominator`. It preserves the supplied integer components without reduction, subject to the selected input/result types and the nonzero-denominator requirement. Ordinary division is not silently redefined as construction. Operand promotion and constructor result inference must be specified together; this draft does not silently widen either component.
 
-Standard fraction output uses the same `numerator // denominator` form and displays the stored, potentially unreduced pair. Display is not an implicit call to `canonical`. Whitespace, type-width suffixes and unit annotations for typed textual round-tripping remain open; the common separator is confirmed.
+Standard fraction output uses the same `numerator // denominator` form and displays the stored, potentially unreduced pair. Display is not an implicit call to `canonical`. Spacing and the inclusion of explicit component types and unit annotations in round-trip output remain open. The common separator is confirmed.
 
-The line-comment marker is `#`; `//` is reserved for fraction construction. The [lexer](../cod/lang_syntax.hh) diagnoses `//` outside comments and quoted paths rather than silently discarding the rest of the line. [K-401](../CHANGELOG.md#k-401) records the coordinated CoD comment migration and focused native evidence. This reservation does not implement fraction construction or select its precedence.
+The line-comment marker is `#`. The exact token `//` is reserved for fraction types and construction. The [lexer](../cod/lang_syntax.hh) diagnoses `//` outside comments and quoted paths rather than silently discarding the rest of the line. [K-401](../CHANGELOG.md#k-401) records the coordinated CoD comment migration and focused native evidence. This reservation does not implement fraction construction or select its precedence.
 
-Operator precedence, interactions with unary minus and rejection of unparenthesized repeated construction need a grammar review. Examples below use parentheses where that avoids selecting a precedence rule.
+Operator precedence, unary minus and repeated construction still need a grammar review. One case for that review is a postfix annotation next to construction. In `(n:Int64) // d` the parentheses put the annotated numerator on the value side. The bare form `n:Int64//d` can also look like an annotation with a fraction type target. Examples below use parentheses where that avoids selecting a precedence rule.
 
 ## Arithmetic and numerical validity
 
@@ -58,7 +66,7 @@ Integers embed mathematically as denominator-one fractions. Rules for automatic 
 
 ## Explicit canonicalization
 
-The semantic signature is `canonical(n::i64/i32) -> i64/i32`, generalized over the supported component types. This notation describes input/result representation, not a new rule for default borrowing or returning references to local storage. Full declarations must follow the eventual bits/const value-result contract.
+The semantic signature is `canonical(n:Int64//Int32) -> Int64//Int32`, generalized over the supported component types. This notation describes input/result representation, not a new rule for default borrowing or returning references to local storage. Full declarations must follow the eventual bits/const value-result contract.
 
 Canonicalization returns an equivalent reduced fraction of the same component types; it does not mutate the input:
 
@@ -67,15 +75,15 @@ Canonicalization returns an equivalent reduced fraction of the same component ty
 3. Prefer a positive denominator when both sign-adjusted components fit their declared types.
 4. Otherwise retain the representable negative-denominator orientation.
 
-This defines a deterministic reduced representation within the fixed component types. For `i64/i32`, `1 // -2147483648` cannot acquire a positive denominator without widening. Likewise, negating a minimum signed numerator can overflow. The algorithm must handle signed minimum magnitudes without overflowing an intermediate absolute value. Canonicalization does not require all types to share the same stored sign orientation; mathematical equality remains independent of representation.
+This defines a deterministic reduced representation within the fixed component types. For `Int64//Int32`, `1 // -2147483648` cannot acquire a positive denominator without widening. Likewise, negating a minimum signed numerator can overflow. The algorithm must handle signed minimum magnitudes without overflowing an intermediate absolute value. Canonicalization does not require all types to share the same stored sign orientation; mathematical equality remains independent of representation.
 
-Checked construction, numerator/denominator access, canonicalization and numeric conversions form the initial intrinsic-support requirements. Exact accessor names and overload signatures remain open. Intrinsic support does not imply that every arithmetic algorithm belongs in compiler code. Reciprocal, for example, can use component access and checked construction, swapping `i64/i32` to `i32/i64` when the numerator is nonzero. No separate intrinsic is required without a demonstrated need.
+Checked construction, numerator/denominator access, canonicalization and numeric conversions form the initial intrinsic-support requirements. Exact accessor names and overload signatures remain open. Intrinsic support does not imply that every arithmetic algorithm belongs in compiler code. Reciprocal, for example, can use component access and checked construction, swapping `Int64//Int32` to `Int32//Int64` when the numerator is nonzero. No separate intrinsic is required without a demonstrated need.
 
 ## Storage, access and regional integration
 
 A fraction payload always occupies fixed-size bits storage and contains no pointer, owner, hidden allocation or cleanup action. It may occupy lexical or regional bits storage, including unmodified/val fields and dense array elements. H-310/H-311 distinguishes those direct payload fields from ref/ptr fields storing same-owner references to fraction payloads. The field edge and the intrinsic numeric representation are distinct. Fraction computation, direct bits-field initialization and bits transfer require no special regional memory management. Allocating a target for a ref/ptr field follows its separate, still-reviewed construction contract. This does not grant copy/move semantics to a containing regional object or relax reference lifetime and access permissions.
 
-`i64/i32` has 96 bits of component payload. It does not require a native 96-bit arithmetic instruction, and this payload count does not silently choose a packed ABI or padded host-struct layout. Component offsets, alignment, byte order and array representation need explicit layout design. The established default for multiple fields is SoA unless an access-pattern justification and evidence support another arrangement.
+`Int64//Int32` has 96 bits of component payload. It does not require a native 96-bit arithmetic instruction, and this payload count does not silently choose a packed ABI or padded host-struct layout. Component offsets, alignment, byte order and array representation need explicit layout design. The established default for multiple fields is SoA unless an access-pattern justification and evidence support another arrangement.
 
 The nonzero denominator is a validity invariant. Future initialization and writable-access designs must account for it: an all-zero storage pattern is not a valid fraction, and component access must not accidentally make an invalid pair observable as a valid value. This is an open integration requirement, not a selected validation wrapper or new ownership mechanism.
 
@@ -103,7 +111,7 @@ H-375/H-376 requires actual-type method selection and WPO/AOT coverage. That dir
 
 No build or test execution is required for this draft. A separately authorized implementation should establish compact evidence for:
 
-- Distinct `i64/i64` and `i64/i32` representations, independent unit identity and rejected incompatible units.
+- Distinct `Int64//Int64` and `Int64//Int32` representations, independent unit identity and rejected incompatible units.
 - `//` construction/output, `#` comments and diagnosed uses of the incompatible former comment syntax where detectable; final precedence and migration rules must be selected first.
 - Unreduced arithmetic, numerical comparison of unequal stored pairs, explicit reduction, zero normalization and signed-minimum canonicalization.
 - Invalid denominators, arithmetic/conversion overflow and the chosen promotion/failure rules without hidden reduction or floating fallback.

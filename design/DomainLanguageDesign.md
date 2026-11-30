@@ -1,12 +1,14 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 243
+Discussion revision: 244
 
 Recorded: 2026-11-30
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+At r244 the fraction summary and named sum example follow the [D-16 type spelling](FixedWidthFractions.md#purpose-and-type-model) and [canonical source style](../docs/IdiomaticsGuideline.md#canonical-code-style). The r243 type application and sum grammar continue.
 
 At r243 [D-07](DesignAuthorityRegistry.md#d-07) extends the existing [nominal type argument grammar](#brackets-in-generic-type-heads) to a postfix expression annotation. P-18 continues for grouping visible from source, including when a comment separates the type head from the bracket. The r242 rules for family identity, arity and declared type positions continue. [User decision](../CHANGELOG.md#h-postfix-type-brackets-20261130)
 
@@ -216,7 +218,7 @@ The sixteen topics contain confirmed local propositions and open implementation/
 
 **Current scalar discussion:** [ScalarUnitsAndIndexTypes](ScalarUnitsAndIndexTypes.md), D-11, compares newtype-style wrappers with UoM arithmetic against actual pool formulas. Arrays declare an index type; scalar operations must preserve or explicitly transform its meaning. H-128 makes UoMs independent named compile-time entities with first-class type identities, same-name distinct definitions and identity-preserving local aliases; they are not represented by symbols. H-130 supplies pure conversion methods with Julia-style argument-type dispatch; H-134 specifies fresh UoM definitions and one-shot using selections, with no UoM import. H-135–H-138 specify parameter-controlled conversion and compile-time route choice. H-131 adds parenthesized operator names such as `(+)` for readable method definitions; D-11 distinguishes pure conversion/index functions from the mixed function/procedure operation overloads specified by H-153–H-155/H-158/H-159 in D-10; unary/binary methods use argument count and types. H-132 plans compound UoMs for future physical-quantity use and defers their implementation; compound equivalence/inference does not block this increment. Index origins and literal rules remain open within the bounded interface discussion. H-126 requests analysis before selecting the mechanism.
 
-**Planned fraction compatibility:** [FixedWidthFractions](FixedWidthFractions.md), D-16, records H-254/H-255: intrinsic fixed-width `i64/i32`-style bits representations independent of UoM, unreduced arithmetic, explicit same-type `canonical`, `//` construction/output and `#` line comments. The compiler reserves `//` with a diagnostic and uses `#` comments under K-401. Fraction implementation is deferred. K-401/K-402 establish the separate H-256 comment/UoM prerequisites; H-260/H-261 supplies independent unit declarations, typed quantities and lossless primitive widening. Subsequent language designs and implementations must check this plan; conflicts with accepted requirements are design obstacles for human discussion before implementing the affected choice. Exact promotion, layout, qualifier and precedence rules remain open. This does not introduce denominator units, arbitrary precision or fraction-specific ownership.
+**Planned fraction compatibility:** [FixedWidthFractions](FixedWidthFractions.md), D-16, describes intrinsic fixed-width `Int64//Int32`-style bits representations independent of UoM, unreduced arithmetic, explicit same-type `canonical`, `//` construction/output and `#` line comments. The compiler reserves `//` with a diagnostic and uses `#` comments under K-401. Fraction implementation is deferred. K-401/K-402 establish the separate H-256 comment/UoM prerequisites; H-260/H-261 supplies independent unit declarations, typed quantities and lossless primitive widening. Subsequent language designs and implementations must check this plan; conflicts with accepted requirements are design obstacles for human discussion before implementing the affected choice. Exact promotion, layout, qualifier and precedence rules remain open. This does not introduce denominator units, arbitrary precision or fraction-specific ownership.
 
 **Proposal to discuss:** start from a small explicit sum/product and method core whose checked representation can express business logic and evolve toward the charter's GADT graphs. Decide the necessary indexed features from concrete programs.
 
@@ -477,9 +479,9 @@ A [typed enum](TypedEnums.md#declaration-and-value-identity) declares a closed n
 Each alternative of a nominal sum has a directly visible data constructor name. The same identity selects the alternative in `make Accepted(...)` and tests it in `r isa Accepted`. The predicate checks the active alternative without calling an initializer. An initialized null ptr tests false. A successful ptr test refines the target and non-null facts while the binding and the active alternative remain stable. The parent sum supplies the nominal result type.
 
 ```cod
-data Receipt =
-    Accepted { id:u64, ptr prior:Receipt }
-  | Skipped  {};
+data Receipt
+  = Accepted { id:u64, ptr prior:Receipt }
+  | Skipped {};
 
 func Accepted(raw:u64) -> ref Receipt in O where {owner O} {
     assert raw != 0u64;

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-11-30 — Use the same separator for fraction types and values
+
+<a id="h-fraction-type-separator-20261130"></a>
+**H-FRACTION-TYPE-SEPARATOR-20261130.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) preferred `val ratio:Int64//Int32 <- 1//3` so the type and its value read consistently. [D-16 r8→9](design/FixedWidthFractions.md#purpose-and-type-model) supersedes the [single slash in the r8 type spelling](https://github.com/complyue/cod-project/blob/5bce8e02253b167a5bdd218c0292a0bce98c507d/design/FixedWidthFractions.md#purpose-and-type-model). P-223 continues the two independently sized integer components. The lexer still reserves the exact token, and fraction execution and expression precedence remain deferred.
+
+## 2026-11-30 — Align the separators of multiline sum declarations
+
+<a id="h-multiline-sum-style-20261130"></a>
+**H-MULTILINE-SUM-STYLE-20261130.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) preferred a standalone `export data Shipment` head with `= Queued {}` aligned with `| Dispatched { cartons:UInt64 }`. [D-10-FORMAT-POLICY, guideline r6→7](docs/IdiomaticsGuideline.md#canonical-code-style), P-696/P-697, selects this layout for multiline alternatives. [Guide r23→24](docs/IdiomaticCoD.md#model-the-states-your-program-can-observe) updates the [previous example](https://github.com/complyue/cod-project/blob/5bce8e02253b167a5bdd218c0292a0bce98c507d/docs/IdiomaticCoD.md#model-the-states-your-program-can-observe). Both placements of the newline produce the same tokens.
+
 ## 2026-11-30 — Call imported object writers with a writable sum loan
 
 <a id="k-booter-object-imported-sum-writer-20261130"></a>
