@@ -25,7 +25,9 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_NATIVE_ARGUMENT, COD_LLVM_NATIVE_CALL, COD_LLVM_NATIVE_CONSTRUCT,
   COD_LLVM_NATIVE_DESTROY, COD_LLVM_NATIVE_FAILURE_PAYLOAD,
   COD_LLVM_ADVANCE_BYTES, COD_LLVM_LOAD_BYTE, COD_LLVM_STORE_BYTE,
-  COD_LLVM_NATIVE_HERE_CALL
+  COD_LLVM_NATIVE_HERE_CALL,
+  COD_LLVM_BYTE_ADD, COD_LLVM_BYTE_SUBTRACT, COD_LLVM_BYTE_MULTIPLY,
+  COD_LLVM_BYTE_DIVIDE, COD_LLVM_BYTE_REMAINDER
 } cod_llvm_command_kind;
 
 /* DECLARE.d distinguishes an outlined here entry, whose first parameter is
@@ -70,13 +72,16 @@ typedef enum cod_llvm_command_kind {
    result width. It writes the ordinary invocation completion slots. The
    producer supplies the call site in slot 4 for an invalid native exit. */
 
-/* Arithmetic faults occupy the top of the outcome category range. */
-typedef enum cod_llvm_arithmetic_fault {
+/* Fatal outcomes occupy the top of the category range. */
+typedef enum cod_llvm_fatal_reason {
   COD_LLVM_FAULT_ADD, COD_LLVM_FAULT_MULTIPLY, COD_LLVM_FAULT_SUBTRACT,
-  COD_LLVM_FAULT_ZERO_DIVISOR, COD_LLVM_FAULT_COUNT
-} cod_llvm_arithmetic_fault;
+  COD_LLVM_FAULT_ZERO_DIVISOR, COD_LLVM_FAULT_INVALID_NATIVE,
+  COD_LLVM_FAULT_BYTE_ADD, COD_LLVM_FAULT_BYTE_MULTIPLY, COD_LLVM_FAULT_BYTE_SUBTRACT,
+  COD_LLVM_FAULT_COUNT
+} cod_llvm_fatal_reason;
 
-#define COD_LLVM_INVALID_NATIVE_CATEGORY (UINT64_MAX - COD_LLVM_FAULT_COUNT)
+#define COD_LLVM_INVALID_NATIVE_CATEGORY (UINT64_MAX - COD_LLVM_FAULT_INVALID_NATIVE)
+#define COD_LLVM_FIRST_FATAL_CATEGORY (UINT64_MAX - (COD_LLVM_FAULT_COUNT - 1))
 
 typedef struct cod_llvm_command {
   uint8_t opcode;

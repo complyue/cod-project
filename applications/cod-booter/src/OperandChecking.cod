@@ -1160,8 +1160,8 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
             return 0u8;
         } else {};
         val initializer_kind <- facts[initializer].kind;
-        val widen <- source_only && value_kind == scalar_u64() &&
-            (initializer_kind == scalar_u8() || initializer_kind == source_u32());
+        val widen <- value_kind == scalar_u64() &&
+            (initializer_kind == scalar_u8() || (source_only && initializer_kind == source_u32()));
         val diagnostic <- if (widen) { require_widening_u64(nodes, facts, initializer) }
             else { require_value_bits(nodes, facts, initializer, value_kind) };
         if (diagnostic != 0u8) return diagnostic;
@@ -6689,14 +6689,14 @@ func check_group(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
 }
 
 func check_numeric_expression(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
-    binary:const BinarySites in B, source_only:bool) -> UInt8
+    binary:const BinarySites in B) -> UInt8
     where {const owner N, owner F, const owner B} {
     val left <- binary.left_operand;
     val right <- binary.right_operand;
     val left_completes <- facts[left].kind != never_result();
     val right_completes <- facts[right].kind != never_result();
-    val left_kind <- if (source_only && facts[left].kind == scalar_u8()) { scalar_u8() } else { scalar_u64() };
-    val right_kind <- if (source_only && facts[right].kind == scalar_u8()) { scalar_u8() } else { scalar_u64() };
+    val left_kind <- if (facts[left].kind == scalar_u8()) { scalar_u8() } else { scalar_u64() };
+    val right_kind <- if (facts[right].kind == scalar_u8()) { scalar_u8() } else { scalar_u64() };
     val left_diagnostic <- if (left_completes) { require_typed_bits(nodes, facts, left, left_kind) } else { 0u8 };
     if (left_diagnostic != 0u8) return left_diagnostic;
     val right_diagnostic <- if (right_completes) { require_typed_bits(nodes, facts, right, right_kind) } else { 0u8 };
@@ -8751,7 +8751,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     };
     val operator <- inspect_binary(nodes, revision, used, at, binary);
     if (operator == InvalidBinary) return invalid_operand_tree();
-    if (operator == ArithmeticBinary) return check_numeric_expression(nodes, facts, at, binary, source_only);
+    if (operator == ArithmeticBinary) return check_numeric_expression(nodes, facts, at, binary);
     if (operator == ComparisonBinary) return check_comparison(nodes, facts, at, binary);
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
     val invocation <- inspect_invocation(nodes, revision, used, at, call);

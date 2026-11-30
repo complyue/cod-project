@@ -85,7 +85,7 @@ using "./HereObjectPlan.cod" {
         HereWrappedLaunch, HereCaptureUse },
 };
 using "./OperandChecking.cod" {
-    OperandFacts, scalar_kind, product_kind, immutable_text_kind, has_value_tail, independent_value, local_place,
+    OperandFacts, scalar_kind, scalar_u8, product_kind, immutable_text_kind, has_value_tail, independent_value, local_place,
     nullable_ptr, borrowed_ref, source_handle_loan,
     unreachable_case_item, misses_case_arm, tests_case_arm, case_guard_passes, case_guard_declines, case_guard_tests,
     case_resumes_after_cleanup, present_target, absent_target, unknown_target, selected_target_presence,
@@ -103,6 +103,7 @@ using "./NativeCommands.cod" {
     bind_local, use_local, compare_words, word_constant, copy_word, place_address, load_target,
     store_target, checked_add, checked_multiply, checked_subtract, checked_divide,
     checked_remainder, receive_parameter, pass_argument, invoke_function, print_word,
+    checked_byte_add, checked_byte_subtract, checked_byte_multiply, checked_byte_divide, checked_byte_remainder,
     return_outcome, finish_program, returned_word, pending_category, pending_site, call_category,
     call_site, arithmetic_fault, slot, reservation_tag, allocate_words, offset_address, initialization_access,
     text_literal, text_size, text_byte, text_contains_nul, text_allocate, text_release, lexical_extent, advance_words,
@@ -1213,7 +1214,16 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
     emit(code, plan, copy_word(), slot(at), slot(input));
 }
 
-func native_arithmetic(operation:ArithmeticOperation) -> UInt8 {
+func native_arithmetic(operation:ArithmeticOperation, byte:bool) -> UInt8 {
+    if (byte) {
+        return case operation of {
+            (Addition) -> { checked_byte_add() };
+            (Subtraction) -> { checked_byte_subtract() };
+            (Multiplication) -> { checked_byte_multiply() };
+            (Division) -> { checked_byte_divide() };
+            (Remainder) -> { checked_byte_remainder() };
+        }
+    };
     return case operation of {
         (Addition) -> { checked_add() };
         (Subtraction) -> { checked_subtract() };
@@ -1235,10 +1245,10 @@ func native_relation(relation:ComparisonRelation) -> UInt64 {
 }
 
 func lower_arithmetic(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-                      output:UInt64, left:UInt64, right:UInt64, operation:ArithmeticOperation,
+                      output:UInt64, left:UInt64, right:UInt64, opcode:UInt8,
                       operator_at:UInt64)
     -> void where {owner C, owner P, owner R} {
-    command(code, plan, native_arithmetic(operation), output, left, right, arithmetic_fault());
+    command(code, plan, opcode, output, left, right, arithmetic_fault());
     val ready <- new_block(plan);
     val failed <- new_block(plan);
     command(code, plan, branch_equal(), arithmetic_fault(), 0u64, ready, failed);
@@ -1271,7 +1281,7 @@ func lower_augmented_transfer(
     if (!state.live || plan.diagnostic != 0u8) return;
     val output <- slot(at);
     lower_arithmetic(code, plan, state, output, left, slot(input),
-                     transfer.operation, transfer.operator_at);
+                     native_arithmetic(transfer.operation, false), transfer.operator_at);
     storage_operation(code, plan, store_target(), place, output, reserved, destination);
     emit(code, plan, copy_word(), output, place);
     return
@@ -1292,7 +1302,7 @@ func lower_binary(nodes:const ExprNodes in N, names:const NameBindings in B, lin
         return;
     } else {};
     lower_arithmetic(code, plan, state, slot(at), slot(left), slot(right),
-                     operands.arithmetic, operands.operator_at);
+                     native_arithmetic(operands.arithmetic, facts[at].kind == scalar_u8()), operands.operator_at);
     return
 }
 

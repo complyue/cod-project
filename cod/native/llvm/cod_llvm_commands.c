@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static inline uint64_t cod_llvm_fault_category(cod_llvm_arithmetic_fault fault) {
+static inline uint64_t cod_llvm_fatal_category(cod_llvm_fatal_reason fault) {
   return UINT64_MAX - (uint64_t)fault;
 }
 
@@ -261,6 +261,10 @@ static void cod_llvm_report_failure(cod_llvm_construction *state, LLVMValueRef p
     [COD_LLVM_FAULT_MULTIPLY] = {"u64 multiplication overflow\n", "byte %" PRIu64 ": u64 multiplication overflow\n"},
     [COD_LLVM_FAULT_SUBTRACT] = {"u64 subtraction overflow\n", "byte %" PRIu64 ": u64 subtraction overflow\n"},
     [COD_LLVM_FAULT_ZERO_DIVISOR] = {"division by zero\n", "byte %" PRIu64 ": division by zero\n"},
+    [COD_LLVM_FAULT_INVALID_NATIVE] = {"invalid native provider status\n", "byte %" PRIu64 ": invalid native provider status\n"},
+    [COD_LLVM_FAULT_BYTE_ADD] = {"u8 addition overflow\n", "byte %" PRIu64 ": u8 addition overflow\n"},
+    [COD_LLVM_FAULT_BYTE_MULTIPLY] = {"u8 multiplication overflow\n", "byte %" PRIu64 ": u8 multiplication overflow\n"},
+    [COD_LLVM_FAULT_BYTE_SUBTRACT] = {"u8 subtraction overflow\n", "byte %" PRIu64 ": u8 subtraction overflow\n"},
   };
   LLVMValueRef format = LLVMBuildGlobalStringPtr(builder, offset
       ? "byte %" PRIu64 ": unhandled CoD exception %" PRIu64 "\n"
@@ -268,14 +272,9 @@ static void cod_llvm_report_failure(cod_llvm_construction *state, LLVMValueRef p
   for (int fault = 0; fault < COD_LLVM_FAULT_COUNT; ++fault) {
     LLVMValueRef fault_format = LLVMBuildGlobalStringPtr(builder, fault_formats[fault][offset != NULL], "");
     LLVMValueRef matches = LLVMBuildICmp(builder, LLVMIntEQ, category,
-        cod_llvm_word(state, cod_llvm_fault_category(fault)), "");
+        cod_llvm_word(state, cod_llvm_fatal_category(fault)), "");
     format = LLVMBuildSelect(builder, matches, fault_format, format, "");
   }
-  LLVMValueRef invalid_native = LLVMBuildICmp(builder, LLVMIntEQ, category,
-      cod_llvm_word(state, COD_LLVM_INVALID_NATIVE_CATEGORY), "");
-  LLVMValueRef native_format = LLVMBuildGlobalStringPtr(builder, offset
-      ? "byte %" PRIu64 ": invalid native provider status\n" : "invalid native provider status\n", "");
-  format = LLVMBuildSelect(builder, invalid_native, native_format, format, "");
   LLVMValueRef args[] = {LLVMConstInt(i32, 2, 0), format, offset ? offset : category, category};
   LLVMBuildCall2(builder, LLVMGlobalGetValueType(printer), printer, args, offset ? 4 : 3, "");
   if (state->owned_outcomes) cod_llvm_release_exception(state, COD_LLVM_PENDING_EXCEPTION_OWNER);
@@ -384,21 +383,42 @@ static inline bool cod_llvm_checked_arithmetic(cod_llvm_construction *state, cod
   LLVMBuilderRef builder = state->session->builder;
   LLVMValueRef left = cod_llvm_read_word(state, command.b);
   LLVMValueRef right = cod_llvm_read_word(state, command.c);
+  bool byte = command.opcode >= COD_LLVM_BYTE_ADD && command.opcode <= COD_LLVM_BYTE_REMAINDER;
+  unsigned opcode = command.opcode;
+  LLVMTypeRef type = state->word;
+  if (byte) {
+    static const unsigned word_opcodes[] = {
+      COD_LLVM_ADD, COD_LLVM_SUBTRACT, COD_LLVM_MULTIPLY, COD_LLVM_DIVIDE, COD_LLVM_REMAINDER
+    };
+    opcode = word_opcodes[opcode - COD_LLVM_BYTE_ADD];
+    type = LLVMInt8TypeInContext(state->session->context);
+    left = LLVMBuildTrunc(builder, left, type, "");
+    right = LLVMBuildTrunc(builder, right, type, "");
+  }
   LLVMValueRef value, failed;
-  cod_llvm_arithmetic_fault fault;
-  if (command.opcode == COD_LLVM_DIVIDE || command.opcode == COD_LLVM_REMAINDER) {
+  cod_llvm_fatal_reason fault;
+  if (opcode == COD_LLVM_DIVIDE || opcode == COD_LLVM_REMAINDER) {
     fault = COD_LLVM_FAULT_ZERO_DIVISOR;
-    failed = LLVMBuildICmp(builder, LLVMIntEQ, right, cod_llvm_word(state, 0), "");
+    failed = LLVMBuildICmp(builder, LLVMIntEQ, right, LLVMConstInt(type, 0, 0), "");
     /* The CoD command stream takes the fault exit before using this value. */
-    LLVMValueRef divisor = LLVMBuildSelect(builder, failed, cod_llvm_word(state, 1), right, "");
-    value = command.opcode == COD_LLVM_DIVIDE ? LLVMBuildUDiv(builder, left, divisor, "")
-                                             : LLVMBuildURem(builder, left, divisor, "");
+    LLVMValueRef divisor = LLVMBuildSelect(builder, failed, LLVMConstInt(type, 1, 0), right, "");
+    value = opcode == COD_LLVM_DIVIDE ? LLVMBuildUDiv(builder, left, divisor, "")
+                                      : LLVMBuildURem(builder, left, divisor, "");
   } else {
     const char *name;
-    switch (command.opcode) {
-      case COD_LLVM_ADD: fault = COD_LLVM_FAULT_ADD; name = "llvm.uadd.with.overflow"; break;
-      case COD_LLVM_MULTIPLY: fault = COD_LLVM_FAULT_MULTIPLY; name = "llvm.umul.with.overflow"; break;
-      case COD_LLVM_SUBTRACT: fault = COD_LLVM_FAULT_SUBTRACT; name = "llvm.usub.with.overflow"; break;
+    switch (opcode) {
+      case COD_LLVM_ADD:
+        fault = byte ? COD_LLVM_FAULT_BYTE_ADD : COD_LLVM_FAULT_ADD;
+        name = "llvm.uadd.with.overflow";
+        break;
+      case COD_LLVM_MULTIPLY:
+        fault = byte ? COD_LLVM_FAULT_BYTE_MULTIPLY : COD_LLVM_FAULT_MULTIPLY;
+        name = "llvm.umul.with.overflow";
+        break;
+      case COD_LLVM_SUBTRACT:
+        fault = byte ? COD_LLVM_FAULT_BYTE_SUBTRACT : COD_LLVM_FAULT_SUBTRACT;
+        name = "llvm.usub.with.overflow";
+        break;
       default: return false;
     }
     unsigned intrinsic = LLVMLookupIntrinsicID(name, strlen(name));
@@ -407,8 +427,9 @@ static inline bool cod_llvm_checked_arithmetic(cod_llvm_construction *state, cod
     value = LLVMBuildExtractValue(builder, outcome, 0, "");
     failed = LLVMBuildExtractValue(builder, outcome, 1, "");
   }
-  LLVMValueRef category = LLVMBuildSelect(builder, failed, cod_llvm_word(state, cod_llvm_fault_category(fault)),
+  LLVMValueRef category = LLVMBuildSelect(builder, failed, cod_llvm_word(state, cod_llvm_fatal_category(fault)),
       cod_llvm_word(state, 0), "");
+  if (byte) value = LLVMBuildZExt(builder, value, state->word, "");
   cod_llvm_write_word(state, command.a, value);
   cod_llvm_write_word(state, command.d, category);
   return true;
@@ -731,7 +752,7 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       LLVMValueRef category = cod_llvm_read_word(state, a);
       LLVMValueRef failed = LLVMBuildICmp(builder, LLVMIntNE, category, cod_llvm_word(state, 0), "");
       LLVMValueRef language_exception = LLVMBuildICmp(builder, LLVMIntULT, category,
-          cod_llvm_word(state, COD_LLVM_INVALID_NATIVE_CATEGORY), "");
+          cod_llvm_word(state, COD_LLVM_FIRST_FATAL_CATEGORY), "");
       LLVMBuildCondBr(builder, LLVMBuildAnd(builder, failed, language_exception, ""), state->blocks[b], state->blocks[c]);
       return true;
     }
@@ -883,6 +904,11 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
     case COD_LLVM_SUBTRACT:
     case COD_LLVM_DIVIDE:
     case COD_LLVM_REMAINDER:
+    case COD_LLVM_BYTE_ADD:
+    case COD_LLVM_BYTE_SUBTRACT:
+    case COD_LLVM_BYTE_MULTIPLY:
+    case COD_LLVM_BYTE_DIVIDE:
+    case COD_LLVM_BYTE_REMAINDER:
       return cod_llvm_checked_arithmetic(state, command);
     case COD_LLVM_PARAMETER:
       if (a >= slots || b >= LLVMCountParams(state->current)) return false;
@@ -1021,7 +1047,7 @@ static bool cod_llvm_measure_units(const cod_llvm_command_unit *units, size_t co
 static bool cod_llvm_collect_exception_name(cod_llvm_construction *state, const cod_llvm_command_unit *unit,
     uint64_t site_base, cod_llvm_command command) {
   if (!state->owned_outcomes || !unit->source_name || !*unit->source_name ||
-      command.a < 256 || command.a >= COD_LLVM_INVALID_NATIVE_CATEGORY ||
+      command.a < 256 || command.a >= COD_LLVM_FIRST_FATAL_CATEGORY ||
       command.b >= unit->source_size || command.c == 0 || command.c > unit->literal_count || command.d ||
       state->exception_name_count == state->exception_name_capacity) return false;
   const cod_llvm_literal_spelling name = unit->literals[command.c - 1];
