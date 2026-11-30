@@ -704,7 +704,9 @@ In the root graph path, the imported native procedure `prepare_root` lends the w
 
 The root call to `visit_open_revision` lends the `Path` selected by `make handle Path() in canonical` together with its actual parent owner. Ordinary argument checking reads the lexical handle's checked type, owner and access from the current visit. Failure to construct the attached path follows its declared exception route before the call. The direct call also borrows the initialized writable `VisitFailure` record alongside the prepared array slots. Each argument keeps its own type and access check and contributes its actual owner to the call's owner substitution.
 
-Both source commands complete operand checking in `ModuleGraph` on the unchanged compiler entry. The first completion limit is now the `measure_publication` call inside the synchronous `with_source` callback. A direct call to the same measurement function passes both source commands in the focused reduction.
+Both source commands check `measure_publication` inside the single-brace `with_source` callback. The checked relay lends the source bytes under the live revision owner. The measurement helper receives the exact writable `sizes[0u64]` place after argument preparation succeeds. A checked exception escaping such a helper is routed in the lexical supplier's context after the relay unwinds. Normal `ScratchFailed` feedback remains a result of the callback. This completion profile covers direct local aggregate loans in the proved synchronous group. Deferred calls, double-brace groups and calls that prepare local handle or rebindable array slot loans retain their separate completion limits.
+
+On the unchanged compiler entry both source commands advance through publication. They next reach the `report_graph_rejection` call in the source callback on the module selection error path. Its imported contract allows a fatal arithmetic exit, which still needs a supported cleanup route through the callback. Provider mode preserves both existing output files on this diagnostic.
 
 ### Readonly queries
 

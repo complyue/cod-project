@@ -1511,7 +1511,7 @@ export data SuppliedView =
     OrdinaryHereWrapper {} |
     OrdinaryHereInvocation { formal:UInt64, } |
     PreparedSourceHereRelay { formal:UInt64, } |
-    PreparedSynchronousHere { call:UInt64, } |
+    PreparedSynchronousHere { call:UInt64, full_scope:bool, } |
     NativeHereForward { formal:UInt64, supplier:UInt64, actual_owner:UInt64, } |
     BoundHandleLoan { marker:UInt64, owner_site:UInt64, readonly:bool, } |
     PreparedNativeOperation { definition:UInt64, actual_owner:UInt64, } |
@@ -4250,8 +4250,19 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
     # from the direct synchronous relay proof at the defining visit.
     if (contracts[head].interface_kind == callable_binding() &&
         contracts[head].failure_identity == no_node()) {
-        (views[at] <- make PreparedSynchronousHere { call <- sites.call }):void
+        (views[at] <- make PreparedSynchronousHere {
+            call <- sites.call; full_scope <- sites.full_scope
+        }):void
     };
+}
+
+export func prepared_synchronous_group(views:const SuppliedViews in V, wrapper:UInt64)
+    -> bool where {const owner V} {
+    if (wrapper >= intrinsic (len)(views)) return false;
+    return case views[wrapper] of {
+        PreparedSynchronousHere { val full_scope <-, } -> !full_scope;
+        _ -> false
+    }
 }
 
 func forwarded_here_operand(nodes:const ExprNodes in N, names:const NameBindings in B,

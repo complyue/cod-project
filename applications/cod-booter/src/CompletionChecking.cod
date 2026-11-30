@@ -25,7 +25,7 @@ using "./ExceptionConstructionFacts.cod" {
     ExceptionConstructionFacts, ExceptionConstructionFact { ConstructedException, ExceptionInitializerTargetRead },
 };
 using "./NativeDeclarations.cod" SuppliedView { OrdinaryHereBody, OrdinaryHereWrapper, OrdinaryHereLabel };
-using "./NativeDeclarations.cod" has_prepared_native_loans;
+using "./NativeDeclarations.cod" { has_prepared_native_loans, prepared_synchronous_group };
 using "./NativeDeclarations.cod" { SuppliedViews, read_acquisition_failure, source_literal_kind, array_reader_result_kind, checked_literal_call };
 using "./ParserStorage.cod" {
     HandleConstructionSites, inspect_handle_construction,
@@ -978,9 +978,15 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         if (facts[at].text_intrinsic != 0u8) return 0u8;
     };
     if (facts[at].call_definition != no_node()) {
-        if ((facts[at].loans_local_handle || facts[at].loans_scoped_aggregate || facts[at].loans_array_slot) && (sites[at].supplied_body != no_node() ||
-            sites[at].registration != no_node() || sites[at].in_delayed_body != 0u8))
-            return unproved_deferred_error();
+        val handle_or_slot <- facts[at].loans_local_handle || facts[at].loans_array_slot;
+        if (handle_or_slot || facts[at].loans_scoped_aggregate) {
+            if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0u8)
+                return unproved_deferred_error();
+            val supplier <- sites[at].supplied_body;
+            # A synchronous single-brace body uses the supplying call's completion context.
+            if (supplier != no_node() && (handle_or_slot || !prepared_synchronous_group(views, supplier)))
+                return unproved_deferred_error()
+        };
         val declaration <- sites[facts[at].call_definition].throws_clause;
         val definition <- facts[at].call_definition;
         if (requires_byte_completion(views, demand, definition) &&
