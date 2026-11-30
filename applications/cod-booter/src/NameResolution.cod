@@ -3560,7 +3560,8 @@ func resolve_ordinary_formal(source:const SourceBytes in S, nodes:const ExprNode
         return
     };
     declare_name(source, nodes, bindings, work, state, binding.name, parameter, formal_binding(), duplicate_binding());
-    if (state.diagnostic == 0u8 && (fixed || formal.mode == ReferenceSlotFormal)) {
+    if (state.diagnostic == 0u8 && (fixed || formal.mode == ReferenceSlotFormal ||
+        (!state.source_only && names == (OrdinaryParameters:FormalNameRole)))) {
         (bindings[parameter].scope <- state.scope_node):void
     }
 }

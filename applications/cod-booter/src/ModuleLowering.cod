@@ -67,7 +67,7 @@ using "./ParserStorage.cod" ConstructionSyntax {
 using "./ParserStorage.cod" SequenceSyntax {
     ArgumentSequence, BlockSequence, ModuleSequence, ClauseSequence
 };
-using "./ParserStorage.cod" CallableSyntax { ModuleCallable };
+using "./ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable };
 using "./ParserStorage.cod" FormalSyntax { OrdinaryFormal, HereFormalSyntax };
 using "./ParserStorage.cod" is_here_formal;
 using "./ParserStorage.cod" FormalMode { ValueFormal, InitializingPlaceFormal };
@@ -108,7 +108,7 @@ using "./CompletionChecking.cod" {
 };
 using "./ScopedObjectPlan.cod" {
     ScopedObjectSites, ScopedCaptures, ScopedObjectSite, ScopedCapture,
-    ScopedObjectOperation { NoScopedOperation, GuardedScopedCaptureUse, ScopedHandler, ScopedBehave },
+    ScopedObjectOperation { NoScopedOperation, GuardedScopedCaptureUse, ScopedHandler, ScopedBehave, LexicalProcedure },
     prepare_scoped_objects,
 };
 using "./ModuleExports.cod" {
@@ -1009,10 +1009,24 @@ func sum_result_layout(state:const LoweringState in R, definition:UInt64) -> UIn
     }
 }
 
+func planned_lexical_procedure(state:const LoweringState in R, definition:UInt64) -> bool where {const owner R} {
+    return definition < intrinsic (len)(state.scoped) &&
+        (case state.scoped[definition].operation of { LexicalProcedure -> true; _ -> false })
+}
+
+func pass_lexical_handles(code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R,
+    definition:UInt64) -> void where {owner C, owner P, const owner R} {
+    val capture <- state.scoped[definition].first_capture;
+    for (unused in 0u64 .. state.scoped[definition].captures) {
+        emit(code, plan, pass_argument(), state.captures[capture].word, 0u64);
+        (capture <- state.captures[capture].next):void
+    }
+}
+
 func invoke(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
-    code:NativeCommands in C, plan:NativePlan in P, call:UInt64, first:UInt64,
+    code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R, call:UInt64, first:UInt64,
     symbolic:bool, allocator:UInt64, result_words:UInt64) -> UInt64
-    where {const owner N, const owner L, const owner F, owner C, owner P} {
+    where {const owner N, const owner L, const owner F, owner C, owner P, const owner R} {
     if (symbolic) {
         emit(code, plan, print_word(), slot(first), 0u64);
         return no_node()
@@ -1021,6 +1035,10 @@ func invoke(nodes:const ExprNodes in N, links:const NameWork in L, facts:const O
     if (result_words != 0u64) {
         destination <- new_slot(plan);
         emit(code, plan, allocate_words(), destination, result_words)
+    };
+    val definition <- facts[call].call_definition;
+    if (planned_lexical_procedure(state, definition)) {
+        pass_lexical_handles(code, plan, state, definition)
     };
     val argument <- first;
     val target <- no_node();
@@ -1338,7 +1356,7 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         prepare_owner_address(nodes, facts, code, plan, facts[at].allocation_owner, allocator,
             state.syntax_revision, state.syntax_used)
     };
-    val result_area <- invoke(nodes, links, facts, code, plan, at, first_argument, symbolic, allocator,
+    val result_area <- invoke(nodes, links, facts, code, plan, state, at, first_argument, symbolic, allocator,
         sum_call_words(state, at));
     if (symbolic) return;
     propagate_invocation_failure(code, plan, state, slot(at), no_node());
@@ -3556,6 +3574,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 lower_scoped_behave(nodes, names, links, interfaces, facts, sites, code, plan, state, at, handler, first);
                 return
             };
+            LexicalProcedure -> { return };
             _ -> {}
         }
     };
@@ -4197,7 +4216,7 @@ func drain_scope(nodes:const ExprNodes in N, names:const NameBindings in B, link
                             plan.diagnostic <- invalid_native_module();
                             return;
                         };
-                        invoke(nodes, links, facts, code, plan, deferred.invocation, argument,
+                        invoke(nodes, links, facts, code, plan, state, deferred.invocation, argument,
                             invocation_mode == EffectfulInvocation, no_node(), sum_call_words(state, deferred.invocation)):void;
                         if (invocation_mode == OrdinaryInvocation) {
                             finish_deferred_invocation(code, plan, state, no_node(), next)
@@ -4402,6 +4421,17 @@ func receive_scoped_frame(code:NativeCommands in C, plan:NativePlan in P,
     }
 }
 
+func receive_lexical_handles(code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R,
+    scope:UInt64) -> UInt64 where {owner C, owner P, const owner R} {
+    val capture <- state.scoped[scope].first_capture;
+    val count <- state.scoped[scope].captures;
+    for (argument in 0u64 .. count) {
+        emit(code, plan, receive_parameter(), state.captures[capture].word, argument);
+        (capture <- state.captures[capture].next):void
+    };
+    return count
+}
+
 func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                       facts:const OperandFacts in F, sites:const CompletionSites in S,
                       code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, scope:UInt64) -> void
@@ -4423,10 +4453,14 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
             _ -> {}
         }
     };
-    if (!program && !is_handler && (inspect_callable(nodes, tree.revision, tree.used, scope, callable) != ModuleCallable ||
-        !callable_parameters(nodes, tree, callable.signature, first))) {
-        plan.diagnostic <- invalid_native_module();
-        return;
+    val lexical <- planned_lexical_procedure(state, scope);
+    if (!program && !is_handler) {
+        val shape <- inspect_callable(nodes, tree.revision, tree.used, scope, callable);
+        if ((shape != ModuleCallable && !(shape == LexicalCallable && lexical)) ||
+            !callable_parameters(nodes, tree, callable.signature, first)) {
+            plan.diagnostic <- invalid_native_module();
+            return
+        }
     };
     val body <- callable.body;
     val can_complete <- program || can_continue(sites, body);
@@ -4451,9 +4485,14 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
     if (program) {
         lower_list(nodes, names, links, interfaces, facts, sites, code, plan, state, scope, ModuleSequence, no_node(), false);
     } else {
-        if (is_handler) { receive_scoped_frame(code, plan, state, scope) };
-        receive_formals(nodes, links, facts, code, plan, state, first,
-            if (is_handler) { 1u64 } else { 0u64 }, result_destination);
+        val first_argument <- 0u64;
+        if (is_handler) {
+            receive_scoped_frame(code, plan, state, scope);
+            (first_argument <- 1u64):void
+        } else {
+            if (lexical) { (first_argument <- receive_lexical_handles(code, plan, state, scope)):void }
+        };
+        receive_formals(nodes, links, facts, code, plan, state, first, first_argument, result_destination);
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, body);
     };
     if (plan.diagnostic != 0u8) return;
@@ -4960,6 +4999,9 @@ func write_checked_activations(nodes:const ExprNodes in N, tree:const ParseResul
         if (!module_command_supported(names, sites, state.exceptions, at)) { plan.diagnostic <- native_unsupported(); return false; } else {};
         if (at < intrinsic (len)(state.scoped)) {
             case state.scoped[at].operation of {
+                LexicalProcedure { val arity <-, } -> {
+                    command(code, plan, declare_function(), base + at, arity + state.scoped[at].captures, 0u64, 0u64)
+                };
                 ScopedHandler { val arity <-, } -> {
                     command(code, plan, declare_function(), base + at, arity + 1u64, 0u64, 0u64)
                 };
@@ -4994,7 +5036,7 @@ func write_checked_activations(nodes:const ExprNodes in N, tree:const ParseResul
     val scoped_handler <- false;
     for (at in 0u64 .. tree.used) {
         scoped_handler <- at < intrinsic (len)(state.scoped) &&
-            (case state.scoped[at].operation of { ScopedHandler -> true; _ -> false });
+            (case state.scoped[at].operation of { ScopedHandler -> true; LexicalProcedure -> true; _ -> false });
         if ((!names[at].object_body_deferred &&
              inspect_callable(nodes, tree.revision, tree.used, at, callable) == ModuleCallable) ||
             (entry && at == tree.root) || scoped_handler) {

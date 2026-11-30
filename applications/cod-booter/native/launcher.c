@@ -83,7 +83,6 @@ static const char *unsupported_source_form(uint32_t code) {
     case 63: return "supplier-owned allocation or defer in a single-brace here body";
     case 65: return "selection of an imported here signature";
     case 71: return "unproved native here feedback type";
-    case 108: return "lexical callable definition lowering";
     case 152: return "generic type instantiation";
     case 153: return "nullable pointer result checking";
     case 157: return "generic product constructor binding";

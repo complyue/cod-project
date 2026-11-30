@@ -1463,7 +1463,7 @@ func record_owner_argument(nodes:const ExprNodes in N, facts:OperandFacts in F, 
 func binary_formals(nodes:const ExprNodes in N, links:const NameWork in L,
                      definition:UInt64, revision:UInt64, used:UInt64) -> UInt64 where {const owner N, const owner L} {
     ref first = make UInt64 { no_node() };
-    if (!callable_formals(nodes, revision, used, definition, false, first) || first == no_node()) return no_node();
+    if (!callable_formals(nodes, revision, used, definition, first) || first == no_node()) return no_node();
     val second <- links[first].next;
     if (second == no_node() || links[second].next != no_node()) return no_node();
     return first;
@@ -1838,7 +1838,7 @@ func bound_array_slot(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (names[operand].kind != formal_binding()) return no_node();
     ref formal = make UInt64 { no_node() };
     val next <- no_node();
-    if (!callable_formals(nodes, revision, used, declared, true, formal)) return no_node();
+    if (!callable_formals(nodes, revision, used, declared, formal)) return no_node();
     for (unused in 0u64 .. used) {
         if (formal > slot) return no_node();
         if (formal == slot) return slot;
@@ -1932,14 +1932,14 @@ func ordinary_argument_value(nodes:const ExprNodes in N, used:UInt64, revision:U
 }
 
 func callable_formals(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
-                      definition:UInt64, source_only:bool, first:UInt64 in R) -> bool where {const owner N, owner R} {
+                      definition:UInt64, first:UInt64 in R) -> bool where {const owner N, owner R} {
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     ref head = make UInt64 { no_node() };
     ref signature = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
     };
     val form <- inspect_callable(nodes, revision, used, definition, callable);
-    return (form == ModuleCallable || (source_only && form == LexicalCallable)) &&
+    return (form == ModuleCallable || form == LexicalCallable) &&
         find_signature_clause(nodes, revision, used, callable.signature, SignatureHead, head) &&
         inspect_signature(nodes, revision, used, head, signature) == SignatureHead &&
         first_sequence_entry(nodes, revision, used, signature.parameter_tail, FormalSequence, first);
@@ -2718,7 +2718,7 @@ func source_value_signature(nodes:const ExprNodes in N, names:const NameBindings
         return false;
     val formal <- no_node();
     val annotation <- no_node();
-    if (!callable_formals(nodes, revision, used, definition, false, formal)) return false;
+    if (!callable_formals(nodes, revision, used, definition, formal)) return false;
     for (unused in 0u64 .. used) {
         if (formal == no_node()) return true;
         annotation <- independent_formal_type(nodes, formal, used, revision);
@@ -2784,7 +2784,7 @@ func prior_value_signature(nodes:const ExprNodes in N, links:const NameWork in L
     for (unused in 0u64 .. used) {
         if (earlier == no_node()) return 0u8;
         if (earlier < current) {
-            if (!callable_formals(nodes, revision, used, earlier, false, parameters)) return invalid_operand_tree();
+            if (!callable_formals(nodes, revision, used, earlier, parameters)) return invalid_operand_tree();
             if (same_value_signature(links, facts, formals, parameters, used)) return duplicate_value_signature()
         };
         (earlier <- links[earlier].next_method):void
@@ -2809,7 +2809,7 @@ func check_value_family(nodes:const ExprNodes in N, links:const NameWork in L, f
             return operand_problem(report, first_duplicate, duplicate_value_signature())
         };
         if (is_function(nodes, method) != function_form ||
-            !callable_formals(nodes, revision, used, method, false, formals) ||
+            !callable_formals(nodes, revision, used, method, formals) ||
             (!array_lengths && !text_writer && !object_relay && !formatter &&
                 !supported_value_method(nodes, links, facts, method, formals, used, revision)) ||
             (formatter && !prepared_formatting_method(views, method)) ||
@@ -2943,7 +2943,7 @@ func find_value_candidate(nodes:const ExprNodes in N, links:const NameWork in L,
             if (result.method != no_node()) return 0u8;
             return if (unrepresented) { unsupported_value_family() } else { wrong_operand_type() }
         };
-        if (!callable_formals(nodes, revision, used, method, false, formals)) return invalid_operand_tree();
+        if (!callable_formals(nodes, revision, used, method, formals)) return invalid_operand_tree();
         match <- value_applicability(nodes, links, facts, formals, arguments, used, revision);
         if (match == (UnrepresentedValue:ValueApplicability)) { (unrepresented <- true):void };
         if (match == (ApplicableValue:ValueApplicability) &&
@@ -2982,7 +2982,7 @@ func select_value_method(nodes:const ExprNodes in N, links:const NameWork in L, 
             return 0u8
         };
         if (method != best.method) {
-            if (!callable_formals(nodes, revision, used, method, false, formals)) return invalid_operand_tree();
+            if (!callable_formals(nodes, revision, used, method, formals)) return invalid_operand_tree();
             applicability <- value_applicability(nodes, links, facts, formals, arguments, used, revision);
             if (applicability != (InapplicableValue:ValueApplicability) &&
                 !better_value_method(nodes, links, facts, best.formals, formals, arguments, used, revision)) {
@@ -3220,7 +3220,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
     if (!source_only && (formatting || (case views[definition] of { ObjectTextRelay -> true; _ -> false })) &&
         !prepared_formatting_method(views, enclosing_callable(nodes, names, names[at].scope)))
         return unproved_text_receiver();
-    if (!callable_formals(nodes, revision, used, definition, source_only, formal)) return invalid_operand_tree();
+    if (!callable_formals(nodes, revision, used, definition, formal)) return invalid_operand_tree();
     val pending <- facts[definition].omitted_result;
     if (pending && !facts[at].statement_operand) return unproved_result_contract();
     val result_owner <- facts[definition].owner;
@@ -5511,7 +5511,7 @@ export func append_array_slot_interfaces(nodes:const ExprNodes in N, names:const
                             facts[definition].reception == borrowed_ref() ||
                             names[definition].declaration != definition || links[definition].next_method != no_node() ||
                             count >= intrinsic (len)(contracts) ||
-                            !callable_formals(nodes, revision, used, definition, true, first) ||
+                            !callable_formals(nodes, revision, used, definition, first) ||
                             !find_signature_clause(nodes, revision, used, callable.signature,
                                 ThrowsSignatureClause, failure)) {
                             operand_problem(report, definition, unsupported_imported_call());
@@ -5610,7 +5610,7 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
                 if (count == no_node()) return no_node()
             };
             if (!staged_source_call && links[at].next_method == no_node()) {
-                if (!callable_formals(nodes, revision, used, at, false, first)) return no_node();
+                if (!callable_formals(nodes, revision, used, at, first)) return no_node();
                 arity <- callable_interface_arity(nodes, links, facts, at, first, used, revision, source_only)
             } else { arity <- no_node() };
             if (source_only && !staged_source_call && arity == no_node()) {
@@ -9281,7 +9281,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     val callable_form <- inspect_callable(nodes, revision, used, at, callable);
     if (callable_form == InvalidCallable) return invalid_operand_tree();
-    if (callable_form == ModuleCallable || (source_only && callable_form == LexicalCallable))
+    if (callable_form == ModuleCallable || callable_form == LexicalCallable)
         return check_callable_tail(facts, at, callable);
     if (names[at].scope == no_node()) return 0u8;
     ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node(); colon <- 0u64; };
@@ -9903,8 +9903,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
     for (at in 0u64 .. tree.used) {
         form <- inspect_callable(nodes, tree.revision, tree.used, at, callable);
         if (!names[at].object_body_deferred && !facts[at].fixed_value_signature && needs_signature_check(demand, at) &&
-            (form == ModuleCallable || (source_only &&
-            (form == CEntry || form == LexicalCallable)))) {
+            (form == ModuleCallable || form == LexicalCallable || (source_only && form == CEntry))) {
             check_signature(nodes, names, links, facts, views, selected, cases, source_only,
                             form == ModuleCallable && needs_body_check(demand, at), report, at, tree.used, tree.revision, callable);
             if (report.diagnostic != 0u8) return false;

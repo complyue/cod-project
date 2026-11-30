@@ -1,6 +1,7 @@
 using "./ParserInput.cod" ParseResult;
 using "./ParserStorage.cod" {
-    ExprNodes, no_node,
+    ExprNodes, no_node, CallableSites, inspect_callable, signature_formals,
+    CallableSyntax { ModuleCallable, LexicalCallable },
     inspect_scoped_procedure, ScopedProcedureSites, inspect_signature, SignatureSites,
     SignatureSyntax { ScopedProcedureHead }, first_sequence_entry, name_syntax,
     NameSyntax { OrdinaryName }, SequenceSyntax { FormalSequence, ArgumentSequence },
@@ -8,7 +9,7 @@ using "./ParserStorage.cod" {
 };
 using "./NameResolution.cod" {
     NameBindings, NameWork, enclosing_callable, procedure_symbol_binding,
-    local_binding, formal_binding, loop_index,
+    local_binding, formal_binding, loop_index, here_receiver_binding,
 };
 using "./OperandChecking.cod" {
     OperandFacts, scalar_kind, void_result, independent_value, local_place, borrowed_ref,
@@ -24,7 +25,8 @@ export data ScopedObjectOperation
         symbol_site:UInt64, body:UInt64, first_parameter:UInt64,
         arity:UInt64, result:UInt8, installed:UInt64,
       }
-    | ScopedBehave { handler:UInt64, first_argument:UInt64, };
+    | ScopedBehave { handler:UInt64, first_argument:UInt64, }
+    | LexicalProcedure { parent:UInt64, arity:UInt64, };
 
 export data ScopedObjectSite {
     operation:ScopedObjectOperation,
@@ -104,6 +106,17 @@ func capture_owner_word(nodes:const ExprNodes in N, names:const NameBindings in 
     return add_capture(rows, captures, count, handler, slot(chain), no_node(), no_node())
 }
 
+func capture_lexical_handle(rows:ScopedObjectSites in R, captures:ScopedCaptures in R,
+    count:UInt64 in C, scope:UInt64, place:UInt64) -> bool where {owner R, owner C} {
+    val word <- slot(place);
+    val capture <- rows[scope].first_capture;
+    for (unused in 0u64 .. rows[scope].captures) {
+        if (captures[capture].word == word) return true;
+        (capture <- captures[capture].next):void
+    };
+    return add_capture(rows, captures, count, scope, word, no_node(), no_node())
+}
+
 export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseResult in T,
     names:const NameBindings in B, links:const NameWork in L, facts:const OperandFacts in F,
     sites:const CompletionSites in X, rows:ScopedObjectSites in R, captures:ScopedCaptures in R) -> UInt64
@@ -115,11 +128,24 @@ export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseR
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
     };
     ref first = make UInt64 { no_node() };
+    ref local_callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    ref parent_procedure = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     val identity <- no_node();
     val scope <- no_node();
     val arity <- 0u64;
     val result <- 0u8;
     for (site in 0u64 .. used) {
+        if (inspect_callable(nodes, revision, used, site, local_callable) == LexicalCallable) {
+            scope <- enclosing_callable(nodes, names, names[site].scope);
+            if (scope >= used || local_callable.function_form || facts[site].omitted_result ||
+                inspect_callable(nodes, revision, used, scope, parent_procedure) != ModuleCallable ||
+                (!scalar_kind(facts[site].kind) && facts[site].kind != void_result()) ||
+                facts[site].reception == borrowed_ref() ||
+                !signature_formals(nodes, revision, used, local_callable.signature, first)) return site;
+            arity <- scalar_formal_count(links, facts, first, used);
+            if (arity == no_node()) return site;
+            (rows[site].operation <- make LexicalProcedure { parent <- scope; arity <- arity }):void
+        };
         if (inspect_scoped_procedure(nodes, revision, used, site, handler)) {
             if (sites[site].registration != no_node() || sites[site].in_delayed_body != 0u8 ||
                 sites[site].supplied_body != no_node() ||
@@ -159,6 +185,34 @@ export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseR
             (rows[site].operation <- make ScopedBehave { handler <- selected; first_argument <- first }):void
         };
         scope <- enclosing_callable(nodes, names, names[site].scope);
+        selected <- facts[site].call_definition;
+        if (selected < used) {
+            case rows[selected].operation of {
+                LexicalProcedure { val parent <-, } -> {
+                    if ((scope != parent && scope != selected) || sites[site].registration != no_node() ||
+                        sites[site].in_delayed_body != 0u8 || sites[site].supplied_body != no_node()) return site
+                };
+                _ -> {}
+            }
+        };
+        if (scope < used && name_syntax(nodes, used, site) == OrdinaryName) {
+            case rows[scope].operation of {
+                LexicalProcedure { val parent <-, } -> {
+                    kind <- names[site].kind;
+                    if (kind == local_binding() || kind == formal_binding() || kind == loop_index() ||
+                        kind == here_receiver_binding()) {
+                        place <- names[site].declaration;
+                        if (place >= used) return site;
+                        if (enclosing_callable(nodes, names, names[place].scope) != scope &&
+                            (kind != formal_binding() ||
+                             enclosing_callable(nodes, names, names[place].scope) != parent ||
+                             facts[place].kind != source_handle_loan() || facts[place].reception != borrowed_ref() ||
+                             !capture_lexical_handle(rows, captures, count, scope, place))) return site
+                    }
+                };
+                _ -> {}
+            }
+        };
         if (scope < used && (case rows[scope].operation of { ScopedHandler -> true; _ -> false })) {
             kind <- names[site].kind;
             if ((kind == local_binding() || kind == formal_binding() || kind == loop_index()) &&

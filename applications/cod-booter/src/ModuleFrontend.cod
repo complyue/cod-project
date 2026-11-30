@@ -21,7 +21,7 @@ using "./ParserStorage.cod" DeclarationSyntax {
     TypeSynonymDeclaration, AbstractTypeDeclaration, NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration,
     OtherDeclaration, GenericProductDeclaration, HandleTypeDeclaration, NamedRegion
 };
-using "./ParserStorage.cod" CallableSyntax { ModuleCallable, CProvider, CEntry };
+using "./ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CProvider, CEntry };
 using "./ParserStorage.cod" SignatureSyntax {
     BorrowedResultClause, PointerResultClause, OtherSignatureSyntax, ScopedProcedureHead, ValueResultClause,
 };
@@ -103,7 +103,6 @@ export func module_binding_failed() -> UInt8 { return 3u8; }
 export func module_operands_failed() -> UInt8 { return 4u8; }
 export func module_completion_failed() -> UInt8 { return 5u8; }
 func invalid_catch_annotation() -> UInt8 { return 77u8; }
-func unsupported_lexical_callable() -> UInt8 { return 108u8; }
 func unsupported_const_local() -> UInt8 { return 117u8; }
 func unsupported_reference_group() -> UInt8 { return 134u8; }
 func unsupported_identity_reference() -> UInt8 { return 135u8; }
@@ -130,7 +129,6 @@ export func rejected_unsupported_declaration(result:const ModuleBindingResult in
     if (result.stage == module_completion_failed()) return result.diagnostic == unsupported_case_transfer();
     return result.stage == module_binding_failed() &&
         (result.diagnostic == unsupported_module_declaration() ||
-         result.diagnostic == unsupported_lexical_callable() ||
          result.diagnostic == unsupported_named_region() || result.diagnostic == unsupported_const_local() ||
          result.diagnostic == unsupported_owning_region_result() ||
          result.diagnostic == unsupported_reference_slot_formal() || result.diagnostic == unsupported_fixed_formal() ||
@@ -324,9 +322,6 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                 (ExceptionResult) -> { 30u8 };
                 (DeferredClauses) -> { 40u8 };
                 (LocalCallableSlot) -> { 41u8 };
-                (CallableDefinition { val lexical <- lexical, }) -> {
-                    if (emit_object && lexical) { unsupported_lexical_callable() } else { 0u8 }
-                };
                 (RaiseWithCause) -> { 42u8 };
                 (NamedThrow) -> { constructing_throw_profile(nodes, revision, used, at) };
                 (RethrowWithCause) -> { 44u8 };
@@ -561,6 +556,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
         symbol <- no_node(); input_tail <- no_node(); result_type <- no_node(); arrow <- no_node()
     };
     ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
+    ref local_callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     val first_scoped <- no_node();
     val scoped_site <- no_node();
     val marker <- no_node();
@@ -582,6 +578,10 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
                 return false
             };
             if (!check_scoped_signature(nodes, bindings, work, handler, revision, used, result)) return false;
+        };
+        if (emit_object && scoped_site == no_node() &&
+            inspect_callable(nodes, revision, used, at, local_callable) == LexicalCallable) {
+            (scoped_site <- at):void
         };
         if (scoped_site != no_node() && (first_scoped == no_node() ||
             syntax_first(nodes, used, scoped_site) < syntax_first(nodes, used, first_scoped))) {
