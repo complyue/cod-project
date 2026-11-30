@@ -289,7 +289,8 @@ func owned_region_value() -> UInt8 { return 23u8 }
 func unproved_generic_body() -> UInt8 { return 167u8 }
 
 func nominal_source_loan(kind:UInt8) -> bool {
-    return kind == source_handle_loan() || kind == source_array_loan() || kind == source_product_loan()
+    return kind == source_handle_loan() || kind == source_array_loan() || kind == source_product_loan() ||
+        kind == source_sum_target()
 }
 
 export func immutable_text_kind(kind:UInt8) -> bool {
@@ -2184,12 +2185,13 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         val forwarded <- names[operand].kind == formal_binding() && facts[operand].identity_module != 0u64;
         val indexed <- operand < intrinsic (len)(cases) && facts[operand].selection == operand &&
             (case cases[operand] of {
-                IndexedAggregateLoan { val consumer <-, val writable <-, } -> consumer == argument && !writable;
+                IndexedAggregateLoan { val consumer <-, } -> consumer == argument;
                 _ -> false
             });
         # Each writable array formal is still an ordinary target loan, checked
         # against its own actual when that argument is prepared.
-        val allow_writable_array <- scoped_aggregate_call && (forwarded || indexed);
+        val allow_writable_array <- scoped_aggregate_call &&
+            (forwarded || (indexed && facts[operand].target_readonly != 0u8));
         # A bound array-slot call already checks the other actuals against
         # their prepared formals. Check this initialized record on its own.
         if (checked_ref_argument(nodes, argument)) return unproved_owner();
@@ -2213,7 +2215,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
                             InlineProductField -> true;
                             _ -> false
                         });
-                    if (!constructed_local && !projection) return unproved_owner()
+                    if (!constructed_local && !projection && !indexed) return unproved_owner()
                 }
             }
         };
@@ -2233,10 +2235,9 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
                     _ -> false
                  })));
             val inline_output <- mixed_aggregate_loan && writable_inline_product_actual(facts, cases, operand);
-            val projected_output <- inline_output || (operand < intrinsic (len)(cases) && facts[operand].selection == operand &&
+            val projected_output <- inline_output || indexed ||
+                (operand < intrinsic (len)(cases) && facts[operand].selection == operand &&
                 (case cases[operand] of {
-                    IndexedAggregateLoan { val consumer <-, val writable <-, } ->
-                        consumer == argument && writable;
                     RegionRootField { val owner_site <-, } -> owner_site == facts[operand].owner;
                     _ -> false
                 }));
@@ -3393,8 +3394,8 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
         };
         expected <- links[argument].imported_kind;
         source_aggregate_loan <- expected == source_array_loan() || expected == source_product_loan() ||
-            (source_only && (expected == source_builder_loan() ||
-                (expected == source_sum_target() && links[at].imported_array_read_completion != NoArrayRead)));
+            (source_only && expected == source_builder_loan()) ||
+            (expected == source_sum_target() && (!source_only || links[at].imported_array_read_completion != NoArrayRead));
         if (expected == source_handle_loan() || source_aggregate_loan) {
             if (checked_ref_argument(nodes, argument)) return wrong_operand_type();
             if (source_only && expected == source_handle_loan() && facts[value].kind == 0u8 &&
@@ -4348,7 +4349,8 @@ func prepare_imported_aggregate_loans(nodes:const ExprNodes in N, names:const Na
     for (row in first .. past) {
         if (argument >= used) return false;
         kind <- if (source_only) { (contracts[row].value_kind) } else {
-            if (links[argument].imported_kind == source_product_loan()) { record_type() } else { 0u8 }
+            if (links[argument].imported_kind == source_product_loan()) { record_type() }
+            else { if (links[argument].imported_kind == source_sum_target()) { sum_type() } else { 0u8 } }
         };
         if (kind == sum_type() || kind == record_type()) {
             prepare_imported_indexed_loan(nodes, names, selected, contracts, published,
@@ -5219,6 +5221,7 @@ func interface_parameter(nodes:const ExprNodes in N, facts:const OperandFacts in
         if (syntax.mode == ReferenceFormal) {
             if (kind == source_product_loan() ||
                 (kind == source_array_loan() && (!source_only || has_slot_array(facts, formal)))) return true;
+            if (!source_only && kind == source_sum_target()) return facts[formal].target_readonly != 0u8;
             if (kind == product_kind()) {
                 val type <- facts[formal].identity;
                 return facts[formal].identity_module == 0u64 && type < used &&
@@ -7238,7 +7241,11 @@ func check_inline_product_field(nodes:const ExprNodes in N, facts:OperandFacts i
         set_fact(facts, at, loan_kind, borrowed_ref(), facts[receiver].owner, result.identity, 0u8);
         facts[at].selection <- at;
         facts[at].identity_module <- result.defining_module;
-        facts[at].target_readonly <- if (writable && !readonly) { (facts[receiver].target_readonly) } else { 1u8 };
+        # An inline product retains the access of its base through every
+        # mutable field. A sum used only as a case subject can stay readonly.
+        facts[at].target_readonly <- if (readonly || (result.kind == sum_type() && !writable)) {
+            1u8
+        } else { (facts[receiver].target_readonly) };
         return 0u8
     };
     val field_kind <- source_scalar_kind(result.kind);

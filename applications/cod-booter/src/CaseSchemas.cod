@@ -130,11 +130,14 @@ export array ConstructorCaseFacts[UInt64]:ConstructorCaseFact;
 export func needs_object_aggregate_plan(nodes:const ExprNodes in N, work:const NameWork in W, used:UInt64, revision:UInt64)
     -> bool where {const owner N, const owner W} {
     ref index = make IndexSites { target <- no_node(); index <- no_node() };
+    ref field = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
     for (at in 0u64 .. used) {
         if (work[at].inline_sum_initializer || work[at].array_construction ||
             inspect_index_selection(nodes, revision, used, at, index) ||
             case_pattern(nodes, used, at) == ConstructorCaseTarget)
             return true;
+        if (inspect_field_selection(nodes, revision, used, at, field) &&
+            inspect_field_selection(nodes, revision, used, field.receiver, field)) return true;
         if (case nodes[at] of {
             Occupied { val syntax <- node, } -> case syntax.payload of { ArrayLength -> true; _ -> false };
             _ -> false
@@ -2391,7 +2394,9 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
     val array_record <- false;
     if (type.defining_module == 0u64) {
         if (type.identity >= used) return true;
-        if (aggregate[type.identity].storage != CoDBitsAggregate) {
+        val local_storage <- aggregate[type.identity].storage;
+        if (local_storage != CoDBitsAggregate && !(local_storage == CLayoutBitsRecord &&
+            has_inline_aggregate_field(nodes, names, selected, work, type.identity, used, revision))) {
             array_record <- (local.declaration_const || regional) && local_reference_field_record(nodes, names, selected,
                 interfaces, published, aggregate, work, type.identity, true, used, revision);
             if (!array_record) return true
