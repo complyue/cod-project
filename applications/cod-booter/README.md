@@ -902,7 +902,7 @@ Quoted assertion messages and reference-identity predicates such as `p is not nu
 
 ### Fixed-width scalars and transparent type synonyms
 
-The seed and booter recognize `Int64`, `UInt8`, `UInt32`, `UInt64`, `Float32` and `Float64` as builtin type names. Compact literal suffixes still work, as in `255u8`, `1u64` and `1.5f32` in the profiles that support those literals. Numbered names such as `i64` are ordinary identifiers. Select `Int` and `UInt` with `using "julia.cod" { Int, UInt };` for the bundled 64-bit bootstrap targets. Short type names require a declared synonym in scope.
+The seed and booter recognize `Int64`, `UInt8`, `UInt32`, `UInt64`, `Float32` and `Float64` as builtin type names. The pre-migration bootstrap uses suffixes such as `255u8`. The [postfix typing decision](../../design/NumericLiterals.md#postfix-type-annotations) replaces them with source forms such as `255:UInt8`, `1:UInt64` and `1.5:Float32`. Numbered names such as `i64` are ordinary identifiers. Select `Int` and `UInt` with `using "julia.cod" { Int, UInt };` for the bundled 64-bit bootstrap targets. Short type names require a declared synonym in scope.
 
 A first-order synonym such as `export type Sample = Float64` resolves its target in the defining module before signatures or layouts use it. Chains can refer forward to local declarations and through selected exports. A chain containing only synonyms and no defining type is rejected.
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Use postfix type annotations for numeric literals
+
+<a id="h-postfix-literal-types-20261130"></a>
+**H-POSTFIX-LITERAL-TYPES-20261130.** The project user proposed “只有 `1:UInt64`，不再支持 `1u64`” and chose [option 2 in the design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), “这样 parser 方便把 `1:Int32` parse成 typed literal”. [D-10 r291→292](design/SymbolicDynamicScope.md#expression-type-conversion-and-assertion) applies tight postfix grouping to any operand. [Numeric literals r4→5](design/NumericLiterals.md#postfix-type-annotations) and portability r7→8 supersede the suffix provision of [D-07-SCALAR-NAMES](https://github.com/complyue/cod-project/blob/60b79bc983f5b2196aee016f31dac352e01360c4/design/JuliaPackagePortability.md#scalar-names-and-transparent-type-synonyms). Scalar/index r45→46 and guide r22→23 apply the new spelling. P-782 is revised. P-783–P-785 are **continued** for dispatch-before-typing, floating rounding and sign grouping. Operand conversion of an already typed value keeps its failure and cleanup contract. Registry r1403→1404.
+
 ## 2026-11-30 — Distinguish numeric and opaque brands for row identifiers
 
 <a id="h-numeric-and-opaque-brands-20261130"></a>
