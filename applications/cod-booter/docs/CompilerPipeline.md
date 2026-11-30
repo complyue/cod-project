@@ -1,8 +1,10 @@
 # Compiler modes, selectable stages and persistent stage reuse
 
-Revision 18 · 2026-11-28 · Compiler modes and stage controls confirmed. Persistent artifact design remains a planning draft.
+Revision 19 · 2026-11-30 · Compiler modes and stage controls confirmed. Persistent artifact design remains a planning draft.
 
 ## Design authority
+
+At r19 the [production project decision](../../../CHANGELOG.md#h-production-project-root-20261130) locates internal production build products outside the authored project. [D-20-COMPILER-MODES](../../../design/DesignAuthorityRegistry.md#d-20-compiler-modes) continues the established `cod` run and `cfe` publication behavior from r18.
 
 At r18 the [sysroot planning decision](../../../CHANGELOG.md#h-codup-target-sysroots-20261128) applies the r17 mixed-package contract to versioned host tools and separately installable target support. P-754/P-755 continue the host, cross-build and native ABI requirements.
 
@@ -47,7 +49,7 @@ At r8 [D-20-COMPILER-MODES](../../../design/DesignAuthorityRegistry.md#d-20-comp
 
 The booter ships one practical code-generation mode for fast compilation and moderate runtime performance. It can improve that default internally. User-selectable optimization levels and performance trade-offs belong to `cfe` in `e-wrks/cod`. A client can still request declaration checking, provider generation or object emission, and select the available checking stages. These choices determine what work to perform and which result to deliver.
 
-The ordinary edit–run cycle gives priority to the time from invoking the compiler to entering the program. Any executable needed internally for a run is a compiler implementation detail. Explicit requests for a binary, object, bitcode or provider files have their own output contract. The seed uses the fast path to build its persistent executable. A parse-only or check-only request ends at its selected operation.
+The ordinary edit–run cycle gives priority to the time from invoking the compiler to entering the program. In the [default production project](../../../design/CodProjectStructureAndPkgMgmt.md#default-production-project-layout), both commands place intermediates in a compiler-managed cache outside the project directory. Any runnable binary that `cod` needs for immediate execution belongs there too. `cfe` publishes the finished command to its designated executable directory. The cache path, its configuration, internal layout, keys and eviction policy remain open. Explicit requests for a binary, object, bitcode or provider files have their own output contract. The seed uses the fast path to build its persistent executable. A parse-only or check-only request ends at its selected operation.
 
 Programs built with `cfe` preserve the observable semantics and applicable runtime checks of ordinary `cod` execution. For acceptance, use an entry that prints a recognizable value. An ordinary `cod` invocation prints it once and leaves no new or replaced user executable. Verify the seed default separately by invoking the resulting `cod-booter` in a subsequent process. Run `cfe` with the output directory unset and verify the executable appears in `~/.local/bin/`. Set the output directory to another location in `~/.cod/config.yaml` and build again. Verify the new executable appears in the configured directory. In both cases the build leaves the entry unexecuted. Launching either executable then prints the same value. A compilation failure prevents launch. Go-like compilation speed and moderate runtime performance are qualitative design targets. Backend settings and numeric targets remain open.
 

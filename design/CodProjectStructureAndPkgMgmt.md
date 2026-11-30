@@ -1,10 +1,27 @@
-# Preparing a bootstrap project
+# CoD project layout and bootstrap dependency roots
 
 ## Design authority
+
+At r6 the [production project decision](../CHANGELOG.md#h-production-project-root-20261130) extends [D-03](DesignAuthorityRegistry.md#d-03) to the default production project. The project directory supplies the namespace root in both stages. The r5 manual bootstrap dependency layout continues.
 
 At r5 the [native package decision](../CHANGELOG.md#h-native-package-toolchain-20261127) adds a production build reference under [D-20-TARGET-TOOLCHAIN](DesignAuthorityRegistry.md#d-20-target-toolchain). The r4 bootstrap layout and package-management responsibilities continue.
 
 At r4 the [repository-name correction](../CHANGELOG.md#h-package-repository-name-20261125) identifies the production repository. The r3 scope continues. The [project-local layout decision](../CHANGELOG.md#h-manual-bootstrap-packages-20261125) retires `codp` from the bootstrap. [D-03](DesignAuthorityRegistry.md#d-03) assigns future package management to `e-wrks/cod`. [D-15-MODULE-PATH](DesignAuthorityRegistry.md#d-15-module-path) and P-690/P-691 govern how a compiler uses the supplied trees. Deterministic selection, observable ambiguity and the toolchain fallback apply to both compilers. The [prior package-manager draft](https://github.com/complyue/cod-project/blob/3545f504243558aeb923ba2fadc84c6de054715b/design/CodProjectStructureAndPkgMgmt.md) is archived.
+
+## Default production project layout
+
+In `e-wrks/cod`, the project directory itself is the source and namespace root. Default `cod prj` scaffolding omits the `src/` layer. This project places its command and library in sibling namespaces.
+
+```text
+greetings/
+  greet/             # command namespace
+  words/
+    format.cod       # reusable module
+```
+
+From `greet/`, the logical import `using "words/format.cod" { format }` identifies the library under the project root. A second command can occupy a sibling namespace. Native provider sources, resources and project metadata are also project inputs. The directory names in the example are chosen by the author. The [entry contract](ModuleWorlds.md#packages-namespaces-and-entry-selection) governs entry selection within a command namespace.
+
+Implement this default when `e-wrks/cod` first creates and resolves a project. When it first runs the example with `cod`, verify that the command imports the library and runs with the compiler's intermediates and temporary runnable outside the project tree. When `cfe` can build that command, verify the same input tree and the separately published executable. [Build cache and executable destinations](../applications/cod-booter/docs/CompilerPipeline.md#default-execution-and-optimized-builds)
 
 ## Directory layout
 

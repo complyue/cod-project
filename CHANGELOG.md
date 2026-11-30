@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Use the project directory as the production source root
+
+<a id="h-production-project-root-20261130"></a>
+**H-PRODUCTION-PROJECT-ROOT-20261130.** The project user [requested](codex://threads/01a22c23-f91b-7272-8864-c91f244fb407) “中间产物和结果二进制等，都由 `cod` 组织往缓存目录放，cfe 额外往指定的二进制命令输出目录放。 cod prj 本身全部是 src 性质。” [D-03 r5→6](design/CodProjectStructureAndPkgMgmt.md#default-production-project-layout) carries the [bootstrap project root](https://github.com/complyue/cod-project/blob/88907285ab481f5da4056768f1f74a9d8f59b2cd/design/CodProjectStructureAndPkgMgmt.md#directory-layout) into the first production scaffold and lookup, with command and library namespaces directly below it. [Pipeline r18→19](applications/cod-booter/docs/CompilerPipeline.md#default-execution-and-optimized-builds) and roadmap r58→59 place default build products in an external compiler-managed cache. P-747 is revised. The [established final executable destination](https://github.com/complyue/cod-project/blob/88907285ab481f5da4056768f1f74a9d8f59b2cd/applications/cod-booter/docs/CompilerPipeline.md#default-execution-and-optimized-builds), P-690 namespace lookup and H-499 entry naming are **continued**. Registry r1404→1405.
+
 ## 2026-11-30 — Use postfix type annotations for numeric literals
 
 <a id="h-postfix-literal-types-20261130"></a>
