@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Deliver finite-bits package resolution results through cleanup
+
+<a id="k-booter-object-package-resolution-result-20261130"></a>
+**K-BOOTER-OBJECT-PACKAGE-RESOLUTION-RESULT-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/ce13082a55b15f663864281a6f8ee67571e72062) gives a fixed ordinary CoD procedure a private destination for an independent finite-bits sum. A linked case on the real `probe_package_roots`, selected through a rename, produces 10, 20, 30 and 41 for absent, invalid, unique and ambiguous roots, matching the seed. A native probe observer confirms one evaluation of each case subject. Cleanup controls preserve a prepared 7 after a source write, deliver a replacement 9, catch an escaping failure, and restore 7 when cleanup cancels a tentative replacement. A same-shaped result from another nominal type rejects with the prior object intact. Both full source commands pass with byte-identical C-provider files against the default seed. The enlarged diagnostic self-object route passes result delivery and keeps its prior output when the bundled-directory callback captures `PackageEdge` at `PackageGraphPaths.cod:219:27`.
+
 ## 2026-11-30 — Check guarded array bindings at synchronous capture
 
 <a id="k-booter-object-guarded-array-capture-20261130"></a>
