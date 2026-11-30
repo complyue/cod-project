@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Copy nested finite-bits products during table growth
+
+<a id="k-booter-object-default-table-copy-20261130"></a>
+**K-BOOTER-OBJECT-DEFAULT-TABLE-COPY-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/cf0ebbb7313053c0bf5d567398538947fbb0592c) checks the real indexed copy in `ModuleDefaults.reserve_defaults` using the completed CoD product layout. A linked client selects the exported procedure by rename and observes 70 after growth, 71 when source bounds failure leaves the original slot and fields live, and 72 on the no-growth path. The copied prefix retains each enum and nested member value. A same-shaped distinct nominal element rejects with its previous object intact. The real module passes declaration checking, and the linked client uses its generated C provider closure. The enlarged diagnostic self-object run passes the default table and keeps its previous object at the writable inline projection in `ModuleWorkspace.cod:68:10`.
+
 ## 2026-11-30 — Capture the package edge during the bundled-directory loan
 
 <a id="k-booter-object-bundled-edge-capture-20261130"></a>
