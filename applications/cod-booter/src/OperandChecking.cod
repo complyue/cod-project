@@ -2574,6 +2574,8 @@ func check_prepared_native_operand(nodes:const ExprNodes in N, names:const NameB
                         input, module, identity, readonly, used, revision);
                     if (diagnostic != 0u8) return diagnostic;
                     view <- ungrouped(nodes, revision, used, input);
+                    if (has_object_native_call(views, at) && facts[view].array_scalar != scalar_u8())
+                        return unsupported_imported_call();
                     copy_fact(facts, argument, view)
                 } else {
                     diagnostic <- check_prepared_native_text(nodes, facts, input, kind, used, revision);
