@@ -20,7 +20,7 @@ using "./NativeDeclarations.cod" {
         ImportedHereCall, ImportedHereArrayReceiver },
 };
 using "./OperandChecking.cod" {
-    OperandFacts, scalar_kind, independent_value, local_place, source_array_loan, borrowed_ref
+    OperandFacts, scalar_kind, independent_value, local_place, source_array_loan, source_handle_loan, borrowed_ref
 };
 using "./CompletionChecking.cod" CompletionSites;
 
@@ -112,9 +112,13 @@ func formal_order(links:const NameWork in L, map:HereArgumentMap in M, here:Here
 
 array HereArgumentMap[UInt64]:UInt64;
 
-func capturable_place(nodes:const ExprNodes in N, facts:const OperandFacts in F, used:UInt64, place:UInt64, imported:bool)
-    -> bool where {const owner N, const owner F} {
+func capturable_place(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    used:UInt64, place:UInt64, binding:UInt8, imported:bool) -> bool where {const owner N, const owner F} {
     if (is_here_formal(nodes, used, place)) return true;
+    if (facts[place].kind == source_handle_loan()) {
+        # A handle formal's slot already holds the prepared borrow descriptor.
+        return imported && binding == formal_binding() && facts[place].reception == borrowed_ref()
+    };
     if (facts[place].kind == source_array_loan()) {
         return imported && facts[place].reception == borrowed_ref() && !facts[place].aliases_array_slot
     };
@@ -247,7 +251,7 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                             _ -> false
                         })) {
                         if (names[place].guarded_local != 0u8 || facts[place].reservation != no_node() ||
-                            !capturable_place(nodes, facts, used, place, imported))
+                            !capturable_place(nodes, facts, used, place, binding, imported))
                             return at;
                         offset <- 3u64 + here[outline].captures;
                         here[at].operation <- make HereCaptureUse { place <- place; offset <- offset };
