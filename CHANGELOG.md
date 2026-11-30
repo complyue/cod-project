@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Emit checked transfers to inline sum places
+
+<a id="k-booter-inline-sum-transfer-20261130"></a>
+**K-BOOTER-INLINE-SUM-TRANSFER-20261130.** The [object implementation](https://github.com/complyue/cod-project/commit/1e13712d6e0e1ec524da0b835185de8a172d77f7) consumes the checked operation and layout for discarded private bits transfers. A linked `ModuleInterfaceRow.payload` control exercises replacement with a payload, a failed destination index that skips the right-hand side, a failed initializer that preserves the preceding payload and an earlier operand effect, and a subsequent fieldless transfer through a writable formal. The neighboring row keeps its value. Both full source commands pass with byte-identical providers against the default seed. The unchanged compiler passes `NativeDeclarations` in the object command and preserves its previous object on graph exhaustion. With 4,643,144 bytes left in the 64 MiB graph region, `reserve_commands` requests 71,448,656 bytes. In a scratch build with only the graph allocation enlarged, object checking reaches a separate fixed reference field limit at `GenericTypes.cod:25:5` and preserves the previous object.
+
 ## 2026-11-30 — Complete omitted void results for object calls
 
 <a id="k-booter-object-omitted-void-20261130"></a>
