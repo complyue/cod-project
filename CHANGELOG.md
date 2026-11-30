@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Lower direct owning LLVM session effects and native text arguments
+
+<a id="k-booter-object-native-session-effect-20261130"></a>
+**K-BOOTER-OBJECT-NATIVE-SESSION-EFFECT-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/ceb3dc7f5af72828868970f25997e4b41fa86423) gives the real imported `@llvmSession` one private selector through renames. Linked local borrows use real LLVM acquisition and verification plus a C emission observer. Outer 17 and inner 29 are distinguished by the actual native payload/owner pair. Normal return, bounds failure and failed `CString` preparation close the inner session and restore the outer. Injected inner acquisition failure reports 73, preserves the outer and registers no inner release. Successful text preparation delivers `case.o` to the emission observer. The `bad\0path` operand raises before that operation enters. Both source commands accept the linked control. An uninstalled operand and an unsupported repeated installation in an ordinary loop preserve their previous objects. The enlarged unchanged self-object route admits the 143,030,416-byte reservation with a 384 MiB diagnostic graph, passes `NativeLLVM`, and keeps its previous object at the public renderer's outstanding text receiver requirement in `providers/ProviderNames.cod:87:32`. The real object writer and parameterless ambient handle reads retain separate acceptance.
+
 ## 2026-11-30 — Check guarded lexical captures before installing a dependency handler
 
 <a id="k-booter-object-guarded-scoped-captures-20261130"></a>
