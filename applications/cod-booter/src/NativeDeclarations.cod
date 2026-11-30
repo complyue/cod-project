@@ -1166,9 +1166,9 @@ func check_handle_construction(nodes:const ExprNodes in N, names:const NameBindi
 }
 
 func check_handle_local(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
-                        at:UInt64, owning:bool, local:const BoundHandleSites in H, used:UInt64, revision:UInt64,
+                        views:SuppliedViews in V, at:UInt64, owning:bool, local:const BoundHandleSites in H, used:UInt64, revision:UInt64,
                         report:NativeDeclarationResult in R) -> void
-    where {const owner N, const owner B, const owner E, const owner H, owner R} {
+    where {const owner N, const owner B, const owner E, owner V, const owner H, owner R} {
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
     };
@@ -1179,9 +1179,10 @@ func check_handle_local(nodes:const ExprNodes in N, names:const NameBindings in 
     val marker <- binding.target_type;
     val initializer <- ungrouped(nodes, revision, used, local.initializer);
     ref loan = make HandleLoan { marker <- no_node(); owner <- no_node(); readonly <- false; };
+    ref acquired = make HandleConstructionSites { marker <- no_node(); arguments <- no_node(); actual_owner <- no_node(); };
+    val construction <- inspect_handle_construction(nodes, revision, used, initializer, acquired);
     if (owning) {
-        ref acquired = make HandleConstructionSites { marker <- no_node(); arguments <- no_node(); actual_owner <- no_node(); };
-        if (inspect_handle_construction(nodes, revision, used, initializer, acquired) != OwnHandleMake) {
+        if (construction != OwnHandleMake) {
             reject_declaration(report, initializer, invalid_handle_initializer());
             return;
         };
@@ -1199,7 +1200,16 @@ func check_handle_local(nodes:const ExprNodes in N, names:const NameBindings in 
     };
     if (binding.owner_name != no_node() && names[binding.owner_name].declaration != loan.owner) {
         reject_declaration(report, initializer, mismatched_actual_handle_owner());
-    } else {};
+        return
+    };
+    # Ordinary operand checking consumes this binding after the constructor
+    # has been checked. An attached handle keeps the actual parent's owner.
+    if (!owning && construction != BorrowHandleMake) return;
+    views[at] <- make BoundHandleLoan {
+        marker <- marker; owner_site <- if (owning) { at } else { loan.owner };
+        readonly <- local.readonly || binding.readonly || loan.readonly
+    };
+    return
 }
 
 func native_symbol_matches(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -1339,9 +1349,9 @@ func check_effect_installation(nodes:const ExprNodes in N, names:const NameBindi
 }
 
 func check_handle_expressions(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
-                              work:NameWork in W, used:UInt64, revision:UInt64, emit_object:bool,
+                              work:NameWork in W, views:SuppliedViews in V, used:UInt64, revision:UInt64, emit_object:bool,
                               report:NativeDeclarationResult in R) -> bool
-    where {const owner N, const owner B, const owner E, owner W, owner R} {
+    where {const owner N, const owner B, const owner E, owner W, owner V, owner R} {
     ref local = make BoundHandleSites { binding <- no_node(); initializer <- no_node(); readonly <- false; };
     val local_mode <- InvalidHandleBinding;
     for (at in 0u64 .. used) {
@@ -1368,7 +1378,7 @@ func check_handle_expressions(nodes:const ExprNodes in N, names:const NameBindin
         } else {
             local_mode <- inspect_handle_binding(nodes, revision, used, at, local);
             if (local_mode == OwnHandleBinding || local_mode == BorrowHandleBinding) {
-                check_handle_local(nodes, names, selected, at, local_mode == OwnHandleBinding, local, used, revision, report);
+                check_handle_local(nodes, names, selected, views, at, local_mode == OwnHandleBinding, local, used, revision, report);
             } else {};
         };
         if (report.diagnostic != 0u8) return false;
@@ -1502,7 +1512,7 @@ export data SuppliedView =
     PreparedSourceHereRelay { formal:UInt64, } |
     PreparedSynchronousHere { call:UInt64, } |
     NativeHereForward { formal:UInt64, supplier:UInt64, actual_owner:UInt64, } |
-    PreparedHandleFormal { marker:UInt64, owner_site:UInt64, readonly:bool, } |
+    BoundHandleLoan { marker:UInt64, owner_site:UInt64, readonly:bool, } |
     PreparedNativeOperation { definition:UInt64, actual_owner:UInt64, } |
     PreparedNativeLoanCall { module:UInt64, definition:UInt64, revision:UInt64,
         activation:UInt64, arity:UInt64, requires_body:bool, function_form:bool, } |
@@ -4021,12 +4031,12 @@ export func inspect_here_contract(views:const SuppliedViews in V, formal:UInt64,
 
 export data HandleContract { marker:UInt64, owner_site:UInt64, readonly:bool, }
 
-export func inspect_handle_contract(views:const SuppliedViews in V, formal:UInt64,
+export func inspect_handle_contract(views:const SuppliedViews in V, site:UInt64,
     contract:HandleContract in H) -> bool
     where {const owner V, owner H} {
-    if (formal >= intrinsic (len)(views)) return false;
-    return case views[formal] of {
-        (PreparedHandleFormal { val marker <- marker, val owner_site <- owner_site, val readonly <-
+    if (site >= intrinsic (len)(views)) return false;
+    return case views[site] of {
+        (BoundHandleLoan { val marker <- marker, val owner_site <- owner_site, val readonly <-
             readonly, }) -> {
             contract.marker <- marker;
             contract.owner_site <- owner_site;
@@ -4053,7 +4063,7 @@ func prepare_handle_contract(nodes:const ExprNodes in N, names:const NameBinding
     val marker <- formal_binding.target_type;
     if (owner_name >= used || marker >= used || names[owner_name].kind != owner_binding() ||
         !native_handle_marker(names, selected, marker)) return;
-    views[formal] <- make PreparedHandleFormal {
+    views[formal] <- make BoundHandleLoan {
         marker <- marker; owner_site <- names[owner_name].declaration; readonly <-
             formal_binding.readonly
     };
@@ -5154,25 +5164,16 @@ func active_native_loan(nodes:const ExprNodes in N, names:const NameBindings in 
         native_owner_is_active(nodes, work, loan.owner, used, revision)
 }
 
-export func inspect_acquired_handle_loan(nodes:const ExprNodes in N, names:const NameBindings in B,
-    selected:const SelectedExports in E, work:const NameWork in W, input:UInt64, invocation:UInt64,
+export func inspect_local_handle_loan(nodes:const ExprNodes in N, names:const NameBindings in B,
+    views:const SuppliedViews in V, input:UInt64, invocation:UInt64,
     used:UInt64, revision:UInt64, contract:HandleContract in C) -> bool
-    where {const owner N, const owner B, const owner E, const owner W, owner C} {
+    where {const owner N, const owner B, const owner V, owner C} {
     val value <- ungrouped(nodes, revision, used, input);
     if (value >= invocation || invocation >= used || name_syntax(nodes, used, value) != OrdinaryName ||
         names[value].kind != handle_binding()) return false;
     val holder <- names[value].declaration;
-    if (holder >= value || names[holder].scope != names[invocation].scope) return false;
-    ref local = make BoundHandleSites { binding <- no_node(); initializer <- no_node(); readonly <- false };
-    if (inspect_handle_binding(nodes, revision, used, holder, local) != OwnHandleBinding) return false;
-    ref loan = make HandleLoan { marker <- no_node(); owner <- no_node(); readonly <- false };
-    if (!active_native_loan(nodes, names, selected, work, value, loan, used, revision) ||
-        loan.owner != holder || loan.marker >= used || !native_handle_marker(names, selected, loan.marker))
-        return false;
-    contract.marker <- loan.marker;
-    contract.owner_site <- loan.owner;
-    contract.readonly <- loan.readonly;
-    return true
+    return holder < value && names[holder].scope == names[invocation].scope &&
+        inspect_handle_contract(views, holder, contract)
 }
 
 func remember_native_operand(views:SuppliedViews in V, argument:UInt64, call:UInt64,
@@ -6072,7 +6073,7 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
         };
         if (report.diagnostic != 0u8) return false;
     };
-    return check_handle_expressions(nodes, names, selected, work, used, revision, emit_object, report) &&
+    return check_handle_expressions(nodes, names, selected, work, views, used, revision, emit_object, report) &&
         (!ordinary_here_work || prepare_ordinary_here_calls(source, nodes, names, work, views, used, revision, report)) &&
         prepare_local_calls(nodes, names, selected, work, views, used, revision, emit_object,
             report) &&

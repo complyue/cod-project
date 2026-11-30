@@ -1605,7 +1605,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         ref facts = make OperandFacts(capacity, make OperandFact {
             kind <- 0u8; reception <- 0u8; checked_exception <- 0u8; identity_module <- 0u64;
                 target_readonly <- 0u8; needs_target <- 0u8;
-            loans_owning_handle <- false; checks_array_bounds <- false;
+            loans_local_handle <- false; checks_array_bounds <- false;
             array_scalar <- 0u8; array_element_module <- 0u64; array_element_identity <- no_node();
             loans_array_slot <- false; array_slot <- no_node();
             loans_scoped_aggregate <- false; case_receipt <- no_node();

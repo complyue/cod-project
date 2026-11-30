@@ -700,7 +700,9 @@ The stored diagnostic call in `complete_graph_profile` lends `pending.first` and
 
 In the root graph path, the imported native procedure `prepare_root` lends the writable `PathOwner` and the readonly `Path` under their actual owner roles. Its normal `UInt64` errno result is separate from native boundary status. The checked ordinary import `lookup_path` can borrow the successfully acquired local `PathOwner` synchronously under its readonly owner role. The lookup uses the selected handle, arrays and writable result record and retains the declared `PathNotReadyException` route. Both source commands check this lookup followed by `insert_visit` in the focused root-index input.
 
-On the unchanged compiler entry, both source commands reach the call to `visit_open_revision` after the root insertion. That call still reaches an operand owner-checking limit. The later scoped-procedure checks remain open.
+The root call to `visit_open_revision` lends the `Path` selected by `make handle Path() in canonical` together with its actual parent owner. Ordinary argument checking reads the lexical handle's checked type, owner and access from the current visit. Failure to construct the attached path follows its declared exception route before the call. The direct call also borrows the initialized writable `VisitFailure` record alongside the prepared array slots. Each argument keeps its own type and access check and contributes its actual owner to the call's owner substitution.
+
+Both source commands complete operand checking in `ModuleGraph` on the unchanged compiler entry. They report the current scoped-procedure limit at the `effect @followDependency` installation, before checking its completion and effect availability.
 
 ### Readonly queries
 
