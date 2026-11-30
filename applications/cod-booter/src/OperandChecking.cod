@@ -270,16 +270,16 @@ export func product_kind() -> UInt8 { return 8u8; }
 func string_kind() -> UInt8 { return 9u8; }
 func c_string_kind() -> UInt8 { return 10u8; }
 export func scalar_u8() -> UInt8 { return 11u8; }
-func source_array_loan() -> UInt8 { return 12u8 }
+export func source_array_loan() -> UInt8 { return 12u8 }
 func source_handle_loan() -> UInt8 { return 13u8 }
 export func source_u32() -> UInt8 { return 14u8 }
 export func source_sum_target() -> UInt8 { return 15u8 }
 func received_product() -> UInt8 { return 16u8 }
 func received_sum() -> UInt8 { return 17u8 }
-func source_product_loan() -> UInt8 { return 18u8 }
+export func source_product_loan() -> UInt8 { return 18u8 }
 export func source_builder_loan() -> UInt8 { return 19u8 }
 export func independent_sum_bits() -> UInt8 { return 20u8 }
-func independent_product_bits() -> UInt8 { return 21u8 }
+export func independent_product_bits() -> UInt8 { return 21u8 }
 func generic_member_loan() -> UInt8 { return 22u8 }
 func owned_region_value() -> UInt8 { return 23u8 }
 func unproved_generic_body() -> UInt8 { return 167u8 }
@@ -709,7 +709,9 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, fac
         val imported_enum <- if (source_only && form == ReferenceFormal) {
             imported_enum_selection(names, selected, target)
         } else { no_node() };
-        val array <- source_only && (names[target].kind == array_type() ||
+        val array <- (source_only || (formal < intrinsic (len)(views) &&
+            (case views[formal] of { ArraySlotFormal { val aliases <- slot, } -> !aliases; _ -> false }))) &&
+            (names[target].kind == array_type() ||
             (names[target].kind == ordinary_selection() &&
                 selected[names[target].declaration].kind == array_export()));
         val borrowed_kind <- if (imported_enum != no_node()) { scalar_enum() } else {
@@ -1080,7 +1082,7 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
         if (readonly != 0u8) { (facts[at].target_readonly <- readonly):void };
         return 0u8
     };
-    if (source_only && facts[initializer].kind == source_array_loan()) {
+    if (facts[initializer].kind == source_array_loan()) {
         if (local.mode != ReferenceLocal || facts[initializer].reception != borrowed_ref() ||
             facts[initializer].target_presence != present_target()) return unproved_nonnull_borrow();
         val array_owner <- facts[initializer].owner;
@@ -1270,10 +1272,13 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
         diagnostic <- require_typed_bits(nodes, facts, fill, element_kind);
         if (diagnostic != 0u8) return diagnostic
     } else {
-        val expected <- if (product) { independent_product_bits() } else { independent_sum_bits() };
-        if (facts[fill].kind != expected ||
-            facts[fill].reception != independent_value() || facts[fill].identity != element_identity ||
-            facts[fill].identity_module != element_module) return wrong_operand_type()
+        if (!product && !sum) return wrong_operand_type();
+        ref type = make DeclaredType {
+            kind <- if (product) { record_type() } else { sum_type() };
+            defining_module <- element_module; identity <- element_identity
+        };
+        diagnostic <- check_bits_field_value(facts, fill, type, binds_local_storage(nodes, fill));
+        if (diagnostic != 0u8) return diagnostic
     };
     set_fact(facts, at, source_array_loan(), borrowed_ref(), owner_site, type_identity_id, 0u8);
     facts[at].identity_module <- type_module_id;
@@ -2129,7 +2134,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (facts[formal].writable_text_place != 0u8) return unsupported_text_operation();
     val kind <- facts[formal].kind;
     val operand <- ordinary_argument_value(nodes, used, revision, argument);
-    if (source_only && argument < intrinsic (len)(cases)) {
+    if (argument < intrinsic (len)(cases)) {
         case cases[argument] of {
             FreshSumArgument {
                 val consumer <- invocation, val parameter <- formal, val input <- construction, val lexical_owner <-,
@@ -3105,7 +3110,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             _ -> {}
         }
     };
-    val independent_loan_result <- source_only &&
+    val independent_loan_result <-
         (scalar_kind(facts[definition].kind) || facts[definition].kind == source_u32() ||
             facts[definition].kind == void_result()) &&
         facts[definition].reception != borrowed_ref();
@@ -3120,7 +3125,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             callable.signature, used, revision) == (ArrayReferenceSlotFormal:SourceArrayFormals)):void
     };
     val checked_mixed_loan <- mixed_aggregate_loan || (source_only && prepared_workspace_loans(views, definition));
-    val checks_scoped_call <- checked_mixed_loan || (source_only && at < intrinsic (len)(cases) &&
+    val checks_scoped_call <- checked_mixed_loan || (at < intrinsic (len)(cases) &&
         (case cases[at] of {
             FreshSumInvocation { val target <- definition, } -> target == definition;
             AggregateLoanInvocation { val target <- definition, } -> target == definition;
@@ -8029,6 +8034,32 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
         owner O, const owner X, const owner H, const owner M, const owner C, const owner I} {
     if (at >= used) return invalid_operand_tree();
     if (links[at].enum_assertion == FoldedEnumOperand) return 0u8;
+    val array_problem <- 0u8;
+    if (at < intrinsic (len)(views)) {
+        case views[at] of {
+            PreparedArrayConstruction {
+                val requested <-, val placement <-, val length <-, val fill <-, val owner_site <-,
+                val module <- type_module, val identity <- type_identity, val element <-,
+                val element_module <-, val declared_element <- element_identity,
+            } -> {
+                if (element == ProductArrayElement) {
+                    if (declared_element == no_node() || (element_module == 0u64 && declared_element >= used))
+                        return invalid_operand_tree()
+                } else {
+                    if (!valid_array_slot_element(element, declared_element, element_module, used))
+                        return invalid_operand_tree()
+                };
+                if (!source_only && placement != no_node()) return unproved_owner();
+                array_problem <- check_prepared_array_construction(nodes, names, selected, facts, at, used, revision,
+                    requested, placement, length, fill, owner_site, module, identity, element, element_module, declared_element);
+                if (!source_only && array_problem == 0u8 && facts[at].allocation_owner != no_node()) {
+                    (facts[owner_site].owner_chain <- 0u64):void
+                };
+                return array_problem
+            };
+            _ -> {}
+        }
+    };
     if (source_only && at < intrinsic (len)(views)) {
         case views[at] of {
             BoundGenericCall { val header <-, val past <-, val tail <- arguments, } -> {
@@ -8051,21 +8082,6 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     return check_imported_scoped_routine(nodes, names, selected, links, facts, cases, views, at, used, revision, family);
                 return check_imported_source_text(nodes, names, interfaces, facts, at, family, past, used, revision)
             };
-            PreparedArrayConstruction {
-                val requested <-, val placement <-, val length <-, val fill <-, val owner_site <-,
-                val module <- type_module, val identity <- type_identity, val element <-,
-                val element_module <-, val declared_element <- element_identity,
-            } -> {
-                if (element == ProductArrayElement) {
-                    if (declared_element == no_node() || (element_module == 0u64 && declared_element >= used))
-                        return invalid_operand_tree()
-                } else {
-                    if (!valid_array_slot_element(element, declared_element, element_module, used))
-                        return invalid_operand_tree()
-                };
-                return check_prepared_array_construction(nodes, names, selected, facts, at, used, revision,
-                    requested, placement, length, fill, owner_site, module, identity, element, element_module, declared_element)
-            };
             EmptySumArrayFill { val parent <- construction, val sum <-, val arm <-, } -> {
                 return check_empty_sum_array_fill(nodes, names, facts, views, at, used, revision, parent, sum, arm)
             };
@@ -8085,7 +8101,6 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 val array <-, val index <-, val owner_site <-, val array_module <-, val declared_array <- array_type,
                 val index_binds_storage <-, val writable <-, val element <-,
             } -> {
-                if (!source_only) return unsupported_product_layout();
                 return check_indexed_aggregate_element(facts, at, array, index, owner_site, array_module, declared_array,
                     element, index_binds_storage, writable)
             };
@@ -8093,7 +8108,6 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 val array <-, val index <-, val owner_site <-, val array_module <-, val declared_array <- array_type,
                 val element <-, val index_binds_storage <-,
             } -> {
-                if (!source_only) return unsupported_product_layout();
                 return check_indexed_aggregate_element(facts, at, array, index, owner_site, array_module, declared_array,
                     element, index_binds_storage, true)
             };
@@ -8102,7 +8116,6 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     independent_sum_bits(), source_sum_target())
             };
             ConstructedProductReference { val construction <-, val owner_site <-, val readonly <-, } -> {
-                if (!source_only) return unsupported_product_layout();
                 if (construction < at && facts[construction].kind == source_product_loan()) {
                     if (facts[construction].owner != owner_site ||
                         facts[construction].target_presence != present_target()) return unproved_owner();
@@ -8236,7 +8249,6 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 val receiver <- receiver, val field <- field, val ordinal <- ordinal,
                 val record <- record, val readonly <-, val writable <-, val schema <- value_type,
             } -> {
-                if (!source_only) return unsupported_product_layout();
                 if (receiver >= at) return invalid_operand_tree();
                 if (facts[receiver].kind == source_product_loan() ||
                     facts[receiver].kind == never_result())
@@ -8317,7 +8329,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                         set_result(facts, at, never_result());
                         return 0u8
                     };
-                    if (!source_only || facts[target.index].kind != source_array_loan())
+                    if (facts[target.index].kind != source_array_loan())
                         return unproved_operand();
                     scalar_fact(facts, at, independent_value(), no_node());
                     return 0u8
@@ -8472,7 +8484,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     };
     if (mode == PlaceTransfer || mode == FieldTransfer) {
         val input <- assignment.input;
-        if (source_only && mode == PlaceTransfer && destination < intrinsic (len)(cases)) {
+        if (mode == PlaceTransfer && destination < intrinsic (len)(cases)) {
             case cases[destination] of {
                 IndexedAggregateDestination { val transfer <-, val element <-, } -> {
                     if (transfer != at) return invalid_operand_tree();
@@ -9207,14 +9219,14 @@ export func check_module_operands(source:const SourceBytes in S, nodes:const Exp
     ref void_result_clause = make UInt64 { no_node() };
     for (offset in 0u64 .. tree.used) {
         at <- tree.used - 1u64 - offset;
-        if (source_only && links[at].next < tree.used &&
+        if ((source_only || intrinsic (len)(cases) != 0u64) && links[at].next < tree.used &&
             inspect_sequence_entry(nodes, tree.revision, tree.used, at, entry) == BlockSequence) {
-            facts[entry.item].statement_operand <- true;
+            if (source_only) { (facts[entry.item].statement_operand <- true):void };
             if (intrinsic (len)(cases) != 0u64) {
                 discard_aggregate_statement(nodes, cases, facts, entry.item, tree.used, tree.revision)
             }
         };
-        if (source_only && intrinsic (len)(cases) != 0u64 && facts[at].kind == void_result()) {
+        if (intrinsic (len)(cases) != 0u64 && facts[at].kind == void_result()) {
             form <- inspect_callable(nodes, tree.revision, tree.used, at, callable);
             if ((form == ModuleCallable || form == LexicalCallable) && !callable.function_form &&
                 find_signature_clause(nodes, tree.revision, tree.used, callable.signature, ValueResultClause,

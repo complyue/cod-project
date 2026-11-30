@@ -4,7 +4,7 @@ using "./NameResolution.cod" { unsupported_reference_slot_formal, unsupported_fi
 using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./ParserStorage.cod" ExprPayload {
     NameReference, IntegerLiteral, BooleanLiteral, NamedThrow, LocalBinding, Formal, ExceptionResult, TypeConstraint,
-    IndexSelection, ArrayLength, DeferredClauses, LocalCallableSlot, CallableDefinition, RaiseWithCause,
+    DeferredClauses, LocalCallableSlot, CallableDefinition, RaiseWithCause,
     RethrowWithCause, NamedArgument, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction,
     BorrowHandleConstruction, HereFormal, HereInvocation, HereSupply, RegionDefinition, OwningRegionBinding, RegionConstruction, OwningRegionResult,
     ProcedureSymbol, ScopedProcedureDefinition, ProcedureActivation, SymbolicInvocation, ValueSymbol,
@@ -99,7 +99,6 @@ export func module_selection_failed() -> UInt8 { return 2u8; }
 export func module_binding_failed() -> UInt8 { return 3u8; }
 export func module_operands_failed() -> UInt8 { return 4u8; }
 export func module_completion_failed() -> UInt8 { return 5u8; }
-func unsupported_array_length() -> UInt8 { return 74u8; }
 func invalid_catch_annotation() -> UInt8 { return 77u8; }
 func unsupported_lexical_callable() -> UInt8 { return 108u8; }
 func unsupported_const_local() -> UInt8 { return 117u8; }
@@ -127,7 +126,7 @@ export func rejected_unsupported_declaration(result:const ModuleBindingResult in
             result.diagnostic == unsupported_imported_call();
     if (result.stage == module_completion_failed()) return result.diagnostic == unsupported_case_transfer();
     return result.stage == module_binding_failed() &&
-        (result.diagnostic == unsupported_module_declaration() || result.diagnostic == unsupported_array_length() ||
+        (result.diagnostic == unsupported_module_declaration() ||
          result.diagnostic == unsupported_lexical_callable() ||
          result.diagnostic == unsupported_named_region() || result.diagnostic == unsupported_const_local() ||
          result.diagnostic == unsupported_owning_region_result() ||
@@ -327,8 +326,6 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                 };
                 (ExceptionResult) -> { 30u8 };
                 (TypeConstraint) -> { if (emit_object) { unsupported_module_declaration() } else { 0u8 } };
-                (IndexSelection) -> { if (emit_object) { 39u8 } else { 0u8 } };
-                (ArrayLength) -> { if (emit_object) { unsupported_array_length() } else { 0u8 } };
                 (DeferredClauses) -> { 40u8 };
                 (LocalCallableSlot) -> { 41u8 };
                 (CallableDefinition { val lexical <- lexical, }) -> {

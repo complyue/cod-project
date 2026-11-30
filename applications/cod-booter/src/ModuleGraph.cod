@@ -82,7 +82,7 @@ using "./DeclarationDemand.cod" {
 };
 using "./CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact { NoConstructorCase },
-    needs_constructor_case_plan, needs_object_constructor_cases, prepare_constructor_cases
+    needs_constructor_case_plan, needs_object_aggregate_plan, prepare_constructor_cases
 }
 using "./NameResolution.cod" {
     protected_symbol_name, unsupported_scoped_procedure,
@@ -92,7 +92,7 @@ using "./NameResolution.cod" {
 using "./NativeDeclarations.cod" { forwarded_array_reader, finish_array_reader_forward };
 using "./SourceContracts.cod" { finish_text_predicates, finish_closed_source_functions, finish_text_writer_contracts };
 using "./NativeDeclarations.cod" {
-    ModulePublication, NativeDeclarationResult, prepare_module_calls, check_module_interfaces,
+    ModulePublication, NativeDeclarationResult, prepare_module_calls, prepare_object_array_operands, check_module_interfaces,
     publish_interfaces, first_source_handle_callable, first_byte_function, finish_byte_function, first_array_slot_work,
     finish_array_slot_body, first_source_call_profile, readonly_indexed_byte_reader,
     publish_module_exports, SuppliedViews, SuppliedView { NoSuppliedView, CheckedReadonlyReader },
@@ -603,8 +603,9 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in W,
     };
     if (native) return true;
     ref checked = make NativeDeclarationResult { diagnostic <- 0u8; node <- no_node(); };
-    if (!prepare_module_calls(nodes, names, selected, interfaces, interface_count, facts, work, views,
-        used, result.frontend.tree.revision, checked)) {
+    val prepared <- prepare_module_calls(nodes, names, selected, interfaces, interface_count, facts, work, views,
+        used, result.frontend.tree.revision, checked);
+    if (!prepared) {
         binding_diagnostic(nodes, result, module_binding_failed(), checked.diagnostic, checked.node);
         return false;
     } else {};
@@ -681,9 +682,10 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                         progress:ModuleProgressRows in W, facts:OperandFacts in W,
                             owners:CallOwners in W,
                         sites:CompletionSites in W, commands:NativeCommands in W, views:const SuppliedViews in H,
-                        cases:const ConstructorCaseFacts in H, aggregate:const AggregateFacts in H, result:ModuleBindingResult in R, keys:const SourceBytes in G,
+                        cases:const ConstructorCaseFacts in H, aggregate:const AggregateFacts in H,
+                        local_types:const ModuleInterfaces in L, type_prefix:UInt64, result:ModuleBindingResult in R, keys:const SourceBytes in G,
                             key_first:UInt64, key_past:UInt64, run:DiagnosticRuns in G) -> CompilerStatus
-    where {const owner S, owner D, owner W, const owner H, owner R, owner G} {
+    where {const owner S, owner D, owner W, const owner H, const owner L, owner R, owner G} {
     val delivered <- Complete;
     if (progress[0u64].entry == 0u8) {
         val initializer <- first_library_initialization(nodes, work, result.frontend.tree);
@@ -700,7 +702,8 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         initialization_notes <- false; initialization_obligations <- false;
     };
     if (!compile_bound_commands(source, nodes, selected, names, work, interfaces, interface_count, facts, owners, sites, commands,
-                                 views, cases, aggregate, plan, result, progress[0u64].function_base, progress[0u64].entry != 0u8)) {
+                                 views, cases, aggregate, local_types, type_prefix, progress[0u64].identity,
+                                 plan, result, progress[0u64].function_base, progress[0u64].entry != 0u8)) {
         if (result.stage != 0u8) {
             delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic, result.frontend.diagnostic_first,
                              result.frontend.diagnostic_past, result.related_first, keys, key_first, key_past, run);
@@ -1153,9 +1156,17 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     if (result.has_closed_application) { (result.requires_operand_checks <- true):void };
     val source_call_profile <- if (native) { no_node() } else { first_source_call_profile(views, used) };
-    val object_cases <- native && needs_object_constructor_cases(nodes, work, used);
+    val object_cases <- native && needs_object_aggregate_plan(nodes, work, used, revision);
     val source_cases <- !native && (source_call_profile != no_node() ||
         needs_constructor_case_plan(nodes, names, selected, views, used, revision));
+    if (object_cases && !prepare_object_array_operands(nodes, names, selected, published_interfaces,
+        interface_count, aggregate_facts, work, views, used, revision, interface_report)) {
+        delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(),
+            interface_report.diagnostic, syntax_first(nodes, used, interface_report.node),
+            syntax_past(nodes, used, interface_report.node), no_node(), keys, key_first, key_past, run);
+        if (delivered != Complete) return delivered;
+        return FormUnsupported
+    };
     val case_capacity <- if (object_cases || source_cases) { used } else { 0u64 };
     ref cases = make ConstructorCaseFacts(case_capacity, make NoConstructorCase {});
     ref first_case = make UInt64 { source_call_profile };
@@ -1258,9 +1269,17 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             return FormUnsupported;
         };
     };
+    val native_prefix <- generic_prefix;
     if (native) {
+        native_prefix <- publish_type_interfaces(nodes, names, selected, work, aggregate_facts, used,
+            revision, progress[0u64].identity, generic_prefix, staged_interfaces);
+        if (native_prefix == no_node()) {
+            report_scratch_error(diagnostic, 1u32);
+            return ScratchFailed
+        };
         val checked_unit <- compile_graph_unit(source, lines, diagnostic, nodes, selected, names,
-            work, published_interfaces, interface_count, progress, facts, owners, sites, commands, views, cases, aggregate_facts, result, keys, key_first, key_past, run);
+            work, published_interfaces, interface_count, progress, facts, owners, sites, commands, views, cases, aggregate_facts,
+            staged_interfaces, native_prefix, result, keys, key_first, key_past, run);
         if (checked_unit != Complete) return checked_unit;
     };
     ref publication = make ModulePublication {
@@ -1281,7 +1300,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         report_scratch_error(diagnostic, 1u32);
         return ScratchFailed;
     } else {};
-    val interfaces <- if (native) { generic_prefix } else {
+    val interfaces <- if (native) { native_prefix } else {
         publish_interfaces(nodes, names, selected, work, views, routines, used, revision,
                            publication.module_identity, generic_prefix, staged_interfaces, interface_report)
     };
@@ -1318,7 +1337,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         if (!mark_scalar_bodies(nodes, names, work, facts, used, revision,
             staged_interfaces, interfaces, commands, progress[0u64].command_count)) return ScratchFailed;
     };
-    if (interfaces != no_node()) {
+    if (!native && interfaces != no_node()) {
         (interfaces <- publish_type_interfaces(nodes, names, selected, work, aggregate_facts, used,
                                                result.frontend.tree.revision, publication.module_identity, interfaces, staged_interfaces)):void;
     } else {};
@@ -1780,7 +1799,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         ref export_uses = make StagedExportUses(publication_capacity, no_node());
         ref checked_selections = make CheckedSelections(selection_capacity, make UnpublishedSelection {});
         ref staged_interfaces = make ModuleInterfaces(staged_interface_capacity, make ModuleInterfaceRow {
-        object_words <- 0u64; object_offset <- 0u64;
+            object_words <- 0u64; object_offset <- 0u64;
             defining_module <- 0u64; declaration <- 0u64; entry_count <- 0u64; owner_count <- 0u64;
             interface_kind <- 0u8; result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8; value_kind <- 0u8;
             type_module <- 0u64; type_identity <- 0u64; owner_role <- no_node();

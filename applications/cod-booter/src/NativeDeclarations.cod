@@ -5527,7 +5527,7 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
             name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
         };
         ref row = make ModuleInterfaceRow {
-        object_words <- 0u64; object_offset <- 0u64;
+            object_words <- 0u64; object_offset <- 0u64;
             defining_module <- 0u64; declaration <- 0u64; entry_count <- 0u64; owner_count <- 0u64;
             interface_kind <- 0u8; result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8; value_kind <- 0u8;
             type_module <- 0u64; type_identity <- 0u64; owner_role <- no_node();
@@ -5698,6 +5698,28 @@ func remember_indexed_array_source(views:SuppliedViews in V, input:UInt64, assig
     indexed:const IndexSites in I) -> void where {owner V, const owner I} {
     views[input] <- make IndexedArraySource { assignment <- assignment; target <- indexed.target; index <- indexed.index };
     return
+}
+
+# Object arrays use the same bound count/fill and formal loan preparation.
+# The object plan will decide which completed layouts it can emit.
+export func prepare_object_array_operands(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, contracts:const ModuleInterfaces in I, published:UInt64,
+    aggregate:const AggregateFacts in A, work:const NameWork in W, views:SuppliedViews in V,
+    used:UInt64, revision:UInt64, report:NativeDeclarationResult in R) -> bool
+    where {const owner N, const owner B, const owner E, const owner I, const owner A, const owner W, owner V, owner R} {
+    ref construction = make ConstructionSites {
+        requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
+        initializer <- no_node(); contents <- no_node()
+    };
+    for (at in 0u64 .. used) {
+        if (work[at].array_construction &&
+            (inspect_construction(nodes, revision, used, at, construction) != PositionalConstruction ||
+             !prepare_source_array_construction(nodes, names, selected, contracts, published, aggregate,
+                work, views, at, used, revision, construction, report))) return false;
+        if (!prepare_array_slot_formal(nodes, names, work, selected, contracts, published,
+            aggregate, views, at, used, revision, report)) return false
+    };
+    return true
 }
 
 export func prepare_module_calls(nodes:const ExprNodes in N, names:const NameBindings in B,

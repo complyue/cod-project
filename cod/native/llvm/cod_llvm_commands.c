@@ -368,6 +368,27 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, address, state->word, ""));
       return true;
     }
+    case COD_LLVM_ADVANCE_WORDS: {
+      if (a >= slots || b >= slots || c >= slots || d == 0 || d > PTRDIFF_MAX / sizeof(uint64_t)) return false;
+      LLVMValueRef base = cod_llvm_read_address(state, b);
+      LLVMValueRef index = cod_llvm_read_word(state, c);
+      LLVMValueRef offset = LLVMBuildMul(builder, index, cod_llvm_word(state, d), "");
+      LLVMValueRef address = LLVMBuildGEP2(builder, state->word, base, &offset, 1, "");
+      cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, address, state->word, ""));
+      return true;
+    }
+    case COD_LLVM_LEXICAL_EXTENT: {
+      if (a >= slots || b >= slots || c >= slots || d != 0) return false;
+      cod_llvm_supply_exception_site(state);
+      LLVMTypeRef types[] = {state->pointer, state->word, state->word};
+      LLVMValueRef args[] = {
+        cod_llvm_read_address(state, c), cod_llvm_read_word(state, b), cod_llvm_word(state, sizeof(uint64_t))
+      };
+      LLVMValueRef storage = cod_llvm_runtime_call(state, "cod_lang_lexical_extent_allocate",
+          state->pointer, types, args, 3);
+      cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, storage, state->word, ""));
+      return true;
+    }
     case COD_LLVM_TEXT_LITERAL: {
       if (a >= slots) return false;
       LLVMValueRef text = cod_llvm_text_literal(state, b, c, d);

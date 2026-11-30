@@ -68,7 +68,6 @@ static const char *unsupported_source_form(uint32_t code) {
     case 35: return "borrowed reference result";
     case 36: return "writable owning exception catch";
     case 37: return "ordinary construction";
-    case 39: return "subscript expression";
     case 40: return "bodyless deferred exception handler";
     case 41: return "lexical callable value";
     case 42: return "throw with an explicit cause";
@@ -83,7 +82,6 @@ static const char *unsupported_source_form(uint32_t code) {
     case 63: return "supplier-owned allocation or defer in a single-brace here body";
     case 65: return "selection of an imported here signature";
     case 71: return "unproved native here feedback type";
-    case 74: return "array length query";
     case 108: return "lexical callable definition lowering";
     case 152: return "generic type instantiation";
     case 153: return "nullable pointer result checking";

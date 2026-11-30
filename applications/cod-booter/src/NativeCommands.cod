@@ -103,6 +103,9 @@ export func copy_completion() -> UInt8 { return 38u8; }
 export func source_site() -> UInt8 { return 39u8; }
 export func here_entry() -> UInt8 { return 40u8; }
 export func invoke_here() -> UInt8 { return 41u8; }
+export func lexical_extent() -> UInt8 { return 42u8; }
+# Dynamic projection uses a checked index and the completed word stride.
+export func advance_words() -> UInt8 { return 43u8; }
 
 # Invocations publish three consecutive completion words at their category
 # operand: category, source site, live transfer target. A zero target denotes

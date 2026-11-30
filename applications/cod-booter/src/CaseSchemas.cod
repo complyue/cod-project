@@ -78,7 +78,7 @@ export data ConstructorCaseFact =
         element:DeclaredType, index_binds_storage:bool, writable:bool,
     } |
     IndexedAggregateDestination {
-        transfer:UInt64, array:UInt64, index:UInt64, owner_site:UInt64, array_module:UInt64, array_type:UInt64,
+        transfer:UInt64, input:UInt64, array:UInt64, index:UInt64, owner_site:UInt64, array_module:UInt64, array_type:UInt64,
         element:DeclaredType, index_binds_storage:bool,
     } |
     LexicalSumReference { construction:UInt64, owner_site:UInt64, readonly:bool, } |
@@ -126,10 +126,13 @@ export data ConstructorCaseFact =
     StoredProductAlias { input:UInt64, formal:UInt64, };
 export array ConstructorCaseFacts[UInt64]:ConstructorCaseFact;
 
-export func needs_object_constructor_cases(nodes:const ExprNodes in N, work:const NameWork in W, used:UInt64)
+export func needs_object_aggregate_plan(nodes:const ExprNodes in N, work:const NameWork in W, used:UInt64, revision:UInt64)
     -> bool where {const owner N, const owner W} {
+    ref index = make IndexSites { target <- no_node(); index <- no_node() };
     for (at in 0u64 .. used) {
-        if (work[at].inline_sum_initializer || case_pattern(nodes, used, at) == ConstructorCaseTarget)
+        if (work[at].inline_sum_initializer || work[at].array_construction ||
+            inspect_index_selection(nodes, revision, used, at, index) ||
+            case_pattern(nodes, used, at) == ConstructorCaseTarget)
             return true
     };
     return false
@@ -2499,7 +2502,7 @@ func prepare_indexed_bits_write(nodes:const ExprNodes in N, names:const NameBind
         return case_problem(report, assignment.destination, wrong_construction_type());
     if (!prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
         assignment.input, transfer, type, used, revision, report)) return false;
-    remember_indexed_aggregate_destination(nodes, facts, assignment.destination, transfer, loan, type);
+    remember_indexed_aggregate_destination(nodes, facts, assignment.destination, transfer, assignment.input, loan, type);
     return true
 }
 
@@ -2601,10 +2604,10 @@ func prepare_indexed_sum_field_write(source:const SourceBytes in S, nodes:const 
 }
 
 func remember_indexed_aggregate_destination(nodes:const ExprNodes in N, facts:ConstructorCaseFacts in F,
-    destination:UInt64, transfer:UInt64, loan:const IndexedCaseLoan in L, type:const DeclaredType in T)
+    destination:UInt64, transfer:UInt64, input:UInt64, loan:const IndexedCaseLoan in L, type:const DeclaredType in T)
     -> void where {const owner N, owner F, const owner L, const owner T} {
     facts[destination] <- make IndexedAggregateDestination {
-        transfer <- transfer; array <- loan.array; index <- loan.index; owner_site <- loan.owner_site;
+        transfer <- transfer; input <- input; array <- loan.array; index <- loan.index; owner_site <- loan.owner_site;
         array_module <- loan.array_module; array_type <- loan.array_type; element <- type;
         index_binds_storage <- binds_local_storage(nodes, loan.index)
     };
@@ -2658,7 +2661,7 @@ func prepare_indexed_product_copy(nodes:const ExprNodes in N, names:const NameBi
             _ -> true
         }) || type.identity != supplied.identity || type.defining_module != supplied.defining_module ||
         !case_bits_type(type, aggregate, interfaces, published)) return false;
-    remember_indexed_aggregate_destination(nodes, facts, destination, transfer, target, type);
+    remember_indexed_aggregate_destination(nodes, facts, destination, transfer, assignment.input, target, type);
     remember_indexed_aggregate_loan(nodes, facts, transfer, source, supplied, false);
     return true
 }
@@ -2695,7 +2698,7 @@ func prepare_indexed_local_product_copy(nodes:const ExprNodes in N, names:const 
         construction.placement != no_node() || construction.queried_operand != no_node() ||
         names[construction.requested].kind != record_type() ||
         names[construction.requested].declaration != type.identity) return false;
-    remember_indexed_aggregate_destination(nodes, facts, destination, transfer, loan, type);
+    remember_indexed_aggregate_destination(nodes, facts, destination, transfer, assignment.input, loan, type);
     return true
 }
 
@@ -2989,7 +2992,8 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
                     element.kind <- if (sum) { sum_type() } else { record_type() };
                     element.defining_module <- module;
                     element.identity <- identity;
-                    if (!prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
+                    if (aggregate_initializer_syntax(nodes, names, fill, at, revision, construction) &&
+                        !prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
                         fill, at, element, used, revision, report)) return false;
                     if (first == no_node()) { (first <- at):void }
                 }
