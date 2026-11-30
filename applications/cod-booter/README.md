@@ -692,7 +692,11 @@ The ordered workspace contract for `publish_interfaces` includes the readonly `S
 
 Both source commands check `mark_structural_only` and `mark_checked` through their completed procedure contracts. Each call lends one writable `Visits` array and the exact readonly payload inputs with their actual owners. `mark_checked` accepts the selected `VisitObject` under the checked finite-bits sum schema. A successful transition copies its payload into the `Visiting` row. A rejected transition leaves the row intact.
 
-The module workspace planners can borrow `workspaces[0u64].plan` and its inline `source` field as writable outputs. The selected interface supplies the write demand. Operand checking uses the prepared index and inline field chain, preserving the array's actual owner and checking access at the array and each field. An out-of-bounds index fails before entry. A readonly backing cannot supply either output. Both source commands check these calls in the compiler entry and reach the unsupported fixed reference binding `const ref dependency_pool = pool` before the dependency handler installation.
+The module workspace planners can borrow `workspaces[0u64].plan` and its inline `source` field as writable outputs. The selected interface supplies the write demand. Operand checking uses the prepared index and inline field chain, preserving the array's actual owner and checking access at the array and each field. An out-of-bounds index fails before entry. A readonly backing cannot supply either output.
+
+The source checker accepts a fixed local alias of the checked `SourceBytePool` formal. The alias retains the pool's target, actual owner and access. A fresh read of `spare` selects the current array after growth. A scoped handler can prepare a captured array `ref var` argument from the live lexical declaration's slot. Its caller observes a successful replacement in that same slot. Rebinding a fixed local or forwarding it as a writable slot still rejects.
+
+The stored diagnostic call in `complete_graph_profile` lends `pending.first` and `pending.past` from the live `StructuralOnly` case reception. The checked procedure receives two readonly `SourcePosition` loans with the exact field selections and the case reception's actual owner. Both source commands advance past these operands and the dependency handler call in the compiler entry. The next operand limit is the `prepare_root` native import. The later scoped-procedure checks remain open.
 
 ### Readonly queries
 

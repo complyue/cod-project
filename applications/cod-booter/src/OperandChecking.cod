@@ -1724,6 +1724,26 @@ func check_local_rebind(nodes:const ExprNodes in N, names:const NameBindings in 
     return 0u8
 }
 
+# A scoped installation borrows the live lexical activation. Cross only
+# scoped handlers and full lexical blocks on the path to the slot.
+func array_slot_scope_contains(nodes:const ExprNodes in N, names:const NameBindings in B,
+    declared:UInt64, use:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B} {
+    if (declared >= used) return false;
+    ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
+    val scope <- names[use].scope;
+    val next <- no_node();
+    for (unused in 0u64 .. used) {
+        if (scope == declared) return true;
+        if (scope >= used || (!is_scope_block(nodes, scope) &&
+            !inspect_scoped_procedure(nodes, revision, used, scope, handler))) return false;
+        next <- names[scope].scope;
+        if (next <= scope) return false;
+        (scope <- next):void
+    };
+    return false
+}
+
 func bound_array_slot(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, facts:const OperandFacts in F, operand:UInt64, use:UInt64,
     used:UInt64, revision:UInt64) -> UInt64 where {const owner N, const owner B, const owner L, const owner F} {
@@ -1733,23 +1753,13 @@ func bound_array_slot(nodes:const ExprNodes in N, names:const NameBindings in B,
     val activation <- enclosing_callable(nodes, names, names[use].scope);
     if (activation >= used || enclosing_callable(nodes, names, names[operand].scope) != activation)
         return no_node();
-    val next <- no_node();
-    if (names[operand].kind == local_binding()) {
-        val declared_scope <- names[slot].scope;
-        val scope <- names[use].scope;
-        for (unused in 0u64 .. used) {
-            if (scope >= used) return no_node();
-            if (scope == declared_scope) return slot;
-            if (scope == activation) return no_node();
-            next <- names[scope].scope;
-            if (next <= scope) return no_node();
-            (scope <- next):void
-        };
-        return no_node()
-    };
+    val declared <- names[slot].scope;
+    if (!array_slot_scope_contains(nodes, names, declared, use, used, revision)) return no_node();
+    if (names[operand].kind == local_binding()) return slot;
     if (names[operand].kind != formal_binding()) return no_node();
     ref formal = make UInt64 { no_node() };
-    if (!callable_formals(nodes, revision, used, activation, true, formal)) return no_node();
+    val next <- no_node();
+    if (!callable_formals(nodes, revision, used, declared, true, formal)) return no_node();
     for (unused in 0u64 .. used) {
         if (formal > slot) return no_node();
         if (formal == slot) return slot;
@@ -3108,7 +3118,7 @@ func lend_imported_fresh_sum(names:const NameBindings in B, facts:OperandFacts i
 
 func scoped_imported_product_actual(names:const NameBindings in B, facts:const OperandFacts in F,
     cases:const ConstructorCaseFacts in C, at:UInt64, value:UInt64, argument:UInt64, writable:bool,
-    readonly_call:bool, inline_product_loan:bool, inline_output:bool)
+    case_field_loan:bool, inline_product_loan:bool, inline_output:bool)
     -> bool where {const owner B, const owner F, const owner C} {
     if (names[value].kind == local_binding()) {
         val declaration <- names[value].declaration;
@@ -3117,7 +3127,7 @@ func scoped_imported_product_actual(names:const NameBindings in B, facts:const O
                 LexicalProductReference { val owner_site <-, } ->
                     owner_site == facts[value].owner && owner_site == names[at].scope;
                 # The checked fixed field loan already carries its actual owner.
-                StoredProductAlias -> inline_product_loan && !writable;
+                StoredProductAlias { val formal <-, } -> formal != no_node() || (inline_product_loan && !writable);
                 _ -> false
             })
     };
@@ -3126,7 +3136,7 @@ func scoped_imported_product_actual(names:const NameBindings in B, facts:const O
             IndexedAggregateLoan { val consumer <-, val write_access <- writable, } ->
                 consumer == argument && write_access == writable;
             InlineProductField -> inline_output || (inline_product_loan && !writable);
-            CaseProductField -> readonly_call && !writable && facts[value].target_readonly != 0u8 &&
+            CaseProductField -> case_field_loan && !writable && facts[value].target_readonly != 0u8 &&
                 receipt_in_context(facts, at, facts[value].case_receipt);
             _ -> false
         })
@@ -3163,6 +3173,8 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
     val result_owner <- links[at].imported_owner_argument;
     val returned_kind <- links[at].imported_kind;
     val readonly_call <- source_only && (case views[at] of { CheckedReadonlyCall -> true; _ -> false });
+    val case_field_loan <- readonly_call || (source_only && links[at].imported_callable_kind == CheckedProcedure &&
+        (case views[at] of { CheckedArrayCall -> true; _ -> false }));
     val inline_product_loan <- source_only && (case views[at] of {
         CheckedParserWriterCall { val inline_input <-, } -> inline_input;
         CheckedWorkspaceWriterCall -> true;
@@ -3262,7 +3274,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
             };
             if (expected == source_product_loan() && value != argument && names[value].kind != formal_binding() &&
                 !scoped_imported_product_actual(names, facts, cases, at, value, argument,
-                    links[argument].imported_target_readonly == 0u8, readonly_call, inline_product_loan, inline_output))
+                    links[argument].imported_target_readonly == 0u8, case_field_loan, inline_product_loan, inline_output))
                 return unproved_owner();
             if (value != argument) { copy_fact(facts, argument, value) };
             if (links[argument].imported_ref_slot) {

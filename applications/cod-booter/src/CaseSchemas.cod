@@ -110,7 +110,7 @@ export data ConstructorCaseFact =
     StoredProductReference {
         receiver:UInt64, owner_site:UInt64, record:DeclaredType, target:DeclaredType,
     } |
-    StoredProductAlias { input:UInt64, };
+    StoredProductAlias { input:UInt64, formal:UInt64, };
 export array ConstructorCaseFacts[UInt64]:ConstructorCaseFact;
 
 enum LexicalArrayAccess:UInt8 { NoLexicalArray, ReadonlyLexicalArray, WritableLexicalArray, }
@@ -1415,8 +1415,13 @@ func prepare_stored_reference_field(source:const SourceBytes in S, nodes:const E
     if (!inspect_field_selection(nodes, revision, used, site, selection) ||
         (names[selection.receiver].kind != formal_binding() && names[selection.receiver].kind != local_binding()))
         return;
-    val origin <- names[selection.receiver].declaration;
-    if (origin >= selection.receiver) return;
+    val bound <- names[selection.receiver].declaration;
+    if (bound >= selection.receiver) return;
+    val origin <- case facts[bound] of {
+        StoredProductAlias { val formal <-, } -> formal;
+        _ -> bound
+    };
+    if (origin > bound) return;
     ref record = make DeclaredType { kind <- record_type(); defining_module <- 0u64; identity <- no_node() };
     val owner_site <- no_node();
     val readonly <- false;
@@ -2166,10 +2171,20 @@ func prepare_lexical_product_reference(source:const SourceBytes in S, nodes:cons
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
     };
     val shape <- inspect_binding(nodes, revision, at, local.binding, binding);
-    if (input < at && local.declaration_const && shape == BareBinding &&
-        (case facts[input] of { StoredProductReference -> true; _ -> false })) {
-        facts[at] <- make StoredProductAlias { input <- input };
-        return true
+    if (input < at && local.declaration_const && shape == BareBinding) {
+        val origin <- names[input].declaration;
+        val formal <- if (origin < input &&
+            (names[input].kind == formal_binding() || names[input].kind == local_binding())) {
+            case facts[origin] of {
+                ArrayFieldRecordFormal -> origin;
+                StoredProductAlias { val formal <-, } -> formal;
+                _ -> no_node()
+            }
+        } else { no_node() };
+        if (formal != no_node() || (case facts[input] of { StoredProductReference -> true; _ -> false })) {
+            facts[at] <- make StoredProductAlias { input <- input; formal <- formal };
+            return true
+        };
     };
     ref syntax = make ConstructionSites {
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
