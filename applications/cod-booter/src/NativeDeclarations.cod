@@ -1070,7 +1070,7 @@ func check_constructor_arguments(nodes:const ExprNodes in N, names:const NameBin
     };
     ref loan = make HandleLoan { marker <- no_node(); owner <- no_node(); readonly <- false; };
     ref parameter = make ModuleInterfaceRow {
-        object_words <- 0u64; object_offset <- 0u64;
+        object_words <- 0u64; object_offset <- 0u64; declared_c <- false;
         defining_module <- 0u64; declaration <- 0u64; entry_count <- 0u64; owner_count <- 0u64;
         interface_kind <- 0u8; result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8; value_kind <- 0u8;
         type_module <- 0u64; type_identity <- 0u64; owner_role <- no_node(); target_readonly <- 0u8; owner_readonly <- 0u8;
@@ -1532,14 +1532,14 @@ export data SuppliedView =
     ReadonlyByteRead { array_site:UInt64, index:UInt64, formal:UInt64, owner_site:UInt64,
         type_module:UInt64, type_identity:UInt64, } |
     ArraySlotFormal { owner_site:UInt64, type_module:UInt64, type_identity:UInt64, slot:bool,
-        element:ArraySlotElement, element_module:UInt64, element_identity:UInt64, } |
+        element:ArraySlotElement, element_module:UInt64, element_identity:UInt64, c_record:bool, } |
     CheckedArraySlotBody { failures:ByteArrayFailures, } |
     CheckedImportedArraySlotCall { failures:ByteArrayFailures, } |
     IndexedArrayDestination { assignment:UInt64, target:UInt64, index:UInt64, } |
     IndexedArraySource { assignment:UInt64, target:UInt64, index:UInt64, } |
     PreparedArrayConstruction { requested:UInt64, placement:UInt64, length:UInt64, fill:UInt64,
         owner_site:UInt64, type_module:UInt64, type_identity:UInt64, element:ArraySlotElement,
-        element_module:UInt64, element_identity:UInt64, } |
+        element_module:UInt64, element_identity:UInt64, c_record:bool, } |
     EmptySumArrayFill { construction:UInt64, sum:UInt64, arm:UInt64, } |
     PreparedByteFunction { enum_result:bool, completion:ArrayReadCompletion, } |
     PreparedScalarLiteral { kind:UInt8, } |
@@ -1939,6 +1939,17 @@ func slot_element(kind:UInt8) -> ArraySlotElement {
     return (SumArrayElement:ArraySlotElement)
 }
 
+func c_layout_element(aggregate:const AggregateFacts in A, interfaces:const ModuleInterfaces in I,
+    published:UInt64, module:UInt64, identity:UInt64) -> bool where {const owner A, const owner I} {
+    if (module == 0u64) {
+        return identity < intrinsic (len)(aggregate) && aggregate[identity].declared_c &&
+            aggregate[identity].storage == CLayoutBitsRecord
+    };
+    val head <- find_interface(interfaces, published, module, identity);
+    return head != no_node() && interfaces[head].interface_kind == record_type() &&
+        interfaces[head].declared_c && interfaces[head].aggregate_storage == CLayoutBitsRecord
+}
+
 func prepare_array_slot_formal(nodes:const ExprNodes in N, names:const NameBindings in B,
     work:const NameWork in W, selected:const SelectedExports in E, contracts:const ModuleInterfaces in C,
     published:UInt64, aggregate:const AggregateFacts in A, views:SuppliedViews in V, at:UInt64, used:UInt64,
@@ -1964,12 +1975,18 @@ func prepare_array_slot_formal(nodes:const ExprNodes in N, names:const NameBindi
         if (owner_site < used && owner_constraint_syntax(nodes, owner_site) != NotOwnerConstraint) {
             val kind <- describe_slot_array(nodes, names, selected, contracts, published, aggregate,
                 binding.target_type, used, revision, proof);
+            val c_record <- false;
             if (kind == 0u8) {
                 ref element = make DeclaredType { kind <- 0u8; defining_module <- 0u64; identity <- no_node() };
                 if (describe_product_array_element(nodes, names, selected, contracts, published, aggregate,
                     binding.target_type, used, revision, element)) {
                     proof.type_module <- type_module(names, selected, binding.target_type, 0u64);
                     proof.type_identity <- type_identity(names, selected, binding.target_type);
+                    c_record <- c_layout_element(aggregate, contracts, published, element.defining_module, element.identity);
+                    if (c_record) {
+                        proof.element_module <- element.defining_module;
+                        (proof.element_identity <- element.identity):void
+                    };
                     (kind <- record_type()):void
                 }
             };
@@ -1978,7 +1995,8 @@ func prepare_array_slot_formal(nodes:const ExprNodes in N, names:const NameBindi
                 views[at] <- make ArraySlotFormal {
                     owner_site <- owner_site; type_module <- proof.type_module; type_identity <- proof.type_identity;
                     slot <- slot; element <- slot_element(kind);
-                    element_module <- proof.element_module; element_identity <- proof.element_identity
+                    element_module <- proof.element_module; element_identity <- proof.element_identity;
+                    c_record <- c_record
                 };
                 return true
             }
@@ -2139,7 +2157,8 @@ func prepare_source_array_construction(nodes:const ExprNodes in N, names:const N
     views[at] <- make PreparedArrayConstruction {
         requested <- requested; placement <- placement; length <- count.item; fill <- fill.item;
         owner_site <- owner_site; type_module <- proof.type_module; type_identity <- proof.type_identity;
-        element <- slot_element(kind); element_module <- element_module; element_identity <- element_identity
+        element <- slot_element(kind); element_module <- element_module; element_identity <- element_identity;
+        c_record <- kind == record_type() && c_layout_element(aggregate, contracts, published, element_module, element_identity)
     };
     return true
 }
@@ -4231,7 +4250,7 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (operand == no_node()) return;
     ref loan = make HandleLoan { marker <- no_node(); owner <- no_node(); readonly <- false; };
     ref parameter = make ModuleInterfaceRow {
-        object_words <- 0u64; object_offset <- 0u64;
+        object_words <- 0u64; object_offset <- 0u64; declared_c <- false;
         defining_module <- 0u64; declaration <- 0u64; entry_count <- 0u64; owner_count <- 0u64;
         interface_kind <- 0u8; result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8; value_kind <- 0u8;
         type_module <- 0u64; type_identity <- 0u64; owner_role <- no_node(); target_readonly <- 0u8; owner_readonly <- 0u8;
@@ -5587,7 +5606,7 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
             name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
         };
         ref row = make ModuleInterfaceRow {
-            object_words <- 0u64; object_offset <- 0u64;
+            object_words <- 0u64; object_offset <- 0u64; declared_c <- false;
             defining_module <- 0u64; declaration <- 0u64; entry_count <- 0u64; owner_count <- 0u64;
             interface_kind <- 0u8; result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8; value_kind <- 0u8;
             type_module <- 0u64; type_identity <- 0u64; owner_role <- no_node();

@@ -13,7 +13,10 @@ using "./ModuleFrontend.cod" {
     module_completion_failed,
 };
 using "./NativeCommands.cod" { NativeCommands, NativePlan };
-using "./ModuleLowering.cod" lower_native_module;
+using "./ModuleLowering.cod" { lower_native_module, native_unsupported, native_command_capacity };
+using "./ProviderTargetLayout.cod" ABITypeLayouts;
+using "./ProviderRecordLayout.cod" { ABIStorageRows, ABIStorageRow };
+using "./ObjectRecordLayouts.cod" complete_object_c_layouts;
 using "./InitializationChecking.cod" check_native_initialization;
 using "./InitializationReadiness.cod" InitializationResult;
 
@@ -24,12 +27,27 @@ export proc write_bound_commands(nodes:const ExprNodes in N, bindings:const Name
                                    ref var commands:NativeCommands in C, ordinary_capacity:UInt64,
                                    views:const SuppliedViews in H, cases:const ConstructorCaseFacts in H,
                                    layouts:const AggregateFacts in H,
-                                   local_types:const ModuleInterfaces in L, type_prefix:UInt64, module:UInt64, plan:NativePlan in P, report:ModuleBindingResult in R, base:UInt64, entry:bool) -> bool
+                                   local_types:const ModuleInterfaces in L, type_prefix:UInt64, target:const ABITypeLayouts in T,
+                                   first_c_storage:UInt64, module:UInt64, plan:NativePlan in P, report:ModuleBindingResult in R, base:UInt64, entry:bool) -> bool
     where {const owner N, const owner Y, const owner W,
            const owner I, const owner F, const owner K, const owner E,
-           owner C, const owner H, const owner L, owner P, owner R} {
+           owner C, const owner H, const owner L, const owner T, owner P, owner R} {
+    if (first_c_storage != no_node() && type_prefix >= no_node() - interface_count) {
+        plan.diagnostic <- native_command_capacity();
+        return false
+    };
+    ref c_layouts = make ABIStorageRows(
+        if (first_c_storage == no_node()) { 0u64 } else { type_prefix + interface_count },
+        make ABIStorageRow { offset <- 0u64; size <- 0u64; alignment <- 0u64 });
+    val problem <- complete_object_c_layouts(views, facts, interfaces, interface_count, local_types,
+        type_prefix, module, target, first_c_storage, report.frontend.tree.used, c_layouts);
+    if (problem != no_node()) {
+        plan.node <- problem;
+        plan.diagnostic <- native_unsupported();
+        return false
+    };
     if (!lower_native_module(nodes, report.frontend.tree, bindings, work, interfaces, facts, sites, views,
-        cases, layouts, constructions, fields, interface_count, local_types, type_prefix, module,
+        cases, layouts, c_layouts, constructions, fields, interface_count, local_types, type_prefix, module,
         commands, ordinary_capacity, plan, base, entry)) return false;
     ref initialization = make InitializationResult { diagnostic <- 0u8; node <- no_node(); };
     if (!check_native_initialization(commands, plan, initialization)) {

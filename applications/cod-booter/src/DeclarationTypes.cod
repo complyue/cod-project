@@ -925,6 +925,7 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
             interfaces[count].name_first <- syntax_first(nodes, used, name);
             interfaces[count].name_past <- syntax_past(nodes, used, name);
             interfaces[count].aggregate_storage <- storage;
+            interfaces[count].declared_c <- shape == NativeRecord;
             interfaces[count].object_words <- words;
             interfaces[count].exception_schema <- classification;
             return next;

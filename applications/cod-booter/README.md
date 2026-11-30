@@ -413,6 +413,8 @@ The object command also handles readonly named array offers to trailing here bod
 
 The object command also passes readonly packed `UInt8` arrays to fixed C providers through the generated view ABI. Each argument captures its selected base and element count before later operands execute. The view borrows the original backing through the synchronous call. A failed operand skips entry. The linked package probe distinguishes a shared backing, an empty range, the provider's normal status values and an invalid native completion.
 
+The object command lays out arrays of flat `data "C"` records with `bool`, `UInt8` and `UInt64` fields using the measured host ABI. Construction, field access and whole-row transfer use the same checked offsets and padded stride. A readonly C argument lends that backing and its element count through the existing generated view. The linked checks exercise adjacent and trailing byte fields, an overlapping row copy, a failed replacement and the production diagnostic provider. The full diagnostic module still requires ordinary by-value `UInt32` object support.
+
 Both source commands check `HereObjectPlan.cod`. Its formal-order pass uses a syntax query with one writable output for the first formal. The parser storage module completes and publishes the query through the existing array inspector interface. It follows the revision's signature links and uses the existing formal sequence check. The generated C interface is unchanged.
 
 For supported live `here` captures, the seed prepares the selected storage address and actual owner. Reads and writes occur in the callback. Semantic checking applies the initialization rule to each reached read.

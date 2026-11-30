@@ -7,6 +7,7 @@ enum {
     provider_output_io,
     provider_output_memory,
     provider_output_reserved_name,
+    provider_output_target_layout,
 };
 enum { provider_output_stage = 8 };
 

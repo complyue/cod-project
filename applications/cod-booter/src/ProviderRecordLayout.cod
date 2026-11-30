@@ -1,4 +1,9 @@
 using "./ParserStorage.cod" no_node;
+using "./NameResolution.cod" {
+    builtin_u8, builtin_bool, builtin_u32, builtin_u64, builtin_i64, builtin_f32, builtin_f64
+};
+using "./ModuleExportStorage.cod" ModuleInterfaces;
+using "./ProviderTargetLayout.cod" ABITypeLayouts;
 
 export data ABIRecordLayout {
     size:UInt64,
@@ -24,4 +29,41 @@ export func append_layout_field(layout:ABIRecordLayout in L, width:UInt64, align
 
 export func finish_layout(layout:const ABIRecordLayout in L) -> UInt64 where {const owner L} {
     return aligned_offset(layout.size, layout.alignment);
+}
+
+export data ABIStorageRow {
+    offset:UInt64,
+    size:UInt64,
+    alignment:UInt64,
+}
+export array ABIStorageRows[UInt64]:ABIStorageRow;
+
+func scalar_abi_index(kind:UInt8) -> UInt64 {
+    if (kind == builtin_u8() || kind == builtin_bool()) return 0u64;
+    if (kind == builtin_u32()) return 1u64;
+    if (kind == builtin_u64() || kind == builtin_i64()) return 2u64;
+    if (kind == builtin_f32()) return 3u64;
+    if (kind == builtin_f64()) return 4u64;
+    return no_node()
+}
+
+# The caller supplies the bound schema and the destination range. Both
+# provider declarations and object storage use the selected target's layout.
+export func describe_abi_fields(target_layouts:const ABITypeLayouts in L, interfaces:const ModuleInterfaces in G,
+    head:UInt64, layout:ABIRecordLayout in R, fields:ABIStorageRows in F, first:UInt64) -> bool
+    where {const owner L, const owner G, owner R, owner F} {
+    val index <- 0u64;
+    val offset <- no_node();
+    val width <- 0u64;
+    val alignment <- 0u64;
+    for (i in 0u64 .. interfaces[head].entry_count) {
+        index <- scalar_abi_index(interfaces[head + 1u64 + i].value_kind);
+        if (index == no_node()) return false;
+        width <- target_layouts[index].size;
+        alignment <- target_layouts[index].alignment;
+        offset <- append_layout_field(layout, width, alignment);
+        if (offset == no_node() || width == 0u64) return false;
+        fields[first + i] <- make ABIStorageRow { offset <- offset; size <- width; alignment <- alignment }
+    };
+    return true
 }

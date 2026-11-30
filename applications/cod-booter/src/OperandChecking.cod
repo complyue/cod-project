@@ -187,6 +187,7 @@ export data OperandFact {
     case_receipt:UInt64,
     checks_array_bounds:bool,
     byte_place:bool,
+    c_record_storage:bool,
     array_scalar:UInt8,
     array_element_module:UInt64,
     array_element_identity:UInt64,
@@ -391,6 +392,7 @@ func set_fact(facts:OperandFacts in F, at:UInt64, kind:UInt8, reception:UInt8,
     facts[at].case_receipt <- no_node();
     facts[at].checks_array_bounds <- false;
     facts[at].byte_place <- false;
+    facts[at].c_record_storage <- false;
     facts[at].array_scalar <- 0u8;
     facts[at].array_element_module <- 0u64;
     facts[at].array_element_identity <- no_node();
@@ -416,6 +418,7 @@ func copy_fact(facts:OperandFacts in F, destination:UInt64, source:UInt64) -> vo
     facts[destination].identity_module <- facts[source].identity_module;
     facts[destination].array_scalar <- facts[source].array_scalar;
     facts[destination].byte_place <- facts[source].byte_place;
+    facts[destination].c_record_storage <- facts[source].c_record_storage;
     facts[destination].array_element_module <- facts[source].array_element_module;
     facts[destination].array_element_identity <- facts[source].array_element_identity;
     facts[destination].case_receipt <- facts[source].case_receipt;
@@ -743,12 +746,16 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, fac
                 case views[formal] of {
                     ArraySlotFormal {
                         val owner <- owner_site, val module <- type_module, val type <- type_identity,
-                        val aliases_slot <- slot, val element <-, val element_module <-, val element_identity <-,
+                        val aliases_slot <- slot, val element <-, val element_module <-, val element_identity <-, val c_record <-,
                     } -> {
                         if (owner != owner_site || module != facts[formal].identity_module ||
                             type != facts[formal].identity || slot != aliases_slot ||
-                            !valid_array_slot_element(element, element_identity, element_module, used)) return unproved_operand();
+                            (!c_record && !valid_array_slot_element(element, element_identity, element_module, used)))
+                            return unproved_operand();
+                        if (c_record && (element != ProductArrayElement || element_identity == no_node() ||
+                            (element_module == 0u64 && element_identity >= used))) return unproved_operand();
                         facts[formal].array_scalar <- slot_scalar_kind(element);
+                        facts[formal].c_record_storage <- !source_only && c_record;
                         facts[formal].array_element_module <- element_module;
                         (facts[formal].array_element_identity <- element_identity):void;
                         # An ordinary ref formal owns a local reference binding.
@@ -2180,6 +2187,8 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         facts[argument].target_readonly <- facts[formal].target_readonly;
         return record_owner_argument(nodes, facts, owners, formal, facts[operand].owner, argument, invocation)
     };
+    if (!source_only && operand < used && facts[operand].kind == source_product_loan() &&
+        facts[operand].c_record_storage) return unsupported_product_layout();
     if (operand < used && (facts[operand].kind == source_product_loan() ||
         (mixed_aggregate_loan && kind == source_product_loan() && facts[operand].kind == product_kind()))) {
         val forwarded <- names[operand].kind == formal_binding() && facts[operand].identity_module != 0u64;
@@ -2574,7 +2583,8 @@ func check_prepared_native_operand(nodes:const ExprNodes in N, names:const NameB
                         input, module, identity, readonly, used, revision);
                     if (diagnostic != 0u8) return diagnostic;
                     view <- ungrouped(nodes, revision, used, input);
-                    if (has_object_native_call(views, at) && facts[view].array_scalar != scalar_u8())
+                    if (has_object_native_call(views, at) && facts[view].array_scalar != scalar_u8() &&
+                        !facts[view].c_record_storage)
                         return unsupported_imported_call();
                     copy_fact(facts, argument, view)
                 } else {
@@ -3282,6 +3292,7 @@ func scoped_imported_product_actual(names:const NameBindings in B, facts:const O
     cases:const ConstructorCaseFacts in C, at:UInt64, value:UInt64, argument:UInt64, writable:bool,
     case_field_loan:bool, inline_product_loan:bool, inline_output:bool)
     -> bool where {const owner B, const owner F, const owner C} {
+    if (facts[value].c_record_storage) return false;
     if (names[value].kind == local_binding()) {
         val declaration <- names[value].declaration;
         return declaration < value && declaration < intrinsic (len)(cases) &&
@@ -7259,6 +7270,7 @@ func check_inline_product_field(nodes:const ExprNodes in N, facts:OperandFacts i
     } else {
         set_fact(facts, at, field_kind, independent_value(), no_node(), result.identity, 0u8)
     };
+    facts[at].byte_place <- facts[receiver].c_record_storage && (field_kind == scalar_u8() || field_kind == scalar_bool());
     facts[at].identity_module <- result.defining_module;
     return 0u8
 }
@@ -7376,6 +7388,7 @@ func check_indexed_aggregate_element(facts:OperandFacts in F, at:UInt64, array:U
     facts[at].identity_module <- element.defining_module;
     facts[at].selection <- at;
     facts[at].target_readonly <- if (writable) { 0u8 } else { 1u8 };
+    facts[at].c_record_storage <- facts[array].c_record_storage;
     facts[at].checks_array_bounds <- true;
     return 0u8
 }
@@ -8187,7 +8200,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             PreparedArrayConstruction {
                 val requested <-, val placement <-, val length <-, val fill <-, val owner_site <-,
                 val module <- type_module, val identity <- type_identity, val element <-,
-                val element_module <-, val declared_element <- element_identity,
+                val element_module <-, val declared_element <- element_identity, val c_record <-,
             } -> {
                 if (element == ProductArrayElement) {
                     if (declared_element == no_node() || (element_module == 0u64 && declared_element >= used))
@@ -8200,6 +8213,11 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 array_problem <- check_prepared_array_construction(nodes, names, selected, facts, at, used, revision,
                     requested, placement, length, fill, owner_site, module, identity, element, element_module, declared_element);
                 if (!source_only && array_problem == 0u8 && facts[at].allocation_owner != no_node()) {
+                    facts[at].c_record_storage <- c_record;
+                    if (c_record) {
+                        facts[at].array_element_module <- element_module;
+                        (facts[at].array_element_identity <- declared_element):void
+                    };
                     (facts[owner_site].owner_chain <- 0u64):void
                 };
                 return array_problem

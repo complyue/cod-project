@@ -13,7 +13,7 @@ using "./ProviderTypeNames.cod" {
 using "./ProviderNames.cod" provider_member_error;
 using "./ProviderText.cod" { ProviderPreamble, prepare_provider_preamble, write_provider_preamble,
                            write_provider_borrow, finish_provider_header };
-using "./ProviderViews.cod" ABIPrimitiveLayouts;
+using "./ProviderTargetLayout.cod" ABITypeLayouts;
 using "./ProviderEnums.cod" write_provider_enum;
 using "./ProviderConstructors.cod" write_provider_constructor;
 using "./ProviderCalls.cod" {
@@ -223,7 +223,7 @@ export func provider_boundary_error(rows:const ModuleInterfaces in G, spellings:
 }
 
 proc emit_callable(header:StringBuilder in H, stubs:StringBuilder in S,
-                    primitives:const ABIPrimitiveLayouts in L, record_alignment:UInt64, visits:const Visits in G,
+                    target_layouts:const ABITypeLayouts in L, visits:const Visits in G,
                     keys:const SourceBytes in G, spellings:const SourceBytes in G, rows:const ModuleInterfaces in G,
                     prefix:const ProviderPrefixes in R, head:UInt64)
     -> bool where {owner H, owner S, const owner L, const owner G, const owner R} {
@@ -235,16 +235,16 @@ proc emit_callable(header:StringBuilder in H, stubs:StringBuilder in S,
     if (!ready) return false;
     ref name = make String(spelling);
     if (rows[head].has_here != 0u8)
-        return write_provider_here(header, stubs, primitives, record_alignment, name, visits, keys,
+        return write_provider_here(header, stubs, target_layouts, name, visits, keys,
                                    spellings, rows, prefix, head);
     if (rows[head].interface_kind == c_operation() &&
-        !write_provider_call_views(header, stubs, primitives, record_alignment, name, spellings, rows, prefix, head))
+        !write_provider_call_views(header, stubs, target_layouts, name, spellings, rows, prefix, head))
         return false;
     return write_provider_callable(header, stubs, name, visits, keys, spellings, rows, prefix, head);
 }
 
 proc emit_group_adapters(header:StringBuilder in H, stubs:StringBuilder in S,
-                          primitives:const ABIPrimitiveLayouts in L, record_alignment:UInt64, visits:const Visits in G,
+                          target_layouts:const ABITypeLayouts in L, visits:const Visits in G,
                           keys:const SourceBytes in G, spellings:const SourceBytes in G, rows:const ModuleInterfaces in G,
                           prefix:const ProviderPrefixes in R, group:UInt8)
     -> bool where {owner H, owner S, const owner L, const owner G, const owner R} {
@@ -255,7 +255,7 @@ proc emit_group_adapters(header:StringBuilder in H, stubs:StringBuilder in S,
             if (group == c_constructor()) {
                 if (!write_provider_constructor(header, stubs, visits, keys, spellings, rows, prefix, head)) return false;
             } else {
-                if (!emit_callable(header, stubs, primitives, record_alignment, visits, keys, spellings, rows, prefix, head))
+                if (!emit_callable(header, stubs, target_layouts, visits, keys, spellings, rows, prefix, head))
                     return false;
             };
         };
@@ -265,7 +265,7 @@ proc emit_group_adapters(header:StringBuilder in H, stubs:StringBuilder in S,
 }
 
 export proc render_provider_pair(header:StringBuilder in H, stubs:StringBuilder in S,
-                                 primitives:const ABIPrimitiveLayouts in L, record_alignment:UInt64, visits:const Visits in G,
+                                 target_layouts:const ABITypeLayouts in L, visits:const Visits in G,
                                  keys:const SourceBytes in G, spellings:const SourceBytes in G, rows:const ModuleInterfaces in G,
                                  prefix:const ProviderPrefixes in R)
     -> bool where {owner H, owner S, const owner L, const owner G, const owner R} {
@@ -288,7 +288,7 @@ export proc render_provider_pair(header:StringBuilder in H, stubs:StringBuilder 
     };
     if (wrote_borrow) { append(stubs, "\n"); };
     for (group in 0u64 .. 3u64) {
-        if (!emit_group_adapters(header, stubs, primitives, record_alignment, visits, keys, spellings, rows, prefix,
+        if (!emit_group_adapters(header, stubs, target_layouts, visits, keys, spellings, rows, prefix,
                                  native_group(group))) return false;
     };
     finish_provider_header(header);

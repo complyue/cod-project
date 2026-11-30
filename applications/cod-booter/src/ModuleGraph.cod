@@ -1,3 +1,6 @@
+using "./NativeProviderLayout.cod" { ProviderLayout, ProviderLayoutException };
+using "./ProviderTargetLayout.cod" { ABITypeLayouts, ABITypeLayout, host_layout_entries, host_record_alignment, measure_provider_types };
+using "./ObjectRecordLayouts.cod" first_c_storage_operation;
 using "ASCII.cod" ASCII { SPACE, LEFT_PAREN, RIGHT_PAREN, COLON };
 using "./FormattingProcedures.cod" { prepare_formatting_procedures, finish_formatting_procedures };
 using "./ScopedTextChecking.cod" check_scoped_text_requirements;
@@ -17,7 +20,7 @@ using "./PackageDiagnostics.cod" { package_issue, package_delivery_failure, depe
 using "./NativeDiagnostics.cod" {
     DiagnosticDestination, DiagnosticRuns, diagnostic_budget_full,
         report_rejection, report_parse_rejection, report_stored_rejection, report_graph_rejection, report_dependency_note,
-        report_source_open_error, report_scratch_error, report_symbol_rejection,
+        report_source_open_error, report_scratch_error, report_symbol_rejection, report_provider_error,
 };
 using "./SourceStorage.cod" DelimiterLink { OrdinaryToken };
 using "./SourceStorage.cod" { SourceBytes, SourceLines, SourcePosition, Token };
@@ -33,7 +36,7 @@ using "./ParserStorage.cod" SelectionSyntax { SelectionReady };
 using "./ParserStorage.cod" SequenceSyntax { ModuleSequence };
 using "./ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCallablePromise, CProvider };
 using "./ParserStorage.cod" DeclarationSyntax {
-    NominalRecord, NominalSum, ArrayTypeDeclaration, EnumTypeDeclaration, TypeSynonymDeclaration,
+    NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, EnumTypeDeclaration, TypeSynonymDeclaration,
     GenericProductDeclaration, LocalPublication,
     NativeSymbolDeclaration, ReferenceSymbolDeclaration, HandleTypeDeclaration, NamedRegion
 };
@@ -282,7 +285,7 @@ proc reserve_interfaces(ref var rows:ModuleInterfaces in G, used:UInt64, require
     val capacity <- intrinsic (len)(rows);
     if (required <= capacity) return;
     ref next = make ModuleInterfaces(growth_capacity(capacity, required), make ModuleInterfaceRow {
-        object_words <- 0u64; object_offset <- 0u64;
+        object_words <- 0u64; object_offset <- 0u64; declared_c <- false;
         defining_module <- 0u64; declaration <- 0u64; entry_count <- 0u64; owner_count <- 0u64;
         interface_kind <- 0u8; result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8; value_kind <- 0u8;
         type_module <- 0u64; type_identity <- 0u64; owner_role <- no_node();
@@ -817,7 +820,7 @@ func library_declaration(nodes:const ExprNodes in N, tree:const ParseResult in T
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
     };
     val shape <- inspect_declaration(nodes, tree.revision, tree.used, at, declaration);
-    return shape == NominalRecord || shape == NominalSum || shape == ArrayTypeDeclaration ||
+    return shape == NominalRecord || shape == NativeRecord || shape == NominalSum || shape == ArrayTypeDeclaration ||
         shape == GenericProductDeclaration || shape == EnumTypeDeclaration || shape == TypeSynonymDeclaration ||
         shape == LocalPublication || shape == HandleTypeDeclaration || shape == NamedRegion;
 }
@@ -831,7 +834,8 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                         sites:CompletionSites in W, ref var commands:NativeCommands in W, ordinary_capacity:UInt64, views:const SuppliedViews in H,
                         cases:const ConstructorCaseFacts in H, aggregate:const AggregateFacts in H,
                         constructions:const ExceptionConstructionFacts in H, fields:const CaughtFieldUses in H,
-                        local_types:const ModuleInterfaces in L, type_prefix:UInt64, result:ModuleBindingResult in R, keys:const SourceBytes in G,
+                        local_types:const ModuleInterfaces in L, type_prefix:UInt64, target:ABITypeLayouts in G,
+                        result:ModuleBindingResult in R, keys:const SourceBytes in G,
                             key_first:UInt64, key_past:UInt64, run:DiagnosticRuns in G) -> CompilerStatus
     where {const owner S, owner D, owner W, const owner H, const owner L, owner R, owner G} {
     val delivered <- Complete;
@@ -853,9 +857,28 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         (analyze_bound_operands(source, nodes, selected, names, work, interfaces, interface_count,
             progress[0u64].identity, facts, owners, views, cases, result) &&
          analyze_bound_completion(nodes, names, work, facts, views, sites, result));
+    val storage <- if (checked) {
+        first_c_storage_operation(views, facts, result.frontend.tree.used)
+    } else { no_node() };
+    if (storage != no_node() && host_record_alignment(target) == 0u64) {
+        try {
+            own handle layout:ProviderLayout <- make own handle ProviderLayout();
+            if (measure_provider_types(layout, target) == 0u64) {
+                report_provider_error(diagnostic, 6u32);
+                return Rejected
+            }
+        } catch (error:const ProviderLayoutException) {
+            if (error.status == 4u8) {
+                report_scratch_error(diagnostic, 3u32);
+                return ScratchFailed
+            };
+            report_provider_error(diagnostic, 6u32);
+            return Rejected
+        };
+    };
     if (!checked || !write_bound_commands(nodes, names, work, interfaces, interface_count, facts, sites,
         constructions, fields, commands, ordinary_capacity, views, cases, aggregate, local_types, type_prefix,
-        progress[0u64].identity, plan, result, progress[0u64].function_base, progress[0u64].entry != 0u8)) {
+        target, storage, progress[0u64].identity, plan, result, progress[0u64].function_base, progress[0u64].entry != 0u8)) {
         if (result.stage != 0u8) {
             delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic, result.frontend.diagnostic_first,
                              result.frontend.diagnostic_past, result.related_first, keys, key_first, key_past, run);
@@ -1171,7 +1194,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                        published_defaults:const DefaultExportRefs in G, published_default_count:UInt64,
                        published_interfaces:const ModuleInterfaces in G, interface_count:UInt64,
                        keys:const SourceBytes in G, const val key_first:UInt64,
-                       const val key_past:UInt64, const val key_used:UInt64, run:DiagnosticRuns in G) -> CompilerStatus
+                       const val key_past:UInt64, const val key_used:UInt64, target:ABITypeLayouts in G, run:DiagnosticRuns in G) -> CompilerStatus
     where {const owner S, owner D, owner W, const owner B, owner G} {
     const ref nodes = workspace.nodes;
     const ref selected = workspace.selected;
@@ -1238,7 +1261,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         if (delivered != Complete) return delivered;
         return Rejected
     };
-    ref aggregate_facts = make AggregateFacts(used, make AggregateFact { storage <- UnprovedAggregate; words <- 0u64; offset <- 0u64 });
+    ref aggregate_facts = make AggregateFacts(used, make AggregateFact { storage <- UnprovedAggregate; words <- 0u64; offset <- 0u64; declared_c <- false });
     ref views = make SuppliedViews(result.frontend.tree.used, make NoSuppliedView {});
     ref routines = make ScopedRoutineContracts(if (native) { 0u64 } else { result.frontend.tree.used },
         make NoInterfacePayload {});
@@ -1449,7 +1472,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     if (native) {
         val checked_unit <- compile_graph_unit(source, lines, diagnostic, nodes, selected, names,
             work, published_interfaces, interface_count, progress, facts, owners, sites, commands, ordinary_capacity, views, cases, aggregate_facts,
-            constructions, fields, staged_interfaces, native_prefix, result, keys, key_first, key_past, run);
+            constructions, fields, staged_interfaces, native_prefix, target, result, keys, key_first, key_past, run);
         if (checked_unit != Complete) return checked_unit;
     };
     ref publication = make ModulePublication {
@@ -1747,7 +1770,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
                          ref var package_roots:PackageSourceRoots in G,
                          ref var package_paths:SourceBytes in G,
                          revision:UInt64, id:UInt64, const val key_first:UInt64, const val key_past:UInt64,
-                         depth:UInt64, failure:VisitFailure in R, run:DiagnosticRuns in G)
+                         depth:UInt64, failure:VisitFailure in R, target:ABITypeLayouts in G, run:DiagnosticRuns in G)
     -> CompilerStatus
     where {const owner S, const owner P, const owner A, owner D, const owner B, owner G, owner R} {
     failure.rejection <- 0u8;
@@ -1810,7 +1833,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             kind <- 0u8; reception <- 0u8; checked_exception <- 0u8; identity_module <- 0u64;
                 target_readonly <- 0u8; needs_target <- 0u8;
             loans_local_handle <- false; checks_array_bounds <- false;
-            byte_place <- false; array_scalar <- 0u8; array_element_module <- 0u64; array_element_identity <- no_node();
+            byte_place <- false; c_record_storage <- false; array_scalar <- 0u8; array_element_module <- 0u64; array_element_identity <- no_node();
             loans_array_slot <- false; array_slot <- no_node();
             loans_scoped_aggregate <- false; case_receipt <- no_node();
             target_presence <- 0u8; selection <- no_node(); discarded_result <- 0u8; arm_result <- 0u8;
@@ -1874,6 +1897,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         if (parsed != Complete) return parsed;
         const val child_depth <- depth + 1u64;
         const ref dependency_pool = pool;
+        const ref dependency_target = target;
         effect @followDependency(edge:UInt64) -> UInt8 {
             return visit_child(path, entry, opened, diagnostic, purpose, builtin_spellings,
                 builtins,
@@ -1881,7 +1905,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
                 next_revision, exports, defaults, interfaces, spellings, commands, units, literals,
                 export_used, default_used, interface_used, spelling_used, command_used, unit_used, literal_used,
                 function_used, package_ready, package_rows, package_bytes, package_roots,
-                package_paths, key_first, key_past, run)
+                package_paths, key_first, key_past, dependency_target, run)
         };
         val edge_code <- 0u8;
         val dependency <- 0u64;
@@ -1977,7 +2001,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         ref export_uses = make StagedExportUses(publication_capacity, no_node());
         ref checked_selections = make CheckedSelections(selection_capacity, make UnpublishedSelection {});
         ref staged_interfaces = make ModuleInterfaces(staged_interface_capacity, make ModuleInterfaceRow {
-            object_words <- 0u64; object_offset <- 0u64;
+            object_words <- 0u64; object_offset <- 0u64; declared_c <- false;
             defining_module <- 0u64; declaration <- 0u64; entry_count <- 0u64; owner_count <- 0u64;
             interface_kind <- 0u8; result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8; value_kind <- 0u8;
             type_module <- 0u64; type_identity <- 0u64; owner_role <- no_node();
@@ -2021,7 +2045,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             continue bind_graph_module(source, lines, diagnostic, binding_workspace, staged_commands, command_allowance,
                 builtin_spellings, builtins, spellings, exports, spelling_size, export_count,
                 visits, visit_count, units, defaults, default_count, interfaces, interface_count,
-                keys, key_first, key_past, diagnostic_key_used, run)
+                keys, key_first, key_past, diagnostic_key_used, dependency_target, run)
         };
         if (bound != Complete) {
             if (run[0u64].retained > binding_finding) { (failure.finding <- binding_finding):void };
@@ -2098,13 +2122,15 @@ export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDe
         }) in G;
         ref package_paths = make SourceBytes(0u64, 0u8) in G;
         ref failure = make VisitFailure { rejection <- 0u8; finding <- no_node() };
+        ref target = make ABITypeLayouts(if (purpose == (NativeObject:GraphPurpose)) { host_layout_entries() } else { 0u64 },
+            make ABITypeLayout { size <- 0u64; alignment <- 0u64 }) in G;
         return visit_open_revision(opened, path, canonical, diagnostic, purpose, builtin_spellings,
             builtins,
                                    pool, visits, keys, used, key_used, next_revision, exports, defaults, interfaces, spellings,
                                    commands, units, literals, export_used, default_used, interface_used, spelling_used,
                                    command_used, unit_used, literal_used, function_used,
                                    package_ready, package_rows, package_bytes, package_roots,
-                                   package_paths, revision, root, first, key_used, 0u64, failure, run)
+                                   package_paths, revision, root, first, key_used, 0u64, failure, target, run)
     } catch (error:const SourceOpenException) {
         report_source_open_error(diagnostic, error.os_error);
         return SourceOpenFailed;
@@ -2134,7 +2160,7 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
                  package_ready:bool in G, package_rows:UInt64 in G, package_bytes:UInt64 in G,
                  ref var package_roots:PackageSourceRoots in G,
                  ref var package_paths:SourceBytes in G, import_first:UInt64, import_past:UInt64,
-                     run:DiagnosticRuns in G)
+                     target:ABITypeLayouts in G, run:DiagnosticRuns in G)
     -> UInt8 where {const owner P, const owner A, const owner S, owner D, const owner B, owner F,
         owner G} {
     val first <- edges[edge].decoded_first;
@@ -2199,7 +2225,7 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
                                                command_used, unit_used, literal_used, function_used,
                                                package_ready, package_rows, package_bytes,
                                                package_roots, package_paths,
-                                               revision, child_id, key_first, key_used, depth, child_failure, run);
+                                               revision, child_id, key_first, key_used, depth, child_failure, target, run);
             if (compiled != Complete) {
                 if (compiled == ScratchFailed) return 8u8;
                 edges[edge].finding <- child_failure.finding;

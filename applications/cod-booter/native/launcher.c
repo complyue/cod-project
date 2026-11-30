@@ -55,6 +55,7 @@ static const char *provider_error(uint32_t code) {
     case provider_output_io: return "could not publish the generated C provider files";
     case provider_output_memory: return "could not allocate workspace for C provider generation";
     case provider_output_reserved_name: return "provider field uses a reserved C name";
+    case provider_output_target_layout: return "could not establish the target C record layout";
     default: return "C provider generation failed";
     }
 }

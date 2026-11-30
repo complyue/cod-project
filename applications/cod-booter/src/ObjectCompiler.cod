@@ -1,3 +1,4 @@
+using "./NativeProviderLayout.cod" { ProviderLayout, ProviderLayoutException };
 using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter };
 using "./ModuleExportStorage.cod" ByteArrayFailures;
 using "./ModuleExportStorage.cod" ArrayReadCompletion { NoArrayRead };
@@ -32,11 +33,8 @@ using symbol "./NativeLLVM.cod" @llvmSession;
 using "./NativeLLVM.cod" {
     LLVMSession, LLVMOpenException, llvm_construct_units, llvm_verify, llvm_emit_object
 };
-using "./NativeProviderLayout.cod" { ProviderLayout, ProviderLayoutException };
+using "./ProviderTargetLayout.cod" { ABITypeLayouts, ABITypeLayout, host_layout_entries, measure_provider_types };
 using "./NativeProviderOutput.cod" publish_provider_pair;
-using "./ProviderViews.cod" {
-    ABIPrimitiveLayouts, ABIPrimitiveLayout, measure_provider_primitives
-};
 using "./ProviderTypeNames.cod" ProviderPrefixes;
 using "./ProviderRenderer.cod" {
     provider_record_layout_needed, provider_boundary_error, render_provider_pair
@@ -94,11 +92,6 @@ proc write_object(commands:const NativeCommands in G, units:const NativeUnitRows
     }
 }
 
-proc measure_primitives(primitives:ABIPrimitiveLayouts in L) -> UInt64 throws ProviderLayoutException where {owner L} {
-    own handle target:ProviderLayout <- make own handle ProviderLayout();
-    return measure_provider_primitives(target, primitives);
-}
-
 proc finish_provider_pair(here publish() -> UInt64, here report(code:UInt32) -> void) -> CompilerStatus {
     val published <- publish();
     if (published == 0u64) return Complete;
@@ -125,13 +118,17 @@ proc render_providers(here report(code:UInt32) -> void,
         };
         val malformed <- provider_boundary_error(interfaces, spellings, prefix);
         if (malformed != 0u32) { report(malformed); return Rejected; };
-        ref primitives = make ABIPrimitiveLayouts(5u64, make ABIPrimitiveLayout { size <- 0u64; alignment <- 0u64; });
-        val alignment <- if (provider_record_layout_needed(interfaces, interfaces_used)) {
-            measure_primitives(primitives)
-        } else { 0u64 };
+        ref target_layouts = make ABITypeLayouts(host_layout_entries(), make ABITypeLayout { size <- 0u64; alignment <- 0u64 });
+        if (provider_record_layout_needed(interfaces, interfaces_used)) {
+            own handle layout:ProviderLayout <- make own handle ProviderLayout();
+            if (measure_provider_types(layout, target_layouts) == 0u64) {
+                report(2u32);
+                return Rejected
+            }
+        };
         ref header = make StringBuilder();
         ref stubs = make StringBuilder();
-        if (!render_provider_pair(header, stubs, primitives, alignment, visits, keys, spellings, interfaces, prefix)) {
+        if (!render_provider_pair(header, stubs, target_layouts, visits, keys, spellings, interfaces, prefix)) {
             report(2u32);
             return Rejected;
         };
@@ -190,7 +187,7 @@ proc traverse_graph(here finish(commands:const NativeCommands in G, units:const 
         }
     }) in G;
     ref interfaces = make ModuleInterfaces(0u64, make ModuleInterfaceRow {
-        object_words <- 0u64; object_offset <- 0u64;
+        object_words <- 0u64; object_offset <- 0u64; declared_c <- false;
         defining_module <- 0u64; declaration <- 0u64; entry_count <- 0u64; owner_count <- 0u64;
         interface_kind <- 0u8; result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8; value_kind <- 0u8;
         type_module <- 0u64; type_identity <- 0u64; owner_role <- no_node();

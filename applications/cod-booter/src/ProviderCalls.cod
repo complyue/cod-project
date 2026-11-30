@@ -11,7 +11,8 @@ using "./ProviderTypeNames.cod" {
     ProviderPrefixes, find_provider_handle, emit_provider_handle_type,
     emit_provider_bits_type, first_prior_handle_with_role,
 };
-using "./ProviderViews.cod" { ABIPrimitiveLayouts, write_provider_view, emit_provider_scalar_type };
+using "./ProviderTargetLayout.cod" ABITypeLayouts;
+using "./ProviderViews.cod" { write_provider_view, emit_provider_scalar_type };
 using "./ParserStorage.cod" no_node;
 
 enum ArgumentABI:UInt8 { CallInput, ImplementationInput, EntryInput, EntryBodyInput, }
@@ -361,7 +362,7 @@ proc emit_callable_header(name:const String in N, visits:const Visits in G, keys
 }
 
 export proc write_provider_call_views(header:StringBuilder in H, stubs:StringBuilder in S,
-                                      primitives:const ABIPrimitiveLayouts in L, record_alignment:UInt64,
+                                      target_layouts:const ABITypeLayouts in L,
                                       name:const String in N, spellings:const SourceBytes in G, rows:const ModuleInterfaces in G,
                                       prefix:const ProviderPrefixes in R, head:UInt64)
     -> bool where {owner H, owner S, const owner L, const owner N, const owner G, const owner R} {
@@ -375,7 +376,7 @@ export proc write_provider_call_views(header:StringBuilder in H, stubs:StringBui
         if (rows[input].value_kind == array_type()) {
             array_head <- native_argument_array(rows, prefix.interfaces, input);
             if (array_head == no_node() || rows[input].target_readonly == 0u8 ||
-                !write_provider_view(header, stubs, primitives, record_alignment, name, index, true, rows, prefix.interfaces,
+                !write_provider_view(header, stubs, target_layouts, name, index, true, rows, prefix.interfaces,
                                      array_head, spellings, prefix.spellings)) return false;
         };
     };

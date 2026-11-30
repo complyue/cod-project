@@ -769,10 +769,11 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, cod_llvm_allocate_words(state, b), state->word, ""));
       return true;
     case COD_LLVM_OFFSET_ADDRESS: {
-      if (a >= slots || b >= slots || c >= PTRDIFF_MAX / sizeof(uint64_t)) return false;
+      if (a >= slots || b >= slots || d > 1 || c > PTRDIFF_MAX / (d ? 1 : sizeof(uint64_t))) return false;
+      LLVMTypeRef unit = d ? LLVMInt8TypeInContext(state->session->context) : state->word;
       LLVMValueRef base = cod_llvm_read_address(state, b);
       LLVMValueRef offset = cod_llvm_word(state, c);
-      LLVMValueRef address = LLVMBuildGEP2(builder, state->word, base, &offset, 1, "");
+      LLVMValueRef address = LLVMBuildGEP2(builder, unit, base, &offset, 1, "");
       cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, address, state->word, ""));
       return true;
     }
@@ -784,9 +785,10 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
     case COD_LLVM_EXCEPTION_RELEASE:
       return cod_llvm_construct_exception(state, command);
     case COD_LLVM_ADVANCE_BYTES: {
-      if (a >= slots || b >= slots || c >= slots || d) return false;
+      if (a >= slots || b >= slots || c >= slots || d > PTRDIFF_MAX) return false;
       LLVMTypeRef byte = LLVMInt8TypeInContext(state->session->context);
       LLVMValueRef index = cod_llvm_read_word(state, c);
+      if (d > 1) index = LLVMBuildMul(builder, index, cod_llvm_word(state, d), "");
       LLVMValueRef address = LLVMBuildGEP2(builder, byte, cod_llvm_read_address(state, b), &index, 1, "");
       cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, address, state->word, ""));
       return true;
@@ -814,11 +816,11 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       return true;
     }
     case COD_LLVM_LEXICAL_EXTENT: {
-      if (a >= slots || b >= slots || c >= slots || d != 0) return false;
+      if (a >= slots || b >= slots || c >= slots) return false;
       cod_llvm_supply_exception_site(state);
       LLVMTypeRef types[] = {state->pointer, state->word, state->word};
       LLVMValueRef args[] = {
-        cod_llvm_read_address(state, c), cod_llvm_read_word(state, b), cod_llvm_word(state, sizeof(uint64_t))
+        cod_llvm_read_address(state, c), cod_llvm_read_word(state, b), cod_llvm_word(state, d ? d : sizeof(uint64_t))
       };
       LLVMValueRef storage = cod_llvm_runtime_call(state, "cod_lang_lexical_extent_allocate",
           state->pointer, types, args, 3);

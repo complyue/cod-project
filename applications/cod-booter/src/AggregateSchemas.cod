@@ -18,7 +18,7 @@ using "./ModuleExportStorage.cod" {
 
 # Geometry for the private CoD object representation. A zero extent is
 # unavailable. A field row is usable only with its completed enclosing layout.
-export data AggregateFact { storage:AggregateStorage, words:UInt64, offset:UInt64, }
+export data AggregateFact { storage:AggregateStorage, words:UInt64, offset:UInt64, declared_c:bool, }
 export array AggregateFacts[UInt64]:AggregateFact;
 
 enum SchemaKind:UInt8 { NoSchema, ProductSchema, NativeSchema, SumSchema, RegionSchema, }
@@ -145,7 +145,7 @@ func collect_schema_declarations(nodes:const ExprNodes in N, names:const NameBin
                     kind <- if (shape == NativeRecord) { (NativeSchema:SchemaKind) } else { (ProductSchema:SchemaKind) };
                     referent <- !has_exception_parent(nodes, names, at, revision, used);
                     entries <- sites.entries;
-                    private_words <- shape == NominalRecord && sites.parent_type == no_node()
+                    private_words <- sites.parent_type == no_node()
                 }
             }
         }
@@ -379,6 +379,7 @@ func complete_schema(steps:const SchemaSteps in T, cursors:SchemaCursors in C, f
                 return reject_schema(check, schema, false);
             if (cursors[schema].arm == no_node()) {
                 facts[schema].storage <- cursors[schema].storage;
+                facts[schema].declared_c <- cursors[schema].native;
                 if (cursors[schema].object_layout) {
                     (facts[schema].words <- cursors[schema].extent):void
                 };

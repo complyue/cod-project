@@ -1,7 +1,7 @@
 using "./NativeDeclarations.cod" {
     SuppliedViews, prepared_writable_product_formal, describe_byte_array, ArraySlotType,
     published_array_field_header, published_array_field_record,
-    SuppliedView { PreparedArrayConstruction, ArraySlotFormal, IndexedArrayDestination, IndexedArraySource,
+    SuppliedView { PreparedArrayConstruction, ArraySlotFormal, IndexedArrayDestination, IndexedArraySource, ObjectScalarIndex,
         ImportedWorkspaceSumWriterCandidate }, ArraySlotElement { ProductArrayElement, SumArrayElement },
     unsupported_owning_region_result
 };
@@ -2501,8 +2501,10 @@ func prepare_indexed_bits_write(nodes:const ExprNodes in N, names:const NameBind
     ref type = make DeclaredType { kind <- 0u8; defining_module <- 0u64; identity <- no_node() };
     val expected_kind <- if (sum_initializer) { sum_type() } else { record_type() };
     if (!builtin_transfer ||
-        !describe_indexed_case_loan(nodes, names, selected, interfaces, published, assignment.destination,
-            used, revision, expected_kind, ReferenceFormal, loan, type) ||
+        (describe_prepared_bits_element(nodes, names, facts, assignment.destination, used, revision,
+            expected_kind, loan, type) == (NoLexicalArray:LexicalArrayAccess) &&
+         !describe_indexed_case_loan(nodes, names, selected, interfaces, published, assignment.destination,
+            used, revision, expected_kind, ReferenceFormal, loan, type)) ||
         (!sum_initializer && !imported_record && loan.array_module != 0u64)) {
         if (requires_plan) return case_problem(report, assignment.destination, wrong_construction_type());
         return true
@@ -2636,9 +2638,11 @@ func prepare_indexed_product_copy(nodes:const ExprNodes in N, names:const NameBi
     if (names[transfer].kind != 0u8 || names[destination].kind != 0u8 || names[input].kind != 0u8 ||
         (case views[destination] of {
             IndexedArrayDestination { val at <- assignment, } -> at != transfer;
+            ObjectScalarIndex { val writable <-, } -> !writable;
             _ -> true
         }) || (case views[input] of {
             IndexedArraySource { val at <- assignment, } -> at != transfer;
+            ObjectScalarIndex { val writable <-, } -> writable;
             _ -> true
         }) || (case facts[destination] of { NoConstructorCase -> false; _ -> true }) ||
         (case facts[input] of { NoConstructorCase -> false; _ -> true })) return false;
@@ -2661,11 +2665,13 @@ func prepare_indexed_product_copy(nodes:const ExprNodes in N, names:const NameBi
     if (!ordinary && !describe_indexed_case_loan(nodes, names, selected, interfaces, published, input,
         used, revision, record_type(), ReferenceSlotFormal, source, supplied)) return false;
     val formal <- names[source.array].declaration;
+    val object_copy <- case views[input] of { ObjectScalarIndex -> true; _ -> false };
     if (formal >= intrinsic (len)(views) ||
         (case views[formal] of {
             ArraySlotFormal {
-                val slot <-, val element <-, val owner_site <-, val type_module <-, val type_identity <-,
-            } -> slot == ordinary || element != ProductArrayElement || owner_site != source.owner_site ||
+                val slot <-, val element <-, val owner_site <-, val type_module <-, val type_identity <-, val c_record <-,
+            } -> slot == ordinary || element != ProductArrayElement || (object_copy && !c_record) ||
+                owner_site != source.owner_site ||
                 type_module != source.array_module || type_identity != source.array_type;
             _ -> true
         }) || type.identity != supplied.identity || type.defining_module != supplied.defining_module ||
@@ -2840,22 +2846,27 @@ export func needs_constructor_case_plan(nodes:const ExprNodes in N, names:const 
     };
     val type_at <- no_node();
     val product_source <- no_node();
+    val indexed_source <- no_node();
     for (at in 0u64 .. used) {
         if (inspect_region_binding(nodes, revision, used, at, acquisition_site) ||
             (names[at].declaration > at && names[at].declaration < used &&
              inspect_signature(nodes, revision, used, at, signature) == OwningRegionResultClause)) return true;
         type_at <- explicit_value_result_type(nodes, revision, used, at);
         if (type_at < used && names[type_at].kind == sum_type()) return true;
-        if (case views[at] of {
-            IndexedArraySource { val target <-, } -> {
-                product_source <- names[target].declaration;
-                names[target].kind == formal_binding() && product_source < used && (case views[product_source] of {
-                    ArraySlotFormal { val element <-, } -> element == ProductArrayElement;
-                    _ -> false
-                })
-            };
-            _ -> false
-        }) return true;
+        indexed_source <- case views[at] of {
+            IndexedArraySource { val target <-, } -> target;
+            ObjectScalarIndex { val target <-, val writable <-, } ->
+                if (writable) { no_node() } else { target };
+            _ -> no_node()
+        };
+        if (indexed_source < used && names[indexed_source].kind == formal_binding()) {
+            product_source <- names[indexed_source].declaration;
+            if (product_source < used && (case views[product_source] of {
+                ArraySlotFormal { val element <-, val c_record <-, } -> element == ProductArrayElement &&
+                    (c_record || (case views[at] of { IndexedArraySource -> true; _ -> false }));
+                _ -> false
+            })) return true
+        };
         if (inspect_formal(nodes, revision, used, at, formal) == OrdinaryFormal && formal.mode == ReferenceFormal &&
             inspect_binding(nodes, revision, used, formal.binding, binding) == TypedBinding &&
             binding.owner_name < used && binding.target_type < used &&
