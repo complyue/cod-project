@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-30 — Advance the booter object build through named-array growth
+
+<a id="k-booter-object-growth-delivery-20261130"></a>
+**K-BOOTER-OBJECT-GROWTH-DELIVERY-20261130.** The [provider namespace move](https://github.com/complyue/cod-project/commit/9bc55d6b0d7089524a062d1fe7078fe24ac3d163) kept 806 relative import edges, and its linked native rows and scoped writers retained their outputs. [Dormant generic declarations](https://github.com/complyue/cod-project/commit/ab1e69be3aaf18890e8962cabeaee42fda1dd35a) kept their selection identities in emitted units. Independent fixed calls linked and printed 42. Reached generic calls and unknown names in dormant bodies rejected before publication. Both source commands passed on the full compiler at each revision and generated the seed's C pair byte for byte.
+
+The [formatter object implementation](https://github.com/complyue/cod-project/commit/a9f206480fc7084bf913ee771d46d85dd93180b6) linked the unchanged bundled library through renamed `emitStr` and `emitRepr` imports. UTF-8, the maximum UInt64, quoted output and writer restoration matched the seed. Failed indexed preparation skipped the formatter. Failed allocation of a later digit kept the first digit and produced outer `abc` and inner `x4y` through cleanup. A missing writer rejected with prior artifacts intact. The full source commands passed with provider parity. The String overload of `emitRepr` retained its existing source-command limit.
+
+[Named-array slots and placed growth](https://github.com/complyue/cod-project/commit/87467aa211411e28006daab3c4b060ce0d95d652) linked the unedited `NativeCommands.reserve_command_stage` and the original `ModuleIndex` prefix through `reserve_visits`. A prepared loan retained its earlier backing after a later operand rebound the slot. Aliased formals observed one slot. A failed second allocation left the first reserve committed. Failure after an indexed copy began kept the failing reserve's previous backing. Successful sum growth retained the selected payload and the vacant tail. Fixed or temporary slots, a readonly owner and a distinct nominal array preserved prior objects. Both full source commands passed and the C pair matched the default seed. The complete compiler object request preserved its previous object at `ModuleIndex.cod:141:20` on the imported `path_key` here signature.
+
 ## 2026-11-30 — Record delivered seed and booter verification
 
 <a id="k-standalone-seed-sdk-build-20261130"></a>
