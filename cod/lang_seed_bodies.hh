@@ -1429,6 +1429,14 @@ class BodyExtraction {
     }
     if (outline.delayed_defer && regional)
       body.input_placements.emplace(owner, OwnerPlacement::region);
+    if (outline.here && !native_loan) {
+      const auto facts = owner_facts(provider);
+      if (facts.owner_placement(actual) == OwnerPlacement::lexical) {
+        body.input_placements.emplace(owner, OwnerPlacement::lexical);
+        if (!read_only)
+          if (const auto allocator = facts.allocator_for(actual)) outline.allocators.emplace(role, *allocator);
+      }
+    }
     return owner;
   }
 
@@ -1464,7 +1472,8 @@ class BodyExtraction {
       if (local_region) captured_aggregate = OwnerPlacement::region;
       else if ((supplying || direct) && !original.owner) captured_aggregate = OwnerPlacement::lexical;
       else if (placement != supplier_body.input_placements.end() &&
-               (direct || (outlined.handler && placement->second == OwnerPlacement::region)))
+               (direct || (outlined.here && placement->second == OwnerPlacement::lexical) ||
+                (outlined.handler && placement->second == OwnerPlacement::region)))
         captured_aggregate = placement->second;
     }
     const bool direct_aggregate = direct && captured_aggregate.has_value();
@@ -1510,7 +1519,8 @@ class BodyExtraction {
     const bool live_handle_slot = native_lexical_loan && !source.fixed;
     if (live_handle_slot || ((live_view || delayed_ref || live_aggregate_slot) && !source.value_binding)) {
       parameter.caller_place = Parameter::CallerPlace::reference_slot;
-      if (live_handle_slot || outlined.delayed_defer || outlined.handler || feedback_loan || receiving_loan || direct)
+      if (live_handle_slot || outlined.delayed_defer || outlined.handler || feedback_loan || receiving_loan || direct ||
+          (outlined.here && source.type.kind == Type::array))
         parameter.fixed_binding = source.fixed;
     }
     if (captured_aggregate) body.input_placements.emplace(input_owner(role), *captured_aggregate);
@@ -11769,7 +11779,7 @@ class BodyExtraction {
 
     for (size_t id = 0; id < executable; ++id) {
       const auto &body = bodies_[id];
-      if (const auto &outline = body.outline; outline && outline->delayed_defer)
+      if (const auto &outline = body.outline; outline && (outline->delayed_defer || outline->here))
         for (const auto &[role, actual] : outline->allocators)
           if (actual.kind == Allocator::input)
             graph.allocating_callers[{id, role}].emplace_back(outline->supplier, actual.place);
@@ -11944,6 +11954,12 @@ class BodyExtraction {
       supplied->lexical_here = std::move(outline.here_sources);
       for (const auto &owner : std::span(outline.owners).subspan(here->reception.owner_sources.size()))
         supplied->owners.push_back(owner.value());
+      for (const auto role : allocations) {
+        const auto actual = outline.allocators.find(role);
+        expect(actual != outline.allocators.end(), outline.source->at,
+               "supplied here body has no prepared lexical allocator for a required allocation");
+        supplied->allocators.push_back(actual->second);
+      }
       scope.here_reception = std::move(here->reception);
       method.here_group = outline.source->supplied_group;
     } else if (!outline.delayed_defer) {
@@ -12089,7 +12105,7 @@ class BodyExtraction {
     for (size_t i = 0; i < executable; ++i) {
       const auto &body = bodies_[i];
       if (const auto &outline = body.outline) {
-        expect(outline->handler || outline->direct_scope() || outline->delayed_defer ||
+        expect(outline->handler || outline->direct_scope() || outline->delayed_defer || outline->here ||
                completed[i].allocations.empty(), outline->source->at,
                "seed needs an ordinary outlined body without imported allocators");
         seal_outline(program, i, results, completed[i].allocations);

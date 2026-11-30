@@ -1,4 +1,5 @@
 using "./ParserStorage.cod" no_node;
+using "std:exceptions" OutOfMemoryError;
 
 # Compiler-private commands for constructing LLVM functions and basic blocks.
 # Each declaration has one activation body. Declarations let later-built
@@ -14,6 +15,20 @@ export data NativeCommand {
     d:UInt64,
 }
 export array NativeCommands[UInt64]:NativeCommand;
+
+export proc reserve_command_stage(ref var rows:NativeCommands in C, capacity:UInt64) -> bool where {owner C} {
+    if (capacity == no_node()) return false;
+    try {
+        # Array allocation checks the exact native extent before reserving it.
+        ref replacement = make NativeCommands(capacity, make NativeCommand {
+            opcode <- 0u8; a <- 0u64; b <- 0u64; c <- 0u64; d <- 0u64;
+        }) in C;
+        rows = replacement;
+        return true
+    } catch (error:const OutOfMemoryError) {
+        return false
+    }
+}
 
 export data NativeLiteralRange {
     first:UInt64,

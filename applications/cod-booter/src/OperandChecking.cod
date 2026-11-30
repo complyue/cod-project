@@ -3295,11 +3295,11 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
     val readonly_call <- source_only && (case views[at] of { CheckedReadonlyCall -> true; _ -> false });
     val case_field_loan <- readonly_call || (source_only && links[at].imported_callable_kind == CheckedProcedure &&
         (case views[at] of { CheckedArrayCall -> true; _ -> false }));
-    val inline_product_loan <- source_only && (case views[at] of {
+    val inline_product_loan <- source_only && (slot_call || (case views[at] of {
         CheckedParserWriterCall { val inline_input <-, } -> inline_input;
         CheckedWorkspaceWriterCall -> true;
         _ -> false
-    });
+    }));
     val writes_inline_product <- source_only && (case views[at] of {
         ImportedProductWriter -> true;
         CheckedParserWriterCall -> true;
@@ -4501,6 +4501,7 @@ func checked_array_slot_call_past(contracts:const ModuleInterfaces in I, publish
     val mode <- ValueFormal;
     val role <- no_node();
     val kind <- 0u8;
+    val writable_record <- false;
     for (position in 0u64 .. arity) {
         row <- first + position;
         mode <- contracts[row].field_mode;
@@ -4532,9 +4533,11 @@ func checked_array_slot_call_past(contracts:const ModuleInterfaces in I, publish
                         if (!has_nominal_identity(contracts[row])) return no_node()
                     } else {
                         if (kind == record_type()) {
+                            writable_record <- result == builtin_bool() && contracts[row].target_readonly == 0u8 &&
+                                contracts[row].owner_readonly == 0u8;
                             if (!published_array_field_record(contracts, published,
                                     contracts[row].type_module, contracts[row].type_identity) &&
-                                (!checked_readonly_loan_row(contracts[row], kind, role) ||
+                                ((!writable_record && !checked_readonly_loan_row(contracts[row], kind, role)) ||
                                  !published_bits_record(contracts, published, row))) return no_node()
                         } else {
                             if (kind != builtin_u64() && kind != builtin_u8() && kind != builtin_bool())
@@ -5236,7 +5239,7 @@ func interface_scalar(kind:UInt8) -> UInt8 {
 func stage_array_slot_parameters(nodes:const ExprNodes in N, links:const NameWork in L,
     facts:const OperandFacts in F, cases:const ConstructorCaseFacts in C,
     contracts:ModuleInterfaces in I, header:UInt64, module:UInt64,
-    definition:UInt64, first:UInt64, used:UInt64, revision:UInt64, owner_count:UInt64 in R) -> UInt64
+    definition:UInt64, first:UInt64, used:UInt64, revision:UInt64, boolean_result:bool, owner_count:UInt64 in R) -> UInt64
     where {const owner N, const owner L, const owner F, const owner C, owner I, owner R} {
     owner_count <- 0u64;
     ref syntax = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
@@ -5284,7 +5287,14 @@ func stage_array_slot_parameters(nodes:const ExprNodes in N, links:const NameWor
                     } else {
                         if (loan == source_product_loan() || loan == product_kind()) {
                             if (!(formal < intrinsic (len)(cases) &&
-                                  (case cases[formal] of { ArrayFieldRecordFormal -> true; _ -> false })) &&
+                                  (case cases[formal] of {
+                                      ArrayFieldRecordFormal -> true;
+                                      InlineProductFormal -> boolean_result && facts[formal].target_readonly == 0u8 &&
+                                          owner_constraint_syntax(nodes, facts[formal].owner) == WritableOwnerConstraint;
+                                      WritableLocalProductFormal -> boolean_result &&
+                                          owner_constraint_syntax(nodes, facts[formal].owner) == WritableOwnerConstraint;
+                                      _ -> false
+                                  })) &&
                                 (facts[formal].target_readonly == 0u8 ||
                                  owner_constraint_syntax(nodes, facts[formal].owner) != ReadonlyOwnerConstraint))
                                 return no_node();
@@ -5356,7 +5366,7 @@ export func append_array_slot_interfaces(nodes:const ExprNodes in N, names:const
                             return no_node()
                         };
                         past <- stage_array_slot_parameters(nodes, links, facts, cases, contracts, count,
-                            module, definition, first, used, revision, owner_count);
+                            module, definition, first, used, revision, result == builtin_bool(), owner_count);
                         if (past == no_node()) {
                             operand_problem(report, definition, unsupported_imported_call());
                             return no_node()

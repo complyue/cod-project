@@ -7,7 +7,7 @@ using "./ModuleExportStorage.cod" {
 using "./DeclarationTypes.cod" DeclaredType;
 using "./NameResolution.cod" { NameWork, record_type };
 using "./NativeDeclarations.cod" { SuppliedViews, SuppliedView { PreparedArrayConstruction, ObjectScalarIndex }, ArraySlotElement { ProductArrayElement, SumArrayElement } };
-using "./OperandChecking.cod" { OperandFacts, scalar_kind, never_result };
+using "./OperandChecking.cod" { OperandFacts, scalar_kind, never_result, independent_product_bits, independent_sum_bits };
 using "./CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
         NoConstructorCase, CaseSumFormal, InlineProductFormal, WritableLocalProductFormal, DirectCaseSubject, FieldLoanCaseSubject, CaseConstructor,
@@ -28,8 +28,8 @@ export data ObjectAggregateOperation =
     ConstructWordArray { length:UInt64, fill:UInt64, words:UInt64, layout:UInt64, } |
     IndexWordArray { array:UInt64, index:UInt64, words:UInt64, } |
     ReplaceBits { destination:UInt64, input:UInt64, words:UInt64, layout:UInt64, } |
-    CopyProduct { first:UInt64, past:UInt64, } |
-    CopySum { first:UInt64, past:UInt64, } |
+    CopyProduct { first:UInt64, past:UInt64, commands:UInt64, } |
+    CopySum { first:UInt64, past:UInt64, commands:UInt64, } |
     CopyAlternative { first:UInt64, past:UInt64, } |
     CopyField { offset:UInt64, nested:UInt64, };
 export array ObjectAggregateSites[UInt64]:ObjectAggregateOperation;
@@ -122,6 +122,79 @@ func collect_copy_fields(table:const ModuleInterfaces in K, first:UInt64, past:U
     return true
 }
 
+func add_commands(left:UInt64, right:UInt64) -> UInt64 {
+    if (right >= no_node() - left) return no_node();
+    return left + right
+}
+
+func copy_command_count(plans:const ObjectAggregateSites in P, layout:UInt64) -> UInt64 where {const owner P} {
+    if (layout == no_node()) return 0u64;
+    return case plans[layout] of {
+        CopyProduct { val commands <-, } -> commands;
+        CopySum { val commands <-, } -> commands;
+        _ -> no_node()
+    }
+}
+
+func copy_field_commands(plans:const ObjectAggregateSites in P, first:UInt64, past:UInt64) -> UInt64
+    where {const owner P} {
+    val commands <- 0u64;
+    val transfer <- 0u64;
+    for (at in first .. past) {
+        case plans[at] of {
+            CopyField { val nested <-, } -> {
+                # Two address projections, then scalar load/store or a nested copy.
+                transfer <- if (nested == no_node()) { 2u64 } else { copy_command_count(plans, nested) };
+                (commands <- add_commands(commands, add_commands(2u64, transfer))):void
+            };
+            _ -> { return no_node() }
+        }
+    };
+    return commands
+}
+
+export func aggregate_copy_needs_snapshot(kind:UInt8) -> bool {
+    return kind != independent_product_bits() && kind != independent_sum_bits()
+}
+
+# A recipe may be reused, but each bound operation that emits it needs space.
+# A lowered loop contributes its body once, irrespective of its runtime extent.
+export func object_command_capacity(plans:const ObjectAggregateSites in P, facts:const OperandFacts in F,
+    sites:UInt64, ordinary:UInt64) -> UInt64 where {const owner P, const owner F} {
+    val commands <- ordinary;
+    val copy <- 0u64;
+    for (at in 0u64 .. sites) {
+        case plans[at] of {
+            InitializeBitsField { val layout <-, } -> {
+                (commands <- add_commands(commands, copy_command_count(plans, layout))):void
+            };
+            ReceiveBitsField { val layout <-, } -> {
+                if (layout != no_node()) {
+                    (commands <- add_commands(commands, add_commands(1u64, copy_command_count(plans, layout)))):void
+                }
+            };
+            ConstructWordArray { val fill <-, val layout <-, } -> {
+                if (layout != no_node()) {
+                    copy <- copy_command_count(plans, layout);
+                    commands <- add_commands(commands, copy);
+                    if (aggregate_copy_needs_snapshot(facts[fill].kind)) {
+                        (commands <- add_commands(commands, add_commands(1u64, copy))):void
+                    }
+                }
+            };
+            ReplaceBits { val input <-, val layout <-, } -> {
+                copy <- copy_command_count(plans, layout);
+                commands <- add_commands(commands, copy);
+                if (aggregate_copy_needs_snapshot(facts[input].kind)) {
+                    (commands <- add_commands(commands, add_commands(1u64, copy))):void
+                }
+            };
+            _ -> {}
+        }
+    };
+    return commands
+}
+
 # Inline cycles were already rejected by aggregate schema completion. A
 # completed recipe is shared by all uses of its defining nominal layout.
 func complete_copy_layout(kind:UInt8, module:UInt64, declaration:UInt64, table:const ModuleInterfaces in K,
@@ -137,13 +210,17 @@ func complete_copy_layout(kind:UInt8, module:UInt64, declaration:UInt64, table:c
     val past <- first + table[header].entry_count;
     if (kind == record_type()) {
         if (!collect_copy_fields(table, first, past, base, interfaces, local_types, prefixes, plans)) return no_node();
-        plans[layout] <- make CopyProduct { first <- base + first; past <- base + past };
+        val product_commands <- copy_field_commands(plans, base + first, base + past);
+        plans[layout] <- make CopyProduct { first <- base + first; past <- base + past; commands <- product_commands };
         return layout
     };
     if (kind != sum_type()) return no_node();
     val constructor <- no_node();
     val field <- no_node();
     val field_past <- no_node();
+    # Load/store the tag and position the join. Every alternative jumps to
+    # the join, with a branch and two block markers for each nonfinal test.
+    val commands <- 3u64;
     for (alternative in first .. past) {
         constructor <- checked_sum_constructor(table, prefix, header, alternative);
         if (constructor == no_node()) return no_node();
@@ -151,9 +228,11 @@ func complete_copy_layout(kind:UInt8, module:UInt64, declaration:UInt64, table:c
         field_past <- field + table[constructor].entry_count;
         if (!collect_copy_fields(table, field, field_past, base, interfaces, local_types, prefixes, plans))
             return no_node();
-        plans[base + alternative] <- make CopyAlternative { first <- base + field; past <- base + field_past }
+        plans[base + alternative] <- make CopyAlternative { first <- base + field; past <- base + field_past };
+        commands <- add_commands(commands, if (alternative + 1u64 < past) { 4u64 } else { 1u64 });
+        commands <- add_commands(commands, copy_field_commands(plans, base + field, base + field_past))
     };
-    plans[layout] <- make CopySum { first <- base + first; past <- base + past };
+    plans[layout] <- make CopySum { first <- base + first; past <- base + past; commands <- commands };
     return layout
 }
 

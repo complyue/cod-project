@@ -1029,7 +1029,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
                 return unproved_deferred_error();
             val supplier <- sites[at].supplied_body;
             # A synchronous single-brace body uses the supplying call's completion context.
-            if (supplier != no_node() && (handle_or_slot || !prepared_synchronous_group(views, supplier)))
+            if (supplier != no_node() && (facts[at].loans_local_handle || !prepared_synchronous_group(views, supplier)))
                 return unproved_deferred_error()
         };
         val declaration <- sites[facts[at].call_definition].throws_clause;

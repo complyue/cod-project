@@ -1465,9 +1465,11 @@ class LLVMEmission {
     }
     for (size_t i = 0; i < body.owners.size(); ++i)
       b_.CreateStore(owner_identity(body.owners[i], at), b_.CreateStructGEP(entry.activation, activation, entry.group + body.places.size() + i));
-    const auto here_begin = entry.group + body.places.size() + body.owners.size();
-    for (size_t i = 0; i < body.lexical_here.size(); ++i)
-      b_.CreateStore(here_arguments_.at(body.lexical_here[i]), b_.CreateStructGEP(entry.activation, activation, here_begin + i));
+    auto next_capture = entry.group + body.places.size() + body.owners.size();
+    for (const auto &allocator : body.allocators)
+      b_.CreateStore(allocation_capability(allocator), b_.CreateStructGEP(entry.activation, activation, next_capture++));
+    for (const auto input : body.lexical_here)
+      b_.CreateStore(here_arguments_.at(input), b_.CreateStructGEP(entry.activation, activation, next_capture++));
     for (const auto *site : instance.delayed_group_sites) {
       const auto &action = *instance.operations.at(site).delayed_supplier_defer;
       const auto &field = entry.delayed_actions.at(action.instance);
@@ -5439,6 +5441,7 @@ class LLVMEmission {
     if (method.here_group) fields.push_back(here_transfer_);
     fields.insert(fields.end(), places, scalar_);
     fields.insert(fields.end(), layout.owners - handed_owners, b_.getPtrTy());
+    fields.insert(fields.end(), layout.allocation_owners.size(), allocation_capability_);
     fields.insert(fields.end(), layout.lexical_here, here_);
     std::map<size_t, DelayedDeferEntry> delayed_actions;
     for (const auto *site : instance.delayed_group_sites) {
@@ -5484,10 +5487,12 @@ class LLVMEmission {
         prepared.push_back(body.CreateLoad(b_.getPtrTy(), body.CreateStructGEP(activation, borrowed, field)));
       }
     }
+    auto next_capture = layout.here_group + places + layout.owners - handed_owners;
+    for (size_t i = 0; i < layout.allocation_owners.size(); ++i)
+      prepared.push_back(body.CreateLoad(allocation_capability_, body.CreateStructGEP(activation, borrowed, next_capture++)));
     if (layout.aggregate_destination) prepared.push_back(entry->getArg(offered + offered_owners + 1));
-    const auto here_begin = layout.here_group + places + layout.owners - handed_owners;
     for (size_t i = 0; i < layout.lexical_here; ++i)
-      prepared.push_back(body.CreateLoad(here_, body.CreateStructGEP(activation, borrowed, here_begin + i)));
+      prepared.push_back(body.CreateLoad(here_, body.CreateStructGEP(activation, borrowed, next_capture++)));
     if (layout.here_group) prepared.push_back(borrowed);
     auto *result = body.CreateCall(methods_.at(instance.method), prepared);
     if (!layout.here_group) { body.CreateRet(result); return; }
@@ -5863,11 +5868,16 @@ public:
       return std::ranges::any_of(operations, [](const auto &operation) {
         const auto &fact = operation.second;
         using Allocator = CheckedOperation::OwnerAllocator;
+        const auto lexical = [](const auto &allocator) { return allocator.kind == Allocator::lexical; };
+        const auto supplied_lexical = [&](const auto &argument) {
+          const auto *supplied = std::get_if<CheckedOperation::SuppliedHere>(&argument);
+          return supplied && std::ranges::any_of(supplied->allocators, lexical);
+        };
         return (fact.text_allocation && !fact.regional_storage) || fact.here_materialization_owner ||
             (fact.extent_allocator && fact.extent_allocator->kind == Allocator::lexical) ||
             (fact.lexical_row_allocator && fact.lexical_row_allocator->kind == Allocator::lexical) ||
-            (fact.delayed_supplier_defer && std::ranges::any_of(fact.delayed_supplier_defer->allocators,
-                [](const auto &allocator) { return allocator.kind == Allocator::lexical; }));
+            (fact.delayed_supplier_defer && std::ranges::any_of(fact.delayed_supplier_defer->allocators, lexical)) ||
+            std::ranges::any_of(fact.here_arguments, supplied_lexical);
       });
     };
     owns_lexical_allocations_ = std::ranges::any_of(program.instances, [&](const auto &instance) {

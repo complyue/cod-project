@@ -137,7 +137,7 @@ using "./ModuleIndex.cod" {
     VisitSlot { StructuralOnly }, ModuleSelectionRanges, CanonicalKeyRange, published_module_key, checked_module_selections,
     VisitObject { NoVisitObject, CompletedVisitObject },
 };
-using "./ModuleLowering.cod" native_unsupported;
+using "./ModuleLowering.cod" { native_unsupported, command_workspace_unavailable };
 using "./ScalarObjectProof.cod" {
     primitive_definition_namespace, primitive_receiver_namespace, mark_scalar_bodies,
     ObjectPrefixes, prepare_object_callables, publish_callable_views
@@ -681,7 +681,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                         interfaces:const ModuleInterfaces in G, interface_count:UInt64,
                         progress:ModuleProgressRows in W, facts:OperandFacts in W,
                             owners:CallOwners in W,
-                        sites:CompletionSites in W, commands:NativeCommands in W, views:const SuppliedViews in H,
+                        sites:CompletionSites in W, ref var commands:NativeCommands in W, ordinary_capacity:UInt64, views:const SuppliedViews in H,
                         cases:const ConstructorCaseFacts in H, aggregate:const AggregateFacts in H,
                         local_types:const ModuleInterfaces in L, type_prefix:UInt64, result:ModuleBindingResult in R, keys:const SourceBytes in G,
                             key_first:UInt64, key_past:UInt64, run:DiagnosticRuns in G) -> CompilerStatus
@@ -701,7 +701,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         used <- 0u64; functions <- 0u64; function_base <- 0u64; labels <- 0u64; slots <- 0u64; diagnostic <- 0u8; node <- no_node();
         initialization_notes <- false; initialization_obligations <- false;
     };
-    if (!compile_bound_commands(source, nodes, selected, names, work, interfaces, interface_count, facts, owners, sites, commands,
+    if (!compile_bound_commands(source, nodes, selected, names, work, interfaces, interface_count, facts, owners, sites, commands, ordinary_capacity,
                                  views, cases, aggregate, local_types, type_prefix, progress[0u64].identity,
                                  plan, result, progress[0u64].function_base, progress[0u64].entry != 0u8)) {
         if (result.stage != 0u8) {
@@ -710,6 +710,10 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
             if (delivered != Complete) return delivered;
             if (rejected_unsupported_declaration(result)) return FormUnsupported;
             return Rejected;
+        };
+        if (plan.diagnostic == command_workspace_unavailable()) {
+            report_scratch_error(diagnostic, 3u32);
+            return ScratchFailed
         };
         val first <- if (plan.node == no_node()) { no_node() } else { (syntax_first(nodes, result.frontend.tree.used, plan.node)) };
         val past <- if (plan.node == no_node()) { no_node() } else { (syntax_past(nodes, result.frontend.tree.used, plan.node)) };
@@ -953,7 +957,6 @@ data ModuleBindingWorkspace {
     const ref facts:OperandFacts,
     const ref owners:CallOwners,
     const ref sites:CompletionSites,
-    const ref commands:NativeCommands,
 }
 
 # Collect the actual construction sites and their already bound lexical
@@ -1011,6 +1014,7 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
 
 proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in S,
                        handle diagnostic:DiagnosticDestination in D, workspace:ModuleBindingWorkspace in W,
+                       ref var commands:NativeCommands in W, ordinary_capacity:UInt64,
                        catalog_spellings:const SourceBytes in B, catalog_exports:const ModuleExports in B,
                        spellings:const SourceBytes in G, published:const ModuleExports in G, spelling_size:UInt64, export_count:UInt64,
                        visits:const Visits in G, visit_count:UInt64, units:const NativeUnitRows in G,
@@ -1035,7 +1039,6 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     const ref facts = workspace.facts;
     const ref owners = workspace.owners;
     const ref sites = workspace.sites;
-    const ref commands = workspace.commands;
     val delivered <- Complete;
     ref result = make ModuleBindingResult {
         frontend <- make FrontendResult {
@@ -1278,7 +1281,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             return ScratchFailed
         };
         val checked_unit <- compile_graph_unit(source, lines, diagnostic, nodes, selected, names,
-            work, published_interfaces, interface_count, progress, facts, owners, sites, commands, views, cases, aggregate_facts,
+            work, published_interfaces, interface_count, progress, facts, owners, sites, commands, ordinary_capacity, views, cases, aggregate_facts,
             staged_interfaces, native_prefix, result, keys, key_first, key_past, run);
         if (checked_unit != Complete) return checked_unit;
     };
@@ -1665,9 +1668,10 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             destination <- no_node(); cleanup_first <- no_node(); cleanup_stop <- no_node(); registration <- no_node();
             previous_defer <- no_node(); last_defer <- no_node(); replacing_try <- no_node();
         });
-        ref staged_commands = make NativeCommands(workspaces[0u64].plan.commands, make NativeCommand {
+        ref staged_commands = make NativeCommands(0u64, make NativeCommand {
             opcode <- 0u8; a <- 0u64; b <- 0u64; c <- 0u64; d <- 0u64;
         });
+        const val command_allowance <- workspaces[0u64].plan.commands;
         ref edges = make DependencyEdges(capacity, make DependencyEdge {
             finding <- no_node(); owns_finding <- false;
             site <- 0u64; path <- no_node(); mode <- UseResource;
@@ -1837,10 +1841,10 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             staged = staged; export_names = export_names; export_uses = export_uses; defaults = staged_defaults;
             checked_selections = checked_selections; callable_uses = callable_uses; object_prefixes = object_prefixes;
             progress = progress; staged_interfaces = staged_interfaces; facts = facts;
-            owners = owners; sites = sites; commands = staged_commands;
+            owners = owners; sites = sites;
         };
         val bound <- with_source(opened) (source, lines) => {
-            continue bind_graph_module(source, lines, diagnostic, binding_workspace,
+            continue bind_graph_module(source, lines, diagnostic, binding_workspace, staged_commands, command_allowance,
                 builtin_spellings, builtins, spellings, exports, spelling_size, export_count,
                 visits, visit_count, units, defaults, default_count, interfaces, interface_count,
                 keys, key_first, key_past, diagnostic_key_used, run)

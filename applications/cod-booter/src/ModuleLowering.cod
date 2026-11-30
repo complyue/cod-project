@@ -1,6 +1,7 @@
 using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./AggregateObjectPlan.cod" {
-    ObjectAggregateSites, prepare_object_aggregates, ObjectAggregateOperation {
+    ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
+    ObjectAggregateOperation {
         NoObjectAggregateOperation, ConstructBits, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
         ProjectBitsField, ConstructWordArray, IndexWordArray, ReplaceBits, CopyProduct, CopySum, CopyAlternative, CopyField
     }
@@ -84,7 +85,7 @@ using "./ModuleExports.cod" {
     out_of_memory_identity, index_out_of_bounds_identity, type_assertion_failed_identity, assertion_failed_identity, text_byte_export,
 };
 using "./NativeCommands.cod" {
-    NativeCommands, NativePlan, declare_function, begin_function, position_block, jump,
+    NativeCommands, reserve_command_stage, NativePlan, declare_function, begin_function, position_block, jump,
     branch_equal, branch_catchable, write_flow_flag, branch_on_flow_flag, unbind_local,
     bind_local, use_local, compare_words, word_constant, copy_word, place_address, load_target,
     store_target, checked_add, checked_multiply, checked_subtract, checked_divide,
@@ -136,6 +137,7 @@ export func native_unsupported() -> UInt8 { return 1u8; }
 export func native_command_capacity() -> UInt8 { return 2u8; }
 export func invalid_native_module() -> UInt8 { return 3u8; }
 export func unproved_callable_completion() -> UInt8 { return 4u8; }
+export func command_workspace_unavailable() -> UInt8 { return 5u8; }
 
 func command(code:NativeCommands in C, plan:NativePlan in P, opcode:UInt8,
              a:UInt64, b:UInt64, c:UInt64, d:UInt64) -> void where {owner C, owner P} {
@@ -1717,7 +1719,7 @@ func lower_word_array(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     if (!state.live || plan.diagnostic != 0u8) return;
     val fill_value <- slot(fill);
-    if (layout != no_node() && facts[fill].kind != independent_product_bits() && facts[fill].kind != independent_sum_bits()) {
+    if (layout != no_node() && aggregate_copy_needs_snapshot(facts[fill].kind)) {
         fill_value <- new_slot(plan);
         emit(code, plan, allocate_words(), fill_value, words);
         copy_active_bits(code, plan, state, fill_value, slot(fill), layout)
@@ -1806,7 +1808,7 @@ func lower_bits_replacement(nodes:const ExprNodes in N, names:const NameBindings
     if (!state.live || plan.diagnostic != 0u8) return;
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
     if (!state.live || plan.diagnostic != 0u8) return;
-    if (facts[input].kind == independent_product_bits() || facts[input].kind == independent_sum_bits()) {
+    if (!aggregate_copy_needs_snapshot(facts[input].kind)) {
         copy_active_bits(code, plan, state, slot(destination), slot(input), layout);
         return
     };
@@ -2963,12 +2965,12 @@ func module_command_supported(names:const NameBindings in B, sites:const Complet
 
 # Consume one successful checked revision. The caller may publish commands
 # to LLVM only when this operation succeeds.
-export func lower_native_module(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B,
+export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B,
                                 links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
                                 views:const SuppliedViews in V, cases:const ConstructorCaseFacts in V,
                                 layouts:const AggregateFacts in V, published:UInt64, local_types:const ModuleInterfaces in K,
                                 type_prefix:UInt64, module:UInt64,
-                                code:NativeCommands in C, plan:NativePlan in P, base:UInt64, entry:bool) -> bool
+                                ref var code:NativeCommands in C, ordinary_capacity:UInt64, plan:NativePlan in P, base:UInt64, entry:bool) -> bool
     where {const owner N, const owner T, const owner B, const owner L, const owner EC, const owner F, const owner S,
         const owner V, const owner K, owner C, owner P} {
     plan.used <- 0u64;
@@ -3014,6 +3016,11 @@ export func lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
     if (unsupported_aggregate != no_node()) {
         plan.node <- unsupported_aggregate;
         plan.diagnostic <- native_unsupported();
+        return false
+    };
+    val command_capacity <- object_command_capacity(aggregates, facts, object_sites, ordinary_capacity);
+    if (!reserve_command_stage(code, command_capacity)) {
+        plan.diagnostic <- command_workspace_unavailable();
         return false
     };
     const ref state = make LoweringState {
