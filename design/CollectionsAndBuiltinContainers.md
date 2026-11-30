@@ -1,8 +1,10 @@
 # Collections and builtin containers
 
-Design revision 24 · 2026-11-30 · Source design draft
+Design revision 25 · 2026-11-30 · Source design draft
 
 ## Design authority
+
+At r25 [D-14-REUSE-POLICY](DesignAuthorityRegistry.md#d-14-reuse-policy) applies P-590 to the storage a collection can offer. The r24 detached pop and live lookup guarantees continue. [User decision](../CHANGELOG.md#h-intrinsic-reuse-policy-20261130)
 
 At r24 the [builtin array inventory](#builtin-containers-and-related-forms) makes the one-dimensional limit explicit. The [two-receiver example](#multidimensional-subscript-overloads) applies the existing library array policy and typed subscript rules of D-30r23. P-758/P-759 and P-766/P-767 are continued for library-defined axes and layout, dispatch, operand order, access and actual owners. [User clarification](../CHANGELOG.md#h-builtin-array-rank-20261130)
 
@@ -73,6 +75,8 @@ Deque pop and map lookup return a nullable pointer to **item storage**. Empty or
 - **Deque pop.** The result borrows the detached slot. After popping 7, pushing and popping 13 leaves the first slot at 7. This guarantee covers the immediate slot value. Objects reached through a field retain their ordinary mutation semantics.
 
 If an admitted record contains a pointer field, lookup selects the record. A caller that separately binds that field while it selects A keeps A even if the field subsequently selects B. The field follows ordinary [reference binding](CallableViewsAndCaptures.md#declared-place-aliases). Every returned reference remains subject to its [actual owner’s lifetime](RegionalOwnership.md#intrinsic-region-ownership-versus-intra-region-library-policy). The first implementation can leave the removed node in its region. The later intra-region memory manager and library work will establish reuse criteria.
+
+The [intrinsic reuse field list](RegionalOwnership.md#intrinsic-field-selection-for-reuse) must preserve those guarantees. For a linked deque a walk from the live front can follow forward links. A popped node has already been unlinked. Its detached item slot remains available to the caller when the live deque is offered for reuse. A map lookup still supplies its documented live slot, and a caller needing a snapshot copies the value.
 
 ## Public hash result
 

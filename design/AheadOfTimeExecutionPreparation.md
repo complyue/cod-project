@@ -1,6 +1,6 @@
 # Ahead-of-time execution preparation and runtime micro-dispatch
 
-Design revision: 39 · Recorded: 2026-11-25 America/Los_Angeles · Status: AOT execution-preparation behavior and native-coverage contract; bounded experimental evidence; permanent mechanisms retain their separate review scopes.
+Design revision: 40 · Recorded: 2026-11-30 America/Los_Angeles · Status: AOT execution-preparation behavior and native-coverage contract; bounded experimental evidence; permanent mechanisms retain their separate review scopes.
 
 The ordinary `cod` driver uses the fast path to compile and run a program. The seed uses that path to build and keep `cod-booter`. The production `cfe` (Compile for Ever) command can spend more compile time improving the machine code and saves the executable for later use. [Compiler modes and release milestones](../applications/cod-booter/docs/CompilerPipeline.md#default-execution-and-optimized-builds)
 
@@ -11,6 +11,8 @@ Semantic method selection uses actual argument types, declared conformance, any 
 Function preparation selects code under a static signature. Here invocation resolves live access to the actual defining activation. Maintain current owner-plus-locator resolution across nested calls and backing growth. Internal symbolic handler replay data and borrowed activation references have separate lifetime and cleanup responsibilities.
 
 ## Design authority
+
+At r40 [D-14-REUSE-POLICY](DesignAuthorityRegistry.md#d-14-reuse-policy) adds entry preparation for the intrinsic reuse family under P-794. The explicit r39 installation and capture requirements continue for ordinary symbolic procedures. [User decision](../CHANGELOG.md#h-intrinsic-reuse-policy-20261130)
 
 At r39 [D-21](DesignAuthorityRegistry.md#d-21) continues r38’s method-selection, native-coverage and effect-timing contracts across the [compiler modes](DesignAuthorityRegistry.md#d-20-compiler-modes). The [human decision](../CHANGELOG.md#h-default-run-and-optimized-build-20261125) sets driver behavior and code quality priorities. Each mode must preserve the same dispatch and runtime effects.
 
@@ -304,6 +306,8 @@ Export publishes the whole method set. A skipped branch installs nothing. Repeat
 An entry module extending a dependency’s callable must explicitly install the extended family with `effect proc @p;`. A local body at the same symbol supplies a different family and cannot discharge that obligation. With the required entry installation, suppress only affected dependency-module-initialization TLS writes. Retain operand evaluation, callable construction, effects, failures and temporary cleanup in their normal order. Suppressed writes create no installation/restoration event. Procedure-local definition installations and permitted dependency calls remain usable.
 
 CoD must expose correct roots to LLVM so genuinely unused dependency-world code can be excluded from the final image. Removing a write alone does not prove code elimination. Operand effects or retained source views can keep code reachable. Native reachability/linkage and final-image verification remain production work; the fixture checks the installation boundary, not a complete module composer/linker implementation.
+
+**Intrinsic reuse policy.** Compose the field policies from their defining modules in the selected entry's interpretation. Make them available before a dependency initializer, an entry `postpon` block or the ordinary entry prefix can call `spare`. The policy consists of field declarations and can refer recursively to itself. Its availability requires no live pool or installed predecessor. Recursive visits use the same policy. A scoped handler cannot override intrinsic field selection. A child running the same application starts with that compiled policy and fresh TLS. Each call needs its own valid manager under the ordinary owner rules. The design specifies no TLS representation or module-initializer replay. Ordinary effects used by concrete provider code follow their usual rules at the call. [Field policy](RegionalOwnership.md#intrinsic-field-selection-for-reuse) · [Go effects boundary](SymbolicDynamicScope.md#go-process-launch)
 
 **D21-Q-entry-composition:** alias/extension identity matching, conditional entry-installation coverage, binding availability and dependency encounter order still require concrete mechanisms. Do not treat a future entry write as already executed or erase operands to make the code graph smaller.
 

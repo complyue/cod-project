@@ -1,12 +1,14 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 240
+Discussion revision: 241
 
 Recorded: 2026-11-30
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+At r241 [D-14-REUSE-POLICY](DesignAuthorityRegistry.md#d-14-reuse-policy) associates a stored-field list with a nominal item type. The r240 type-family identity and explicit conformance rules continue for concrete storage managers. [User decision](../CHANGELOG.md#h-intrinsic-reuse-policy-20261130)
 
 At r240 the [generic named-array decision](../CHANGELOG.md#h-generic-named-array-heads-20261130) extends the [bracket grammar](#generic-named-arrays) to named array families. D-07/P-18/P-229 continues the r239 family identity and ordered applications. D-30/P-590 continues the single index domain, length, fill and owner of each array.
 
@@ -236,6 +238,8 @@ Both bootstrap readers and their internal CoD inputs switch together. Migrate bu
 #### Abstract types and data declarations
 
 H-209 separates declarations by purpose: `type` declares an abstract type; `data` declares a concrete product/sum representation. H-210 uses `<:` to declare subtype relationships. Both are type definitions with nominal module-defined identities; data is not a value declaration, and an abstract type is not a symbolic dynamic variable.
+
+The intrinsic abstract type `Reuse` admits concrete storage managers through ordinary nominal conformance. Only the defining module may write `reuse Page { bytes }` to specify the fields a manager follows. Omitting the declaration selects shallow reuse everywhere. [Field policy and example](RegionalOwnership.md#intrinsic-field-selection-for-reuse)
 
 Illustrative product and abstract declaration headers follow. Abstract declarations have no Interface body:
 
