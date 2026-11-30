@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Capture the package edge during the bundled-directory loan
+
+<a id="k-booter-object-bundled-edge-capture-20261130"></a>
+**K-BOOTER-OBJECT-BUNDLED-EDGE-CAPTURE-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/4117e54e1d7888aee04d2eb85644670705edea98) lets an imported synchronous here body read its supplier's checked readonly product formal from the live slot. The unchanged `PackageGraphPaths` emits and passes both source commands. A client linked to the real bundled-directory provider reads two simultaneous product loans under different owners and returns 706. A failure in a later operand skips the helper, while failure inside the helper follows its observed entry. Both failures reach the supplier catch after one directory release. A readonly field write rejects and preserves its previous object. The enlarged diagnostic self-object route passes the package graph and keeps its previous object at the indexed aggregate copy in `ModuleDefaults.cod:313:32`.
+
 ## 2026-11-30 — Deliver finite-bits package resolution results through cleanup
 
 <a id="k-booter-object-package-resolution-result-20261130"></a>
