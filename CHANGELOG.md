@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Borrow the provider inputs in an ordinary here body
+
+<a id="k-booter-object-local-here-borrows-20261130"></a>
+**K-BOOTER-OBJECT-LOCAL-HERE-BORROWS-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/b1c11bf4734f66ebdab4f66bb41538cac752e5ba) captures the supplying activation's existing handle pair and readonly String slots for a synchronous local here body. A linked client calls the real LLVM session provider inside the publisher and distinguishes the header and stubs by length. The publisher and its forwarded report both observe 204. A failing later operand prevents entry and prints only 77 for that invocation. Both source modes accept the linked publisher control. The enlarged self-object command passes `ObjectCompiler` and preserves the previous object at the imported `catalog_use` handoff in `__main__.cod:10:33`. [Ordinary here callbacks](applications/cod-booter/docs/ModuleGraph.md#checking-ordinary-here-argument-slots)
+
 ## 2026-11-30 — Link checked C entries from booter object output
 
 <a id="k-booter-object-c-entries-20261130"></a>
