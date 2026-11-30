@@ -19,7 +19,7 @@ using "./GenericTypes.cod" {
 };
 
 array FieldWrites[UInt64]:bool;
-array ConstructorChecks[UInt64]:bool;
+array ConstructorFields[UInt64]:UInt64;
 array RequestMembers[UInt64]:UInt64;
 data Layouts {
     product_count:UInt64,
@@ -237,7 +237,8 @@ func member_field(members:const ConcreteMembers in M, field_count:UInt64, first:
 # Read the selected signature and body from the frozen interface. This
 # phase can write only its own readiness scratch, never the member layout.
 func check_null_initializer(rows:const ModuleInterfaces in I, published:UInt64, members:const ConcreteMembers in M, layouts:const Layouts in W,
-    product:UInt64, writes:FieldWrites in D) -> UInt8 where {const owner I, const owner M, const owner W, owner D} {
+    product:UInt64, writes:FieldWrites in D, fields:UInt64 in D) -> UInt8
+    where {const owner I, const owner M, const owner W, owner D} {
     const ref member = members.products[product];
     val head <- find_interface(rows, published, member.module, member.constructor);
     if (head == no_node() || rows[head].interface_kind != generic_callable_interface()) return 159u8;
@@ -285,17 +286,17 @@ func check_null_initializer(rows:const ModuleInterfaces in I, published:UInt64, 
         }
     };
     field <- member.first_field;
-    for (step in 0u64 .. layouts.field_count) {
-        if (field == no_node()) return 0u8;
+    for (ordinal in 0u64 .. layouts.field_count) {
+        if (field == no_node()) {
+            fields <- ordinal;
+            return 0u8
+        };
         if (!writes[field]) return 164u8;
         (field <- members.fields[field].next):void
     };
-    return if (field == no_node()) { 0u8 } else { 164u8 }
-}
-
-func publish_generic_construction(views:SuppliedViews in V, site:UInt64, owner_site:UInt64, product:UInt64) -> void
-    where {owner V} {
-    (views[site] <- make PreparedGenericConstruction { owner_site <- owner_site; member <- product }):void
+    if (field != no_node()) return 164u8;
+    fields <- layouts.field_count;
+    return 0u8
 }
 
 func construction_problem(request:const GenericConstructionRequest in Q, constructor:UInt64) -> UInt8
@@ -314,7 +315,7 @@ func apply_constructor_requests(local:const ModuleInterfaces in L, local_count:U
     selected:const RequestMembers in V1, views:SuppliedViews in V, report:NativeDeclarationResult in R) -> bool
     where {const owner L, const owner G, const owner W, const owner Q, const owner M, const owner V1, owner V, owner R} {
     ref writes = make FieldWrites(layouts.field_count, false);
-    ref checked = make ConstructorChecks(layouts.product_count, false);
+    ref field_counts = make ConstructorFields(layouts.product_count, no_node());
     val product <- no_node();
     val site <- no_node();
     val code <- 0u8;
@@ -323,18 +324,21 @@ func apply_constructor_requests(local:const ModuleInterfaces in L, local_count:U
         if (product != no_node()) {
             site <- requests[at].site;
             code <- construction_problem(requests[at], members.products[product].constructor);
-            if (code == 0u8 && !checked[product]) {
+            if (code == 0u8 && field_counts[product] == no_node()) {
                 code <- if (members.products[product].module == module) {
-                    check_null_initializer(local, local_count, members, layouts, product, writes)
-                } else { check_null_initializer(imported, imported_count, members, layouts, product, writes) };
-                if (code == 0u8) { (checked[product] <- true):void }
+                    check_null_initializer(local, local_count, members, layouts, product, writes, field_counts[product])
+                } else {
+                    check_null_initializer(imported, imported_count, members, layouts, product, writes, field_counts[product])
+                }
             };
             if (code != 0u8) {
                 report.diagnostic <- code;
                 (report.node <- if (site == no_node()) { at } else { site }):void;
                 return false
             };
-            publish_generic_construction(views, site, requests[at].owner_site, product)
+            (views[site] <- make PreparedGenericConstruction {
+                owner_site <- requests[at].owner_site; member <- product; null_fields <- field_counts[product]
+            }):void
         }
     };
     return true

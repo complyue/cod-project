@@ -3,7 +3,7 @@ using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
-        NoObjectAggregateOperation, ConstructBits, AcquireRegion, BindRegion, ProjectRegionRoot,
+        NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, BindRegion, ProjectRegionRoot,
         ConstructArrayEdgeRecord, ProjectArrayEdge, InitializeArrayEdge, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
         ProjectBitsField, ConstructArray, IndexArray, ReplaceBits, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField
     }
@@ -2663,6 +2663,18 @@ func lower_region_acquisition(nodes:const ExprNodes in N, names:const NameBindin
     if (complete != no_node()) { position(code, plan, state, complete) }
 }
 
+func lower_null_fields(code:NativeCommands in C, plan:NativePlan in P, destination:UInt64, count:UInt64)
+    -> void where {owner C, owner P} {
+    emit(code, plan, allocate_words(), destination, if (count == 0u64) { 1u64 } else { count });
+    val zero <- new_slot(plan);
+    val field <- new_slot(plan);
+    emit(code, plan, word_constant(), zero, 0u64);
+    for (offset in 0u64 .. count) {
+        command(code, plan, offset_address(), field, destination, offset, 0u64);
+        emit(code, plan, store_target(), field, zero)
+    }
+}
+
 func lower_array_edge_record(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
     sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P,
@@ -3222,6 +3234,10 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     if (at < intrinsic (len)(state.aggregates)) {
         case state.aggregates[at] of {
+            ConstructNullFields { val count <-, } -> {
+                lower_null_fields(code, plan, slot(at), count);
+                return
+            };
             ConstructBits { val words <-, val tag <-, val first <-, } -> {
                 emit(code, plan, allocate_words(), slot(at), words);
                 initialize_aggregate_fields(nodes, names, links, interfaces, facts, sites, code, plan, state, slot(at), tag, first, no_node());

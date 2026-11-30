@@ -8351,6 +8351,11 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 };
                 return array_problem
             };
+            PreparedGenericConstruction { val owner_site <-, val member <-, } -> {
+                if (owner_site >= used || names[at].scope != owner_site) return unproved_owner();
+                set_fact(facts, at, generic_member_loan(), borrowed_ref(), owner_site, member, 0u8);
+                return 0u8
+            };
             _ -> {}
         }
     };
@@ -8359,11 +8364,6 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             BoundGenericCall { val header <-, val past <-, val tail <- arguments, } -> {
                 return check_generic_call(nodes, names, links, facts, interfaces, products, arguments, at, used, revision,
                     header, past, tail, published)
-            };
-            PreparedGenericConstruction { val owner_site <-, val member <-, } -> {
-                if (owner_site >= used || names[at].scope != owner_site) return unproved_owner();
-                set_fact(facts, at, generic_member_loan(), borrowed_ref(), owner_site, member, 0u8);
-                return 0u8
             };
             EmptySumArrayFill { val parent <- construction, val sum <-, val arm <-, } -> {
                 return check_empty_sum_array_fill(nodes, names, facts, views, at, used, revision, parent, sum, arm)
