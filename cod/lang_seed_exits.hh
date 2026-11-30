@@ -289,7 +289,8 @@ struct CallCompletions {
     for (const auto &[test, guard] : tests_)
       for (const auto exit : test.alternatives) exit_tests[{test.subject, exit}].push_back(guard);
     std::vector<std::vector<Fact>> guarded_exits(guards_.size());
-    for (const auto &rule : rules) guarded_exits[rule.guard].push_back(rule.result);
+    for (const auto &rule : rules)
+      if (exit_tests.contains(rule.result)) guarded_exits[rule.guard].push_back(rule.result);
     std::vector<unsigned char> remaining(guards_.size());
     std::vector<std::vector<Guard>> users(guards_.size());
     for (Guard id = 1; id < guards_.size(); ++id) {
@@ -310,9 +311,8 @@ struct CallCompletions {
           if (remaining[user] && --remaining[user] == 0) publish_guard(user);
       }
       while (next_exit < pending_exits.size()) {
-        const auto found = exit_tests.find(pending_exits[next_exit++]);
-        if (found == exit_tests.end()) continue;
-        for (const auto guard : found->second) publish_guard(guard);
+        const auto &consumers = exit_tests.at(pending_exits[next_exit++]);
+        for (const auto guard : consumers) publish_guard(guard);
       }
     }
     return completed;
