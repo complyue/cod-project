@@ -239,7 +239,7 @@ Both bootstrap readers and their internal CoD inputs switch together. Migrate bu
 
 H-209 separates declarations by purpose: `type` declares an abstract type; `data` declares a concrete product/sum representation. H-210 uses `<:` to declare subtype relationships. Both are type definitions with nominal module-defined identities; data is not a value declaration, and an abstract type is not a symbolic dynamic variable.
 
-The intrinsic abstract type `Reuse` admits concrete storage managers through ordinary nominal conformance. A declaration such as `reuse Page { bytes }` specifies the item fields to follow when a manager receives a page. [Field policy and example](RegionalOwnership.md#intrinsic-field-selection-for-reuse)
+The intrinsic abstract type `Reuse` admits concrete storage managers through ordinary nominal conformance. Only the defining module may write `reuse Page { bytes }` to specify the fields a manager follows. Omitting the declaration selects shallow reuse everywhere. [Field policy and example](RegionalOwnership.md#intrinsic-field-selection-for-reuse)
 
 Illustrative product and abstract declaration headers follow. Abstract declarations have no Interface body:
 
