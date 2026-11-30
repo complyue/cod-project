@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Parse type arguments inside postfix expression annotations
+
+<a id="h-postfix-type-brackets-20261130"></a>
+**H-POSTFIX-TYPE-BRACKETS-20261130.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) selected “parse时 type 后面的 `[]` 优先按 type application 解释”. [D-07 r242→243](design/DomainLanguageDesign.md#brackets-in-generic-type-heads) and [D-10 r294→295](design/SymbolicDynamicScope.md#expression-type-conversion-and-assertion) settle the [formerly open expression position](https://github.com/complyue/cod-project/blob/9424aebcc7e4ad7c9aa0daf240ffaf0a15e4aa87/design/DomainLanguageDesign.md#brackets-in-generic-type-heads). `x:T[i]` has annotation target `T[i]`. A comment or newline before the bracket preserves the grouping. An invalid type application gets a diagnostic. `(x:T)[i]` indexes the annotated expression. P-18/P-407 continue for visible type intent.
+
 ## 2026-11-30 — Keep native handle disposal free of callbacks into CoD
 
 <a id="h-native-handle-disposal-20261130"></a>
