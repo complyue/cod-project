@@ -5,6 +5,11 @@
 <a id="k-booter-object-indexed-field-loan-20261130"></a>
 **K-BOOTER-OBJECT-INDEXED-FIELD-LOAN-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/8636eed09e8bade50110a4f34741f6f6a0c77b7c) lets a direct checked object call lend an initialized writable inline product field of an indexed value. It retains the selected target, access and actual owner through later operand preparation. A linked control with the compiler's real `ByteArrayFailures` type prints 1, 2, 4 and 7. The selected field changes, the adjacent row retains its value, and bounds failure skips the later operand and call. Readonly and different nominal fields reject and preserve prior objects. Both full source commands pass with byte-identical C provider files against the default seed. The full object probe with the enlarged diagnostic graph passes the field loan in `CompletionChecking` and preserves its prior output at the imported sum writer in `FormattingProcedures.cod:287:21`.
 
+## 2026-11-30 — Make changes of numeric brand explicit
+
+<a id="h-numeric-brand-boundaries-20261130"></a>
+**H-NUMERIC-BRAND-BOUNDARIES-20261130.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) confirmed “跨 branded type 转换需要绕内置类型才能完成” and accepted the common result type for `past - first` and `past + first` for simplicity. [D-11 r46→47](design/ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands) closes the [wider-result question](https://github.com/complyue/cod-project/blob/d1e81cf059c83c9e165c1b52ad06da414a4cdf38/design/ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands). Inherited arithmetic keeps the brand at its backing width and rejects a wider numeric result. Comparison can widen the operands and returns `bool`. Explicit conversions use the ordinary scalar destination rules. An opaque `data` brand can supply its own operators. P-116 continues the nominal index rule.
+
 ## 2026-11-30 — Bind object case patterns from a fixed imported enum result
 
 <a id="k-booter-object-case-imported-enum-result-20261130"></a>

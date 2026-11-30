@@ -1,8 +1,10 @@
 # Scalar units, strict brands and array index domains
 
-Discussion revision: 46 · Recorded: 2026-11-30 · Status: alternatives under discussion.
+Discussion revision: 47 · Recorded: 2026-11-30 · Status: alternatives under discussion.
 
 ## Design authority
+
+At r47 [D-11](DesignAuthorityRegistry.md#d-11) specifies [explicit numeric brand conversions and inherited arithmetic](#numeric-and-opaque-brands) under P-116. Going through a builtin numeric type makes a change of index domain visible. The r46 literal, widening and scalar conversion rules continue. Verify a swapped domain, arithmetic at the backing width, comparison with a wider count, and an out-of-range explicit conversion. [User decision](../CHANGELOG.md#h-numeric-brand-boundaries-20261130)
 
 At r46 the [postfix typing decision](../CHANGELOG.md#h-postfix-literal-types-20261130) supplies the spelling for literal types. The r45 distinction between numeric and opaque brands and the existing conversion of typed values continue.
 
@@ -90,7 +92,7 @@ Quantity parameter `Float64(m)` permits safe representation widening within m; `
 <a id="explicit-numeric-conversion-and-loss-warnings"></a>
 ### Explicit scalar numeric conversions
 
-For `x : T` between dimensionless builtin fixed-width integer and binary floating types, evaluate `x` once and convert its numerical value to the canonical destination type. Transparent synonyms select the same operation. The written destination determines the result.
+For `x : T` between dimensionless builtin fixed-width integer and binary floating types, evaluate `x` once and convert its numerical value to the canonical destination type. Transparent synonyms select the same operation. The written destination determines the result. When either side is a numeric brand, first apply the [nominal conversion rules](#numeric-and-opaque-brands).
 
 | Destination | Result |
 | --- | --- |
@@ -133,7 +135,23 @@ type RawRow = UInt64
 
 Each `=:` declaration introduces a distinct nominal type. The `type` form declares a numeric type with the specified backing representation. The `data` form declares an opaque type. Its backing grants no numeric literal matching or inherited arithmetic. An author can define operations for the opaque type explicitly. The ordinary synonym `RawRow` denotes `UInt64`.
 
-For an `AstRow` value `site` and a `UInt32` value `step`, `site + step` produces an `AstRow`. Ordinary whole-type widening admits the step to `UInt64`; the addition uses the backing type’s overflow behavior. Comparing `site` with a `UInt64` count produces `bool`. Two distinct numeric brands require an explicitly applicable operator method to participate together. Comparing the two backing representations cannot establish that method. Mixed arithmetic whose primitive result would require a wider representation than the brand remains open.
+**Explicit conversion.** Given `site:AstRow` and `raw:UInt64`, `site:UInt64` extracts the backing value and `raw:AstRow` gives that value the AST row identity. Conversion to or from the exact backing type preserves every bit. For a different builtin numeric type, use the ordinary [scalar conversion](#explicit-scalar-numeric-conversions) between the representations. A direct `site:ExportRow` is a static error, even though both domains use `UInt64`. To deliberately reuse the ordinal, write `(site:UInt64):ExportRow`. A transparent synonym of `UInt64` also denotes the builtin type.
+
+**Inherited arithmetic.** With one distinct numeric brand among the operands, apply the ordinary whole-type promotion rule to their representations. A numeric result at the brand’s backing type carries that brand and follows its overflow rules. Reject builtin arithmetic that would require a wider result. For two `AstRow` operands, both `past - first` and `past + first` produce `AstRow`. To express a count, write `(past - first):UInt64`. Authors who want subtraction to return a count and addition of two positions to reject can declare an opaque `data` brand and define the desired operators. Two distinct numeric brands require an explicitly applicable operator method to participate together.
+
+```cod
+type SmallRow =: UInt32
+
+func advance(row:SmallRow, delta:UInt64) -> SmallRow {
+    return (row:UInt32 + delta):SmallRow
+}
+
+func in_prefix(row:SmallRow, used:UInt64) -> bool {
+    return row < used
+}
+```
+
+With `site:AstRow`, `site + 1:UInt32` produces `AstRow`. With `row:SmallRow`, `row + 1:UInt64` rejects even though the literal value fits in `UInt32`: its written type requires a wider sum. In `advance`, extracting `row:UInt32` lets the addition take place in `UInt64`. A completed sum of 4,294,967,296 raises catchable `InexactError` at the final conversion. In `in_prefix`, the comparison widens losslessly to `UInt64` and produces `bool`.
 
 For an integer numeral in range, a numeric brand participates in the ordinary [dispatch-before-typing rules](NumericLiterals.md#dispatch-before-literal-typing). Given only `f(AstRow)` and `f(Opaque64)`, `f(7)` selects the numeric formal. With `f(AstRow)` and `f(ExportRow)`, the same call is ambiguous. The module’s numeric defaults cannot break that tie. An already typed backing integer requires an explicit domain boundary when passed to an ordinary branded formal or used on a builtin branded array axis.
 
