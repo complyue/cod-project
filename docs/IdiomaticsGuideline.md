@@ -1,8 +1,13 @@
 # Idiomatics guideline
 
-Guideline revision: 8 · Updated: 2026-11-30
+Guideline revision: 9 · Updated: 2026-11-30
 
 ## Design authority
+
+At r9, put terms that programmers and designers or implementers need in conversation in the
+glossary’s [general context](CoDGlossary.md#general-context). The formatter examples use the
+current builtin numeric names and postfix annotations. The r8 example criteria continue.
+[Editorial decision](../CHANGELOG.md#h-idiomatic-guide-and-shared-terms-20261130)
 
 At r8 the [shared CoD glossary](CoDGlossary.md) supplies the reference for the r7 vocabulary guideline. The source contracts and example criteria continue.
 
@@ -115,7 +120,7 @@ order, control destination or release responsibility. Assertions that a form is 
 
 ### 9. Use a consistent conceptual vocabulary
 
-Use the [shared CoD glossary](CoDGlossary.md) across guides, papers and implementation discussions. Link to a term’s governing contract when an example depends on its precise scope.
+Use the [shared CoD glossary](CoDGlossary.md) across guides, papers and implementation discussions. Give a concept one definition in General whenever programmers and designers or implementers need it to discuss behavior, an interface, a diagnostic or tool coverage. A reader-specific section can link to that definition. Reserve specialist definitions for work particular to that audience. Link to the governing contract when an example depends on its precise scope.
 
 Distinguish bits transfer, reference binding, target writes, declared place aliasing, runtime target
 aliasing, name/identity aliasing, ownership transfer and graph transfer. Use the
@@ -178,18 +183,19 @@ dynamic context or control flow.
 
 The planned formatter must preserve the extent of every method and its callbacks when it wraps
 a group at 100 columns. This boundary has no formatting option. Check the following two inputs
-as distinct programs (assume `read_fee` accepts either a plain call or a trailing `here` callback).
+as distinct programs. Assume `read_fee` is a function that returns a `UInt64` fee on a plain
+call and returns the callback result when a trailing `here` body is supplied.
 
 ```cod
-proc rate(n:u64) -> u64 of {
-    (0u64) => read_fee();
-    (x:u64) => { x + 1u64 }
+func rate(n:UInt64) -> UInt64 of {
+    (0:UInt64) => read_fee();
+    (x:UInt64) => { x + 1:UInt64 }
 }
 ```
 
 ```cod
-proc rate(n:u64) -> u64 of {
-    (_) => { read_fee() (x:u64) => { x + 1u64 } }
+func rate(n:UInt64) -> UInt64 of {
+    (_) => { read_fee() (x:UInt64) => { x + 1:UInt64 } }
 }
 ```
 
@@ -208,14 +214,14 @@ Preserve early exits, value returns and returns from a single-brace supplied cal
 lexical caller. In a func or full-scope `{{ ... }}`, also check the tail that deletion would expose:
 
 ```cod
-func set_count(ref n:u64 in O) where {owner O} {
-    n <- 1u64;
+func set_count(ref n:UInt64 in O) where {owner O} {
+    n <- 1:UInt64;
     return
 }
 ```
 
 Here the function infers void. Deletion would expose the transfer’s readonly destination view
-to result inference. Keep the return. The same check applies to `{{ n <- 1u64; return }}`.
+to result inference. Keep the return. The same check applies to `{{ n <- 1:UInt64; return }}`.
 A semicolon alone does not discard a value tail.
 
 Use all other confirmed style rules consistently. Bring unconfirmed formatting details to design

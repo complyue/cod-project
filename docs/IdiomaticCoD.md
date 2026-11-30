@@ -9,47 +9,24 @@ This guide is for programmers learning how to make those choices in CoD. Its sma
 and billing examples are independent unless a section explicitly reuses a definition. Statements
 shown outside a named callable run in a full lexical scope; procedural contexts and application
 dependencies are identified where needed. For a compact reference to the source forms used here, see the
-[syntax showcase](../toolchain/syntax/showcase.cod). Look up language terms in the [shared CoD glossary](CoDGlossary.md#user-context).
+[syntax showcase](../toolchain/syntax/showcase.cod). Look up language terms in the [shared CoD glossary](CoDGlossary.md#general-context).
 
 ## Design authority
 
-Guide revision 25 links the [shared glossary](CoDGlossary.md) from the r24 reader introduction. The examples and their contracts continue.
-
-Guide revision 24 applies the [canonical multiline sum style](IdiomaticsGuideline.md#canonical-code-style) to the r23 shipment example.
-
-Guide revision 23 applies the [postfix annotation decision](../design/NumericLiterals.md#postfix-type-annotations) to the r22 guidance on choosing a literal’s type.
-
-Guide revision 22 uses [commas in field and receiver lists](../design/DomainLanguageDesign.md#comma-separated-fields-and-receivers), including the ASCII vocabulary. The r21 distinction between make by ctor and make by init continues.
-
-Guide revision 21 applies the [construction terminology](../CHANGELOG.md#h-make-by-ctor-and-init-20261127) to the shipment example. Its result and owner follow the existing guide r20 contract.
-
-Guide revision 20 adds [contextual numeric literals](#write-numeric-literals-in-context) under [D-11-LITERAL-DEFAULTS](../design/DesignAuthorityRegistry.md#d-11-literal-defaults). Guide revision 19 distinguishes [receiver-family lookup](../design/DomainLanguageDesign.md#how-receiver-dispatch-works) from [associated callable names](#make-module-boundaries-express-intent) under [D-DOC-IDIOMATICS](../design/DesignAuthorityRegistry.md#d-doc-idiomatics). Guide revision 18 links the [DBMR database service guide](BuildingADatabaseServiceInCoD.md) from the stock ownership example. Revision 17 links the [scoped effect composition guide](ScopedEffectComposition.md) at the integration-boundary example. Revision 16 links the [companion guide to reusable domain operations](BuildingReusableDomainOperations.md) from the pipeline example. Revision 15 illustrates the [default ASCII vocabulary](../CHANGELOG.md#k-ascii-vocabulary-20261125) and uppercase named constants. Revision 14 applies [enum backing coercion](../design/TypedEnums.md#using-an-enum-as-its-backing-value)
-to [ASCII members in a byte scanner](#ascii-members-in-a-byte-scanner). Revision 13 applies the [grouped method decision](../CHANGELOG.md#h-grouped-method-dispatch-20261125)
-to [tariff dispatch](#put-type-and-value-specializations-in-one-method-group) and [method arm boundaries](#use-canonical-source-form).
-It retains revision 12's [fixed receiver binding](../CHANGELOG.md#h-fixed-self-binding-20261125) in the member examples. Revision 11 applies the [OO call-operator decision](../CHANGELOG.md#h-oo-call-operator-head-20261125) to direct calls and borrowed results. It continues the revision 10 guidance on the [confirmed OO source rules](../design/DomainLanguageDesign.md#product-storage-inheritance)
-and [direct-parent construction](../design/ConstructionAndAcquisition.md#initializing-the-storage-parent-of-a-product). It applies the [normal-completion rule](../CHANGELOG.md#h-normal-completion-20261124), the [single-directive import](../CHANGELOG.md#h-proc-import-identity-20261124) and the confirmed [writing and review guideline](IdiomaticsGuideline.md) under
-[D-DOC-IDIOMATICS](../design/DesignAuthorityRegistry.md#d-doc-idiomatics), P-694/P-695, and the
-[canonical source style](IdiomaticsGuideline.md#canonical-code-style). The
-[guide baseline](../CHANGELOG.md#k-idiomatic-cod-rewrite-20261123),
-[case spelling](../CHANGELOG.md#h-guarded-short-heads-20261123) and
-[arithmetic updates](../CHANGELOG.md#h-augmented-transfer-tokens-20261123) identify its scope. The
-[operator-token decision](../CHANGELOG.md#h-maximal-operator-runs-20261123) covers spacing between symbolic operators.
-The design sections linked throughout own the language rules, including identity, permissions,
-owners, effects, control and cleanup. This guide explains their use without extending those rules.
-The [symbolic family selection guideline](../CHANGELOG.md#h-symbolic-family-reuse-idiom-20261123)
-covers the distinction between consuming a symbol, installing a family and extending it.
-The [function-valued symbol decision](../CHANGELOG.md#h-function-valued-symbol-20261124) adds the direct call idiom under [D-10](../design/SymbolicDynamicScope.md#calling-a-function-valued-symbol).
-The [callable terminology](../design/CallableStorageAndHereAccess.md#function-value-and-functor-value) governs function and functor values under the [owner-qualified binding decision](../CHANGELOG.md#h-functor-value-distinction-20261124).
-Acceptance applies the guideline's semantic, example, coverage and mandatory style checks.
-[Long-term design topics](DesignTopics.md) retain their separate scope.
+Guide revision 26 applies the [authoring guideline](IdiomaticsGuideline.md) to the current
+source contracts. It continues [D-DOC-IDIOMATICS](../design/DesignAuthorityRegistry.md#d-doc-idiomatics),
+P-694/P-695. The linked designs govern source behavior. The guide uses the glossary’s
+[general context](CoDGlossary.md#general-context) for the terms shared by programmers, designers
+and implementers. [Revision scope and previous edition](../CHANGELOG.md#h-idiomatic-guide-and-shared-terms-20261130)
 
 ## Contents
 
-- [Model the states your program can observe](#model-the-states-your-program-can-observe)
+- [Model the states your program can observe](#model-the-states-your-program-can-observe), including [domain-specific row numbers](#give-row-numbers-a-domain)
 - [Make storage and access visible](#make-storage-and-access-visible)
+  - [Regional counter fields](#share-a-regional-counter-or-take-a-snapshot), [arrays and axes](#choose-an-array-by-its-index-domain), [reuse](#decide-when-a-spare-slot-can-change-occupants), [swarm handoffs and packets](#hand-work-to-a-child-or-send-a-packet)
 - [Choose a storage parent and a receiver interface](#choose-a-storage-parent-and-a-receiver-interface)
 - [Choose a callable by its dependencies](#choose-a-callable-by-its-dependencies)
-- [Treat absence as part of the interface](#treat-absence-as-part-of-the-interface)
+- [Treat absence as part of the interface](#treat-absence-as-part-of-the-interface), including [map lookup and deque pop](#decide-what-to-retain-from-a-lookup-or-pop)
 - [Choose control and cleanup boundaries](#choose-control-and-cleanup-boundaries)
 - [Traverse and compose through declared protocols](#traverse-and-compose-through-declared-protocols)
 - [Make module boundaries express intent](#make-module-boundaries-express-intent)
@@ -71,12 +48,12 @@ export data Shipment
 export func cartons_sent(shipment:const Shipment in O) -> UInt64 where {const owner O} {
     case shipment of {
         Dispatched { val count <- cartons } -> count;
-        Queued -> 0:UInt64
+        Queued -> 0
     }
 }
 
 func sample_count() -> UInt64 {
-    ref sent:Shipment = make Dispatched { cartons <- 3:UInt64 }
+    ref sent:Shipment = make Dispatched { cartons <- 3 }
     cartons_sent(sent)
 }
 ```
@@ -88,7 +65,7 @@ without invalidating the returned count.
 
 In the case, the constructor test precedes field reception. Only a `Dispatched` target supplies
 `cartons`; `count` is local to that arm. The `Queued` arm needs only a tag test, so its short form
-has no field receiver. Both alternatives complete with `u64`, and the parameter requires a present
+has no field receiver. Both alternatives complete with `UInt64`, and the parameter requires a present
 target. These arms cover the whole subject domain without a catch-all.
 
 Use this form when the payload belongs to the state. Separate flags and a universally present count
@@ -96,11 +73,24 @@ would instead require callers to maintain their relationship. If every alternati
 independent information, a product with an appropriate discriminant can express that different
 intent. Do not introduce a sum merely to rename a Boolean.
 
-Construction names the selected alternative, here `Dispatched`. If its author supplies a ctor taking a carton count, the call becomes `make Dispatched(3:UInt64)` (**make by ctor**). The ctor then validates and initializes the shipment before publication. [Construction terminology](../design/ConstructionAndAcquisition.md#make-by-ctor-and-make-by-init)
+Construction names the selected alternative, here `Dispatched`. If its author supplies a ctor
+taking a carton count, write `make Dispatched(count_cartons())` (**make by ctor**). Suppose
+`count_cartons()` reads a scanner. Ordinary fixed-layout construction reserves the destination
+first, so a failed reservation leaves the scanner untouched. Once space is reserved, arguments
+are prepared once in written order. If the scan throws, the ctor never runs and no shipment is
+delivered. A retry in the same live owner cannot assume the reserved bytes are available again.
+[Construction order and failure](../design/ConstructionAndAcquisition.md#make-by-ctor-and-make-by-init)
 
 A guard runs after its pattern's receiving operations. Receive into arm-local variables when the
 guard may decline; move writes that should occur only on acceptance into the body. A false guard
 does not roll back reception or its own effects.
+
+When a caller only needs to know whether a shipment has left, use `shipment isa Dispatched`.
+For a nullable `ptr shipment:Shipment in O`, a null target or a queued shipment gives false.
+A true result proves presence and identifies the dispatched alternative while that selection
+stays stable. Use a typed test only when the subject could have that type. For example, testing the
+`UInt64` carton count with `count isa UInt8` is a static error even when its value is 3.
+The same rule applies to a typed case arm. [Membership and refinement](../design/SymbolicDynamicScope.md#type-membership-and-branch-refinement)
 
 [Sum construction](../design/DomainLanguageDesign.md#named-sum-constructors) ·
 [Lexical construction](../design/ConstructionAndAcquisition.md#owner-directed-construction) ·
@@ -111,15 +101,15 @@ does not roll back reception or its own effects.
 A service priority is a choice with no per-alternative payload:
 
 ```cod
-export enum Priority:u8 {
+export enum Priority:UInt8 {
     Standard,
     Urgent,
 }
 
-func handling_order(priority:Priority) -> u8 {
+func handling_order(priority:Priority) -> UInt8 {
     case priority of {
-        Standard -> 1:UInt8;
-        Urgent -> 0:UInt8
+        Standard -> 1;
+        Urgent -> 0
     }
 }
 ```
@@ -128,7 +118,7 @@ func handling_order(priority:Priority) -> u8 {
 name `Urgent`. The case heads resolve members through the subject's enum, so a same-spelled lexical
 variable does not change their patterns.
 
-A `Priority` value can supply its code to a `u8` result or parameter. `handling_order` gives
+A `Priority` value can supply its code to a `UInt8` result or parameter. `handling_order` gives
 `Urgent` the first handling position independently of its declared code. Use a sum when a
 priority needs distinct payloads, such as a deadline belonging only to one alternative.
 
@@ -139,6 +129,35 @@ policy, accepting that it also covers members added later.
 
 [Enum identity](../design/TypedEnums.md#declaration-and-value-identity) ·
 [Member names and case coverage](../design/TypedEnums.md#names-and-case-matching)
+
+### Give row numbers a domain
+
+A manifest and a dispatch queue can each have a row numbered 7. Give the two row types distinct
+identities when mixing them would select the wrong shipment. Use a numeric brand when ordinary
+ordinal arithmetic makes sense and an opaque brand when the permitted operations need their own
+definitions.
+
+```cod
+type ManifestRow =: UInt32
+type DispatchRow =: UInt32
+data ParcelSeal =: UInt32
+
+func in_prefix(row:ManifestRow, used:UInt64) -> bool { row < used }
+func row_span(first:ManifestRow, past:ManifestRow) -> UInt32 { (past - first):UInt32 }
+```
+
+With `first` at 7 and `past` at 10, `row_span` returns a count of 3. The subtraction produces
+a `ManifestRow` at its backing width, so the function explicitly extracts the count. The caller
+must supply `past >= first`. The comparison in `in_prefix` can widen to `UInt64` and returns a
+Boolean. As an arithmetic expression, `row + 1:UInt64` requests a wider result than the brand allows
+and is rejected. The `ParcelSeal` backing grants neither literal matching nor arithmetic.
+
+An already typed `UInt32` ordinal enters the manifest domain with `ordinal:ManifestRow`.
+A direct `row:DispatchRow` is rejected. Where two tables deliberately share numbering, the
+explicit `(row:UInt32):DispatchRow` preserves the ordinal. If their order differs, look up the
+corresponding row. A correct brand still leaves each lookup's bounds and occupancy to check.
+Use a transparent synonym such as `type Count = UInt32` when a new name should keep the original
+type identity. [Numeric and opaque brands](../design/ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands)
 
 ### ASCII members in a byte scanner
 
@@ -234,24 +253,24 @@ A stock reservation changes existing storage. Express that capability directly i
 It needs neither authority to allocate in the stock's owner nor access to dynamic context.
 
 ```cod
-func take_one(stock:u64 in O) -> bool where {const owner O} {
+func take_one(stock:UInt64 in O) -> bool where {const owner O} {
     if (stock == 0:UInt64) return false
     stock <-:- 1:UInt64
     return true
 }
 ```
 
-The ordinary `stock:u64 in O` formal is a non-null borrowed reference. A successful reservation
+The ordinary `stock:UInt64 in O` formal is a non-null borrowed reference. A successful reservation
 decrements its target once; an empty stock leaves it unchanged and returns false. The `const owner`
 qualifier withholds allocation authority through `O`. It leaves the writable target access intact.
-This is an ordinary `func`: its inputs identify the storage it reads and changes. Mutation alone
+This ordinary `func` takes inputs that identify the storage it reads and changes. Mutation alone
 does not call for a procedure.
 
 A comparison only needs readonly views. Independent counts should normally have independent owner
 parameters:
 
 ```cod
-func same_count(left:const u64 in L, right:const u64 in R) -> bool
+func same_count(left:const UInt64 in L, right:const UInt64 in R) -> bool
     where {const owner L, const owner R} {
     left == right
 }
@@ -262,7 +281,7 @@ they do not prove disjointness. Repeating one owner parameter would require the 
 the same actual owner. Use that relationship when the operation needs it, such as installing a
 reference into a same-owner field. A comparison gains no such benefit from coupling its inputs.
 
-By contrast, an owner-free bits parameter such as `amount:u64` supplies independent callee-local
+By contrast, an owner-free bits parameter such as `amount:UInt64` supplies independent callee-local
 bits. Adding `in O` changes the contract to external storage. Choose it for a borrow whose identity
 or updates matter, rather than adding owner annotations to ordinary numeric inputs indiscriminately.
 
@@ -280,7 +299,7 @@ switch between counts while retaining readonly access.
 val shelf <- 8:UInt64
 val reserve <- 3:UInt64
 const ref fixed = shelf
-ref observed:const u64 = shelf
+ref observed:const UInt64 = shelf
 
 fixed <- 7:UInt64
 observed = reserve
@@ -299,18 +318,38 @@ fields and derived views; another spelling cannot recover write permission from 
 
 See [independent qualifiers](../design/RegionalOwnership.md#independent-binding-and-target-qualifiers).
 
+### Share a regional counter or take a snapshot
+
+When a regional product exposes a scalar field through a reference, its constructor decides
+whether to share an existing target or give the field independent storage. Given a writable region
+`r` with room for the products and their new scalar targets:
+
+```cod
+data StockCounter { ref remaining:UInt64 }
+ref shelf = make StockCounter in r { remaining = 12 }
+ref desk = make StockCounter in r { remaining = shelf.remaining }
+ref audit = make StockCounter in r { remaining = (shelf.remaining) }
+desk.remaining <- 9
+```
+
+The desk sees the shelf’s live count. Both now read 9. The parentheses in the audit initializer
+project the scalar bits, so the audit has its own target in `r` and still reads 12. A writable
+reference field can share an existing target only with compatible access and the same actual
+region. For a nullable scalar field, `limit = null` establishes absence and `limit = 0`
+constructs a present zero. [Regional scalar ref and ptr fields](../design/ConstructionAndAcquisition.md#initializing-a-regional-scalar-ref-field)
+
 ### Choose the result contract before choosing the receiver
 
-A scalar result without an owner, such as `-> u64`, supplies independent bits. A result such as
-`-> ref const u64 in O` supplies a readonly view of existing storage in O. Choose the result mode
+A scalar result without an owner, such as `-> UInt64`, supplies independent bits. A result such as
+`-> ref const UInt64 in O` supplies a readonly view of existing storage in O. Choose the result mode
 according to what the caller is meant to retain.
 
 ```cod
-func read_count(count:const u64 in O) -> u64 where {const owner O} {
+func read_count(count:const UInt64 in O) -> UInt64 where {const owner O} {
     count
 }
 
-func count_view(count:const u64 in O) -> ref const u64 in O
+func count_view(count:const UInt64 in O) -> ref const UInt64 in O
     where {const owner O} {
     count
 }
@@ -341,13 +380,56 @@ an owner that survives the call; a function cannot export its local scalar's lif
 a view of it.
 
 These distinctions become especially useful in interfaces: a query that returns a count can expose
-`u64` without making every caller track the queried storage, while an editing or observing interface
+`UInt64` without making every caller track the queried storage, while an editing or observing interface
 can deliberately return a borrowed view. Do not choose a borrow merely to avoid the small bits result.
 Choose it when the continuing connection to that target is part of the operation.
 
 [Scalar result modes](../design/ScalarCallResults.md#result-mode-belongs-to-the-callable) ·
 [Receiving new storage](../design/ScalarCallResults.md#call-site-matrix-new-declarations) ·
 [Updating existing storage](../design/ScalarCallResults.md#call-site-matrix-existing-variables)
+
+### Choose an array by its index domain
+
+A stock ledger with one count per bin needs one index. A named array can keep the bin index type
+fixed while letting each ledger choose the type of its entries. Given a writable region `r`:
+
+```cod
+array BinLedger[T][UInt64]:T
+
+ref stock = make BinLedger[UInt32](3, 0) in r
+ref bin = stock[1]
+val before <- stock[1]
+stock[1] <- 9
+```
+
+The first bracket group in the declaration binds the element type parameter. The second declares
+the single index domain. `BinLedger[UInt32]` holds 32-bit counts indexed by `UInt64`. Construction fills
+three slots with zero. The borrowed `bin` now reads 9, and `before` still holds 0. If an
+already-typed integer from a different domain should be rejected at the index, declare a
+[numeric brand](../design/ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands) for the bin index.
+
+A warehouse grid that distinguishes aisles and shelves can give a library type an indexed read
+taking two typed arguments. `grid[aisle, shelf]` calls that operation once. `grid[aisle][shelf]`
+first selects a result from the grid and then indexes that result. Distinct axis types can catch
+swapped coordinates at the call. The library defines axis origins, layout and whether a slice
+returns independent items or borrows storage. Check that result contract before editing a slice.
+
+Suppose this grid accepts integer aisle numbers and offers the selected bins in range order.
+`grid[1 ..= 6 by 2, shelf]` supplies a bounded range and selects aisles 1, 3 and 5.
+`grid[.., shelf]` instead supplies a slice with omitted bounds. The grid uses its own aisle
+axis to select every aisle at that shelf.
+
+Call spelling also matters when adapting an existing grid. Suppose the grid offers variadic
+member methods for indexed reads and for a named `read` operation. The module supplies an
+applicable fixed one-index free method for each, and there are no other applicable methods.
+`grid[7]` selects the fixed free indexed read. `grid.read(7)` selects the variadic member.
+`read(grid, 7)` calls the named free method directly. Choose the form whose dispatch you intend.
+
+[Generic named arrays](../design/DomainLanguageDesign.md#generic-named-arrays) ·
+[Bounded ranges and axis-relative slices](../design/RangedForAndGenerators.md#concrete-types-of-range-and-slice-literals) ·
+[Builtin element access](../design/CollectionsAndBuiltinContainers.md#fold-and-array-access) ·
+[Multidimensional subscripts](../design/CollectionsAndBuiltinContainers.md#multidimensional-subscript-overloads) ·
+[Dispatch by call spelling](../design/DomainLanguageDesign.md#when-a-dotted-call-uses-a-free-callable)
 
 ### Keep borrowing separate from responsibility for a region
 
@@ -356,10 +438,10 @@ whole region. Declare the latter only when that transfer belongs to the operatio
 
 ```cod
 region Stock {
-    remaining:u64
+    remaining:UInt64
 }
 
-func stock_count(region stock:const Stock) -> u64 {
+func stock_count(region stock:const Stock) -> UInt64 {
     stock.remaining
 }
 
@@ -397,6 +479,47 @@ See [region construction](../design/ConstructionAndAcquisition.md#region-constru
 [consumed names](../design/RegionalOwnership.md#named-owner-consumption) and
 [call entry and owning results](../design/ExceptionControl.md#e4--consuming-calls-and-results).
 
+### Decide when a spare slot can change occupants
+
+Consider a cache page with a private byte buffer and a reference to a shared dictionary. When
+the page is retired, the cache wants to recover the page and buffer. Other pages still use the
+dictionary. In the module defining `Page`, declare the traversal explicitly:
+
+```cod
+array PageBytes[UInt64]:UInt8
+data Dictionary { version:UInt64 }
+data Page { ref bytes:PageBytes, ref dictionary:Dictionary }
+reuse Page { bytes }
+```
+
+With the manager and page in the same owner, `pool.spare(page)` offers the buffer first and
+then the page. The dictionary stays in use. Omitting the declaration gives shallow reuse.
+The type’s defining module chooses which fields to follow. The concrete manager chooses how
+to record and fit the offered extents.
+
+Checking whether a new object fits leaves the old one usable. Writing a free-list link into the
+old header already repurposes the storage. From that write onward, access through the displaced
+typed reference has undefined behavior, even while the region remains live. Initialize the new
+occupant before reading it. When writing a policy, offer disjoint extents. For example, offering
+an array and its first element separately overlaps storage. Revisiting the *same* target twice
+instead raises an unchecked error by default. [Field selection and traversal](../design/RegionalOwnership.md#intrinsic-field-selection-for-reuse) · [Destructive reuse](../design/RegionalOwnership.md#fitting-and-reusing-storage)
+
+### Hand work to a child or send a packet
+
+Suppose an inventory rebuild has two parts. One child indexes a large partition held in a swarm
+region. A separate service needs only the completed list of stock IDs.
+
+| Work | Ownership and delivery |
+| --- | --- |
+| Launch the indexer | Target the partition’s actual swarm. Its provider must support the owning handoff and place the child where it can use the partition. The child borrows the swarm, and that same live swarm releases the region. |
+| Notify the service | Build a self-contained ordinary region containing the IDs and send it through a typed `chan` that accepts it. Even two children of the same swarm must use an ordinary region for a packet. |
+
+Every launched go process starts on a dedicated OS thread with fresh initial thread-local state.
+Install the dynamic bindings its work requires there. The main process keeps the swarm alive
+through child borrows and region releases. If the service must confirm that it applied the
+index update, make that confirmation part of the application protocol. Sending the packet alone
+establishes no receipt. [Go process launch](../design/SymbolicDynamicScope.md#go-process-launch) · [Provider handoffs](../design/ActorChannels.md#declaring-a-swarm-providers-handoff-operations) · [Typed packets](../design/ActorChannels.md#confirmed-basis)
+
 ## Choose a storage parent and a receiver interface
 
 ### Share storage when an ancestor must see the same object
@@ -412,18 +535,18 @@ Customer pickup carries the parcel data, but its quote applies a pickup fee dire
 base fee.
 
 ```cod
-data ShippingRate { base_fee:u64 }
-data ParcelRate extends ShippingRate { handling:u64 }
-data PickupRate extends ParcelRate { pickup_fee:u64 }
+data ShippingRate { base_fee:UInt64 }
+data ParcelRate extends ShippingRate { handling:UInt64 }
+data PickupRate extends ParcelRate { pickup_fee:UInt64 }
 
-func ShippingRate(base:u64) { base_fee <- base }
+func ShippingRate(base:UInt64) { base_fee <- base }
 
-func ParcelRate(base:u64, extra:u64) {
+func ParcelRate(base:UInt64, extra:UInt64) {
     super(base)
     handling <- extra
 }
 
-func PickupRate(base:u64, extra:u64, pickup:u64) {
+func PickupRate(base:UInt64, extra:UInt64, pickup:UInt64) {
     super(base, extra)
     pickup_fee <- pickup
 }
@@ -445,9 +568,9 @@ only when the direct parent actually supplies an applicable niladic constructor.
 Choose the call form that expresses the dependency. `as_shipping.quote()` asks the actual receiver for its member. A free call `quote(as_shipping)` looks up the callable name in the current scope. When the dotted form reaches that free callable, the production compiler warns by default. Write the free call explicitly if that dependency is intended, or lower the finding to info at compile time. For an indexed collection, a library can supply a default through a declared abstraction and a caller can select an adapter by choosing its module view. [Which family does each operation use?](../design/DomainLanguageDesign.md#how-receiver-dispatch-works)
 
 ```cod
-func const ShippingRate.quote() -> u64 { self.base_fee }
-func const ParcelRate.quote() -> u64 { super.quote() + self.handling }
-func const PickupRate.quote() -> u64 { super(ShippingRate).quote() + self.pickup_fee }
+func const ShippingRate.quote() -> UInt64 { self.base_fee }
+func const ParcelRate.quote() -> UInt64 { super.quote() + self.handling }
+func const PickupRate.quote() -> UInt64 { super(ShippingRate).quote() + self.pickup_fee }
 
 ref pickup = make PickupRate(10:UInt64, 3:UInt64, 1:UInt64)
 ref as_shipping:ShippingRate = pickup
@@ -480,7 +603,8 @@ and the earlier priority enum. Parcels incur their handling charge and urgent sh
 flat charge of 10. Express the two rules and their intersection in one `func` definition.
 
 ```cod
-func surcharge(rate:const ShippingRate in S, priority:Priority) -> u64 where {const owner S} of {
+func surcharge(rate:const ShippingRate in S, priority:Priority) -> UInt64
+    where {const owner S} of {
     (parcel:const ParcelRate in S, Urgent) => parcel.handling + 10:UInt64;
     (parcel:const ParcelRate in S, _) => parcel.handling;
     (_, Urgent) => 10:UInt64;
@@ -506,11 +630,11 @@ one a caller is reading. When an established interface calls both fields `code`,
 shadow the inherited stored field. Each declaration still needs its own initialization.
 
 ```cod
-data Label { code:u64 }
-data CarrierLabel extends Label { code:u64 }
+data Label { code:UInt64 }
+data CarrierLabel extends Label { code:UInt64 }
 
-func Label(value:u64) { code <- value }
-func CarrierLabel(label_code:u64, carrier_code:u64) {
+func Label(value:UInt64) { code <- value }
+func CarrierLabel(label_code:UInt64, carrier_code:UInt64) {
     code <- carrier_code
     super(label_code)
 }
@@ -542,23 +666,23 @@ A stock card exposes the number of units available and lets a caller reserve som
 The card starts with at most as many reserved units as it has on hand.
 
 ```cod
-data StockCard { on_hand:u64, reserved:u64 }
+data StockCard { on_hand:UInt64, reserved:UInt64 }
 
-func const StockCard.@available() -> u64 { self.on_hand - self.reserved }
+func const StockCard.@available() -> UInt64 { self.on_hand - self.reserved }
 
-func StockCard.reserve(units:u64) -> bool {
+func StockCard.reserve(units:UInt64) -> bool {
     if (units > self.available) return false
     self.reserved <-:+ units
     true
 }
 
-func (const StockCard in O).held_units() -> ref const u64 in O where {const owner O} {
+func (const StockCard in O).held_units() -> ref const UInt64 in O where {const owner O} {
     return self.reserved
 }
 
 ref card = make StockCard { on_hand <- 9:UInt64; reserved <- 2:UInt64 }
 val before <- card.available
-ref held:const u64 = card.held_units()
+ref held:const UInt64 = card.held_units()
 val booked <- card.reserve(3:UInt64)
 val after <- card.available
 ```
@@ -582,9 +706,9 @@ A weight limit reads naturally as a predicate. Give the product a call operator 
 should apply the configured instance directly or pass it to a synchronous `here` parameter.
 
 ```cod
-data WeightLimit { maximum:u64 }
-func const WeightLimit.(())(weight:u64) -> bool { weight <= self.maximum }
-func fits(here allowed(n:u64) -> bool, weight:u64) -> bool { allowed(weight) }
+data WeightLimit { maximum:UInt64 }
+func const WeightLimit.(())(weight:UInt64) -> bool { weight <= self.maximum }
+func fits(here allowed(n:UInt64) -> bool, weight:UInt64) -> bool { allowed(weight) }
 
 ref limit = make WeightLimit { maximum <- 12:UInt64 }
 val at_limit <- limit(12:UInt64)
@@ -596,10 +720,10 @@ use its initialized receiver. Write the short head when the interface only needs
 access. To expose a borrow from the same object, name its owner in the head and in the result:
 
 ```cod
-func (const WeightLimit in O).(())() -> ref const u64 in O where {const owner O} {
+func (const WeightLimit in O).(())() -> ref const UInt64 in O where {const owner O} {
     self.maximum
 }
-ref maximum:const u64 = limit()
+ref maximum:const UInt64 = limit()
 ```
 
 The zero-argument overload lends the field while its actual owner is live. The same head lets
@@ -626,7 +750,7 @@ its runtime state as explicit inputs. For example, billing can select this calcu
 supply the fee with each call:
 
 ```cod
-func add_fee(total:u64, fee:u64) -> u64 {
+func add_fee(total:UInt64, fee:UInt64) -> UInt64 {
     total + fee
 }
 
@@ -647,7 +771,7 @@ func twice(here action() -> void) -> void {
     action()
 }
 
-func count_quotes() -> u64 {
+func count_quotes() -> UInt64 {
     val count <- 0:UInt64
     twice() {{
         count <-:+ 1:UInt64
@@ -688,12 +812,12 @@ handler's saved dynamic values.
 This module-scope example distinguishes those values from a live lexical fee:
 
 ```cod
-symbol @rate:u64
-symbol @quote:proc() -> u64
+symbol @rate:UInt64
+symbol @quote:proc() -> UInt64
 
 val fee <- 1:UInt64
 effect @rate <- 10:UInt64
-effect @quote() -> u64 { return @rate + fee }
+effect @quote() -> UInt64 { return @rate + fee }
 
 fee <- 2:UInt64
 effect @rate <- 20:UInt64
@@ -720,11 +844,19 @@ See [call forms](../design/SymbolicDynamicScope.md#functions-and-procedures),
 [capture and restoration](../design/SymbolicDynamicScope.md#captured-values-and-call-behavior) and
 [symbolic snapshots](../design/CallableViewsAndCaptures.md#symbolic-snapshots-at-definition-activation).
 
-For a function-valued symbol declared as `func symbol @score()->u64`, prefer
+For a function-valued symbol declared as `func symbol @score()->UInt64`, prefer
 `return @score()` inside a procedure. This reads the installed function and calls it.
 With a procedure symbol, the same spelling calls the lexically selected family.
 Use `perform` or `behave` when the caller wants the installed procedure handler.
 [Call by symbol kind](../design/SymbolicDynamicScope.md#calling-a-function-valued-symbol)
+
+When installing a family, account for the incoming bindings of all its visible methods. Suppose
+the ordinary shipment quote reads `@base` and a refrigerated quote also reads `@cold`.
+Under the pre-2.0 rule the installing scope must supply both for replay, even for a batch of
+ordinary shipments. If the refrigerated method installs its own `@cold` before every use,
+only `@base` remains an incoming requirement. A helper called inside that installation shares
+its binding. An independent extension in a different module view adds no requirement here.
+[Family-wide effects](../design/SymbolicDynamicScope.md#family-wide-effect-requirements-before-20)
 
 ### Keep symbolic procedure families at integration boundaries
 
@@ -747,7 +879,6 @@ using "./billing.cod" rate_pending_shipments
 proc run_carrier_batch() -> void {
     effect proc @quote;
     rate_pending_shipments()
-    return
 }
 ```
 
@@ -760,14 +891,14 @@ vocabulary identity. When one call simply needs a different calculation, give th
 ordinary name. [Module selection](../design/ModuleWorlds.md#default-and-complete-public-selections)
 
 To replace a policy just for one batch, install the complete set of local methods together. Suppose
-`@credit` has the public signature `proc(Priority) -> u64`. Inside the following scope each urgent
+`@credit` has the public signature `proc(Priority) -> UInt64`. Inside the following scope each urgent
 shipment receives one credit. On scope exit the previous policy is restored.
 
 ```cod
 {{
-    effect @credit -> u64 {
-        (Urgent) => 1:UInt64;
-        (_) => 0:UInt64
+    effect @credit -> UInt64 {
+        (Urgent) => { return 1 }
+        (_) => { return 0 }
     }
     rate_pending_shipments()
 }}
@@ -784,7 +915,7 @@ When a missing stock entry means the item is unavailable, return that ordinary b
 Reusing `take_one` above, a nullable wrapper can handle absence before requesting a required borrow:
 
 ```cod
-func take_if_present(ptr stock:u64 in O) -> bool where {const owner O} {
+func take_if_present(ptr stock:UInt64 in O) -> bool where {const owner O} {
     if (stock is null) return false
     take_one(stock)
 }
@@ -799,7 +930,7 @@ When absence is a failure that the caller must handle, make that checked selecti
 ```cod
 using "std:exceptions" NullPointerException
 
-func take_required(ptr stock:u64 in O) -> bool
+func take_required(ptr stock:UInt64 in O) -> bool
     throws NullPointerException where {const owner O} {
     take_one(not null stock)
 }
@@ -817,6 +948,31 @@ presence fact before a later selection. A null check never repairs an expired ow
 See [reference argument selection](../design/RegionalOwnership.md#owner-qualified-reference-arguments)
 and [separate storage obligations](../design/RegionalOwnership.md#separate-initialization-absence-and-access).
 
+### Decide what to retain from a lookup or pop
+
+A map and a deque store their items by value. A map lookup and a deque pop each return a nullable
+pointer to item storage. Test the result once to distinguish a miss or an empty queue from a present
+item whose value happens to be zero. What the caller can observe afterwards depends on the operation.
+
+| Operation | What a successful caller can retain |
+| --- | --- |
+| Look up the stock for a bin | The pointer borrows the live map value. If a writer changes that slot from 7 to 13, the earlier pointer observes 13. Transfer the observed count into a `val` before the update to retain 7. |
+| Pop an item from a deque | The pointer borrows the detached slot. After popping 7, pushing and popping 13 leaves the first slot at 7. For a record with a reference field, mutations to the referenced object remain observable. |
+
+Both borrows depend on the slot’s actual owner. Choose an independent value when a stock report
+must survive that owner. For a value containing references, decide which referenced data the report
+also needs to own.
+
+A map stores the first key it accepts for each equality class. Consider a bin code whose equality
+ignores case and whose hash gives equal codes the same `UInt64` result. Insert `"A1"`, then `"B2"`.
+Updating with `"a1"` changes the value at the first entry and preserves its spelling and position.
+The map owns the stored key, so the caller's original key can expire. Iteration lends a const key,
+including when it lends a writable value. Delete the first entry and reinsert `"a1"` to obtain
+the new spelling at the end.
+
+[Container pointer results](../design/CollectionsAndBuiltinContainers.md#container-pointer-results) ·
+[Interned map keys and iteration](../design/CollectionsAndBuiltinContainers.md#interned-map-keys-and-iteration)
+
 ## Choose control and cleanup boundaries
 
 ### Preserve the intended control destination
@@ -832,11 +988,11 @@ has its own final-expression result. Keep that result separate from the supplier
 result and from feedback requested by a receiving operation.
 
 ```cod
-func plus_one(here body() -> u64) -> u64 {
+func plus_one(here body() -> UInt64) -> UInt64 {
     body() + 1:UInt64
 }
 
-proc demo() -> u64 {
+proc demo() -> UInt64 {
     val n <- plus_one() { continue 7:UInt64 }
     return n + 100:UInt64
 }
@@ -861,7 +1017,7 @@ samples sink, both procedures infer void:
 
 ```cod
 proc charge() { @credit_cell <- @credit_cell - 2:UInt64 }
-proc samples(n:u64) { @samples_sink <- appended(@samples_sink, n) }
+proc samples(n:UInt64) { @samples_sink <- appended(@samples_sink, n) }
 ```
 
 The writes take effect and the readonly views produced by the transfers are discarded. An
@@ -877,14 +1033,35 @@ and [body results](../design/CallableResultInference.md#results-of-proc-func-and
 The example returns independent scalar bits. Replacing them with references also requires proving
 that the selected owners remain live through cleanup and delivery.
 
+When a call accepts several `here` arguments, choose the return destination for each one.
+Here a waived shipment owes nothing, while an ordinary shipment pays a base fee plus a surcharge.
+
+```cod
+func select_fee(waived:bool, here normal() -> UInt64, here waiver() -> UInt64) -> UInt64 {
+    if (waived) return waiver()
+    return normal()
+}
+
+proc shipment_fee(waived:bool) -> UInt64 {
+    return 100 + select_fee(waived, () => {{ return 7 }}, () => { return 0 })
+}
+```
+
+With `false`, the first callback returns 7 to `select_fee` and `shipment_fee` returns 107. With
+`true`, the second callback returns directly from `shipment_fee` with 0. Changing that callback to
+`() => {{ return 0 }}` would charge the base fee of 100 on a waived shipment. Only the selected body
+runs. To name a slot, put the label after its entire literal, as in `() => { return 0 } -> waiver`.
+The selected slot also supplies a double-brace callback’s checked-failure contract.
+[Inline here arguments](../design/SymbolicDynamicScope.md#inline-here-arguments)
+
 ### Give temporary work an actual scope
 
 Ordinary braces group expressions. Use `{{ ... }}` when work needs its own local declarations,
 deferred actions or local return. Its return ends that immediate invocation, even inside a loop.
 To deliver its result as feedback, put the `continue` outside it.
 
-Here `source()` is an externally supplied generator with contract `yields u64 -> u64`; it has no
-other inputs or checked failures, and the offered values can be doubled within `u64`. Its application
+Here `source()` is an externally supplied generator with contract `yields UInt64 -> UInt64`; it has no
+other inputs or checked failures, and the offered values can be doubled within `UInt64`. Its application
 contract determines how it uses the feedback.
 
 ```cod
@@ -913,7 +1090,7 @@ the inner scope. A reference to its local storage could not survive that exit.
 ### Register cleanup at the time you mean
 
 Use a deferred call to save a particular invocation's inputs. Use a deferred block when its work
-must read the state present at cleanup. Assume `record(value:u64)` is a procedure that records its
+must read the state present at cleanup. Assume `record(value:UInt64)` is a procedure that records its
 bits argument and completes normally.
 
 ```cod
@@ -922,7 +1099,6 @@ proc record_timing() -> void {
     defer record(n)
     defer { record(n) }
     n <- 2:UInt64
-    return
 }
 ```
 
@@ -934,6 +1110,14 @@ Preparing a reference saves its selected target under its access and owner contr
 copying that target's contents. Keep that owner alive until the deferred invocation. Preparing a
 direct procedure call does not freeze unrelated dynamic bindings: its execution still follows
 ordinary current-binding rules.
+
+If an invoice writer owns a native output handle, register any CoD finalization after acquiring
+the handle in the same scope. For `defer init(output)()`, the application’s `init(output)`
+prepares and returns a callable **now**. The final `()` invokes it at scope exit, while the
+still-held handle is live. Native disposal follows exactly once. If preparation throws, the
+existing disposal still runs. If the saved action throws, the defer pass continues to disposal.
+The native disposal hook and any library close routine it uses must stay in native code.
+[Native handle disposal](../applications/cod-booter/docs/LLVMInterop.md#native-handle-disposal)
 
 A deferred block does not provide an implicit scope for new variables or effect installation.
 Introduce an explicit nested full scope if that cleanup needs either. The nested scope owns and
@@ -963,7 +1147,6 @@ proc update_buffer() -> void {
     }
     defer { flush_buffer() }
     write_buffer()
-    return
 }
 ```
 
@@ -971,6 +1154,20 @@ The handler is registered first, so it is visited after the flush. It can handle
 failure before the pass completes. Registering it after the flush would visit and retire it too
 early. Adding `throws FlushException` to `update_buffer` would not repair missing deferred
 coverage. An attached catch on the flushing action is another way to handle that action's failure.
+
+If the caller needs to know whether the flush succeeded, perform it in ordinary execution.
+A wrapper declared `proc finish() -> void throws FlushException` can write `return flush_buffer()`.
+It calls the flush once. On success, its own cleanup observes a normal void return. If the flush
+throws, cleanup sees the pending exception and the caller can catch it. When the operation returns
+a value that the wrapper deliberately discards, write `return value():void`.
+[Explicit return of a void expression](../design/CallableResultInference.md#explicit-return-of-a-void-expression)
+
+The `report_flush_failure` helper also has a choice. Runtime logging, including warnings,
+uses a scoped procedure with a default stderr handler. An invoice run can install its own handler
+for that run. Both handlers can throw the checked `IOException`, so a reporter that promises to
+handle its own failures must cover the logging call. A write may already have emitted part of the
+report when it fails. Retrying can repeat that prefix.
+[Runtime logging](../design/SymbolicDynamicScope.md#runtime-logging)
 
 A deferred catch handles deferred failures offered at its position. It does not handle an ordinary
 body failure just because cleanup follows that failure. Ordinary deferred actions still run when
@@ -987,8 +1184,8 @@ A storage failure can declare its checked exception kind once. A short write add
 that same kind of failure.
 
 ```cod
-data StorageException <: Exception { code:u64 }
-data ShortWriteException extends StorageException { written:u64 }
+data StorageException <: Exception { code:UInt64 }
+data ShortWriteException extends StorageException { written:UInt64 }
 ```
 
 When a `ShortWriteException` arrives directly, a catch for `StorageException` sees its inherited
@@ -1020,17 +1217,16 @@ false is not an automatic stop instruction. The generator has to act on it. Here
 normally.
 
 ```cod
-proc candidates() yields u64 -> bool {
+proc candidates() yields UInt64 -> bool {
     try {
         if (not yield(7:UInt64)) { return }
         yield(9:UInt64) : void
     } finally {
         finish_attempt()
     }
-    return
 }
 
-proc first_large() -> u64 {
+proc first_large() -> UInt64 {
     for val n <- candidates() {
         if (n >= 8:UInt64) return n
         continue true
@@ -1069,7 +1265,7 @@ traversal, and its consumer cannot extend that owner's lifetime.
 
 Use composition when stages have compatible traversal protocols and the intermediate connection
 deserves a name. The invoice library in this example supplies three readonly processor functors,
-each taking a `here` source yielding `u64` with void feedback and yielding `u64` downstream:
+each taking a `here` source yielding `UInt64` with void feedback and yielding `UInt64` downstream:
 
 | Processor | Contract |
 | --- | --- |
@@ -1078,11 +1274,11 @@ each taking a `here` source yielding `u64` with void feedback and yielding `u64`
 | `FirstN(limit)` | Keep a fresh per-invocation count; stop upstream after the limit; skip input at zero. |
 
 Select these processor definitions and methods. Assume no applicable library composition or
-attachment overload and a procedure `report(u64)` that completes normally. These are the
+attachment overload and a procedure `report(UInt64)` that completes normally. These are the
 [documented invoice processor contracts](../design/ProducersAndTransformers.md#processor-functors-in-either-direction).
 
 ```cod
-proc report_invoices(here src() yields u64) -> void {
+proc report_invoices(here src() yields UInt64) -> void {
     ref floor = make InvoiceFloor(12500:UInt32, 2000:UInt16)
     ref units = make WholeUnits(2:UInt8)
     ref limit = make FirstN(2:UInt64)
@@ -1092,7 +1288,6 @@ proc report_invoices(here src() yields u64) -> void {
     here reporting = stages $> report
 
     selected $> report
-    return
 }
 ```
 
@@ -1217,7 +1412,16 @@ or check of the selected module reports its error; it does not silently choose t
 Neither the process working directory nor an ordered directory search list determines the
 interpretation of a logical dependency.
 
-[Source module paths](../design/ModuleWorlds.md#resolving-source-module-paths)
+In the default production layout the project directory is the source root. For example, place
+the command entry at `dispatch/__main__.cod` and the reusable model at `warehouse/shipping.cod`.
+The entry can select `using "warehouse/shipping.cod" { Shipment, cartons_sent }`. Selecting the
+`dispatch` namespace runs its entry and the initialization of its dependencies. A second command
+can have its own `__main__.cod` and select the same model. Keep definitions that both commands
+need in the ordinary shipping module. An entry module is an execution root and cannot be imported.
+
+[Source module paths](../design/ModuleWorlds.md#resolving-source-module-paths) ·
+[Project layout](../design/CodProjectStructureAndPkgMgmt.md#default-production-project-layout) ·
+[Entry selection](../design/ModuleWorlds.md#packages-namespaces-and-entry-selection)
 
 ### Select a symbol's identity before using its current binding
 
@@ -1255,7 +1459,7 @@ The following module publishes a small `Price` type and its adapted formatting f
 
 ```cod
 export data Price {
-    cents:u64
+    cents:UInt64
 }
 
 export import "string.cod" { str, repr, emitStr, emitRepr, (++) }
@@ -1264,14 +1468,12 @@ import "string.cod" emit
 proc emitStr(price:const Price in P) -> void where {const owner P} {
     emitStr(price.cents)
     emit(" cents")
-    return
 }
 
 proc emitRepr(price:const Price in P) -> void where {const owner P} {
     emit("Price(cents=")
     emitStr(price.cents)
     emit(")")
-    return
 }
 ```
 
@@ -1351,33 +1553,34 @@ Separate consecutive operators you intend to apply individually. Write `n <- -1`
 assignment, `ready && !closed` for a negated condition, or `not not flag` for double negation.
 [Symbolic operator tokens](../design/SymbolicDynamicScope.md#symbolic-operator-tokens) · [Augmented transfer](../design/SymbolicDynamicScope.md#augmented-transfer)
 
-Omit semicolons when token boundaries already make the intended structure clear. Retain necessary
-separators, including those separating ambiguous expressions or required by a receiving list.
-A newline has the same effect as horizontal whitespace between tokens; moving code to another line
-does not end a call or change callback attachment. A semicolon separates an expression without
-discarding its result. Use an explicit `: void` when the intent is to discard a typed result;
-its effects and cleanup still occur.
+Omit semicolons when token boundaries already make the intended structure clear. Use commas
+between field declarations, enum members and receiving entries. Inside a labeled make by init,
+the field writes are ordinary statements. A semicolon marks an expression boundary. The surrounding
+context still determines how the result is consumed. Use `:void` to discard a typed result. Its effects and
+cleanup still occur. [Fields and receivers](../design/DomainLanguageDesign.md#comma-separated-fields-and-receivers)
 
 For example, suppose `run` has a defaulted niladic callback and `work() -> void` completes normally.
 When the work must run independently after the call, make that boundary explicit:
 
 ```cod
-run();
+run(); # The following scope runs after the call.
 {{ work() }}
 ```
 
-Omitting the separator attaches the block to the call. Its execution then depends on `run`'s
-callback behavior. A line break alone cannot express the independent-scope intent.
+Omitting the semicolon attaches the block to the call, even with the comment in place.
+Its execution then depends on `run`'s callback behavior. Between tokens a line break, or a
+`#` comment through its ending newline, has the same effect as a space.
 
 In a method list, close a short expression with `;` before the next arm. A directly braced method
 body ends at its own `}`. When a method body supplies a parameterized trailing `here` callback at
-the list's direct level, put single braces around the **entire method body**. For example, suppose
-`read_fee()` returns 10 and `apply_to_fee` calls its supplied body with that same fee.
+the list's direct level, put single braces around the **entire method body**. For example, the function
+`read_fee()` returns 10. The function `apply_to_fee` calls its supplied body with that fee and
+returns the result.
 
 ```cod
-proc adjusted_fee(extra:u64) -> u64 of {
+func adjusted_fee(extra:UInt64) -> UInt64 of {
     (0:UInt64) => { read_fee() }
-    (n:u64) => {
+    (n:UInt64) => {
         apply_to_fee() (fee) => { fee + n }
     }
 }
@@ -1404,5 +1607,32 @@ a return remains a text result.
 
 ### Write numeric literals in context
 
-Write `func marker() -> UInt8 { 255 }` and `grid[7]` when the result or index formal supplies the type. For an example comparing method bodies, use `1`, `2` and `3` under the same declared integer result. Write `7:UInt64` when choosing `UInt64` changes which method runs. In `x + 1:UInt32` the annotation belongs to the right operand. Write `(x + 1):UInt32` when the sum needs conversion. A module that routinely needs unsigned 32-bit integers can write `default UInt32` once. A spaced prefix `- 1` invokes negation, while `-1` is a signed literal. With Julia-style power grouping and `e` equal to 2, `-2^e` gives −4 and `(-2)^e` gives 4. [Language contract and compiler coverage](../design/NumericLiterals.md)
+Write `func marker() -> UInt8 { 255 }` and `grid[7]` when the result or selected index formal
+supplies the type. If otherwise equally applicable methods accept `UInt8` and `UInt64`,
+`send(7)` is ambiguous because 7 fits both. Write `send(7:UInt64)` to select that overload.
+A module can set `default UInt32` for standalone literals such as `val count <- 7`. A default
+applies only after dispatch and other inference, so it cannot settle an ambiguous call.
+[Dispatch before literal typing](../design/NumericLiterals.md#dispatch-before-literal-typing)
+
+An annotation gives a numeral its requested type directly. `256:UInt8` is a static error.
+In `(256:UInt64):UInt8` the operand already has a type. The attempted integer conversion raises
+the catchable `InexactError` when evaluated. The colon binds before infix operators. For `x:UInt8`
+holding 255, `x + 1:UInt32` produces 256 in `UInt32`. In `(x + y):UInt32`, the addition uses
+the operands' arithmetic first, including any overflow.
+[Postfix annotations](../design/NumericLiterals.md#postfix-type-annotations) ·
+[Scalar conversions](../design/ScalarUnitsAndIndexTypes.md#explicit-scalar-numeric-conversions)
+
+Parenthesize an annotated expression to index it. In `(x:T)[i]`, `i` is a value supplied to
+the indexed read. In `x:T[i]`, the brackets supply a type argument to `T`, so an ordinary value
+named `i` fails there. For a generic type, `x:Table[K][i]` applies `Table` to the type `K` and
+then indexes the annotated result. [Brackets in type heads](../design/DomainLanguageDesign.md#brackets-in-generic-type-heads)
+
+A spaced prefix `- 1` invokes negation, while `-1` is a signed literal. With the Julia power
+vocabulary and `e` equal to 2, `-2^e` gives −4 and `(-2)^e` gives 4.
+[Sign grouping](../design/NumericLiterals.md#group-first-then-recognize-a-sign)
+
+For an exact deposit share, the fraction design spells
+one third as `val share:Int64//Int32 <- 1//3`. The type names give the numerator and denominator
+widths in that order. Use `/` for ordinary division and `#` for line comments.
+[Fraction types and construction](../design/FixedWidthFractions.md#purpose-and-type-model)
 
