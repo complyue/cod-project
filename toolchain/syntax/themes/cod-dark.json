@@ -1,10 +1,10 @@
 {
   "$schema": "https://zed.dev/schema/themes/v0.2.0.json",
-  "name": "Ayu Dark CoD",
-  "author": "Zed Industries",
+  "name": "CoD Dark",
+  "author": "Compl Yue",
   "themes": [
     {
-      "name": "Ayu Dark CoD",
+      "name": "CoD Dark",
       "appearance": "dark",
       "style": {
         "border": "#3f4043ff",

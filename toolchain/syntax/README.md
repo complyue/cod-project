@@ -44,18 +44,18 @@ The installer builds a bundle under the ignored `toolchain/syntax/.local/` direc
 
 Fully quit and restart Zed, then open `showcase.cod`. The language indicator should say **CoD**. To update the preview after editing the grammar or queries, rerun the installer and restart Zed. To remove it, uninstall **CoD Preview** in Zed or remove just the `extensions/installed/cod-preview` symlink from your Zed user-data directory and restart.
 
-## Optional Zed theme: Ayu Dark CoD
+## Optional Zed theme: CoD Dark
 
-[Ayu Dark CoD](themes/ayu-dark-cod.json) is a standalone theme based on the [Ayu Dark theme shipped with Zed 1.29.2](https://github.com/zed-industries/zed/blob/v1.29.2/assets/themes/ayu/ayu.json) ([MIT license](themes/ayu-dark-cod.LICENSE)). It keeps the original UI palette and lime-green strings. Ordinary CoD identifiers are warm yellow, recognized user-defined type names are vivid cyan, and CoD operators are jade green. Declaration keywords are ink blue, module directives are italic azure, and the allocation keyword `make` is bold orange-red. Control flow, built-in types, and punctuation remain subdued.
+[CoD Dark](themes/cod-dark.json) is a standalone theme based on the [Ayu Dark theme shipped with Zed 1.29.2](https://github.com/zed-industries/zed/blob/v1.29.2/assets/themes/ayu/ayu.json). It keeps the original UI palette and lime-green strings. Ordinary CoD identifiers are warm yellow, recognized user-defined type names are vivid cyan, and CoD operators are jade green. Declaration keywords are ink blue, module directives are italic azure, and the allocation keyword `make` is bold orange-red. Control flow, built-in types, and punctuation remain subdued.
 
-Install the grammar as above, then copy just the theme JSON into Zed's user themes directory. On macOS or Linux, from the repository root:
+The [accompanying MIT license](themes/ayu-dark-cod.LICENSE) reproduces the [upstream notice](https://github.com/zed-industries/zed/blob/v1.29.2/assets/themes/ayu/LICENSE), including Ike Ku’s copyright. Install the grammar as above, then copy the theme and its license into Zed's user themes directory. On macOS or Linux, from the repository root:
 
 ```sh
 mkdir -p ~/.config/zed/themes
-cp -i toolchain/syntax/themes/ayu-dark-cod.json ~/.config/zed/themes/
+cp -i toolchain/syntax/themes/cod-dark.json toolchain/syntax/themes/ayu-dark-cod.LICENSE ~/.config/zed/themes/
 ```
 
-Select **Ayu Dark CoD** with `theme selector: toggle`. No `theme_overrides` are needed for this theme, and the grammar installer does not change the active theme. For **One Light**, use these optional overrides in your Zed settings:
+Select **CoD Dark** with `theme selector: toggle`. No `theme_overrides` are needed, and the grammar installer does not change the active theme. For **One Light**, use these optional overrides in your Zed settings:
 
 ```json
 {
