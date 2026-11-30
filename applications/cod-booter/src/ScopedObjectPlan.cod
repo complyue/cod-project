@@ -147,6 +147,7 @@ export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseR
             selected <- facts[site].call_definition;
             if (identity >= used || selected >= used || rows[identity].installation != selected ||
                 sites[site].registration != no_node() || sites[site].in_delayed_body != 0u8 ||
+                sites[site].supplied_body != no_node() ||
                 !first_sequence_entry(nodes, revision, used, invocation.arguments, ArgumentSequence, first)) return site;
             (rows[site].operation <- make ScopedBehave { handler <- selected; first_argument <- first }):void
         };

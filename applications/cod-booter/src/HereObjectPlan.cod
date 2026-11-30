@@ -3,7 +3,7 @@ using "./ParserStorage.cod" {
     ExprNodes, no_node, is_here_formal, direct_invocation, DirectCallSites,
     CallableSites, inspect_callable, first_sequence_entry, signature_formals,
     HereSites, inspect_here_invocation, inspect_here_actual,
-    name_syntax,
+    name_syntax, region_holder_access, RegionHolderAccess { NotRegionHolder },
     DirectInvocationSyntax { DirectInvocationReady },
     CallableSyntax { ModuleCallable },
     HereSyntax { HereReady },
@@ -21,9 +21,13 @@ using "./NativeDeclarations.cod" {
 };
 using "./OperandChecking.cod" {
     OperandFacts, scalar_kind, independent_value, local_place, source_array_loan, source_handle_loan,
-    product_kind, borrowed_ref
+    product_kind, source_product_loan, borrowed_ref
 };
 using "./CompletionChecking.cod" CompletionSites;
+using "./CaseSchemas.cod" {
+    ConstructorCaseFacts, ConstructorCaseFact { StoredArrayField, StoredProductReference, RegionRootField },
+};
+using "./NativeCommands.cod" slot;
 
 export data HereObjectOperation =
     OrdinaryObjectSite {} |
@@ -32,14 +36,20 @@ export data HereObjectOperation =
     HereOperand { value:UInt64, descriptor:bool, } |
     HereOutline { body:UInt64, first_offer:UInt64, offers:UInt64, full_scope:bool, result:UInt8, } |
     HereWrappedLaunch { call:UInt64, } |
-    HereCaptureUse { place:UInt64, offset:UInt64, requires_binding:bool, };
+    HereCaptureUse { place:UInt64, offset:UInt64, requires_binding:bool, indirect:bool, };
 export data HereObjectSite {
     operation:HereObjectOperation,
     next:UInt64,
     first_capture:UInt64,
     captures:UInt64,
+    first_owner:UInt64,
+    owners:UInt64,
+    owner_seen_by:UInt64,
 }
 export array HereObjectSites[UInt64]:HereObjectSite;
+
+export data HereOwnerCapture { word:UInt64, next:UInt64, }
+export array HereOwnerCaptures[UInt64]:HereOwnerCapture;
 
 export func needs_here_outcomes(nodes:const ExprNodes in N, views:const SuppliedViews in V, used:UInt64)
     -> bool where {const owner N, const owner V} {
@@ -121,7 +131,10 @@ func capturable_place(nodes:const ExprNodes in N, facts:const OperandFacts in F,
         return imported && binding == formal_binding() && facts[place].reception == borrowed_ref()
     };
     if (facts[place].kind == source_array_loan()) {
-        return imported && facts[place].reception == borrowed_ref() && !facts[place].aliases_array_slot
+        return imported && facts[place].reception == borrowed_ref()
+    };
+    if (facts[place].kind == source_product_loan()) {
+        return imported && facts[place].reception == borrowed_ref() && !facts[place].c_record_storage
     };
     if (facts[place].kind == product_kind()) {
         # The formal already holds a live address of the checked flat product.
@@ -131,15 +144,35 @@ func capturable_place(nodes:const ExprNodes in N, facts:const OperandFacts in F,
             type < used && facts[type].bits_product
     };
     return scalar_kind(facts[place].kind) &&
-        (facts[place].reception == independent_value() || facts[place].reception == local_place())
+        (facts[place].reception == independent_value() || facts[place].reception == local_place() ||
+         (imported && facts[place].reception == borrowed_ref() && facts[place].target_readonly != 0u8))
+}
+
+func capture_here_owner(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    completes:const CompletionSites in S, here:HereObjectSites in H, owners:HereOwnerCaptures in H,
+    count:UInt64 in C, outline:UInt64, owner_site:UInt64, used:UInt64) -> bool
+    where {const owner N, const owner F, const owner S, owner H, owner C} {
+    if (owner_site == no_node()) return true;
+    if (owner_site >= used) return false;
+    if (owner_site == outline || completes[owner_site].supplied_body == outline ||
+        here[owner_site].owner_seen_by == outline) return true;
+    val chain <- facts[owner_site].owner_chain;
+    if (chain == no_node() || count >= intrinsic (len)(owners) ||
+        region_holder_access(nodes, owner_site) != NotRegionHolder) return false;
+    owners[count] <- make HereOwnerCapture { word <- slot(chain); next <- here[outline].first_owner };
+    here[owner_site].owner_seen_by <- outline;
+    here[outline].first_owner <- count;
+    here[outline].owners <- here[outline].owners + 1u64;
+    (count <- count + 1u64):void;
+    return true
 }
 
 export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseResult in T,
     names:const NameBindings in B, links:const NameWork in L, facts:const OperandFacts in F,
-    completes:const CompletionSites in S, views:const SuppliedViews in V,
-    here:HereObjectSites in H, base:UInt64) -> UInt64
+    completes:const CompletionSites in S, views:const SuppliedViews in V, cases:const ConstructorCaseFacts in C,
+    here:HereObjectSites in H, owners:HereOwnerCaptures in H, base:UInt64) -> UInt64
     where {const owner N, const owner T, const owner B, const owner L, const owner F, const owner S,
-           const owner V, owner H} {
+           const owner V, const owner C, owner H} {
     val used <- tree.used;
     val revision <- tree.revision;
     ref here_syntax = make HereSites { call <- no_node(); supplied <- no_node(); receivers <- no_node(); body <- no_node(); full_scope <- false };
@@ -155,7 +188,8 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
     val deferred <- false;
     val imported <- false;
     val requires_binding <- false;
-    val allocation_owner <- no_node();
+    val actual_owner <- no_node();
+    ref owner_count = make UInt64 { 0u64 };
     ref trailing_sites = make HereArgumentMap(used, no_node());
 
     for (at in 0u64 .. used) {
@@ -236,13 +270,22 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                 _ -> false
             };
             if (imported) {
-                # Capturing an array place doesn't capture its supplier's allocation chain.
-                allocation_owner <- facts[at].allocation_owner;
-                if (allocation_owner == no_node() && facts[at].owner_chain != no_node()) {
-                    (allocation_owner <- facts[at].owner):void
-                };
-                if (allocation_owner != no_node() && (allocation_owner >= used ||
-                    (allocation_owner != outline && completes[allocation_owner].supplied_body != outline))) return at
+                actual_owner <- if (facts[at].owner_chain == no_node()) { no_node() } else { (facts[at].owner) };
+                if (!capture_here_owner(nodes, facts, completes, here, owners, owner_count, outline, actual_owner, used) ||
+                    !capture_here_owner(nodes, facts, completes, here, owners, owner_count, outline,
+                        facts[at].allocation_owner, used)) return at;
+                if (at < intrinsic (len)(cases)) {
+                    actual_owner <- case cases[at] of {
+                        StoredArrayField { val owner_site <-, val formal_owner <-, } ->
+                            if (formal_owner || region_holder_access(nodes, owner_site) != NotRegionHolder) { owner_site } else { no_node() };
+                        StoredProductReference { val owner_site <-, val formal_owner <-, } ->
+                            if (formal_owner || region_holder_access(nodes, owner_site) != NotRegionHolder) { owner_site } else { no_node() };
+                        RegionRootField { val owner_site <-, } -> owner_site;
+                        _ -> no_node()
+                    };
+                    if (!capture_here_owner(nodes, facts, completes, here, owners, owner_count,
+                        outline, actual_owner, used)) return at
+                }
             };
             if (name_syntax(nodes, used, at) == OrdinaryName) {
                 binding <- names[at].kind;
@@ -266,7 +309,8 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                         if (requires_binding && (!imported || facts[place].kind != source_array_loan())) return at;
                         offset <- 3u64 + here[outline].captures;
                         here[at].operation <- make HereCaptureUse {
-                            place <- place; offset <- offset; requires_binding <- requires_binding
+                            place <- place; offset <- offset; requires_binding <- requires_binding;
+                            indirect <- facts[place].aliases_array_slot
                         };
                         here[at].next <- here[outline].first_capture;
                         here[outline].first_capture <- at;

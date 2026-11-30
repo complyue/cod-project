@@ -25,7 +25,7 @@ using "./ExceptionTypes.cod" ExceptionType;
 using "./ExceptionConstructionFacts.cod" {
     ExceptionConstructionFacts, ExceptionConstructionFact { ConstructedException, ExceptionFieldInitializer, ExceptionInitializerTargetRead },
 };
-using "./NativeDeclarations.cod" SuppliedView { OrdinaryHereBody, OrdinaryHereWrapper, OrdinaryHereLabel };
+using "./NativeDeclarations.cod" SuppliedView { OrdinaryHereBody, OrdinaryHereWrapper, OrdinaryHereLabel, ImportedHereCall };
 using "./NativeDeclarations.cod" { has_prepared_native_loans, has_object_native_call, prepared_synchronous_group, SuppliedView { BoundHandleLoan, PreparedObjectAcquisition } };
 using "./NativeDeclarations.cod" { SuppliedViews, read_acquisition_failure, source_literal_kind, array_reader_result_kind, checked_literal_call };
 using "./ParserStorage.cod" {
@@ -753,6 +753,16 @@ func check_call_completion(nodes:const ExprNodes in N, names:const NameBindings 
         checked, possible_failure());
 }
 
+func synchronous_object_loan_group(views:const SuppliedViews in V, body:UInt64)
+    -> bool where {const owner V} {
+    if (body >= intrinsic (len)(views)) return false;
+    return case views[body] of {
+        OrdinaryHereBody { val call <-, } -> call < intrinsic (len)(views) &&
+            (case views[call] of { ImportedHereCall -> true; _ -> false });
+        _ -> false
+    }
+}
+
 func caught_operand(nodes:const ExprNodes in N, names:const NameBindings in B,
                     at:UInt64, binding:UInt64, revision:UInt64, used:UInt64) -> UInt64 where {const owner N, const owner B} {
     val operand <- ungrouped(nodes, revision, used, at);
@@ -1078,7 +1088,8 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
                 return unproved_deferred_error();
             val supplier <- sites[at].supplied_body;
             # A synchronous single-brace body uses the supplying call's completion context.
-            if (supplier != no_node() && (facts[at].loans_local_handle || !prepared_synchronous_group(views, supplier)))
+            if (supplier != no_node() && (facts[at].loans_local_handle ||
+                (!prepared_synchronous_group(views, supplier) && !synchronous_object_loan_group(views, supplier))))
                 return unproved_deferred_error()
         };
         val declaration <- sites[facts[at].call_definition].throws_clause;
@@ -1348,7 +1359,7 @@ export func invocation_reached(nodes:const ExprNodes in N, sites:const Completio
 
 # Selector lookup precedes operand preparation. A failing actual prevents
 # entry without supplying a missing handler lookup.
-export func first_unresolved_handler(nodes:const ExprNodes in N, names:const NameBindings in B,
+export func first_unresolved_source_handler(nodes:const ExprNodes in N, names:const NameBindings in B,
     sites:const CompletionSites in X, demand:const DeclarationDemands in D,
     used:UInt64, revision:UInt64) -> UInt64
     where {const owner N, const owner B, const owner X, const owner D} {

@@ -131,7 +131,7 @@ using "./OperandChecking.cod" {
         prepare_imported_calls, ScopedTextOutcomes, ScopedTextOutcome, collect_text_outcomes, first_declared_failure, append_callable_interfaces, mark_literal_source_bodies, append_array_slot_interfaces,
     check_module_operands, check_source_value_families, unproved_text_receiver,
 };
-using "./CompletionChecking.cod" { CompletionSite, CompletionSites, first_unresolved_handler };
+using "./CompletionChecking.cod" { CompletionSite, CompletionSites, first_unresolved_source_handler };
 using "./ExceptionPayload.cod" {
     CaughtFieldUses, CaughtFieldUse { NoCaughtField }, first_caught_field, prepare_caught_fields
 };
@@ -1026,14 +1026,14 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
     };
     if (!analyze_bound_declaration_completion(nodes, names, work, facts, views, demand, text_outcomes, plans, sites, result))
         return false;
-    if (result.first_scoped != no_node()) {
-        val problem <- first_unresolved_handler(nodes, names, sites, demand, used, revision);
-        if (problem != no_node()) {
-            binding_diagnostic(nodes, result, module_binding_failed(), unsupported_scoped_procedure(), problem);
-            return false
-        }
-    };
     if (!executable) {
+        if (result.first_scoped != no_node()) {
+            val problem <- first_unresolved_source_handler(nodes, names, sites, demand, used, revision);
+            if (problem != no_node()) {
+                binding_diagnostic(nodes, result, module_binding_failed(), unsupported_scoped_procedure(), problem);
+                return false
+            }
+        };
         ref routine_exits = make ScopedRoutineExits(used, make ScopedRoutineExit {
             available <- false; out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false
         });
