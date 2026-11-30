@@ -442,6 +442,8 @@ For admitted braced throws with scalar fields, the two booter source commands us
 
 ### Fixed references
 
+The object command supports an owner-qualified reference formal whose type is a directly imported enum. An ordinary CoD call lends the exact nominal scalar target, including the initialized writable place in `ExpressionParser.augmented_operation`. The callee can write through a writable loan, and a failed later argument prevents entry. The enum's integer backing does not give another type write access to that place.
+
 An initialized `const ref` local selects a supported scalar target once. The fixed slot cannot be rebound. A writable target can still receive a bits transfer or an ordinary mutable loan through that reference. An omitted target annotation inherits access from the initializer. In `const ref saved:const UInt64 = source`, both the slot and the access through it are restricted.
 
 An ordinary scalar reference local can rebind to an existing initialized target with the same type and owner and compatible access. A failed right operand leaves the old target selected. The assignment result exposes the destination target with its declared access. A fixed reference taken before the rebind keeps the earlier target. The source commands check the body containing a fixed reference, including an unused binding.

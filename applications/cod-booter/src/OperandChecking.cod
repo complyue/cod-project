@@ -712,7 +712,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, fac
         val target <- binding.target_type;
         val builder <- source_only && is_lexical_builder(nodes, names, target, revision, used);
         if (builder && form != ReferenceFormal) return unproved_operand();
-        val imported_enum <- if (source_only && form == ReferenceFormal) {
+        val imported_enum <- if (form == ReferenceFormal) {
             imported_enum_selection(names, selected, target)
         } else { no_node() };
         val array <- (source_only || (formal < intrinsic (len)(views) &&
