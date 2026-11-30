@@ -139,13 +139,18 @@ export func load_byte() -> UInt8 { return 57u8; }
 export func store_byte() -> UInt8 { return 58u8; }
 export func native_here_call() -> UInt8 { return 59u8; }
 
-# Byte arithmetic takes and returns normalized word slots, with the checked
-# operation performed at the independently selected UInt8 width.
+# Narrow arithmetic uses normalized word slots and checks at the selected
+# UInt8 or UInt32 width.
 export func checked_byte_add() -> UInt8 { return 60u8; }
 export func checked_byte_subtract() -> UInt8 { return 61u8; }
 export func checked_byte_multiply() -> UInt8 { return 62u8; }
 export func checked_byte_divide() -> UInt8 { return 63u8; }
 export func checked_byte_remainder() -> UInt8 { return 64u8; }
+export func checked_u32_add() -> UInt8 { return 65u8 }
+export func checked_u32_subtract() -> UInt8 { return 66u8 }
+export func checked_u32_multiply() -> UInt8 { return 67u8 }
+export func checked_u32_divide() -> UInt8 { return 68u8 }
+export func checked_u32_remainder() -> UInt8 { return 69u8 }
 
 export func has_native_adapter_name(opcode:UInt8) -> bool {
     return opcode == native_call() || opcode == native_construct() || opcode == native_destroy() ||

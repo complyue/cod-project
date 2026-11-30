@@ -265,6 +265,9 @@ static void cod_llvm_report_failure(cod_llvm_construction *state, LLVMValueRef p
     [COD_LLVM_FAULT_BYTE_ADD] = {"u8 addition overflow\n", "byte %" PRIu64 ": u8 addition overflow\n"},
     [COD_LLVM_FAULT_BYTE_MULTIPLY] = {"u8 multiplication overflow\n", "byte %" PRIu64 ": u8 multiplication overflow\n"},
     [COD_LLVM_FAULT_BYTE_SUBTRACT] = {"u8 subtraction overflow\n", "byte %" PRIu64 ": u8 subtraction overflow\n"},
+    [COD_LLVM_FAULT_U32_ADD] = {"u32 addition overflow\n", "byte %" PRIu64 ": u32 addition overflow\n"},
+    [COD_LLVM_FAULT_U32_MULTIPLY] = {"u32 multiplication overflow\n", "byte %" PRIu64 ": u32 multiplication overflow\n"},
+    [COD_LLVM_FAULT_U32_SUBTRACT] = {"u32 subtraction overflow\n", "byte %" PRIu64 ": u32 subtraction overflow\n"},
   };
   LLVMValueRef format = LLVMBuildGlobalStringPtr(builder, offset
       ? "byte %" PRIu64 ": unhandled CoD exception %" PRIu64 "\n"
@@ -383,15 +386,17 @@ static inline bool cod_llvm_checked_arithmetic(cod_llvm_construction *state, cod
   LLVMBuilderRef builder = state->session->builder;
   LLVMValueRef left = cod_llvm_read_word(state, command.b);
   LLVMValueRef right = cod_llvm_read_word(state, command.c);
-  bool byte = command.opcode >= COD_LLVM_BYTE_ADD && command.opcode <= COD_LLVM_BYTE_REMAINDER;
+  static const unsigned word_opcodes[] = {
+    COD_LLVM_ADD, COD_LLVM_SUBTRACT, COD_LLVM_MULTIPLY, COD_LLVM_DIVIDE, COD_LLVM_REMAINDER
+  };
+  const bool byte = command.opcode >= COD_LLVM_BYTE_ADD && command.opcode <= COD_LLVM_BYTE_REMAINDER;
+  const bool u32 = command.opcode >= COD_LLVM_U32_ADD && command.opcode <= COD_LLVM_U32_REMAINDER;
+  const bool narrow = byte || u32;
   unsigned opcode = command.opcode;
   LLVMTypeRef type = state->word;
-  if (byte) {
-    static const unsigned word_opcodes[] = {
-      COD_LLVM_ADD, COD_LLVM_SUBTRACT, COD_LLVM_MULTIPLY, COD_LLVM_DIVIDE, COD_LLVM_REMAINDER
-    };
-    opcode = word_opcodes[opcode - COD_LLVM_BYTE_ADD];
-    type = LLVMInt8TypeInContext(state->session->context);
+  if (narrow) {
+    opcode = word_opcodes[opcode - (byte ? COD_LLVM_BYTE_ADD : COD_LLVM_U32_ADD)];
+    type = LLVMIntTypeInContext(state->session->context, byte ? 8 : 32);
     left = LLVMBuildTrunc(builder, left, type, "");
     right = LLVMBuildTrunc(builder, right, type, "");
   }
@@ -408,15 +413,15 @@ static inline bool cod_llvm_checked_arithmetic(cod_llvm_construction *state, cod
     const char *name;
     switch (opcode) {
       case COD_LLVM_ADD:
-        fault = byte ? COD_LLVM_FAULT_BYTE_ADD : COD_LLVM_FAULT_ADD;
+        fault = byte ? COD_LLVM_FAULT_BYTE_ADD : u32 ? COD_LLVM_FAULT_U32_ADD : COD_LLVM_FAULT_ADD;
         name = "llvm.uadd.with.overflow";
         break;
       case COD_LLVM_MULTIPLY:
-        fault = byte ? COD_LLVM_FAULT_BYTE_MULTIPLY : COD_LLVM_FAULT_MULTIPLY;
+        fault = byte ? COD_LLVM_FAULT_BYTE_MULTIPLY : u32 ? COD_LLVM_FAULT_U32_MULTIPLY : COD_LLVM_FAULT_MULTIPLY;
         name = "llvm.umul.with.overflow";
         break;
       case COD_LLVM_SUBTRACT:
-        fault = byte ? COD_LLVM_FAULT_BYTE_SUBTRACT : COD_LLVM_FAULT_SUBTRACT;
+        fault = byte ? COD_LLVM_FAULT_BYTE_SUBTRACT : u32 ? COD_LLVM_FAULT_U32_SUBTRACT : COD_LLVM_FAULT_SUBTRACT;
         name = "llvm.usub.with.overflow";
         break;
       default: return false;
@@ -429,7 +434,7 @@ static inline bool cod_llvm_checked_arithmetic(cod_llvm_construction *state, cod
   }
   LLVMValueRef category = LLVMBuildSelect(builder, failed, cod_llvm_word(state, cod_llvm_fatal_category(fault)),
       cod_llvm_word(state, 0), "");
-  if (byte) value = LLVMBuildZExt(builder, value, state->word, "");
+  if (narrow) value = LLVMBuildZExt(builder, value, state->word, "");
   cod_llvm_write_word(state, command.a, value);
   cod_llvm_write_word(state, command.d, category);
   return true;
@@ -911,6 +916,11 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
     case COD_LLVM_BYTE_MULTIPLY:
     case COD_LLVM_BYTE_DIVIDE:
     case COD_LLVM_BYTE_REMAINDER:
+    case COD_LLVM_U32_ADD:
+    case COD_LLVM_U32_SUBTRACT:
+    case COD_LLVM_U32_MULTIPLY:
+    case COD_LLVM_U32_DIVIDE:
+    case COD_LLVM_U32_REMAINDER:
       return cod_llvm_checked_arithmetic(state, command);
     case COD_LLVM_PARAMETER:
       if (a >= slots || b >= LLVMCountParams(state->current)) return false;

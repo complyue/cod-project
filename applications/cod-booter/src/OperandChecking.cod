@@ -277,7 +277,7 @@ func c_string_kind() -> UInt8 { return 10u8; }
 export func scalar_u8() -> UInt8 { return 11u8; }
 export func source_array_loan() -> UInt8 { return 12u8 }
 export func source_handle_loan() -> UInt8 { return 13u8 }
-export func source_u32() -> UInt8 { return 14u8 }
+export func scalar_u32() -> UInt8 { return 14u8 }
 export func source_sum_target() -> UInt8 { return 15u8 }
 export func received_product() -> UInt8 { return 16u8 }
 export func received_sum() -> UInt8 { return 17u8 }
@@ -301,7 +301,19 @@ func nul_absent() -> UInt8 { return 1u8; }
 func nul_present() -> UInt8 { return 2u8; }
 func static_text_owner() -> UInt64 { return no_node() - 1u64; }
 export func scalar_kind(kind:UInt8) -> bool {
-    return kind == scalar_u64() || kind == scalar_bool() || kind == scalar_enum() || kind == scalar_u8();
+    return kind == scalar_bool() || kind == scalar_enum() || unsigned_rank(kind) != 0u8
+}
+
+func unsigned_rank(kind:UInt8) -> UInt8 {
+    if (kind == scalar_u8()) return 1u8;
+    if (kind == scalar_u32()) return 2u8;
+    if (kind == scalar_u64()) return 3u8;
+    return 0u8
+}
+
+func widens_unsigned(actual:UInt8, expected:UInt8) -> bool {
+    val rank <- unsigned_rank(actual);
+    return rank != 0u8 && rank < unsigned_rank(expected)
 }
 
 export func independent_value() -> UInt8 { return 1u8; }
@@ -475,16 +487,23 @@ func same_operand_type(facts:const OperandFacts in F, left:UInt64, right:UInt64)
 func supplies_enum_backing(facts:const OperandFacts in F, operand:UInt64, expected:UInt8) -> bool
     where {const owner F} {
     return expected != 0u8 && facts[operand].kind == scalar_enum() &&
-        source_scalar_kind(facts[operand].enum_backing) == expected
+        declared_scalar(facts[operand].enum_backing) == expected
 }
 
 # Consume an independent copy of the code. The original nominal type and
 # the access contract of its storage remain attached to the source operand.
 func require_value_bits(nodes:const ExprNodes in N, facts:OperandFacts in F, operand:UInt64, expected:UInt8) -> UInt8
     where {const owner N, owner F} {
-    val read_kind <- if (supplies_enum_backing(facts, operand, expected)) { scalar_enum() } else { expected };
-    if (read_kind == source_u32()) return require_source_u32(nodes, facts, operand, false);
-    return require_typed_bits(nodes, facts, operand, read_kind)
+    if (binds_local_storage(nodes, operand)) return unproved_operand();
+    return require_prepared_value_bits(facts, operand, expected)
+}
+
+func require_prepared_value_bits(facts:OperandFacts in F, operand:UInt64, expected:UInt8)
+    -> UInt8 where {owner F} {
+    val actual <- facts[operand].kind;
+    val read_kind <- if (supplies_enum_backing(facts, operand, expected) ||
+        widens_unsigned(actual, expected)) { actual } else { expected };
+    return require_prepared_typed_bits(facts, operand, read_kind)
 }
 
 func require_matching_value_bits(nodes:const ExprNodes in N, facts:OperandFacts in F, operand:UInt64, expected:UInt64) -> UInt8
@@ -502,33 +521,10 @@ func require_bits(nodes:const ExprNodes in N, facts:OperandFacts in F, operand:U
 export func declared_scalar(binding:UInt8) -> UInt8 {
     if (binding == builtin_u64()) return scalar_u64();
     if (binding == builtin_u8()) return scalar_u8();
+    if (binding == builtin_u32()) return scalar_u32();
     if (binding == builtin_bool()) return scalar_bool();
     if (binding == enum_type()) return scalar_enum();
     return 0u8;
-}
-
-func source_scalar_kind(binding:UInt8) -> UInt8 {
-    if (binding == builtin_u32()) return source_u32();
-    return declared_scalar(binding)
-}
-
-func require_source_u32(nodes:const ExprNodes in N, facts:OperandFacts in F, operand:UInt64,
-    widen:bool) -> UInt8
-    where {const owner N, owner F} {
-    if (binds_local_storage(nodes, operand)) return unproved_operand();
-    return require_prepared_source_u32(facts, operand, widen)
-}
-
-func require_prepared_source_u32(facts:OperandFacts in F, operand:UInt64, widen:bool)
-    -> UInt8 where {owner F} {
-    if (facts[operand].kind == 0u8) return unproved_operand();
-    if (widen && facts[operand].kind == scalar_u8())
-        return require_prepared_typed_bits(facts, operand, scalar_u8());
-    if (facts[operand].kind != source_u32()) return wrong_operand_type();
-    if (facts[operand].reception != local_place() &&
-        facts[operand].reception != independent_value())
-        return unproved_operand();
-    return 0u8
 }
 
 func nominal_identity(names:const NameBindings in B, annotation:UInt64) -> UInt64 where {const owner B} {
@@ -801,8 +797,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, fac
             return 0u8
         }
     };
-    val kind <- if (source_only) { source_scalar_kind(declared) }
-        else { declared_scalar(declared) };
+    val kind <- declared_scalar(declared);
     if (kind == 0u8) return unproved_operand();
     set_fact(facts, formal, kind, local_place(), definition, nominal_identity(names, annotation), 0u8);
     facts[formal].target_readonly <- readonly;
@@ -887,8 +882,7 @@ func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBinding
                         selected[choice].identity, 0u8);
                     (facts[definition].identity_module <- selected[choice].origin_module):void
                 } else {
-                    kind <- if (source_only) { source_scalar_kind(names[annotation].kind) }
-                        else { declared_scalar(names[annotation].kind) };
+                    kind <- declared_scalar(names[annotation].kind);
                     if (kind != 0u8) {
                         set_fact(facts, definition, kind, independent_value(), no_node(),
                             nominal_identity(names, annotation), 0u8)
@@ -990,7 +984,7 @@ func procedure_operand_kind(nodes:const ExprNodes in N, names:const NameBindings
     if (!inspect_procedure_type(nodes, revision, used, annotation, type) ||
         (type.mode != ValueFormal && type.mode != ExplicitValueFormal)) return 0u8;
     val binding <- names[type.name].kind;
-    return if (binding == builtin_void()) { void_result() } else { source_scalar_kind(binding) }
+    return if (binding == builtin_void()) { void_result() } else { declared_scalar(binding) }
 }
 
 func check_scoped_operand_signature(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -1118,10 +1112,8 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
         if (readonly != 0u8) { (facts[at].target_readonly <- readonly):void };
         return 0u8
     };
-    val declared_kind <- if (type_name == no_node()) { 0u8 } else {
-        if (source_only && value_binding && names[type_name].kind == builtin_u32()) { source_u32() }
-        else { declared_borrow(names, facts, type_name) }
-    };
+    val declared_kind <- if (type_name == no_node()) { 0u8 }
+        else { declared_borrow(names, facts, type_name) };
     val identity <- if (type_name == no_node()) { (facts[initializer].identity) } else { nominal_identity(names, type_name) };
     val module <- if (type_name == no_node()) { (facts[initializer].identity_module) } else { 0u64 };
     if (type_name != no_node() && (value_binding || (source_only && local.mode == ReferenceLocal))) {
@@ -1166,11 +1158,7 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
             facts[at].reservation <- initializer;
             return 0u8;
         } else {};
-        val initializer_kind <- facts[initializer].kind;
-        val widen <- value_kind == scalar_u64() &&
-            (initializer_kind == scalar_u8() || (source_only && initializer_kind == source_u32()));
-        val diagnostic <- if (widen) { require_widening_u64(nodes, facts, initializer) }
-            else { require_value_bits(nodes, facts, initializer, value_kind) };
+        val diagnostic <- require_value_bits(nodes, facts, initializer, value_kind);
         if (diagnostic != 0u8) return diagnostic;
         set_fact(facts, at, value_kind, local_place(), names[at].scope, identity, 0u8);
         if (value_kind == scalar_enum()) { (facts[at].identity_module <- module):void };
@@ -1226,8 +1214,8 @@ func require_widening_u64(nodes:const ExprNodes in N, facts:OperandFacts in F, o
 
 func require_prepared_widening_u64(facts:OperandFacts in F, operand:UInt64) -> UInt8 where {owner F} {
     val kind <- facts[operand].kind;
-    if (kind == source_u32()) return require_prepared_source_u32(facts, operand, false);
-    return require_prepared_typed_bits(facts, operand, if (kind == scalar_u8()) { scalar_u8() } else { scalar_u64() })
+    return require_prepared_typed_bits(facts, operand,
+        if (widens_unsigned(kind, scalar_u64())) { kind } else { scalar_u64() })
 }
 
 func check_prepared_array_construction(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -1693,7 +1681,7 @@ func check_caught_field(nodes:const ExprNodes in N, names:const NameBindings in 
                 facts[receiver].identity_module != nominal.defining_module ||
                 facts[receiver].identity != nominal.declaration) return unknown_exception_field();
             if (kind == builtin_u32() && !source_only) return unsupported_narrow_execution();
-            set_result(facts, at, source_scalar_kind(kind));
+            set_result(facts, at, declared_scalar(kind));
             facts[at].target_readonly <- if (readonly) { 1u8 } else { 0u8 };
             return 0u8
         };
@@ -1864,23 +1852,15 @@ func remember_transfer(facts:OperandFacts in F, at:UInt64, destination:UInt64) -
 }
 
 func check_transfer(nodes:const ExprNodes in N, facts:OperandFacts in F,
-                    at:UInt64, destination:UInt64, supplied:UInt64, source_only:bool)
+                    at:UInt64, destination:UInt64, supplied:UInt64)
     -> UInt8 where {const owner N, owner F} {
-    val diagnostic <- if (source_only && facts[destination].kind == source_u32()) {
-        if (facts[destination].reception != local_place() || facts[destination].target_readonly != 0u8)
-            return expected_writable_place();
-        require_source_u32(nodes, facts, destination, false)
-    } else { check_transfer_destination(nodes, facts, destination) };
+    val diagnostic <- check_transfer_destination(nodes, facts, destination);
     if (diagnostic != 0u8) return diagnostic;
     if (facts[supplied].kind == never_result()) {
         set_result(facts, at, never_result());
         return 0u8
     };
-    val input <- facts[supplied].kind;
-    val widen <- facts[destination].kind == scalar_u64() &&
-        (input == scalar_u8() || (source_only && input == source_u32()));
-    diagnostic <- if (widen) { require_widening_u64(nodes, facts, supplied) }
-        else { require_matching_value_bits(nodes, facts, supplied, destination) };
+    diagnostic <- require_matching_value_bits(nodes, facts, supplied, destination);
     if (diagnostic != 0u8) return diagnostic;
     remember_transfer(facts, at, destination);
     return 0u8;
@@ -1936,9 +1916,7 @@ func check_argument_operand(nodes:const ExprNodes in N, facts:OperandFacts in F,
         return checked_selection_requires_ref();
     if (wanted == local_place()) {
         if (!compatible_operand_nominal(facts, actual, kind, identity, module)) return wrong_operand_type();
-        val bits_problem <- if (kind == source_u32() && !supplies_enum_backing(facts, actual, kind)) {
-            require_source_u32(nodes, facts, actual, true)
-        } else { require_value_bits(nodes, facts, actual, kind) };
+        val bits_problem <- require_value_bits(nodes, facts, actual, kind);
         if (bits_problem != 0u8) return bits_problem;
         set_fact(facts, argument, kind, independent_value(), no_node(), identity, 0u8);
         facts[argument].identity_module <- module;
@@ -1975,7 +1953,7 @@ func receipt_loan_signature(nodes:const ExprNodes in N, links:const NameWork in 
     val result <- facts[definition].kind;
     # The direct-call checker already requires a statement use for a pending
     # result. Preparing loans of existing places needs only the bound formals.
-    if (result != void_result() && !scalar_kind(result) && result != source_u32() &&
+    if (result != void_result() && !scalar_kind(result) &&
         !(result == 0u8 && facts[definition].omitted_result)) return false;
     if (facts[definition].reception == borrowed_ref()) return false;
     val parameter <- first;
@@ -1990,7 +1968,7 @@ func receipt_loan_signature(nodes:const ExprNodes in N, links:const NameWork in 
         if (parameter >= used) return false;
         kind <- facts[parameter].kind;
         reception <- facts[parameter].reception;
-        scalar_input <- scalar_kind(kind) || kind == source_u32();
+        scalar_input <- scalar_kind(kind);
         scoped_reference <- scoped_procedure && (kind == source_builder_loan() || (scalar_input && reception == borrowed_ref()));
         if ((procedure_call && kind == source_handle_loan()) || scoped_reference) {
             if (reception != borrowed_ref() || !owner_parameter(nodes, facts[parameter].owner))
@@ -2319,7 +2297,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     val wanted <- facts[formal].reception;
     if (scoped_aggregate_call && wanted == borrowed_ref() && operand < used &&
-        (kind == source_builder_loan() || scalar_kind(kind) || kind == source_u32()) &&
+        (kind == source_builder_loan() || scalar_kind(kind)) &&
         (facts[operand].target_presence != present_target() || facts[operand].reservation != no_node()))
         return unproved_nonnull_borrow();
     val diagnostic <- check_argument_operand(nodes, facts, argument, kind, wanted,
@@ -2533,15 +2511,10 @@ func first_native_role(links:const NameWork in L, views:const SuppliedViews in H
 func prepare_native_scalar_operand(nodes:const ExprNodes in N, facts:OperandFacts in F,
     argument:UInt64, input:UInt64, kind:UInt8, module:UInt64, identity:UInt64) -> UInt8
     where {const owner N, owner F} {
-    val expected <- source_scalar_kind(kind);
+    val expected <- declared_scalar(kind);
     if (expected == 0u8) return wrong_operand_type();
     if (!compatible_operand_nominal(facts, input, expected, identity, module)) return wrong_operand_type();
-    val diagnostic <- if (expected == source_u32()) { require_source_u32(nodes, facts, input, true) }
-        else {
-            if (expected == scalar_u64() && facts[input].kind != scalar_enum()) {
-                require_widening_u64(nodes, facts, input)
-            } else { require_value_bits(nodes, facts, input, expected) }
-        };
+    val diagnostic <- require_value_bits(nodes, facts, input, expected);
     if (diagnostic != 0u8) return diagnostic;
     set_fact(facts, argument, expected, independent_value(), no_node(), identity, 0u8);
     facts[argument].identity_module <- module;
@@ -2868,10 +2841,10 @@ func value_applicability(nodes:const ExprNodes in N, links:const NameWork in L, 
             !(facts[actual].kind == c_string_kind() && facts[formal].kind == string_kind())) {
             # Do not drop a candidate whose whole-type numeric adaptation
             # could matter to selection but is outside this executable slice.
-            if ((facts[actual].kind != scalar_u8() || facts[formal].kind != scalar_u64()) &&
+            if (!widens_unsigned(facts[actual].kind, facts[formal].kind) &&
                 facts[actual].kind != never_result() &&
                 !(facts[actual].kind == scalar_enum() && facts[actual].enum_backing == 0u8 &&
-                  (facts[formal].kind == scalar_u8() || facts[formal].kind == scalar_u64())))
+                  unsigned_rank(facts[formal].kind) != 0u8))
                 return (InapplicableValue:ValueApplicability);
             (unrepresented <- true):void
         };
@@ -2985,9 +2958,7 @@ func check_here_result(nodes:const ExprNodes in N, facts:OperandFacts in F, valu
             return wrong_return_type();
         return require_typed_bits(nodes, facts, value, scalar_enum())
     };
-    val kind <- source_scalar_kind(expected);
-    if (kind == source_u32()) return require_source_u32(nodes, facts, value, false);
-    return require_typed_bits(nodes, facts, value, kind)
+    return require_typed_bits(nodes, facts, value, declared_scalar(expected))
 }
 
 func check_ordinary_here_offer(nodes:const ExprNodes in N, names:const NameBindings in B, facts:OperandFacts in F,
@@ -3026,7 +2997,7 @@ func check_ordinary_here_invocation(nodes:const ExprNodes in N, names:const Name
                 (facts[at].identity_module <- contract.result_module):void
             } else {
                 set_result(facts, at, if (contract.result_kind == builtin_void()) { void_result() }
-                    else { source_scalar_kind(contract.result_kind) })
+                    else { declared_scalar(contract.result_kind) })
             };
             return 0u8
         };
@@ -3193,7 +3164,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
         }
     };
     val independent_loan_result <-
-        (scalar_kind(facts[definition].kind) || facts[definition].kind == source_u32() ||
+        (scalar_kind(facts[definition].kind) ||
             facts[definition].kind == void_result()) &&
         facts[definition].reception != borrowed_ref();
     val loans_local_handle <- false;
@@ -3359,9 +3330,6 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
         CheckedWorkspaceWriterCall -> true;
         _ -> false
     });
-    val widens_index_operand <- source_only && (returned_kind == scalar_u8() || returned_kind == void_result() ||
-        checked_source_array_call(views, at)) &&
-        links[at].imported_array_read_completion != NoArrayRead;
     ref argument = make UInt64 { no_node() };
     if (!first_sequence_entry(nodes, revision, used, arguments, ArgumentSequence, argument)) return invalid_operand_tree();
     val diagnostic <- 0u8;
@@ -3469,21 +3437,12 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
                 links[argument].imported_reception == borrowed_ref() &&
                 (facts[value].target_presence != present_target() || facts[value].reservation != no_node()))
                 return unproved_nonnull_borrow();
-            if (widens_index_operand && links[argument].imported_reception == local_place() &&
-                expected == scalar_u64() &&
-                (facts[value].kind == scalar_u8() || facts[value].kind == source_u32())) {
-                if (checked_ref_argument(nodes, argument)) return checked_selection_requires_ref();
-                diagnostic <- require_widening_u64(nodes, facts, value);
-                if (diagnostic != 0u8) return diagnostic;
-                set_fact(facts, argument, expected, independent_value(), no_node(), 0u64, 0u8)
-            } else {
-                diagnostic <- check_argument_operand(nodes, facts, argument, expected,
-                    links[argument].imported_reception,
-                    if (expected == scalar_enum()) { (links[argument].imported_type_identity) } else { 0u64 },
-                    if (expected == scalar_enum()) { (links[argument].imported_type_module) } else { 0u64 },
-                    links[argument].imported_target_readonly, used, revision);
-                if (diagnostic != 0u8) return diagnostic
-            }
+            diagnostic <- check_argument_operand(nodes, facts, argument, expected,
+                links[argument].imported_reception,
+                if (expected == scalar_enum()) { (links[argument].imported_type_identity) } else { 0u64 },
+                if (expected == scalar_enum()) { (links[argument].imported_type_module) } else { 0u64 },
+                links[argument].imported_target_readonly, used, revision);
+            if (diagnostic != 0u8) return diagnostic
         };
         witness <- links[argument].imported_owner_argument;
         if (witness != no_node()) {
@@ -3574,7 +3533,7 @@ func bind_imported_call(nodes:const ExprNodes in N, links:NameWork in L, contrac
                     if (builder_loan) { source_builder_loan() } else {
                     if (source_handles || source_declared_signature) {
                         if (handles) { source_handle_loan() } else {
-                            if (string_loan) { string_kind() } else { source_scalar_kind(kind) }
+                            if (string_loan) { string_kind() } else { declared_scalar(kind) }
                         }
                     } else { kind }
                     }
@@ -3625,7 +3584,7 @@ func remember_imported_call(links:NameWork in L, contracts:const ModuleInterface
     val result <- contracts[header].result_kind;
     links[at].imported_kind <- if (declared_result) {
         if (result == builtin_void()) { void_result() } else {
-            if (result == sum_type()) { independent_sum_bits() } else { source_scalar_kind(result) }
+            if (result == sum_type()) { independent_sum_bits() } else { declared_scalar(result) }
         }
     } else { result };
     if (!declared_result && result == scalar_enum()) {
@@ -5285,7 +5244,7 @@ func publish_nominal_identity(facts:const OperandFacts in F, value:UInt64, modul
 
 func interface_scalar(kind:UInt8) -> UInt8 {
     if (kind == scalar_u8()) return builtin_u8();
-    if (kind == source_u32()) return builtin_u32();
+    if (kind == scalar_u32()) return builtin_u32();
     if (kind == scalar_u64()) return builtin_u64();
     if (kind == scalar_bool()) return builtin_bool();
     return 0u8
@@ -5656,10 +5615,6 @@ func result_kind(nodes:const ExprNodes in N, facts:OperandFacts in F, value:UInt
     where {const owner N, owner F} {
     if (value == no_node()) return void_result();
     val kind <- facts[value].kind;
-    if (kind == source_u32()) {
-        if (read && require_source_u32(nodes, facts, value, false) != 0u8) return 0u8;
-        return kind
-    };
     if (read && scalar_kind(kind) && require_typed_bits(nodes, facts, value, kind) != 0u8) return 0u8;
     if (scalar_kind(kind) || kind == void_result() || kind == never_result()) return kind;
     if (!read && immutable_text_kind(kind)) return kind;
@@ -5667,7 +5622,7 @@ func result_kind(nodes:const ExprNodes in N, facts:OperandFacts in F, value:UInt
 }
 
 func set_result(facts:OperandFacts in F, at:UInt64, kind:UInt8) -> void where {owner F} {
-    if (scalar_kind(kind) || kind == source_u32()) {
+    if (scalar_kind(kind)) {
         set_fact(facts, at, kind, independent_value(), no_node(), 0u64, 0u8)
     } else {
         set_fact(facts, at, kind, 0u8, no_node(), 0u64, 0u8);
@@ -6597,7 +6552,9 @@ func check_callable_tail(facts:const OperandFacts in F, definition:UInt64, calla
     if (scalar_kind(kind) && facts[definition].kind == void_result()) return value_tail_in_void_function();
     if (scalar_kind(kind) && !same_operand_type(facts, callable.body, definition) &&
         (facts[definition].reception != independent_value() ||
-         !supplies_enum_backing(facts, callable.body, facts[definition].kind))) return wrong_return_type();
+         (!supplies_enum_backing(facts, callable.body, facts[definition].kind) &&
+          !widens_unsigned(kind, facts[definition].kind))))
+        return wrong_return_type();
     return 0u8;
 }
 
@@ -6659,16 +6616,12 @@ func validate_return(nodes:const ExprNodes in N, names:const NameBindings in B, 
         return 0u8;
     };
     val kind <- facts[result_site].kind;
-    val diagnostic <- if (kind == source_u32() && !supplies_enum_backing(facts, value, kind)) {
-        require_source_u32(nodes, facts, value, true)
+    val diagnostic <- if (facts[result_site].reception == independent_value()) {
+        require_matching_value_bits(nodes, facts, value, result_site)
     } else {
-        if (facts[result_site].reception == independent_value()) {
-            require_matching_value_bits(nodes, facts, value, result_site)
-        } else {
-            if (!compatible_operand_nominal(facts, value, kind, facts[result_site].identity, facts[result_site].identity_module))
-                { wrong_operand_type() }
-            else { require_typed_bits(nodes, facts, value, kind) }
-        }
+        if (!compatible_operand_nominal(facts, value, kind,
+            facts[result_site].identity, facts[result_site].identity_module)) { wrong_operand_type() }
+        else { require_typed_bits(nodes, facts, value, kind) }
     };
     if (diagnostic == wrong_operand_type()) return wrong_return_type();
     return diagnostic;
@@ -6694,34 +6647,38 @@ func check_group(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
         set_bits_result(facts, at, inner);
         return 0u8;
     };
-    val diagnostic <- if (kind == source_u32()) { require_source_u32(nodes, facts, inner, false) }
-        else { require_typed_bits(nodes, facts, inner, kind) };
+    val diagnostic <- require_typed_bits(nodes, facts, inner, kind);
     if (diagnostic != 0u8) return diagnostic;
     set_bits_result(facts, at, inner);
     return 0u8;
 }
 
-func check_numeric_expression(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
-    binary:const BinarySites in B) -> UInt8
-    where {const owner N, owner F, const owner B} {
+func check_numeric_expression(
+    nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64, binary:const BinarySites in B
+) -> UInt8 where {const owner N, owner F, const owner B} {
     val left <- binary.left_operand;
     val right <- binary.right_operand;
-    val left_completes <- facts[left].kind != never_result();
-    val right_completes <- facts[right].kind != never_result();
-    val left_kind <- if (facts[left].kind == scalar_u8()) { scalar_u8() } else { scalar_u64() };
-    val right_kind <- if (facts[right].kind == scalar_u8()) { scalar_u8() } else { scalar_u64() };
-    val left_diagnostic <- if (left_completes) { require_typed_bits(nodes, facts, left, left_kind) } else { 0u8 };
-    if (left_diagnostic != 0u8) return left_diagnostic;
-    val right_diagnostic <- if (right_completes) { require_typed_bits(nodes, facts, right, right_kind) } else { 0u8 };
-    if (right_diagnostic != 0u8) return right_diagnostic;
-    if (!left_completes || !right_completes) { set_result(facts, at, never_result()); }
-    else {
-        # The operands select the arithmetic width. A destination may widen
-        # the completed result without changing where overflow is checked.
-        val kind <- if (left_kind == right_kind) { left_kind } else { scalar_u64() };
-        set_result(facts, at, kind)
+    val left_kind <- facts[left].kind;
+    val right_kind <- facts[right].kind;
+    val left_rank <- unsigned_rank(left_kind);
+    val right_rank <- unsigned_rank(right_kind);
+    val diagnostic <- if (left_kind == never_result()) { 0u8 } else {
+        require_typed_bits(nodes, facts, left, if (left_rank != 0u8) { left_kind } else { scalar_u64() })
     };
-    return 0u8;
+    if (diagnostic != 0u8) return diagnostic;
+    if (right_kind != never_result()) {
+        diagnostic <- require_typed_bits(nodes, facts, right,
+            if (right_rank != 0u8) { right_kind } else { scalar_u64() });
+        if (diagnostic != 0u8) return diagnostic
+    }
+    if (left_kind == never_result() || right_kind == never_result()) {
+        set_result(facts, at, never_result())
+    } else {
+        # The destination can widen the completed value. The operands
+        # determine the width at which arithmetic must succeed.
+        set_result(facts, at, if (left_rank >= right_rank) { left_kind } else { right_kind })
+    }
+    return 0u8
 }
 
 func check_comparison(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64, binary:const BinarySites in B) -> UInt8
@@ -6731,6 +6688,14 @@ func check_comparison(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UI
     val equality <- binary.relation == Equal || binary.relation == Unequal;
     val left_kind <- facts[left].kind;
     val right_kind <- facts[right].kind;
+    if (unsigned_rank(left_kind) != 0u8 && unsigned_rank(right_kind) != 0u8) {
+        val issue <- require_typed_bits(nodes, facts, left, left_kind);
+        if (issue != 0u8) return issue;
+        issue <- require_typed_bits(nodes, facts, right, right_kind);
+        if (issue != 0u8) return issue;
+        set_result(facts, at, scalar_bool());
+        return 0u8
+    }
     val byte_order <-
         (left_kind == scalar_u8() && (right_kind == scalar_u8() || supplies_enum_backing(facts, right, scalar_u8()))) ||
         (right_kind == scalar_u8() && supplies_enum_backing(facts, left, scalar_u8()));
@@ -6820,10 +6785,9 @@ func check_enum_assertion(nodes:const ExprNodes in N, links:const NameWork in L,
         copy_fact(facts, at, operand);
         return 0u8
     };
-    val backing <- source_scalar_kind(links[at].enum_backing);
-    if (!source_only && backing == source_u32()) return unsupported_narrow_execution();
-    val issue <- if (backing == source_u32()) { require_source_u32(nodes, facts, operand, false) }
-        else { require_typed_bits(nodes, facts, operand, backing) };
+    val backing <- declared_scalar(links[at].enum_backing);
+    if (!source_only && backing == scalar_u32()) return unsupported_narrow_execution();
+    val issue <- require_typed_bits(nodes, facts, operand, backing);
     if (issue != 0u8) return issue;
     set_fact(facts, at, scalar_enum(), independent_value(), no_node(), links[at].value_identity, 0u8);
     facts[at].identity_module <- links[at].value_module;
@@ -6888,7 +6852,7 @@ func check_bound_name(names:const NameBindings in B, links:const NameWork in L,
                     (facts[at].target_readonly <- if (readonly) { 1u8 } else { 0u8 }):void
                 };
                 (OrdinaryHereReceiver { val kind <-, }) -> {
-                    set_result(facts, at, source_scalar_kind(kind))
+                    set_result(facts, at, declared_scalar(kind))
                 };
                 OrdinaryHereArrayReceiver { val offer <-, val call <-, } -> {
                     return check_ordinary_here_array_receiver(facts, views, at, offer, call)
@@ -7048,7 +7012,7 @@ func check_here_continue(nodes:const ExprNodes in N, names:const NameBindings in
 func receive_case_bits(facts:OperandFacts in F, at:UInt64, type:const DeclaredType in T,
     reception:UInt8, owner_site:UInt64) -> UInt8 where {owner F, const owner T} {
     val kind <- if (type.kind == record_type()) { received_product() }
-                else { source_scalar_kind(type.kind) };
+                else { declared_scalar(type.kind) };
     if (kind == 0u8) return unsupported_case_pattern();
     set_fact(facts, at, kind, reception, owner_site, type.identity, 0u8);
     facts[at].identity_module <- type.defining_module;
@@ -7222,7 +7186,7 @@ func check_region_root_field(nodes:const ExprNodes in N, facts:OperandFacts in F
         set_result(facts, at, never_result());
         return 0u8
     };
-    val kind <- if (type.kind == record_type()) { source_product_loan() } else { source_scalar_kind(type.kind) };
+    val kind <- if (type.kind == record_type()) { source_product_loan() } else { declared_scalar(type.kind) };
     if (kind == 0u8) return unsupported_product_layout();
     set_fact(facts, at, kind, borrowed_ref(), owner_site, type.identity, 0u8);
     facts[at].identity_module <- type.defining_module;
@@ -7261,7 +7225,7 @@ func check_inline_product_field(nodes:const ExprNodes in N, facts:OperandFacts i
         } else { (facts[receiver].target_readonly) };
         return 0u8
     };
-    val field_kind <- source_scalar_kind(result.kind);
+    val field_kind <- declared_scalar(result.kind);
     if (field_kind == 0u8) return unsupported_product_layout();
     # Only a scalar field of a writable product needs a place receipt.
     if (facts[receiver].target_readonly == 0u8) {
@@ -7357,12 +7321,10 @@ func check_bits_field_value(facts:OperandFacts in F, input:UInt64, type:const De
         return 0u8
     };
     if (binds_storage) return unproved_operand();
-    if (type.kind == builtin_u32()) return require_prepared_source_u32(facts, input, true);
     val result_kind <- declared_scalar(type.kind);
     if (!compatible_operand_nominal(facts, input, result_kind, type.identity, type.defining_module))
         return incompatible_enum_type();
-    val read_kind <- if (supplies_enum_backing(facts, input, result_kind)) { scalar_enum() } else { result_kind };
-    return require_prepared_typed_bits(facts, input, read_kind)
+    return require_prepared_value_bits(facts, input, result_kind)
 }
 
 func check_indexed_aggregate_element(facts:OperandFacts in F, at:UInt64, array:UInt64, index:UInt64,
@@ -7739,7 +7701,7 @@ func generic_prepared_type(facts:const OperandFacts in F, operand:UInt64, key:co
     where {const owner F, const owner K} {
     val kind <- facts[operand].kind;
     if (key.category == ScalarType)
-        return source_scalar_kind(key.type_kind) != 0u8 && kind == source_scalar_kind(key.type_kind);
+        return declared_scalar(key.type_kind) != 0u8 && kind == declared_scalar(key.type_kind);
     if (key.category != BitsNominal) return false;
     if (facts[operand].identity_module != key.module || facts[operand].identity != key.identity) return false;
     if (key.type_kind == enum_type()) return kind == scalar_enum();
@@ -7839,7 +7801,7 @@ func apply_generic_result(nodes:const ExprNodes in N, facts:OperandFacts in F, i
         return 0u8
     };
     if (mode != PointerRecipe) return unsupported_generic_type();
-    val kind <- if (key.category == ScalarType) { source_scalar_kind(key.type_kind) } else {
+    val kind <- if (key.category == ScalarType) { declared_scalar(key.type_kind) } else {
         if (key.category != BitsNominal) { 0u8 } else {
             if (key.type_kind == enum_type()) { scalar_enum() }
             else {
@@ -8401,7 +8363,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 set_fact(facts, at, source_array_loan(), borrowed_ref(), facts[receiver].owner, array_identity, 0u8);
                 facts[at].identity_module <- array_module;
                 if (element.kind == builtin_u8() || element.kind == builtin_u64() || element.kind == builtin_bool()) {
-                    (facts[at].array_scalar <- source_scalar_kind(element.kind)):void
+                    (facts[at].array_scalar <- declared_scalar(element.kind)):void
                 };
                 facts[at].target_readonly <- if (target_readonly) { 1u8 } else { (facts[receiver].target_readonly) };
                 return 0u8
@@ -8523,8 +8485,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                         scalar_fact(facts, at, independent_value(), no_node());
                         return 0u8;
                     };
-                    if (source_only && width == 32u64) {
-                        set_result(facts, at, source_u32());
+                    if (width == 32u64) {
+                        set_result(facts, at, scalar_u32());
                         return 0u8
                     };
                     if (width != 8u64) return unsupported_narrow_execution();
@@ -8679,7 +8641,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                             return 0u8
                         };
                         if (facts[target].array_scalar != 0u8)
-                            return check_transfer(nodes, facts, at, destination, input, source_only);
+                            return check_transfer(nodes, facts, at, destination, input);
                         return check_slot_sum_transfer(cases, facts, at, destination, input)
                     }
                 };
@@ -8693,7 +8655,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
         if (facts[destination].kind == product_kind())
             return check_transfer_call(nodes, names, links, facts, owners, at, destination, input, false, used, revision);
         if (!immutable_text_kind(facts[destination].kind))
-            return check_transfer(nodes, facts, at, destination, input, source_only);
+            return check_transfer(nodes, facts, at, destination, input);
         if (facts[destination].writable_text_place == 0u8) return expected_writable_place();
         # Reborrowing an init formal as an initialized place would expose its
         # current value before the caller's first-write proof.
