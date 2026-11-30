@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Check guarded lexical captures before installing a dependency handler
+
+<a id="k-booter-object-guarded-scoped-captures-20261130"></a>
+**K-BOOTER-OBJECT-GUARDED-SCOPED-CAPTURES-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/68a01f1f26336e08cac155f71c69870bcd7af98b) checks a guarded local in the supplying activation before installing the borrowed handler frame. The handler reads the original live slot. A linked recursive control prints 72707 after normal child return and 79007 when the child catches a bounds failure. Both values include a read from the restored parent frame. Both source commands accept the control, and an unestablished capture rejects with the previous object intact. The unchanged self-object command passes the `edges` capture with the diagnostic 256 MiB graph, then preserves its previous object when a 143,030,416-byte command-table reservation finds 124,927,512 bytes available. This run establishes the next reservation, with final sizing pending the complete object workload.
+
 ## 2026-11-30 — Lend staging slots and their live owners in source callbacks
 
 <a id="k-booter-object-source-callback-slots-20261130"></a>
