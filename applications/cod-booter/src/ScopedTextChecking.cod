@@ -571,7 +571,7 @@ func collect_routine_need(routine:RoutineNeed in E, key:const TextNeed in K, ori
 }
 
 func collect_outstanding_text_need(scopes:const TextScopes in S, rows:const TextReaches in R,
-    exits:const ScopedRoutineExits in X, key:const TextNeed in K, routines:RoutineNeeds in E, count:UInt64) -> UInt64
+    exits:const ScopedRoutineExits in X, key:const TextNeed in K, routines:RoutineNeeds in E, count:UInt64, executable:bool) -> UInt64
     where {const owner S, const owner R, const owner X, const owner K, owner E} {
     val receiver <- key.receiver_identity != no_node();
     val problem <- no_node();
@@ -583,8 +583,10 @@ func collect_outstanding_text_need(scopes:const TextScopes in S, rows:const Text
             collect_routine_need(routines[at], key, rows[at].origin)
         } else {
             if (!scopes[at].reusable || scopes[scopes[at].family].public_family ||
-                (if (receiver) { !scopes[at].scoped_handler && scopes[at].selected_uses == no_node() }
-                    else { scopes[scopes[at].family].family_uses == no_node() })) {
+                (if (receiver) {
+                    !scopes[at].scoped_handler && scopes[at].selected_uses == no_node() &&
+                        (!executable || scopes[scopes[at].family].family_uses == no_node())
+                 } else { scopes[scopes[at].family].family_uses == no_node() })) {
                 (problem <- earlier_site(problem, rows[at].origin)):void
             }
         }
@@ -648,7 +650,7 @@ export func check_scoped_text_requirements(nodes:const ExprNodes in N, names:con
             close_text_need(nodes, names, views, interfaces, facts, sites, scopes, uses, needs[key],
                 rows, pending, problem, first_imported, module, used, key + 1u64);
             (problem <- earlier_site(problem, collect_outstanding_text_need(scopes, rows,
-                exits, needs[key], routines, pending))):void
+                exits, needs[key], routines, pending, intrinsic (len)(demand) == 0u64))):void
         };
         for (at in 0u64 .. used) {
             if (routines[at].origin != no_node()) {
@@ -665,7 +667,8 @@ export func check_scoped_text_requirements(nodes:const ExprNodes in N, names:con
                     }):void
                 }
             } else {
-                if (scopes[at].public_family && at < intrinsic (len)(exits) && exits[at].available) {
+                if (intrinsic (len)(demand) != 0u64 && scopes[at].public_family &&
+                    at < intrinsic (len)(exits) && exits[at].available) {
                     (contracts[at] <- make CheckedLocalTextRoutine {
                         out_of_memory <- exits[at].out_of_memory; invalid_slice <- exits[at].invalid_slice;
                         numeric_fault <- exits[at].numeric_fault; bounds <- exits[at].bounds

@@ -5969,6 +5969,9 @@ export func prepare_module_calls(nodes:const ExprNodes in N, names:const NameBin
         ref object_output = make SequenceEntry { previous <- no_node(); item <- no_node() };
         val object_head <- no_node();
         for (site in 0u64 .. used) {
+            if (case views[site] of { NoSuppliedView -> true; _ -> false }) {
+                prepare_niladic_scalar_source(nodes, names, work, views, site, used, revision)
+            };
             bind_reference_symbol(nodes, names, selected, views, site, used, revision);
             prepare_text_writer_family(nodes, names, work, views, site, used, revision):void;
             if ((case views[site] of { NoSuppliedView -> true; _ -> false }) &&

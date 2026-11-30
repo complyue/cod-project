@@ -125,7 +125,7 @@ using "./ModuleExports.cod" {
 using "./ModuleExportStorage.cod" {
     enum_type, sum_type, constructor_type, ModuleExports, ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header,
     CallableUseProofs, matches_object_call, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, UnprovedAggregate },
-    FamilyMembership { FixedMethods }, InterfacePayload { DeferredTextReceiver, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedTextWriter },
+    FamilyMembership { FixedMethods }, ScopedRoutineContracts, InterfacePayload { DeferredTextReceiver, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedTextWriter },
     InterfaceCallableKind { NoCallableKind, CheckedFunction, CheckedProcedure },
     ExceptionSchema { CheckedExceptionSchema, UncheckedExceptionSchema },
 };
@@ -5163,6 +5163,26 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             aggregate, cases, call.arguments, header + 1u64, header + 1u64 + contracts[header].entry_count,
             used, revision, false)) return operand_problem(report, at, invalid_operand_tree());
     remember_imported_call(links, contracts, at, header, handles || scalar_reader);
+    if (!source_only && (case contracts[header].payload of { CheckedTextReceiver -> true; _ -> false })) {
+        if (obligation || selected[site].dependency_module != origin_module ||
+            !direct_source_using(nodes, selected[site].selection_site, used, revision) ||
+            !contains_checked_object_function(visits, visit_count, origin_module,
+                selected[site].identity, contracts[header].native_function) ||
+            !contains_checked_interface(visits, visit_count, origin_module, header, interface_count) ||
+            !contains_checked_interface(visits, visit_count, origin_module,
+                header + contracts[header].entry_count, interface_count))
+            return operand_problem(report, at, unproved_call_target());
+        (supplied[at] <- make ImportedSourceTextCall { family <- header; first <- header; past <- header + 1u64 }):void;
+        if (required == no_node()) { (required <- at):void }
+    };
+    if (!source_only && call.arguments == no_node() && contracts[header].callable_kind == CheckedFunction &&
+        contracts[header].entry_count == 0u64 && (case contracts[header].payload of {
+            CheckedLocalTextRoutine { val out_of_memory <-, val invalid_slice <-, val numeric_fault <-, val bounds <-, } ->
+                !out_of_memory && !invalid_slice && !numeric_fault && !bounds;
+            _ -> false
+        })) {
+        (supplied[at] <- make CheckedLiteralCall {}):void
+    };
     if (array_read) {
         links[at].imported_array_read_completion <- contracts[header].array_read_completion;
         links[at].imported_type_module <- contracts[header].type_module;
@@ -5554,18 +5574,19 @@ export func append_array_slot_interfaces(nodes:const ExprNodes in N, names:const
 
 export func append_callable_interfaces(nodes:const ExprNodes in N, names:const NameBindings in B,
                                    links:const NameWork in L, facts:const OperandFacts in F, views:const SuppliedViews in V,
-                                       exports:const ModuleExports in E, export_count:UInt64,
+                                       routines:const ScopedRoutineContracts in H, exports:const ModuleExports in E, export_count:UInt64,
                                        used:UInt64, revision:UInt64,
                                    module_id:UInt64, base:UInt64, start:UInt64,
                                        contracts:ModuleInterfaces in I,
                                    report:OperandCheckResult in R) -> UInt64
     where {const owner N, const owner B, const owner L, const owner F, const owner V, const owner E,
-           owner I, owner R} {
+           const owner H, owner I, owner R} {
     if (start > intrinsic (len)(contracts) || export_count > intrinsic (len)(exports)) return no_node();
     val source_only <- base == no_node();
     val count <- start;
     val arity <- no_node();
     val result <- 0u8;
+    val literal_kind <- 0u8;
     val formal <- no_node();
     val header <- no_node();
     val past <- no_node();
@@ -5612,7 +5633,16 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
                 if (result == scalar_enum() || result == sum_type()) {
                     publish_nominal_identity(facts, at, module_id, contracts[count])
                 };
-                if (!source_only) { (contracts[count].native_function <- base + at):void };
+                if (!source_only) {
+                    contracts[count].native_function <- base + at;
+                    if (at < intrinsic (len)(routines)) { (contracts[count].payload <- routines[at]):void };
+                    (literal_kind <- completed_niladic_source_kind(views, at)):void;
+                    if (arity == 0u64 && literal_kind != 0u8 && declared_scalar(literal_kind) == result) {
+                        (contracts[count].payload <- make CheckedLocalTextRoutine {
+                            out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false
+                        }):void
+                    }
+                };
                 contracts[count].callable_kind <- if (callable.function_form) {
                     CheckedFunction:InterfaceCallableKind
                 } else { CheckedProcedure:InterfaceCallableKind };
@@ -8614,12 +8644,12 @@ func check_builder_installation(nodes:const ExprNodes in N, names:const NameBind
 func check_imported_scoped_routine(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, links:const NameWork in L, facts:OperandFacts in F,
     cases:const ConstructorCaseFacts in C, views:const SuppliedViews in H,
-    at:UInt64, used:UInt64, revision:UInt64, method:UInt64) -> UInt8
+    at:UInt64, used:UInt64, revision:UInt64, method:UInt64, source_only:bool) -> UInt8
     where {const owner N, const owner B, const owner E, const owner L, owner F, const owner C, const owner H} {
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     if (direct_invocation(nodes, revision, used, at, call) != DirectInvocationReady) return invalid_operand_tree();
     val diagnostic <- check_imported_call(nodes, names, selected, links, facts, cases, views,
-        at, call.arguments, used, revision, true, false);
+        at, call.arguments, used, revision, source_only, false);
     if (diagnostic == 0u8 && facts[at].kind != never_result()) {
         (facts[at].text_method <- method):void
     };
@@ -8697,7 +8727,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             };
             ImportedSourceTextCall { val family <-, val first <-, val past <-, } -> {
                 if (family == first)
-                    return check_imported_scoped_routine(nodes, names, selected, links, facts, cases, views, at, used, revision, family);
+                    return check_imported_scoped_routine(nodes, names, selected, links, facts, cases, views, at, used, revision, family, source_only);
                 return check_imported_source_text(nodes, names, interfaces, facts, at, family, past, used, revision)
             };
             ObjectTextInvocation { val receiver <-, val writer <-, val first <-, } -> {
