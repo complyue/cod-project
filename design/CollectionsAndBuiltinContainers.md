@@ -1,8 +1,10 @@
 # Collections and builtin containers
 
-Design revision 25 · 2026-11-30 · Source design draft
+Design revision 26 · 2026-11-30 · Source design draft
 
 ## Design authority
+
+At r26 the [map key decision](../CHANGELOG.md#h-interned-map-keys-20261130) specifies key storage, access and insertion order under [D-30-MAP-KEYS](DesignAuthorityRegistry.md#d-30-map-keys). The r25 item, lookup and reuse guarantees continue.
 
 At r25 [D-14-REUSE-POLICY](DesignAuthorityRegistry.md#d-14-reuse-policy) applies P-590 to the storage a collection can offer. The r24 detached pop and live lookup guarantees continue. [User decision](../CHANGELOG.md#h-intrinsic-reuse-policy-20261130)
 
@@ -82,6 +84,16 @@ The [intrinsic reuse field list](RegionalOwnership.md#intrinsic-field-selection-
 
 A key type’s public `hash` overload returns `UInt64` on every target. A map may use fewer bits for its bucket index or cached fingerprint. Colliding hashes require key equality to distinguish entries. The width decision leaves the hash algorithm and any cross-version persistence guarantee to their own contracts.
 
+## Interned map keys and iteration
+
+A `map[K,V]` interns each distinct key in its own storage. The key type supplies equality across actual owners and an owner-independent `UInt64` hash. Equal keys must have equal hashes. An optional ordering operation on `K` is independent of lookup and iteration.
+
+A successful first insertion stores the supplied key payload and appends an entry. Pure bits keys use ordinary bits transfer. For a key containing references, the applicable graph transfer constructs the stored key and its required data under the map's owner. Lookup and update can probe with a temporary key from another owner. Once insertion succeeds, ending the input loan or changing the caller’s original data leaves the stored key intact. A failed key transfer publishes no new entry or iteration position. [Bits and graph transfer](CallableViewsAndCaptures.md#copying-moving-and-graph-transfer)
+
+An equal-key update replaces only the value and keeps the original key payload and position. Deletion removes that position. A later successful insertion appends a new entry using the key supplied then. Iteration always provides const access to the stored key, including through its selected fields. A writable iteration interface may yield writable access to the value alongside that const key. The key continues to compare and hash consistently while stored.
+
+For example, let a key compare ASCII case-insensitively and preserve its input spelling. Insert `"Ada" → 1`, then `"Bob" → 2`. Updating with `"ADA" → 3` from a temporary owner leaves iteration at `"Ada" → 3`, `"Bob" → 2`, including after that owner exits. Delete using `"ada"` and reinsert `"ADA" → 4`. Iteration now yields `"Bob" → 2`, `"ADA" → 4`. A client of writable iteration can update the 4. A write to the stored spelling through the yielded key rejects.
+
 ## Builtin containers and related forms
 
 CoD’s only builtin array is one-dimensional. A named regional array declares one index domain and one element type. Libraries and applications define higher-dimensional arrays, including each axis’s origin (zero, one or a custom origin), how coordinates select elements, and whether slicing copies elements or borrows a view. The bundled native interop vocabulary is explicitly selected as `CArray`. The `julia.cod` library can export `Array`. [Library-defined arrays and the native C boundary](JuliaPackagePortability.md#library-defined-arrays-and-the-native-c-boundary) · [Stepped subscripts](JuliaPackagePortability.md#stepped-subscripts)
@@ -92,7 +104,7 @@ CoD’s only builtin array is one-dimensional. A named regional array declares o
 | `UnhandledDeferError.exceptions` | Ordered builtin collection with one independently owning `exception` holder per residual error. The aggregate owns the collection. Each element owns its own region. | D-17 confirms the specialized collection, read-only enumeration and single-member transfer. Generic method spellings and native implementation remain open. [Exception contract](ExceptionControl.md#region-and-members-of-unhandleddefererror) |
 | Variadic parameter `rest:T...` | A call supplies one logical pack. The element passing mode and owner constraints come from the parameter. | D-10 owns argument expansion and forwarding. An array can supply the pack through `values...`. Pack indexing or expansion grants no structural mutation of the source. [Runtime-array expansion](SymbolicDynamicScope.md#runtime-array-expansion-and-one-variadic-parameter) |
 
-Concrete map, set, list, queue and general resizable-sequence types remain open for CoD. A collection needs defined element modes, ownership, access, order, operations and failure behavior. Prefer a CoD library for collection policy. [Regional storage and library policy](RegionalOwnership.md#intrinsic-region-ownership-versus-intra-region-library-policy)
+The concrete map implementation and the set, list, queue and general resizable-sequence interfaces remain open for CoD. A collection needs defined element modes, ownership, access, order, operations and failure behavior. Prefer a CoD library for collection policy. [Regional storage and library policy](RegionalOwnership.md#intrinsic-region-ownership-versus-intra-region-library-policy)
 
 ## Fold and array access
 
