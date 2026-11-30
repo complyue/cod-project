@@ -165,7 +165,7 @@ using "./NativeDeclarations.cod" SuppliedView {
     OrdinaryHereBody, OrdinaryHereReceiver, OrdinaryHereCall, OrdinaryHereArgument,
     OrdinaryHereArrayReceiver,
     OrdinaryHereLabel, OrdinaryHereWrapper, OrdinaryHereInvocation,
-    ReadonlyByteRead, PreparedArrayConstruction, PreparedGenericConstruction, BoundGenericCall, ArraySlotFormal, IndexedArrayDestination,
+    ObjectScalarArrayRead, ReadonlyByteRead, PreparedArrayConstruction, PreparedGenericConstruction, BoundGenericCall, ArraySlotFormal, IndexedArrayDestination,
     IndexedArraySource, EmptySumArrayFill, CheckedArraySlotBody, CheckedLiteralCall, CheckedReadonlyCall,
     CheckedScalarFunctionCall, CheckedScalarPredicateCall,
     CheckedWriterCall, CheckedParserWriterCall, CheckedWorkspaceWriterCall, CheckedSumWriterCall, CheckedArrayCall, CheckedArrayReaderCall, ImportedProductWriter, CheckedImportedArraySlotCall
@@ -3318,14 +3318,14 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
         };
         value <- ordinary_argument_value(nodes, used, revision, argument);
         if (value >= used) return invalid_operand_tree();
-        if (source_only && facts[value].kind == never_result()) {
+        if (facts[value].kind == never_result()) {
             set_result(facts, at, never_result());
             return 0u8
         };
         expected <- links[argument].imported_kind;
-        source_aggregate_loan <- source_only &&
-            (expected == source_array_loan() || expected == source_product_loan() || expected == source_builder_loan() ||
-                (expected == source_sum_target() && links[at].imported_array_read_completion != NoArrayRead));
+        source_aggregate_loan <- expected == source_array_loan() || expected == source_product_loan() ||
+            (source_only && (expected == source_builder_loan() ||
+                (expected == source_sum_target() && links[at].imported_array_read_completion != NoArrayRead)));
         if (expected == source_handle_loan() || source_aggregate_loan) {
             if (checked_ref_argument(nodes, argument)) return wrong_operand_type();
             if (source_only && expected == source_handle_loan() && facts[value].kind == 0u8 &&
@@ -3363,7 +3363,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
                 if (facts[value].reservation != no_node()) return unproved_nonnull_borrow();
                 (scoped_call <- true):void
             };
-            if (expected == source_product_loan() && value != argument && names[value].kind != formal_binding() &&
+            if (source_only && expected == source_product_loan() && value != argument && names[value].kind != formal_binding() &&
                 !scoped_imported_product_actual(names, facts, cases, at, value, argument,
                     links[argument].imported_target_readonly == 0u8, case_field_loan, inline_product_loan, inline_output))
                 return unproved_owner();
@@ -3379,7 +3379,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
             };
             if (source_aggregate_loan) {
                 facts[argument].target_readonly <- links[argument].imported_target_readonly;
-                (scoped_call <- scoped_call || links[at].imported_array_read_completion == NoArrayRead):void
+                (scoped_call <- scoped_call || (source_only && links[at].imported_array_read_completion == NoArrayRead)):void
             }
         } else {
             if (source_only && !slot_call && (expected == scalar_u64() || expected == scalar_bool()) &&
@@ -5127,10 +5127,11 @@ func interface_parameter(nodes:const ExprNodes in N, facts:const OperandFacts in
     if (mode == local_place())
         return scalar_kind(kind) && (syntax.mode == ValueFormal || syntax.mode == ExplicitValueFormal);
     if (facts[formal].writable_text_place != 0u8) return false;
-    if (source_only && mode == borrowed_ref()) {
-        if (kind == source_handle_loan()) return syntax.mode == HandleFormal;
+    if (mode == borrowed_ref()) {
+        if (source_only && kind == source_handle_loan()) return syntax.mode == HandleFormal;
         if (syntax.mode == ReferenceFormal) {
-            if (kind == source_product_loan() || has_slot_array(facts, formal)) return true;
+            if (kind == source_product_loan() ||
+                (kind == source_array_loan() && (!source_only || has_slot_array(facts, formal)))) return true;
             if (kind == product_kind()) {
                 val type <- facts[formal].identity;
                 return facts[formal].identity_module == 0u64 && type < used &&
@@ -8288,6 +8289,16 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             if (facts[indexed.target].array_scalar != 0u8)
                 return check_slot_array_index(nodes, facts, at, indexed.target, indexed.index, false);
             return unsupported_transfer_signature()
+        }
+    };
+    if (!source_only && at < intrinsic (len)(views)) {
+        case views[at] of {
+            ObjectScalarArrayRead { val target <-, val index <-, } -> {
+                if (facts[target].array_scalar != 0u8 || facts[target].kind == never_result())
+                    return check_slot_array_index(nodes, facts, at, target, index, false);
+                return unsupported_transfer_signature()
+            };
+            _ -> {}
         }
     };
     ref installed_expression = make UInt64 { no_node() };

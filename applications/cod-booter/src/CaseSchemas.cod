@@ -8,6 +8,7 @@ using "./NativeDeclarations.cod" {
 using "./SourceStorage.cod" SourceBytes;
 using "./SourceAccess.cod" same_bytes;
 using "./ParserStorage.cod" {
+    AstSlot { Occupied }, ExprPayload { ArrayLength },
     ExprNodes, no_node, checked_ref_argument, block_tail, ungrouped, binds_local_storage, syntax_first, syntax_past, DeclarationSites, inspect_declaration,
     SumArmSites, inspect_sum_arm, first_sequence_entry, FormalSites, inspect_formal, formal_binding_is_fixed,
     BindingSites, inspect_binding, DeclarationSyntax { ArrayTypeDeclaration, NativeRecord, NominalRecord, NominalSum, NamedRegion },
@@ -133,7 +134,11 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, work:const N
         if (work[at].inline_sum_initializer || work[at].array_construction ||
             inspect_index_selection(nodes, revision, used, at, index) ||
             case_pattern(nodes, used, at) == ConstructorCaseTarget)
-            return true
+            return true;
+        if (case nodes[at] of {
+            Occupied { val syntax <- node, } -> case syntax.payload of { ArrayLength -> true; _ -> false };
+            _ -> false
+        }) return true
     };
     return false
 }

@@ -1702,10 +1702,14 @@ func lower_word_array(nodes:const ExprNodes in N, names:const NameBindings in B,
         owner C, owner P, owner R} {
     lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, length);
     if (!state.live || plan.diagnostic != 0u8) return;
-    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, fill);
+    if (layout == no_node()) {
+        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, fill)
+    } else {
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, fill)
+    };
     if (!state.live || plan.diagnostic != 0u8) return;
     val fill_value <- slot(fill);
-    if (facts[fill].kind != independent_product_bits() && facts[fill].kind != independent_sum_bits()) {
+    if (layout != no_node() && facts[fill].kind != independent_product_bits() && facts[fill].kind != independent_sum_bits()) {
         fill_value <- new_slot(plan);
         emit(code, plan, allocate_words(), fill_value, words);
         copy_active_bits(code, plan, state, fill_value, slot(fill), layout)
@@ -1750,7 +1754,11 @@ func lower_word_array(nodes:const ExprNodes in N, names:const NameBindings in B,
     command(code, plan, branch_equal(), condition, 0u64, finished, write);
     position(code, plan, state, write);
     command(code, plan, advance_words(), destination, data, cursor, words);
-    copy_active_bits(code, plan, state, destination, fill_value, layout);
+    if (layout == no_node()) {
+        emit(code, plan, store_target(), destination, fill_value)
+    } else {
+        copy_active_bits(code, plan, state, destination, fill_value, layout)
+    };
     command(code, plan, checked_add(), cursor, cursor, step, arithmetic_fault());
     finish_block(code, plan, state, test);
     position(code, plan, state, finished);
@@ -1774,7 +1782,10 @@ func lower_word_index(nodes:const ExprNodes in N, names:const NameBindings in B,
     command(code, plan, compare_words(), in_bounds, slot(index), count, less_words());
     guard_word(code, plan, state, in_bounds, true, index_out_of_bounds_identity(), syntax_first(nodes, state.syntax_used, at));
     command(code, plan, offset_address(), data, slot(array), 1u64, 0u64);
-    command(code, plan, advance_words(), slot(at), data, slot(index), words)
+    command(code, plan, advance_words(), slot(at), data, slot(index), words);
+    if (scalar_kind(facts[at].kind) && facts[at].reception == independent_value()) {
+        emit(code, plan, load_target(), slot(at), slot(at))
+    }
 }
 
 func lower_bits_replacement(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,

@@ -6,11 +6,11 @@ using "./ModuleExportStorage.cod" {
 };
 using "./DeclarationTypes.cod" DeclaredType;
 using "./NameResolution.cod" { NameWork, record_type };
-using "./NativeDeclarations.cod" { SuppliedViews, SuppliedView { PreparedArrayConstruction }, ArraySlotElement { ProductArrayElement, SumArrayElement } };
+using "./NativeDeclarations.cod" { SuppliedViews, SuppliedView { PreparedArrayConstruction, ObjectScalarArrayRead }, ArraySlotElement { ProductArrayElement, SumArrayElement } };
 using "./OperandChecking.cod" { OperandFacts, scalar_kind, never_result };
 using "./CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
-        NoConstructorCase, CaseSumFormal, DirectCaseSubject, FieldLoanCaseSubject, CaseConstructor,
+        NoConstructorCase, CaseSumFormal, InlineProductFormal, WritableLocalProductFormal, DirectCaseSubject, FieldLoanCaseSubject, CaseConstructor,
         CaseFieldReceipt, LexicalSumReference, ConstructedProductReference, LexicalBitsArray,
         FreshSumArgument, FreshSumInvocation, BitsConstruction, BitsFieldInitializer, InlineProductField,
         IndexedAggregateLoan, IndexedAggregateDestination
@@ -200,7 +200,11 @@ func prepare_array_allocation(views:const SuppliedViews in V, layouts:const Aggr
             val placement <-, val length <-, val fill <-, val element <-,
             val module <- element_module, val identity <- element_identity,
         } -> {{
-            if (placement != no_node() || (element != ProductArrayElement && element != SumArrayElement)) return false;
+            if (placement != no_node()) return false;
+            if (element != ProductArrayElement && element != SumArrayElement) {
+                plans[at] <- make ConstructWordArray { length <- length; fill <- fill; words <- 1u64; layout <- no_node() };
+                return true
+            };
             ref type = make DeclaredType {
                 kind <- if (element == ProductArrayElement) { record_type() } else { sum_type() };
                 defining_module <- module; identity <- identity
@@ -233,7 +237,22 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
         at <- used - back - 1u64;
         if (!prepare_array_allocation(views, layouts, interfaces, local_types, prefixes, plans, at)) return at;
         case cases[at] of {
-            NoConstructorCase -> {};
+            NoConstructorCase -> {
+                case views[at] of {
+                    ObjectScalarArrayRead { val target <-, val index <-, } -> {
+                        if (facts[at].checks_array_bounds) {
+                            (plans[at] <- make IndexWordArray { array <- target; index <- index; words <- 1u64 }):void
+                        }
+                    };
+                    _ -> {}
+                }
+            };
+            InlineProductFormal { val type <- value_type, } -> {
+                if (object_extent(type, layouts, interfaces, published) == 0u64) return at
+            };
+            WritableLocalProductFormal { val type <- value_type, } -> {
+                if (object_extent(type, layouts, interfaces, published) == 0u64) return at
+            };
             DirectCaseSubject -> {};
             FieldLoanCaseSubject -> {};
             CaseConstructor -> {};

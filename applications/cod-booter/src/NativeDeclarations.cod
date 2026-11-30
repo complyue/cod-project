@@ -1528,6 +1528,7 @@ export data SuppliedView =
     PreparedNativeOperand { call_site:UInt64, revision:UInt64, position:UInt64, input:UInt64,
         kind:UInt8, owner_role:UInt64, owner_site:UInt64, type_module:UInt64, type_identity:UInt64,
         target_readonly:bool, owner_readonly:bool, } |
+    ObjectScalarArrayRead { target:UInt64, index:UInt64, } |
     ReadonlyByteRead { array_site:UInt64, index:UInt64, formal:UInt64, owner_site:UInt64,
         type_module:UInt64, type_identity:UInt64, } |
     ArraySlotFormal { owner_site:UInt64, type_module:UInt64, type_identity:UInt64, slot:bool,
@@ -5711,11 +5712,15 @@ export func prepare_object_array_operands(nodes:const ExprNodes in N, names:cons
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
         initializer <- no_node(); contents <- no_node()
     };
+    ref indexed = make IndexSites { target <- no_node(); index <- no_node() };
     for (at in 0u64 .. used) {
         if (work[at].array_construction &&
             (inspect_construction(nodes, revision, used, at, construction) != PositionalConstruction ||
              !prepare_source_array_construction(nodes, names, selected, contracts, published, aggregate,
                 work, views, at, used, revision, construction, report))) return false;
+        if (inspect_index_selection(nodes, revision, used, at, indexed)) {
+            (views[at] <- make ObjectScalarArrayRead { target <- indexed.target; index <- indexed.index }):void
+        };
         if (!prepare_array_slot_formal(nodes, names, work, selected, contracts, published,
             aggregate, views, at, used, revision, report)) return false
     };
@@ -6576,26 +6581,6 @@ func stage_handle_interface(nodes:const ExprNodes in N, names:const NameBindings
     return next;
 }
 
-func stage_array_interface(names:const NameBindings in B, selected:const SelectedExports in E,
-                           row:ModuleInterfaceRow in R, defining_module:UInt64, declaration:UInt64, index:UInt64, element:UInt64)
-    where {const owner B, const owner E, owner R} {
-    write_interface_header(row, defining_module, declaration, array_type(), 0u8, 0u64);
-    val kind <- names[element].kind;
-    if (kind == ordinary_selection()) {
-        val selection <- imported_kind(names, selected, element);
-        if (selection == record_export()) { (kind <- record_type()):void; };
-        if (selection == sum_export()) { (kind <- sum_type()):void; };
-        if (selection == enum_export()) { (kind <- enum_type()):void; };
-    };
-    row.array_index_kind <- names[index].kind;
-    row.element_kind <- kind;
-    if (kind == record_type() || kind == sum_type() || kind == enum_type()) {
-        row.type_module <- type_module(names, selected, element, defining_module);
-        (row.type_identity <- type_identity(names, selected, element)):void;
-    };
-    return;
-}
-
 # The checked declarations retain their identity even when their names are
 # private. Only ModuleExports contributes names to another module's lookup.
 # Every selectable member must have the independently proved length body.
@@ -6975,7 +6960,6 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                                report:NativeDeclarationResult in R) -> UInt64
     where {const owner N, const owner B, const owner E, const owner W, const owner V, const owner H, owner C,
         owner R} {
-    val limit <- intrinsic (len)(contracts);
     val count <- start;
     val scoped_routine <- false;
     ref declaration = make DeclarationSites {
@@ -6997,12 +6981,6 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
     for (at in 0u64 .. used) {
         kind <- names[at].kind;
         shape <- inspect_declaration(nodes, revision, used, at, declaration);
-        if (shape == ArrayTypeDeclaration) {
-            if (count >= limit) return no_node();
-            stage_array_interface(names, selected, contracts[count], defining_module, at,
-                declaration.index_type, declaration.value_type);
-            (count <- count + 1u64):void;
-        } else {};
         if (shape == HandleTypeDeclaration && work[at].active == no_node()) {
             (count <- stage_handle_interface(nodes, names, selected, work, contracts, count,
                                              defining_module, at, used, revision)):void;

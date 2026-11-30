@@ -1,5 +1,5 @@
 using "./ParserStorage.cod" DeclarationSyntax {
-    NominalRecord, NativeRecord, EnumTypeDeclaration, NominalSum
+    NominalRecord, NativeRecord, EnumTypeDeclaration, NominalSum, ArrayTypeDeclaration
 };
 using "./ParserStorage.cod" FormalMode {
     ValueFormal, ExplicitValueFormal, PlaceFormal, InitializingPlaceFormal, ReferenceFormal, PointerFormal
@@ -54,7 +54,7 @@ using "./ModuleExports.cod" {
     SelectedExports, record_export, array_export, enum_export, enum_spelling, sum_export, abstract_type_export
 };
 using "./ModuleExportStorage.cod" {
-    ModuleInterfaces, find_interface, write_interface_header, write_payload_row, enum_type, sum_type, constructor_type, checked_sum_constructor,
+    ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, write_payload_row, enum_type, sum_type, constructor_type, checked_sum_constructor,
     ExceptionSchema { OrdinarySchema },
     InterfacePayload { SumInterface, ConstructorReference, ConstructorInterface, ConstructorField },
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, NonBitsAggregate },
@@ -1090,6 +1090,26 @@ func stage_sum(nodes:const ExprNodes in N, names:const NameBindings in B, select
     return row;
 }
 
+func stage_array_interface(names:const NameBindings in B, selected:const SelectedExports in E,
+                           row:ModuleInterfaceRow in R, defining_module:UInt64, declaration:UInt64, index:UInt64, element:UInt64)
+    where {const owner B, const owner E, owner R} {
+    write_interface_header(row, defining_module, declaration, array_type(), 0u8, 0u64);
+    val kind <- names[element].kind;
+    if (kind == ordinary_selection()) {
+        val selection <- selected[names[element].declaration].kind;
+        if (selection == record_export()) { (kind <- record_type()):void; };
+        if (selection == sum_export()) { (kind <- sum_type()):void; };
+        if (selection == enum_export()) { (kind <- enum_type()):void; };
+    };
+    row.array_index_kind <- names[index].kind;
+    row.element_kind <- kind;
+    if (kind == record_type() || kind == sum_type() || kind == enum_type()) {
+        row.type_module <- type_module(names, selected, element, defining_module);
+        (row.type_identity <- type_identity(names, selected, element)):void;
+    };
+    return;
+}
+
 # Complete member shape is available by an already resolved defining identity.
 export func publish_type_interfaces(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
                                       work:const NameWork in W, facts:const AggregateFacts in F,
@@ -1119,6 +1139,12 @@ export func publish_type_interfaces(nodes:const ExprNodes in N, names:const Name
                                 revision, used, facts[at].storage, declaration, facts, interfaces)):void;
         };
         if (count == no_node()) return count;
+        if (shape == ArrayTypeDeclaration) {
+            if (count >= intrinsic (len)(interfaces)) return no_node();
+            stage_array_interface(names, selected, interfaces[count], defining_module, at,
+                declaration.index_type, declaration.value_type);
+            (count <- count + 1u64):void
+        };
     };
     return count;
 }
