@@ -1826,7 +1826,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             constructor_selection <- no_node(); constructor_row <- no_node();
         });
         ref names = make NameBindings(capacity, make NameBinding {
-            kind <- 0u8; imported_kind <- 0u8; guarded_local <- 0u8; declaration <- no_node();
+            kind <- 0u8; imported_kind <- 0u8; guarded_local <- 0u8; object_body_deferred <- false; declaration <- no_node();
             module_use <- LexicalName;
             scope <- no_node(); finalizer <- no_node(); guarded_local_link <- no_node(); handle_guard <- no_node();
         });

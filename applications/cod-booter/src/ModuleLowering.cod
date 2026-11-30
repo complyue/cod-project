@@ -4023,7 +4023,7 @@ func write_checked_activations(nodes:const ExprNodes in N, tree:const ParseResul
             };
             if (plan.diagnostic != 0u8) return false;
         };
-        if (inspect_callable(nodes, tree.revision, tree.used, at, callable) == ModuleCallable) {
+        if (!names[at].object_body_deferred && inspect_callable(nodes, tree.revision, tree.used, at, callable) == ModuleCallable) {
             if (!callable_parameters(nodes, tree, callable.signature, first)) {
                 plan.diagnostic <- invalid_native_module();
                 return false;
@@ -4034,7 +4034,9 @@ func write_checked_activations(nodes:const ExprNodes in N, tree:const ParseResul
     };
     if (entry) { command(code, plan, declare_function(), base + tree.root, 0u64, 1u64, 0u64); };
     for (at in 0u64 .. tree.used) {
-        if (inspect_callable(nodes, tree.revision, tree.used, at, callable) == ModuleCallable || (entry && at == tree.root)) {
+        if ((!names[at].object_body_deferred &&
+             inspect_callable(nodes, tree.revision, tree.used, at, callable) == ModuleCallable) ||
+            (entry && at == tree.root)) {
             lower_activation(nodes, tree, names, links, interfaces, facts, sites, code, plan, state, at);
             if (plan.diagnostic != 0u8) return false;
         } else {};

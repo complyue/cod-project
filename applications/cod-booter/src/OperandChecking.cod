@@ -3106,6 +3106,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
     };
     if (names[callee].kind != callable_binding()) return unproved_call_target();
     val definition <- names[callee].declaration;
+    if (names[definition].object_body_deferred) return unsupported_generic_type();
     ref formal = make UInt64 { no_node() };
     ref argument = make UInt64 { no_node() };
     if (!first_sequence_entry(nodes, revision, used, arguments, ArgumentSequence, argument))
@@ -4597,7 +4598,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
     val callee <- call.callee;
     val target <- names[callee].declaration;
     val generic <- if (names[callee].kind == callable_binding()) {
-        target < used && names[target].kind == generic_method_binding()
+        target < used && (names[target].kind == generic_method_binding() || names[target].object_body_deferred)
     } else {
         names[callee].kind == ordinary_selection() && target < used && selected[target].kind == generic_callable_export()
     };
@@ -5147,10 +5148,13 @@ export func prepare_imported_calls(nodes:const ExprNodes in N, names:const NameB
     required <- no_node();
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
     for (at in 0u64 .. used) {
-        prepare_text_installation(nodes, supplied, at, used, revision);
-        if (direct_invocation(nodes, revision, used, at, call) == DirectInvocationReady &&
-            !prepare_imported_call(nodes, names, selected, links, contracts, interface_count,
-                catalog, views, supplied, aggregate, cases, visits, visit_count, used, revision, source_only, required, at, call, report)) return false
+        if (!names[at].object_body_deferred) {
+            prepare_text_installation(nodes, supplied, at, used, revision);
+            if (direct_invocation(nodes, revision, used, at, call) == DirectInvocationReady &&
+                !prepare_imported_call(nodes, names, selected, links, contracts, interface_count,
+                    catalog, views, supplied, aggregate, cases, visits, visit_count, used, revision, source_only, required, at, call, report))
+                return false
+        }
     };
     return true
 }
@@ -8879,7 +8883,7 @@ func check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
     val enclosing_case <- no_node();
     for (unused in first .. past) {
         if (at == past) return true;
-        if (needs_body_check(demand, at)) {
+        if (!names[at].object_body_deferred && needs_body_check(demand, at)) {
             if (at != context) { (facts[at].case_context <- context):void; };
             if (at < intrinsic (len)(demand)) { (facts[at].text_call <- demand[at].text_call):void };
             if (at == enclosing_case) {
@@ -9402,7 +9406,7 @@ export func check_module_operands(source:const SourceBytes in S, nodes:const Exp
     ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
     for (at in 0u64 .. tree.used) {
         form <- inspect_callable(nodes, tree.revision, tree.used, at, callable);
-        if (!facts[at].fixed_value_signature && needs_signature_check(demand, at) &&
+        if (!names[at].object_body_deferred && !facts[at].fixed_value_signature && needs_signature_check(demand, at) &&
             (form == ModuleCallable || (source_only &&
             (form == CEntry || form == LexicalCallable)))) {
             check_signature(nodes, names, links, facts, views, selected, cases, source_only,
@@ -9425,7 +9429,7 @@ export func check_module_operands(source:const SourceBytes in S, nodes:const Exp
     };
     val text_writer <- false;
     for (at in 0u64 .. tree.used) {
-        if (!facts[at].fixed_value_signature && needs_signature_check(demand, at) && inspect_callable(nodes, tree.revision, tree.used,
+        if (!names[at].object_body_deferred && !facts[at].fixed_value_signature && needs_signature_check(demand, at) && inspect_callable(nodes, tree.revision, tree.used,
             at, callable) == ModuleCallable && links[at].next_method != no_node()) {
             text_writer <- prepared_text_writer(views, at) || (source_only && prepared_formatting_method(views, at));
             if (transfer_name(source, nodes, definition_name(nodes, tree.revision, tree.used, at))) {

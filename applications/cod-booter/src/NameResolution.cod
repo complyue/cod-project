@@ -127,6 +127,8 @@ export data NameBinding {
     imported_kind:UInt8,
     module_use:ModuleNameUse,
     guarded_local:UInt8,
+    # This revision can bind the family but has no executable instance.
+    object_body_deferred:bool,
     declaration:UInt64,
     # Expressions record the full lexical scope that contains them.
     scope:UInt64,
@@ -3492,6 +3494,7 @@ func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes i
     for (unused in 0u64 .. state.syntax_used) {
         if (clause == no_node()) return;
         shape <- inspect_signature(nodes, state.syntax_revision, state.syntax_used, clause, signature);
+        if (!state.source_only) { (bindings[clause].scope <- state.scope_node):void };
         if (shape == PointerResultClause) {
             if (state.generic_method == no_node()) {
                 reject_name(state, clause, unsupported_pointer_result());
@@ -3810,7 +3813,12 @@ func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes 
     val type_parameters <- register_constraints(source, nodes, bindings, work, state, head);
     if (state.diagnostic != 0u8) return;
     if (mode == ModuleCallable && type_parameters) {
-        (state.generic_method <- definition):void
+        state.generic_method <- definition;
+        if (!state.source_only && !constructor) {
+            bindings[definition].object_body_deferred <- true;
+            # A mixed family needs all its candidates before selection.
+            (bindings[bindings[definition].declaration].object_body_deferred <- true):void
+        }
     };
     resolve_header_types(source, nodes, bindings, work, state, head);
     if (state.diagnostic != 0u8) return;
@@ -4441,6 +4449,26 @@ export func resolve_module_names(source:const SourceBytes in S, nodes:const Expr
         published, declarations_only, allow_structural, selections, selected_used, report, recovery)
 }
 
+# Finish family membership first. Postorder syntax then lets each child
+# read the already completed decision of its containing lexical scope.
+func complete_object_body_scope(nodes:const ExprNodes in N, bindings:NameBindings in B,
+    used:UInt64, revision:UInt64) -> void where {const owner N, owner B} {
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    val at <- no_node();
+    val scope <- no_node();
+    val family <- no_node();
+    for (offset in 0u64 .. used) {
+        at <- used - 1u64 - offset;
+        scope <- bindings[at].scope;
+        family <- bindings[at].declaration;
+        if ((scope < used && bindings[scope].object_body_deferred) ||
+            (family < used && bindings[family].object_body_deferred &&
+             inspect_callable(nodes, revision, used, at, callable) == ModuleCallable)) {
+            (bindings[at].object_body_deferred <- true):void
+        }
+    }
+}
+
 export func resolve_module_names_recovering(source:const SourceBytes in S, nodes:const ExprNodes in N,
     tree:const ParseResult in T, selected:const SelectedExports in E, bindings:NameBindings in B, work:NameWork in W,
     interfaces:const ModuleInterfaces in I, published:UInt64, declarations_only:bool, allow_structural:bool,
@@ -4485,6 +4513,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
             inspect_module_selection(nodes, tree.revision, tree.used, at, selection) == SelectionReady &&
             selection.mode != ReexportResource) { (selected[at].kind) } else { 0u8 };
         bindings[at].guarded_local <- 0u8;
+        bindings[at].object_body_deferred <- false;
         bindings[at].scope <- no_node();
         bindings[at].finalizer <- no_node();
         bindings[at].guarded_local_link <- no_node();
@@ -4561,6 +4590,9 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         state.scope_node <- tree.root;
         resolve_module_bodies(source, nodes, bindings, work, state, first, false);
     } else {};
+    if (state.diagnostic == 0u8 && !declarations_only) {
+        complete_object_body_scope(nodes, bindings, tree.used, tree.revision)
+    };
     report.node <- state.failed_node;
     report.enclosing_defer <- state.enclosing_defer;
     report.diagnostic <- state.diagnostic;

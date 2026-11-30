@@ -853,8 +853,19 @@ to the restored outer builder. A call with no proved supply or with an
 incompatible concrete writer stops before object publication.
 
 The object route covers direct imports of the fixed text relay family.
-Full `string.cod` still stops at its generic concatenation signature.
-The linked renderer control uses the reduced family.
+The linked renderer control uses the reduced family. In the full
+`string.cod` dependency, object checking now reaches the mixed text and
+numeric `emitStr` family.
+
+### Generic declarations in objects
+
+Binding preserves ordinary module families that contain type-constrained
+methods. Their declarations can be selected and re-exported by identity.
+Checking and emission defer the whole family until the backend can account
+for every candidate at a call. A call requiring the deferred family
+reports its own location and preserves the previous object. Independent
+fixed families in the same module can still be checked, emitted and called.
+The object route checks names in deferred bodies during binding.
 
 ### Imported parser recovery
 

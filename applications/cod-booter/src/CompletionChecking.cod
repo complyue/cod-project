@@ -1641,7 +1641,10 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
     val form <- InvalidCallable;
     for (at in 0u64 .. tree.used) {
         initialize_site(sites, at);
-        if (needs_body_check(demand, at) &&
+        if (names[at].object_body_deferred) {
+            (sites[at].event <- skipped_operand()):void
+        };
+        if (!names[at].object_body_deferred && needs_body_check(demand, at) &&
             array_reader_result_kind(views, at) != 0u8) {
             (sites[at].array_read_completion <- CheckedArrayRead):void
         };
@@ -1668,7 +1671,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
     val definition <- no_node();
     val reader_result <- 0u8;
     for (at in 0u64 .. tree.used) {
-        if (needs_body_check(demand, at)) {
+        if (!names[at].object_body_deferred && needs_body_check(demand, at)) {
             if (at < intrinsic (len)(demand) && demand[at].slot_body) { (slot_bodies <- true):void };
             report.diagnostic <- check_event(
                 nodes, names, links, facts, views, demand, constructions, sites, at, tree.used, tree.revision, text);

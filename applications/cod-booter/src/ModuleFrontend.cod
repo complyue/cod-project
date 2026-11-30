@@ -3,7 +3,7 @@ using "./ParserStorage.cod" NodeLink { NoLink };
 using "./NameResolution.cod" { unsupported_reference_slot_formal, unsupported_fixed_formal, unsupported_named_region };
 using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./ParserStorage.cod" ExprPayload {
-    NameReference, IntegerLiteral, BooleanLiteral, NamedThrow, LocalBinding, Formal, ExceptionResult, TypeConstraint,
+    NameReference, IntegerLiteral, BooleanLiteral, NamedThrow, LocalBinding, Formal, ExceptionResult,
     DeferredClauses, LocalCallableSlot, CallableDefinition, RaiseWithCause,
     RethrowWithCause, NamedArgument, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction,
     BorrowHandleConstruction, HereFormal, HereInvocation, HereSupply, RegionDefinition, OwningRegionBinding, RegionConstruction, OwningRegionResult,
@@ -328,7 +328,6 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                     if (mode == ExceptionFormal) { 29u8 } else { 0u8 }
                 };
                 (ExceptionResult) -> { 30u8 };
-                (TypeConstraint) -> { if (emit_object) { unsupported_module_declaration() } else { 0u8 } };
                 (DeferredClauses) -> { 40u8 };
                 (LocalCallableSlot) -> { 41u8 };
                 (CallableDefinition { val lexical <- lexical, }) -> {
@@ -630,9 +629,10 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
             marker <- target.target_type;
             text <- text_type(bindings[marker].kind);
             product <- bindings[marker].kind == record_type() || product_application_binding(bindings[marker].kind);
-            if ((!text && !product && (emit_object || bindings[at].declaration == no_node() ||
-                 !is_lexical_builder(nodes, bindings, marker, revision, used))) ||
-                (emit_object && bindings[at].declaration != no_node())) {
+            if (!bindings[at].object_body_deferred &&
+                ((!text && !product && (emit_object || bindings[at].declaration == no_node() ||
+                  !is_lexical_builder(nodes, bindings, marker, revision, used))) ||
+                 (emit_object && bindings[at].declaration != no_node()))) {
                 binding_diagnostic(nodes, result, module_binding_failed(), 35u8, at);
                 return false;
             } else {};

@@ -7508,7 +7508,8 @@ func publish_declaration(nodes:const ExprNodes in N, names:const NameBindings in
         exports[at].kind <- generic_product_export();
         return true
     };
-    if (kind == callable_binding() && target < used && names[target].kind == generic_method_binding()) {
+    if (kind == callable_binding() && target < used &&
+        (names[target].kind == generic_method_binding() || names[target].object_body_deferred)) {
         exports[at].kind <- generic_callable_export();
         return true
     };
