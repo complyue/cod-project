@@ -169,7 +169,7 @@ export data NameWorkSlot {
     repeated_indexed_initializer:bool,
     inline_sum_initializer:bool,
     selected_constructor:bool,
-    selected_aggregate_writer:UInt64,
+    selected_sum_argument_call:UInt64,
     product_type_diagnostic:UInt8,
     product_type_site:UInt64,
     # Effect prefix at expression entry. An installation links to its
@@ -2655,8 +2655,8 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     if (state.diagnostic != 0u8) return;
                     resolve_list(source, nodes, bindings, work, state, arguments.index,
                         bindings[callee.index].kind == callable_binding() ||
-                            (state.source_only && bindings[callee.index].kind == ordinary_selection() &&
-                             work[bindings[callee.index].declaration].selected_aggregate_writer != no_node()));
+                            (bindings[callee.index].kind == ordinary_selection() &&
+                             work[bindings[callee.index].declaration].selected_sum_argument_call != no_node()));
                     return;
                 };
                 (EmptyCall { val callee <- callee, }) -> {
@@ -3091,30 +3091,49 @@ export func source_aggregate_formal(interfaces:const ModuleInterfaces in I, row:
         interfaces[row].type_module != no_node() && interfaces[row].type_identity != no_node()
 }
 
-# This completed declaration-relative plan permits construction binding. It
-# does not check any actual or promise its preparation will succeed.
-func source_aggregate_writer_header(nodes:const ExprNodes in N, interfaces:const ModuleInterfaces in I,
-    published:UInt64, selected:const SelectedExport in E, used:UInt64, revision:UInt64) -> UInt64
+export func readonly_sum_loan_parameter(interfaces:const ModuleInterfaces in I, published:UInt64,
+    row:UInt64) -> bool where {const owner I} {
+    if (interfaces[row].field_mode != ReferenceFormal ||
+        interfaces[row].target_readonly != 1u8 || interfaces[row].owner_readonly != 1u8 ||
+        interfaces[row].native_passes_owner != 0u8 || interfaces[row].source_allocates)
+        return false;
+    val type <- find_interface(interfaces, published, interfaces[row].type_module, interfaces[row].type_identity);
+    return type != no_node() && interfaces[type].interface_kind == sum_type() &&
+        interfaces[type].aggregate_storage == CoDBitsAggregate
+}
+
+# Binding records the candidate signature. The argument plan checks each
+# construction against the corresponding formal after lexical binding.
+func selected_sum_argument_header(nodes:const ExprNodes in N, interfaces:const ModuleInterfaces in I,
+    published:UInt64, selected:const SelectedExport in E, used:UInt64, revision:UInt64, source_only:bool) -> UInt64
     where {const owner N, const owner I, const owner E} {
     val module <- selected.origin_module;
     if (selected.kind != callable_export() || selected.shape != ordinary_callable_shape() ||
         selected.checked != 0u8 || module == 0u64 || module != selected.dependency_module)
         return no_node();
     val head <- find_interface(interfaces, published, module, selected.identity);
-    if (head == no_node() || interfaces[head].source_writer != AggregateWriter) return no_node();
+    if (head == no_node() || !direct_source_using(nodes, selected.selection_site, used, revision)) return no_node();
     val count <- interfaces[head].entry_count;
+    if (count >= published - head || interfaces[head].interface_kind != callable_binding() ||
+        interfaces[head].membership != FixedMethods || interfaces[head].owner_role != no_node() ||
+        interfaces[head].has_here != 0u8) return no_node();
+    if (!source_only) {
+        if (interfaces[head].native_function == no_node() || interfaces[head].callable_kind == NoCallableKind ||
+            interfaces[head].failure_identity != no_node()) return no_node();
+        for (row in head + 1u64 .. head + 1u64 + count) {
+            if (readonly_sum_loan_parameter(interfaces, published, row)) return head;
+        };
+        return no_node()
+    };
+    if (interfaces[head].source_writer != AggregateWriter) return no_node();
     val owners <- interfaces[head].owner_count;
-    if (count < 3u64 || count >= published - head ||
-        (owners != 2u64 && (owners != 3u64 || count != 5u64)) ||
-        interfaces[head].interface_kind != callable_binding() || interfaces[head].membership != FixedMethods ||
+    if (count < 3u64 || (owners != 2u64 && (owners != 3u64 || count != 5u64)) ||
         interfaces[head].callable_kind != CheckedFunction || interfaces[head].native_function != no_node() ||
         interfaces[head].result_kind != builtin_void() ||
         interfaces[head].type_module != 0u64 || interfaces[head].type_identity != 0u64 ||
         interfaces[head].target_readonly != 0u8 ||
-        interfaces[head].owner_role != no_node() || interfaces[head].has_here != 0u8 ||
         interfaces[head].failure_identity != no_node() || interfaces[head].failure_module != 0u64 ||
-        interfaces[head].failure_checked != 0u8 || interfaces[head].array_read_completion == NoArrayRead ||
-        !direct_source_using(nodes, selected.selection_site, used, revision)) return no_node();
+        interfaces[head].failure_checked != 0u8 || interfaces[head].array_read_completion == NoArrayRead) return no_node();
     val array <- head + 1u64;
     val payload <- head + count;
     if (!source_aggregate_formal(interfaces, array, array_type(), 0u64, 0u8) ||
@@ -4474,18 +4493,16 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         work[at].inline_sum_initializer <- false;
         work[at].repeated_indexed_initializer <- false;
         work[at].selected_constructor <- selected[at].constructor_selection != no_node();
-        work[at].selected_aggregate_writer <- no_node();
-        if (declarations_only) {
-            if (selected[at].kind == callable_export()) {
-                (work[at].selected_aggregate_writer <- source_aggregate_writer_header(nodes, interfaces,
-                    published, selected[at], tree.used, tree.revision)):void
-            } else {
-                if (work[at].module_kind == callable_export() &&
-                    project_checked_resource(selections, selected_used, work[at].module_selection,
-                        tree.revision, tree.used, true, candidate)) {
-                    (work[at].selected_aggregate_writer <- source_aggregate_writer_header(nodes, interfaces,
-                        published, candidate, tree.used, tree.revision)):void
-                }
+        work[at].selected_sum_argument_call <- no_node();
+        if (selected[at].kind == callable_export()) {
+            (work[at].selected_sum_argument_call <- selected_sum_argument_header(nodes, interfaces,
+                published, selected[at], tree.used, tree.revision, declarations_only)):void
+        } else {
+            if (work[at].module_kind == callable_export() &&
+                project_checked_resource(selections, selected_used, work[at].module_selection,
+                    tree.revision, tree.used, true, candidate)) {
+                (work[at].selected_sum_argument_call <- selected_sum_argument_header(nodes, interfaces,
+                    published, candidate, tree.used, tree.revision, declarations_only)):void
             }
         };
         work[at].enum_assertion <- (NoEnumAssertion:EnumAssertion);

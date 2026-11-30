@@ -35,7 +35,8 @@ using "./ParserStorage.cod" {
 using "./NameResolution.cod" {
     named_region_schema, owned_region_binding,
     NameBindings, NameWork, builtin_bool, builtin_u8, builtin_u64, record_type, find_named_field, locate_named_field, locate_record_field, array_type, formal_binding, ordinary_selection,
-    owner_binding, local_binding, callable_binding, native_scalar, record_initializer_label, enclosing_callable, local_sum_value_type
+    owner_binding, local_binding, callable_binding, native_scalar, record_initializer_label, enclosing_callable, local_sum_value_type,
+    readonly_sum_loan_parameter
 };
 using "./ModuleExports.cod" { SelectedExports, array_export, record_export, callable_export, ordinary_callable_shape };
 using "./DeclarationTypes.cod" { DeclaredType, DeclaredExpressionResult, describe_type, describe_record_member, local_sum_constructor, SumConstructorPosition, remember_type, type_module, type_identity };
@@ -1749,7 +1750,7 @@ func mark_direct_writer_loan(names:const NameBindings in B, facts:ConstructorCas
     };
 }
 
-func prepare_imported_aggregate_arguments(nodes:const ExprNodes in N, names:const NameBindings in B,
+func prepare_imported_sum_arguments(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W,
     interfaces:const ModuleInterfaces in G, published:UInt64,
     facts:ConstructorCaseFacts in F, call:UInt64, header:UInt64, first_argument:UInt64,
@@ -1760,25 +1761,21 @@ func prepare_imported_aggregate_arguments(nodes:const ExprNodes in N, names:cons
     val argument <- first_argument;
     val input <- no_node();
     val lexical_owner <- names[call].scope;
-    val count <- interfaces[header].entry_count;
-    val payload <- header + count;
-    val has_record <- interfaces[header].owner_count == 3u64;
-    ref expected = make DeclaredType {
-        kind <- sum_type();
-        defining_module <- interfaces[payload].type_module;
-        identity <- interfaces[payload].type_identity;
-    };
-    for (position in 0u64 .. count) {
+    val has_record <- interfaces[header].native_function == no_node() && interfaces[header].owner_count == 3u64;
+    ref expected = make DeclaredType { kind <- sum_type(); defining_module <- 0u64; identity <- no_node() };
+    for (row in header + 1u64 .. header + 1u64 + interfaces[header].entry_count) {
         if (argument >= call ||
             inspect_sequence_entry(nodes, revision, used, argument, entry) != ArgumentSequence) return true;
         input <- entry.item;
-        if (has_record && position == 1u64) {
+        if (has_record && row == header + 2u64) {
             mark_direct_writer_loan(names, facts, call, input, nodes)
         };
         if (work[input].inline_sum_initializer) {
-            if (position + 1u64 != count || input >= argument || lexical_owner >= used ||
-                names[input].scope != lexical_owner || checked_ref_argument(nodes, argument))
+            if (input >= argument || lexical_owner >= used || names[input].scope != lexical_owner ||
+                checked_ref_argument(nodes, argument) || !readonly_sum_loan_parameter(interfaces, published, row))
                 return case_problem(report, input, unsupported_bits_construction());
+            expected.defining_module <- interfaces[row].type_module;
+            expected.identity <- interfaces[row].type_identity;
             if (!prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
                 input, argument, expected, used, revision, report)) return false;
             facts[call] <- make ImportedFreshSumInvocation {};
@@ -1808,10 +1805,10 @@ func prepare_aggregate_loan_arguments(nodes:const ExprNodes in N, names:const Na
     for (call in 0u64 .. used) {
         if (direct_invocation(nodes, revision, used, call, invocation) == DirectInvocationReady &&
             invocation.arguments != no_node() && names[invocation.callee].kind == ordinary_selection()) {
-            imported_header <- work[names[invocation.callee].declaration].selected_aggregate_writer;
+            imported_header <- work[names[invocation.callee].declaration].selected_sum_argument_call;
             if (imported_header < published &&
                 first_sequence_entry(nodes, revision, used, invocation.arguments, ArgumentSequence, argument) &&
-                !prepare_imported_aggregate_arguments(nodes, names, selected, work, interfaces, published,
+                !prepare_imported_sum_arguments(nodes, names, selected, work, interfaces, published,
                     facts, call, imported_header, argument, first, used, revision, report)) return false
         };
         if (direct_invocation(nodes, revision, used, call, invocation) == DirectInvocationReady &&

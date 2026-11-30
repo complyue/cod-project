@@ -5926,7 +5926,7 @@ export func prepare_module_calls(nodes:const ExprNodes in N, names:const NameBin
                     (views[at] <- make ImportedProductWriterCandidate {}):void
                 };
                 if (contracts[head].source_writer == AggregateWriter &&
-                    work[names[call.callee].declaration].selected_aggregate_writer == head) {
+                    work[names[call.callee].declaration].selected_sum_argument_call == head) {
                     (views[at] <- make ImportedAggregateWriterCandidate {}):void
                 };
                 if (workspace_sum_output(contracts, interface_count, head) != no_node()) {

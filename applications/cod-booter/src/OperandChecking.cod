@@ -4816,7 +4816,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         return true
     };
     if (source_only && header != no_node() && contracts[header].source_writer == AggregateWriter) {
-        val has_payload <- links[site].selected_aggregate_writer == header;
+        val has_payload <- links[site].selected_sum_argument_call == header;
         val only_array_output <- has_payload && contracts[header].owner_count == 2u64;
         val writer_past <- if (has_payload) { header + 1u64 + contracts[header].entry_count } else {
             checked_record_writer_past(contracts, interface_count, header)
