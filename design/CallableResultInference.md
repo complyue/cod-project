@@ -1,8 +1,10 @@
 # Callable result-type inference
 
-Design revision: 13 · Recorded: 2026-11-24 · Status: scoped result-inference contract with unique least common results.
+Design revision: 14 · Recorded: 2026-11-30 · Status: scoped result-inference contract with unique least common results.
 
 ## Design authority
+
+At r14 [D-24](DesignAuthorityRegistry.md#d-24) includes independent return operands from deferred arms in the [result join](#unique-least-common-results), then applies [D-17 return inspection](ExceptionControl.md#return-state-inspection-and-replacement). The r13 independent-anchor and conversion rules continue. [User decision](../CHANGELOG.md#h-impossible-concrete-type-matches-20261130)
 
 - **Callable results and control destinations.** The [normal-completion decision](../CHANGELOG.md#h-normal-completion-20261124) qualifies [D-24-TAIL](DesignAuthorityRegistry.md#d-24-tail) r13 for void fallthrough and cleanup observation. [H-CALLABLE-TAIL-20261119](../CHANGELOG.md#h-callable-tail-20261119) governs value tails and lexical control destinations. P-631/P-632 connect independent result evidence and exact cleanup to C-84/C-41 and charter §§3.2–3.3/4.3/8.1. Acceptance pairs natural and explicit exits, including the [deferred observations](ExceptionControl.md#return-state-inspection-and-replacement), and retains the non-void, recursive and callback controls below.
 
@@ -68,6 +70,19 @@ If a value result is established, a path that falls through without providing it
 ## Unique least common results
 
 When no explicit or independently supplied expected result applies, combine the independently established returning contracts using existing permitted result conversions. Infer their unique least common result. This applies uniformly to func/proc and named/anonymous definitions under H-424.
+
+An explicit `return` in a deferred arm belongs to its lexical return destination. Its independently typed operand participates in that callable’s result join even when the arm tests the pending result. The pattern consumes the established result contract. A use whose type depends on the pattern, such as `return saved` with a mode-only binding, supplies no independent anchor. Returns to a nested callable belong to that nested callable.
+
+```cod
+{{
+    defer {
+        if returning (val saved:UInt32) { return 9:UInt64 }
+    }
+    7:UInt32
+}}
+```
+
+Here the join gives `UInt64`, so the diagnostic points to `saved:UInt32`. An explicitly declared `UInt64` result gives the same diagnostic even if the arm only observes `saved`. Changing the example to `if returning (val saved)` lets the binding infer `UInt64`. The tail prepares `7:UInt64` and the deferred return replaces it with `9:UInt64`. [Return-state inspection](ExceptionControl.md#return-state-inspection-and-replacement)
 
 A common result must accept every returning contract through those existing conversions. The least result is a common candidate that is compatible with every other common candidate under the same relation. Choose by semantic type compatibility, not spelling, source order, literal magnitude or shared machine representation. If there is no common candidate or no unique least candidate, require an explicit result contract and valid conversions; an annotation cannot authorize an otherwise invalid conversion.
 

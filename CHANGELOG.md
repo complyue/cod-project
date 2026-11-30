@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-11-30 — Reserve the constructor target before preparing arguments
+
+<a id="h-ctor-reservation-order-20261130"></a>
+**H-CTOR-RESERVATION-ORDER-20261130.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) chose reservation first for ordinary fixed-layout make by ctor and accepted that a failed argument can leave the target’s bytes occupied for the owner’s lifetime. An argument can allocate and publish another object in that same owner. [D-22 r82→83](design/ConstructionAndAcquisition.md#make-by-ctor-and-make-by-init) and [D-07 r241→242](design/DomainLanguageDesign.md#named-sum-constructors) apply the existing [owner-scoped allocation effects](https://github.com/complyue/cod-project/blob/0da47aca1a50f6143b4757df201f5100d9007097/design/ConstructionAndAcquisition.md#initialization-order-and-allowed-allocation-effects) to this failure order.
+
+## 2026-11-30 — Reject statically impossible concrete type matches at the test
+
+<a id="h-impossible-concrete-type-matches-20261130"></a>
+**H-IMPOSSIBLE-CONCRETE-TYPE-MATCHES-20261130.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) specified that a statically impossible concrete type match rejects in every case. [D-24 r13→14](design/CallableResultInference.md#unique-least-common-results) includes independent return operands from the callable’s defer in result inference. [D-17 r153→154](design/ExceptionControl.md#return-state-inspection-and-replacement) then diagnoses the impossible type at the guard. [D-10 r293→294](design/SymbolicDynamicScope.md#type-membership-and-branch-refinement) and [D-07 r241→242](design/DomainLanguageDesign.md#case-expressions-and-branch-local-variables) apply the rule to membership and typed case heads. This supersedes the [former constant-false concrete membership example](https://github.com/complyue/cod-project/blob/0da47aca1a50f6143b4757df201f5100d9007097/design/SymbolicDynamicScope.md#type-membership-and-branch-refinement). Runtime-dependent matching and ordinary result conversions continue.
+
 ## 2026-11-30 — Intern the first map key and expose it as const
 
 <a id="h-interned-map-keys-20261130"></a>

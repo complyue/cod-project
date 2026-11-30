@@ -1,8 +1,10 @@
 # CoD symbols, dynamic scope and callable kinds
 
-Design revision: 293 · Recorded: 2026-11-30 · Phase: language/application co-design.
+Design revision: 294 · Recorded: 2026-11-30 · Phase: language/application co-design.
 
 ## Design authority
+
+At r294 [D-10-ISA](DesignAuthorityRegistry.md#d-10-isa) rejects [statically impossible concrete type matches](#type-membership-and-branch-refinement). This supersedes the r293 constant-false result for unrelated concrete types. Runtime membership, null handling and branch refinement continue. [User decision](../CHANGELOG.md#h-impossible-concrete-type-matches-20261130)
 
 At r293 the [runtime logging decision](../CHANGELOG.md#h-runtime-logging-20261130) applies scoped procedure installation and checked I/O failure to [runtime logs and warnings](#runtime-logging). The r292 lexical selection, handler capture, restoration and fresh process bindings continue under [D-10-RUNTIME-LOGGING](DesignAuthorityRegistry.md#d-10-runtime-logging).
 
@@ -1463,7 +1465,7 @@ Here sample returns u64. The call and its explicit discard execute before `tick`
 
 #### Type membership and branch refinement
 
-`x isa T` is a built-in `bool` predicate. Resolve T statically, including a bound type parameter. Evaluate x once. Test its actual type, or the selected target’s type for a ref or ptr, against T using the same nominal membership and visible conformance relations as a [nonnumeric assertion](#nonnumeric-assertion-contract) in the selected fused world. An abstract T accepts its conforming instances. A mismatch yields false, including a statically provable mismatch such as `7u32 isa u64`. No numeric conversion takes place. Folding a known answer preserves operand effects and failures. An unresolved test requires sufficient runtime type evidence.
+`x isa T` is a built-in `bool` predicate. Resolve T statically, including a bound type parameter. Evaluate x once. Test its actual type, or the selected target’s type for a ref or ptr, against T using the same nominal membership and visible conformance relations as a [nonnumeric assertion](#nonnumeric-assertion-contract) in the selected fused world. An abstract T accepts its conforming instances. Reject a concrete type match wherever the established type facts prove it impossible. For example, `7:UInt32 isa UInt64` rejects at the test. The same rule applies to a [typed case arm](DomainLanguageDesign.md#case-expressions-and-branch-local-variables) and a [typed return guard](ExceptionControl.md#return-state-inspection-and-replacement). A possible membership test yields false for an actual nonmember. Numeric membership uses the type identity and performs no conversion. Folding a known answer preserves operand effects and failures. An unresolved test requires sufficient runtime type evidence.
 
 For `ptr p:Entity in O`, null matches no target type. **A successful `p isa Node` proves both that p is non-null and that its selected target is a Node.** The compiler makes both facts available wherever control flow establishes that result. With Entity and Node declared as in the assertion example below:
 
