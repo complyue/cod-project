@@ -3,7 +3,7 @@ using "./ParserStorage.cod" {
     ExprNodes, no_node, is_here_formal, direct_invocation, DirectCallSites,
     CallableSites, inspect_callable, first_sequence_entry, signature_formals,
     HereSites, inspect_here_invocation, inspect_here_actual,
-    name_syntax, region_holder_access, RegionHolderAccess { NotRegionHolder },
+    name_syntax,
     DirectInvocationSyntax { DirectInvocationReady },
     CallableSyntax { ModuleCallable },
     HereSyntax { HereReady },
@@ -25,7 +25,7 @@ using "./OperandChecking.cod" {
 };
 using "./CompletionChecking.cod" CompletionSites;
 using "./CaseSchemas.cod" {
-    ConstructorCaseFacts, ConstructorCaseFact { StoredArrayField, StoredProductReference, RegionRootField },
+    ConstructorCaseFacts, ConstructorCaseFact { StoredArrayField, StoredProductReference, RegionRootField, RegionLocalAcquisition },
 };
 using "./NativeCommands.cod" slot;
 
@@ -148,17 +148,23 @@ func capturable_place(nodes:const ExprNodes in N, facts:const OperandFacts in F,
          (imported && facts[place].reception == borrowed_ref() && facts[place].target_readonly != 0u8))
 }
 
-func capture_here_owner(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+func regional_here_owner(cases:const ConstructorCaseFacts in C, owner_site:UInt64) -> bool
+    where {const owner C} {
+    return owner_site < intrinsic (len)(cases) &&
+        (case cases[owner_site] of { RegionLocalAcquisition -> true; _ -> false })
+}
+
+func capture_here_owner(cases:const ConstructorCaseFacts in I, facts:const OperandFacts in F,
     completes:const CompletionSites in S, here:HereObjectSites in H, owners:HereOwnerCaptures in H,
     count:UInt64 in C, outline:UInt64, owner_site:UInt64, used:UInt64) -> bool
-    where {const owner N, const owner F, const owner S, owner H, owner C} {
+    where {const owner I, const owner F, const owner S, owner H, owner C} {
     if (owner_site == no_node()) return true;
     if (owner_site >= used) return false;
     if (owner_site == outline || completes[owner_site].supplied_body == outline ||
         here[owner_site].owner_seen_by == outline) return true;
     val chain <- facts[owner_site].owner_chain;
     if (chain == no_node() || count >= intrinsic (len)(owners) ||
-        region_holder_access(nodes, owner_site) != NotRegionHolder) return false;
+        regional_here_owner(cases, owner_site)) return false;
     owners[count] <- make HereOwnerCapture { word <- slot(chain); next <- here[outline].first_owner };
     here[owner_site].owner_seen_by <- outline;
     here[outline].first_owner <- count;
@@ -271,19 +277,19 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
             };
             if (imported) {
                 actual_owner <- if (facts[at].owner_chain == no_node()) { no_node() } else { (facts[at].owner) };
-                if (!capture_here_owner(nodes, facts, completes, here, owners, owner_count, outline, actual_owner, used) ||
-                    !capture_here_owner(nodes, facts, completes, here, owners, owner_count, outline,
+                if (!capture_here_owner(cases, facts, completes, here, owners, owner_count, outline, actual_owner, used) ||
+                    !capture_here_owner(cases, facts, completes, here, owners, owner_count, outline,
                         facts[at].allocation_owner, used)) return at;
                 if (at < intrinsic (len)(cases)) {
                     actual_owner <- case cases[at] of {
                         StoredArrayField { val owner_site <-, val formal_owner <-, } ->
-                            if (formal_owner || region_holder_access(nodes, owner_site) != NotRegionHolder) { owner_site } else { no_node() };
+                            if (formal_owner || regional_here_owner(cases, owner_site)) { owner_site } else { no_node() };
                         StoredProductReference { val owner_site <-, val formal_owner <-, } ->
-                            if (formal_owner || region_holder_access(nodes, owner_site) != NotRegionHolder) { owner_site } else { no_node() };
+                            if (formal_owner || regional_here_owner(cases, owner_site)) { owner_site } else { no_node() };
                         RegionRootField { val owner_site <-, } -> owner_site;
                         _ -> no_node()
                     };
-                    if (!capture_here_owner(nodes, facts, completes, here, owners, owner_count,
+                    if (!capture_here_owner(cases, facts, completes, here, owners, owner_count,
                         outline, actual_owner, used)) return at
                 }
             };

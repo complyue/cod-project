@@ -3542,12 +3542,13 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
             # under one owner. The result promises no particular field write.
             indexed_product_outputs <- result_kind == builtin_u64() && readonly_arrays != 0u64 &&
                 !reads_record && writable_arrays == 0u64 && writable_records == 2u64 && shared_product_owner;
-            # A planner can return a status or a site index while filling one
-            # finite-bits row table from its checked source workspaces. An
-            # interface publisher can also update an initialized report.
+            # The here planner fills two initialized row tables and returns
+            # an independent site index. Each written table keeps its role.
             row_plan <- result_kind == builtin_u64() && readonly_arrays != 0u64 &&
-                ((writable_arrays == 1u64 && writable_records == 0u64 &&
-                    (writable_record_arrays == 1u64 || writable_sum_array)) ||
+                ((writable_records == 0u64 &&
+                    ((writable_arrays == 1u64 && (writable_record_arrays == 1u64 || writable_sum_array)) ||
+                     (reads_record && writable_arrays == 2u64 && writable_record_arrays == 2u64 &&
+                      adjacent_arrays && value_parameters))) ||
                  (writable_records == 1u64 && !reads_record && readonly_arrays > 1u64 &&
                     writable_arrays == writable_record_arrays && (writable_arrays == 1u64 || writable_arrays == 2u64)));
             # Text completion updates already initialized outcome and view
@@ -3600,7 +3601,9 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
                  (writable_records == 0u64 && readonly_bytes && writable_arrays == 2u64 &&
                   writable_record_arrays != 0u64 && writable_sum_array))) ||
                 (scalar_loans == 1u64 && result_kind == builtin_bool() && !reads_record && writable_record_arrays != 0u64 &&
-                ((readonly_arrays != 0u64 && writable_arrays == 1u64 && writable_records == 0u64) ||
+                ((readonly_arrays != 0u64 && writable_records == 0u64 &&
+                  (writable_arrays == 1u64 || (writable_arrays == 2u64 && writable_record_arrays == 2u64 &&
+                     adjacent_arrays && value_parameters))) ||
                  (writable_records == 1u64 &&
                   ((writable_arrays == 2u64 &&
                     ((readonly_arrays != 0u64 && writable_sum_array) || (readonly_bytes && readonly_arrays == 5u64))) ||

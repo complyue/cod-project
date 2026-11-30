@@ -687,11 +687,12 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
     val result <- 0u8;
     for (definition in 0u64 .. used) {
         if ((executable || demand[definition].receipt_body) && names[definition].kind == callable_binding() &&
-            !names[definition].object_body_deferred && names[definition].declaration == definition &&
+            (!executable || !names[definition].object_body_deferred) && names[definition].declaration == definition &&
             work[definition].next_method == no_node() &&
             inspect_callable(nodes, revision, used, definition, callable) == ModuleCallable &&
-            callable.signature < callable.body && !is_scope_block(nodes, callable.body) &&
-            sites[definition].throws_clause == no_node() && facts[definition].reception != borrowed_ref()) {
+            (!executable || callable.signature < callable.body) && !is_scope_block(nodes, callable.body) &&
+            (if (executable) { (sites[definition].throws_clause) } else { (demand[definition].declared_failure) }) == no_node() &&
+            facts[definition].reception != borrowed_ref()) {
             result <- facts[definition].kind;
             if ((result == void_result() || result == scalar_bool() || result == scalar_u8() || result == scalar_u32() ||
                  result == scalar_u64() || result == declared_scalar(enum_type()) || result == independent_sum_bits()) &&
@@ -728,8 +729,8 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
     for (at in 0u64 .. used) {
         definition <- if (executable) { enclosing_callable(nodes, names, names[at].scope) }
             else { (demand[at].scope) };
-        if (definition < used && at < definition && local[definition].available &&
-            at > calls[definition].header &&
+        if (definition < used && at != definition && local[definition].available &&
+            (!executable || (at > calls[definition].header && at < definition)) &&
             !readonly_indexed_byte_reader(views, definition) && sites[at].event != skipped_operand()) {
             callee <- facts[at].call_definition;
             ordinary <- inspect_invocation(nodes, revision, used, at, call) == OrdinaryInvocation;
