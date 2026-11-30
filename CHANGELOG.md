@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Intern the first map key and expose it as const
+
+<a id="h-interned-map-keys-20261130"></a>
+**H-INTERNED-MAP-KEYS-20261130.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) confirmed that an equal-key update preserves the first key and its insertion position. The map stores its own key bytes or transfers the key structure into its storage. Iteration supplies a const key even when it supplies a writable value. [D-30 r25→26](design/CollectionsAndBuiltinContainers.md#interned-map-keys-and-iteration) continues the [UInt64 hash and live lookup contracts](https://github.com/complyue/cod-project/blob/e2b61a5f0369e7a124610f76b422e465ad07936d/design/CollectionsAndBuiltinContainers.md#public-hash-result) and the ordinary bits and graph transfer rules.
+
 ## 2026-11-30 — Complete selected generic field-body contracts from frozen member layouts
 
 <a id="k-booter-generic-field-completion-20261130"></a>
