@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 141 · Recorded: 2026-11-27 · Status: design draft with scoped confirmed requirements.
+Design revision: 142 · Recorded: 2026-11-30 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+At r142 [fitting and reusing storage](#fitting-and-reusing-storage) covers lexical and regional extents. [D-14-STORAGE-REUSE](DesignAuthorityRegistry.md#d-14-storage-reuse), P-791/P-792, extends the r141 typed-slot example to destructive reuse. The sole outlives check in P-162 and the ordinary owner, access and relocation rules continue. [User decision](../CHANGELOG.md#h-destructive-storage-reuse-20261130)
 
 At r141 the [project user’s clarification](../CHANGELOG.md#h-ref-outlives-owner-20261127) makes the [reference lifetime rule](#intrinsic-region-ownership-versus-intra-region-library-policy) explicit under [D-14](DesignAuthorityRegistry.md#d-14), P-162. The r140 owner and access rules continue. The slot-reuse example distinguishes reference lifetime from the contract of a library operation.
 
@@ -723,7 +725,17 @@ There are two different validity questions:
 - **Region validity:** after the whole region is released or successfully transferred out, its old references must not remain usable under the sender's access context. This is an intrinsic concern even when the reference was obtained from a pool.
 - **Library item validity:** a pool stores 7 in a typed slot. A caller retains a reference to it. The pool can return that slot to its free list and reuse it for 13 while the owner lives. Reading the slot through the reference now yields 13. A library that promises to detect obsolete logical handles can implement that policy itself.
 
-Updating a stable, initialized typed slot is sufficient for a first pool example. Reinterpreting overlapping storage as unrelated types, exposing uninitialized storage or ending/restarting typed object lifetimes is a separate lower-level contract. H-190 leaves the allocator policy to user code; it does not automatically authorize unchecked pointer fabrication or C++ object-lifetime behavior. Introduce a further storage primitive only if a concrete library cannot be expressed with existing typed storage.
+The typed slot in this example continues to hold the same type of object. A library that repurposes storage for another object follows the rules below.
+
+### Fitting and reusing storage
+
+A `reuse.cod` reuser can live in an outer full lexical scope. An inner block or synchronous `here` body with direct lexical access can use that same reuser. A region can instead supply one through a structural root such as `ref reuser:Reuse`. In either case the backing keeps its actual owner. If an inner call needs fresh backing for the outer scope, its ordinary `make` must select that outer owner with allocation access. Retaining a pointer in the reuser follows the ordinary outlives rule. [Direct lexical access](CallableViewsAndCaptures.md#here-callables-and-direct-lexical-access) · [Root-policy access](#region-owners-with-root-policy-access)
+
+Erasing an ordinary ref or ptr to `ptr p:void` preserves nullness, access, the actual owner and the bounds of the selected storage. Erasing a field supplies that field's extent. The proposed intrinsic fits a requested type and, for an array, its capacity into that extent. It may advance the start for alignment and must include the padding, array header and element storage in the size check. Null input or insufficient space yields null. A successful fit supplies a location. Reading it as the requested type requires a valid object there. The intrinsic spelling and physical representation remain open.
+
+On a miss the library can use ordinary `make`. On a hit the caller is responsible for [initialization in the fitted storage](ConstructionAndAcquisition.md#initialization-in-reused-storage). Recording a spare in separate metadata, or checking its fit, leaves the current object in place. Once destructive reuse begins, reading or writing the displaced object through an old typed reference is **author-responsibility undefined behavior**. If a free list overwrites the object header with its own link, that write already repurposes the storage, even if the next allocation comes later. Keeping the reference does not itself perform such an access. CoD requires no per-item owner, generation check or scan for older references.
+
+For example, an old `SourceBytes` loan can observe a later byte write while the same array remains in place. If the library constructs a `Visits` array over that storage, it may expose the initialized `Visits` on success. Access through the displaced `SourceBytes` loan then has undefined behavior. Acceptance checks the failed fit with the old array still usable and the successful placement through the new type. Assign no expected value to a stale read. A container must also honor its public guarantees, including the detached slot returned by deque pop. [Container pointer results](CollectionsAndBuiltinContainers.md#container-pointer-results)
 
 ### Owner-bearing types are intrinsic
 

@@ -1,8 +1,10 @@
 # CoD construction, bits ADTs and region acquisition
 
-Design revision: 81 · Recorded: 2026-11-28 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
+Design revision: 82 · Recorded: 2026-11-30 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
 
 ## Design authority
+
+At r82 [initialization in reused storage](#initialization-in-reused-storage) applies the r81 constructor, field readiness and cleanup rules to a fitted destination under [D-14-STORAGE-REUSE](DesignAuthorityRegistry.md#d-14-storage-reuse). P-706 continues for in-place initialization. P-792 identifies the caller's obligation before ordinary typed access. [User decision](../CHANGELOG.md#h-destructive-storage-reuse-20261130)
 
 At r81 the [main-process swarm ownership decision](../CHANGELOG.md#h-main-owns-swarm-20261128) names the swarm responsible for a region in its owning declaration. P-789 continues ordinary local construction and same-swarm handoff.
 
@@ -841,6 +843,12 @@ As an argument, a reserved, unready ref may go only to a formal explicitly decla
 After the first call, `a.next` selects the reserved identity of `b`. Ordinary consumption of `a` still needs the reachable required fields to be ready. After the second call and its cleanup succeed, both nodes are readable and `a.next is b` and `b.next is a` hold. Readiness follows the actual targets and initialized fields. A closing brace alone supplies no proof. In the compact spelling `a = make Link(1u64, b)` followed by `b = make Link(2u64, a)`, the first argument list would read an unbound `b` and rejects.
 
 **Failure and acceptance.** If the second reservation fails, neither `init` runs and none of its argument expressions is evaluated. A marker written between the reservations remains observable. If the second constructor throws, effects already executed in the first remain, and the group supplies no completed pair. Required cleanup runs under the [ordinary group failure rules](#initialization-order-and-allowed-allocation-effects). An existing live region retains prior allocations. Verify the successful cycle, rejection of an ordinary ref call before readiness, direct and indirect peer dereference, a wrong actual owner, a second initialization and use of an unbound peer. Inject failure at each reservation and in the second constructor, observing execution order and cleanup.
+
+### Initialization in reused storage
+
+When a writable extent fits the requested layout, the caller can construct in that selected storage using the same initialization semantics as `make`. The target needs no second allocation. Constructor selection, the eligibility of make by init, field and array-element initialization, actual owner, and cleanup all follow ordinary construction. For arrays the completed object includes its valid header and initialized elements. A successful size and alignment check alone leaves this work to the caller. [Fit and destructive reuse](RegionalOwnership.md#fitting-and-reusing-storage)
+
+The existing `init a(args)` form illustrates the constructor case. An initializer can delegate a bits write through an `init val var` parameter. An `init ref var` or `init ptr var` parameter instead initializes the selected reference slot. Its write alone cannot construct the referent. If a constructor fails after it starts overwriting the displaced object, preserve earlier effects and perform ordinary cleanup. The caller receives no completed replacement, and the old object remains displaced. The exact source form for initializing the result of a fit is open. [Init destinations and declared place aliasing](#init-destinations-and-declared-place-aliasing)
 
 ## Unified lexical and regional initialization — proposal
 

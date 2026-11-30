@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Define destructive reuse in lexical and regional storage
+
+<a id="h-destructive-storage-reuse-20261130"></a>
+**H-DESTRUCTIVE-STORAGE-REUSE-20261130.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) proposed erasing ordinary references and pointers to `ptr p:void` and checking fit by target layout, including array capacity. They specified direct lexical access to a scope-owned reuser and confirmed “with initialization as the caller’s obligation” and “destructive reuse is the point where accesses through the old typed reference become UB”. [D-14 r141→142](design/RegionalOwnership.md#fitting-and-reusing-storage) adds this operation to the [typed pool boundary](https://github.com/complyue/cod-project/blob/af183b2540e24d71b6a0b96ed334205647ad287f/design/RegionalOwnership.md#reuse-is-not-whole-region-release). P-162 and the owner-only outlives rule are **continued**. [D-22 r81→82](design/ConstructionAndAcquisition.md#initialization-in-reused-storage) continues the [in-place constructor and readiness rules](https://github.com/complyue/cod-project/blob/af183b2540e24d71b6a0b96ed334205647ad287f/design/ConstructionAndAcquisition.md#in-place-construction-in-a-ref-group) for the fitted destination. P-791/P-792 cover lexical or regional reuse and caller initialization. A deep-spare customization for ADTs remains under discussion. Registry r1407→1408.
+
 ## 2026-11-30 — Store same-owner regional array edges in booter objects
 
 <a id="k-booter-direct-regional-array-edge-20261130"></a>
