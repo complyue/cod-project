@@ -3943,14 +3943,17 @@ func checked_workspace_writer_past(contracts:const ModuleInterfaces in I, publis
     val owners <- contracts[header].owner_count;
     val result <- contracts[header].result_kind;
     val diagnostic_writer <- result == builtin_u8();
+    val nominal_status <- result == enum_type();
     if (count < 2u64 || count >= published - header || owners == 0u64 ||
         contracts[header].source_writer != WorkspaceWriter ||
-        (result != builtin_bool() && result != builtin_void() && result != builtin_u64() && !diagnostic_writer) ||
+        (result != builtin_bool() && result != builtin_void() && result != builtin_u64() &&
+            !diagnostic_writer && !nominal_status) ||
         contracts[header].interface_kind != callable_binding() ||
         (contracts[header].callable_kind != CheckedFunction &&
          (contracts[header].callable_kind != CheckedProcedure || result != builtin_bool())) ||
         contracts[header].membership != FixedMethods || contracts[header].native_function != no_node() ||
-        contracts[header].type_module != 0u64 || contracts[header].type_identity != 0u64 ||
+        (if (nominal_status) { !published_enum_domain(contracts, published, header) }
+         else { contracts[header].type_module != 0u64 || contracts[header].type_identity != 0u64 }) ||
         contracts[header].target_readonly != 0u8 ||
         contracts[header].owner_role != no_node() || contracts[header].has_here != 0u8 ||
         contracts[header].failure_identity != no_node() || contracts[header].failure_module != 0u64 ||
@@ -3966,7 +3969,7 @@ func checked_workspace_writer_past(contracts:const ModuleInterfaces in I, publis
     val writable_record <- false;
     val bits_record <- false;
     val scalar_loans <- 0u64;
-    val scalar_limit <- if (result == builtin_bool()) { 2u64 } else { 1u64 };
+    val scalar_limit <- if (result == builtin_bool() || nominal_status) { 2u64 } else { 1u64 };
     val writable_sum_array <- false;
     val report_writer <- result == builtin_void() && count > 2u64 && owners == 2u64 &&
         !contracts[header].array_slot_failures.out_of_memory;
@@ -3978,7 +3981,8 @@ func checked_workspace_writer_past(contracts:const ModuleInterfaces in I, publis
             if (role >= owners || access > 1u8) return no_node();
             if (sum_output != no_node() && (kind != array_type() || access != 1u8)) return no_node();
             if (kind == builtin_u64() && checked_inspector_scalar_place(contracts[row], role)) {
-                if ((result != builtin_bool() && !diagnostic_writer) || scalar_loans >= scalar_limit) return no_node();
+                if ((result != builtin_bool() && !diagnostic_writer && !nominal_status) || scalar_loans >= scalar_limit)
+                    return no_node();
                 (scalar_loans <- scalar_loans + 1u64):void
             } else {
                 if (!source_aggregate_formal(contracts, row, kind, role, access)) return no_node();
@@ -4712,6 +4716,10 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         if (!bind_imported_call(nodes, links, contracts, at, header, call.arguments, used, revision, false, true))
             return operand_problem(report, at, wrong_argument_count());
         remember_imported_call(links, contracts, at, header, true);
+        if (contracts[header].result_kind == enum_type()) {
+            links[at].imported_type_module <- contracts[header].type_module;
+            (links[at].imported_type_identity <- contracts[header].type_identity):void
+        };
         links[at].imported_array_read_completion <- contracts[header].array_read_completion;
         links[at].imported_numeric_fault <- contracts[header].source_numeric_fault;
         val workspace_allocates <- contracts[header].array_slot_failures.out_of_memory;
