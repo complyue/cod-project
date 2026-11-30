@@ -3392,6 +3392,7 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
     val preceding <- no_node();
     val writable_arrays <- 0u64;
     val reads_record <- false;
+    val reads_sum <- false;
     val readonly_arrays <- 0u64;
     val writable_records <- 0u64;
     val writes_array_field_record <- false;
@@ -3425,10 +3426,12 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
                 return
             };
             # A construction checker writes a sum table and a report. Its
-            # procedure contract also needs closed exits from the body.
+            # procedure contract also needs closed exits from the body. A
+            # visit publisher reads checked bits loans and writes one sum row.
             if (!callable.function_form) {
-                if (!reads_record && readonly_bytes && writable_arrays == 1u64 && writable_sum_array &&
-                    writable_records == 1u64 && scalar_loans == 0u64) {
+                if (writable_arrays == 1u64 && writable_sum_array && scalar_loans == 0u64 &&
+                    ((!reads_record && !reads_sum && readonly_bytes && writable_records == 1u64) ||
+                     (reads_record && readonly_arrays == 0u64 && writable_records == 0u64))) {
                     (views[at] <- make PreparedWorkspaceLoans { publication_signature <- true }):void
                 };
                 return
@@ -3582,7 +3585,10 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
                     (scalar_loans <- scalar_loans + 1u64):void
                 } else {
                     if (!describe_type(nodes, names, selected, binding.annotation, 0u64, revision, used, type)) return;
-                    if (type.kind == sum_type()) {
+                    if (type.kind == sum_type() && !callable.function_form && binding.readonly &&
+                        checked_bits_sum(contracts, published, aggregate, type)) {
+                        (reads_sum <- true):void
+                    } else { if (type.kind == sum_type()) {
                         if (result_kind == builtin_void() && !binding.readonly && work[formal].next == no_node() &&
                             readonly_arrays != 0u64 && writable_arrays == 0u64 && !reads_record &&
                             writable_records == 0u64 && !writes_array_field_record && scalar_loans == 0u64 &&
@@ -3602,7 +3608,7 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
                             type.defining_module == 0u64 || !published_array_field_record(contracts,
                                 published, type.defining_module, type.identity)) return;
                         (writes_array_field_record <- true):void
-                    }
+                    } }
                 }
             };
         } else { (value_parameters <- true):void };
