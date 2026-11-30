@@ -8488,7 +8488,6 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 return 0u8
             };
             BitsPlaceTransfer { val destination <-, val input <-, val type <- value_type, } -> {
-                if (!source_only) return unsupported_product_layout();
                 return check_bits_place_transfer(facts, at, destination, input, type)
             };
             StoredProductAlias { val input <-, } -> {

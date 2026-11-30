@@ -14,7 +14,7 @@ using "./CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
         NoConstructorCase, CaseSumFormal, InlineProductFormal, WritableLocalProductFormal, DirectCaseSubject, FieldLoanCaseSubject, CaseConstructor,
         CaseFieldReceipt, LexicalSumReference, ConstructedProductReference, LexicalBitsArray,
-        FreshSumArgument, FreshSumInvocation, ImportedFreshSumInvocation, BitsConstruction, BitsFieldInitializer, InlineProductField,
+        FreshSumArgument, FreshSumInvocation, ImportedFreshSumInvocation, BitsConstruction, BitsFieldInitializer, BitsPlaceTransfer, InlineProductField,
         IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation,
         CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject, LexicalSumRebind,
         DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField, RegionFactory, RegionFactoryCall, RegionFactoryCallee,
@@ -484,8 +484,8 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
                 if (facts[at].kind != never_result() && facts[at].call_definition != definition) return at
             };
             BitsFieldInitializer -> {};
-            CaseSumFormal { val type <- value_type, val readonly <-, } -> {
-                if (!readonly || object_extent(type, layouts, interfaces, published) == 0u64) return at
+            CaseSumFormal { val type <- value_type, } -> {
+                if (object_extent(type, layouts, interfaces, published) == 0u64) return at
             };
             BitsConstruction { val type <- value_type, val tag <-, val first <- first_initializer, val last <- last_initializer, } -> {
                 problem <- prepare_construction(cases, links, facts, layouts, interfaces, local_types,
@@ -588,6 +588,16 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
             IndexedAggregateLoan { val array <-, val index <-, val element <-, } -> {
                 if (!record_array_index(interfaces, local_types, prefixes, c_layouts, layouts,
                     element, plans, at, array, index, facts[at].c_record_storage)) return at
+            };
+            BitsPlaceTransfer { val destination <-, val input <-, val type <- value_type, } -> {
+                if (destination >= at || input >= at || facts[destination].c_record_storage ||
+                    facts[input].c_record_storage) return at;
+                words <- object_extent(type, layouts, interfaces, published);
+                recipe <- copy_layout(type, interfaces, local_types, prefixes, plans);
+                if (words == 0u64 || recipe == no_node()) return at;
+                (plans[at] <- make ReplaceBits {
+                    destination <- destination; input <- input; words <- words; layout <- recipe; c_layout <- no_node()
+                }):void
             };
             IndexedAggregateDestination { val transfer <-, val input <-, val array <-, val index <-, val element <-, } -> {
                 words <- object_extent(element, layouts, interfaces, published);
