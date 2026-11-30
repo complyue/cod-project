@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Store same-owner regional array edges in booter objects
+
+<a id="k-booter-direct-regional-array-edge-20261130"></a>
+**K-BOOTER-DIRECT-REGIONAL-ARRAY-EDGE-20261130.** The [object implementation](https://github.com/complyue/cod-project/commit/5fca137ac1efca8b3835a3d737019e22e6527311) emits construction, projection and rebinding of `SourceBytePool.spare` in a direct regional holder. The linked control keeps an earlier loan across rebinding, preserves the field when a replacement allocation fails, and reads distinct arrays under two live owners. The release observer copies each managed image to a second base and resolves its saved locator there. The observed bytes are 63 and 199. The linked program exercises regional runtime calls without allocating any lexical extent. The full compiler still requires ordinary calls to carry the controller used by `reserve_keys`.
+
 ## 2026-11-30 — Settle generic named-array declarations
 
 <a id="h-generic-named-array-heads-20261130"></a>
