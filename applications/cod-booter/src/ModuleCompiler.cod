@@ -1,4 +1,4 @@
-using "./GenericBodyChecking.cod" { GenericObjectBodies, GenericBodyOperations, GenericObjectCounts };
+using "./GenericBodyChecking.cod" { GenericObjectBodies, GenericBodyOperations };
 using "./ParserStorage.cod" { ExprNodes, no_node };
 using "./NativeDeclarations.cod" SuppliedViews;
 using "./ModuleExportStorage.cod" ModuleInterfaces;
@@ -31,7 +31,7 @@ export proc write_bound_commands(nodes:const ExprNodes in N, bindings:const Name
                                    local_types:const ModuleInterfaces in L, type_prefix:UInt64, target:const ABITypeLayouts in T,
                                    first_c_storage:UInt64, module:UInt64,
                                    bodies:const GenericObjectBodies in G, operations:const GenericBodyOperations in G,
-                                   counts:const GenericObjectCounts in G, ref var units:NativeUnitRows in G,
+                                   generic_count:UInt64, operation_count:UInt64, ref var units:NativeUnitRows in G,
                                    plan:NativePlan in P, report:ModuleBindingResult in R, base:UInt64, entry:bool) -> bool
     where {const owner N, const owner Y, const owner W,
            const owner I, const owner F, const owner K, const owner E,
@@ -51,7 +51,7 @@ export proc write_bound_commands(nodes:const ExprNodes in N, bindings:const Name
         return false
     };
     if (!lower_native_module(nodes, report.frontend.tree, bindings, work, interfaces, facts, sites, views,
-        cases, layouts, c_layouts, constructions, fields, interface_count, local_types, type_prefix, module, bodies, operations, counts, units,
+        cases, layouts, c_layouts, constructions, fields, interface_count, local_types, type_prefix, module, bodies, operations, generic_count, operation_count, units,
         commands, ordinary_capacity, plan, base, entry)) return false;
     ref initialization = make InitializationResult { diagnostic <- 0u8; node <- no_node(); };
     if (!check_native_initialization(commands, plan, initialization)) {

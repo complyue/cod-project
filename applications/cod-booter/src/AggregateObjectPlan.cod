@@ -44,6 +44,7 @@ export data ObjectAggregateOperation =
     ConstructArray { length:UInt64, fill:UInt64, words:UInt64, layout:UInt64, packed_byte:bool, c_layout:UInt64, } |
     IndexArray { array:UInt64, index:UInt64, stride:UInt64, byte_stride:bool, } |
     ReplaceBits { destination:UInt64, input:UInt64, words:UInt64, layout:UInt64, c_layout:UInt64, } |
+    GenericOperationCopy { layout:UInt64, } |
     CopyProduct { first:UInt64, past:UInt64, commands:UInt64, } |
     CopySum { first:UInt64, past:UInt64, commands:UInt64, } |
     CopyAlternative { first:UInt64, past:UInt64, } |
@@ -51,7 +52,6 @@ export data ObjectAggregateOperation =
     CopyCRecord { first:UInt64, past:UInt64, size:UInt64, alignment:UInt64, data_offset:UInt64, } |
     CopyCField { offset:UInt64, width:UInt64, };
 export array ObjectAggregateSites[UInt64]:ObjectAggregateOperation;
-export array GenericBodyCopies[UInt64]:UInt64;
 
 # The syntax-indexed operations precede the recipes. Recipe offsets use the
 # original checked row positions, with a disjoint range for each interface.
@@ -179,7 +179,8 @@ export func aggregate_copy_needs_snapshot(kind:UInt8) -> bool {
 # A recipe may be reused, but each bound operation that emits it needs space.
 # A lowered loop contributes its body once, irrespective of its runtime extent.
 export func object_command_capacity(plans:const ObjectAggregateSites in P, facts:const OperandFacts in F,
-    sites:UInt64, ordinary:UInt64) -> UInt64 where {const owner P, const owner F} {
+    sites:UInt64, generic_first:UInt64, generic_count:UInt64, ordinary:UInt64) -> UInt64
+    where {const owner P, const owner F} {
     val commands <- ordinary;
     val copy <- 0u64;
     for (at in 0u64 .. sites) {
@@ -210,6 +211,15 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
                 if (aggregate_copy_needs_snapshot(facts[input].kind)) {
                     (commands <- add_commands(commands, add_commands(1u64, copy))):void
                 }
+            };
+            _ -> {}
+        }
+    };
+    for (at in generic_first .. generic_first + generic_count) {
+        commands <- add_commands(commands, 12u64);
+        case plans[at] of {
+            GenericOperationCopy { val layout <-, } -> {
+                (commands <- add_commands(commands, copy_command_count(plans, layout))):void
             };
             _ -> {}
         }
@@ -446,20 +456,15 @@ func prepare_allocation(views:const SuppliedViews in V, layouts:const AggregateF
 
 # Generic operations use the same nominal copies as ordinary CoD operands.
 # The copied value is initialized in fresh storage owned by this call's allocator.
-export func prepare_generic_copies(operations:const GenericBodyOperations in O, used:UInt64,
-    interfaces:const ModuleInterfaces in I, published:UInt64, local_types:const ModuleInterfaces in L,
-    local:UInt64, module:UInt64, syntax_sites:UInt64, plans:ObjectAggregateSites in P,
-    copies:GenericBodyCopies in C) -> UInt64
-    where {const owner O, const owner I, const owner L, owner P, owner C} {
-    if (used > intrinsic (len)(operations) || used > intrinsic (len)(copies)) return no_node();
-    const ref prefixes = make LayoutPrefixes {
-        operations <- syntax_sites; imported <- published; local <- local; module <- module
-    };
+func prepare_generic_copies(operations:const GenericBodyOperations in O, used:UInt64,
+    interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in L,
+    prefixes:const LayoutPrefixes in B, first:UInt64, plans:ObjectAggregateSites in P) -> bool
+    where {const owner O, const owner I, const owner L, const owner B, owner P} {
+    if (used > intrinsic (len)(operations) || first > intrinsic (len)(plans) ||
+        used > intrinsic (len)(plans) - first) return false;
     ref nominal = make DeclaredType { kind <- 0u8; defining_module <- 0u64; identity <- no_node() };
-    val commands <- 0u64;
     val recipe <- no_node();
     for (at in 0u64 .. used) {
-        commands <- add_commands(commands, 12u64);
         case operations[at] of {
             TransferGenericValue { val type <-, } -> {
                 if (type.category == BitsNominal && type.type_kind != enum_type()) {
@@ -467,23 +472,25 @@ export func prepare_generic_copies(operations:const GenericBodyOperations in O, 
                     nominal.defining_module <- type.module;
                     nominal.identity <- type.identity;
                     recipe <- copy_layout(nominal, interfaces, local_types, prefixes, plans);
-                    if (recipe == no_node()) return no_node();
-                    copies[at] <- recipe;
-                    (commands <- add_commands(commands, copy_command_count(plans, recipe))):void
+                    if (recipe == no_node()) return false;
+                    (plans[first + at] <- make GenericOperationCopy { layout <- recipe }):void
                 }
             };
             _ -> {}
         }
     };
-    return commands
+    return true
 }
 
 # Consume checked sites and defining geometry, with no body visitor.
 export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
     facts:const OperandFacts in F, layouts:const AggregateFacts in L, views:const SuppliedViews in L,
     interfaces:const ModuleInterfaces in I, published:UInt64, local_types:const ModuleInterfaces in K,
-    local:UInt64, module:UInt64, c_layouts:const ABIStorageRows in A, plans:ObjectAggregateSites in P) -> UInt64
-    where {const owner C, const owner N, const owner F, const owner L, const owner I, const owner K, const owner A, owner P} {
+    local:UInt64, module:UInt64, c_layouts:const ABIStorageRows in A,
+    operations:const GenericBodyOperations in O, operation_count:UInt64, generic_first:UInt64,
+    plans:ObjectAggregateSites in P) -> UInt64
+    where {const owner C, const owner N, const owner F, const owner L, const owner I, const owner K,
+           const owner A, const owner O, owner P} {
     val used <- intrinsic (len)(cases);
     ref prefixes = make LayoutPrefixes { operations <- used; imported <- published; local <- local; module <- module };
     val at <- no_node();
@@ -668,5 +675,7 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
             _ -> { return at }
         }
     };
+    if (!prepare_generic_copies(operations, operation_count, interfaces, local_types, prefixes, generic_first, plans))
+        return used;
     return no_node()
 }
