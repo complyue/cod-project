@@ -190,6 +190,7 @@ proc traverse_graph(here finish(commands:const NativeCommands in G, units:const 
         }
     }) in G;
     ref interfaces = make ModuleInterfaces(0u64, make ModuleInterfaceRow {
+        object_words <- 0u64; object_offset <- 0u64;
         defining_module <- 0u64; declaration <- 0u64; entry_count <- 0u64; owner_count <- 0u64;
         interface_kind <- 0u8; result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8; value_kind <- 0u8;
         type_module <- 0u64; type_identity <- 0u64; owner_role <- no_node();

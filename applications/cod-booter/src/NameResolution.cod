@@ -1349,7 +1349,7 @@ func resolve_local(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     resolve_annotation(source, nodes, bindings, work, state, binding.index);
     if (state.diagnostic != 0u8) return;
     val previous_inline <- state.inline_field_input;
-    if (state.source_only && mode == ReferenceLocal &&
+    if (mode == ReferenceLocal &&
         selected_inline_sum(source, nodes, bindings, work, state, initializer.index, true)) {
         (state.inline_field_input <- initializer.index):void
     };
@@ -1718,8 +1718,8 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         return;
     };
     val requested <- construction.requested;
-    val inline_sum <- state.source_only && state.inline_field_input == at && state.local_sum_input != at;
-    if (state.source_only && (state.local_sum_input == at || inline_sum) &&
+    val inline_sum <- state.inline_field_input == at && state.local_sum_input != at;
+    if ((state.local_sum_input == at || inline_sum) &&
         (shape == BracedConstruction || shape == StorageReservation) && construction.placement == no_node() &&
         construction.queried_operand == no_node()) {
         val found <- lookup(source, nodes, work, requested, 0u64, state.used);

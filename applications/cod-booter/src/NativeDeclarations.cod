@@ -374,7 +374,7 @@ func check_type_declaration(nodes:const ExprNodes in N, names:const NameBindings
     };
     val shape <- inspect_declaration(nodes, revision, used, form, declaration);
     if (shape == NamedRegion) {
-        if (facts[form] != CLayoutBitsRecord && facts[form] != CoDBitsAggregate)
+        if (facts[form].storage != CLayoutBitsRecord && facts[form].storage != CoDBitsAggregate)
             { reject_declaration(report, form, unsupported_named_region()); };
         return
     };
@@ -1070,6 +1070,7 @@ func check_constructor_arguments(nodes:const ExprNodes in N, names:const NameBin
     };
     ref loan = make HandleLoan { marker <- no_node(); owner <- no_node(); readonly <- false; };
     ref parameter = make ModuleInterfaceRow {
+        object_words <- 0u64; object_offset <- 0u64;
         defining_module <- 0u64; declaration <- 0u64; entry_count <- 0u64; owner_count <- 0u64;
         interface_kind <- 0u8; result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8; value_kind <- 0u8;
         type_module <- 0u64; type_identity <- 0u64; owner_role <- no_node(); target_readonly <- 0u8; owner_readonly <- 0u8;
@@ -1749,7 +1750,7 @@ func checked_bits_sum(contracts:const ModuleInterfaces in C, published:UInt64,
     -> bool where {const owner C, const owner A, const owner T} {
     if (type.kind != sum_type()) return false;
     return if (type.defining_module == 0u64) {
-        type.identity < intrinsic (len)(aggregate) && aggregate[type.identity] == CoDBitsAggregate
+        type.identity < intrinsic (len)(aggregate) && aggregate[type.identity].storage == CoDBitsAggregate
     } else {
         checked_aggregate_storage(contracts, published, type.defining_module, type.identity, sum_type()) == CoDBitsAggregate
     }
@@ -1761,7 +1762,7 @@ func checked_bits_record(contracts:const ModuleInterfaces in C, published:UInt64
     if (type.kind != record_type()) return false;
     val storage <- if (type.defining_module == 0u64) {
         if (type.identity >= intrinsic (len)(aggregate)) return false;
-        (aggregate[type.identity])
+        (aggregate[type.identity].storage)
     } else {
         checked_aggregate_storage(contracts, published, type.defining_module, type.identity, record_type())
     };
@@ -1795,7 +1796,7 @@ func readonly_record_array_storage(nodes:const ExprNodes in N, names:const NameB
             used, revision, element) || element.kind != record_type()) return UnprovedAggregate;
         return if (element.defining_module == 0u64) {
             if (element.identity >= used) return UnprovedAggregate;
-            (aggregate[element.identity])
+            (aggregate[element.identity].storage)
         } else {
             checked_aggregate_storage(contracts, published, element.defining_module,
                 element.identity, record_type())
@@ -1839,7 +1840,7 @@ func describe_product_array_element(nodes:const ExprNodes in N, names:const Name
     };
     val storage <- if (element.defining_module == 0u64) {
         if (element.identity >= used) return false;
-        (aggregate[element.identity])
+        (aggregate[element.identity].storage)
     } else {
         checked_aggregate_storage(contracts, published, element.defining_module, element.identity, record_type())
     };
@@ -1898,7 +1899,7 @@ func describe_slot_array(nodes:const ExprNodes in N, names:const NameBindings in
         if (element.kind != builtin_u8() && element.kind != builtin_u64() && element.kind != builtin_bool() &&
             (element.kind != sum_type() || element.defining_module != 0u64 || element.identity >= used ||
              element.identity >= intrinsic (len)(aggregate) ||
-             aggregate[element.identity] != (CoDBitsAggregate:AggregateStorage))) return 0u8;
+             aggregate[element.identity].storage != (CoDBitsAggregate:AggregateStorage))) return 0u8;
         proof.element_module <- 0u64;
         (proof.element_identity <- if (element.kind == sum_type()) { (element.identity) } else { no_node() }):void
     };
@@ -2761,7 +2762,7 @@ func prepare_readonly_reader(nodes:const ExprNodes in N, names:const NameBinding
     if (!describe_type(nodes, names, selected, record, 0u64, revision, used, type) || type.kind != record_type())
         return;
     val bits <- if (type.defining_module == 0u64) {
-        type.identity < used && aggregate[type.identity] == CoDBitsAggregate
+        type.identity < used && aggregate[type.identity].storage == CoDBitsAggregate
     } else {
         val header <- find_interface(contracts, published, type.defining_module, type.identity);
         header < published && contracts[header].interface_kind == record_type() &&
@@ -2923,7 +2924,7 @@ func prepare_readonly_query(nodes:const ExprNodes in N, names:const NameBindings
     if (!describe_type(nodes, names, selected, record, 0u64, revision, used, type) || type.kind != record_type()) return;
     val storage <- if (type.defining_module == 0u64) {
         if (type.identity >= used || type.identity >= intrinsic (len)(aggregate)) return;
-        (aggregate[type.identity])
+        (aggregate[type.identity].storage)
     } else {
         checked_aggregate_storage(contracts, published, type.defining_module, type.identity, record_type())
     };
@@ -3043,7 +3044,7 @@ func prepare_product_writer(nodes:const ExprNodes in N, names:const NameBindings
         product.kind != record_type()) return;
     val target_storage <- if (product.defining_module == 0u64) {
         if (product.identity >= used) return;
-        (aggregate[product.identity])
+        (aggregate[product.identity].storage)
     } else {
         checked_aggregate_storage(contracts, published, product.defining_module, product.identity, record_type())
     };
@@ -3072,7 +3073,7 @@ func aggregate_writer_loan(nodes:const ExprNodes in N, names:const NameBindings 
         return false;
     # The writer body already has the ordinary local scalar-product path.
     if (kind == record_type())
-        return type.defining_module == 0u64 && type.identity < used && aggregate[type.identity] == CLayoutBitsRecord;
+        return type.defining_module == 0u64 && type.identity < used && aggregate[type.identity].storage == CLayoutBitsRecord;
     return checked_bits_sum(contracts, published, aggregate, type)
 }
 
@@ -3127,7 +3128,7 @@ func prepare_published_product_writer(nodes:const ExprNodes in N, names:const Na
         type.kind != record_type()) return;
     val storage <- if (type.defining_module == 0u64) {
         if (type.identity >= used) return;
-        (aggregate[type.identity])
+        (aggregate[type.identity].storage)
     } else {
         checked_aggregate_storage(contracts, published, type.defining_module, type.identity, record_type())
     };
@@ -3326,7 +3327,7 @@ func prepare_parser_writer(nodes:const ExprNodes in N, names:const NameBindings 
     if (record_marker >= used || !describe_type(nodes, names, selected, record_marker, 0u64, revision, used,
         record_type_info) || record_type_info.kind != record_type()) return;
     if (record_type_info.defining_module == 0u64) {
-        if (record_type_info.identity >= used || aggregate[record_type_info.identity] != CLayoutBitsRecord) return
+        if (record_type_info.identity >= used || aggregate[record_type_info.identity].storage != CLayoutBitsRecord) return
     } else {
         if (checked_aggregate_storage(contracts, published, record_type_info.defining_module,
             record_type_info.identity, record_type()) != CLayoutBitsRecord) return
@@ -3795,7 +3796,7 @@ func prepare_array_inspector(nodes:const ExprNodes in N, names:const NameBinding
         type.kind != record_type()) return;
     val storage <- if (type.defining_module == 0u64) {
         if (type.identity >= used) return;
-        (aggregate[type.identity])
+        (aggregate[type.identity].storage)
     } else {
         checked_aggregate_storage(contracts, published, type.defining_module, type.identity, record_type())
     };
@@ -4213,6 +4214,7 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (operand == no_node()) return;
     ref loan = make HandleLoan { marker <- no_node(); owner <- no_node(); readonly <- false; };
     ref parameter = make ModuleInterfaceRow {
+        object_words <- 0u64; object_offset <- 0u64;
         defining_module <- 0u64; declaration <- 0u64; entry_count <- 0u64; owner_count <- 0u64;
         interface_kind <- 0u8; result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8; value_kind <- 0u8;
         type_module <- 0u64; type_identity <- 0u64; owner_role <- no_node(); target_readonly <- 0u8; owner_readonly <- 0u8;
@@ -5525,6 +5527,7 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
             name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
         };
         ref row = make ModuleInterfaceRow {
+        object_words <- 0u64; object_offset <- 0u64;
             defining_module <- 0u64; declaration <- 0u64; entry_count <- 0u64; owner_count <- 0u64;
             interface_kind <- 0u8; result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8; value_kind <- 0u8;
             type_module <- 0u64; type_identity <- 0u64; owner_role <- no_node();
@@ -6067,7 +6070,7 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
         work[at].expects_here <- 0u8;
     };
     ref schemas = make SchemaCheck { diagnostic <- 0u8; node <- no_node(); };
-    if (!check_aggregate_schemas(nodes, names, work, selected, interfaces, interface_used, facts, used, revision, schemas)) {
+    if (!check_aggregate_schemas(nodes, names, work, selected, interfaces, interface_used, facts, used, revision, emit_object, schemas)) {
         reject_declaration(report, schemas.node, schemas.diagnostic);
         return false;
     };
@@ -7165,7 +7168,7 @@ func publish_declaration(nodes:const ExprNodes in N, names:const NameBindings in
     } else {};
     if (kind == sum_type()) {
         if (shape != NominalSum) return false;
-        val sum_storage <- facts[target];
+        val sum_storage <- facts[target].storage;
         if (sum_storage != CoDBitsAggregate && sum_storage != NonBitsAggregate) return false;
         exports[at].shape <- aggregate_export_shape(sum_storage, false);
         exports[at].kind <- sum_export();
@@ -7210,7 +7213,7 @@ func publish_declaration(nodes:const ExprNodes in N, names:const NameBindings in
             if (scalar_failure(nodes, names, selected, name, used, revision)) { (exports[at].shape <- scalar_exception()):void; } else {};
         } else {
             exports[at].kind <- record_export();
-            val record_storage <- facts[target];
+            val record_storage <- facts[target].storage;
             if (record_storage == UnprovedAggregate) return false;
             (exports[at].shape <- aggregate_export_shape(record_storage, record_storage == CLayoutBitsRecord &&
                 declaration.entries != no_node() && uses_direct_scalars(nodes, names, declaration.entries, true, used, revision))):void;

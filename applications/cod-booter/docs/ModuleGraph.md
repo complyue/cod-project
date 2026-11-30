@@ -678,7 +678,11 @@ Check the actual `AstSlot` and `VisitSlot` through separate consumers and a rena
 
 ### Checking aggregate fields before publication
 
-The object command accepts nominal sum and named array declarations as type-only items. It checks their defining schemas before publishing the module interface, and the declarations emit no instructions. An object client can select `DelimiterLink` and its constructors through a renamed re-export of the unchanged `SourceStorage.cod`. Executable construction, constructor-pattern reception and named-array operations require their own lowering support.
+The object command checks nominal sum and named array declarations before publishing their defining interfaces. The declarations emit no instructions.
+
+For private CoD objects, the frozen schema walk can complete a word extent alongside the storage classification. Inline fields use their completed widths. A sum starts with the defining alternative ordinal in a tag word and has room for its largest payload. The graph interface preserves that extent and the declared field offsets across imports and renames. Native records and unsupported layouts keep their own representation rules.
+
+The object command lowers direct braced sum construction with scalar fields and matching on a readonly sum formal of a local callable. The lowering plan reads the bound constructor, initializer and reception facts, along with the completed layout. It prepares initializers in written order and delivers the constructed target only after successful preparation. Receivers read the matched alternative before its guard runs. A linked client selects the unchanged `DelimiterLink` from `SourceStorage.cod`, including through a renamed re-export, and exercises all three alternatives and a declining guard. Indexed aggregate storage, nested aggregate construction, and aggregate-valued call results remain separate object paths.
 
 The booter checks the actual declaration chain `ExprNodes[UInt64]:AstSlot` → `Occupied.node:ExprNode` → `ExprNode.payload:ExprPayload`. Several alternatives of `ExprPayload` contain `NodeLink`, whose `LinkTo` contains a `NodeId`. The indices in `NodeId` are scalar fields. A syntax link thus terminates the storage walk even when the compiler later follows that link to another node. A consumer that imports only `AstSlot { Vacant }` still relies on the storage of `Occupied` when it declares a field of type `AstSlot`. [Finite bits ADTs](../../../design/ConstructionAndAcquisition.md#confirmed-requirements)
 

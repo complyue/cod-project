@@ -7,7 +7,7 @@ using "./ParserStorage.cod" ExprPayload {
     IndexSelection, ArrayLength, DeferredClauses, LocalCallableSlot, CallableDefinition, RaiseWithCause,
     RethrowWithCause, NamedArgument, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction,
     BorrowHandleConstruction, HereFormal, HereInvocation, HereSupply, RegionDefinition, OwningRegionBinding, RegionConstruction, OwningRegionResult,
-    ConstructorCasePattern, ProcedureSymbol, ScopedProcedureDefinition, ProcedureActivation, SymbolicInvocation, ValueSymbol,
+    ProcedureSymbol, ScopedProcedureDefinition, ProcedureActivation, SymbolicInvocation, ValueSymbol,
     Publication,
     BareReferenceBinding, ReferenceBindingGroup, InitializeReservation, PredicateAssertion, ReferenceIdentity,
     ReturningCondition, AppliedType,
@@ -35,7 +35,7 @@ using "./ParserStorage.cod" FormalMode {
     ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal, ExceptionFormal,
     HandleFormal, RetainedHandleFormal, ReferenceSlotFormal, IdentityOnlyRefFormal,
 };
-using "./CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { NoConstructorCase } }
+using "./CaseSchemas.cod" ConstructorCaseFacts;
 using "./ParserStorage.cod" {
     ExprNodes, no_node, ConstructionSites, inspect_construction, syntax_first, syntax_past,
     first_module_item, first_sequence_entry, SequenceEntry, inspect_sequence_entry, module_item_publication,
@@ -103,7 +103,6 @@ func unsupported_array_length() -> UInt8 { return 74u8; }
 func invalid_catch_annotation() -> UInt8 { return 77u8; }
 func unsupported_lexical_callable() -> UInt8 { return 108u8; }
 func unsupported_const_local() -> UInt8 { return 117u8; }
-func unsupported_constructor_case() -> UInt8 { return 120u8; }
 func unsupported_reference_group() -> UInt8 { return 134u8; }
 func unsupported_identity_reference() -> UInt8 { return 135u8; }
 func unsupported_reserved_initializer() -> UInt8 { return 136u8; }
@@ -131,7 +130,7 @@ export func rejected_unsupported_declaration(result:const ModuleBindingResult in
         (result.diagnostic == unsupported_module_declaration() || result.diagnostic == unsupported_array_length() ||
          result.diagnostic == unsupported_lexical_callable() ||
          result.diagnostic == unsupported_named_region() || result.diagnostic == unsupported_const_local() ||
-         result.diagnostic == unsupported_owning_region_result() || result.diagnostic == unsupported_constructor_case() ||
+         result.diagnostic == unsupported_owning_region_result() ||
          result.diagnostic == unsupported_reference_slot_formal() || result.diagnostic == unsupported_fixed_formal() ||
          result.diagnostic == unsupported_procedure_symbol() || result.diagnostic == unsupported_scoped_procedure() ||
          result.diagnostic == unsupported_reference_group() || result.diagnostic == unsupported_identity_reference() ||
@@ -285,9 +284,6 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                     };
                     if (mode == ExceptionLocal) return 28u8;
                     0u8
-                };
-                (ConstructorCasePattern) -> {
-                    if (emit_object) { unsupported_constructor_case() } else { 0u8 }
                 };
                 (ProcedureSymbol) -> { if (emit_object) { unsupported_procedure_symbol() } else { 0u8 } };
                 ValueSymbol -> unsupported_module_declaration();
@@ -682,7 +678,8 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
 export func analyze_bound_operands(source:const SourceBytes in S, nodes:const ExprNodes in N,
                                    selected:const SelectedExports in X, bindings:const NameBindings in Y,
                                    work:const NameWork in W, interfaces:const ModuleInterfaces in I, interface_count:UInt64, facts:OperandFacts in F,
-                                   owners:CallOwners in O, views:const SuppliedViews in H, result:ModuleBindingResult in R) -> bool
+                                   owners:CallOwners in O, views:const SuppliedViews in H,
+                                   cases:const ConstructorCaseFacts in H, result:ModuleBindingResult in R) -> bool
     where {const owner S, const owner N, const owner X, const owner Y, const owner W, const owner I,
            owner F, owner O, const owner H, owner R} {
     val declaration <- first_extended_declaration(nodes, work, result.frontend.tree, true);
@@ -692,7 +689,6 @@ export func analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
     } else {};
     ref operands = make OperandCheckResult { diagnostic <- 0u8; node <- no_node(); };
     ref fields = make CaughtFieldUses(0u64, make NoCaughtField {});
-    ref no_constructor_cases = make ConstructorCaseFacts(0u64, make NoConstructorCase {});
     ref executable = make DeclarationDemands(0u64, make DeclarationDemand {
         scope <- no_node(); first_call <- no_node(); next_call <- no_node(); callee <- no_node();
         pending <- no_node(); receipt_pending <- no_node(); declared_failure <- no_node();
@@ -709,7 +705,7 @@ export func analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
     });
     if (!check_module_operands(source, nodes, result.frontend.tree, bindings, work, selected, 1u64,
         facts, interfaces, interface_count, owners,
-                               fields, views, products, arguments, no_constructor_cases, executable, operands)) {
+                               fields, views, products, arguments, cases, executable, operands)) {
         binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node);
         return false;
     } else {};

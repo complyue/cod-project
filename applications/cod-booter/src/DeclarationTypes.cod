@@ -890,9 +890,9 @@ export func lexical_builder_conforms(nodes:const ExprNodes in N, names:const Nam
 
 func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
                   work:const NameWork in W, record:UInt64, defining_module:UInt64, count:UInt64, revision:UInt64, used:UInt64,
-                  storage:AggregateStorage, shape:DeclarationSyntax,
+                  storage:AggregateStorage, shape:DeclarationSyntax, layouts:const AggregateFacts in O,
                   declaration:const DeclarationSites in D, interfaces:ModuleInterfaces in I)
-    -> UInt64 where {const owner N, const owner B, const owner E, const owner W, const owner D, owner I} {
+    -> UInt64 where {const owner N, const owner B, const owner E, const owner W, const owner O, const owner D, owner I} {
     val limit <- intrinsic (len)(interfaces);
     if (lexical_builder_record(nodes, names, record, revision, used)) {
         val parent <- declaration.parent_type;
@@ -912,6 +912,7 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
     };
     val next <- count + 1u64;
     val name <- declaration.name;
+    val words <- if (record < intrinsic (len)(layouts)) { (layouts[record].words) } else { 0u64 };
     ref type = make DeclaredType { kind <- 0u8; defining_module <- 0u64; identity <- 0u64; };
     val classification <- if (shape == NominalRecord && defining_module != 0u64 && defining_module != no_node() &&
         name < used && used <= intrinsic (len)(names) &&
@@ -924,6 +925,7 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
             interfaces[count].name_first <- syntax_first(nodes, used, name);
             interfaces[count].name_past <- syntax_past(nodes, used, name);
             interfaces[count].aggregate_storage <- storage;
+            interfaces[count].object_words <- words;
             interfaces[count].exception_schema <- classification;
             return next;
         } else {};
@@ -939,6 +941,10 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
         interfaces[next].name_past <- syntax_past(nodes, used, binding.name);
         interfaces[next].field_mode <- formal.mode;
         interfaces[next].target_readonly <- if (binding.readonly) { 1u8 } else { 0u8 };
+        if (words != 0u64) {
+            interfaces[next].object_words <- layouts[field].words;
+            (interfaces[next].object_offset <- layouts[field].offset):void
+        };
         field <- work[field].next;
         next <- next + 1u64;
     };
@@ -995,8 +1001,9 @@ func stage_constructor_header(interfaces:ModuleInterfaces in I, start:UInt64, mo
 
 func stage_constructor(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
                        work:const NameWork in W, defining_module:UInt64, sum:UInt64, arm:UInt64, start:UInt64, revision:UInt64, used:UInt64,
-                       sites:const SumArmSites in A, interfaces:ModuleInterfaces in I) -> UInt64
-    where {const owner N, const owner B, const owner E, const owner W, const owner A, owner I} {
+                       sites:const SumArmSites in A, layouts:const AggregateFacts in O, has_layout:bool,
+                       interfaces:ModuleInterfaces in I) -> UInt64
+    where {const owner N, const owner B, const owner E, const owner W, const owner A, const owner O, owner I} {
     val limit <- intrinsic (len)(interfaces);
     if (start >= limit) return no_node();
     ref field = make UInt64 { no_node() };
@@ -1019,6 +1026,10 @@ func stage_constructor(nodes:const ExprNodes in N, names:const NameBindings in B
             return no_node();
         stage_constructor_field(interfaces, next, syntax_first(nodes, used, binding.name),
                                 syntax_past(nodes, used, binding.name), type, formal.mode, binding.readonly);
+        if (has_layout) {
+            interfaces[next].object_words <- layouts[field].words;
+            (interfaces[next].object_offset <- layouts[field].offset):void
+        };
         field <- work[field].next;
         next <- next + 1u64;
     };
@@ -1050,8 +1061,9 @@ func stage_sum_members(nodes:const ExprNodes in N, work:const NameWork in W, def
 
 func stage_sum(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
                work:const NameWork in W, defining_module:UInt64, sum:UInt64, start:UInt64, revision:UInt64, used:UInt64,
-               storage:AggregateStorage, domain:const DeclarationSites in D, interfaces:ModuleInterfaces in I) -> UInt64
-    where {const owner N, const owner B, const owner E, const owner W, const owner D, owner I} {
+               storage:AggregateStorage, domain:const DeclarationSites in D, layouts:const AggregateFacts in O,
+               interfaces:ModuleInterfaces in I) -> UInt64
+    where {const owner N, const owner B, const owner E, const owner W, const owner D, const owner O, owner I} {
     val limit <- intrinsic (len)(interfaces);
     if (start >= limit || (storage != CoDBitsAggregate && storage != NonBitsAggregate)) return no_node();
     ref first = make UInt64 { no_node() };
@@ -1064,14 +1076,17 @@ func stage_sum(nodes:const ExprNodes in N, names:const NameBindings in B, select
     ref sites = make SumArmSites { name <- no_node(); previous <- no_node(); fields <- no_node(); };
     val arm <- first;
     val row <- member_past;
+    val words <- if (sum < intrinsic (len)(layouts)) { (layouts[sum].words) } else { 0u64 };
     for (entry in start + 1u64 .. member_past) {
         if (!inspect_sum_arm(nodes, revision, used, arm, sites)) return no_node();
-        row <- stage_constructor(nodes, names, selected, work, defining_module, sum, arm, row, revision, used, sites, interfaces);
+        row <- stage_constructor(nodes, names, selected, work, defining_module, sum, arm, row,
+            revision, used, sites, layouts, words != 0u64, interfaces);
         if (row == no_node() || checked_sum_constructor(interfaces, row, start, entry) == no_node())
             return no_node();
         arm <- work[arm].next;
     };
     interfaces[start].aggregate_storage <- storage;
+    interfaces[start].object_words <- words;
     return row;
 }
 
@@ -1092,7 +1107,7 @@ export func publish_type_interfaces(nodes:const ExprNodes in N, names:const Name
         shape <- inspect_declaration(nodes, revision, used, at, declaration);
         if (shape == NominalRecord || shape == NativeRecord) {
             (count <- stage_record(nodes, names, selected, work, at, defining_module, count,
-                                  revision, used, facts[at], shape, declaration, interfaces)):void;
+                                  revision, used, facts[at].storage, shape, facts, declaration, interfaces)):void;
         } else {
             if (shape == EnumTypeDeclaration) {
                 (count <- stage_enum(nodes, names, work, at, defining_module, count,
@@ -1101,7 +1116,7 @@ export func publish_type_interfaces(nodes:const ExprNodes in N, names:const Name
         };
         if (shape == NominalSum) {
             (count <- stage_sum(nodes, names, selected, work, defining_module, at, count,
-                                revision, used, facts[at], declaration, interfaces)):void;
+                                revision, used, facts[at].storage, declaration, facts, interfaces)):void;
         };
         if (count == no_node()) return count;
     };

@@ -55,7 +55,7 @@ using "./ModuleExportStorage.cod" {
     InterfacePayload { NoInterfacePayload }, AggregateStorage { UnprovedAggregate }
 };
 using "./ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind };
-using "./AggregateSchemas.cod" AggregateFacts;
+using "./AggregateSchemas.cod" { AggregateFacts, AggregateFact };
 using "./ModuleExports.cod" {
     SelectedExport, SelectedExports, file_dependency_path,
     prepare_module_dependencies, ExportResolutionResult,
@@ -82,7 +82,7 @@ using "./DeclarationDemand.cod" {
 };
 using "./CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact { NoConstructorCase },
-    needs_constructor_case_plan, prepare_constructor_cases
+    needs_constructor_case_plan, needs_object_constructor_cases, prepare_constructor_cases
 }
 using "./NameResolution.cod" {
     protected_symbol_name, unsupported_scoped_procedure,
@@ -281,6 +281,7 @@ proc reserve_interfaces(ref var rows:ModuleInterfaces in G, used:UInt64, require
     val capacity <- intrinsic (len)(rows);
     if (required <= capacity) return;
     ref next = make ModuleInterfaces(growth_capacity(capacity, required), make ModuleInterfaceRow {
+        object_words <- 0u64; object_offset <- 0u64;
         defining_module <- 0u64; declaration <- 0u64; entry_count <- 0u64; owner_count <- 0u64;
         interface_kind <- 0u8; result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8; value_kind <- 0u8;
         type_module <- 0u64; type_identity <- 0u64; owner_role <- no_node();
@@ -610,11 +611,11 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in W,
     return true
 }
 
-func prepare_graph_source_operands(source:const SourceBytes in S, nodes:const ExprNodes in W,
+func prepare_graph_aggregate_operands(source:const SourceBytes in S, nodes:const ExprNodes in W,
     names:NameBindings in W, selected:const SelectedExports in W, work:NameWork in W,
     spellings:const SourceBytes in G, spelling_size:UInt64, interfaces:const ModuleInterfaces in G,
     interface_count:UInt64, facts:const AggregateFacts in F, cases:ConstructorCaseFacts in C, views:const SuppliedViews in H,
-    first_case:UInt64 in R, result:ModuleBindingResult in R) -> bool
+    first_case:UInt64 in R, result:ModuleBindingResult in R, native:bool) -> bool
     where {const owner S, owner W, const owner G, const owner F, owner C, const owner H, owner R} {
     val used <- result.frontend.tree.used;
     ref expressions = make DeclaredExpressionResult { diagnostic <- 0u8; node <- no_node(); };
@@ -624,6 +625,7 @@ func prepare_graph_source_operands(source:const SourceBytes in S, nodes:const Ex
         binding_diagnostic(nodes, result, module_binding_failed(), expressions.diagnostic, expressions.node);
         return false
     };
+    if (native) return true;
     if (!check_declared_expressions(source, nodes, names, selected, work, spellings, interfaces,
                                     interface_count, used, result.frontend.tree.revision, first_case, expressions)) {
         binding_diagnostic(nodes, result, module_binding_failed(), expressions.diagnostic, expressions.node);
@@ -679,7 +681,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                         progress:ModuleProgressRows in W, facts:OperandFacts in W,
                             owners:CallOwners in W,
                         sites:CompletionSites in W, commands:NativeCommands in W, views:const SuppliedViews in H,
-                            result:ModuleBindingResult in R, keys:const SourceBytes in G,
+                        cases:const ConstructorCaseFacts in H, aggregate:const AggregateFacts in H, result:ModuleBindingResult in R, keys:const SourceBytes in G,
                             key_first:UInt64, key_past:UInt64, run:DiagnosticRuns in G) -> CompilerStatus
     where {const owner S, owner D, owner W, const owner H, owner R, owner G} {
     val delivered <- Complete;
@@ -698,7 +700,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         initialization_notes <- false; initialization_obligations <- false;
     };
     if (!compile_bound_commands(source, nodes, selected, names, work, interfaces, interface_count, facts, owners, sites, commands,
-                                 views, plan, result, progress[0u64].function_base, progress[0u64].entry != 0u8)) {
+                                 views, cases, aggregate, plan, result, progress[0u64].function_base, progress[0u64].entry != 0u8)) {
         if (result.stage != 0u8) {
             delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic, result.frontend.diagnostic_first,
                              result.frontend.diagnostic_past, result.related_first, keys, key_first, key_past, run);
@@ -1078,7 +1080,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         if (delivered != Complete) return delivered;
         return Rejected
     };
-    ref aggregate_facts = make AggregateFacts(result.frontend.tree.used, UnprovedAggregate);
+    ref aggregate_facts = make AggregateFacts(used, make AggregateFact { storage <- UnprovedAggregate; words <- 0u64; offset <- 0u64 });
     ref views = make SuppliedViews(result.frontend.tree.used, make NoSuppliedView {});
     ref routines = make ScopedRoutineContracts(if (native) { 0u64 } else { result.frontend.tree.used },
         make NoInterfacePayload {});
@@ -1151,12 +1153,14 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     if (result.has_closed_application) { (result.requires_operand_checks <- true):void };
     val source_call_profile <- if (native) { no_node() } else { first_source_call_profile(views, used) };
-    val case_capacity <- if (!native && (source_call_profile != no_node() ||
-        needs_constructor_case_plan(nodes, names, selected, views, used, revision))) { used } else { 0u64 };
+    val object_cases <- native && needs_object_constructor_cases(nodes, work, used);
+    val source_cases <- !native && (source_call_profile != no_node() ||
+        needs_constructor_case_plan(nodes, names, selected, views, used, revision));
+    val case_capacity <- if (object_cases || source_cases) { used } else { 0u64 };
     ref cases = make ConstructorCaseFacts(case_capacity, make NoConstructorCase {});
     ref first_case = make UInt64 { source_call_profile };
-    if (!native && !prepare_graph_source_operands(source, nodes, names, selected, work,
-        spellings, spelling_size, published_interfaces, interface_count, aggregate_facts, cases, views, first_case, result)) {
+    if ((!native || object_cases) && !prepare_graph_aggregate_operands(source, nodes, names, selected, work,
+        spellings, spelling_size, published_interfaces, interface_count, aggregate_facts, cases, views, first_case, result, native)) {
         delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic,
             result.frontend.diagnostic_first, result.frontend.diagnostic_past, result.related_first,
             keys, key_first, key_past, run);
@@ -1256,7 +1260,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     if (native) {
         val checked_unit <- compile_graph_unit(source, lines, diagnostic, nodes, selected, names,
-            work, published_interfaces, interface_count, progress, facts, owners, sites, commands, views, result, keys, key_first, key_past, run);
+            work, published_interfaces, interface_count, progress, facts, owners, sites, commands, views, cases, aggregate_facts, result, keys, key_first, key_past, run);
         if (checked_unit != Complete) return checked_unit;
     };
     ref publication = make ModulePublication {
@@ -1776,6 +1780,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         ref export_uses = make StagedExportUses(publication_capacity, no_node());
         ref checked_selections = make CheckedSelections(selection_capacity, make UnpublishedSelection {});
         ref staged_interfaces = make ModuleInterfaces(staged_interface_capacity, make ModuleInterfaceRow {
+        object_words <- 0u64; object_offset <- 0u64;
             defining_module <- 0u64; declaration <- 0u64; entry_count <- 0u64; owner_count <- 0u64;
             interface_kind <- 0u8; result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8; value_kind <- 0u8;
             type_module <- 0u64; type_identity <- 0u64; owner_role <- no_node();

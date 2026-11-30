@@ -273,7 +273,7 @@ export func scalar_u8() -> UInt8 { return 11u8; }
 func source_array_loan() -> UInt8 { return 12u8 }
 func source_handle_loan() -> UInt8 { return 13u8 }
 export func source_u32() -> UInt8 { return 14u8 }
-func source_sum_target() -> UInt8 { return 15u8 }
+export func source_sum_target() -> UInt8 { return 15u8 }
 func received_product() -> UInt8 { return 16u8 }
 func received_sum() -> UInt8 { return 17u8 }
 func source_product_loan() -> UInt8 { return 18u8 }
@@ -635,7 +635,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, fac
     val fixed_value <- fixed && form == ExplicitValueFormal && binding.owner_name == no_node();
     if (fixed && !fixed_value && (form != ReferenceFormal || binding.owner_name >= used ||
         !source_place_scalar(names[binding.target_type].kind))) return unproved_operand();
-    if (source_only && formal < intrinsic (len)(cases)) {
+    if (formal < intrinsic (len)(cases)) {
         case cases[formal] of {
             CaseSumFormal { val bound <- definition, val owner_site <- owner_site, val readonly <- readonly,
                             val type <- value_type, } -> {
@@ -6019,10 +6019,11 @@ func prepare_case_pattern(source:const SourceBytes in S, nodes:const ExprNodes i
         if ((mode != NamedCaseMember && mode != ConstructorCaseTarget) ||
             pattern >= intrinsic (len)(cases)) return unsupported_case_pattern();
         return case cases[pattern] of {
-            CaseConstructor { val choice <- case_site, val representative <- representative, } -> {
+            CaseConstructor { val choice <- case_site, val representative <- representative, val ordinal <-, } -> {
                 if (choice != at || representative <= subject || representative > pattern)
                     return invalid_operand_tree();
                 member <- representative;
+                facts[pattern].discriminator_code <- ordinal;
                 0u8
             };
             _ -> unsupported_case_pattern()
@@ -8097,7 +8098,6 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     element, index_binds_storage, true)
             };
             LexicalSumReference { val construction <-, val owner_site <-, val readonly <-, } -> {
-                if (!source_only) return unsupported_product_layout();
                 return check_lexical_bits_reference(facts, at, construction, owner_site, readonly,
                     independent_sum_bits(), source_sum_target())
             };
@@ -8135,7 +8135,6 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 val type <- value_type, val count <- field_count,
                 val begin <- first_initializer, val last <- last_initializer,
             } -> {
-                if (!source_only) return unsupported_product_layout();
                 return check_bits_construction(facts, links, cases, at, type, count, begin, last, used)
             };
             DirectRegionAcquisition {

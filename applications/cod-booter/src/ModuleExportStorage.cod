@@ -192,6 +192,10 @@ export data ModuleInterfaceRow {
     native_passes_owner:UInt8,
     payload:InterfacePayload,
     aggregate_storage:AggregateStorage,
+    # Private object layout. Only a completed header with nonzero words
+    # makes its field offsets available.
+    object_words:UInt64,
+    object_offset:UInt64,
     exception_schema:ExceptionSchema,
     field_mode:FormalMode,
     scalar_object_body:bool,
@@ -237,6 +241,8 @@ export func write_interface_header(row:ModuleInterfaceRow in R, defining_module:
     row.native_reception <- 0u8;
     row.native_passes_owner <- 0u8;
     row.aggregate_storage <- (UnprovedAggregate:AggregateStorage);
+    row.object_words <- 0u64;
+    row.object_offset <- 0u64;
     row.exception_schema <- (OrdinarySchema:ExceptionSchema);
     row.field_mode <- ValueFormal;
     row.scalar_object_body <- false;
@@ -258,6 +264,7 @@ export func write_payload_row(interfaces:ModuleInterfaces in I, row:UInt64, modu
                          kind:UInt8, entries:UInt64, first:UInt64, past:UInt64, payload:const InterfacePayload in P) -> void
     where {owner I, const owner P} {
     interfaces[row] <- make ModuleInterfaceRow {
+        object_words <- 0u64; object_offset <- 0u64;
         defining_module <- module; declaration <- declaration; entry_count <- entries; owner_count <- 0u64;
         interface_kind <- kind; result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8;
         value_kind <- if (kind == 0u8) { constructor_type() } else { 0u8 };
@@ -282,6 +289,7 @@ export func write_payload_row(interfaces:ModuleInterfaces in I, row:UInt64, modu
 export func write_object_view(interfaces:ModuleInterfaces in I, at:UInt64, publisher:UInt64,
     view:const CallableObjectView in V) -> void where {owner I, const owner V} {
     interfaces[at] <- make ModuleInterfaceRow {
+        object_words <- 0u64; object_offset <- 0u64;
         defining_module <- publisher; declaration <- no_node(); entry_count <- 0u64; owner_count <- 0u64;
         interface_kind <- callable_view_interface(); result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8; value_kind <- 0u8;
         type_module <- 0u64; type_identity <- 0u64; owner_role <- no_node();

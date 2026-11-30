@@ -94,7 +94,7 @@ export data ConstructorCaseFact =
     ImportedFreshSumInvocation {} |
     FreshSumArgument { invocation:UInt64, formal:UInt64, construction:UInt64, lexical_owner:UInt64, } |
     BitsConstruction {
-        transfer:UInt64, value_type:DeclaredType, schema:UInt64, field_count:UInt64,
+        transfer:UInt64, value_type:DeclaredType, schema:UInt64, field_count:UInt64, tag:UInt64,
         first_initializer:UInt64, last_initializer:UInt64,
     } |
     DirectRegionAcquisition {
@@ -107,7 +107,7 @@ export data ConstructorCaseFact =
     RegionFactoryCall { definition:UInt64, } |
     RegionFactoryCallee {} |
     BitsFieldInitializer {
-        construction:UInt64, ordinal:UInt64, operand:UInt64, value_type:DeclaredType,
+        construction:UInt64, ordinal:UInt64, field:UInt64, operand:UInt64, value_type:DeclaredType,
         readonly:bool, repeated:bool, binds_storage:bool,
     } |
     ReferenceRecordConstruction {
@@ -125,6 +125,15 @@ export data ConstructorCaseFact =
     } |
     StoredProductAlias { input:UInt64, formal:UInt64, };
 export array ConstructorCaseFacts[UInt64]:ConstructorCaseFact;
+
+export func needs_object_constructor_cases(nodes:const ExprNodes in N, work:const NameWork in W, used:UInt64)
+    -> bool where {const owner N, const owner W} {
+    for (at in 0u64 .. used) {
+        if (work[at].inline_sum_initializer || case_pattern(nodes, used, at) == ConstructorCaseTarget)
+            return true
+    };
+    return false
+}
 
 enum LexicalArrayAccess:UInt8 { NoLexicalArray, ReadonlyLexicalArray, WritableLexicalArray, }
 
@@ -240,7 +249,7 @@ func case_bits_type(type:const DeclaredType in T, aggregate:const AggregateFacts
     if (kind != record_type() && kind != sum_type()) return false;
     val storage <- if (type.defining_module == 0u64) {
         if (type.identity >= intrinsic (len)(aggregate)) return false;
-        (aggregate[type.identity])
+        (aggregate[type.identity].storage)
     } else {
         checked_aggregate_storage(interfaces, published, type.defining_module, type.identity, kind)
     };
@@ -386,7 +395,7 @@ func local_reference_field_record(nodes:const ExprNodes in N, names:const NameBi
     aggregate:const AggregateFacts in A, work:const NameWork in W, declaration:UInt64, fixed_fields:bool,
     used:UInt64, revision:UInt64)
     -> bool where {const owner N, const owner B, const owner E, const owner I, const owner A, const owner W} {
-    if (declaration >= used || aggregate[declaration] != NonBitsAggregate) return false;
+    if (declaration >= used || aggregate[declaration].storage != NonBitsAggregate) return false;
     ref record = make DeclarationSites {
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
@@ -486,7 +495,7 @@ func prepare_case_loan_formals(nodes:const ExprNodes in N, names:const NameBindi
                             remember_inline_product_formal(facts, formal, definition, owner_site, binding.readonly,
                                 writable_product, type)
                         } else {
-                            storage <- if (type.defining_module == 0u64) { (aggregate[type.identity]) } else {
+                            storage <- if (type.defining_module == 0u64) { (aggregate[type.identity].storage) } else {
                                 checked_aggregate_storage(interfaces, published,
                                     type.defining_module, type.identity, record_type())
                             };
@@ -1938,7 +1947,7 @@ func prepare_region_roots(nodes:const ExprNodes in N, names:const NameBindings i
         names[acquisition.schema].kind != named_region_schema() ||
         names[acquisition.schema].declaration != schema ||
         inspect_declaration(nodes, revision, used, schema, declaration) != NamedRegion ||
-        (aggregate[schema] != CoDBitsAggregate && aggregate[schema] != CLayoutBitsRecord))
+        (aggregate[schema].storage != CoDBitsAggregate && aggregate[schema].storage != CLayoutBitsRecord))
         return case_problem(report, input, unsupported_bits_construction());
     val fields <- declaration.entries;
     val count <- local_bits_field_count(nodes, work, fields, used, revision);
@@ -2059,7 +2068,7 @@ func prepare_region_root_field(source:const SourceBytes in S, nodes:const ExprNo
 }
 
 func local_bits_schema(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
-    expected:const DeclaredType in T, requested:UInt64, used:UInt64, revision:UInt64, fields:UInt64 in R)
+    expected:const DeclaredType in T, requested:UInt64, used:UInt64, revision:UInt64, fields:UInt64 in R, tag:UInt64 in R)
     -> bool where {const owner N, const owner B, const owner W, const owner T, owner R} {
     val chosen <- names[requested].declaration;
     if (expected.kind == sum_type()) {
@@ -2070,6 +2079,7 @@ func local_bits_schema(nodes:const ExprNodes in N, names:const NameBindings in B
                 used, revision, position) != chosen ||
             !inspect_sum_arm(nodes, revision, used, chosen, alternative)) return false;
         fields <- alternative.fields;
+        tag <- position.ordinal;
         return true
     };
     ref product = make DeclarationSites {
@@ -2085,14 +2095,16 @@ func local_bits_schema(nodes:const ExprNodes in N, names:const NameBindings in B
 }
 
 func published_bits_schema(names:const NameBindings in B, selected:const SelectedExports in E,
-    interfaces:const ModuleInterfaces in G, published:UInt64, expected:const DeclaredType in T, requested:UInt64)
-    -> UInt64 where {const owner B, const owner E, const owner G, const owner T} {
+    interfaces:const ModuleInterfaces in G, published:UInt64, expected:const DeclaredType in T, requested:UInt64, tag:UInt64 in R)
+    -> UInt64 where {const owner B, const owner E, const owner G, const owner T, owner R} {
     if (expected.kind == sum_type()) {
         # The receiver's name binding has rejected visible constructor
         # initializers. Field count alone would not establish that.
         if (names[requested].kind != constructor_type() || names[requested].declaration != no_node()) return no_node();
         ref position = make SumConstructorPosition { count <- 0u64; ordinal <- no_node() };
-        return published_case_constructor(selected, interfaces, published, expected, requested, position)
+        val constructor <- published_case_constructor(selected, interfaces, published, expected, requested, position);
+        tag <- position.ordinal;
+        return constructor
     };
     if (expected.kind != record_type() || names[requested].kind != ordinary_selection()) return no_node();
     val declaration <- names[requested].declaration;
@@ -2120,12 +2132,13 @@ func prepare_bits_construction(nodes:const ExprNodes in N, names:const NameBindi
         syntax.requested >= at || syntax.placement != no_node() || syntax.queried_operand != no_node())
         return case_problem(report, at, unsupported_bits_construction());
     ref schema = make UInt64 { no_node() };
+    ref tag = make UInt64 { no_node() };
     val count <- if (expected.defining_module == 0u64) {
-        if (!local_bits_schema(nodes, names, work, expected, syntax.requested, used, revision, schema))
+        if (!local_bits_schema(nodes, names, work, expected, syntax.requested, used, revision, schema, tag))
             return case_problem(report, syntax.requested, wrong_construction_type());
         local_bits_field_count(nodes, work, schema, used, revision)
     } else {
-        schema <- published_bits_schema(names, selected, interfaces, published, expected, syntax.requested);
+        schema <- published_bits_schema(names, selected, interfaces, published, expected, syntax.requested, tag);
         if (schema == no_node()) return case_problem(report, syntax.requested, wrong_construction_type());
         (interfaces[schema].entry_count)
     };
@@ -2140,7 +2153,7 @@ func prepare_bits_construction(nodes:const ExprNodes in N, names:const NameBindi
             return case_problem(report, at, unsupported_bits_construction());
     };
     facts[at] <- make BitsConstruction {
-        transfer <- transfer; value_type <- expected; schema <- schema; field_count <- count;
+        transfer <- transfer; value_type <- expected; schema <- schema; field_count <- count; tag <- tag;
         first_initializer <- first; last_initializer <- last;
     };
     return true
@@ -2368,7 +2381,7 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
     val array_record <- false;
     if (type.defining_module == 0u64) {
         if (type.identity >= used) return true;
-        if (aggregate[type.identity] != CoDBitsAggregate) {
+        if (aggregate[type.identity].storage != CoDBitsAggregate) {
             array_record <- (local.declaration_const || regional) && local_reference_field_record(nodes, names, selected,
                 interfaces, published, aggregate, work, type.identity, true, used, revision);
             if (!array_record) return true
@@ -2442,7 +2455,7 @@ func prepare_slot_sum_input(nodes:const ExprNodes in N, names:const NameBindings
         return case_problem(report, input, unproved_sum_subject());
     val sum <- work[arm].declaring_sum;
     if (sum >= used || sum >= intrinsic (len)(aggregate) ||
-        aggregate[sum] != (CoDBitsAggregate:AggregateStorage))
+        aggregate[sum].storage != (CoDBitsAggregate:AggregateStorage))
         return case_problem(report, input, unproved_sum_subject());
     ref type = make DeclaredType { kind <- sum_type(); defining_module <- 0u64; identity <- sum };
     return prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
@@ -2463,8 +2476,8 @@ func prepare_indexed_bits_write(nodes:const ExprNodes in N, names:const NameBind
         selected[chosen].kind == record_export();
     val builtin_transfer <- names[transfer].kind == 0u8 && names[assignment.destination].kind == 0u8;
     val local_product <- names[requested].kind == record_type() && chosen < used && builtin_transfer;
-    val local_bits_product <- local_product && aggregate[chosen] == CoDBitsAggregate;
-    val local_flat_product <- local_product && aggregate[chosen] == CLayoutBitsRecord;
+    val local_bits_product <- local_product && aggregate[chosen].storage == CoDBitsAggregate;
+    val local_flat_product <- local_product && aggregate[chosen].storage == CLayoutBitsRecord;
     val requires_plan <- work[assignment.input].repeated_indexed_initializer || sum_initializer ||
         imported_record || local_bits_product ||
         has_inline_aggregate_field(nodes, names, selected, work, chosen, used, revision);
@@ -2668,7 +2681,7 @@ func prepare_indexed_local_product_copy(nodes:const ExprNodes in N, names:const 
     ref type = make DeclaredType { kind <- 0u8; defining_module <- 0u64; identity <- no_node() };
     if (!describe_indexed_case_loan(nodes, names, selected, interfaces, published, destination,
         used, revision, record_type(), ReferenceFormal, loan, type) || loan.array_module != 0u64 ||
-        type.defining_module != 0u64 || type.identity >= used || aggregate[type.identity] != CLayoutBitsRecord)
+        type.defining_module != 0u64 || type.identity >= used || aggregate[type.identity].storage != CLayoutBitsRecord)
         return false;
     ref local = make LocalBindingSites {
         binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
@@ -2758,6 +2771,7 @@ func prepare_bits_initializers(source:const SourceBytes in S, nodes:const ExprNo
             ordinal <- published_bits_field(source, nodes, spellings, spelling_used, interfaces, published,
                 fields, schema_type.kind, name, used, type, readonly);
             if (ordinal == no_node()) return case_problem(report, name, unknown_inline_field());
+            (field <- fields + 1u64 + ordinal):void
         };
         if (type.kind == record_type() || type.kind == sum_type()) {
             if (!case_bits_type(type, aggregate, interfaces, published))
@@ -2768,7 +2782,7 @@ func prepare_bits_initializers(source:const SourceBytes in S, nodes:const ExprNo
         };
         repeated <- repeated_bits_field(facts, work, at, first, item, ordinal);
         facts[item] <- make BitsFieldInitializer {
-            construction <- at; ordinal <- ordinal; operand <- assignment.input; value_type <- type; readonly <- readonly;
+            construction <- at; ordinal <- ordinal; field <- field; operand <- assignment.input; value_type <- type; readonly <- readonly;
             repeated <- repeated; binds_storage <- binds_local_storage(nodes, assignment.input);
         };
         if (item == last) return true;

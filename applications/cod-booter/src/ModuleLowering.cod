@@ -1,4 +1,12 @@
 using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
+using "./AggregateObjectPlan.cod" {
+    ObjectAggregateSites, prepare_object_aggregates, ObjectAggregateOperation {
+        NoObjectAggregateOperation, ConstructBits, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField
+    }
+};
+using "./OperandChecking.cod" { source_sum_target, independent_sum_bits };
+using "./AggregateSchemas.cod" AggregateFacts;
+using "./CaseSchemas.cod" ConstructorCaseFacts;
 using "./ParserStorage.cod" ExprPayload {
     IntegerLiteral, NameReference, Call, EmptyCall, ReturnValue, ReturnVoid, RangeLoop, Parenthesized, BooleanLiteral,
     ModuleSelection, BulkModuleSelection, DefaultPublicSet, CallableDefinition, EnumDefinition, TypeSynonym,
@@ -88,6 +96,7 @@ using "./NativeCommands.cod" {
 
 data LoweringState {
     const ref here:const HereObjectSites,
+    const ref aggregates:const ObjectAggregateSites,
     return_identity:UInt64,
     supplier_return:UInt64,
     supplier_call:UInt64,
@@ -1072,6 +1081,31 @@ func lower_conditional(nodes:const ExprNodes in N, names:const NameBindings in B
     if (yes_continues || no_continues) { position(code, plan, state, joined); } else {};
 }
 
+func receive_case_bits(aggregates:const ObjectAggregateSites in A, code:NativeCommands in C, plan:NativePlan in P,
+    subject:UInt64, pattern:UInt64) -> void where {const owner A, owner C, owner P} {
+    val used <- intrinsic (len)(aggregates);
+    if (pattern >= used) return;
+    val first <- case aggregates[pattern] of {
+        ReceiveBitsFields { val first <-, } -> first;
+        _ -> no_node()
+    };
+    val receipt <- first;
+    val address <- no_node();
+    for (unused in 0u64 .. used) {
+        if (receipt == no_node()) return;
+        case aggregates[receipt] of {
+            ReceiveBitsField { val offset <-, val next <-, } -> {
+                address <- new_slot(plan);
+                command(code, plan, offset_address(), address, slot(subject), offset, 0u64);
+                emit(code, plan, load_target(), slot(receipt), address);
+                (receipt <- next):void
+            };
+            _ -> { plan.diagnostic <- invalid_native_module(); return }
+        }
+    };
+    (plan.diagnostic <- invalid_native_module()):void
+}
+
 func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                      facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                      plan:NativePlan in P, state:LoweringState in R, arm:UInt64, subject:UInt64, syntax:const CaseArmSites in I) -> void
@@ -1116,6 +1150,7 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
     if (pattern_kind == ReferenceCaseTarget) {
         emit(code, plan, copy_word(), slot(pattern), slot(subject))
     };
+    receive_case_bits(state.aggregates, code, plan, subject, pattern);
     val guard <- syntax.guard;
     if (guard != no_node()) {
         lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, guard);
@@ -1579,13 +1614,45 @@ func lower_binding(nodes:const ExprNodes in N, names:const NameBindings in B, li
         emit(code, plan, copy_word(), slot(at), slot(initializer));
         return;
     } else {};
-    if (facts[initializer].reception == independent_value()) {
+    if (facts[initializer].reception == independent_value() && facts[initializer].kind != independent_sum_bits()) {
         emit(code, plan, place_address(), slot(at), slot(initializer));
         return;
     } else {};
     if (binding.mode == ReferenceLocal) {
         storage_operation(code, plan, copy_word(), slot(at), slot(initializer), facts[initializer].reservation, initializer);
     } else { emit(code, plan, copy_word(), slot(at), slot(initializer)); };
+}
+
+func lower_bits_construction(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64,
+    words:UInt64, tag:UInt64, first:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        owner C, owner P, owner R} {
+    emit(code, plan, allocate_words(), slot(at), words);
+    val item <- first;
+    val address <- no_node();
+    for (unused in 0u64 .. state.syntax_used) {
+        if (!state.live || plan.diagnostic != 0u8) return;
+        if (item == no_node()) {
+            address <- new_slot(plan);
+            emit(code, plan, word_constant(), address, tag);
+            emit(code, plan, store_target(), slot(at), address);
+            return
+        };
+        case state.aggregates[item] of {
+            InitializeBitsField { val operand <-, val offset <-, val next <-, } -> {
+                lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
+                if (!state.live || plan.diagnostic != 0u8) return;
+                address <- new_slot(plan);
+                command(code, plan, offset_address(), address, slot(at), offset, 0u64);
+                emit(code, plan, store_target(), address, slot(operand));
+                (item <- next):void
+            };
+            _ -> { plan.diagnostic <- invalid_native_module(); return }
+        }
+    };
+    (plan.diagnostic <- invalid_native_module()):void
 }
 
 func lower_construction(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
@@ -1733,7 +1800,8 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
         return
     };
     val declaration <- names[at].declaration;
-    if (!scalar_kind(facts[at].kind) && facts[at].kind != product_kind() && !immutable_text_kind(facts[at].kind)) { plan.diagnostic <- native_unsupported(); return; };
+    if (!scalar_kind(facts[at].kind) && facts[at].kind != product_kind() && facts[at].kind != source_sum_target() &&
+        !immutable_text_kind(facts[at].kind)) { plan.diagnostic <- native_unsupported(); return; };
     if (declaration != no_node() && names[declaration].guarded_local != 0u8) {
         storage_operation(code, plan, use_local(), 0u64, 0u64, declaration, at);
     } else {};
@@ -1753,6 +1821,11 @@ func lower_group(nodes:const ExprNodes in N, names:const NameBindings in B, link
                  facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                  plan:NativePlan in P, state:LoweringState in R, at:UInt64, inside:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
+    if (facts[at].kind == source_sum_target() || facts[at].kind == independent_sum_bits()) {
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, inside);
+        if (state.live) { emit(code, plan, copy_word(), slot(at), slot(inside)) };
+        return
+    };
     val used <- (scalar_kind(facts[at].kind) || immutable_text_kind(facts[at].kind)) &&
         facts[at].discarded_result == 0u8;
     val projects_reservation <- facts[inside].reservation != no_node();
@@ -1898,6 +1971,16 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (!state.live || plan.diagnostic != 0u8) return;
     if (at >= state.syntax_used) { plan.diagnostic <- invalid_native_module(); return; };
     plan.node <- at;
+    if (at < intrinsic (len)(state.aggregates)) {
+        case state.aggregates[at] of {
+            ConstructBits { val words <-, val tag <-, val first <-, } -> {
+                lower_bits_construction(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                    at, words, tag, first);
+                return
+            };
+            _ -> {}
+        }
+    };
     if (plan.here_outcomes) {
         case state.here[at].operation of {
             HereWrappedLaunch { val call <- call, } -> {
@@ -2643,8 +2726,11 @@ func module_command_supported(names:const NameBindings in B, sites:const Complet
 # to LLVM only when this operation succeeds.
 export func lower_native_module(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B,
                                 links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
-                                views:const SuppliedViews in V, code:NativeCommands in C, plan:NativePlan in P, base:UInt64, entry:bool) -> bool
-    where {const owner N, const owner T, const owner B, const owner L, const owner EC, const owner F, const owner S, const owner V, owner C, owner P} {
+                                views:const SuppliedViews in V, cases:const ConstructorCaseFacts in V,
+                                layouts:const AggregateFacts in V, published:UInt64,
+                                code:NativeCommands in C, plan:NativePlan in P, base:UInt64, entry:bool) -> bool
+    where {const owner N, const owner T, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        const owner V, owner C, owner P} {
     plan.used <- 0u64;
     plan.initialization_notes <- false;
     plan.initialization_obligations <- false;
@@ -2657,7 +2743,6 @@ export func lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
     ref first = make UInt64 { no_node() };
     if (tree.diagnostic != 0u8 || tree.used == 0u64 || tree.used > syntax_len(nodes) || tree.root != tree.used - 1u64 ||
         !first_module_item(nodes, tree.revision, tree.used, tree.root, first)) return false;
-    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     if (intrinsic (len)(names) < tree.used || intrinsic (len)(links) < tree.used ||
         intrinsic (len)(facts) < tree.used || intrinsic (len)(sites) < tree.used) return false;
     plan.diagnostic <- 0u8;
@@ -2676,8 +2761,16 @@ export func lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
             return false
         };
     };
+    ref aggregates = make ObjectAggregateSites(intrinsic (len)(cases), make NoObjectAggregateOperation {});
+    val unsupported_aggregate <- prepare_object_aggregates(cases, links, facts, layouts, interfaces, aggregates, published);
+    if (unsupported_aggregate != no_node()) {
+        plan.node <- unsupported_aggregate;
+        plan.diagnostic <- native_unsupported();
+        return false
+    };
     const ref state = make LoweringState {
         here = here;
+        aggregates = aggregates;
         return_identity <- no_node(); supplier_return <- no_node();
         supplier_call <- no_node(); descriptor <- no_node();
         syntax_revision <- tree.revision; syntax_used <- tree.used;
@@ -2691,6 +2784,18 @@ export func lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         finalizer <- no_node(); break_landing <- no_node(); break_value <- no_node();
         scan_landing <- no_node(); pending_break <- false; pending_scan <- false;
     };
+    return write_checked_activations(nodes, tree, names, links, interfaces, facts, sites, code,
+        plan, state, base, entry)
+}
+
+func write_checked_activations(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B,
+    links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
+    sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    base:UInt64, entry:bool) -> bool
+    where {const owner N, const owner T, const owner B, const owner L, const owner EC, const owner F,
+        const owner S, owner C, owner P, owner R} {
+    ref first = make UInt64 { no_node() };
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     for (at in 0u64 .. tree.used) {
         if (facts[at].owner_chain != no_node()) {
             (plan.slots <- slot(facts[at].owner_chain + 1u64)):void;
@@ -2698,7 +2803,7 @@ export func lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         plan.node <- at;
         if (!module_command_supported(names, sites, at)) { plan.diagnostic <- native_unsupported(); return false; } else {};
         if (plan.here_outcomes) {
-            case here[at].operation of {
+            case state.here[at].operation of {
                 HereOutline { val offers <- offers, } -> {
                     command(code, plan, declare_function(), base + at, offers + 1u64, 0u64, 1u64)
                 };
@@ -2724,7 +2829,7 @@ export func lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
     };
     if (plan.here_outcomes) {
         for (at in 0u64 .. tree.used) {
-            case here[at].operation of {
+            case state.here[at].operation of {
                 HereOutline { val body <- body, val first <- first_offer, val offers <- offers,
                               val full_scope <- full_scope, val result <- result, } -> {
                     plan.node <- at;

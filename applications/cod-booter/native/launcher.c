@@ -353,8 +353,6 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: sum constructor initializers are outside the current compiler profile\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 119)
         fputs(": error: owning region result checking is outside the current compiler profile\n", stderr);
-    else if (diagnostic->stage == 3 && diagnostic->code == 120)
-        fputs(": error: constructor case reception checking is outside the current compiler profile\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 121)
         fputs(": error: reference-slot formal checking is outside the current compiler profile\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 122)

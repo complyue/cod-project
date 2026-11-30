@@ -8,7 +8,7 @@ using "./ParserStorage.cod" {
 };
 using "./NameResolution.cod" {
     NameBindings, NameWork, record_type, array_type, ordinary_selection, native_scalar, builtin_string,
-    has_exception_parent, lexical_builder_record,
+    has_exception_parent, lexical_builder_record, builtin_bool, builtin_u8, builtin_u64,
 };
 using "./ModuleExports.cod" { SelectedExports, record_export, array_export, enum_export, sum_export };
 using "./ModuleExportStorage.cod" {
@@ -16,26 +16,30 @@ using "./ModuleExportStorage.cod" {
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate },
 };
 
-export array AggregateFacts[UInt64]:AggregateStorage;
+# Geometry for the private CoD object representation. A zero extent is
+# unavailable. A field row is usable only with its completed enclosing layout.
+export data AggregateFact { storage:AggregateStorage, words:UInt64, offset:UInt64, }
+export array AggregateFacts[UInt64]:AggregateFact;
 
 enum SchemaKind:UInt8 { NoSchema, ProductSchema, NativeSchema, SumSchema, RegionSchema, }
-data SchemaDeclaration { kind:SchemaKind, referent:bool, entries:UInt64, }
+data SchemaDeclaration { kind:SchemaKind, referent:bool, entries:UInt64, private_words:bool, }
 array SchemaDeclarations[UInt64]:SchemaDeclaration;
 
 # Steps are indexed by their original declaration, arm or field site.
 data SchemaStep =
     NoSchemaStep {} |
     InvalidSchemaStart {} |
-    SchemaStart { arm:UInt64, field:UInt64, storage:AggregateStorage, native:bool, } |
+    SchemaStart { arm:UInt64, field:UInt64, storage:AggregateStorage, native:bool, object_layout:bool, } |
     ArmSuccessor { arm:UInt64, field:UInt64, } |
     FieldInput {
-        site:UInt64, next:UInt64, next_valid:bool, storage:AggregateStorage, dependency:UInt64,
+        site:UInt64, next:UInt64, next_valid:bool, storage:AggregateStorage, dependency:UInt64, words:UInt64,
     };
 array SchemaSteps[UInt64]:SchemaStep;
 
 enum SchemaProgress:UInt8 { Unvisited, Active, Complete, }
 data SchemaCursor {
     progress:SchemaProgress, parent:UInt64, arm:UInt64, field:UInt64, storage:AggregateStorage, native:bool,
+    object_layout:bool, extent:UInt64, widest:UInt64,
 }
 array SchemaCursors[UInt64]:SchemaCursor;
 
@@ -72,6 +76,19 @@ func imported_array_referent(interfaces:const ModuleInterfaces in I, interface_u
         interfaces[head].entry_count == 0u64;
 }
 
+func imported_word_extent(interfaces:const ModuleInterfaces in I, used:UInt64,
+    selected:const SelectedExports in E, selection:UInt64) -> UInt64 where {const owner I, const owner E} {
+    if (selection >= intrinsic (len)(selected)) return 0u64;
+    val kind <- selected[selection].kind;
+    if (kind == enum_export()) return 1u64;
+    if (kind != sum_export() && kind != record_export()) return 0u64;
+    val header <- find_interface(interfaces, used, selected[selection].origin_module, selected[selection].identity);
+    if (header == no_node()) return 0u64;
+    if (interfaces[header].interface_kind != (if (kind == sum_export()) { sum_type() } else { record_type() }))
+        return 0u64;
+    return interfaces[header].object_words
+}
+
 export func array_element_storage(names:const NameBindings in B, selected:const SelectedExports in E,
                                    interfaces:const ModuleInterfaces in I, interface_used:UInt64,
                                    facts:const AggregateFacts in F, marker:UInt64)
@@ -81,7 +98,7 @@ export func array_element_storage(names:const NameBindings in B, selected:const 
     if (native_scalar(kind)) return CLayoutBitsRecord;
     if (kind == enum_type()) return CoDBitsAggregate;
     if (kind == ordinary_selection()) return imported_storage(interfaces, interface_used, selected, target);
-    if ((kind == record_type() || kind == sum_type()) && target < intrinsic (len)(facts)) return facts[target];
+    if ((kind == record_type() || kind == sum_type()) && target < intrinsic (len)(facts)) return facts[target].storage;
     return UnprovedAggregate;
 }
 
@@ -118,7 +135,8 @@ func collect_schema_declarations(nodes:const ExprNodes in N, names:const NameBin
         if (shape == NominalSum || shape == NamedRegion) {
             declarations[at] <- make SchemaDeclaration {
                 kind <- if (shape == NamedRegion) { (RegionSchema:SchemaKind) } else { (SumSchema:SchemaKind) };
-                referent <- shape == NominalSum; entries <- sites.entries
+                referent <- shape == NominalSum; entries <- sites.entries;
+                private_words <- shape == NominalSum && sites.parent_type == no_node()
             }
         } else {
             if ((shape == NominalRecord || shape == NativeRecord) &&
@@ -127,6 +145,7 @@ func collect_schema_declarations(nodes:const ExprNodes in N, names:const NameBin
                     kind <- if (shape == NativeRecord) { (NativeSchema:SchemaKind) } else { (ProductSchema:SchemaKind) };
                     referent <- !has_exception_parent(nodes, names, at, revision, used);
                     entries <- sites.entries;
+                    private_words <- shape == NominalRecord && sites.parent_type == no_node()
                 }
             }
         }
@@ -135,12 +154,12 @@ func collect_schema_declarations(nodes:const ExprNodes in N, names:const NameBin
 }
 
 data SchemaFieldReceipt {
-    site:UInt64, next:UInt64, next_valid:bool, storage:AggregateStorage, dependency:UInt64,
+    site:UInt64, next:UInt64, next_valid:bool, storage:AggregateStorage, dependency:UInt64, words:UInt64,
 }
 
 func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, interfaces:const ModuleInterfaces in I, interface_used:UInt64,
-    declarations:const SchemaDeclarations in D, field:UInt64, schema:UInt64, used:UInt64, revision:UInt64,
+    declarations:const SchemaDeclarations in D, field:UInt64, schema:UInt64, used:UInt64, revision:UInt64, object_layout:bool,
     receipt:SchemaFieldReceipt in R) -> void
     where {const owner N, const owner B, const owner E, const owner I, const owner D, owner R} {
     ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal; };
@@ -150,6 +169,7 @@ func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in
     receipt.site <- field;
     receipt.storage <- UnprovedAggregate;
     receipt.dependency <- no_node();
+    receipt.words <- 0u64;
     if (inspect_formal(nodes, revision, used, field, formal) != OrdinaryFormal ||
         inspect_binding(nodes, revision, field, formal.binding, binding) != TypedBinding) return;
     val at <- binding.target_type;
@@ -183,27 +203,33 @@ func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in
     };
     if (storage != UnprovedAggregate && reference) { (storage <- NonBitsAggregate):void; };
     receipt.storage <- storage;
+    if (object_layout && !reference) {
+        if (kind == builtin_u8() || kind == builtin_u64() || kind == builtin_bool() || kind == enum_type())
+            { (receipt.words <- 1u64):void };
+        if (kind == ordinary_selection())
+            { (receipt.words <- imported_word_extent(interfaces, interface_used, selected, target)):void }
+    };
     return
 }
 
 func collect_fields(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
     selected:const SelectedExports in E, interfaces:const ModuleInterfaces in I, interface_used:UInt64,
     declarations:const SchemaDeclarations in D, steps:SchemaSteps in T, schema:UInt64,
-    first_field:UInt64, tail:UInt64, used:UInt64, revision:UInt64) -> void
+    first_field:UInt64, tail:UInt64, used:UInt64, revision:UInt64, object_layout:bool) -> void
     where {const owner N, const owner B, const owner W, const owner E, const owner I, const owner D, owner T} {
     ref receipt = make SchemaFieldReceipt {
-        site <- no_node(); next <- no_node(); next_valid <- false; storage <- UnprovedAggregate; dependency <- no_node();
+        site <- no_node(); next <- no_node(); next_valid <- false; storage <- UnprovedAggregate; dependency <- no_node(); words <- 0u64;
     };
     val field <- first_field;
     for (unused in 0u64 .. used) {
         if (field == no_node()) return;
         collect_field_input(nodes, names, selected, interfaces, interface_used,
-            declarations, field, schema, used, revision, receipt);
+            declarations, field, schema, used, revision, object_layout, receipt);
         receipt.next <- no_node();
         receipt.next_valid <- next_field(nodes, work, revision, field, tail, receipt.next);
         steps[field] <- make FieldInput {
             site <- receipt.site; next <- receipt.next; next_valid <- receipt.next_valid;
-            storage <- receipt.storage; dependency <- receipt.dependency;
+            storage <- receipt.storage; dependency <- receipt.dependency; words <- receipt.words;
         };
         if (!receipt.next_valid) return;
         field <- receipt.next;
@@ -213,9 +239,11 @@ func collect_fields(nodes:const ExprNodes in N, names:const NameBindings in B, w
 
 func collect_schema_steps(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
     selected:const SelectedExports in E, interfaces:const ModuleInterfaces in I, interface_used:UInt64,
-    declarations:const SchemaDeclarations in D, steps:SchemaSteps in T, schema:UInt64, used:UInt64, revision:UInt64) -> void
+    declarations:const SchemaDeclarations in D, steps:SchemaSteps in T, schema:UInt64, used:UInt64, revision:UInt64,
+    object_output:bool) -> void
     where {const owner N, const owner B, const owner W, const owner E, const owner I, const owner D, owner T} {
     val kind <- declarations[schema].kind;
+    val object_layout <- object_output && declarations[schema].private_words;
     val entries <- declarations[schema].entries;
     ref first = make UInt64 { no_node() };
     ref arm = make UInt64 { no_node() };
@@ -237,11 +265,12 @@ func collect_schema_steps(nodes:const ExprNodes in N, names:const NameBindings i
     steps[schema] <- make SchemaStart {
         arm <- arm; field <- first; native <- kind == (NativeSchema:SchemaKind);
         storage <- if (kind == (SumSchema:SchemaKind)) { CoDBitsAggregate } else { CLayoutBitsRecord };
+        object_layout <- object_layout
     };
     val next <- no_node();
     for (unused in 0u64 .. used) {
         collect_fields(nodes, names, work, selected, interfaces, interface_used,
-            declarations, steps, schema, first, sites.fields, used, revision);
+            declarations, steps, schema, first, sites.fields, used, revision, object_layout);
         if (arm == no_node()) return;
         next <- work[arm].next;
         if (arm > entries || (next == no_node()) != (arm == entries)) return;
@@ -261,9 +290,12 @@ func collect_schema_steps(nodes:const ExprNodes in N, names:const NameBindings i
 func begin_schema(steps:const SchemaSteps in T, cursors:SchemaCursors in C, schema:UInt64, parent:UInt64)
     -> bool where {const owner T, owner C} {
     return case steps[schema] of {
-        SchemaStart { val arm <-, val field <-, val storage <-, val native <-, } -> {
+        SchemaStart { val arm <-, val field <-, val storage <-, val native <-, val object_layout <-, } -> {
             cursors[schema] <- make SchemaCursor {
                 progress <- (Active:SchemaProgress); parent <- parent; arm <- arm; field <- field; storage <- storage; native <- native;
+                object_layout <- object_layout;
+                extent <- if (object_layout && arm != no_node()) { 1u64 } else { 0u64 };
+                widest <- 0u64
             };
             true
         };
@@ -271,18 +303,24 @@ func begin_schema(steps:const SchemaSteps in T, cursors:SchemaCursors in C, sche
     }
 }
 
-func advance_schema_field(steps:const SchemaSteps in T, cursors:SchemaCursors in C, facts:const AggregateFacts in F,
+func advance_schema_field(steps:const SchemaSteps in T, cursors:SchemaCursors in C, facts:AggregateFacts in F,
     schema:UInt64 in A, check:SchemaCheck in R) -> bool
     where {const owner T, owner C, const owner F, owner A, owner R} {
     val field <- cursors[schema].field;
     val resolved <- UnprovedAggregate;
+    val width <- 0u64;
+    val offset <- cursors[schema].extent;
     return case steps[field] of {
-        FieldInput { val site <-, val next <-, val next_valid <-, val storage <-, val dependency <-, } -> {
+        FieldInput { val site <-, val next <-, val next_valid <-, val storage <-, val dependency <-, val words <-, } -> {
             resolved <- storage;
+            width <- words;
             if (dependency != no_node()) {
                 case cursors[dependency].progress of {
                     Active -> { return reject_schema(check, site, true); };
-                    Complete -> { (resolved <- facts[dependency]):void; };
+                    Complete -> {
+                        resolved <- facts[dependency].storage;
+                        if (cursors[schema].object_layout) { (width <- facts[dependency].words):void }
+                    };
                     Unvisited -> {
                         if (!begin_schema(steps, cursors, dependency, schema)) return reject_schema(check, site, false);
                         schema <- dependency;
@@ -294,6 +332,16 @@ func advance_schema_field(steps:const SchemaSteps in T, cursors:SchemaCursors in
                 return reject_schema(check, site, false);
             if (!next_valid) return reject_schema(check, field, false);
             cursors[schema].storage <- combined_storage(cursors[schema].storage, resolved);
+            if (cursors[schema].object_layout) {
+                # The backend allocates words in a signed pointer-difference extent.
+                if (width == 0u64 || width > 1152921504606846975u64 - offset) {
+                    (cursors[schema].object_layout <- false):void
+                } else {
+                    facts[field].words <- width;
+                    facts[field].offset <- offset;
+                    (cursors[schema].extent <- offset + width):void
+                }
+            };
             cursors[schema].field <- next;
             true
         };
@@ -305,6 +353,12 @@ func advance_schema_arm(steps:const SchemaSteps in T, cursors:SchemaCursors in C
     where {const owner T, owner C} {
     return case steps[cursors[schema].arm] of {
         ArmSuccessor { val arm <-, val field <-, } -> {
+            if (cursors[schema].object_layout) {
+                if (cursors[schema].extent > cursors[schema].widest) {
+                    (cursors[schema].widest <- cursors[schema].extent):void
+                };
+                (cursors[schema].extent <- if (arm == no_node()) { (cursors[schema].widest) } else { 1u64 }):void
+            };
             cursors[schema].arm <- arm;
             cursors[schema].field <- field;
             true
@@ -324,7 +378,10 @@ func complete_schema(steps:const SchemaSteps in T, cursors:SchemaCursors in C, f
             if (cursors[schema].arm != no_node() && !advance_schema_arm(steps, cursors, schema))
                 return reject_schema(check, schema, false);
             if (cursors[schema].arm == no_node()) {
-                facts[schema] <- cursors[schema].storage;
+                facts[schema].storage <- cursors[schema].storage;
+                if (cursors[schema].object_layout) {
+                    (facts[schema].words <- cursors[schema].extent):void
+                };
                 cursors[schema].progress <- (Complete:SchemaProgress);
                 (schema <- cursors[schema].parent):void;
             }
@@ -340,6 +397,7 @@ func complete_aggregate_schemas(steps:const SchemaSteps in T, facts:AggregateFac
     ref cursors = make SchemaCursors(used, make SchemaCursor {
         progress <- (Unvisited:SchemaProgress); parent <- no_node(); arm <- no_node(); field <- no_node();
         storage <- UnprovedAggregate; native <- false;
+        object_layout <- false; extent <- 0u64; widest <- 0u64
     });
     for (root in 0u64 .. used) {
         if ((case steps[root] of { SchemaStart -> true; InvalidSchemaStart -> true; _ -> false }) &&
@@ -351,20 +409,20 @@ func complete_aggregate_schemas(steps:const SchemaSteps in T, facts:AggregateFac
 
 export func check_aggregate_schemas(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
     selected:const SelectedExports in E, interfaces:const ModuleInterfaces in I, interface_used:UInt64,
-    facts:AggregateFacts in F, used:UInt64, revision:UInt64, check:SchemaCheck in R)
+    facts:AggregateFacts in F, used:UInt64, revision:UInt64, object_output:bool, check:SchemaCheck in R)
     -> bool where {const owner N, const owner B, const owner W, const owner E, const owner I, owner F, owner R} {
     if (used > intrinsic (len)(facts) || used > intrinsic (len)(nodes) || used > 6148914691236517204u64)
         return reject_schema(check, no_node(), false);
     ref steps = make SchemaSteps(used, make NoSchemaStep {});
     {
         ref declarations = make SchemaDeclarations(used, make SchemaDeclaration {
-            kind <- (NoSchema:SchemaKind); referent <- false; entries <- no_node();
+            kind <- (NoSchema:SchemaKind); referent <- false; entries <- no_node(); private_words <- false
         });
         collect_schema_declarations(nodes, names, declarations, used, revision);
         for (schema in 0u64 .. used) {
             if (declarations[schema].kind != (NoSchema:SchemaKind)) {
                 collect_schema_steps(nodes, names, work, selected, interfaces, interface_used, declarations,
-                    steps, schema, used, revision)
+                    steps, schema, used, revision, object_output)
             }
         }
     };

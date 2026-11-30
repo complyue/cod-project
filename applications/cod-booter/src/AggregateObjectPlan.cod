@@ -1,0 +1,125 @@
+using "./ParserStorage.cod" no_node;
+using "./AggregateSchemas.cod" AggregateFacts;
+using "./ModuleExportStorage.cod" { ModuleInterfaces, find_interface };
+using "./DeclarationTypes.cod" DeclaredType;
+using "./NameResolution.cod" NameWork;
+using "./OperandChecking.cod" { OperandFacts, scalar_kind, never_result };
+using "./CaseSchemas.cod" {
+    ConstructorCaseFacts, ConstructorCaseFact {
+        NoConstructorCase, CaseSumFormal, DirectCaseSubject, CaseConstructor, CaseFieldReceipt,
+        LexicalSumReference, BitsConstruction, BitsFieldInitializer
+    }
+};
+
+export data ObjectAggregateOperation =
+    NoObjectAggregateOperation {} |
+    ConstructBits { words:UInt64, tag:UInt64, first:UInt64, } |
+    InitializeBitsField { operand:UInt64, offset:UInt64, next:UInt64, } |
+    ReceiveBitsFields { first:UInt64, } |
+    ReceiveBitsField { offset:UInt64, next:UInt64, };
+export array ObjectAggregateSites[UInt64]:ObjectAggregateOperation;
+
+func object_extent(type:const DeclaredType in T, layouts:const AggregateFacts in L,
+    interfaces:const ModuleInterfaces in I, published:UInt64) -> UInt64
+    where {const owner T, const owner L, const owner I} {
+    if (type.defining_module == 0u64) {
+        if (type.identity >= intrinsic (len)(layouts)) return 0u64;
+        return layouts[type.identity].words
+    };
+    val header <- find_interface(interfaces, published, type.defining_module, type.identity);
+    if (header == no_node() || interfaces[header].interface_kind != type.kind) return 0u64;
+    return interfaces[header].object_words
+}
+
+func scalar_field_offset(module:UInt64, field:UInt64, layouts:const AggregateFacts in L,
+    interfaces:const ModuleInterfaces in I, published:UInt64) -> UInt64
+    where {const owner L, const owner I} {
+    if (module == 0u64) {
+        if (field >= intrinsic (len)(layouts) || layouts[field].words != 1u64) return no_node();
+        return layouts[field].offset
+    };
+    if (field >= published || interfaces[field].object_words != 1u64) return no_node();
+    return interfaces[field].object_offset
+}
+
+func prepare_construction(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
+    facts:const OperandFacts in F, layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I,
+    plans:ObjectAggregateSites in P, published:UInt64, at:UInt64, type:const DeclaredType in T,
+    tag:UInt64, first:UInt64, last:UInt64) -> UInt64
+    where {const owner C, const owner N, const owner F, const owner L, const owner I, owner P, const owner T} {
+    val words <- object_extent(type, layouts, interfaces, published);
+    if (words == 0u64 || tag == no_node()) return at;
+    val site <- first;
+    val offset <- no_node();
+    val next <- no_node();
+    for (unused in 0u64 .. at + 1u64) {
+        if (site == no_node()) {
+            plans[at] <- make ConstructBits { words <- words; tag <- tag; first <- first };
+            return no_node()
+        };
+        if (site >= at) return at;
+        case cases[site] of {
+            BitsFieldInitializer { val parent <- construction, val field <-, val operand <-, } -> {
+                if (parent != at || operand >= site ||
+                    (!scalar_kind(facts[operand].kind) && facts[operand].kind != never_result())) return site;
+                offset <- scalar_field_offset(type.defining_module, field, layouts, interfaces, published);
+                if (offset == no_node() || offset >= words) return site;
+                next <- if (site == last) { no_node() } else { (links[site].next) };
+                if (site != last && (next <= site || next > last)) return site;
+                plans[site] <- make InitializeBitsField { operand <- operand; offset <- offset; next <- next };
+                (site <- next):void
+            };
+            _ -> { return site }
+        }
+    };
+    return at
+}
+
+# Consume the exact checked sites and completed defining geometry. No field
+# lookup or syntax traversal is available in this phase.
+export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
+    facts:const OperandFacts in F, layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I,
+    plans:ObjectAggregateSites in P, published:UInt64) -> UInt64
+    where {const owner C, const owner N, const owner F, const owner L, const owner I, owner P} {
+    val used <- intrinsic (len)(cases);
+    val at <- no_node();
+    val offset <- no_node();
+    val problem <- no_node();
+    val next <- no_node();
+    for (back in 0u64 .. used) {
+        at <- used - back - 1u64;
+        case cases[at] of {
+            NoConstructorCase -> {};
+            DirectCaseSubject -> {};
+            CaseConstructor -> {};
+            LexicalSumReference -> {};
+            BitsFieldInitializer -> {};
+            CaseSumFormal { val type <- value_type, val readonly <-, } -> {
+                if (!readonly || object_extent(type, layouts, interfaces, published) == 0u64) return at
+            };
+            BitsConstruction { val type <- value_type, val tag <-, val first <- first_initializer, val last <- last_initializer, } -> {
+                problem <- prepare_construction(cases, links, facts, layouts, interfaces, plans,
+                    published, at, type, tag, first, last);
+                if (problem != no_node()) return problem
+            };
+            CaseFieldReceipt { val pattern <-, val field <-, } -> {
+                if (pattern >= used || !scalar_kind(facts[at].kind)) return at;
+                case cases[pattern] of {
+                    CaseConstructor { val module <- defining_module, } -> {
+                        offset <- scalar_field_offset(module, field, layouts, interfaces, published);
+                        if (offset == no_node()) return at
+                    };
+                    _ -> { return at }
+                };
+                next <- case plans[pattern] of {
+                    ReceiveBitsFields { val first <-, } -> first;
+                    _ -> no_node()
+                };
+                plans[at] <- make ReceiveBitsField { offset <- offset; next <- next };
+                (plans[pattern] <- make ReceiveBitsFields { first <- at }):void
+            };
+            _ -> { return at }
+        }
+    };
+    return no_node()
+}
