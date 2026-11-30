@@ -9329,7 +9329,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     val callable_form <- inspect_callable(nodes, revision, used, at, callable);
     if (callable_form == InvalidCallable) return invalid_operand_tree();
-    if (callable_form == ModuleCallable || callable_form == LexicalCallable)
+    if (callable_form == ModuleCallable || callable_form == LexicalCallable || callable_form == CEntry)
         return check_callable_tail(facts, at, callable);
     if (names[at].scope == no_node()) return 0u8;
     ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node(); colon <- 0u64; };
@@ -9951,7 +9951,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
     for (at in 0u64 .. tree.used) {
         form <- inspect_callable(nodes, tree.revision, tree.used, at, callable);
         if (!names[at].object_body_deferred && !facts[at].fixed_value_signature && needs_signature_check(demand, at) &&
-            (form == ModuleCallable || form == LexicalCallable || (source_only && form == CEntry))) {
+            (form == ModuleCallable || form == LexicalCallable || form == CEntry)) {
             check_signature(nodes, names, links, facts, views, selected, cases, source_only,
                             form == ModuleCallable && needs_body_check(demand, at), report, at, tree.used, tree.revision, callable);
             if (report.diagnostic != 0u8) return false;

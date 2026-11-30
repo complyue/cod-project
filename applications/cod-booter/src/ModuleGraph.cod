@@ -34,7 +34,7 @@ using "./ParserStorage.cod" {
 using "./ParserStorage.cod" ModuleSelectionMode { UseResource, ReexportResource };
 using "./ParserStorage.cod" SelectionSyntax { SelectionReady };
 using "./ParserStorage.cod" SequenceSyntax { ModuleSequence };
-using "./ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCallablePromise, CProvider };
+using "./ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCallablePromise, CProvider, CEntry };
 using "./ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, EnumTypeDeclaration, TypeSynonymDeclaration,
     AbstractTypeDeclaration, GenericProductDeclaration, LocalPublication,
@@ -90,7 +90,8 @@ using "./CaseSchemas.cod" {
 }
 using "./NameResolution.cod" {
     protected_symbol_name, unsupported_scoped_procedure,
-    NameBinding, NameBindings, NameWorkSlot, NameWork, ProductTypeRecovery, record_type, project_module_selection_candidates,
+    NameBinding, NameBindings, NameWorkSlot, NameWork, ProductTypeRecovery, record_type, c_entry,
+    project_module_selection_candidates,
     ModuleNameUse { LexicalName }, first_module_variadic_formal
 };
 using "./NativeDeclarations.cod" { forwarded_array_reader, finish_array_reader_forward };
@@ -822,7 +823,7 @@ func library_declaration(nodes:const ExprNodes in N, tree:const ParseResult in T
         return true;
     ref callable_site = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     val form <- inspect_callable(nodes, tree.revision, tree.used, at, callable_site);
-    if (form == ModuleCallable || form == ModuleCallablePromise || form == CProvider) return true;
+    if (form == ModuleCallable || form == ModuleCallablePromise || form == CProvider || form == CEntry) return true;
     ref declaration = make DeclarationSites {
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
@@ -833,6 +834,14 @@ func library_declaration(nodes:const ExprNodes in N, tree:const ParseResult in T
         shape == TypeSynonymDeclaration || shape == NativeSymbolDeclaration || shape == ReferenceSymbolDeclaration ||
         shape == ProcedureSymbolDeclaration || shape == LocalPublication || shape == HandleTypeDeclaration ||
         shape == NamedRegion
+}
+
+func has_native_entry(rows:const ModuleInterfaces in I, prefix:UInt64) -> bool where {const owner I} {
+    if (prefix > intrinsic (len)(rows)) return false;
+    for (row in 0u64 .. prefix) {
+        if (rows[row].interface_kind == c_entry()) return true
+    };
+    return false
 }
 
 proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines in S,
@@ -853,8 +862,8 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                             key_first:UInt64, key_past:UInt64, run:DiagnosticRuns in G) -> CompilerStatus
     where {const owner S, owner D, owner W, owner H, const owner L, owner R, owner G} {
     val delivered <- Complete;
+    val initializer <- first_library_initialization(nodes, work, result.frontend.tree);
     if (progress[0u64].entry == 0u8) {
-        val initializer <- first_library_initialization(nodes, work, result.frontend.tree);
         if (initializer != no_node()) {
             delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(), 111u8,
                              syntax_first(nodes, result.frontend.tree.used, initializer), syntax_past(nodes, result.frontend.tree.used, initializer), no_node(), keys, key_first, key_past, run);
@@ -862,6 +871,8 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
             return FormUnsupported;
         };
     };
+    val program <- progress[0u64].entry != 0u8 &&
+        (initializer != no_node() || !has_native_entry(local_types, type_prefix));
     ref plan = make NativePlan {
         here_outcomes <- false; exception_names <- 0u64;
         used <- 0u64; functions <- 0u64; function_base <- 0u64; labels <- 0u64; slots <- 0u64; diagnostic <- 0u8; node <- no_node();
@@ -925,7 +936,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         constructions, fields, commands, ordinary_capacity, views, cases, aggregate, local_types, type_prefix,
         target, storage, progress[0u64].identity, generic_bodies, generic_operations,
         generic_counts.count, generic_counts.used, generic_units, plan, result,
-        progress[0u64].function_base, progress[0u64].entry != 0u8)) {
+        progress[0u64].function_base, program)) {
         if (result.stage != 0u8) {
             delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic, result.frontend.diagnostic_first,
                              result.frontend.diagnostic_past, result.related_first, keys, key_first, key_past, run);

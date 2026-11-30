@@ -189,7 +189,8 @@ func extended_declaration(nodes:const ExprNodes in N, revision:UInt64, used:UInt
         shape == AbstractTypeDeclaration || shape == NativeSymbolDeclaration ||
         shape == ReferenceSymbolDeclaration || shape == ProcedureSymbolDeclaration ||
         shape == LocalPublication ||
-        shape == HandleTypeDeclaration || mode == ModuleCallable || mode == CProvider || reexport)) return false;
+        shape == HandleTypeDeclaration || mode == ModuleCallable || mode == CProvider || mode == CEntry || reexport))
+        return false;
     return shape != OtherDeclaration || mode == CProvider || mode == CEntry || reexport || module_item_publication(nodes, used, item);
 }
 

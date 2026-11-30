@@ -163,10 +163,12 @@ export func region_address() -> UInt8 { return 77u8 }
 export func region_release() -> UInt8 { return 78u8 }
 export func region_locator() -> UInt8 { return 79u8 }
 export func borrow_word_slot() -> UInt8 { return 80u8 }
+export func native_entry() -> UInt8 { return 81u8 }
+export func native_entry_parameter() -> UInt8 { return 82u8 }
 
 export func has_native_adapter_name(opcode:UInt8) -> bool {
     return opcode == native_call() || opcode == native_construct() || opcode == native_destroy() ||
-        opcode == native_here_call()
+        opcode == native_here_call() || opcode == native_entry()
 }
 
 # Private failure category shared with COD_LLVM_INVALID_NATIVE_CATEGORY.

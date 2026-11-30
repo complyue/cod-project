@@ -33,7 +33,7 @@ typedef struct cod_llvm_construction {
   cod_llvm_function *functions;
   LLVMValueRef *slots, *arguments;
   LLVMBasicBlockRef *blocks;
-  LLVMValueRef current, print, format;
+  LLVMValueRef current, print, format, program, entry_active, entry_failure;
   LLVMBasicBlockRef entry;
   const cod_llvm_command_unit *units;
   cod_llvm_exception_name *exception_names;
@@ -44,6 +44,12 @@ typedef struct cod_llvm_construction {
   bool owned_outcomes;
   bool native_arguments;
 } cod_llvm_construction;
+
+static inline cod_llvm_command cod_llvm_word_record(const void *records, size_t index) {
+  cod_llvm_command command;
+  memcpy(&command, (const unsigned char *)records + index * sizeof(command), sizeof(command));
+  return command;
+}
 
 static inline LLVMValueRef cod_llvm_word(cod_llvm_construction *state, uint64_t number) {
   return LLVMConstInt(state->word, number, 0);
@@ -161,11 +167,10 @@ static LLVMValueRef cod_llvm_runtime_call(cod_llvm_construction *state, const ch
   return LLVMBuildCall2(state->session->builder, type, function, arguments, count, "");
 }
 
-static void cod_llvm_release_exception(cod_llvm_construction *state, uint64_t slot) {
+static void cod_llvm_dispose_exception(cod_llvm_construction *state, LLVMValueRef owner) {
+  if (!owner) return;
   LLVMBuilderRef builder = state->session->builder;
   LLVMContextRef context = state->session->context;
-  LLVMValueRef owner = cod_llvm_read_address(state, slot);
-  cod_llvm_write_word(state, slot, cod_llvm_word(state, 0));
   LLVMBasicBlockRef dispose = LLVMAppendBasicBlockInContext(context, state->current, "exception.dispose");
   LLVMBasicBlockRef done = LLVMAppendBasicBlockInContext(context, state->current, "exception.disposed");
   LLVMBuildCondBr(builder, LLVMBuildIsNotNull(builder, owner, ""), dispose, done);
@@ -176,6 +181,12 @@ static void cod_llvm_release_exception(cod_llvm_construction *state, uint64_t sl
                         types, args, 1);
   LLVMBuildBr(builder, done);
   LLVMPositionBuilderAtEnd(builder, done);
+}
+
+static void cod_llvm_release_exception(cod_llvm_construction *state, uint64_t slot) {
+  LLVMValueRef owner = cod_llvm_read_address(state, slot);
+  cod_llvm_write_word(state, slot, cod_llvm_word(state, 0));
+  cod_llvm_dispose_exception(state, owner);
 }
 
 static void cod_llvm_supply_exception_site(cod_llvm_construction *state);
@@ -262,7 +273,8 @@ static void cod_llvm_supply_exception_site(cod_llvm_construction *state) {
   LLVMBasicBlockRef current = LLVMGetInsertBlock(builder);
   LLVMPositionBuilderAtEnd(builder, LLVMAppendBasicBlockInContext(state->session->context, function, ""));
   LLVMBuildRet(builder, LLVMConstNull(state->pointer));
-  LLVMPositionBuilderAtEnd(builder, current);
+  if (current) LLVMPositionBuilderAtEnd(builder, current);
+  else LLVMClearInsertionPosition(builder);
 }
 
 static inline bool cod_llvm_local_block(cod_llvm_construction *state, uint64_t index) {
@@ -282,8 +294,28 @@ static inline void cod_llvm_print_word(cod_llvm_construction *state, uint64_t in
   LLVMBuildCall2(session->builder, LLVMGlobalGetValueType(state->print), state->print, args, 2, "");
 }
 
+static void cod_llvm_finish_exception_history(cod_llvm_construction *state) {
+  cod_llvm_runtime_call(state, "cod_lang_exception_finish",
+      LLVMVoidTypeInContext(state->session->context), NULL, NULL, 0);
+}
+
+static void cod_llvm_finish_failure(cod_llvm_construction *state, LLVMValueRef owner, bool terminal) {
+  LLVMContextRef context = state->session->context;
+  LLVMBuilderRef builder = state->session->builder;
+  LLVMTypeRef status_type = LLVMInt32TypeInContext(context);
+  LLVMValueRef status = LLVMConstInt(status_type, 70, false);
+  cod_llvm_dispose_exception(state, owner);
+  if (terminal) {
+    cod_llvm_finish_exception_history(state);
+    cod_llvm_runtime_call(state, "exit", LLVMVoidTypeInContext(context), &status_type, &status, 1);
+    LLVMBuildUnreachable(builder);
+  } else {
+    LLVMBuildRet(builder, status);
+  }
+}
+
 static void cod_llvm_report_failure(cod_llvm_construction *state, LLVMValueRef printer,
-    LLVMValueRef category, LLVMValueRef offset) {
+    LLVMValueRef category, LLVMValueRef offset, LLVMValueRef owner, bool terminal) {
   LLVMBuilderRef builder = state->session->builder;
   LLVMTypeRef i32 = LLVMInt32TypeInContext(state->session->context);
   const char *const fault_formats[COD_LLVM_FAULT_COUNT][2] = {
@@ -310,12 +342,11 @@ static void cod_llvm_report_failure(cod_llvm_construction *state, LLVMValueRef p
   }
   LLVMValueRef args[] = {LLVMConstInt(i32, 2, 0), format, offset ? offset : category, category};
   LLVMBuildCall2(builder, LLVMGlobalGetValueType(printer), printer, args, offset ? 4 : 3, "");
-  if (state->owned_outcomes) cod_llvm_release_exception(state, COD_LLVM_PENDING_EXCEPTION_OWNER);
-  LLVMBuildRet(builder, LLVMConstInt(i32, 70, 0));
+  cod_llvm_finish_failure(state, owner, terminal);
 }
 
 static void cod_llvm_report_unit_failure(cod_llvm_construction *state, LLVMValueRef printer,
-    LLVMValueRef category, LLVMValueRef site) {
+    LLVMValueRef category, LLVMValueRef site, LLVMValueRef owner, bool terminal) {
   cod_llvm_session *session = state->session;
   LLVMBuilderRef builder = session->builder;
   LLVMBasicBlockRef located = LLVMAppendBasicBlockInContext(session->context, state->current, "failure.located");
@@ -324,7 +355,7 @@ static void cod_llvm_report_unit_failure(cod_llvm_construction *state, LLVMValue
   LLVMValueRef bounded = LLVMBuildICmp(builder, LLVMIntULT, site, cod_llvm_word(state, state->site_limit), "");
   LLVMBuildCondBr(builder, LLVMBuildAnd(builder, present, bounded, ""), located, unlocated);
   LLVMPositionBuilderAtEnd(builder, unlocated);
-  cod_llvm_report_failure(state, printer, category, NULL);
+  cod_llvm_report_failure(state, printer, category, NULL, owner, terminal);
 
   LLVMPositionBuilderAtEnd(builder, located);
   LLVMValueRef name = LLVMBuildGlobalStringPtr(builder, state->units[0].source_name, "");
@@ -342,7 +373,7 @@ static void cod_llvm_report_unit_failure(cod_llvm_construction *state, LLVMValue
   LLVMValueRef prefix = LLVMBuildGlobalStringPtr(builder, "%s: ", "");
   LLVMValueRef args[] = {LLVMConstInt(i32, 2, 0), prefix, name};
   LLVMBuildCall2(builder, LLVMGlobalGetValueType(printer), printer, args, 3, "");
-  cod_llvm_report_failure(state, printer, category, LLVMBuildSub(builder, site, base, ""));
+  cod_llvm_report_failure(state, printer, category, LLVMBuildSub(builder, site, base, ""), owner, terminal);
 }
 
 static LLVMValueRef cod_llvm_raw_name(cod_llvm_construction *state, cod_llvm_literal_spelling name) {
@@ -357,7 +388,7 @@ static LLVMValueRef cod_llvm_raw_name(cod_llvm_construction *state, cod_llvm_lit
 }
 
 static void cod_llvm_report_named_failure(cod_llvm_construction *state, LLVMValueRef printer,
-    LLVMValueRef category, LLVMValueRef site) {
+    LLVMValueRef category, LLVMValueRef site, LLVMValueRef owner, bool terminal) {
   if (!state->exception_name_count) return;
   cod_llvm_session *session = state->session;
   LLVMBuilderRef builder = session->builder;
@@ -381,9 +412,20 @@ static void cod_llvm_report_named_failure(cod_llvm_construction *state, LLVMValu
   LLVMValueRef format = LLVMBuildGlobalStringPtr(builder, "%s: byte %" PRIu64 ": unhandled CoD exception %s\n", "");
   LLVMValueRef args[] = {LLVMConstInt(i32, 2, 0), format, source, offset, name};
   LLVMBuildCall2(builder, LLVMGlobalGetValueType(printer), printer, args, 5, "");
-  cod_llvm_release_exception(state, COD_LLVM_PENDING_EXCEPTION_OWNER);
-  LLVMBuildRet(builder, LLVMConstInt(i32, 70, 0));
+  cod_llvm_finish_failure(state, owner, terminal);
   LLVMPositionBuilderAtEnd(builder, unnamed);
+}
+
+static void cod_llvm_report_uncaught(cod_llvm_construction *state, LLVMValueRef category,
+    LLVMValueRef site, LLVMValueRef owner, bool terminal) {
+  cod_llvm_session *session = state->session;
+  LLVMTypeRef status = LLVMInt32TypeInContext(session->context);
+  LLVMTypeRef params[] = {status, state->pointer};
+  LLVMValueRef printer = LLVMGetNamedFunction(session->module, "dprintf");
+  if (!printer) printer = LLVMAddFunction(session->module, "dprintf", LLVMFunctionType(status, params, 2, true));
+  cod_llvm_report_named_failure(state, printer, category, site, owner, terminal);
+  if (state->unit_count == 1) cod_llvm_report_failure(state, printer, category, site, owner, terminal);
+  else cod_llvm_report_unit_failure(state, printer, category, site, owner, terminal);
 }
 
 static void cod_llvm_finish_program(cod_llvm_construction *state, uint64_t category_slot, uint64_t site_slot) {
@@ -396,16 +438,17 @@ static void cod_llvm_finish_program(cod_llvm_construction *state, uint64_t categ
   LLVMValueRef normal = LLVMBuildICmp(builder, LLVMIntEQ, category, cod_llvm_word(state, 0), "");
   LLVMBuildCondBr(builder, normal, success, failure);
   LLVMPositionBuilderAtEnd(builder, success);
+  if (state->entry_active) {
+    LLVMBuildStore(builder, LLVMConstNull(LLVMInt1TypeInContext(session->context)), state->entry_active);
+    cod_llvm_finish_exception_history(state);
+  }
   LLVMBuildRet(builder, LLVMConstInt(i32, 0, 0));
 
   LLVMPositionBuilderAtEnd(builder, failure);
-  LLVMTypeRef params[] = {i32, state->pointer};
-  LLVMValueRef printer = LLVMGetNamedFunction(session->module, "dprintf");
-  if (!printer) printer = LLVMAddFunction(session->module, "dprintf", LLVMFunctionType(i32, params, 2, 1));
   LLVMValueRef site = cod_llvm_read_word(state, site_slot);
-  cod_llvm_report_named_failure(state, printer, category, site);
-  if (state->unit_count == 1) cod_llvm_report_failure(state, printer, category, site);
-  else cod_llvm_report_unit_failure(state, printer, category, site);
+  LLVMValueRef owner = state->owned_outcomes
+      ? cod_llvm_read_address(state, COD_LLVM_PENDING_EXCEPTION_OWNER) : NULL;
+  cod_llvm_report_uncaught(state, category, site, owner, false);
 }
 
 static inline bool cod_llvm_checked_arithmetic(cod_llvm_construction *state, cod_llvm_command command) {
@@ -546,6 +589,122 @@ static LLVMValueRef cod_llvm_native_adapter(cod_llvm_construction *state, uint64
   else if (LLVMGlobalGetValueType(function) != signature) function = NULL;
   free(symbol);
   return function;
+}
+
+typedef struct cod_llvm_entry_shape {
+  unsigned inputs, arity;
+  uint64_t result_width;
+} cod_llvm_entry_shape;
+
+static bool cod_llvm_entry_signature(const cod_llvm_command_unit *unit, size_t start,
+    cod_llvm_command entry, cod_llvm_entry_shape *shape) {
+  const uint64_t width = entry.d % 16, owners = entry.d / 16;
+  if (entry.c > unit->count - start - 1 || entry.c > UINT_MAX || owners > UINT_MAX - entry.c ||
+      (width && (entry.c + owners == UINT_MAX || (width != 1 && width != 4 && width != 8)))) return false;
+  *shape = (cod_llvm_entry_shape){
+    .inputs = (unsigned)entry.c, .arity = (unsigned)(entry.c + owners + (width != 0)), .result_width = width
+  };
+  return true;
+}
+
+static LLVMValueRef cod_llvm_entry_failure(cod_llvm_construction *state) {
+  if (state->entry_failure) return state->entry_failure;
+  LLVMContextRef context = state->session->context;
+  LLVMBuilderRef builder = state->session->builder;
+  LLVMTypeRef result = LLVMVoidTypeInContext(context);
+  LLVMTypeRef types[] = {state->word, state->word, state->pointer};
+  LLVMValueRef function = LLVMAddFunction(state->session->module, "cod.entry.failure",
+      LLVMFunctionType(result, types, 3, false));
+  LLVMSetLinkage(function, LLVMInternalLinkage);
+  state->entry_failure = function;
+  state->current = function;
+  LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(context, function, "entry");
+  LLVMBasicBlockRef exception = LLVMAppendBasicBlockInContext(context, function, "exception");
+  LLVMBasicBlockRef transfer = LLVMAppendBasicBlockInContext(context, function, "transfer");
+  LLVMValueRef category = LLVMGetParam(function, 0);
+  LLVMValueRef site = LLVMGetParam(function, 1);
+  LLVMValueRef owner = state->owned_outcomes ? LLVMGetParam(function, 2) : NULL;
+  LLVMPositionBuilderAtEnd(builder, entry);
+  LLVMBuildCondBr(builder, LLVMBuildIsNotNull(builder, category, ""), exception, transfer);
+  LLVMPositionBuilderAtEnd(builder, exception);
+  cod_llvm_report_uncaught(state, category, site, owner, true);
+  LLVMPositionBuilderAtEnd(builder, transfer);
+  cod_llvm_dispose_exception(state, owner);
+  LLVMValueRef message = LLVMBuildGlobalStringPtr(builder, "protected completion escaped its supplying call", "");
+  cod_llvm_runtime_call(state, "cod_lang_fail", result, &state->pointer, &message, 1);
+  LLVMBuildUnreachable(builder);
+  return function;
+}
+
+static bool cod_llvm_build_entry(cod_llvm_construction *state, size_t start, cod_llvm_command entry,
+    cod_llvm_entry_shape shape) {
+  const cod_llvm_command_unit *unit = &state->units[state->unit_index];
+  if (entry.b >= state->function_count) return false;
+  const cod_llvm_function *body = &state->functions[entry.b];
+  if (!body->value || body->unit != state->unit_index || body->here_entry ||
+      LLVMGetReturnType(LLVMGlobalGetValueType(body->value)) != state->result ||
+      LLVMCountParams(body->value) != shape.inputs) return false;
+  for (unsigned i = 0; i < shape.inputs; ++i) {
+    const cod_llvm_command input = cod_llvm_word_record(unit->records, start + 1 + i);
+    if (input.opcode != COD_LLVM_NATIVE_ENTRY_PARAMETER || input.b || input.c || input.d) return false;
+    LLVMTypeRef type = input.a ? cod_llvm_native_scalar(state, input.a) : state->pointer;
+    if (!type) return false;
+    state->native_parameters[i] = type;
+  }
+  for (unsigned i = shape.inputs; i < shape.arity; ++i) state->native_parameters[i] = state->pointer;
+  LLVMContextRef context = state->session->context;
+  LLVMBuilderRef builder = state->session->builder;
+  LLVMValueRef bridge = cod_llvm_native_adapter(state, entry.a, "_entry_body", LLVMVoidTypeInContext(context),
+      state->native_parameters, shape.arity);
+  if (!bridge || LLVMCountBasicBlocks(bridge)) return false;
+  const unsigned zext = LLVMGetEnumAttributeKindForName("zeroext", sizeof("zeroext") - 1);
+  LLVMValueRef failure = cod_llvm_entry_failure(state);
+  LLVMBasicBlockRef start_block = LLVMAppendBasicBlockInContext(context, bridge, "entry");
+  LLVMBasicBlockRef completed = LLVMAppendBasicBlockInContext(context, bridge, "completed");
+  LLVMBasicBlockRef escaped = LLVMAppendBasicBlockInContext(context, bridge, "escaped");
+  LLVMBasicBlockRef finish = LLVMAppendBasicBlockInContext(context, bridge, "finish.history");
+  LLVMBasicBlockRef returned = LLVMAppendBasicBlockInContext(context, bridge, "returned");
+  LLVMPositionBuilderAtEnd(builder, start_block);
+  LLVMTypeRef flag = LLVMInt1TypeInContext(context);
+  LLVMValueRef nested = LLVMBuildLoad2(builder, flag, state->entry_active, "");
+  LLVMBuildStore(builder, LLVMConstInt(flag, 1, false), state->entry_active);
+  for (unsigned i = 0; i < shape.inputs; ++i) {
+    LLVMValueRef input = LLVMGetParam(bridge, i);
+    LLVMTypeRef type = state->native_parameters[i];
+    if (type == LLVMInt8TypeInContext(context))
+      LLVMAddAttributeAtIndex(bridge, i + 1, LLVMCreateEnumAttribute(context, zext, 0));
+    state->arguments[i] = type == state->pointer ? LLVMBuildPtrToInt(builder, input, state->word, "")
+        : type == state->word ? input : LLVMBuildZExt(builder, input, state->word, "");
+  }
+  LLVMValueRef outcome = LLVMBuildCall2(builder, LLVMGlobalGetValueType(body->value), body->value,
+      state->arguments, shape.inputs, "");
+  LLVMValueRef category = LLVMBuildExtractValue(builder, outcome, 1, "");
+  LLVMValueRef target = LLVMBuildExtractValue(builder, outcome, 3, "");
+  LLVMValueRef abrupt = LLVMBuildOr(builder, LLVMBuildIsNotNull(builder, category, ""),
+      LLVMBuildIsNotNull(builder, target, ""), "");
+  LLVMBuildCondBr(builder, abrupt, escaped, completed);
+  LLVMPositionBuilderAtEnd(builder, escaped);
+  LLVMValueRef failure_args[] = {
+    category, LLVMBuildExtractValue(builder, outcome, 2, ""),
+    state->owned_outcomes ? LLVMBuildExtractValue(builder, outcome, 4, "") : LLVMConstNull(state->pointer)
+  };
+  LLVMBuildCall2(builder, LLVMGlobalGetValueType(failure), failure, failure_args, 3, "");
+  LLVMBuildUnreachable(builder);
+  LLVMPositionBuilderAtEnd(builder, completed);
+  if (shape.result_width) {
+    LLVMValueRef value = LLVMBuildExtractValue(builder, outcome, 0, "");
+    LLVMTypeRef type = cod_llvm_native_scalar(state, shape.result_width);
+    if (type != state->word) value = LLVMBuildTrunc(builder, value, type, "");
+    LLVMBuildStore(builder, value, LLVMGetParam(bridge, shape.arity - 1));
+  }
+  LLVMBuildStore(builder, nested, state->entry_active);
+  LLVMBuildCondBr(builder, nested, returned, finish);
+  LLVMPositionBuilderAtEnd(builder, finish);
+  cod_llvm_finish_exception_history(state);
+  LLVMBuildBr(builder, returned);
+  LLVMPositionBuilderAtEnd(builder, returned);
+  LLVMBuildRetVoid(builder);
+  return true;
 }
 
 static bool cod_llvm_native_argument(cod_llvm_construction *state, cod_llvm_command command) {
@@ -808,7 +967,8 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
     } else if (command.opcode != COD_LLVM_ARGUMENT &&
                command.opcode != COD_LLVM_INVOKE && command.opcode != COD_LLVM_INVOKE_HERE) return false;
   }
-  if (command.opcode == COD_LLVM_DECLARE || command.opcode == COD_LLVM_EXCEPTION_NAME) return true;
+  if (command.opcode == COD_LLVM_DECLARE || command.opcode == COD_LLVM_EXCEPTION_NAME ||
+      command.opcode == COD_LLVM_NATIVE_ENTRY || command.opcode == COD_LLVM_NATIVE_ENTRY_PARAMETER) return true;
   if (command.opcode == COD_LLVM_BEGIN) {
     if (a >= state->function_count) return false;
     cod_llvm_function *function = &state->functions[a];
@@ -827,6 +987,9 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
     LLVMPositionBuilderAtEnd(builder, state->blocks[a]);
     if (state->owned_outcomes && state->blocks[a] == state->entry)
       cod_llvm_write_word(state, COD_LLVM_PENDING_EXCEPTION_OWNER, cod_llvm_word(state, 0));
+    if (state->entry_active && state->current == state->program && state->blocks[a] == state->entry)
+      LLVMBuildStore(builder, LLVMConstInt(LLVMInt1TypeInContext(state->session->context), 1, false),
+          state->entry_active);
     return true;
   }
   LLVMBasicBlockRef current = LLVMGetInsertBlock(builder);
@@ -1159,17 +1322,11 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
   }
 }
 
-static inline cod_llvm_command cod_llvm_word_record(const void *records, size_t index) {
-  cod_llvm_command command;
-  memcpy(&command, (const unsigned char *)records + index * sizeof(command), sizeof(command));
-  return command;
-}
-
 typedef struct cod_llvm_limits {
   size_t labels, slots, exception_names;
   unsigned arity;
   uint64_t site_limit;
-  bool owned_outcomes, native_calls;
+  bool owned_outcomes, native_calls, native_entries;
 } cod_llvm_limits;
 
 static bool cod_llvm_measure_units(const cod_llvm_command_unit *units, size_t count, cod_llvm_limits *limits) {
@@ -1190,6 +1347,15 @@ static bool cod_llvm_measure_units(const cod_llvm_command_unit *units, size_t co
     unsigned arguments = 0;
     for (size_t i = 0; i < unit->count; ++i) {
       const cod_llvm_command command = cod_llvm_word_record(unit->records, i);
+      if (command.opcode == COD_LLVM_NATIVE_ENTRY) {
+        cod_llvm_entry_shape shape;
+        if (arguments || !cod_llvm_entry_signature(unit, i, command, &shape)) return false;
+        limits->native_entries = true;
+        if (shape.arity > limits->arity) limits->arity = shape.arity;
+        i += shape.inputs;
+        continue;
+      }
+      if (command.opcode == COD_LLVM_NATIVE_ENTRY_PARAMETER) return false;
       if (command.opcode == COD_LLVM_NATIVE_ARGUMENT) {
         if (arguments == UINT_MAX) return false;
         ++arguments;
@@ -1261,7 +1427,7 @@ static bool cod_llvm_finish_exception_names(cod_llvm_construction *state) {
   return true;
 }
 
-static bool cod_llvm_declare_functions(cod_llvm_construction *state) {
+static bool cod_llvm_declare_functions(cod_llvm_construction *state, bool native_entries) {
   cod_llvm_session *session = state->session;
   bool entry_declared = false;
   uint64_t site_base = state->site_base;
@@ -1284,13 +1450,36 @@ static bool cod_llvm_declare_functions(cod_llvm_construction *state) {
       snprintf(name, sizeof(name), "cod.proc.%" PRIu64, command.a);
       LLVMValueRef function = LLVMAddFunction(session->module, entry ? "main" : name, signature);
       if (!entry) LLVMSetLinkage(function, LLVMInternalLinkage);
+      else state->program = function;
       state->functions[command.a] = (cod_llvm_function){.value = function, .unit = u, .here_entry = here_entry};
       ++state->functions_to_begin;
       entry_declared = entry_declared || entry;
     }
     if (state->unit_count > 1) site_base += unit->source_size + UINT64_C(1);
   }
-  return entry_declared && cod_llvm_finish_exception_names(state);
+  return (entry_declared || native_entries) && cod_llvm_finish_exception_names(state);
+}
+
+static bool cod_llvm_build_entries(cod_llvm_construction *state) {
+  cod_llvm_supply_exception_site(state);
+  LLVMContextRef context = state->session->context;
+  LLVMTypeRef type = LLVMInt1TypeInContext(context);
+  state->entry_active = LLVMAddGlobal(state->session->module, type, "cod.entry.active");
+  LLVMSetInitializer(state->entry_active, LLVMConstNull(type));
+  LLVMSetLinkage(state->entry_active, LLVMInternalLinkage);
+  LLVMSetThreadLocalMode(state->entry_active, LLVMGeneralDynamicTLSModel);
+  for (state->unit_index = 0; state->unit_index < state->unit_count; ++state->unit_index) {
+    const cod_llvm_command_unit *unit = &state->units[state->unit_index];
+    for (size_t i = 0; i < unit->count; ++i) {
+      const cod_llvm_command command = cod_llvm_word_record(unit->records, i);
+      if (command.opcode != COD_LLVM_NATIVE_ENTRY) continue;
+      cod_llvm_entry_shape shape;
+      if (!cod_llvm_entry_signature(unit, i, command, &shape) ||
+          !cod_llvm_build_entry(state, i, command, shape)) return false;
+      i += shape.inputs;
+    }
+  }
+  return true;
 }
 
 static bool cod_llvm_build_unit(cod_llvm_construction *state) {
@@ -1341,7 +1530,7 @@ bool cod_llvm_construct_units(cod_llvm_session *session, const cod_llvm_command_
   state.word_parameters = calloc(limits.arity, sizeof(*state.word_parameters));
   bool success = false;
   if (!state.functions || !state.blocks || !state.slots || !state.arguments || !state.word_parameters) goto done;
-  if (limits.native_calls) {
+  if (limits.native_calls || limits.native_entries) {
     state.native_parameters = calloc(limits.arity, sizeof(*state.native_parameters));
     if (!state.native_parameters) goto done;
   }
@@ -1350,7 +1539,8 @@ bool cod_llvm_construct_units(cod_llvm_session *session, const cod_llvm_command_
     if (!state.exception_names) goto done;
   }
   for (unsigned i = 0; i < limits.arity; ++i) state.word_parameters[i] = state.word;
-  if (!cod_llvm_declare_functions(&state)) goto done;
+  if (!cod_llvm_declare_functions(&state, limits.native_entries) ||
+      (limits.native_entries && !cod_llvm_build_entries(&state))) goto done;
   for (state.unit_index = 0; state.unit_index < unit_count; ++state.unit_index) {
     if (!cod_llvm_build_unit(&state)) goto done;
     if (unit_count > 1) state.site_base += units[state.unit_index].source_size + UINT64_C(1);

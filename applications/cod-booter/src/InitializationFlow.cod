@@ -2,7 +2,7 @@ using "./ParserStorage.cod" no_node;
 using "./NativeCommands.cod" {
     NativeCommands, NativePlan, initialization_access, place_address, load_target, store_target,
     copy_word, position_block, word_constant, jump, branch_equal, branch_catchable,
-    begin_function, declare_function, return_outcome, finish_program, write_flow_flag,
+    begin_function, declare_function, native_entry, native_entry_parameter, return_outcome, finish_program, write_flow_flag,
     branch_on_flow_flag, unbind_local, bind_local, use_local, require_initialized_place,
     copy_completion, pending_category,
 };
@@ -123,7 +123,7 @@ export func extract_initialization_flow(
             activation <- at;
             (entries[at] <- b):void
         } else {
-            if (opcode != declare_function()) {
+            if (opcode != declare_function() && opcode != native_entry() && opcode != native_entry_parameter()) {
                 if (activation == no_node()) return false;
                 operations[at].activation <- activation;
                 if (opcode == position_block()) {

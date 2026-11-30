@@ -288,6 +288,8 @@ The first generated boundary serves the indexed source, scratch and LLVM operati
 
 **Direction of a checked declaration.** For both `func "C"` and `proc "C"`, a bodyless declaration selects a C-provided operation and a declaration with a CoD body defines an entry callable through its generated adapter. The entry must meet the declared callable kind and the checked requirements of its CoD body. Ordinary module lookup resolves the declaration and signature, and the generator diagnoses conflicting definitions of the same boundary identity. An unmarked CoD declaration or module export alone has no C linkage. A bodyless constructor named for a `handle type` declares its admitted arguments and failures. The generator also emits one disposal hook per owning CType for the provider to implement.
 
+The booter object command emits a bridge for a checked C entry with independent scalar inputs or borrowed handles and immutable text. It delivers a scalar or nominal enum result after the private CoD activation finishes cleanup. The generated adapter still validates loans and enum values and owns any text snapshot. Entries in one artifact share thread-local crossing state, so reentry preserves the outer execution's exception history. An escaping failure takes the terminal diagnostic path. An entry-only artifact can link to the native launcher's main, and an entry with ordinary top-level execution still provides a CoD main.
+
 ```cod
 handle type PathOwner;
 handle type Path in PathOwner;

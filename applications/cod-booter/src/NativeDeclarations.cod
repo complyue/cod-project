@@ -7287,7 +7287,7 @@ func stage_text_writer_family(names:const NameBindings in B, work:const NameWork
 export func has_object_native_interface(names:const NameBindings in B, selected:const SelectedExports in E,
     used:UInt64) -> bool where {const owner B, const owner E} {
     for (at in 0u64 .. used) {
-        if (names[at].kind == c_operation() || names[at].kind == c_handle_type() ||
+        if (names[at].kind == c_operation() || names[at].kind == c_entry() || names[at].kind == c_handle_type() ||
             names[at].kind == handle_binding()) return true;
         if (names[at].kind == ordinary_selection() && names[at].declaration < used &&
             selected[names[at].declaration].kind == callable_export() &&
@@ -7306,15 +7306,17 @@ export func stage_object_native_interfaces(nodes:const ExprNodes in N, names:con
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
     };
     val count <- start;
+    val form <- InvalidCallable;
     for (at in 0u64 .. used) {
         if (inspect_declaration(nodes, revision, used, at, declaration) == HandleTypeDeclaration) {
             count <- stage_handle_interface(nodes, names, selected, work, contracts, count, module, at, used, revision);
             if (count == no_node()) return no_node()
         } else {
-            if (names[at].kind == c_operation() &&
-                inspect_callable(nodes, revision, used, at, callable) == CProvider) {
+            form <- inspect_callable(nodes, revision, used, at, callable);
+            if ((form == CProvider && names[at].kind == c_operation()) ||
+                (form == CEntry && names[at].kind == c_entry())) {
                 count <- stage_interface(nodes, names, selected, work, contracts, count, module,
-                    at, at, c_operation(), no_node(), NoArrayRead, NoSourceWriter, false, false, false, used, revision);
+                    at, at, names[at].kind, no_node(), NoArrayRead, NoSourceWriter, false, false, false, used, revision);
                 if (count == no_node()) return no_node()
             }
         }

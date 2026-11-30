@@ -33,7 +33,8 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_BUILDER_CREATE, COD_LLVM_BUILDER_APPEND, COD_LLVM_TEXT_SLICE,
   COD_LLVM_REFERENCE_SYMBOL_ADDRESS, COD_LLVM_ARRAY_DATA,
   COD_LLVM_REGION_ACQUIRE, COD_LLVM_REGION_RESERVE, COD_LLVM_REGION_ADDRESS, COD_LLVM_REGION_RELEASE,
-  COD_LLVM_REGION_LOCATOR, COD_LLVM_BORROW_WORD_SLOT
+  COD_LLVM_REGION_LOCATOR, COD_LLVM_BORROW_WORD_SLOT,
+  COD_LLVM_NATIVE_ENTRY, COD_LLVM_NATIVE_ENTRY_PARAMETER
 } cod_llvm_command_kind;
 
 /* TEXT_ALLOCATE.d selects the input layout (0 for String, 1 for builder).
@@ -61,6 +62,11 @@ typedef enum cod_llvm_command_kind {
 
 /* BORROW_WORD_SLOT binds a previously unused slot a to the live address in
    slot b. The command belongs to the entry block, before any use of slot a. */
+
+/* NATIVE_ENTRY names an adapter body in literal a, selects private function b,
+   and describes c written inputs followed by d / 16 owner activation pointers
+   and an optional result pointer of width d % 16. Its next c rows are
+   NATIVE_ENTRY_PARAMETER, with a holding the input width (0 for a pointer). */
 
 /* DECLARE.d distinguishes an outlined here entry, whose first parameter is
    the address of a borrowed descriptor. HERE_ENTRY writes that outline's
