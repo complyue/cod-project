@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Call imported object writers with a writable sum loan
+
+<a id="k-booter-object-imported-sum-writer-20261130"></a>
+**K-BOOTER-OBJECT-IMPORTED-SUM-WRITER-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/2be20bac95144d1f48fbc211eda3ab2199b9aeb9) publishes writable finite-bits sum formals for checked ordinary object calls. The fixed import's trailing sum formal gives the caller's field projection its place demand. The ordinary call checks the prepared target's nominal type, access and actual owner. The linked renamed call prints 1, 1, 8, 0, 0, 4 and 17. It distinguishes successful delivery, bounds failure in the writer and bounds failure during preparation, with the adjacent row unchanged. Readonly and same-shaped different nominal inputs reject and preserve prior objects. The modified declaration module and its formatting consumer pass declaration checking. The full object probe with the enlarged diagnostic graph passes the actual `complete_text_receiver` call and preserves its output at `NativeSourceUse.cod:11:12`, where `with_source` forwards its here formal to the C provider.
+
 ## 2026-11-30 — Lend writable indexed fields to ordinary object calls
 
 <a id="k-booter-object-indexed-field-loan-20261130"></a>
