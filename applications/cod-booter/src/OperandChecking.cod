@@ -8477,7 +8477,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     receiver, field, receipt, arm, record, sum)
             };
             StoredArrayElementReference { val input <-, val readonly <-, } -> {
-                if (!source_only || input >= at) return unsupported_product_layout();
+                if (input >= at || (!source_only && facts[input].c_record_storage)) return unsupported_product_layout();
                 if (facts[input].kind == never_result()) { copy_fact(facts, at, input); return 0u8 };
                 if (facts[input].kind != source_product_loan() || !facts[input].checks_array_bounds ||
                     facts[input].selection != input || facts[input].target_presence != present_target() ||

@@ -153,7 +153,7 @@ export data ExprPayload =
     | AnnotatedBinding { name:NodeId, annotation:NodeId, readonly:bool, colon:UInt64, }
     | OwnerQualifiedType { target:NodeId, declared_owner:NodeId, anchor:UInt64, }
     | Formal {
-        previous:NodeLink, binding:NodeId, mode:FormalMode, binding_const:bool, variadic_at:UInt64,
+        previous:NodeLink, binding:NodeId, mode:FormalMode, binding_const:bool, field:bool, variadic_at:UInt64,
       }
     | HereFormal { previous:NodeLink, signature:NodeId, }
     | OwnerConstraint { previous:NodeLink, declared_owner:NodeId, readonly:bool, }

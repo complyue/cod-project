@@ -154,6 +154,7 @@ export func parse_parameter(source:const SourceBytes in S, tokens:const Tokens i
         binding <- make NodeId { revision <- result.revision; index <- binding; };
         mode <- kind;
         binding_const <- binding_const;
+        field <- field;
         variadic_at <- suffix;
     });
     return result.diagnostic == 0u8;
