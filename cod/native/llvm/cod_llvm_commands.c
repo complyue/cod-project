@@ -1,6 +1,7 @@
 #include "../../lang_llvm_commands_c.h"
 #include "../../lang_text_literal.h"
 #include "../../lang_intrinsic_catalog.h"
+#include "../../runtime/cod_lang_runtime.h"
 
 #include <inttypes.h>
 #include <limits.h>
@@ -851,6 +852,24 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       LLVMValueRef address = LLVMBuildGEP2(builder, byte, data, &index, 1, "");
       LLVMValueRef value = LLVMBuildLoad2(builder, byte, address, "");
       cod_llvm_write_word(state, a, LLVMBuildZExt(builder, value, state->word, ""));
+      return true;
+    }
+    case COD_LLVM_TEXT_SLICE: {
+      if (a >= slots || b >= slots || c >= slots || d >= slots || a == c) return false;
+      cod_llvm_supply_exception_site(state);
+      LLVMTypeRef integer = LLVMInt32TypeInContext(state->session->context);
+      LLVMTypeRef types[] = {state->pointer, state->pointer, state->word, state->word, state->pointer};
+      LLVMValueRef result = cod_llvm_allocate_words(state, 1);
+      LLVMBuildStore(builder, LLVMConstNull(state->pointer), result);
+      LLVMValueRef args[] = {
+        cod_llvm_read_address(state, a), cod_llvm_read_address(state, b),
+        cod_llvm_read_word(state, c), cod_llvm_read_word(state, d), result
+      };
+      LLVMValueRef status = cod_llvm_runtime_call(state, "cod_lang_lexical_text_slice", integer, types, args, 5);
+      LLVMValueRef invalid = LLVMBuildICmp(builder, LLVMIntEQ, status, LLVMConstInt(integer, COD_TEXT_SLICE_INVALID, 0), "");
+      LLVMValueRef text = LLVMBuildLoad2(builder, state->pointer, result, "");
+      cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, text, state->word, ""));
+      cod_llvm_write_word(state, c, LLVMBuildZExt(builder, invalid, state->word, ""));
       return true;
     }
     case COD_LLVM_TEXT_CONTAINS_NUL: {

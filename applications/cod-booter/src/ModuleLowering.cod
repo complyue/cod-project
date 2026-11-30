@@ -96,7 +96,8 @@ using "./CompletionChecking.cod" {
 };
 using "./ModuleExports.cod" {
     exception_root_identity, null_pointer_identity, missing_return_identity, unexpected_case_identity,
-    out_of_memory_identity, index_out_of_bounds_identity, type_assertion_failed_identity, assertion_failed_identity, text_byte_export, builder_append_export,
+    out_of_memory_identity, index_out_of_bounds_identity, type_assertion_failed_identity, assertion_failed_identity,
+    text_byte_export, text_slice_export, builder_append_export,
 };
 using "./NativeCommands.cod" {
     NativeCommands, reserve_command_stage, NativePlan, declare_function, begin_function, position_block, jump,
@@ -108,7 +109,8 @@ using "./NativeCommands.cod" {
     checked_u32_add, checked_u32_subtract, checked_u32_multiply, checked_u32_divide, checked_u32_remainder,
     return_outcome, finish_program, returned_word, pending_category, pending_site, call_category,
     call_site, arithmetic_fault, slot, reservation_tag, allocate_words, offset_address, initialization_access,
-    text_literal, text_size, text_byte, text_contains_nul, text_allocate, text_release, create_builder, append_builder_piece,
+    text_literal, text_size, text_byte, text_slice, text_contains_nul, text_allocate, text_release,
+    create_builder, append_builder_piece,
     lexical_extent, advance_words,
     require_initialized_place, copy_completion, source_site, here_entry, invoke_here, pending_target, call_target,
     acquire_exception, exception_root, store_exception_field, load_exception_field, move_exception, release_exception,
@@ -916,10 +918,10 @@ func guard_word(code:NativeCommands in C, plan:NativePlan in P, state:LoweringSt
     position(code, plan, state, ready);
 }
 
-func lower_text_intrinsic(links:const NameWork in L, facts:const OperandFacts in F,
+func lower_text_intrinsic(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     at:UInt64, text:UInt64, first:UInt64, intrinsic_kind:UInt8) -> void
-    where {const owner L, const owner F, owner C, owner P, owner R} {
+    where {const owner N, const owner L, const owner F, owner C, owner P, owner R} {
     if (intrinsic_kind == builder_append_export()) {
         val piece <- links[text].next;
         val builder <- facts[piece].kind == source_builder_loan();
@@ -927,6 +929,16 @@ func lower_text_intrinsic(links:const NameWork in L, facts:const OperandFacts in
         command(code, plan, append_builder_piece(), ready, slot(text), slot(piece),
             if (builder) { 1u64 } else { 0u64 });
         guard_word(code, plan, state, ready, true, out_of_memory_identity(), first);
+        return
+    };
+    if (intrinsic_kind == text_slice_export()) {
+        val lower <- links[text].next;
+        val upper <- links[lower].next;
+        prepare_owner_address(nodes, facts, code, plan, facts[at].owner, slot(at),
+            state.syntax_revision, state.syntax_used);
+        command(code, plan, text_slice(), slot(at), slot(text), slot(lower), slot(upper));
+        guard_word(code, plan, state, slot(lower), false, type_assertion_failed_identity(), first);
+        guard_word(code, plan, state, slot(at), true, out_of_memory_identity(), first);
         return
     };
     if (intrinsic_kind != text_byte_export()) {
@@ -1133,7 +1145,7 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
     if (!state.live) return;
     val intrinsic_kind <- facts[at].text_intrinsic;
     if (intrinsic_kind != 0u8) {
-        lower_text_intrinsic(links, facts, code, plan, state, at, first_argument, first, intrinsic_kind);
+        lower_text_intrinsic(nodes, links, facts, code, plan, state, at, first_argument, first, intrinsic_kind);
         return;
     };
     invoke(nodes, links, facts, code, plan, at, first_argument, symbolic);

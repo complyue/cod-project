@@ -153,6 +153,7 @@ export func checked_u32_divide() -> UInt8 { return 68u8 }
 export func checked_u32_remainder() -> UInt8 { return 69u8 }
 export func create_builder() -> UInt8 { return 70u8 }
 export func append_builder_piece() -> UInt8 { return 71u8 }
+export func text_slice() -> UInt8 { return 72u8 }
 
 export func has_native_adapter_name(opcode:UInt8) -> bool {
     return opcode == native_call() || opcode == native_construct() || opcode == native_destroy() ||

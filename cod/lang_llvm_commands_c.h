@@ -30,13 +30,16 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_BYTE_DIVIDE, COD_LLVM_BYTE_REMAINDER,
   COD_LLVM_U32_ADD, COD_LLVM_U32_SUBTRACT, COD_LLVM_U32_MULTIPLY,
   COD_LLVM_U32_DIVIDE, COD_LLVM_U32_REMAINDER,
-  COD_LLVM_BUILDER_CREATE, COD_LLVM_BUILDER_APPEND
+  COD_LLVM_BUILDER_CREATE, COD_LLVM_BUILDER_APPEND, COD_LLVM_TEXT_SLICE
 } cod_llvm_command_kind;
 
 /* TEXT_ALLOCATE.d selects the input layout (0 for String, 1 for builder).
    BUILDER_CREATE.a receives the builder and b holds the allocation head address.
    BUILDER_APPEND.a receives success, b/c hold the builder and piece,
-   and d selects the piece layout as in TEXT_ALLOCATE. */
+   and d selects the piece layout as in TEXT_ALLOCATE.
+   TEXT_SLICE.a holds the allocation head address and receives the result
+   pointer (null on failure). Its b/c/d hold the text and the ordered
+   bounds. After the call c reports whether the range was invalid. */
 
 /* DECLARE.d distinguishes an outlined here entry, whose first parameter is
    the address of a borrowed descriptor. HERE_ENTRY writes that outline's

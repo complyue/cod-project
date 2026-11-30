@@ -5823,11 +5823,17 @@ export func prepare_object_array_operands(nodes:const ExprNodes in N, names:cons
 export func prepare_module_calls(nodes:const ExprNodes in N, names:const NameBindings in B,
                                    selected:const SelectedExports in E, contracts:const ModuleInterfaces in C, interface_count:UInt64,
                                    aggregate:const AggregateFacts in A, work:NameWork in W, views:SuppliedViews in V,
-                                   used:UInt64, revision:UInt64, report:NativeDeclarationResult in R) -> bool
+                                   used:UInt64, revision:UInt64, emit_object:bool, report:NativeDeclarationResult in R) -> bool
     where {const owner N, const owner B, const owner E, const owner C, const owner A, owner W, owner V, owner R} {
     if (used > intrinsic (len)(views)) {
         reject_declaration(report, no_node(), invalid_native_callback());
-        return false;
+        return false
+    };
+    if (emit_object) {
+        for (site in 0u64 .. used) {
+            prepare_text_writer_family(nodes, names, work, views, site, used, revision):void
+        };
+        return true
     };
     val head <- no_node();
     val selection <- no_node();
@@ -6037,7 +6043,7 @@ func text_writer_method_count(nodes:const ExprNodes in N, names:const NameBindin
 }
 
 # Finish the whole fixed family before any of its signatures can enter
-# ordinary source selection. Only the signatures belong to this pass.
+# ordinary selection. Only the signatures belong to this pass.
 func prepare_text_writer_family(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
     views:SuppliedViews in V, head:UInt64, used:UInt64, revision:UInt64) -> bool
     where {const owner N, const owner B, const owner W, owner V} {
@@ -7011,7 +7017,7 @@ func stage_source_text_family(nodes:const ExprNodes in N, names:const NameBindin
 # An unsupported member leaves this completed family unavailable.
 func stage_text_writer_family(names:const NameBindings in B, work:const NameWork in W,
     views:const SuppliedViews in V, head:UInt64, used:UInt64, module:UInt64, function_form:bool,
-    contracts:ModuleInterfaces in C, first:UInt64) -> UInt64
+    base:UInt64, contracts:ModuleInterfaces in C, first:UInt64) -> UInt64
     where {const owner B, const owner W, const owner V, owner C} {
     if (!prepared_text_writer(views, head)) return first;
     if (first >= intrinsic (len)(contracts)) return no_node();
@@ -7031,6 +7037,7 @@ func stage_text_writer_family(names:const NameBindings in B, work:const NameWork
                                       val piece_identity <-, val string_piece <-, val out_of_memory <-, } -> {
                 if (row >= intrinsic (len)(contracts)) return no_node();
                 write_interface_header(contracts[row], module, method, 0u8, builtin_void(), 0u64);
+                if (base != no_node()) { (contracts[row].native_function <- base + method):void };
                 contracts[row].value_kind <- if (string_piece) { builtin_string() } else { lexical_builder_type() };
                 if (!string_piece) {
                     contracts[row].type_module <- if (piece_module == 0u64) { module } else { piece_module };
@@ -7222,11 +7229,22 @@ export func prepare_object_native_calls(nodes:const ExprNodes in N, names:const 
 export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindings in B,
                                selected:const SelectedExports in E, work:const NameWork in W,
                                views:const SuppliedViews in V, routines:const ScopedRoutineContracts in H,
-                               used:UInt64, revision:UInt64, defining_module:UInt64, start:UInt64, contracts:ModuleInterfaces in C,
+                               used:UInt64, revision:UInt64, defining_module:UInt64, start:UInt64,
+                               object_base:UInt64, contracts:ModuleInterfaces in C,
                                report:NativeDeclarationResult in R) -> UInt64
     where {const owner N, const owner B, const owner E, const owner W, const owner V, const owner H, owner C,
         owner R} {
     val count <- start;
+    if (object_base != no_node()) {
+        for (site in 0u64 .. used) {
+            if (names[site].declaration == site && prepared_text_writer(views, site)) {
+                count <- stage_text_writer_family(names, work, views, site, used, defining_module,
+                    is_function(nodes, site), object_base, contracts, count);
+                if (count == no_node()) return no_node()
+            }
+        };
+        return count
+    };
     val scoped_routine <- false;
     ref declaration = make DeclarationSites {
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
@@ -7281,7 +7299,7 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                     };
                     if (count == first && ordinary && failure == no_node()) {
                         (count <- stage_text_writer_family(names, work, views, at, used, defining_module,
-                            callable.function_form, contracts, first)):void
+                            callable.function_form, no_node(), contracts, first)):void
                     };
                     if (count == no_node()) return no_node();
                     if (count == first) {

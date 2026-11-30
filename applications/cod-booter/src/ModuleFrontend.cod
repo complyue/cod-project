@@ -75,7 +75,8 @@ using "./ModuleExportStorage.cod" {
 using "./ExceptionPayload.cod" { CaughtFieldUses, CaughtFieldUse { NoCaughtField } };
 using "./ExceptionConstructionFacts.cod" { ExceptionConstructionFacts, ExceptionConstructionFact { NoExceptionConstruction } };
 using "./OperandChecking.cod" {
-    OperandFacts, ScopedTextOutcomes, ScopedTextOutcome, CallOwners, OperandCheckResult, check_module_operands,
+    OperandFacts, ScopedTextOutcomes, ScopedTextOutcome, CallOwners, OperandCheckResult,
+    check_module_operands, collect_text_outcomes,
     unsupported_case_subject, unsupported_case_pattern, unsupported_product_layout, unsupported_text_operation,
     unsupported_transfer_signature, unproved_transfer_owner, unsupported_imported_call,
 };
@@ -712,9 +713,10 @@ export func analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
 }
 
 export func analyze_bound_completion(nodes:const ExprNodes in N, bindings:const NameBindings in Y,
-                                     work:const NameWork in W, facts:const OperandFacts in F,
-                                     views:const SuppliedViews in H, sites:CompletionSites in C, result:ModuleBindingResult in R) -> bool
-    where {const owner N, const owner Y, const owner W, const owner F, const owner H, owner C, owner R} {
+    work:const NameWork in W, facts:const OperandFacts in F, views:const SuppliedViews in H,
+    interfaces:const ModuleInterfaces in I, imported_text_completion:bool, sites:CompletionSites in C,
+    result:ModuleBindingResult in R) -> bool
+    where {const owner N, const owner Y, const owner W, const owner F, const owner H, const owner I, owner C, owner R} {
     ref executable = make DeclarationDemands(0u64, make DeclarationDemand {
         scope <- no_node(); first_call <- no_node(); next_call <- no_node(); callee <- no_node();
         pending <- no_node(); receipt_pending <- no_node(); declared_failure <- no_node();
@@ -723,9 +725,14 @@ export func analyze_bound_completion(nodes:const ExprNodes in N, bindings:const 
         signature <- false; body <- false;
     });
     ref no_constructions = make ExceptionConstructionFacts(0u64, make NoExceptionConstruction {});
-    ref no_scoped_text = make ScopedTextOutcomes(0u64, make ScopedTextOutcome { out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false });
+    val used <- result.frontend.tree.used;
+    val text_capacity <- if (imported_text_completion) { used } else { 0u64 };
+    ref text = make ScopedTextOutcomes(text_capacity, make ScopedTextOutcome {
+        out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false
+    });
+    if (imported_text_completion) { collect_text_outcomes(interfaces, facts, text, used) };
     return analyze_bound_declaration_completion(
-        nodes, bindings, work, facts, views, executable, no_scoped_text, no_constructions, sites, result)
+        nodes, bindings, work, facts, views, executable, text, no_constructions, sites, result)
 }
 
 export func analyze_bound_declaration_completion(nodes:const ExprNodes in N,

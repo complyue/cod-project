@@ -819,9 +819,24 @@ or another builder, and copying the current bytes into the snapshot.
 The linked builder control checks UTF-8 and NUL bytes, self-append, a
 snapshot that survives later appends, and a failed growth followed by
 continued use of the earlier prefix. Both builder buffers are released
-after the normal and recovered runs. Imported builder methods still require
-a supported object-call signature. Object compilation of the full
-`string.cod` library stops at its generic concatenation signature.
+after the normal and recovered runs.
+
+An object import can call a completed fixed writer family through a direct
+source-preserving selection. The published family includes every method,
+its nominal loan signature, ordinary exit evidence, and its emitted entry.
+The caller selects the String or builder overload using the prepared loans.
+The linked import check uses both `append` definitions from `string.cod`
+with a renamed using selection.
+
+The object command also emits the standard `utf8_slice` intrinsic. It
+prepares both byte bounds in order and uses the caller's lexical allocation
+chain for the immutable result. An invalid range or UTF-8 boundary raises
+`TypeAssertionFailedError`. Allocation failure raises `OutOfMemoryError`.
+Either failure during argument preparation prevents writer entry. The
+linked slice check observes both catches and the intervening cleanup.
+
+Object compilation of the full `string.cod` library stops at its generic
+concatenation signature.
 
 ### Imported parser recovery
 

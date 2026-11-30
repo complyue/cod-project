@@ -2347,6 +2347,7 @@ func check_text_slice(nodes:const ExprNodes in N, names:const NameBindings in B,
     set_fact(facts, at, string_kind(), borrowed_ref(), owner_site, 0u64, 0u8);
     facts[at].target_readonly <- 1u8;
     facts[at].text_intrinsic <- text_slice_export();
+    (facts[owner_site].owner_chain <- 0u64):void;
     return 0u8
 }
 
@@ -2359,11 +2360,12 @@ func check_builder_output(nodes:const ExprNodes in N, facts:const OperandFacts i
     return check_owner_access(nodes, facts[site].owner, true)
 }
 
-func check_text_intrinsic(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, facts:OperandFacts in F,
-                          at:UInt64, arguments:UInt64, intrinsic_kind:UInt8, used:UInt64, revision:UInt64, source_only:bool) -> UInt8
+func check_text_intrinsic(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, facts:OperandFacts in F, at:UInt64, arguments:UInt64,
+    intrinsic_kind:UInt8, used:UInt64, revision:UInt64) -> UInt8
     where {const owner N, const owner B, const owner L, owner F} {
     val append <- intrinsic_kind == builder_append_export();
-    val slice <- source_only && intrinsic_kind == text_slice_export();
+    val slice <- intrinsic_kind == text_slice_export();
     if (!append && !slice && intrinsic_kind != text_size_export() && intrinsic_kind != text_byte_export())
         return unproved_call_target();
     ref first = make UInt64 { no_node() };
@@ -3034,7 +3036,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             return check_imported_call(nodes, names, selected, links, facts, cases, views, at, arguments, used, revision,
                 source_only, selected[site].shape == array_slot_callable_shape())
         };
-        return check_text_intrinsic(nodes, names, links, facts, at, arguments, selected[site].kind, used, revision, source_only);
+        return check_text_intrinsic(nodes, names, links, facts, at, arguments, selected[site].kind, used, revision);
     };
     if (names[callee].kind == formal_binding()) {
         val callback <- names[callee].declaration;
@@ -3104,7 +3106,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
     ref argument = make UInt64 { no_node() };
     if (!first_sequence_entry(nodes, revision, used, arguments, ArgumentSequence, argument))
         return invalid_operand_tree();
-    val text_writer <- source_only && prepared_text_writer(views, definition);
+    val text_writer <- prepared_text_writer(views, definition);
     val formatting <- source_only && prepared_formatting_method(views, definition);
     if (formatting) {
         if (argument >= at || links[argument].next != no_node()) return wrong_argument_count();
@@ -4669,7 +4671,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         };
         return source_only || operand_problem(report, at, wrong_argument_count())
     };
-    if (source_only && header != no_node() && contracts[header].interface_kind == text_writer_family_interface()) {
+    if (header != no_node() && contracts[header].interface_kind == text_writer_family_interface()) {
         val count <- contracts[header].entry_count;
         if (obligation || count == 0u64 || count >= interface_count - header ||
             selected[site].dependency_module != origin_module ||
@@ -4679,7 +4681,12 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             !contains_checked_interface(visits, visit_count, origin_module, header, interface_count) ||
             !contains_checked_interface(visits, visit_count, origin_module, header + count, interface_count))
             return operand_problem(report, at, unsupported_imported_call());
-        supplied[at] <- make ImportedTextWriterCall { family <- header; past <- header + count + 1u64 };
+        val text_family_end <- header + count + 1u64;
+        if (!source_only && !matches_object_call(views, selected[site].checked_resource, revision,
+            selected[site].selection_site, selected[site].selection_public_row, origin_module,
+            origin_module, selected[site].identity, contracts[header + 1u64].native_function))
+            return operand_problem(report, at, unproved_call_target());
+        supplied[at] <- make ImportedTextWriterCall { family <- header; past <- text_family_end };
         if (required == no_node()) { (required <- at):void };
         return true
     };
@@ -8036,6 +8043,7 @@ func check_imported_text_writer(nodes:const ExprNodes in N, names:const NameBind
     copy_fact(facts, first, output);
     copy_fact(facts, second, input);
     only_void(facts, at);
+    facts[at].object_callee <- interfaces[method].native_function;
     (facts[at].text_method <- method):void;
     return 0u8
 }
@@ -8159,6 +8167,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             ImportedArrayLengthCall { val first <-, val past <-, val argument <-, val input <-, } -> {
                 return check_imported_array_length(nodes, interfaces, facts, at, first, past, argument, input)
             };
+            ImportedTextWriterCall { val family <-, val past <-, } -> {
+                return check_imported_text_writer(nodes, names, interfaces, facts, at, family, past, used, revision)
+            };
             PreparedArrayConstruction {
                 val requested <-, val placement <-, val length <-, val fill <-, val owner_site <-,
                 val module <- type_module, val identity <- type_identity, val element <-,
@@ -8197,9 +8208,6 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 if (owner_site >= used || names[at].scope != owner_site) return unproved_owner();
                 set_fact(facts, at, generic_member_loan(), borrowed_ref(), owner_site, member, 0u8);
                 return 0u8
-            };
-            ImportedTextWriterCall { val family <-, val past <-, } -> {
-                return check_imported_text_writer(nodes, names, interfaces, facts, at, family, past, used, revision)
             };
             ImportedSourceTextCall { val family <-, val first <-, val past <-, } -> {
                 if (family == first)
@@ -9346,7 +9354,7 @@ export func check_module_operands(source:const SourceBytes in S, nodes:const Exp
     for (at in 0u64 .. tree.used) {
         if (!facts[at].fixed_value_signature && needs_signature_check(demand, at) && inspect_callable(nodes, tree.revision, tree.used,
             at, callable) == ModuleCallable && links[at].next_method != no_node()) {
-            text_writer <- source_only && (prepared_text_writer(views, at) || prepared_formatting_method(views, at));
+            text_writer <- prepared_text_writer(views, at) || (source_only && prepared_formatting_method(views, at));
             if (transfer_name(source, nodes, definition_name(nodes, tree.revision, tree.used, at))) {
                 (report.diagnostic <- check_transfer_signatures(nodes, links, facts, at, tree.used, tree.revision)):void
             } else {
