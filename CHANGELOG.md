@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Lower private recursive scoped handlers in the object command
+
+<a id="k-booter-object-scoped-visit-handler-20261130"></a>
+**K-BOOTER-OBJECT-SCOPED-VISIT-HANDLER-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/7578db3864be5b50cc22b6b8f8b2874973846c32) lowers a private fixed scalar `behave` using the active installation's borrowed frame. The linked recursive client matches the seed at 229107, 7, 32 and 107. These observations distinguish child slot publication and parent restoration, failure before entry, a write followed by an entered failure, and restoration after a child unwinds. Both source commands accept the client. An unbound selector rejects with the previous object intact. The enlarged diagnostic self-object run consumes the scoped source forms in `ModuleGraph` and preserves its previous output at the stored readonly product reference in `ModuleGraph.cod:1253:33` during operand checking.
+
 ## 2026-11-30 — Lend the inline scratch plan to the local workspace writer
 
 <a id="k-booter-object-workspace-inline-loan-20261130"></a>
