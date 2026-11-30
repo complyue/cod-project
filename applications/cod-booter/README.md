@@ -716,7 +716,9 @@ The direct acquisition profile covers the production graph budget and root initi
 
 Both source commands check the private `ObjectCompiler.fresh_graph` pattern. A niladic function declares one concrete local region schema and returns a fresh construction directly. Its body may prepare constant values before the return. The caller receives the same schema into a new owning local. The factory can appear after its callers in source. Cleanup registered with the factory itself stays outside this profile, as do discarded, forwarded and exported owning results.
 
-On the unchanged compiler entry both commands now reach the first `make SourceBytes(...) in graph` in `ObjectCompiler.check_graph`. Placement and root selection through the owning holder still need source checking. Named regions remain outside the booter’s object profile. Provider mode preserves both existing files at the placement diagnostic.
+The receiving holder can supply placement for a finite named array and for a checked braced reference record such as `SourceBytePool`. Reference initializers keep their actual owner and must match the record's placement. Selection of a named bits root such as `graph.progress` supplies a loan of that root with the holder's owner and access. An ordinary call can use the same actual owner for the array, pool and progress inputs. A readonly holder can expose readonly roots.
+
+On the unchanged compiler entry both commands reach the trailing body supplied to `traverse_graph` in `ObjectCompiler.check_graph`. The ordinary `here` checker still needs to handle the combination of borrowed arrays and scalar offers. Provider mode preserves its existing files at that diagnostic. Named regions remain outside the booter’s object profile.
 
 ### Readonly queries
 

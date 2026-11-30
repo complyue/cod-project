@@ -1,3 +1,4 @@
+using "./NameResolution.cod" owned_region_binding;
 using "./ParserStorage.cod" BindingSyntax { InvalidBindingSyntax };
 using "./ModuleExportStorage.cod" SourceWriter;
 using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter, ProductWriter, AggregateWriter, ParserWriter, ArrayInspector, WorkspaceWriter };
@@ -2073,13 +2074,16 @@ func prepare_source_array_construction(nodes:const ExprNodes in N, names:const N
     val placement <- construction.placement;
     val owner_site <- names[at].scope;
     if (placement != no_node()) {
-        if (placement >= at || names[placement].kind != owner_binding()) {
+        if (placement >= at) {
             reject_declaration(report, at, unsupported_ordinary_construction());
             return false
         };
         owner_site <- names[placement].declaration;
         val definition <- enclosing_callable(nodes, names, names[at].scope);
-        if (owner_site >= at || !callable_allocation_role(nodes, definition, owner_site, used, revision)) {
+        if (owner_site >= placement ||
+            (names[placement].kind != owned_region_binding() &&
+             (names[placement].kind != owner_binding() ||
+              !callable_allocation_role(nodes, definition, owner_site, used, revision)))) {
             reject_declaration(report, placement, unsupported_ordinary_construction());
             return false
         }

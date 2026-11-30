@@ -2145,6 +2145,24 @@ export func inspect_region_binding(nodes:const ExprNodes in N, revision:UInt64, 
     };
 }
 
+export enum RegionHolderAccess:UInt8 { NotRegionHolder, ReadonlyRegionHolder, WritableRegionHolder, }
+
+export func region_holder_access(nodes:const ExprNodes in N, at:UInt64) -> RegionHolderAccess
+    where {const owner N} {
+    if (at >= intrinsic (len)(nodes)) return NotRegionHolder:RegionHolderAccess;
+    return case nodes[at] of {
+        (Occupied { val syntax <- node, }) -> {
+            case syntax.payload of {
+                OwningRegionBinding { val readonly <-, } -> {
+                    if (readonly) { ReadonlyRegionHolder:RegionHolderAccess } else { WritableRegionHolder:RegionHolderAccess }
+                };
+                _ -> NotRegionHolder:RegionHolderAccess
+            }
+        };
+        _ -> NotRegionHolder:RegionHolderAccess
+    }
+}
+
 export data RegionConstructionSites {
     schema:UInt64,
     capacity:UInt64,

@@ -1,6 +1,6 @@
 using "./Deque.cod" { deque, push_back, pop_back };
-using "./CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { BitsConstruction, FixedReferenceRecordConstruction,
-    LexicalProductReference, LexicalSumReference, LexicalSumRebind, StoredArrayElementReference } };
+using "./CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { BitsConstruction, ReferenceRecordConstruction,
+    ConstructedProductReference, LexicalSumReference, LexicalSumRebind, StoredArrayElementReference } };
 using "./ParserStorage.cod" {
     CallableSites, inspect_callable, is_function, is_scope_block, inspect_invocation, DirectCallSites,
     InvocationSyntax { OrdinaryInvocation }, CallableSyntax { ModuleCallable }, LocalMode { ValueLocal, ReferenceLocal },
@@ -542,14 +542,14 @@ func checked_function_operation(nodes:const ExprNodes in N, names:const NameBind
     where {const owner N, const owner B, const owner F, const owner V, const owner X, const owner C} {
     if (at < intrinsic (len)(cases) &&
         (case cases[at] of {
-            LexicalProductReference -> true;
+            ConstructedProductReference -> true;
             LexicalSumReference -> true;
             LexicalSumRebind -> true;
             # The initializer's own indexed operation accounts for bounds.
             StoredArrayElementReference -> true;
             # The construction and its operands have been checked in this
             # scope. The record borrows existing storage and adds no cleanup.
-            FixedReferenceRecordConstruction { val owner_site <-, } -> owner_site == names[at].scope;
+            ReferenceRecordConstruction { val owner_site <-, } -> owner_site == names[at].scope;
             _ -> false
         })) return true;
     return case nodes[at] of {

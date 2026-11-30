@@ -289,7 +289,7 @@ export func generic_method_binding() -> UInt8 { return 44u8; }
 export func closed_product_binding() -> UInt8 { return 45u8; }
 export func procedure_symbol_binding() -> UInt8 { return 46u8; }
 export func named_region_schema() -> UInt8 { return 47u8; }
-func owned_region_binding() -> UInt8 { return 48u8; }
+export func owned_region_binding() -> UInt8 { return 48u8; }
 export func product_application_binding(kind:UInt8) -> bool {
     return kind == applied_product_binding() || kind == closed_product_binding()
 }
@@ -628,7 +628,7 @@ func visible_runtime_name(source:const SourceBytes in S, nodes:const ExprNodes i
 }
 
 func resolve_value(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
-                    work:const NameWork in W, state:NameState in R, name:UInt64, symbolic:bool) -> void
+                    work:const NameWork in W, state:NameState in R, name:UInt64, symbolic:bool, region_receiver:bool) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
     val found <- lookup(source, nodes, work, name, 0u64, state.used);
     if (found == no_node()) {
@@ -650,7 +650,8 @@ func resolve_value(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     val kind <- bindings[found].kind;
     val declaration <- bindings[found].declaration;
     if (kind == owned_region_binding()) {
-        reject_name(state, name, unsupported_named_region());
+        if (region_receiver) { remember(bindings, name, declaration, kind) }
+        else { reject_name(state, name, unsupported_named_region()) };
         return
     };
     if (nominal_type_kind(kind) || builtin_type_kind(kind) || kind == generic_product_binding() ||
@@ -689,7 +690,7 @@ func resolve_value(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
 }
 
 func resolve_owner(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
-                    work:const NameWork in W, state:NameState in R, name:UInt64, owner_past:UInt64) -> void
+                    work:const NameWork in W, state:NameState in R, name:UInt64, owner_past:UInt64, region_placement:bool) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
     val first <- syntax_first(nodes, syntax_len(nodes), name);
     # The explicit lexical owner 'here' denotes this full scope.
@@ -700,8 +701,14 @@ func resolve_owner(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     } else {};
     val found <- lookup(source, nodes, work, name, 0u64, owner_past);
     if (found == no_node()) { reject_name(state, name, unresolved_name()); return; } else {};
-    if (bindings[found].kind != owner_binding()) { reject_name(state, name, expected_owner_binding()); return; } else {};
-    remember(bindings, name, bindings[found].declaration, owner_binding());
+    val kind <- bindings[found].kind;
+    if (kind != owner_binding() &&
+        !(region_placement && kind == owned_region_binding() &&
+          visible_runtime_name(source, nodes, work, state, name, found))) {
+        reject_name(state, name, expected_owner_binding());
+        return
+    };
+    remember(bindings, name, bindings[found].declaration, kind);
 }
 
 func reject_noncallable_shadow(nodes:const ExprNodes in N, bindings:const NameBindings in B,
@@ -965,7 +972,7 @@ func resolve_type_annotation(source:const SourceBytes in S, nodes:const ExprNode
     };
     resolve_type_name(source, nodes, bindings, work, state, sites.target_type);
     if (state.diagnostic == 0u8 && sites.owner_name != no_node()) {
-        resolve_owner(source, nodes, bindings, work, state, sites.owner_name, owner_past);
+        resolve_owner(source, nodes, bindings, work, state, sites.owner_name, owner_past, false);
     };
 }
 
@@ -1783,7 +1790,8 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
     if (state.diagnostic != 0u8) return;
     val owner_name <- construction.placement;
     if (owner_name != no_node()) {
-        resolve_owner(source, nodes, bindings, work, state, owner_name, state.used);
+        resolve_owner(source, nodes, bindings, work, state, owner_name, state.used,
+            state.source_only && (array_initializer || (record_initializer && shape == BracedConstruction)));
         if (state.diagnostic != 0u8) return;
     } else {};
     if (shape == PositionalConstruction || text_initializer || builder_initializer) {
@@ -2297,7 +2305,7 @@ func resolve_effect(source:const SourceBytes in S, nodes:const ExprNodes in N, b
         reject_name(state, at, invalid_module_tree());
         return;
     };
-    resolve_value(source, nodes, bindings, work, state, name.index, true);
+    resolve_value(source, nodes, bindings, work, state, name.index, true, false);
     if (state.diagnostic != 0u8) return;
     if (bindings[name.index].kind == procedure_symbol_binding()) {
         reject_name(state, name.index, unsupported_scoped_procedure());
@@ -2487,7 +2495,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     return;
                 };
                 (Concatenation { val operands <- operands, }) -> {
-                    resolve_value(source, nodes, bindings, work, state, at, false);
+                    resolve_value(source, nodes, bindings, work, state, at, false, false);
                     if (state.diagnostic == 0u8) {
                         resolve_binary_operands(source, nodes, bindings, work, state, at, operands);
                     };
@@ -2502,11 +2510,19 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                 };
                 (FieldSelection { val target <- target, val field <- field, }) -> {
                     if (!published_syntax_id(nodes, state.syntax_revision, at, field) ||
+                        !published_syntax_id(nodes, state.syntax_revision, at, target) ||
                         name_syntax(nodes, at, field.index) != OrdinaryName) {
                         reject_name(state, at, invalid_module_tree());
                         return;
                     };
-                    resolve_child_expression(source, nodes, bindings, work, state, at, target);
+                    if (state.source_only && name_syntax(nodes, at, target.index) == OrdinaryName) {
+                        bindings[target.index].scope <- state.scope_node;
+                        bindings[target.index].finalizer <- state.finalizer;
+                        work[target.index].effect_prefix <- state.effect_prefix;
+                        resolve_value(source, nodes, bindings, work, state, target.index, false, true)
+                    } else {
+                        resolve_expression(source, nodes, bindings, work, state, target.index)
+                    };
                     return;
                 };
                 (ArrayLength { val target <- target, }) -> {
@@ -2532,7 +2548,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                             if (!published_syntax_id(nodes, state.syntax_revision, at, name)) {
                                 reject_name(state, at, invalid_module_tree()); return;
                             };
-                            resolve_owner(source, nodes, bindings, work, state, name.index, state.used);
+                            resolve_owner(source, nodes, bindings, work, state, name.index, state.used, false);
                         };
                     };
                     return;
@@ -2603,7 +2619,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     return;
                 };
                 (SymbolReference) -> {
-                    resolve_value(source, nodes, bindings, work, state, at, true);
+                    resolve_value(source, nodes, bindings, work, state, at, true, false);
                     if (state.diagnostic == 0u8 && bindings[at].kind == procedure_symbol_binding()) {
                         reject_name(state, at, unsupported_scoped_procedure())
                     };
@@ -2618,14 +2634,14 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     bindings[target.index].scope <- state.scope_node;
                     bindings[target.index].finalizer <- state.finalizer;
                     work[target.index].effect_prefix <- state.effect_prefix;
-                    resolve_value(source, nodes, bindings, work, state, target.index, true);
+                    resolve_value(source, nodes, bindings, work, state, target.index, true, false);
                     if (state.diagnostic != 0u8) return;
                     resolve_expression_links(source, nodes, bindings, work, state, arguments, at);
                     return;
                 };
 
                 (NameReference) -> {
-                    resolve_value(source, nodes, bindings, work, state, at, false);
+                    resolve_value(source, nodes, bindings, work, state, at, false, false);
                     return;
                 };
                 (Call { val callee <- callee, val arguments <- argument_tail, }) -> {
@@ -3836,7 +3852,7 @@ func resolve_nested_callable(source:const SourceBytes in S, nodes:const ExprNode
             reject_name(state, definition, invalid_module_tree());
             return
         };
-        resolve_value(source, nodes, bindings, work, state, header.name, true);
+        resolve_value(source, nodes, bindings, work, state, header.name, true, false);
         if (state.diagnostic != 0u8) return;
         if (bindings[header.name].kind != procedure_symbol_binding()) {
             reject_name(state, header.name, unsupported_scoped_procedure());

@@ -8,13 +8,15 @@ using "./ModuleExportStorage.cod" {
 };
 using "./GenericTypes.cod" { Products, TypeKeys, TypeKey, TypeCategory { BitsNominal, ScalarType }, matches_member_application };
 using "./NameResolution.cod" { source_aggregate_formal, source_call_scalar, source_place_scalar };
-using "./NameResolution.cod" { named_region_schema, unsupported_named_region };
+using "./NameResolution.cod" { named_region_schema, owned_region_binding, unsupported_named_region };
 using "./NativeDeclarations.cod" {
     checked_source_array_call, published_sum_array, prepared_text_writer, prepared_formatting_method, independent_formal_type,
 };
 using "./NameResolution.cod" direct_source_using;
 using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter, ProductWriter, AggregateWriter, ParserWriter, ArrayInspector, WorkspaceWriter };
 using "./ParserStorage.cod" AssignmentSyntax { AugmentedPlaceTransfer };
+using "./ParserStorage.cod" { region_holder_access,
+    RegionHolderAccess { NotRegionHolder, ReadonlyRegionHolder, WritableRegionHolder } };
 using "./ParserStorage.cod" OwnerConstraintSyntax {
     NotOwnerConstraint, ReadonlyOwnerConstraint, WritableOwnerConstraint
 };
@@ -137,10 +139,10 @@ using "./CaseSchemas.cod" {
         CaseConstructor, CaseFieldReceipt, CaseProductField, CaseSumReceipt, CaseSumProjection,
         InlineProductFormal, WritableLocalProductFormal, InlineProductField, ArrayFieldRecordFormal, StoredArrayField,
         StoredArrayElementReference, BitsPlaceTransfer, SumValueResult,
-        IndexedAggregateLoan, IndexedAggregateDestination, LexicalSumReference, LexicalProductReference, LexicalSumRebind,
+        IndexedAggregateLoan, IndexedAggregateDestination, LexicalSumReference, ConstructedProductReference, LexicalSumRebind,
         FreshSumInvocation, AggregateLoanInvocation, FreshSumArgument, BitsConstruction, BitsFieldInitializer,
-        DirectRegionAcquisition, RegionLocalAcquisition, RegionFactory, RegionFactoryCall, RegionFactoryCallee,
-        FixedReferenceRecordConstruction, ReferenceFieldInitializer, ScalarFieldInitializer,
+        DirectRegionAcquisition, RegionLocalAcquisition, RegionFactory, RegionFactoryCall, RegionFactoryCallee, RegionRootField,
+        ReferenceRecordConstruction, ReferenceFieldInitializer, ScalarFieldInitializer,
         StoredProductReference, StoredProductAlias }
 }
 using "./ExceptionPayload.cod" {
@@ -225,6 +227,7 @@ export data OperandFact {
     call_definition:UInt64,
     text_nul:UInt8,
     allocation_owner:UInt64,
+    allocation_before_initializers:bool,
     owner_chain:UInt64,
     owner_use_next:UInt64,
     passes_owner:UInt8,
@@ -1230,12 +1233,19 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
     val element_kind <- slot_scalar_kind(element);
     val product <- element == (ProductArrayElement:ArraySlotElement);
     val sum <- element == (SumArrayElement:ArraySlotElement);
+    val local_region <- placement != no_node() && names[placement].kind == owned_region_binding();
     if (placement == no_node()) {
         if (names[at].scope != owner_site) return unproved_owner()
     } else {
-        if (placement >= at || owner_site >= at || names[placement].declaration != owner_site ||
-            owner_constraint_syntax(nodes, owner_site) != WritableOwnerConstraint)
-            return unproved_owner()
+        if (placement >= at || owner_site >= placement || names[placement].declaration != owner_site)
+            return unproved_owner();
+        if (local_region) {
+            if (region_holder_access(nodes, owner_site) != WritableRegionHolder)
+                return readonly_owner_argument()
+        } else {
+            if (owner_constraint_syntax(nodes, owner_site) != WritableOwnerConstraint)
+                return unproved_owner()
+        }
     };
     if (names[requested].kind == ordinary_selection()) {
         val bound <- names[requested].declaration;
@@ -1270,7 +1280,7 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
     };
     facts[at].allocation_owner <- owner_site;
     # An explicit owner role carries an allocator requirement to its caller.
-    if (placement != no_node()) { (facts[owner_site].owner_chain <- 0u64):void };
+    if (placement != no_node() && !local_region) { (facts[owner_site].owner_chain <- 0u64):void };
     return 0u8
 }
 
@@ -1378,7 +1388,8 @@ export func check_owner_access(nodes:const ExprNodes in N, actual_owner:UInt64, 
     where {const owner N} {
     if (actual_owner == no_node()) return unproved_owner();
     val readonly_owner <- actual_owner == static_text_owner() ||
-        owner_constraint_syntax(nodes, actual_owner) == ReadonlyOwnerConstraint;
+        owner_constraint_syntax(nodes, actual_owner) == ReadonlyOwnerConstraint ||
+        region_holder_access(nodes, actual_owner) == ReadonlyRegionHolder;
     if (readonly_owner && requires_allocation) return readonly_owner_argument();
     return 0u8;
 }
@@ -2172,7 +2183,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
             val lexical <- names[operand].kind == local_binding() && local < operand &&
                 ((mixed_aggregate_loan && completed_lexical_bits_target(facts, operand, names[invocation].scope)) ||
                  (local < intrinsic (len)(cases) && (case cases[local] of {
-                    LexicalProductReference { val owner_site <-, val readonly <-, } ->
+                    ConstructedProductReference { val owner_site <-, val readonly <-, } ->
                         !readonly && owner_site == facts[operand].owner;
                     _ -> false
                  })));
@@ -2181,6 +2192,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
                 (case cases[operand] of {
                     IndexedAggregateLoan { val consumer <-, val writable <-, } ->
                         consumer == argument && writable;
+                    RegionRootField { val owner_site <-, } -> owner_site == facts[operand].owner;
                     _ -> false
                 }));
             # The signature has checked either the inline schema or the
@@ -3145,7 +3157,7 @@ func scoped_imported_product_actual(names:const NameBindings in B, facts:const O
         val declaration <- names[value].declaration;
         return declaration < value && declaration < intrinsic (len)(cases) &&
             (case cases[declaration] of {
-                LexicalProductReference { val owner_site <-, } ->
+                ConstructedProductReference { val owner_site <-, } ->
                     owner_site == facts[value].owner && owner_site == names[at].scope;
                 # The checked fixed field loan already carries its actual owner.
                 StoredProductAlias { val formal <-, } -> formal != no_node() || (inline_product_loan && !writable);
@@ -6644,6 +6656,7 @@ func check_bound_name(names:const NameBindings in B, links:const NameWork in L,
                      facts:OperandFacts in F, views:const SuppliedViews in H, at:UInt64)
     -> UInt8 where {const owner B, const owner L, owner F, const owner H} {
     val binding <- names[at].kind;
+    if (binding == owned_region_binding()) return 0u8;
     if (binding == enum_value() && links[at].value_kind == enum_type() &&
         links[at].value_module != 0u64 && links[at].value_identity != no_node()) {
         set_fact(facts, at, scalar_enum(), independent_value(), no_node(), links[at].value_identity,
@@ -6994,6 +7007,25 @@ func check_case_projection(nodes:const ExprNodes in N, names:const NameBindings 
     return 0u8
 }
 
+func check_region_root_field(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
+    owner_site:UInt64, type:const DeclaredType in T, readonly:bool) -> UInt8
+    where {const owner N, owner F, const owner T} {
+    if (owner_site >= at) return unproved_owner();
+    val access <- region_holder_access(nodes, owner_site);
+    if (access == NotRegionHolder) return unproved_owner();
+    if (facts[owner_site].kind == never_result()) {
+        set_result(facts, at, never_result());
+        return 0u8
+    };
+    val kind <- if (type.kind == record_type()) { source_product_loan() } else { source_scalar_kind(type.kind) };
+    if (kind == 0u8) return unsupported_product_layout();
+    set_fact(facts, at, kind, borrowed_ref(), owner_site, type.identity, 0u8);
+    facts[at].identity_module <- type.defining_module;
+    facts[at].selection <- at;
+    facts[at].target_readonly <- if (readonly || access == ReadonlyRegionHolder) { 1u8 } else { 0u8 };
+    return 0u8
+}
+
 func check_inline_product_field(nodes:const ExprNodes in N, facts:OperandFacts in F,
     at:UInt64, used:UInt64, revision:UInt64, receiver:UInt64, field:UInt64, ordinal:UInt64, readonly:bool,
     writable:bool, record:const DeclaredType in R, result:const DeclaredType in T) -> UInt8
@@ -7186,7 +7218,7 @@ func check_lexical_sum_rebind(facts:OperandFacts in F, at:UInt64, destination:UI
     return 0u8
 }
 
-func check_fixed_reference_record(nodes:const ExprNodes in N, facts:OperandFacts in F, links:const NameWork in L,
+func check_reference_record(nodes:const ExprNodes in N, facts:OperandFacts in F, links:const NameWork in L,
     cases:const ConstructorCaseFacts in C, at:UInt64, record:const DeclaredType in T, owner_site:UInt64,
     count:UInt64, begin:UInt64, last:UInt64, used:UInt64) -> UInt8
     where {const owner N, owner F, const owner L, const owner C, const owner T} {
@@ -7988,7 +8020,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 return check_lexical_bits_reference(facts, at, construction, owner_site, readonly,
                     independent_sum_bits(), source_sum_target())
             };
-            LexicalProductReference { val construction <-, val owner_site <-, val readonly <-, } -> {
+            ConstructedProductReference { val construction <-, val owner_site <-, val readonly <-, } -> {
                 if (!source_only) return unsupported_product_layout();
                 if (construction < at && facts[construction].kind == source_product_loan()) {
                     if (facts[construction].owner != owner_site ||
@@ -8000,12 +8032,19 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 return check_lexical_bits_reference(facts, at, construction, owner_site, readonly,
                     independent_product_bits(), source_product_loan())
             };
-            FixedReferenceRecordConstruction {
+            ReferenceRecordConstruction {
                 val record <-, val owner_site <-, val count <- field_count,
                 val begin <- first_initializer, val last <- last_initializer,
             } -> {
-                if (!source_only || owner_site != names[at].scope) return unproved_owner();
-                return check_fixed_reference_record(nodes, facts, links, cases, at, record, owner_site, count, begin, last, used)
+                if (!source_only) return unproved_owner();
+                if (owner_site != names[at].scope) {
+                    if (owner_site >= at) return unproved_owner();
+                    if (region_holder_access(nodes, owner_site) != WritableRegionHolder)
+                        return readonly_owner_argument();
+                    facts[at].allocation_owner <- owner_site;
+                    facts[at].allocation_before_initializers <- true
+                };
+                return check_reference_record(nodes, facts, links, cases, at, record, owner_site, count, begin, last, used)
             };
             LexicalSumRebind { val destination <-, val construction <-, val owner_site <-, } -> {
                 if (!source_only) return unsupported_product_layout();
@@ -8025,15 +8064,20 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 if (!source_only) return unsupported_named_region();
                 return check_region_initialization(nodes, facts, links, cases, at, used, schema, capacity, count, begin, last)
             };
-            RegionLocalAcquisition { val input <-, } -> {
+            RegionLocalAcquisition { val input <-, val schema <-, } -> {
                 if (!source_only || input >= at) return unsupported_named_region();
                 if (facts[input].kind == never_result()) {
                     set_result(facts, at, never_result());
                     return 0u8
                 };
-                if (facts[input].kind != owned_region_value()) return unsupported_named_region();
+                if (facts[input].kind != owned_region_value() || facts[input].identity != schema)
+                    return unsupported_named_region();
                 only_void(facts, at);
                 return 0u8
+            };
+            RegionRootField { val owner_site <-, val type <- value_type, val readonly <-, } -> {
+                if (!source_only) return unsupported_named_region();
+                return check_region_root_field(nodes, facts, at, owner_site, type, readonly)
             };
             RegionFactoryCallee -> { return 0u8 };
             RegionFactoryCall { val definition <-, } -> {
@@ -8984,6 +9028,7 @@ export func check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].last_initializer <- no_node();
         facts[at].call_definition <- no_node();
         facts[at].allocation_owner <- no_node();
+        facts[at].allocation_before_initializers <- false;
         facts[at].owner_chain <- no_node();
         facts[at].owner_use_next <- no_node();
         facts[at].passes_owner <- 0u8;

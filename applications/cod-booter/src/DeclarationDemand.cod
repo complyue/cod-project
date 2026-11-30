@@ -29,8 +29,8 @@ using "./ModuleExports.cod" SelectedExports;
 using "./ModuleExportStorage.cod" { ModuleInterfaces, sum_type, enum_type };
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./ModuleExportStorage.cod" ArrayReadCompletion { NoArrayRead };
-using "./CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { CaseFieldReceipt, CaseProductField, InlineProductFormal, ArrayFieldRecordFormal, InlineProductField, BitsConstruction, BitsPlaceTransfer, IndexedAggregateDestination, IndexedAggregateLoan, LexicalProductReference, LexicalSumReference, FreshSumInvocation, AggregateLoanInvocation, ImportedFreshSumInvocation, SumValueResult } };
-using "./CaseSchemas.cod" ConstructorCaseFact { DirectRegionAcquisition, RegionFactoryCall };
+using "./CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { CaseFieldReceipt, CaseProductField, InlineProductFormal, ArrayFieldRecordFormal, InlineProductField, BitsConstruction, BitsPlaceTransfer, IndexedAggregateDestination, IndexedAggregateLoan, ConstructedProductReference, LexicalSumReference, FreshSumInvocation, AggregateLoanInvocation, ImportedFreshSumInvocation, SumValueResult } };
+using "./CaseSchemas.cod" ConstructorCaseFact { DirectRegionAcquisition, RegionFactoryCall, RegionRootField };
 
 export data DeclarationDemand {
     scope:UInt64,
@@ -156,6 +156,9 @@ func collect_aggregate_loan_demand(nodes:const ExprNodes in N, names:const NameB
                 InlineProductField { val type <- value_type, } -> {
                     if (type.kind == record_type()) { (mixed_aggregate <- true):void }
                 };
+                RegionRootField { val type <- value_type, } -> {
+                    if (type.kind == record_type()) { (mixed_aggregate <- true):void }
+                };
                 CaseProductField { val type <- value_type, } -> {
                     if (type.kind == record_type()) { (mixed_aggregate <- true):void }
                 };
@@ -181,7 +184,7 @@ func collect_aggregate_loan_demand(nodes:const ExprNodes in N, names:const NameB
             receipt <- names[entry.item].declaration;
             if (receipt < entry.item && receipt < intrinsic (len)(cases)) {
                 case cases[receipt] of {
-                    LexicalProductReference -> { (mixed_aggregate <- true):void };
+                    ConstructedProductReference -> { (mixed_aggregate <- true):void };
                     CaseFieldReceipt { val type <- value_type, } -> {
                         if (type.kind == record_type() || type.kind == sum_type()) {
                             mixed_aggregate <- true;
@@ -633,6 +636,7 @@ export func discover_declaration_demand(
                     LexicalSumReference -> true;
                     DirectRegionAcquisition -> true;
                     RegionFactoryCall -> true;
+                    RegionRootField -> true;
                     ImportedFreshSumInvocation -> true;
                     _ -> false
                 });

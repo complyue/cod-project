@@ -1,3 +1,4 @@
+using "./ParserStorage.cod" { region_holder_access, RegionHolderAccess { NotRegionHolder } };
 using "./ParserStorage.cod" AssignmentSyntax { AugmentedPlaceTransfer };
 using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./ParserStorage.cod" ExprPayload {
@@ -916,10 +917,16 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         return 0u8;
     } else {};
     sites[at].presence <- selected_target_presence(facts, at);
+    val delayed <- sites[at].registration != no_node() || sites[at].in_delayed_body != 0u8 ||
+        sites[at].supplied_body != no_node();
+    if (facts[at].allocation_before_initializers && delayed) return unproved_deferred_error();
     if (!operands_can_complete(nodes, sites, at, used, revision)) {
         sites[at].can_continue <- 0u8;
-        return 0u8;
-    } else {};
+        if (facts[at].allocation_before_initializers)
+            return route_failure(nodes, names, links, facts, sites, at, used, revision,
+                region_capacity_identity(), 0u8, possible_failure());
+        return 0u8
+    };
     val initializer_read <- at < intrinsic (len)(constructions) && (case constructions[at] of {
         ExceptionInitializerTargetRead -> true;
         _ -> false
@@ -955,10 +962,11 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             index_out_of_bounds_identity(), 0u8, possible_failure());
     if (facts[at].allocation_owner != no_node()) {
         val generic <- at < intrinsic (len)(views) && (case views[at] of { BoundGenericCall -> true; _ -> false });
-        if ((allocated_source_array(facts, at) || generic) && (sites[at].registration != no_node() ||
-            sites[at].in_delayed_body != 0u8 || sites[at].supplied_body != no_node())) return unproved_deferred_error();
-        return route_failure(nodes, names, links, facts, sites, at, used, revision,
-            out_of_memory_identity(), 0u8, possible_failure())
+        if ((allocated_source_array(facts, at) || generic) && delayed) return unproved_deferred_error();
+        val category <- if (region_holder_access(nodes, facts[at].allocation_owner) != NotRegionHolder) {
+            region_capacity_identity()
+        } else { out_of_memory_identity() };
+        return route_failure(nodes, names, links, facts, sites, at, used, revision, category, 0u8, possible_failure())
     };
     ref failure = make ExceptionType {
         defining_module <- 0u64; declaration <- no_node(); checked <- false;
