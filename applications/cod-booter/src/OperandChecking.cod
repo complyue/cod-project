@@ -2754,6 +2754,7 @@ func check_value_family(nodes:const ExprNodes in N, links:const NameWork in L, f
                         array_lengths:bool, views:const SuppliedViews in V, report:OperandCheckResult in R) -> bool
     where {const owner N, const owner L, const owner F, const owner V, owner R} {
     val function_form <- is_function(nodes, family);
+    val formatter <- prepared_formatting_method(views, family);
     val object_relay <- family < intrinsic (len)(views) && (case views[family] of { ObjectTextRelay -> true; _ -> false });
     val method <- family;
     ref formals = make UInt64 { no_node() };
@@ -2766,8 +2767,9 @@ func check_value_family(nodes:const ExprNodes in N, links:const NameWork in L, f
         };
         if (is_function(nodes, method) != function_form ||
             !callable_formals(nodes, revision, used, method, false, formals) ||
-            (!array_lengths && !text_writer && !object_relay &&
+            (!array_lengths && !text_writer && !object_relay && !formatter &&
                 !supported_value_method(nodes, links, facts, method, formals, used, revision)) ||
+            (formatter && !prepared_formatting_method(views, method)) ||
             (object_relay && !(case views[method] of { ObjectTextRelay -> true; _ -> false })))
             return operand_problem(report, method, unsupported_value_family());
         if (array_lengths && (!(case views[method] of { PreparedArrayLengthMethod -> true; _ -> false }) ||
@@ -3112,8 +3114,8 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
     if (!first_sequence_entry(nodes, revision, used, arguments, ArgumentSequence, argument))
         return invalid_operand_tree();
     val text_writer <- prepared_text_writer(views, definition);
-    val formatting <- source_only && prepared_formatting_method(views, definition);
-    if (formatting) {
+    val formatting <- prepared_formatting_method(views, definition);
+    if (source_only && formatting) {
         if (argument >= at || links[argument].next != no_node()) return wrong_argument_count();
         val format_input <- ordinary_argument_value(nodes, used, revision, argument);
         if (format_input >= argument || checked_ref_argument(nodes, argument)) return unsupported_value_family();
@@ -3151,7 +3153,8 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
     };
     if (!is_function(nodes, definition) && is_function(nodes, enclosing_callable(nodes, names, names[at].scope)))
         return procedure_call_in_function();
-    if (!source_only && definition < intrinsic (len)(views) && (case views[definition] of { ObjectTextRelay -> true; _ -> false }))
+    if (!source_only && (formatting || (case views[definition] of { ObjectTextRelay -> true; _ -> false })) &&
+        !prepared_formatting_method(views, enclosing_callable(nodes, names, names[at].scope)))
         return unproved_text_receiver();
     if (!callable_formals(nodes, revision, used, definition, source_only, formal)) return invalid_operand_tree();
     val pending <- facts[definition].omitted_result;
@@ -7984,8 +7987,11 @@ func check_imported_source_text(nodes:const ExprNodes in N, names:const NameBind
         CheckedTextReceiver -> {
             only_void(facts, at);
             if (interfaces[method].native_function != no_node()) {
-                if (interfaces[method].value_kind == builtin_u64()) return unsupported_imported_call();
-                copy_fact(facts, call.arguments, input);
+                if (interfaces[method].value_kind == builtin_u64()) {
+                    set_result(facts, call.arguments, scalar_u64())
+                } else {
+                    copy_fact(facts, call.arguments, input)
+                };
                 (facts[at].object_callee <- interfaces[method].native_function):void
             };
             facts[at].text_method <- method;

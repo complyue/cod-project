@@ -852,10 +852,21 @@ the inner `finally` writes to the inner builder and the outer catch writes
 to the restored outer builder. A call with no proved supply or with an
 incompatible concrete writer stops before object publication.
 
-The object route covers direct imports of the fixed text relay family.
-The linked renderer control uses the reduced family. In the full
-`string.cod` dependency, object checking now reaches the mixed text and
-numeric `emitStr` family.
+The object route also covers direct imports of the bundled `emitStr` and
+`emitRepr` families, including renamed selections. Each method publishes
+its checked signature, selected receiver, exit facts and emitted entry.
+The active bindings must meet the visible family's incoming requirements.
+The selected method determines the concrete receiver and possible exits.
+The call prepares its independent number or readonly text loan at the
+argument site. If preparation fails, no formatter runs.
+
+Linked controls use the unchanged `string.cod`, including recursive decimal
+formatting, quoted text and nested writer installations. A failed indexed
+argument leaves the writer untouched. An allocation failure on a later
+digit preserves the first digit and leaves the inner writer installed
+through its cleanup. The outer catch writes to the restored writer.
+The source commands cover the `emitStr` path, while the String overload
+of `emitRepr` retains a source-command profile limit.
 
 ### Generic declarations in objects
 

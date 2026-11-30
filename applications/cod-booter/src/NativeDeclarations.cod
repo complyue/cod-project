@@ -1593,8 +1593,8 @@ export data SuppliedView =
     PreparedTextInstallation { operation:UInt64, name:UInt64, input:UInt64, previous:UInt64, } |
     PreparedFormattingMethod { marker:UInt64, operation:UInt64, receiver:UInt64, writer:UInt64, } |
     CompletedFormattingMethod {
-        symbol_module:UInt64, symbol_identity:UInt64, receiver_module:UInt64, receiver_identity:UInt64,
-        out_of_memory:bool, invalid_slice:bool, numeric_fault:bool,
+        formal_type:UInt64, symbol_module:UInt64, symbol_identity:UInt64, receiver_module:UInt64, receiver_identity:UInt64,
+        out_of_memory:bool, invalid_slice:bool, numeric_fault:bool, bounds:bool,
     } |
     PreparedTextWriterMethod {} |
     ObjectTextRelay { formal_type:UInt64, operation:UInt64, receiver:UInt64, } |
@@ -7036,6 +7036,7 @@ func stage_source_text_family(nodes:const ExprNodes in N, names:const NameBindin
         } else {
             case views[method] of {
                 CheckedObjectTextRelay { val formal_type <-, } -> formal_type;
+                CompletedFormattingMethod { val formal_type <-, } -> formal_type;
                 _ -> no_node()
             }
         };
@@ -7075,12 +7076,13 @@ func stage_source_text_family(nodes:const ExprNodes in N, names:const NameBindin
             };
             CompletedFormattingMethod {
                 val symbol_module <-, val symbol_identity <-, val receiver_module <-, val receiver_identity <-,
-                val out_of_memory <-, val invalid_slice <-, val numeric_fault <-,
+                val out_of_memory <-, val invalid_slice <-, val numeric_fault <-, val bounds <-,
             } -> {
+                if (object_base != no_node()) { (contracts[next].native_function <- object_base + method):void };
                 (contracts[next].payload <- make CheckedTextReceiver {
                     symbol_module <- symbol_module; symbol_identity <- symbol_identity;
                     receiver_module <- receiver_module; receiver_identity <- receiver_identity;
-                    out_of_memory <- out_of_memory; invalid_slice <- invalid_slice; numeric_fault <- numeric_fault; bounds <- false
+                    out_of_memory <- out_of_memory; invalid_slice <- invalid_slice; numeric_fault <- numeric_fault; bounds <- bounds
                 }):void
             };
             _ -> { stage_text_receiver(nodes, names, work, views, sites, contracts[next], used, revision) }
@@ -7320,7 +7322,11 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                     is_function(nodes, site), object_base, contracts, count);
                 if (count == no_node()) return no_node()
             };
-            if (names[site].declaration == site && (case views[site] of { CheckedObjectTextRelay -> true; _ -> false })) {
+            if (names[site].declaration == site && (case views[site] of {
+                CheckedObjectTextRelay -> true;
+                CompletedFormattingMethod { val formal_type <-, } -> formal_type < used;
+                _ -> false
+            })) {
                 count <- stage_source_text_family(nodes, names, selected, work, views, site, used,
                     defining_module, revision, object_base, contracts, count);
                 if (count == no_node()) return no_node()

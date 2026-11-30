@@ -98,7 +98,7 @@ using "./SourceContracts.cod" { finish_text_predicates, finish_closed_source_fun
 using "./NativeDeclarations.cod" {
     ModulePublication, NativeDeclarationResult, prepare_module_calls, prepare_object_array_operands, check_module_interfaces,
     publish_interfaces, first_source_handle_callable, first_byte_function, finish_byte_function, first_array_slot_work,
-    finish_array_slot_body, first_source_call_profile, readonly_indexed_byte_reader,
+    finish_array_slot_body, first_source_call_profile, readonly_indexed_byte_reader, prepared_formatting_method,
     publish_module_exports, has_object_native_interface, stage_object_native_interfaces, prepare_object_native_calls, SuppliedViews, SuppliedView { NoSuppliedView, CheckedReadonlyReader },
 };
 using "./NameResolution.cod" EnumAssertion { NoEnumAssertion };
@@ -121,7 +121,7 @@ using "./ModuleWorkspace.cod" { plan_module_source, plan_module_workspace, Expre
 using "./OperandChecking.cod" {
     OperandFact, OperandFacts, OwnerEvidence, CallOwners, OperandCheckResult,
         prepare_imported_calls, ScopedTextOutcomes, ScopedTextOutcome, collect_text_outcomes, first_declared_failure, append_callable_interfaces, mark_literal_source_bodies, append_array_slot_interfaces,
-    check_module_operands, check_source_value_families,
+    check_module_operands, check_source_value_families, unproved_text_receiver,
 };
 using "./CompletionChecking.cod" { CompletionSite, CompletionSites, first_unresolved_handler };
 using "./ExceptionPayload.cod" {
@@ -1464,9 +1464,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             return Rejected
         }
     };
-    val formatter <- if (native) { no_node() } else {
-        prepare_formatting_procedures(nodes, names, selected, work, views, used, revision)
-    };
+    val formatter <- prepare_formatting_procedures(nodes, names, selected, work, views, used, revision, native);
     if (!native && !check_source_value_families(source, nodes, names, work, selected, views, cases,
         facts, used, revision, operands)) {
         binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node);
@@ -1500,7 +1498,27 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             views, required != no_node(), cases, aggregate_facts,
             constructions, fields, staged_interfaces, native_prefix, target, result, keys, key_first, key_past, run);
         if (checked_unit != Complete) return checked_unit;
-        finish_text_writer_contracts(nodes, names, work, views, facts, sites, used, revision)
+        finish_text_writer_contracts(nodes, names, work, views, facts, sites, used, revision);
+        if (formatter != no_node()) {
+            ref demand = make DeclarationDemands(0u64, make DeclarationDemand {
+                scope <- no_node(); first_call <- no_node(); next_call <- no_node(); callee <- no_node();
+                pending <- no_node(); receipt_pending <- no_node(); declared_failure <- no_node();
+                receipt_body <- false; aggregate_body_dependency <- false; mixed_aggregate_loan <- false;
+                slot_body <- false; fixed_borrow <- false; text_call <- false; public_text_routine <- false;
+                requires_byte_completion <- false; signature <- false; body <- false
+            });
+            finish_formatting_procedures(nodes, names, selected, work, views, facts, sites, demand,
+                progress[0u64].identity, used, revision);
+            for (at in 0u64 .. used) {
+                if (prepared_formatting_method(views, at)) {
+                    delivered <- report_graph_rejection(source, lines, diagnostic, module_operands_failed(),
+                        unproved_text_receiver(), syntax_first(nodes, used, at), syntax_past(nodes, used, at),
+                        no_node(), keys, key_first, key_past, run);
+                    if (delivered != Complete) return delivered;
+                    return Rejected
+                }
+            }
+        }
     };
     ref publication = make ModulePublication {
         module_identity <- progress[0u64].identity; selection_count <- checked_used;
