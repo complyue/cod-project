@@ -3106,6 +3106,8 @@ func scoped_imported_product_actual(names:const NameBindings in B, facts:const O
             (case cases[declaration] of {
                 LexicalProductReference { val owner_site <-, } ->
                     owner_site == facts[value].owner && owner_site == names[at].scope;
+                # The checked fixed field loan already carries its actual owner.
+                StoredProductAlias -> inline_product_loan && !writable;
                 _ -> false
             })
     };
@@ -3963,7 +3965,8 @@ func checked_workspace_writer_past(contracts:const ModuleInterfaces in I, publis
     val readonly_array <- false;
     val writable_record <- false;
     val bits_record <- false;
-    val scalar_loan <- false;
+    val scalar_loans <- 0u64;
+    val scalar_limit <- if (result == builtin_bool()) { 2u64 } else { 1u64 };
     val writable_sum_array <- false;
     val report_writer <- result == builtin_void() && count > 2u64 && owners == 2u64 &&
         !contracts[header].array_slot_failures.out_of_memory;
@@ -3975,8 +3978,8 @@ func checked_workspace_writer_past(contracts:const ModuleInterfaces in I, publis
             if (role >= owners || access > 1u8) return no_node();
             if (sum_output != no_node() && (kind != array_type() || access != 1u8)) return no_node();
             if (kind == builtin_u64() && checked_inspector_scalar_place(contracts[row], role)) {
-                if ((result != builtin_bool() && !diagnostic_writer) || scalar_loan) return no_node();
-                (scalar_loan <- true):void
+                if ((result != builtin_bool() && !diagnostic_writer) || scalar_loans >= scalar_limit) return no_node();
+                (scalar_loans <- scalar_loans + 1u64):void
             } else {
                 if (!source_aggregate_formal(contracts, row, kind, role, access)) return no_node();
                 if (kind == array_type()) {

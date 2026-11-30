@@ -3480,16 +3480,22 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
                 };
                 return
             };
-            # Measuring and staging selections borrow the parse and tables.
-            # Staging additionally writes the checked selection prefix.
-            publication_signature <- (scalar_loans == 1u64 && result_kind == builtin_bool() && reads_record &&
-                readonly_arrays > 1u64 && writable_records == 1u64 &&
-                (writable_arrays == 0u64 ||
-                 (readonly_bytes && writable_arrays == 1u64 && writable_sum_array))) ||
+            # Selection preparation takes a checked record and input tables.
+            # The scalar place holds a prefix or the site that failed.
+            publication_signature <- (scalar_loans == 2u64 && result_kind == builtin_bool() && reads_record &&
+                readonly_bytes && readonly_arrays > 1u64 && writable_records == 0u64 &&
+                writable_arrays == 3u64 && writable_record_array) ||
+                (scalar_loans == 1u64 && result_kind == builtin_bool() && reads_record && readonly_arrays > 1u64 &&
+                ((writable_records == 1u64 && (writable_arrays == 0u64 ||
+                  (readonly_bytes && writable_arrays == 1u64 && writable_sum_array))) ||
+                 (writable_records == 0u64 && readonly_bytes && writable_arrays == 2u64 &&
+                  writable_record_array && writable_sum_array))) ||
                 (scalar_loans == 1u64 && result_kind == builtin_bool() && !reads_record && writable_record_array &&
                 ((readonly_arrays != 0u64 && writable_arrays == 1u64 && writable_records == 0u64) ||
-                 (readonly_bytes && writable_arrays == 2u64 && writable_records == 1u64 &&
-                    (readonly_arrays == 5u64 || (readonly_arrays == 8u64 && writable_sum_array))))) ||
+                 (writable_records == 1u64 &&
+                  ((writable_arrays == 2u64 && readonly_bytes &&
+                    (readonly_arrays == 5u64 || (readonly_arrays == 8u64 && writable_sum_array))) ||
+                   (writable_arrays == 3u64 && readonly_arrays == 8u64 && writable_sum_array))))) ||
                 (scalar_loans == 0u64 && (indexed_product_outputs || row_plan || table_updates || indexed_sum_update || (published_result &&
                 ((reads_record && readonly_arrays != 0u64 &&
                     ((writable_arrays == 0u64 && writable_records == 1u64) ||
@@ -3503,6 +3509,9 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
                      (readonly_arrays >= 6u64 && writable_arrays == 4u64 && writable_record_array))) ||
                 (!value_parameters && !reads_record && result_kind == builtin_bool() && readonly_arrays == 0u64 &&
                     writable_arrays == 1u64 && writable_record_array && writable_records == 2u64) ||
+                (!reads_record && result_kind == builtin_bool() && !readonly_bytes && value_parameters &&
+                    (readonly_arrays == 2u64 || readonly_arrays == 5u64) && writable_arrays == 1u64 &&
+                    writable_record_array && writable_records == 0u64) ||
                 (!reads_record && result_kind == builtin_void() && readonly_arrays == 1u64 && writable_arrays == 0u64 &&
                     writable_records == 1u64 && value_parameters) ||
                 (reads_record && writable_arrays == 2u64 && writable_records != 0u64 &&

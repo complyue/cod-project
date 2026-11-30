@@ -682,7 +682,11 @@ The same source commands check direct imports of `GenericLayouts.complete_generi
 
 Both source commands check the module-selection interfaces. The graph loader measures the required capacity into a separate `UInt64` place. In `bind_graph_module`, staging writes the selected rows and records the checked prefix. Each call uses its actual readonly parse and array loans alongside the writable scalar place and report. `project_written_selections` and `project_module_selection_candidates` consume the checked prefix and its revision using their own output tables.
 
-An ordinary local workspace call can receive a readonly array under a writable owner shared with another loan. The checker preserves the readonly target access and verifies the actual owner's allocation permissions and identity at each operand. Both source commands exercise this rule at `bind_graph_names` and in the graph diagnostic recovery. Checking the compiler entry now reaches the `prepare_object_callables` import in `bind_graph_module`. Completion of the actual `@followDependency` body remains open.
+An ordinary local workspace call can receive a readonly array under a writable owner shared with another loan. The checker preserves the readonly target access and verifies the actual owner's allocation permissions and identity at each operand. Both source commands exercise this rule at `bind_graph_names` and in the graph diagnostic recovery.
+
+Both source commands check `prepare_object_callables` and `prepare_imported_calls` in `bind_graph_module`. Object-callable preparation reads the published graph and revision-bound selections. It receives `ObjectPrefixes` through a checked fixed readonly workspace field, with its original target and owner. Imported call preparation reads the selected receiver proof and records the call and operand requirements in the name-work, supplied-view and constructor-case tables. Each writer keeps its independent diagnostic place. The export writer also supports two initialized `UInt64` places for the staged count and the conflicting site. Direct source imports check scalar body markers and publication of the selected `CallableObjectView` through the staged interface prefix.
+
+The compiler entry reaches the `prepare_native_operand_types` import. Its omitted result requires the defining visit's completed signature. Completion of the actual `@followDependency` body remains open.
 
 ### Readonly queries
 

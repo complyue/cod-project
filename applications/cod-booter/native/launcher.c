@@ -460,7 +460,7 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
     else if (diagnostic->stage == 2 && diagnostic->code == module_depth_unproved)
         fputs(": error: dependency depth exceeds the current compiler profile\n", stderr);
     else if (diagnostic->stage == 2 && diagnostic->code == 12)
-        fputs(": error: this import is outside the supported enum import profile\n", stderr);
+        fputs(": error: this import interpretation is outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 2 && diagnostic->code == 13)
         fputs(": error: member selection requires a checked enum or sum type\n", stderr);
     else if (diagnostic->stage == 2 && diagnostic->code == 14)

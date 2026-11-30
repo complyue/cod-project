@@ -464,20 +464,19 @@ func publish_callable_view(proof:const CallableUseProofs in P, use:UInt64, revis
     interfaces:ModuleInterfaces in F, header:UInt64, public_row:UInt64, publisher:UInt64,
     defining_module:UInt64, declaration:UInt64) -> bool where {const owner P, owner F} {
     if (use >= intrinsic (len)(proof)) return false;
-    return case proof[use] of {
+    case proof[use] of {
         CheckedCallableUse {
             val chosen_revision <- revision, val origin <- defining_module, val method <- declaration,
             val incoming <- incoming_context, val selected <- selected_context,
-        } -> {{
+        } -> {
             if (chosen_revision != revision || origin != defining_module || method != declaration) return false;
-            ref view = make PublishedObjectView {
+            write_object_view(interfaces, header, publisher, make PublishedObjectView {
                 public_row <- public_row; publisher <- publisher; defining_module <- origin;
                 declaration <- method; incoming_context <- incoming; selected_context <- selected
-            };
-            write_object_view(interfaces, header, publisher, view);
+            });
             return true
-        }};
-        _ -> false
+        };
+        _ -> { return false }
     }
 }
 
