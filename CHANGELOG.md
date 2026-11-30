@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-11-30 — Link checked C entries from booter object output
+
+<a id="k-booter-object-c-entries-20261130"></a>
+**K-BOOTER-OBJECT-C-ENTRIES-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/68a4b0d8b4aec2f87d258c66af2afa0abe2800a8) emits the generated adapter's C body symbol around the ordinary private CoD activation. The linked entry-only client uses the generated adapter, returns 42 and supplies no main. A mixed program still runs its ordinary main and prints 51. The borrowed-input client exercises the exact enum result, bounded UTF-8 with an embedded NUL and wrong-owner and malformed-input rejection before entry. Reentry through another bridge preserves outer exception history and finishes it once. An escaping arithmetic failure runs finally, retains the C result at 977 and exits 70. Both source modes accept the borrowed client. The full launcher integration still depends on the remaining ordinary callback capture path. [Host entry profile](applications/cod-booter/docs/LLVMInterop.md#native-callable-kind-and-c-linkage)
+
+## 2026-11-30 — Lend the graph's selected root to traversal
+
+<a id="k-booter-object-traversal-root-loan-20261130"></a>
+**K-BOOTER-OBJECT-TRAVERSAL-ROOT-LOAN-20261130.** The [ordinary call checker](https://github.com/complyue/cod-project/commit/1d01581666f3d64cafd148fd1ef8842262cf84bd) accepts the checked live root projection and applies the formal's nominal, writable and actual-owner requirements. A linked trailing-here client produces 161116 after the root update and array handoff. A failed later operand leaves the initial root and bytes at 705 without entering traversal. A root from the other region rejects with the previous object intact. The full diagnostic self-object run passes the traversal loan and preserves the previous object at the captured handle in `ObjectCompiler.cod:106:47`. Both source modes pass on the linked reduction. The full wire-image source commands also pass and emit provider files byte for byte equal to the default seed.
+
 ## 2026-11-30 — Read LLVM acquisition failures through a readonly catch
 
 <a id="k-booter-object-llvm-open-catch-20261130"></a>
