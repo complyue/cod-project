@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Use imported enum initialization and case receipt loans in objects
+
+<a id="k-booter-imported-enum-init-receipt-20261130"></a>
+**K-BOOTER-IMPORTED-ENUM-INIT-RECEIPT-20261130.** The [object implementation](https://github.com/complyue/cod-project/commit/8bb635a3cd6961756514bf5ff78089feab441aa1) admits the imported `ResourceNature` make by init and a synchronous readonly loan of a matched product reception. The real `matches_export_nature` reduction distinguishes ordinary, procedure and variable classifications and a missing row. A different same-code enum rejects with the previous object intact. The linked `published_syntax_id` control validates a received `NodeId`, distinguishes revision and prefix changes and skips the call on the fieldless arm. The full object command advances to `AggregateSchemas.cod:136:33` and preserves the previous object.
+
 ## 2026-11-30 — Emit imported enum cases and native operands in booter objects
 
 <a id="k-booter-imported-enum-abi-20261130"></a>
