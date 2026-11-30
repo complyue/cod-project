@@ -922,10 +922,13 @@ export func finish_closed_source_functions(nodes:const ExprNodes in N, names:con
         if (available && ((prepared_workspace_writer(views, at) &&
              (is_function(nodes, at) || !outcomes[at].open_scoped_exit)) ||
             (outcomes[at].allocates && prepared_parser_writer(views, at)))) {
-            (views[at] <- make CheckedWorkspaceWriter {
-                completion <- if (outcomes[at].bounds) { ArrayReadMayFailBounds } else { CheckedArrayRead };
-                numeric_fault <- outcomes[at].numeric; allocates <- outcomes[at].allocates
-            }):void
+            if (!facts[at].omitted_result || facts[at].kind == void_result()) {
+                (views[at] <- make CheckedWorkspaceWriter {
+                    completion <- if (outcomes[at].bounds) { ArrayReadMayFailBounds } else { CheckedArrayRead };
+                    numeric_fault <- outcomes[at].numeric; allocates <- outcomes[at].allocates;
+                    inferred_void <- facts[at].omitted_result
+                }):void
+            }
         };
         if (prepared_parser_writer(views, at) && nonallocating) {
             (views[at] <- make CheckedParserWriter {

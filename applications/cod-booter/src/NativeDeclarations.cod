@@ -1544,7 +1544,7 @@ export data SuppliedView =
     PreparedWorkspaceLoans { publication_signature:bool, } |
     PreparedWorkspaceWriter {} |
     CheckedParserWriter { completion:ArrayReadCompletion, numeric_fault:bool, } |
-    CheckedWorkspaceWriter { completion:ArrayReadCompletion, numeric_fault:bool, allocates:bool, } |
+    CheckedWorkspaceWriter { completion:ArrayReadCompletion, numeric_fault:bool, allocates:bool, inferred_void:bool, } |
     PreparedProductWriterHelper {} |
     CheckedProductWriter { completion:ArrayReadCompletion, numeric_fault:bool, } |
     CheckedReadonlyReader { completion:ArrayReadCompletion, numeric_fault:bool, } |
@@ -3373,8 +3373,8 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
              result_kind != builtin_u64() && result_kind != builtin_u8()) ||
             inspect_signature(nodes, revision, used, clause.previous, clause) != SignatureHead) return;
     } else {
-        # A statement call can prepare local workspace loans using the head.
-        # An omitted result remains unknown here and qualifies no publication.
+        # Prepare loans from the head. The defining body must still establish
+        # the result before any completed workspace interface is published.
         if (!callable.function_form || result_form != SignatureHead) return;
     };
     val published_result <- result_kind == builtin_bool() || result_kind == builtin_void();
@@ -3451,15 +3451,20 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
             # A planner can return a status or a site index while filling one
             # finite-bits row table from its checked source workspaces.
             row_plan <- result_kind == builtin_u64() && readonly_arrays != 0u64 &&
-                writable_arrays == 1u64 && writable_record_array &&
-                (writable_records == 0u64 ||
-                 (writable_records == 1u64 && !reads_record && readonly_bytes && readonly_arrays > 1u64));
+                writable_arrays == 1u64 &&
+                ((writable_records == 0u64 && (writable_record_array || writable_sum_array)) ||
+                 (writable_record_array && writable_records == 1u64 && !reads_record &&
+                    readonly_bytes && readonly_arrays > 1u64));
             # Text completion updates already initialized outcome and view
             # tables. It publishes no result value or scalar place effect.
-            table_updates <- result_kind == builtin_void() && !reads_record && readonly_arrays != 0u64 &&
-                writable_records == 0u64 &&
-                ((writable_arrays == 1u64 && (writable_record_array || writable_sum_array)) ||
-                 (writable_arrays == 2u64 && writable_record_array && writable_sum_array));
+            table_updates <- !reads_record && readonly_arrays != 0u64 && writable_records == 0u64 &&
+                (if (result_form == SignatureHead) {
+                    writable_arrays == 1u64 && writable_record_array
+                } else {
+                    result_kind == builtin_void() &&
+                    ((writable_arrays == 1u64 && (writable_record_array || writable_sum_array)) ||
+                     (writable_arrays == 2u64 && writable_record_array && writable_sum_array))
+                });
             # A completion consumer can also update a single sum table at
             # an independent index, with a completed outcome as input.
             indexed_sum_update <- writable_arrays == 1u64 && writable_sum_array &&
@@ -3493,8 +3498,8 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
                 (scalar_loans == 1u64 && result_kind == builtin_bool() && !reads_record && writable_record_array &&
                 ((readonly_arrays != 0u64 && writable_arrays == 1u64 && writable_records == 0u64) ||
                  (writable_records == 1u64 &&
-                  ((writable_arrays == 2u64 && readonly_bytes &&
-                    (readonly_arrays == 5u64 || (readonly_arrays == 8u64 && writable_sum_array))) ||
+                  ((writable_arrays == 2u64 &&
+                    ((readonly_arrays != 0u64 && writable_sum_array) || (readonly_bytes && readonly_arrays == 5u64))) ||
                    (writable_arrays == 3u64 && readonly_arrays == 8u64 && writable_sum_array))))) ||
                 (scalar_loans == 0u64 && (indexed_product_outputs || row_plan || table_updates || indexed_sum_update || (published_result &&
                 ((reads_record && readonly_arrays != 0u64 &&
@@ -6254,7 +6259,8 @@ func source_here_view(nodes:const ExprNodes in N, names:const NameBindings in B,
 func stage_interface(nodes:const ExprNodes in N, names:const NameBindings in B,
                      selected:const SelectedExports in E, work:const NameWork in W,
                      contracts:ModuleInterfaces in C, count:UInt64, defining_module:UInt64, declaration:UInt64,
-                     form:UInt64, kind:UInt8, source_callback:UInt64, array_read_completion:ArrayReadCompletion, source_writer:SourceWriter, scalar_source_body:bool, scoped_routine:bool,
+                     form:UInt64, kind:UInt8, source_callback:UInt64, array_read_completion:ArrayReadCompletion,
+                     source_writer:SourceWriter, scalar_source_body:bool, scoped_routine:bool, inferred_void:bool,
                      used:UInt64, revision:UInt64) -> UInt64
     where {const owner N, const owner B, const owner E, const owner W, owner C} {
     val limit <- intrinsic (len)(contracts);
@@ -6281,7 +6287,9 @@ func stage_interface(nodes:const ExprNodes in N, names:const NameBindings in B,
         if (shape != ModuleCallable && shape != ModuleCallablePromise && shape != CProvider &&
             shape != CEntry)
             return no_node();
-        (result_kind <- declared_call_result(nodes, names, work, selected, form, used, revision, result_marker)):void;
+        result_kind <- if (inferred_void) { builtin_void() } else {
+            declared_call_result(nodes, names, work, selected, form, used, revision, result_marker)
+        };
         if (source_array_reader && shape == ModuleCallable && result_kind == 0u8) {
             result_marker <- local_sum_value_type(nodes, names, callable.signature, revision, used);
             if (result_marker != no_node()) { (result_kind <- sum_type()):void }
@@ -6443,7 +6451,7 @@ func stage_handle_interface(nodes:const ExprNodes in N, names:const NameBindings
     val next <- stage_interface(nodes, names, selected, work, contracts, count, defining_module,
         marker, constructor, if (constructor == no_node()) { c_handle_type() }
             else { c_constructor() },
-        no_node(), NoArrayRead, NoSourceWriter, false, false, used, revision);
+        no_node(), NoArrayRead, NoSourceWriter, false, false, false, used, revision);
     if (next == no_node()) return next;
     ref declaration = make DeclarationSites {
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
@@ -6964,7 +6972,10 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                         });
                         (count <- stage_interface(nodes, names, selected, work, contracts, count, defining_module,
                             at, at, kind, callback, array_read_completion, source_writer, scalar_source_body, scoped_routine,
-                            used, revision)):void;
+                            case views[at] of {
+                                CheckedWorkspaceWriter { val inferred_void <-, } -> inferred_void;
+                                _ -> false
+                            }, used, revision)):void;
                         if (count != no_node()) {
                             if (scoped_routine) { (contracts[first].payload <- routines[at]):void };
                             case views[at] of {
