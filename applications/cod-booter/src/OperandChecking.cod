@@ -5304,7 +5304,7 @@ func interface_parameter(nodes:const ExprNodes in N, facts:const OperandFacts in
         if (syntax.mode == ReferenceFormal) {
             if (kind == source_product_loan() ||
                 (kind == source_array_loan() && (!source_only || has_slot_array(facts, formal)))) return true;
-            if (!source_only && kind == source_sum_target()) return facts[formal].target_readonly != 0u8;
+            if (!source_only && kind == source_sum_target()) return true;
             if (kind == product_kind()) {
                 val type <- facts[formal].identity;
                 return facts[formal].identity_module == 0u64 && type < used &&
