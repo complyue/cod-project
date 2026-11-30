@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Check guarded array bindings at synchronous capture
+
+<a id="k-booter-object-guarded-array-capture-20261130"></a>
+**K-BOOTER-OBJECT-GUARDED-ARRAY-CAPTURE-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/6848d4e05669e700991ec5f5c72074475c8c60f3) attaches a guarded array binding from the supplier's live slot after checking readiness there. The actual `LoadPackageInputs` unit emits. A client linked to the real path and directory providers observes two path loans, sorted root publication (20), no-marker success (21), the unready path (22), and an injected second-name failure (22) with earlier backing and counts preserved. A caught allocation failure leaving an unbound slot rejects at its capture use and preserves the prior object. Both full source commands pass with byte-identical C provider files against the default seed. The enlarged diagnostic graph passes the loader and preserves its output at the `PackageResolution` return constructor in `PackageModuleResolution.cod:20:21`.
+
 ## 2026-11-30 — Publish the shared CoD glossary
 
 <a id="h-shared-cod-glossary-20261130"></a>
