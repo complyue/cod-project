@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Complete selected generic field-body contracts from frozen member layouts
+
+<a id="k-booter-generic-field-completion-20261130"></a>
+**K-BOOTER-GENERIC-FIELD-COMPLETION-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/aa43e41c6ca1d2bb94fa6f4c4da0e8966052abf8) completes the selected field body once per concrete member and method within a checked visit. Each call keeps its own prepared owner mapping and diagnostic position. Field operations consume the completed canonical field types and access. Focused source checks cover repeated scalar calls, a second lexical owner and the actual `PackageResolution` payload. A wrong argument and an invalid body retain their distinct diagnostics and preserve earlier provider files. Both full source commands pass with byte-identical providers against the default seed. The lexical constructor still links. Artifact-wide reuse and executable generic methods remain open.
+
 ## 2026-11-30 — Route runtime warnings through scoped logging with checked I/O
 
 <a id="h-runtime-logging-20261130"></a>
