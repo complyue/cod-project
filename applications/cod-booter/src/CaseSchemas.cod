@@ -2696,9 +2696,9 @@ func prepare_indexed_aggregate_copy(nodes:const ExprNodes in N, names:const Name
     if (formal >= intrinsic (len)(views) ||
         (case views[formal] of {
             ArraySlotFormal {
-                val slot <-, val element <-, val owner_site <-, val type_module <-, val type_identity <-, val c_record <-,
+                val slot <-, val element <-, val owner_site <-, val type_module <-, val type_identity <-,
             } -> slot == ordinary ||
-                (if (sum) { element != SumArrayElement } else { element != ProductArrayElement || (object_copy && !c_record) }) ||
+                (if (sum) { element != SumArrayElement } else { element != ProductArrayElement }) ||
                 owner_site != source.owner_site ||
                 type_module != source.array_module || type_identity != source.array_type;
             _ -> true
