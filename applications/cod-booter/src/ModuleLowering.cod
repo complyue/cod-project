@@ -11,7 +11,7 @@ using "./AggregateSchemas.cod" AggregateFacts;
 using "./CaseSchemas.cod" ConstructorCaseFacts;
 using "./ParserStorage.cod" ExprPayload {
     IntegerLiteral, NameReference, ArrayLength, Call, EmptyCall, ReturnValue, ReturnVoid, RangeLoop, Parenthesized, BooleanLiteral,
-    ModuleSelection, BulkModuleSelection, DefaultPublicSet, CallableDefinition, EnumDefinition, TypeSynonym,
+    ModuleSelection, BulkModuleSelection, DefaultPublicSet, CallableDefinition, CProviderDeclaration, HandleType, EnumDefinition, TypeSynonym,
     RecordDefinition, GenericRecordDefinition, SumDefinition, ArrayDefinition, Publication, TextLiteral, NullLiteral,
     BlockSyntax, ScopeSyntax, DiscardedExpression, CheckedTypeAssertion, PredicateAssertion, ProtectedBlock, CaseExpression,
     BreakValue, BreakVoid, ContinueValue, ContinueVoid, CaseFallthrough, CaseFailure, RaiseValue, RaisePending, NamedThrow,
@@ -74,7 +74,8 @@ using "./ExceptionObjectLayout.cod" {
     },
 };
 using "./NameResolution.cod" { NameBindings, NameWork, exception_binding, builtin_void };
-using "./NativeDeclarations.cod" SuppliedViews;
+using "./NativeDeclarations.cod" { SuppliedViews, object_native_width, has_object_native_call };
+using "./NativeDeclarations.cod" SuppliedView { PreparedNativeLoanCall, PreparedNativeOperand };
 using "./HereObjectPlan.cod" {
     HereObjectSites, HereObjectSite, has_here_formals, collect_here_objects,
     HereObjectOperation { OrdinaryObjectSite, HereLaunch, HereEnter, HereOperand, HereOutline,
@@ -104,10 +105,52 @@ using "./NativeCommands.cod" {
     text_literal, text_size, text_byte, text_contains_nul, text_allocate, text_release, lexical_extent, advance_words,
     require_initialized_place, copy_completion, source_site, here_entry, invoke_here, pending_target, call_target,
     acquire_exception, exception_root, store_exception_field, load_exception_field, move_exception, release_exception,
-    pending_exception_owner, call_exception_owner, exception_name,
+    pending_exception_owner, call_exception_owner, exception_name, native_argument, native_call, invalid_native_category,
 };
 
+data ObjectNativeSite =
+    NoNativeSite {} |
+    NativeAdapterCall { header:UInt64, first:UInt64, arity:UInt64, width:UInt64, } |
+    NativeAdapterOperand { input:UInt64, width:UInt64, };
+array ObjectNativeSites[UInt64]:ObjectNativeSite;
+
+func first_native_adapter(views:const SuppliedViews in V, used:UInt64) -> UInt64 where {const owner V} {
+    for (at in 0u64 .. used) {
+        if (has_object_native_call(views, at)) return at
+    };
+    return no_node()
+}
+
+func stage_native_adapters(views:const SuppliedViews in V, links:const NameWork in L,
+    native:ObjectNativeSites in A, first:UInt64, used:UInt64) -> void
+    where {const owner V, const owner L, owner A} {
+    val argument <- no_node();
+    for (at in first .. used) {
+        case views[at] of {
+            PreparedNativeLoanCall { val header <- object_header, val start <- first, val arity <-, val result <- object_result, } -> {
+                if (header != no_node()) {
+                    native[at] <- make NativeAdapterCall {
+                        header <- header; first <- start; arity <- arity; width <- object_native_width(result)
+                    };
+                    argument <- start;
+                    for (position in 0u64 .. arity) {
+                        case views[argument] of {
+                            PreparedNativeOperand { val input <-, val kind <-, } -> {
+                                (native[argument] <- make NativeAdapterOperand { input <- input; width <- object_native_width(kind) }):void
+                            };
+                            _ -> {}
+                        };
+                        (argument <- links[argument].next):void
+                    }
+                }
+            };
+            _ -> {}
+        }
+    };
+}
+
 data LoweringState {
+    const ref adapters:const ObjectNativeSites,
     const ref here:const HereObjectSites,
     const ref aggregates:const ObjectAggregateSites,
     const ref exceptions:const ObjectExceptionSites,
@@ -832,10 +875,56 @@ func lower_text_intrinsic(nodes:const ExprNodes in N, links:const NameWork in L,
     command(code, plan, text_byte(), slot(at), slot(text), slot(index), 0u64);
 }
 
+func lower_native_provider_call(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F,
+    sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    at:UInt64, first:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S,
+        owner C, owner P, owner R} {
+    val argument <- no_node();
+    val status <- no_node();
+    val output <- 0u64;
+    case state.adapters[at] of {
+        NativeAdapterCall { val start <- first, val arity <-, val header <-, val width <-, } -> {
+            argument <- start;
+            for (position in 0u64 .. arity) {
+                case state.adapters[argument] of {
+                    NativeAdapterOperand { val input <-, } ->
+                        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
+                    _ -> { plan.diagnostic <- invalid_native_module(); return; }
+                };
+                if (!state.live || plan.diagnostic != 0u8) return;
+                (argument <- links[argument].next):void
+            };
+            argument <- start;
+            for (position in 0u64 .. arity) {
+                case state.adapters[argument] of {
+                    NativeAdapterOperand { val input <-, val bytes <- width, } ->
+                        emit(code, plan, native_argument(), slot(input), bytes);
+                    _ -> { plan.diagnostic <- invalid_native_module(); return; }
+                };
+                (argument <- links[argument].next):void
+            };
+            status <- new_slot(plan);
+            output <- if (width == 0u64) { 0u64 } else { slot(at) };
+            command(code, plan, native_call(), header, output, status, width);
+            guard_word(code, plan, state, status, false, invalid_native_category(), first);
+        };
+        _ -> { (plan.diagnostic <- invalid_native_module()):void }
+    }
+}
+
 func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                 facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                 plan:NativePlan in P, state:LoweringState in R, at:UInt64, arguments:UInt64, first:UInt64, symbolic:bool) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
+    if (!symbolic && at < intrinsic (len)(state.adapters) && (case state.adapters[at] of {
+        NativeAdapterCall -> true;
+        _ -> false;
+    })) {
+        lower_native_provider_call(nodes, names, links, interfaces, facts, sites, code, plan, state, at, first);
+        return
+    };
     val here <- planned_here_call(state, at);
     if (here != no_node()) {
         val destination <- prepare_here_call(nodes, names, links, interfaces, facts, sites, code, plan, state, here);
@@ -2501,6 +2590,8 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 DefaultPublicSet -> { return; };
                 BulkModuleSelection -> { return; };
                 (CallableDefinition) -> { return; };
+                (CProviderDeclaration) -> { return; };
+                (HandleType) -> { return; };
                 (EnumDefinition) -> { return; };
                 (TypeSynonym) -> { return; };
                 (RecordDefinition) -> { return; };
@@ -3294,7 +3385,12 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         plan.diagnostic <- command_workspace_unavailable();
         return false
     };
+    val first_native <- first_native_adapter(views, tree.used);
+    ref adapters = make ObjectNativeSites(if (first_native == no_node()) { 0u64 } else { (tree.used) },
+        make NoNativeSite {});
+    if (first_native != no_node()) { stage_native_adapters(views, links, adapters, first_native, tree.used); };
     const ref state = make LoweringState {
+        adapters = adapters;
         here = here;
         aggregates = aggregates;
         exceptions = exceptions;

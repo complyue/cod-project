@@ -21,7 +21,8 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_LEXICAL_EXTENT, COD_LLVM_ADVANCE_WORDS,
   COD_LLVM_EXCEPTION_ACQUIRE, COD_LLVM_EXCEPTION_ROOT,
   COD_LLVM_EXCEPTION_STORE, COD_LLVM_EXCEPTION_LOAD,
-  COD_LLVM_EXCEPTION_MOVE, COD_LLVM_EXCEPTION_RELEASE, COD_LLVM_EXCEPTION_NAME
+  COD_LLVM_EXCEPTION_MOVE, COD_LLVM_EXCEPTION_RELEASE, COD_LLVM_EXCEPTION_NAME,
+  COD_LLVM_NATIVE_ARGUMENT, COD_LLVM_NATIVE_CALL
 } cod_llvm_command_kind;
 
 /* DECLARE.d distinguishes an outlined here entry, whose first parameter is
@@ -52,11 +53,17 @@ typedef enum cod_llvm_command_kind {
 #define COD_LLVM_PENDING_EXCEPTION_OWNER 8u
 #define COD_LLVM_CALL_EXCEPTION_OWNER 9u
 
+/* NATIVE_ARGUMENT passes a checked scalar word from slot a with byte width b.
+   NATIVE_CALL uses the retained defining identifier (a, one-based), result
+   slot b, transport status slot c and result byte width d (0 for void). */
+
 /* Arithmetic faults occupy the top of the outcome category range. */
 typedef enum cod_llvm_arithmetic_fault {
   COD_LLVM_FAULT_ADD, COD_LLVM_FAULT_MULTIPLY, COD_LLVM_FAULT_SUBTRACT,
   COD_LLVM_FAULT_ZERO_DIVISOR, COD_LLVM_FAULT_COUNT
 } cod_llvm_arithmetic_fault;
+
+#define COD_LLVM_INVALID_NATIVE_CATEGORY (UINT64_MAX - COD_LLVM_FAULT_COUNT)
 
 typedef struct cod_llvm_command {
   uint8_t opcode;

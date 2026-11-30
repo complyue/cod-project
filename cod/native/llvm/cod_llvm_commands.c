@@ -28,7 +28,7 @@ typedef struct cod_llvm_exception_name {
 typedef struct cod_llvm_construction {
   cod_llvm_session *session;
   LLVMTypeRef word, result, pointer;
-  LLVMTypeRef *word_parameters;
+  LLVMTypeRef *word_parameters, *native_parameters;
   cod_llvm_function *functions;
   LLVMValueRef *slots, *arguments;
   LLVMBasicBlockRef *blocks;
@@ -41,6 +41,7 @@ typedef struct cod_llvm_construction {
   uint64_t site_base, site_limit;
   unsigned argument_count, argument_capacity;
   bool owned_outcomes;
+  bool native_arguments;
 } cod_llvm_construction;
 
 static inline LLVMValueRef cod_llvm_word(cod_llvm_construction *state, uint64_t number) {
@@ -270,6 +271,11 @@ static void cod_llvm_report_failure(cod_llvm_construction *state, LLVMValueRef p
         cod_llvm_word(state, cod_llvm_fault_category(fault)), "");
     format = LLVMBuildSelect(builder, matches, fault_format, format, "");
   }
+  LLVMValueRef invalid_native = LLVMBuildICmp(builder, LLVMIntEQ, category,
+      cod_llvm_word(state, COD_LLVM_INVALID_NATIVE_CATEGORY), "");
+  LLVMValueRef native_format = LLVMBuildGlobalStringPtr(builder, offset
+      ? "byte %" PRIu64 ": invalid native provider status\n" : "invalid native provider status\n", "");
+  format = LLVMBuildSelect(builder, invalid_native, native_format, format, "");
   LLVMValueRef args[] = {LLVMConstInt(i32, 2, 0), format, offset ? offset : category, category};
   LLVMBuildCall2(builder, LLVMGlobalGetValueType(printer), printer, args, offset ? 4 : 3, "");
   if (state->owned_outcomes) cod_llvm_release_exception(state, COD_LLVM_PENDING_EXCEPTION_OWNER);
@@ -448,14 +454,106 @@ static bool cod_llvm_invoke_words(cod_llvm_construction *state, cod_llvm_command
   return true;
 }
 
+static LLVMTypeRef cod_llvm_native_scalar(cod_llvm_construction *state, uint64_t width) {
+  if (width != 1 && width != 4 && width != 8) return NULL;
+  return LLVMIntTypeInContext(state->session->context, (unsigned)width * CHAR_BIT);
+}
+
+static LLVMValueRef cod_llvm_native_adapter(cod_llvm_construction *state, uint64_t index,
+    LLVMTypeRef result, LLVMTypeRef *parameters, unsigned arity) {
+  const cod_llvm_command_unit *unit = &state->units[state->unit_index];
+  const char stem[] = "cod_native_";
+  const char suffix[] = "_call";
+  if (!index || index > unit->literal_count) return NULL;
+  const cod_llvm_literal_spelling name = unit->literals[index - 1];
+  if (!name.bytes || !name.size || name.size > PTRDIFF_MAX - sizeof(stem) - sizeof(suffix)) return NULL;
+  for (size_t i = 0; i < name.size; ++i) {
+    const uint8_t ch = name.bytes[i];
+    if (ch != '_' && (ch < 'a' || ch > 'z') && (ch < 'A' || ch > 'Z') &&
+        (i == 0 || ch < '0' || ch > '9')) return NULL;
+  }
+  char *symbol = malloc(sizeof(stem) + name.size + sizeof(suffix) - 1);
+  if (!symbol) return NULL;
+  memcpy(symbol, stem, sizeof(stem) - 1);
+  memcpy(symbol + sizeof(stem) - 1, name.bytes, name.size);
+  memcpy(symbol + sizeof(stem) - 1 + name.size, suffix, sizeof(suffix));
+  LLVMModuleRef module = state->session->module;
+  LLVMTypeRef signature = LLVMFunctionType(result, parameters, arity, false);
+  LLVMValueRef function = LLVMGetNamedFunction(module, symbol);
+  if (!function) function = LLVMAddFunction(module, symbol, signature);
+  else if (LLVMGlobalGetValueType(function) != signature) function = NULL;
+  free(symbol);
+  return function;
+}
+
+static bool cod_llvm_native_argument(cod_llvm_construction *state, cod_llvm_command command) {
+  const size_t slots = state->units[state->unit_index].slots;
+  if (command.a >= slots || command.c || command.d ||
+      state->argument_count == state->argument_capacity || !state->native_parameters) return false;
+  LLVMTypeRef type = cod_llvm_native_scalar(state, command.b);
+  if (!type) return false;
+  LLVMValueRef value = cod_llvm_read_word(state, command.a);
+  if (command.b != 8) value = LLVMBuildTrunc(state->session->builder, value, type, "");
+  state->native_arguments = true;
+  state->native_parameters[state->argument_count] = type;
+  state->arguments[state->argument_count++] = value;
+  return true;
+}
+
+static bool cod_llvm_invoke_native(cod_llvm_construction *state, cod_llvm_command command) {
+  const size_t slots = state->units[state->unit_index].slots;
+  if (command.c >= slots ||
+      (!command.d && command.b) || (command.d && (command.b >= slots || command.b == command.c))) return false;
+  LLVMBuilderRef builder = state->session->builder;
+  LLVMContextRef context = state->session->context;
+  LLVMValueRef output = NULL;
+  LLVMTypeRef output_type = NULL;
+  unsigned count = state->argument_count;
+  if (command.d) {
+    output_type = cod_llvm_native_scalar(state, command.d);
+    if (!output_type || count == state->argument_capacity || !state->native_parameters) return false;
+    output = cod_llvm_allocate_words(state, 1);
+    state->native_parameters[count] = state->pointer;
+    state->arguments[count++] = output;
+  }
+  LLVMTypeRef status_type = LLVMInt32TypeInContext(context);
+  LLVMValueRef adapter = cod_llvm_native_adapter(state, command.a,
+      status_type, state->native_parameters, count);
+  if (!adapter) return false;
+  LLVMValueRef status = LLVMBuildCall2(builder, LLVMGlobalGetValueType(adapter), adapter, state->arguments, count, "");
+  for (unsigned i = 0; i < count; ++i)
+    if (state->native_parameters[i] == LLVMInt8TypeInContext(context)) {
+      const unsigned kind = LLVMGetEnumAttributeKindForName("zeroext", sizeof("zeroext") - 1);
+      LLVMAddCallSiteAttribute(status, i + 1, LLVMCreateEnumAttribute(context, kind, 0));
+    }
+  state->argument_count = 0;
+  state->native_arguments = false;
+  cod_llvm_write_word(state, command.c, LLVMBuildZExt(builder, status, state->word, ""));
+  if (output) {
+    LLVMBasicBlockRef success = LLVMAppendBasicBlockInContext(context, state->current, "native.result");
+    LLVMBasicBlockRef done = LLVMAppendBasicBlockInContext(context, state->current, "native.complete");
+    LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntEQ, status, LLVMConstNull(status_type), ""), success, done);
+    LLVMPositionBuilderAtEnd(builder, success);
+    LLVMValueRef value = LLVMBuildLoad2(builder, output_type, output, "");
+    if (command.d != 8) value = LLVMBuildZExt(builder, value, state->word, "");
+    cod_llvm_write_word(state, command.b, value);
+    LLVMBuildBr(builder, done);
+    LLVMPositionBuilderAtEnd(builder, done);
+  }
+  return true;
+}
+
 static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_llvm_command command) {
   LLVMBuilderRef builder = state->session->builder;
   const uint64_t a = command.a, b = command.b, c = command.c, d = command.d;
   const cod_llvm_command_unit *unit = &state->units[state->unit_index];
   const size_t slots = unit->slots;
-  if (state->argument_count && command.opcode != COD_LLVM_ARGUMENT &&
-      command.opcode != COD_LLVM_INVOKE && command.opcode != COD_LLVM_INVOKE_HERE)
-    return false;
+  if (state->argument_count) {
+    if (state->native_arguments) {
+      if (command.opcode != COD_LLVM_NATIVE_ARGUMENT && command.opcode != COD_LLVM_NATIVE_CALL) return false;
+    } else if (command.opcode != COD_LLVM_ARGUMENT &&
+               command.opcode != COD_LLVM_INVOKE && command.opcode != COD_LLVM_INVOKE_HERE) return false;
+  }
   if (command.opcode == COD_LLVM_DECLARE || command.opcode == COD_LLVM_EXCEPTION_NAME) return true;
   if (command.opcode == COD_LLVM_BEGIN) {
     if (a >= state->function_count) return false;
@@ -495,7 +593,7 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       LLVMValueRef category = cod_llvm_read_word(state, a);
       LLVMValueRef failed = LLVMBuildICmp(builder, LLVMIntNE, category, cod_llvm_word(state, 0), "");
       LLVMValueRef language_exception = LLVMBuildICmp(builder, LLVMIntULT, category,
-          cod_llvm_word(state, cod_llvm_fault_category(COD_LLVM_FAULT_COUNT - 1)), "");
+          cod_llvm_word(state, COD_LLVM_INVALID_NATIVE_CATEGORY), "");
       LLVMBuildCondBr(builder, LLVMBuildAnd(builder, failed, language_exception, ""), state->blocks[b], state->blocks[c]);
       return true;
     }
@@ -645,6 +743,10 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
     case COD_LLVM_INVOKE:
     case COD_LLVM_INVOKE_HERE:
       return cod_llvm_invoke_words(state, command);
+    case COD_LLVM_NATIVE_ARGUMENT:
+      return cod_llvm_native_argument(state, command);
+    case COD_LLVM_NATIVE_CALL:
+      return cod_llvm_invoke_native(state, command);
     case COD_LLVM_PRINT:
       if (a >= slots) return false;
       cod_llvm_print_word(state, a);
@@ -683,7 +785,7 @@ typedef struct cod_llvm_limits {
   size_t labels, slots, exception_names;
   unsigned arity;
   uint64_t site_limit;
-  bool owned_outcomes;
+  bool owned_outcomes, native_calls;
 } cod_llvm_limits;
 
 static bool cod_llvm_measure_units(const cod_llvm_command_unit *units, size_t count, cod_llvm_limits *limits) {
@@ -701,8 +803,23 @@ static bool cod_llvm_measure_units(const cod_llvm_command_unit *units, size_t co
     }
     if (unit->labels > limits->labels) limits->labels = unit->labels;
     if (unit->slots > limits->slots) limits->slots = unit->slots;
+    unsigned arguments = 0;
     for (size_t i = 0; i < unit->count; ++i) {
       const cod_llvm_command command = cod_llvm_word_record(unit->records, i);
+      if (command.opcode == COD_LLVM_NATIVE_ARGUMENT) {
+        if (arguments == UINT_MAX) return false;
+        ++arguments;
+      } else {
+        if (command.opcode == COD_LLVM_NATIVE_CALL) {
+          limits->native_calls = true;
+          if (command.d) {
+            if (arguments == UINT_MAX) return false;
+            ++arguments;
+          }
+          if (arguments > limits->arity) limits->arity = arguments;
+        }
+        arguments = 0;
+      }
       if (command.opcode == COD_LLVM_EXCEPTION_ACQUIRE || command.opcode == COD_LLVM_EXCEPTION_ROOT)
         limits->owned_outcomes = true;
       if (command.opcode == COD_LLVM_EXCEPTION_NAME) {
@@ -719,7 +836,7 @@ static bool cod_llvm_measure_units(const cod_llvm_command_unit *units, size_t co
 static bool cod_llvm_collect_exception_name(cod_llvm_construction *state, const cod_llvm_command_unit *unit,
     uint64_t site_base, cod_llvm_command command) {
   if (!state->owned_outcomes || !unit->source_name || !*unit->source_name ||
-      command.a < 256 || command.a >= cod_llvm_fault_category(COD_LLVM_FAULT_COUNT - 1) ||
+      command.a < 256 || command.a >= COD_LLVM_INVALID_NATIVE_CATEGORY ||
       command.b >= unit->source_size || command.c == 0 || command.c > unit->literal_count || command.d ||
       state->exception_name_count == state->exception_name_capacity) return false;
   const cod_llvm_literal_spelling name = unit->literals[command.c - 1];
@@ -835,6 +952,10 @@ bool cod_llvm_construct_units(cod_llvm_session *session, const cod_llvm_command_
   state.word_parameters = calloc(limits.arity, sizeof(*state.word_parameters));
   bool success = false;
   if (!state.functions || !state.blocks || !state.slots || !state.arguments || !state.word_parameters) goto done;
+  if (limits.native_calls) {
+    state.native_parameters = calloc(limits.arity, sizeof(*state.native_parameters));
+    if (!state.native_parameters) goto done;
+  }
   if (limits.exception_names) {
     state.exception_names = malloc(limits.exception_names * sizeof(*state.exception_names));
     if (!state.exception_names) goto done;
@@ -848,6 +969,7 @@ bool cod_llvm_construct_units(cod_llvm_session *session, const cod_llvm_command_
   success = state.functions_to_begin == 0;
 
 done:
+  free(state.native_parameters);
   free(state.exception_names);
   free(state.word_parameters);
   free(state.arguments);

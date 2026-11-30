@@ -157,7 +157,7 @@ using "./NativeDeclarations.cod" {
     ArraySlotElement, ArraySlotElement { ByteArrayElement, SumArrayElement, UInt64ArrayElement, ProductArrayElement, BoolArrayElement, EnumArrayElement },
     published_enum_array_header, SourceArrayFormals { ArrayReferenceSlotFormal }
 };
-using "./NativeDeclarations.cod" { completed_niladic_source_kind, has_prepared_native_loans, stage_array_length_family };
+using "./NativeDeclarations.cod" { completed_niladic_source_kind, has_prepared_native_loans, has_object_native_call, stage_array_length_family };
 using "./NativeDeclarations.cod" { prepared_workspace_loans, workspace_sum_output, published_array_field_record };
 using "./NativeDeclarations.cod" SuppliedView {
     PreparedArrayLengthMethod, ImportedArrayLengthCall, ImportedSourceTextCall, ImportedTextWriterCall, BoundReferenceSymbol, PreparedTextInstallation,
@@ -2422,6 +2422,10 @@ func check_text_intrinsic(nodes:const ExprNodes in N, names:const NameBindings i
 func remember_native_result(facts:OperandFacts in F, at:UInt64, native_kind:UInt8, module:UInt64,
     identity:UInt64) -> UInt8
     where {owner F} {
+    if (native_kind == builtin_void()) {
+        set_result(facts, at, void_result());
+        return 0u8
+    };
     val kind <- declared_scalar(native_kind);
     if (kind == 0u8) return unproved_result_contract();
     set_fact(facts, at, kind, independent_value(), no_node(), identity, 0u8);
@@ -2583,7 +2587,7 @@ func check_prepared_native_operand(nodes:const ExprNodes in N, names:const NameB
 
 func check_prepared_native_arguments(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, facts:OperandFacts in F, views:const SuppliedViews in H,
-    at:UInt64, arguments:UInt64, arity:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    at:UInt64, arguments:UInt64, arity:UInt64, object_result:UInt8, used:UInt64, revision:UInt64) -> UInt8
     where {const owner N, const owner B, const owner L, owner F, const owner H} {
     ref first = make UInt64 { no_node() };
     if (arity > at || !first_sequence_entry(nodes, revision, at, arguments, ArgumentSequence,
@@ -2604,8 +2608,9 @@ func check_prepared_native_arguments(nodes:const ExprNodes in N, names:const Nam
         argument <- links[argument].next
     };
     if (argument != no_node()) return invalid_operand_tree();
-    diagnostic <- remember_native_result(facts, at, links[at].value_kind,
-        links[at].value_module, links[at].value_identity);
+    diagnostic <- if (object_result == 0u8) {
+        remember_native_result(facts, at, links[at].value_kind, links[at].value_module, links[at].value_identity)
+    } else { remember_native_result(facts, at, object_result, 0u64, 0u64) };
     facts[at].loans_scoped_aggregate <- borrows_array;
     return diagnostic
 }
@@ -2617,13 +2622,13 @@ func check_prepared_native_loans(nodes:const ExprNodes in N, names:const NameBin
     return case views[at] of {
         PreparedNativeLoanCall {
             val module <- module, val definition <- definition,
-            val origin <- revision, val activation <- activation, val arity <- arity,
+            val origin <- revision, val activation <- activation, val arity <- arity, val object_result <-,
         } -> {
             if (module != selected_module || definition != selected_definition || origin != revision ||
                 activation != enclosing_callable(nodes, names, names[at].scope))
                 return unproved_call_target();
             check_prepared_native_arguments(nodes, names, links, facts, views, at, arguments,
-                                            arity, used, revision)
+                                            arity, object_result, used, revision)
         };
         _ -> { return unsupported_imported_call(); }
     }
@@ -3023,8 +3028,9 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
         if (selected[site].kind == callable_export()) {
             if (links[at].expects_here != 0u8)
                 return check_prepared_here_call(nodes, links, facts, at, used, revision);
-            if (source_only && selected[site].shape != ordinary_callable_shape() &&
-                selected[site].shape != array_slot_callable_shape())
+            if (has_object_native_call(views, at) ||
+                (source_only && selected[site].shape != ordinary_callable_shape() &&
+                 selected[site].shape != array_slot_callable_shape()))
                 return check_prepared_native_loans(nodes, names, links, facts, views,
                     selected[site].origin_module, selected[site].identity, at, arguments, used,
                     revision);
@@ -3065,13 +3071,16 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             return check_prepared_here_call(nodes, links, facts, at, used, revision);
         val provider <- names[callee].declaration;
         if (provider >= used) return unproved_call_target();
+        if (has_object_native_call(views, at))
+            return check_prepared_native_loans(nodes, names, links, facts, views,
+                0u64, provider, at, arguments, used, revision);
         if (source_only && has_prepared_native_loans(views, at)) {
             val native_diagnostic <- check_prepared_native_loans(nodes, names, links, facts, views,
                 0u64, provider, at, arguments, used, revision);
             if (native_diagnostic == 0u8 && facts[at].kind != never_result()) { (facts[at].loans_scoped_aggregate <- true):void };
             return native_diagnostic
         };
-        if (!prepared_native_operation(views, at, provider)) return unproved_call_target();
+        if (!source_only || !prepared_native_operation(views, at, provider)) return unproved_call_target();
         return remember_native_result(facts, at, links[at].value_kind, links[at].value_module,
             links[at].value_identity)
     };

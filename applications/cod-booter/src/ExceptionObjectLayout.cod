@@ -52,8 +52,8 @@ func describe_layout(rows:const ModuleInterfaces in I, header:UInt64, graph_head
     if (rows[header].interface_kind != record_type() ||
         rows[header].aggregate_storage != CLayoutBitsRecord ||
         rows[header].exception_schema == (OrdinarySchema:ExceptionSchema) ||
-        # The final four category values encode fatal arithmetic failures.
-        graph_header >= no_node() - (256u64 + 3u64) ||
+        # The high categories encode fatal arithmetic and boundary failures.
+        graph_header >= no_node() - (256u64 + 4u64) ||
         (ordinal != no_node() && ordinal >= count)) return false;
     # The runtime prefix contains the category, creation site and cause locator.
     ref record = make ABIRecordLayout { size <- 24u64; alignment <- 8u64 };

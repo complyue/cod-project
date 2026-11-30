@@ -129,6 +129,11 @@ export func load_exception_field() -> UInt8 { return 47u8; }
 export func move_exception() -> UInt8 { return 48u8; }
 export func release_exception() -> UInt8 { return 49u8; }
 export func exception_name() -> UInt8 { return 50u8; }
+export func native_argument() -> UInt8 { return 51u8; }
+export func native_call() -> UInt8 { return 52u8; }
+
+# Private failure category shared with COD_LLVM_INVALID_NATIVE_CATEGORY.
+export func invalid_native_category() -> UInt64 { return 18446744073709551611u64; }
 
 # Invocations publish three consecutive completion words at their category
 # operand: category, source site, live transfer target. A zero target denotes

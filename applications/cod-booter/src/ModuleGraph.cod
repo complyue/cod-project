@@ -31,11 +31,11 @@ using "./ParserStorage.cod" {
 using "./ParserStorage.cod" ModuleSelectionMode { UseResource, ReexportResource };
 using "./ParserStorage.cod" SelectionSyntax { SelectionReady };
 using "./ParserStorage.cod" SequenceSyntax { ModuleSequence };
-using "./ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCallablePromise };
+using "./ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCallablePromise, CProvider };
 using "./ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NominalSum, ArrayTypeDeclaration, EnumTypeDeclaration, TypeSynonymDeclaration,
     GenericProductDeclaration, LocalPublication,
-    NativeSymbolDeclaration, ReferenceSymbolDeclaration, NamedRegion
+    NativeSymbolDeclaration, ReferenceSymbolDeclaration, HandleTypeDeclaration, NamedRegion
 };
 using "./ParserStorage.cod" AstSlot { Vacant };
 using "./ParserStorage.cod" { name_syntax, NameSyntax { SymbolicName } };
@@ -96,7 +96,7 @@ using "./NativeDeclarations.cod" {
     ModulePublication, NativeDeclarationResult, prepare_module_calls, prepare_object_array_operands, check_module_interfaces,
     publish_interfaces, first_source_handle_callable, first_byte_function, finish_byte_function, first_array_slot_work,
     finish_array_slot_body, first_source_call_profile, readonly_indexed_byte_reader,
-    publish_module_exports, SuppliedViews, SuppliedView { NoSuppliedView, CheckedReadonlyReader },
+    publish_module_exports, has_object_native_interface, stage_object_native_interfaces, prepare_object_native_calls, SuppliedViews, SuppliedView { NoSuppliedView, CheckedReadonlyReader },
 };
 using "./NameResolution.cod" EnumAssertion { NoEnumAssertion };
 using "./GenericInterfaces.cod" { stage_generic_interfaces, stage_closed_type };
@@ -129,7 +129,7 @@ using "./ExceptionConstruction.cod" { ExceptionConstructionResult, check_excepti
 using "./ModuleCompiler.cod" write_bound_commands;
 using "./NativeCommands.cod" {
     NativeCommand, NativeCommands, NativePlan, NativeUnitRow, NativeUnitRows,
-    NativeLiteralRange, NativeLiteralRanges, text_literal, exception_name,
+    NativeLiteralRange, NativeLiteralRanges, text_literal, exception_name, native_call,
 };
 using "./ModuleIndex.cod" {
     Visits, VisitFailure, KeyLookup, lookup_path, insert_visit, visit_has_membership, visit_rejection, mark_failed_visit, growth_capacity,
@@ -508,6 +508,7 @@ func measure_unit_material(commands:const NativeCommands in F, command_count:UIn
     val bytes <- 0u64;
     val literals <- 0u64;
     val name_index <- 0u64;
+    val header <- no_node();
     for (i in 0u64 .. command_count) {
         if (commands[i].opcode == text_literal()) {
             bytes <- add_span(bytes, commands[i].b, commands[i].c, limit);
@@ -523,6 +524,19 @@ func measure_unit_material(commands:const NativeCommands in F, command_count:UIn
                 if (bytes == no_node()) return false;
                 literals <- literals + 1u64;
                 (name_index <- name_index + 1u64):void
+            } else {
+                if (commands[i].opcode == native_call()) {
+                    header <- commands[i].a;
+                    if (header < prefix) {
+                        if (interfaces[header].name_first >= interfaces[header].name_past ||
+                            interfaces[header].name_past > spelling_used) return false
+                    } else {
+                        header <- header - prefix;
+                        if (header >= local_count || staged[header].name_first >= staged[header].name_past ||
+                            staged[header].name_past > limit) return false
+                    };
+                    (literals <- literals + 1u64):void
+                }
             }
         }
     };
@@ -569,9 +583,10 @@ func copy_publication(source:const SourceBytes in S, exports:const ModuleExports
 func copy_unit_material(source:const SourceBytes in S, staged:const NativeCommands in F,
                         keys:const SourceBytes in G, plans:const ExceptionNamePlans in M,
                         commands:NativeCommands in G, literals:NativeLiteralRanges in G, spellings:SourceBytes in G,
-                        count:UInt64, command_first:UInt64, literal_first:UInt64, spelling_first:UInt64)
+                        interfaces:const ModuleInterfaces in G, count:UInt64, command_first:UInt64, literal_first:UInt64, spelling_first:UInt64)
     -> void where {const owner S, const owner F, const owner M, owner G} {
     val name_index <- 0u64;
+    val header <- no_node();
     val literal_index <- literal_first;
     val start <- spelling_first;
     val past <- spelling_first;
@@ -594,6 +609,14 @@ func copy_unit_material(source:const SourceBytes in S, staged:const NativeComman
                 commands[command_first + i].d <- 0u64;
                 name_index <- name_index + 1u64;
                 (start <- past):void
+            } else {
+                if (staged[i].opcode == native_call()) {
+                    header <- staged[i].a;
+                    literals[literal_index].first <- interfaces[header].name_first;
+                    literals[literal_index].past <- interfaces[header].name_past;
+                    literal_index <- literal_index + 1u64;
+                    (commands[command_first + i].a <- literal_index - literal_first):void
+                }
             }
         };
     };
@@ -784,7 +807,7 @@ func library_declaration(nodes:const ExprNodes in N, tree:const ParseResult in T
         return true;
     ref callable_site = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     val form <- inspect_callable(nodes, tree.revision, tree.used, at, callable_site);
-    if (form == ModuleCallable || form == ModuleCallablePromise) return true;
+    if (form == ModuleCallable || form == ModuleCallablePromise || form == CProvider) return true;
     ref declaration = make DeclarationSites {
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
@@ -792,7 +815,7 @@ func library_declaration(nodes:const ExprNodes in N, tree:const ParseResult in T
     val shape <- inspect_declaration(nodes, tree.revision, tree.used, at, declaration);
     return shape == NominalRecord || shape == NominalSum || shape == ArrayTypeDeclaration ||
         shape == GenericProductDeclaration || shape == EnumTypeDeclaration || shape == TypeSynonymDeclaration ||
-        shape == LocalPublication || shape == NamedRegion;
+        shape == LocalPublication || shape == HandleTypeDeclaration || shape == NamedRegion;
 }
 
 proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines in S,
@@ -1348,6 +1371,33 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         if (delivered != Complete) return delivered;
         return Rejected
     };
+    val native_prefix <- generic_prefix;
+    if (native) {
+        native_prefix <- publish_type_interfaces(nodes, names, selected, work, aggregate_facts, used,
+            revision, progress[0u64].identity, generic_prefix, staged_interfaces);
+        if (native_prefix == no_node()) {
+            report_scratch_error(diagnostic, 1u32);
+            return ScratchFailed
+        };
+        if (has_object_native_interface(names, selected, used)) {
+            native_prefix <- stage_object_native_interfaces(nodes, names, selected, work, used, revision,
+                progress[0u64].identity, native_prefix, staged_interfaces);
+            if (native_prefix == no_node()) {
+                report_scratch_error(diagnostic, 1u32);
+                return ScratchFailed
+            };
+            if (!prepare_object_native_calls(nodes, names, selected, work, views, published_interfaces,
+                interface_count, staged_interfaces, native_prefix, progress[0u64].identity, used, revision,
+                interface_report)) {
+                if (interface_report.diagnostic == 0u8) return ScratchFailed;
+                delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(), interface_report.diagnostic,
+                    syntax_first(nodes, used, interface_report.node), syntax_past(nodes, used, interface_report.node),
+                    no_node(), keys, key_first, key_past, run);
+                if (delivered != Complete) return delivered;
+                return Rejected
+            }
+        }
+    };
     val native_body_evidence <- no_node();
     if (!native) {
         prepare_native_operand_types(source, nodes, names, selected, work, spellings,
@@ -1392,14 +1442,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             return Rejected;
         };
     };
-    val native_prefix <- generic_prefix;
     if (native) {
-        native_prefix <- publish_type_interfaces(nodes, names, selected, work, aggregate_facts, used,
-            revision, progress[0u64].identity, generic_prefix, staged_interfaces);
-        if (native_prefix == no_node()) {
-            report_scratch_error(diagnostic, 1u32);
-            return ScratchFailed
-        };
         val checked_unit <- compile_graph_unit(source, lines, diagnostic, nodes, selected, names,
             work, published_interfaces, interface_count, progress, facts, owners, sites, commands, ordinary_capacity, views, cases, aggregate_facts,
             constructions, fields, staged_interfaces, native_prefix, result, keys, key_first, key_past, run);
@@ -1586,7 +1629,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     with_source(opened) (source, lines) => {
         copy_publication(source, staged, staged_names, staged_interfaces, exports, interfaces, spellings,
                          export_count, interface_count, export_first, interface_first, spelling_first);
-        copy_unit_material(source, staged_commands, keys, exception_plans, commands, literals, spellings, command_count,
+        copy_unit_material(source, staged_commands, keys, exception_plans, commands, literals, spellings, interfaces, command_count,
                            command_first, literal_first, literal_start);
         continue Complete;
     };
