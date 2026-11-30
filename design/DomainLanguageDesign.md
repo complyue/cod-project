@@ -1,12 +1,14 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 242
+Discussion revision: 243
 
 Recorded: 2026-11-30
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+At r243 [D-07](DesignAuthorityRegistry.md#d-07) extends the existing [nominal type argument grammar](#brackets-in-generic-type-heads) to a postfix expression annotation. P-18 continues for grouping visible from source, including when a comment separates the type head from the bracket. The r242 rules for family identity, arity and declared type positions continue. [User decision](../CHANGELOG.md#h-postfix-type-brackets-20261130)
 
 At r242 [named sum constructors](#named-sum-constructors) apply D-22r83 reservation order. [Constructor reservation decision](../CHANGELOG.md#h-ctor-reservation-order-20261130)
 
@@ -24,7 +26,7 @@ At r235 the [construction terminology](../CHANGELOG.md#h-make-by-ctor-and-init-2
 
 At r234 the [constructor and sum decision](../CHANGELOG.md#h-deque-ctor-sum-braces-20261127) qualifies [positional and labeled sum payloads](#positional-and-labeled-sum-payloads), their case reception and the fieldless construction shorthand under D-07-SUM-CONSTRUCTORS/D-07-CASE, P-601/P-602/P-625/P-626. The r233 bracket syntax and existing constructor-family, placement and case rules continue.
 
-At r233 the [generic bracket decision](../CHANGELOG.md#h-generic-type-brackets-20261127) confirms [nominal type parameters and applications](#brackets-in-generic-type-heads) for the linked deque. P-18/P-229 continue for readable type syntax and existing generic callable declarations. P-590 continues the D-30r21 item, owner and transfer rules. Expression assertions followed by brackets remain a separate question.
+At r233 the [generic bracket decision](../CHANGELOG.md#h-generic-type-brackets-20261127) confirms [nominal type parameters and applications](#brackets-in-generic-type-heads) for the linked deque. P-18/P-229 continue for readable type syntax and existing generic callable declarations. P-590 continues the D-30r21 item, owner and transfer rules.
 
 At r232 the [call-form decision](../CHANGELOG.md#h-dispatch-by-call-form-20261127) distinguishes the outer lookup group for a dotted name from that for indexing. [D-07-NAMED-FALLBACK](DesignAuthorityRegistry.md#d-07-named-fallback) retains the production diagnostic and [D-30-INDEX-FAMILIES](DesignAuthorityRegistry.md#d-30-index-families) retains the three operation identities, argument order and access rules.
 
@@ -442,7 +444,16 @@ ref link:Link[UInt64] in r = make Link[UInt64] in r { item <- 7; next = null }
 
 Here the field and the call site select the same concrete `Link[UInt64]`. The declaration supplies the field modes. `Link[ptr UInt64]` cannot select a different mode for `item`. The same grammar admits `deque[UInt64]`, `map[K,V]` and the [public deque constructor](CollectionsAndBuiltinContainers.md#bootstrap-linked-deque) in `make deque[UInt64]()`. A type application must resolve a generic declaration and supply its declared arity.
 
-Brackets are delimiters. A value expression such as `q[i]` uses indexing. The existing `where {T, owner R}` method binders keep their meaning. The choice for an unparenthesized expression such as `x:T[i]` lies outside these declared-type and construction positions. [Value-only generic items](CollectionsAndBuiltinContainers.md#container-pointer-results) · [Operator tokens](SymbolicDynamicScope.md#symbolic-operator-tokens)
+Brackets are delimiters. A value expression such as `q[i]` uses indexing. The existing `where {T, owner R}` method binders keep their meaning. [Value-only generic items](CollectionsAndBuiltinContainers.md#container-pointer-results) · [Operator tokens](SymbolicDynamicScope.md#symbolic-operator-tokens)
+
+In an expression annotation, the same nominal type grammar consumes one bracketed argument list after the type name. In `x:T[i]` the annotation target is the type application `T[i]`. The parser commits to this grouping before name resolution. If `T` is an ordinary concrete type, `i` names only a value, or the arity is wrong, report the type error at the written application. To index the annotated expression, write `(x:T)[i]`. In `x:Table[K][i]` the first bracket group completes the annotation and the second indexes the result.
+
+A line break or a `#` comment between the name and the opening bracket preserves this grouping. Both lines below form one expression. An editor can identify `K` as a type argument from these tokens alone. [Postfix expression annotations](SymbolicDynamicScope.md#expression-type-conversion-and-assertion) · [Newlines between tokens](SymbolicDynamicScope.md#semicolon-omission-and-syntax-ux)
+
+```cod
+x:Table # key type follows
+    [K]
+```
 
 #### Generic named arrays
 
