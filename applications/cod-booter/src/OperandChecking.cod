@@ -4390,8 +4390,7 @@ func checked_array_slot_call_past(contracts:const ModuleInterfaces in I, publish
             contracts[row].target_readonly > 1u8 || contracts[row].owner_readonly > 1u8 ||
             contracts[row].slot_target_invariant != (mode == ReferenceSlotFormal)) return no_node();
         if (mode == ValueFormal || mode == ExplicitValueFormal) {
-            if (!source_call_scalar(kind) || !source_scalar_value_row(contracts[row], kind) ||
-                contracts[row].source_allocates) return no_node()
+            if (!checked_source_scalar_parameter(contracts, published, row)) return no_node()
         } else {
             if (role > position || contracts[first + role].owner_role != role ||
                 contracts[first + role].owner_readonly != contracts[row].owner_readonly ||
@@ -5122,7 +5121,13 @@ func stage_array_slot_parameters(nodes:const ExprNodes in N, links:const NameWor
         contracts[row].field_mode <- syntax.mode;
         kind <- interface_scalar(facts[formal].kind);
         if (facts[formal].reception == local_place()) {
-            if (kind == 0u8 || (syntax.mode != ValueFormal && syntax.mode != ExplicitValueFormal)) return no_node();
+            if (syntax.mode != ValueFormal && syntax.mode != ExplicitValueFormal) return no_node();
+            if (facts[formal].kind == scalar_enum()) {
+                if (facts[formal].identity == no_node()) return no_node();
+                publish_nominal_identity(facts, formal, module, contracts[row]);
+                (kind <- enum_type()):void
+            };
+            if (kind == 0u8) return no_node();
             (contracts[row].value_kind <- kind):void
         } else {
             if (facts[formal].reception != borrowed_ref()) return no_node();

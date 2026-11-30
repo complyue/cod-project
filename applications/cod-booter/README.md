@@ -708,7 +708,9 @@ Both source commands check `measure_publication` inside the single-brace `with_s
 
 Both source commands check the imported `report_graph_rejection` call in the source callback on the module selection error path. Completion checking follows each bound synchronous single-brace relay to its supplier and checks the lexical cleanup route. Fatal arithmetic bypasses catches and still runs finalizers and releases the acquired source revision. Catchable bounds failures and normal diagnostic feedback follow their own completion routes. An active defer or an unrepresented callback boundary still needs its own completion proof.
 
-On the unchanged compiler entry both commands advance to the `compile_graph` declaration. Its ordinary cross-module signature still lacks a supported import contract. Provider mode preserves both existing output files on this diagnostic.
+The checked array-slot interface for `compile_graph` carries the exact nominal `GraphPurpose` value in its declared position. This by-value argument adds no owner role. Both source commands check the full signature through a renamed direct import of `compile_graph`. The rename retains the defining enum identity. The writable array slots keep their own places and actual owner substitutions through argument preparation and entry.
+
+On the unchanged compiler entry both commands advance through publication of `ModuleGraph` to the named `GraphRoot` declaration in `ObjectCompiler`. That region schema still needs source checking. Provider mode preserves both existing output files on this diagnostic.
 
 ### Readonly queries
 
