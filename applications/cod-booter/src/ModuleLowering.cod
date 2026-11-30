@@ -132,7 +132,7 @@ using "./NativeCommands.cod" {
 data ObjectNativeSite =
     NoNativeSite {} |
     NativeAdapterCall { header:UInt64, first:UInt64, arity:UInt64, width:UInt64, } |
-    NativeHereAdapterCall { header:UInt64, supplier:UInt64, offers:UInt64, width:UInt64, } |
+    NativeHereAdapterCall { header:UInt64, supplier:UInt64, formal:UInt64, shape:UInt64, } |
     NativeAdapterAcquisition { header:UInt64, first:UInt64, arity:UInt64, parent:UInt64,
         tag:UInt64, size:UInt64, alignment:UInt64, } |
     NativeHandleRelease { header:UInt64, acquisition:UInt64, } |
@@ -183,9 +183,9 @@ func stage_native_adapters(views:const SuppliedViews in V, links:const NameWork 
                     stage_native_operands(views, links, native, start, arity)
                 }
             };
-            PreparedObjectNativeHere { val header <-, val supplier <-, val offers <-, val width <-, } -> {
+            PreparedObjectNativeHere { val header <-, val supplier <-, val formal <-, val offers <-, val width <-, } -> {
                 (native[at] <- make NativeHereAdapterCall {
-                    header <- header; supplier <- supplier; offers <- offers; width <- width
+                    header <- header; supplier <- supplier; formal <- formal; shape <- 16u64 * offers + width
                 }):void
             };
             PreparedObjectAcquisition { val header <-, val start <- first, val arity <-, val parent <-,
@@ -1211,12 +1211,28 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
                 facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                 plan:NativePlan in P, state:LoweringState in R, at:UInt64, arguments:UInt64, first:UInt64, symbolic:bool) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
-    if (!symbolic && at < intrinsic (len)(state.adapters) && (case state.adapters[at] of {
-        NativeAdapterCall -> true;
-        _ -> false;
-    })) {
-        lower_native_provider_call(nodes, names, links, interfaces, facts, sites, code, plan, state, at, first);
-        return
+    val descriptor <- no_node();
+    if (!symbolic && at < intrinsic (len)(state.adapters)) {
+        case state.adapters[at] of {
+            NativeAdapterCall -> {
+                lower_native_provider_call(nodes, names, links, interfaces, facts, sites, code, plan, state, at, first);
+                return
+            };
+            NativeHereAdapterCall { val header <-, val supplier <-, val formal <-, val shape <-, } -> {
+                if (formal != no_node()) {
+                    descriptor <- new_slot(plan);
+                    emit(code, plan, copy_word(), descriptor, slot(formal));
+                    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, supplier);
+                    if (!state.live || plan.diagnostic != 0u8) return;
+                    emit(code, plan, source_site(), call_site(), first);
+                    emit(code, plan, native_argument(), slot(supplier), 0u64);
+                    command(code, plan, native_here_call(), header, slot(at), descriptor, shape);
+                    propagate_invocation_failure(code, plan, state, slot(at), no_node());
+                    return
+                }
+            };
+            _ -> {}
+        }
     };
     val here <- planned_here_call(state, at);
     if (here != no_node()) {
@@ -3436,7 +3452,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             HereWrappedLaunch { val call <- call, } -> {
                 if (call < intrinsic (len)(state.adapters)) {
                     case state.adapters[call] of {
-                        NativeHereAdapterCall { val header <-, val supplier <-, val offers <-, val width <-, } -> {
+                        NativeHereAdapterCall { val header <-, val supplier <-, val shape <-, } -> {
                             lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, supplier);
                             if (!state.live || plan.diagnostic != 0u8) return;
                             destination <- new_destination(code, plan);
@@ -3444,7 +3460,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                             supplied_descriptor(code, plan, state, outline, destination);
                             emit(code, plan, source_site(), call_site(), syntax_first(nodes, state.syntax_used, call));
                             emit(code, plan, native_argument(), slot(supplier), 0u64);
-                            command(code, plan, native_here_call(), header, slot(at), slot(outline), 16u64 * offers + width);
+                            command(code, plan, native_here_call(), header, slot(at), slot(outline), shape);
                             propagate_invocation_failure(code, plan, state, slot(at), destination);
                             return
                         };
