@@ -1,8 +1,10 @@
 # CoD symbols, dynamic scope and callable kinds
 
-Design revision: 295 · Recorded: 2026-11-30 · Phase: language/application co-design.
+Design revision: 296 · Recorded: 2026-11-30 · Phase: language/application co-design.
 
 ## Design authority
+
+At r296 [D-10-SEMICOLON-UX](DesignAuthorityRegistry.md#d-10-semicolon-ux) states the whitespace rule for all token gaps, including line comments. The r295 bracket grouping and the existing newline, token spelling and source location rules continue. [User clarification](../CHANGELOG.md#h-comments-as-whitespace-20261130)
 
 At r295 [D-10-TYPED-EXPR](DesignAuthorityRegistry.md#d-10-typed-expr) reads a nominal type application as the target of a postfix annotation. The r294 operand grouping, conversion, assertion and membership rules continue. [User decision](../CHANGELOG.md#h-postfix-type-brackets-20261130)
 
@@ -1609,7 +1611,7 @@ An omitted alternative completes normally with no payload. A context that requir
 
 ### Semicolon omission and syntax UX
 
-**Between tokens, newlines are whitespace.** Any sequence of tokens separated by whitespace parses identically when those gaps use spaces or line breaks. Indentation and a physical line ending cannot end a statement, insert a semicolon, select an arm, or change a return operand or callback attachment. Design productions to work across lines wherever a token boundary permits whitespace. An identifier or a compound token such as `->` retains its lexical spelling. A `#` line comment ends at the line boundary or end of input. Newlines inside [triple-quoted text](Utf8Strings.md#multiline-string-literals) belong to the literal. Source locations still refer to the original file.
+**Between tokens, line comments and newlines count as whitespace.** Replacing a `#` line comment and its terminating newline, if present, with a single space preserves the surrounding tokens and their grouping. This applies wherever token grammar permits whitespace, including [before a type argument list](DomainLanguageDesign.md#brackets-in-generic-type-heads). A `#` within literal text belongs to the literal. Indentation and a physical line ending cannot end a statement, insert a semicolon, select an arm, or change a return operand or callback attachment. Design productions to work across lines wherever a token boundary permits whitespace. An identifier or a compound token such as `->` retains its lexical spelling. Newlines inside [triple-quoted text](Utf8Strings.md#multiline-string-literals) belong to the literal. Source locations still refer to the original file.
 
 **In idiomatic CoD, omit semicolons by default.** Write one when the intended parse requires it or when it makes a boundary substantially easier for a reader to see. For example, the final expression in this function is already delimited by the closing brace.
 
