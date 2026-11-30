@@ -323,6 +323,19 @@ export func contains_checked_interface(visits:const Visits in G, used:UInt64,
     }
 }
 
+export func contains_checked_object_function(visits:const Visits in G, used:UInt64,
+    module:UInt64, definition:UInt64, ordinal:UInt64) -> bool where {const owner G} {
+    if (module == 0u64 || module > used || used > intrinsic (len)(visits)) return false;
+    return case visits[module - 1u64] of {
+        Checked { val linked <- object, } -> case linked of {
+            CompletedVisitObject { val first <- functions_first, val past <- functions_past, } ->
+                first <= ordinal && ordinal < past && ordinal - first == definition;
+            _ -> false
+        };
+        _ -> false
+    }
+}
+
 export proc mark_visiting(visits:Visits in G, id:UInt64, first:UInt64, past:UInt64, revision:UInt64)
     -> void where {owner G} {
     visits[id] <- make Visiting { key_first <- first; key_past <- past; revision <- revision; };

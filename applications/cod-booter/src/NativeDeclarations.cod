@@ -1507,9 +1507,11 @@ export data SuppliedView =
     HereFormalContract { first_parameter:UInt64, result_kind:UInt8, result_module:UInt64,
         result_identity:UInt64, ordinary:bool, owner_role:UInt64, } |
     PreparedHereInvocation { formal:UInt64, } |
-    OrdinaryHereBody { formal:UInt64, call:UInt64, } |
+    OrdinaryHereBody { call:UInt64, result_kind:UInt8, result_module:UInt64, result_identity:UInt64, } |
     OrdinaryHereReceiver { kind:UInt8, } |
     OrdinaryHereArrayReceiver { offer:UInt64, call:UInt64, } |
+    ImportedHereArrayReceiver { call:UInt64, type_module:UInt64, type_identity:UInt64, } |
+    ImportedHereCall { header:UInt64, supplier:UInt64, actual_owner:UInt64, } |
     OrdinaryHereCall { definition:UInt64, first_ordinary:UInt64, owner_role:UInt64, } |
     OrdinaryHereArgument { formal:UInt64, operand:UInt64, } |
     OrdinaryHereLabel { operand:UInt64, } |
@@ -4289,6 +4291,10 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
         reject_declaration(report, supplied, invalid_native_callback());
         return;
     };
+    ref feedback = make HereContract {
+        first_parameter <- no_node(); result_kind <- 0u8; result_module <- 0u64;
+        result_identity <- 0u64; ordinary <- false; owner_role <- no_node()
+    };
     val offers <- 0u64;
     for (unused in 0u64 .. intrinsic (len)(nodes)) {
         if (expected == no_node() || receiver == no_node()) {
@@ -4299,7 +4305,11 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
                     views[sites.call] <- make BoundNativeHere {
                         supplier <- operand; actual_owner <- loan.owner; offers <- offers
                     };
-                    views[supplied] <- make OrdinaryHereBody { formal <- callback; call <- sites.call };
+                    if (!inspect_here_contract(views, callback, feedback)) {
+                        reject_declaration(report, supplied, invalid_native_callback());
+                        return
+                    };
+                    remember_ordinary_here_body(views, supplied, sites.call, feedback);
                     (views[at] <- make OrdinaryHereWrapper {}):void
                 }
             } else {
@@ -4331,7 +4341,8 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
 func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
                          contracts:const ModuleInterfaces in C, work:NameWork in W,
                              views:SuppliedViews in V,
-                         at:UInt64, head:UInt64, revision:UInt64, used:UInt64, report:NativeDeclarationResult in R)
+                         at:UInt64, head:UInt64, published:UInt64, revision:UInt64, used:UInt64,
+                         emit_object:bool, report:NativeDeclarationResult in R)
     where {const owner N, const owner B, const owner E, const owner C, owner W, owner V, owner R} {
     ref sites = make HereSites {
         call <- no_node(); supplied <- no_node(); receivers <- no_node(); body <- no_node(); full_scope <- false;
@@ -4341,12 +4352,20 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
         return;
     };
     val supplied <- sites.supplied;
-    if (head == no_node()) { reject_declaration(report, supplied, unproved_imported_here_signature()); return; } else {};
+    if (head >= published || contracts[head].entry_count >= published - head ||
+        (emit_object && (contracts[head].native_function == no_node() ||
+            contracts[head].interface_kind != callable_binding() || contracts[head].membership != FixedMethods ||
+            contracts[head].callable_kind != CheckedProcedure))) {
+        reject_declaration(report, supplied, unproved_imported_here_signature());
+        return
+    };
     if (contracts[head].has_here != 1u8 || contracts[head].entry_count == 0u64 ||
         contracts[head + 1u64].value_kind != c_handle_type()) {
         reject_declaration(report, supplied, here_operation_required());
         return;
     } else {};
+    if (emit_object && !check_callable_permissions(nodes, names, sites.call, contracts[head].callable_kind,
+        report)) return;
     val operand <- check_here_supplier(nodes, sites.call, revision, used, report);
     if (operand == no_node()) return;
     ref loan = make HandleLoan { marker <- no_node(); owner <- no_node(); readonly <- false; };
@@ -4357,6 +4376,9 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
         reject_declaration(report, supplied, invalid_native_callback());
         return;
     };
+    val module <- no_node();
+    val identity <- no_node();
+    val array <- no_node();
     for (row in head + 2u64 .. head + 1u64 + contracts[head].entry_count) {
         if (receiver == no_node()) { reject_declaration(report, supplied, mismatched_here_receivers()); return; } else {};
         if (contracts[row].value_kind != array_type() ||
@@ -4365,11 +4387,36 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
             return
         };
         if (!check_here_receiver(nodes, names, selected, receiver, contracts[row], loan.owner, used, revision, report)) return;
-        remember_supplied_view(views, receiver, contracts[row], loan.owner, sites.body);
+        if (emit_object) {
+            module <- contracts[row].type_module;
+            identity <- contracts[row].type_identity;
+            array <- find_interface(contracts, published, module, identity);
+            if (array == no_node() || contracts[array].interface_kind != array_type() ||
+                contracts[array].array_index_kind != builtin_u64() || contracts[array].element_kind != builtin_u8() ||
+                contracts[row].target_readonly == 0u8) {
+                reject_declaration(report, supplied, unproved_imported_here_signature());
+                return
+            };
+            (views[receiver] <- make ImportedHereArrayReceiver {
+                call <- sites.call; type_module <- module; type_identity <- identity
+            }):void
+        } else { remember_supplied_view(views, receiver, contracts[row], loan.owner, sites.body) };
         receiver <- work[receiver].next;
     };
     if (receiver != no_node()) { reject_declaration(report, supplied, mismatched_here_receivers()); return; } else {};
+    if (emit_object) {
+        work[sites.call].value_kind <- contracts[head].result_kind;
+        work[sites.call].value_module <- contracts[head].type_module;
+        work[sites.call].value_identity <- contracts[head].type_identity;
+        views[sites.call] <- make ImportedHereCall { header <- head; supplier <- operand; actual_owner <- loan.owner };
+        views[supplied] <- make OrdinaryHereBody {
+            call <- sites.call; result_kind <- contracts[head].result_kind;
+            result_module <- contracts[head].type_module; result_identity <- contracts[head].type_identity
+        };
+        (views[at] <- make OrdinaryHereWrapper {}):void
+    };
     attach_here_body(work, at, sites);
+    if (emit_object) return;
     # A checked ordinary here header without a declared failure comes
     # from the direct synchronous relay proof at the defining visit.
     if (contracts[head].interface_kind == callable_binding() &&
@@ -4644,9 +4691,18 @@ func matches_forwarded_here(nodes:const ExprNodes in N, names:const NameBindings
     return false
 }
 
+func remember_ordinary_here_body(views:SuppliedViews in V, supplied:UInt64, call:UInt64,
+    feedback:const HereContract in H) -> void where {owner V, const owner H} {
+    views[supplied] <- make OrdinaryHereBody {
+        call <- call; result_kind <- feedback.result_kind; result_module <- feedback.result_module;
+        result_identity <- feedback.result_identity
+    };
+    return
+}
+
 func bind_ordinary_here_body(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W, views:SuppliedViews in V, actual:const HereSites in A,
-    expected:const HereContract in H, formal:UInt64, call:UInt64, used:UInt64, revision:UInt64)
+    expected:const HereContract in H, call:UInt64, used:UInt64, revision:UInt64)
     -> UInt8 where {const owner N, const owner B, const owner E, const owner W, owner V, const owner A, const owner H} {
     val receiver <- no_node();
     if (!first_sequence_entry(nodes, revision, used, actual.receivers, HereReceiverSequence, receiver))
@@ -4661,7 +4717,7 @@ func bind_ordinary_here_body(nodes:const ExprNodes in N, names:const NameBinding
     for (unused in 0u64 .. used) {
         if (receiver == no_node() || parameter == no_node()) {
             if (receiver != parameter) return mismatched_here_receivers();
-            views[actual.supplied] <- make OrdinaryHereBody { formal <- formal; call <- call };
+            remember_ordinary_here_body(views, actual.supplied, call, expected);
             return 0u8
         };
         if (inspect_sequence_entry(nodes, revision, used, receiver, entry) != HereReceiverSequence)
@@ -4707,7 +4763,7 @@ func bind_ordinary_here_input(nodes:const ExprNodes in N, names:const NameBindin
     };
     if (literal) {
         if (expected.owner_role != no_node() && !attached) return here_operation_required();
-        return bind_ordinary_here_body(nodes, names, selected, work, views, actual, expected, formal, call, used, revision)
+        return bind_ordinary_here_body(nodes, names, selected, work, views, actual, expected, call, used, revision)
     };
     return if (matches_forwarded_here(nodes, names, work, views, input, expected, used, revision)) {
         0u8
@@ -4877,9 +4933,10 @@ func prepare_ordinary_here_calls(source:const SourceBytes in S, nodes:const Expr
 }
 
 func prepare_local_calls(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+                         contracts:const ModuleInterfaces in C, published:UInt64,
                          work:NameWork in W, views:SuppliedViews in V, used:UInt64, revision:UInt64,
                          emit_object:bool, report:NativeDeclarationResult in R) -> bool
-    where {const owner N, const owner B, const owner E, owner W, owner V, owner R} {
+    where {const owner N, const owner B, const owner E, const owner C, owner W, owner V, owner R} {
     ref invocation = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
     ref sites = make HereSites {
         call <- no_node(); supplied <- no_node(); receivers <- no_node(); body <- no_node(); full_scope <- false;
@@ -4940,9 +4997,11 @@ func prepare_local_calls(nodes:const ExprNodes in N, names:const NameBindings in
                 if (names[callee].kind == ordinary_selection() &&
                     selected[names[callee].declaration].kind == callable_export()) {
                     if (emit_object) {
-                        reject_declaration(report, sites.supplied, unproved_imported_here_signature());
-                        return false;
-                    } else {};
+                        check_selected_here(nodes, names, selected, contracts, work, views, at,
+                            selected_call_interface(names, selected, contracts, published, callee), published,
+                            revision, used, true, report);
+                        if (report.diagnostic != 0u8) return false
+                    };
                 } else {
                     if (names[callee].kind != c_operation()) {
                         reject_declaration(report, sites.supplied, here_operation_required());
@@ -5990,7 +6049,8 @@ export func prepare_module_calls(nodes:const ExprNodes in N, names:const NameBin
                 direct_invocation(nodes, revision, used, sites.call, call) == DirectInvocationReady) {
                 if (names[call.callee].kind == ordinary_selection()) {
                     check_selected_here(nodes, names, selected, contracts, work, views, at,
-                                        selected_call_interface(names, selected, contracts, interface_count, call.callee), revision, used, report);
+                                        selected_call_interface(names, selected, contracts, interface_count, call.callee),
+                                        interface_count, revision, used, false, report);
                     if (report.diagnostic != 0u8) return false;
                 } else {};
             } else {};
@@ -6257,8 +6317,8 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
     };
     return check_handle_expressions(nodes, names, selected, work, views, used, revision, emit_object, report) &&
         (!ordinary_here_work || prepare_ordinary_here_calls(source, nodes, names, selected, work, views, used, revision, report)) &&
-        prepare_local_calls(nodes, names, selected, work, views, used, revision, emit_object,
-            report) &&
+        prepare_local_calls(nodes, names, selected, interfaces, interface_used,
+            work, views, used, revision, emit_object, report) &&
         (!emit_object ||
          (prepare_forwarded_feedback(nodes, names, selected, work, views, used, revision, false, report) &&
           check_here_completions(nodes, names, work, views, used, revision, report)));
@@ -7307,6 +7367,40 @@ export func prepare_object_native_calls(nodes:const ExprNodes in N, names:const 
     return report.diagnostic == 0u8
 }
 
+func stage_object_here_contract(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, work:const NameWork in W, views:const SuppliedViews in V,
+    definition:UInt64, module:UInt64, base:UInt64, contracts:ModuleInterfaces in C, first:UInt64,
+    used:UInt64, revision:UInt64) -> UInt64
+    where {const owner N, const owner B, const owner E, const owner W, const owner V, owner C} {
+    if (names[definition].kind != callable_binding() || names[definition].declaration != definition ||
+        names[definition].object_body_deferred ||
+        work[definition].next_method != no_node()) return first;
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable ||
+        callable.function_form) return first;
+    val callback <- source_here_parameter(nodes, callable.signature, used, revision);
+    if (callback == no_node()) return first;
+    val supplier <- work[callback].next;
+    if (supplier >= used || work[supplier].next != no_node()) return first;
+    val role <- source_here_supplier(nodes, names, selected, supplier, used, revision);
+    ref feedback = make HereContract {
+        first_parameter <- no_node(); result_kind <- 0u8; result_module <- 0u64; result_identity <- 0u64;
+        ordinary <- false; owner_role <- no_node()
+    };
+    if (role == no_node() || !inspect_here_contract(views, callback, feedback) ||
+        !feedback.ordinary || feedback.owner_role != role) return first;
+    ref failure = make UInt64 { no_node() };
+    if (!find_signature_clause(nodes, revision, used, callable.signature,
+        ThrowsSignatureClause, failure)) return first;
+    val past <- stage_interface(nodes, names, selected, work, contracts, first, module,
+        definition, definition, callable_binding(), callback, NoArrayRead, NoSourceWriter,
+        false, false, false, used, revision);
+    if (past == no_node() || !stage_checked_here_contract(nodes, names, selected, views,
+        contracts[first], callback, failure, module, used, revision)) return first;
+    contracts[first].native_function <- base + definition;
+    return past
+}
+
 export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindings in B,
                                selected:const SelectedExports in E, work:const NameWork in W,
                                views:const SuppliedViews in V, routines:const ScopedRoutineContracts in H,
@@ -7331,7 +7425,9 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                 count <- stage_source_text_family(nodes, names, selected, work, views, site, used,
                     defining_module, revision, object_base, contracts, count);
                 if (count == no_node()) return no_node()
-            }
+            };
+            (count <- stage_object_here_contract(nodes, names, selected, work, views, site,
+                defining_module, object_base, contracts, count, used, revision)):void
         };
         return count
     };

@@ -14,18 +14,21 @@ using "./NameResolution.cod" {
     NameBindings, NameWork, local_binding, formal_binding, loop_index, here_receiver_binding,
 };
 using "./NativeDeclarations.cod" {
-    SuppliedViews, HereContract, inspect_here_contract,
+    SuppliedViews,
     SuppliedView { OrdinaryHereCall, OrdinaryHereArgument, OrdinaryHereInvocation,
-        OrdinaryHereBody, OrdinaryHereWrapper, OrdinaryHereReceiver, OrdinaryHereArrayReceiver },
+        OrdinaryHereBody, OrdinaryHereWrapper, OrdinaryHereReceiver, OrdinaryHereArrayReceiver,
+        ImportedHereCall, ImportedHereArrayReceiver },
 };
-using "./OperandChecking.cod" { OperandFacts, scalar_kind, independent_value, local_place };
+using "./OperandChecking.cod" {
+    OperandFacts, scalar_kind, independent_value, local_place, source_array_loan, borrowed_ref
+};
 using "./CompletionChecking.cod" CompletionSites;
 
 export data HereObjectOperation =
     OrdinaryObjectSite {} |
-    HereLaunch { definition:UInt64, written:UInt64, formal_order:UInt64, trailing:UInt64, } |
+    HereLaunch { target:UInt64, written:UInt64, formal_order:UInt64, trailing:UInt64, } |
     HereEnter { callee:UInt64, formal:UInt64, offers:UInt64, } |
-    HereOperand { value:UInt64, formal:UInt64, } |
+    HereOperand { value:UInt64, descriptor:bool, } |
     HereOutline { body:UInt64, first_offer:UInt64, offers:UInt64, full_scope:bool, result:UInt8, } |
     HereWrappedLaunch { call:UInt64, } |
     HereCaptureUse { place:UInt64, offset:UInt64, };
@@ -37,9 +40,11 @@ export data HereObjectSite {
 }
 export array HereObjectSites[UInt64]:HereObjectSite;
 
-export func has_here_formals(nodes:const ExprNodes in N, used:UInt64) -> bool where {const owner N} {
+export func needs_here_outcomes(nodes:const ExprNodes in N, views:const SuppliedViews in V, used:UInt64)
+    -> bool where {const owner N, const owner V} {
     for (at in 0u64 .. used) {
-        if (is_here_formal(nodes, used, at)) return true
+        if (is_here_formal(nodes, used, at)) return true;
+        if (case views[at] of { ImportedHereCall -> true; _ -> false }) return true;
     };
     return false
 }
@@ -61,9 +66,10 @@ func group_literal(here:const HereObjectSites in H, at:UInt64) -> bool where {co
     }
 }
 
-func bind_written_actuals(views:const SuppliedViews in V, links:const NameWork in L,
-    map:HereArgumentMap in M, here:HereObjectSites in H, first:UInt64, used:UInt64, deferred:bool) -> bool
-    where {const owner V, const owner L, owner M, owner H} {
+func bind_written_actuals(nodes:const ExprNodes in N, views:const SuppliedViews in V,
+    links:const NameWork in L, map:HereArgumentMap in M, here:HereObjectSites in H,
+    first:UInt64, used:UInt64, deferred:bool) -> bool
+    where {const owner N, const owner V, const owner L, owner M, owner H} {
     val argument <- first;
     for (unused in 0u64 .. used) {
         if (argument == no_node()) return true;
@@ -71,7 +77,9 @@ func bind_written_actuals(views:const SuppliedViews in V, links:const NameWork i
             OrdinaryHereArgument { val formal <- formal, val input <- operand, } -> {
                 if (formal >= used || (deferred && group_literal(here, input))) return false;
                 map[formal] <- argument;
-                (here[argument].operation <- make HereOperand { value <- input; formal <- formal }):void;
+                (here[argument].operation <- make HereOperand {
+                    value <- input; descriptor <- is_here_formal(nodes, used, formal)
+                }):void
             };
             _ -> { return false }
         };
@@ -104,17 +112,26 @@ func formal_order(links:const NameWork in L, map:HereArgumentMap in M, here:Here
 
 array HereArgumentMap[UInt64]:UInt64;
 
+func capturable_place(nodes:const ExprNodes in N, facts:const OperandFacts in F, used:UInt64, place:UInt64, imported:bool)
+    -> bool where {const owner N, const owner F} {
+    if (is_here_formal(nodes, used, place)) return true;
+    if (facts[place].kind == source_array_loan()) {
+        return imported && facts[place].reception == borrowed_ref() && !facts[place].aliases_array_slot
+    };
+    return scalar_kind(facts[place].kind) &&
+        (facts[place].reception == independent_value() || facts[place].reception == local_place())
+}
+
 export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseResult in T,
     names:const NameBindings in B, links:const NameWork in L, facts:const OperandFacts in F,
     completes:const CompletionSites in S, views:const SuppliedViews in V,
-    here:HereObjectSites in H) -> UInt64
+    here:HereObjectSites in H, base:UInt64) -> UInt64
     where {const owner N, const owner T, const owner B, const owner L, const owner F, const owner S,
            const owner V, owner H} {
     val used <- tree.used;
     val revision <- tree.revision;
     ref here_syntax = make HereSites { call <- no_node(); supplied <- no_node(); receivers <- no_node(); body <- no_node(); full_scope <- false };
     ref direct = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
-    ref contract = make HereContract { first_parameter <- no_node(); result_kind <- 0u8; result_module <- 0u64; result_identity <- 0u64; ordinary <- false; owner_role <- no_node() };
     ref first = make UInt64 { no_node() };
     val order <- no_node();
     val outline <- no_node();
@@ -124,6 +141,8 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
     val trailing <- no_node();
     val wrapper <- no_node();
     val deferred <- false;
+    val imported <- false;
+    val allocation_owner <- no_node();
     ref trailing_sites = make HereArgumentMap(used, no_node());
 
     for (at in 0u64 .. used) {
@@ -134,17 +153,16 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                 here[at].next <- here_syntax.supplied;
                 (here[at].operation <- make HereWrappedLaunch { call <- here_syntax.call }):void;
             };
-            OrdinaryHereBody { val parameter <- formal, } -> {
+            OrdinaryHereBody { val result <- result_kind, } -> {
                 if (completes[at].supplied_body != no_node() ||
                     !inspect_here_actual(nodes, revision, used, at, here_syntax) ||
                     (!here_syntax.full_scope && (completes[at].in_delayed_body != 0u8 ||
                                                 completes[at].replacing_try != no_node())) ||
-                    !inspect_here_contract(views, parameter, contract) ||
                     !first_sequence_entry(nodes, revision, used, here_syntax.receivers, HereReceiverSequence, first))
                     return at;
                 (here[at].operation <- make HereOutline {
                     body <- here_syntax.body; first_offer <- first; offers <- chain_length(links, first, used);
-                    full_scope <- here_syntax.full_scope; result <- contract.result_kind
+                    full_scope <- here_syntax.full_scope; result <- result
                 }):void
             };
             _ -> {}
@@ -169,11 +187,24 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                 # A group supplied by the deferred expression can have a
                 # handler that has already exited when the action runs.
                 if ((deferred && group_literal(here, trailing)) ||
-                    !bind_written_actuals(views, links, mapping, here, first, used, deferred)) return at;
+                    !bind_written_actuals(nodes, views, links, mapping, here, first, used, deferred)) return at;
                 order <- formal_order(links, mapping, here, parameters, used);
                 if (parameters != no_node() && order == no_node()) return at;
                 (here[at].operation <- make HereLaunch {
-                    definition <- definition; written <- first; formal_order <- order; trailing <- trailing
+                    target <- base + definition; written <- first; formal_order <- order; trailing <- trailing
+                }):void
+            };
+            ImportedHereCall { val supplier <-, } -> {
+                wrapper <- trailing_sites[at];
+                if (wrapper == no_node() || here[wrapper].next == no_node() ||
+                    completes[wrapper].registration != no_node() || facts[at].object_callee == no_node() ||
+                    direct_invocation(nodes, revision, used, at, direct) != DirectInvocationReady ||
+                    !first_sequence_entry(nodes, revision, used, direct.arguments, ArgumentSequence, first) ||
+                    first == no_node() || links[first].next != no_node()) return at;
+                (here[first].operation <- make HereOperand { value <- supplier; descriptor <- false }):void;
+                (here[at].operation <- make HereLaunch {
+                    target <- facts[at].object_callee;
+                    written <- first; formal_order <- first; trailing <- here[wrapper].next
                 }):void
             };
             OrdinaryHereInvocation { val parameter <- formal, } -> {
@@ -186,6 +217,20 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
         };
         outline <- completes[at].supplied_body;
         if (outline != no_node()) {
+            imported <- case views[outline] of {
+                OrdinaryHereBody { val call <-, } ->
+                    case views[call] of { ImportedHereCall -> true; _ -> false };
+                _ -> false
+            };
+            if (imported) {
+                # Capturing an array place doesn't capture its supplier's allocation chain.
+                allocation_owner <- facts[at].allocation_owner;
+                if (allocation_owner == no_node() && facts[at].owner_chain != no_node()) {
+                    (allocation_owner <- facts[at].owner):void
+                };
+                if (allocation_owner != no_node() && (allocation_owner >= used ||
+                    (allocation_owner != outline && completes[allocation_owner].supplied_body != outline))) return at
+            };
             if (name_syntax(nodes, used, at) == OrdinaryName) {
                 binding <- names[at].kind;
                 if (binding == local_binding() || binding == formal_binding() ||
@@ -197,12 +242,12 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                             OrdinaryHereReceiver -> true;
                             OrdinaryHereArrayReceiver { val call <-, } ->
                                 trailing_sites[call] != no_node() && here[trailing_sites[call]].next == outline;
+                            ImportedHereArrayReceiver { val call <-, } ->
+                                trailing_sites[call] != no_node() && here[trailing_sites[call]].next == outline;
                             _ -> false
                         })) {
                         if (names[place].guarded_local != 0u8 || facts[place].reservation != no_node() ||
-                            (!is_here_formal(nodes, used, place) &&
-                             (!scalar_kind(facts[place].kind) ||
-                              (facts[place].reception != independent_value() && facts[place].reception != local_place()))))
+                            !capturable_place(nodes, facts, used, place, imported))
                             return at;
                         offset <- 3u64 + here[outline].captures;
                         here[at].operation <- make HereCaptureUse { place <- place; offset <- offset };
