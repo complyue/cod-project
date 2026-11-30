@@ -188,7 +188,7 @@
             "font_weight": null
           },
           "boolean": {
-            "color": "#d2a6ffff",
+            "color": "#c89ef3ff",
             "font_style": null,
             "font_weight": null
           },
@@ -206,6 +206,9 @@
             "color": "#d2a6ffff",
             "font_style": null,
             "font_weight": null
+          },
+          "constant.builtin": {
+            "color": "#c89ef3ff"
           },
           "constructor": {
             "color": "#5ac1feff",
@@ -268,7 +271,7 @@
             "font_weight": null
           },
           "number": {
-            "color": "#eedfffff",
+            "color": "#e3d5f3ff",
             "font_style": null,
             "font_weight": null
           },
@@ -338,7 +341,7 @@
             "font_weight": null
           },
           "string": {
-            "color": "#a9d94bff",
+            "color": "#a1cf47ff",
             "font_style": null,
             "font_weight": null
           },
@@ -436,10 +439,10 @@
             "color": "#B9F2CA"
           },
           "type.cod": {
-            "color": "#69F3F2"
+            "color": "#54C7C6"
           },
           "variable.cod": {
-            "color": "#FFF0B8"
+            "color": "#E8DBA7"
           }
         }
       }

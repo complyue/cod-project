@@ -46,7 +46,7 @@ Fully quit and restart Zed, then open `showcase.cod`. The language indicator sho
 
 ## Optional Zed theme: CoD Dark
 
-[CoD Dark](themes/cod-dark.json) is a standalone theme based on the [Ayu Dark theme shipped with Zed 1.29.2](https://github.com/zed-industries/zed/blob/v1.29.2/assets/themes/ayu/ayu.json). It keeps the original UI palette and lime-green strings. Ordinary CoD identifiers are warm yellow, recognized user-defined type names are vivid cyan, and CoD operators are jade green. Declaration keywords are ink blue, module directives are italic azure, and the allocation keyword `make` is bold orange-red. Control flow, built-in types, and punctuation remain subdued.
+[CoD Dark](themes/cod-dark.json) is a standalone theme based on the [Ayu Dark theme shipped with Zed 1.29.2](https://github.com/zed-industries/zed/blob/v1.29.2/assets/themes/ayu/ayu.json). It keeps the original UI palette and lime-green strings. Ordinary CoD identifiers are warm yellow. Recognized user-defined type names are cyan, matched in luminance to built-in types. CoD operators are jade green, declaration keywords are ink blue, module directives are italic azure, and the allocation keyword `make` is bold orange-red. Control flow and punctuation remain subdued.
 
 The [accompanying MIT license](themes/ayu-dark-cod.LICENSE) reproduces the [upstream notice](https://github.com/zed-industries/zed/blob/v1.29.2/assets/themes/ayu/LICENSE), including Ike Ku’s copyright. Install the grammar as above, then copy the theme and its license into Zed's user themes directory. On macOS or Linux, from the repository root:
 
