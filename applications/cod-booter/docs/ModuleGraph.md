@@ -1247,6 +1247,10 @@ Linked object clients exercise the real `ProviderNames` procedures with two buil
 
 The defining object visit can publish a closed ordinary function's escaping outcomes independently of scoped writer availability. The caller reads that summary from the exact bound interface and executable entry after successful operand preparation. It composes the summary with its local recorded exits. An ordinary signature without completed body evidence leaves this summary unavailable. The linked `ProviderTypeNames` client uses `checked_module_key` with an initialized key-range output and exercises both a rejected prefix and a rendered enum name.
 
+Ordinary object imports can borrow explicit builders through the same fixed signature. The builder argument keeps its nominal type and actual owner. The published formal determines access and any required owner input. A later operand failure prevents the writer from entering. Both header and stub destinations can have different owners.
+
+A conditional argument can deliver a readonly String when each normal arm uses the same static owner. The selected arm supplies the descriptor after its normal completion. An abrupt arm leaves no result for the enclosing call. The actual provider signature renderer uses this for its conditional suffixes.
+
 ### Target layout for provider rows
 
 Acquire one owning native layout handle for a provider render that needs row layout. Readonly loans select that handle’s immutable target data. Use the current native target selection and ensure target registration is available on the provider command path. Declaration checking alone needs no layout acquisition. The service can create a target machine to obtain its data layout, then release the machine. Keep the layout and any LLVM context used for queries live until their last use. Dispose of diagnostics and partial acquisitions before reporting a checked acquisition failure. Release a successfully acquired handle once through ordinary CoD cleanup. This operation needs no IR module, builder, assembly printer or output file.
