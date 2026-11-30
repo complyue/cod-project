@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Emit and link the full booter object
+
+<a id="k-booter-first-full-object-20261130"></a>
+**K-BOOTER-FIRST-FULL-OBJECT-20261130.** The [export publisher](https://github.com/complyue/cod-project/commit/af33ec7f77ec78d57bafc78855456516acea65d2) writes a checked destination in `ModuleExports` using the array’s C layout. The linked control prints 217295187 from the second row. Wrong revision, invalid spelling and an invalid destination leave the existing rows intact. Both source commands pass, and a linked renamed re-export prints 42. The unchanged full booter source then emits an ELF object with all three launcher bridge symbols. The diagnostic 384 MiB graph run peaks at 1,448,996 KiB RSS. Linked through the existing launcher and C provider interfaces, that object runs all three commands on a control and emits an executable that prints 42. The shipped graph limit had not yet been raised in this checkpoint.
+
 ## 2026-11-30 — Lower the imported native catalog handoff
 
 <a id="k-booter-object-native-catalog-20261130"></a>
