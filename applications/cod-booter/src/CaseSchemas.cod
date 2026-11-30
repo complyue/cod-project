@@ -1669,6 +1669,7 @@ func prepare_aggregate_loan_call(nodes:const ExprNodes in N, names:const NameBin
     val argument <- first_argument;
     val formal <- first_formal;
     val actual <- no_node();
+    val writable_field <- false;
     for (unused in 0u64 .. used) {
         if (argument >= used || formal >= used) return true;
         if (inspect_sequence_entry(nodes, revision, used, argument, entry) != ArgumentSequence) return true;
@@ -1680,20 +1681,19 @@ func prepare_aggregate_loan_call(nodes:const ExprNodes in N, names:const NameBin
                 return true
             };
         } else {
+            writable_field <- false;
             case facts[formal] of {
                 CaseSumFormal { val bound <- definition, val readonly <-, } -> {
                     if (bound == definition && !readonly && entry.item < argument &&
                         !checked_ref_argument(nodes, argument) &&
                         inspect_field_selection(nodes, revision, used, entry.item, field)) {
-                        facts[entry.item] <- make WritableFieldUse {};
-                        if (case facts[call] of { NoConstructorCase -> true; _ -> false }) {
-                            (facts[call] <- make AggregateLoanInvocation { definition <- definition }):void
-                        };
-                        if (first == no_node()) { (first <- call):void }
+                        (writable_field <- true):void
                     }
                 };
                 WritableLocalProductFormal { val bound <- definition, val owner_site <-, val expected <- value_type, } -> {
-                    if (bound == definition &&
+                    writable_field <- bound == definition && !checked_ref_argument(nodes, argument) &&
+                        inspect_field_selection(nodes, revision, used, entry.item, field);
+                    if (bound == definition && !writable_field &&
                         describe_indexed_product_argument(nodes, names, selected, interfaces, published, facts,
                             entry.item, used, revision, loan, record) && loan.array_module == 0u64 &&
                         record.identity == expected.identity && record.defining_module == expected.defining_module &&
@@ -1705,13 +1705,7 @@ func prepare_aggregate_loan_call(nodes:const ExprNodes in N, names:const NameBin
                 };
                 InlineProductFormal { val readonly <-, } -> {
                     if (!readonly && indexed_field_projection(nodes, call, revision, entry.item, field, index)) {
-                        # The field pass binds the member and carries this access
-                        # request through the enclosing projections.
-                        facts[entry.item] <- make WritableFieldUse {};
-                        if (case facts[call] of { NoConstructorCase -> true; _ -> false }) {
-                            (facts[call] <- make AggregateLoanInvocation { definition <- definition }):void
-                        };
-                        if (first == no_node()) { (first <- call):void }
+                        (writable_field <- true):void
                     } else {
                         if (describe_indexed_product_argument(nodes, names, selected, interfaces, published, facts,
                             entry.item, used, revision, loan, record) &&
@@ -1722,6 +1716,14 @@ func prepare_aggregate_loan_call(nodes:const ExprNodes in N, names:const NameBin
                     }
                 };
                 _ -> {}
+            };
+            if (writable_field) {
+                # The field pass carries this access demand through the bound projections.
+                facts[entry.item] <- make WritableFieldUse {};
+                if (case facts[call] of { NoConstructorCase -> true; _ -> false }) {
+                    (facts[call] <- make AggregateLoanInvocation { definition <- definition }):void
+                };
+                if (first == no_node()) { (first <- call):void }
             };
             if ((case facts[entry.item] of {
                 IndexedAggregateLoan { val consumer <-, } -> consumer == argument;
