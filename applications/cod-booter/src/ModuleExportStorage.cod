@@ -131,6 +131,7 @@ export data InterfacePayload =
         out_of_memory:bool, invalid_slice:bool, numeric_fault:bool, bounds:bool,
     } |
     CheckedLocalTextRoutine { out_of_memory:bool, invalid_slice:bool, numeric_fault:bool, bounds:bool, } |
+    CheckedObjectCallExit { out_of_memory:bool, invalid_slice:bool, numeric_fault:bool, bounds:bool, } |
     CheckedTextWriter { target_module:UInt64, target_identity:UInt64, out_of_memory:bool, } |
     SumInterface {} |
     ConstructorReference { defining_module:UInt64, declaration:UInt64, } |

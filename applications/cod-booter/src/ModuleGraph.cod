@@ -94,7 +94,7 @@ using "./NameResolution.cod" {
     ModuleNameUse { LexicalName }, first_module_variadic_formal
 };
 using "./NativeDeclarations.cod" { forwarded_array_reader, finish_array_reader_forward };
-using "./SourceContracts.cod" { finish_text_predicates, finish_closed_source_functions, complete_object_scoped_exits, finish_text_writer_contracts };
+using "./SourceContracts.cod" { finish_text_predicates, finish_closed_source_functions, object_exit_exports, complete_object_scoped_exits, publish_object_call_exits, finish_text_writer_contracts };
 using "./NativeDeclarations.cod" {
     ModulePublication, NativeDeclarationResult, prepare_module_calls, prepare_object_array_operands, check_module_interfaces,
     publish_interfaces, first_source_handle_callable, first_byte_function, finish_byte_function, first_array_slot_work,
@@ -885,18 +885,22 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         checked <- checked && analyze_bound_declaration_completion(
             nodes, names, work, facts, views, demand, text, constructions, sites, result)
     };
-    if (checked && intrinsic (len)(text) != 0u64) {
+    if (checked && intrinsic (len)(routines) != 0u64) {
         ref exits = make ScopedRoutineExits(used, make ScopedRoutineExit {
             available <- false; out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false
         });
-        complete_object_scoped_exits(nodes, names, work, views, facts, demand, sites, cases, text, exits, used, revision);
-        ref operands = make OperandCheckResult { diagnostic <- 0u8; node <- no_node() };
-        checked <- check_scoped_text_requirements(nodes, names, work, views, interfaces, facts, demand,
-            sites, exits, routines, progress[0u64].identity, result.frontend.tree.root, used, revision,
-            interface_count, operands);
-        if (!checked) {
-            binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node)
-        }
+        complete_object_scoped_exits(nodes, names, work, views, facts, demand, sites, cases, text,
+            interfaces, interface_count, exits, used, revision);
+        if (intrinsic (len)(text) != 0u64) {
+            ref operands = make OperandCheckResult { diagnostic <- 0u8; node <- no_node() };
+            checked <- check_scoped_text_requirements(nodes, names, work, views, interfaces, facts, demand,
+                sites, exits, routines, progress[0u64].identity, result.frontend.tree.root, used, revision,
+                interface_count, operands);
+            if (!checked) {
+                binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node)
+            }
+        };
+        if (checked) { publish_object_call_exits(nodes, names, exits, routines, used, revision) }
     };
     val storage <- if (checked) {
         first_c_storage_operation(views, facts, result.frontend.tree.used)
@@ -1043,7 +1047,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
             available <- false; out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false
         });
         finish_text_predicates(nodes, names, work, views, facts, sites, used, revision);
-        finish_closed_source_functions(nodes, names, work, views, facts, demand, sites, cases, text_outcomes, routine_exits, used, revision);
+        finish_closed_source_functions(nodes, names, work, views, facts, demand, sites, cases, text_outcomes, interfaces, routine_exits, used, revision);
         if (!check_scoped_text_requirements(nodes, names, work, views, interfaces, facts, demand,
             sites, routine_exits, routines, module, result.frontend.tree.root, used, revision, interface_count, operands)) {
             binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node);
@@ -1476,7 +1480,9 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             }
         }
     };
-    ref routines = make ScopedRoutineContracts(if (!native || required != no_node()) { used } else { 0u64 },
+    val needs_routine_contracts <- !native || required != no_node() ||
+        object_exit_exports(nodes, names, work, used, revision);
+    ref routines = make ScopedRoutineContracts(if (needs_routine_contracts) { used } else { 0u64 },
         make NoInterfacePayload {});
     val native_body_evidence <- no_node();
     if (!native) {
