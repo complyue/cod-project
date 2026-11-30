@@ -8381,7 +8381,6 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 val record <-, val owner_site <-, val count <- field_count,
                 val begin <- first_initializer, val last <- last_initializer,
             } -> {
-                if (!source_only) return unproved_owner();
                 if (owner_site != names[at].scope) {
                     if (owner_site >= at) return unproved_owner();
                     if (region_holder_access(nodes, owner_site) != WritableRegionHolder)
@@ -8482,7 +8481,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 val receiver <-, val owner_site <-, val record <-, val array_module <-, val array_identity <-,
                 val element <-, val target_readonly <-,
             } -> {
-                if (!source_only || receiver >= at) return unsupported_product_layout();
+                if (receiver >= at) return unsupported_product_layout();
                 if (facts[receiver].kind == never_result()) { copy_fact(facts, at, receiver); return 0u8 };
                 if (!checked_stored_reference(facts, receiver, owner_site, record)) return unproved_owner();
                 set_fact(facts, at, source_array_loan(), borrowed_ref(), facts[receiver].owner, array_identity, 0u8);
@@ -8728,7 +8727,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     if ((mode == PlaceRebind || mode == PlaceTransfer || mode == FieldTransfer) && names[at].scope == no_node()) return 0u8;
     val destination <- assignment.destination;
     if (mode == PlaceRebind) {
-        if (source_only && destination < intrinsic (len)(cases)) {
+        if (destination < intrinsic (len)(cases)) {
             case cases[destination] of {
                 StoredArrayField { val receiver <-, val fixed <-, val target_readonly <-, } -> {
                     if (facts[destination].kind == never_result()) {

@@ -60,8 +60,8 @@ export data ConstructorCaseFact =
     InlineProductFormal { definition:UInt64, owner_site:UInt64, value_type:DeclaredType, readonly:bool, demand_on_use:bool, } |
     ArrayFieldRecordFormal { definition:UInt64, owner_site:UInt64, value_type:DeclaredType, readonly:bool, } |
     StoredArrayField {
-        receiver:UInt64, owner_site:UInt64, record:DeclaredType, array_module:UInt64, array_identity:UInt64,
-        element:DeclaredType, fixed:bool, target_readonly:bool, readonly_receiver:bool,
+        receiver:UInt64, owner_site:UInt64, field:UInt64, record:DeclaredType, array_module:UInt64, array_identity:UInt64,
+        element:DeclaredType, fixed:bool, target_readonly:bool, readonly_receiver:bool, formal_owner:bool,
     } |
     WritableLocalProductFormal { definition:UInt64, owner_site:UInt64, value_type:DeclaredType, } |
     WritableFieldUse {} |
@@ -1415,23 +1415,24 @@ func read_stored_reference_member(source:const SourceBytes in S, nodes:const Exp
     names:const NameBindings in B, selected:const SelectedExports in E, work:const NameWork in W,
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
     published:UInt64, aggregate:const AggregateFacts in A, record:const DeclaredType in T,
-    name:UInt64, used:UInt64, revision:UInt64, array:StoredReferenceType in R) -> bool
+    name:UInt64, used:UInt64, revision:UInt64, array:StoredReferenceType in R, field:UInt64 in R) -> bool
     where {const owner S, const owner N, const owner B, const owner E, const owner W, const owner G,
         const owner A, const owner T, owner R} {
     ref ordinal = make UInt64 { no_node() };
     if (record.defining_module == 0u64) {
-        val field <- locate_record_field(source, nodes, work, record.identity, name, revision, used, ordinal);
+        field <- locate_record_field(source, nodes, work, record.identity, name, revision, used, ordinal);
         return field != no_node() && read_local_reference_field(nodes, names, selected, interfaces, published,
             aggregate, field, array, used, revision)
     };
     val head <- find_interface(interfaces, published, record.defining_module, record.identity);
-    val published_field <- published_named_field(source, nodes, spellings, spelling_used,
+    field <- published_named_field(source, nodes, spellings, spelling_used,
         interfaces, published, head, name, used);
-    return published_field != no_node() && read_published_array_field(interfaces, published, published_field, array)
+    return field != no_node() && read_published_array_field(interfaces, published, field, array)
 }
 
 func remember_stored_reference_field(facts:ConstructorCaseFacts in F, site:UInt64, receiver:UInt64,
-    owner_site:UInt64, record:const DeclaredType in T, array:const StoredReferenceType in A, readonly:bool) -> void
+    owner_site:UInt64, field:UInt64, record:const DeclaredType in T, array:const StoredReferenceType in A,
+    readonly:bool, formal_owner:bool) -> void
     where {owner F, const owner T, const owner A} {
     if (array.target_kind == record_type()) {
         facts[site] <- make StoredProductReference {
@@ -1443,13 +1444,13 @@ func remember_stored_reference_field(facts:ConstructorCaseFacts in F, site:UInt6
         return
     };
     (facts[site] <- make StoredArrayField {
-        receiver <- receiver; owner_site <- owner_site; record <- record;
+        receiver <- receiver; owner_site <- owner_site; field <- field; record <- record;
         array_module <- array.target_module; array_identity <- array.target_identity;
         element <- make DeclaredType {
             kind <- array.element_kind; defining_module <- array.element_module; identity <- array.element_identity
         };
         fixed <- array.fixed; target_readonly <- array.readonly;
-        readonly_receiver <- readonly
+        readonly_receiver <- readonly; formal_owner <- formal_owner
     }):void
 }
 
@@ -1498,9 +1499,11 @@ func prepare_stored_reference_field(source:const SourceBytes in S, nodes:const E
         element_kind <- 0u8; element_module <- 0u64; element_identity <- no_node();
         fixed <- false; readonly <- false
     };
+    ref field = make UInt64 { no_node() };
     if (read_stored_reference_member(source, nodes, names, selected, work, spellings, spelling_used,
-        interfaces, published, aggregate, record, selection.field, used, revision, array)) {
-        remember_stored_reference_field(facts, site, selection.receiver, owner_site, record, array, readonly)
+        interfaces, published, aggregate, record, selection.field, used, revision, array, field)) {
+        remember_stored_reference_field(facts, site, selection.receiver, owner_site, field, record, array, readonly,
+            case facts[origin] of { ArrayFieldRecordFormal -> true; _ -> false })
     }
 }
 
@@ -2315,7 +2318,7 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
                     return case_problem(report, assignment.destination, unsupported_bits_construction())
             } else {
                 if (!read_local_reference_field(nodes, names, selected, interfaces, published, aggregate,
-                    field, array, used, revision) || !array.fixed)
+                    field, array, used, revision) || (!array.fixed && owner_site == names[at].scope))
                     return case_problem(report, assignment.destination, unsupported_bits_construction())
             };
             target.kind <- array.target_kind;
@@ -2400,7 +2403,7 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
         if (local_storage != CoDBitsAggregate && !(local_storage == CLayoutBitsRecord &&
             has_inline_aggregate_field(nodes, names, selected, work, type.identity, used, revision))) {
             array_record <- (local.declaration_const || regional) && local_reference_field_record(nodes, names, selected,
-                interfaces, published, aggregate, work, type.identity, true, used, revision);
+                interfaces, published, aggregate, work, type.identity, !regional, used, revision);
             if (!array_record) return true
         }
     } else {

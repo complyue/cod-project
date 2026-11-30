@@ -680,6 +680,11 @@ func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSit
     };
     if (inspect_region_construction(nodes, revision, used, at, acquisition_site))
         return can_continue(sites, acquisition_site.capacity) && can_continue(sites, acquisition_site.initializers);
+    ref holder = make RegionBindingSites {
+        name <- no_node(); schema <- no_node(); input <- no_node(); readonly <- false; transfer_at <- 0u64;
+    };
+    if (inspect_region_binding(nodes, revision, used, at, holder))
+        return can_continue(sites, holder.input);
     ref acquisition = make HandleConstructionSites {
         marker <- no_node(); arguments <- no_node(); actual_owner <- no_node();
     };

@@ -4,10 +4,10 @@ using "./ParserStorage.cod" no_node;
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./ModuleExportStorage.cod" {
     ModuleInterfaces, find_interface, sum_type, checked_sum_constructor,
-    InterfacePayload { ConstructorField }
+    InterfacePayload { ConstructorField }, AggregateStorage { NonBitsAggregate }
 };
 using "./DeclarationTypes.cod" DeclaredType;
-using "./NameResolution.cod" { NameWork, record_type, named_region_schema };
+using "./NameResolution.cod" { NameWork, record_type, named_region_schema, array_type };
 using "./NativeDeclarations.cod" { SuppliedViews, SuppliedView { PreparedArrayConstruction, ObjectScalarIndex }, ArraySlotElement { ProductArrayElement, SumArrayElement, ByteArrayElement } };
 using "./OperandChecking.cod" { OperandFacts, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits };
 using "./CaseSchemas.cod" {
@@ -17,7 +17,8 @@ using "./CaseSchemas.cod" {
         FreshSumArgument, FreshSumInvocation, ImportedFreshSumInvocation, BitsConstruction, BitsFieldInitializer, InlineProductField,
         IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation,
         CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject, LexicalSumRebind,
-        DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField, RegionFactory, RegionFactoryCall, RegionFactoryCallee
+        DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField, RegionFactory, RegionFactoryCall, RegionFactoryCallee,
+        ReferenceRecordConstruction, ReferenceFieldInitializer, ScalarFieldInitializer, StoredArrayField
     }
 };
 
@@ -26,6 +27,9 @@ export data ObjectAggregateOperation =
     ConstructBits { words:UInt64, tag:UInt64, first:UInt64, } |
     AcquireRegion { capacity:UInt64, words:UInt64, first:UInt64, } |
     BindRegion { input:UInt64, } |
+    ConstructArrayEdgeRecord { owner_site:UInt64, words:UInt64, first:UInt64, } |
+    ProjectArrayEdge { receiver:UInt64, owner_site:UInt64, offset:UInt64, } |
+    InitializeArrayEdge { operand:UInt64, offset:UInt64, next:UInt64, } |
     ProjectRegionRoot { owner_site:UInt64, offset:UInt64, words:UInt64, } |
     InitializeBitsField { operand:UInt64, offset:UInt64, layout:UInt64, next:UInt64, } |
     ReceiveBitsFields { first:UInt64, } |
@@ -210,7 +214,8 @@ func complete_copy_layout(kind:UInt8, module:UInt64, declaration:UInt64, table:c
     prefixes:const LayoutPrefixes in B, plans:ObjectAggregateSites in P) -> UInt64
     where {const owner K, const owner I, const owner L, const owner B, owner P} {
     val header <- find_interface(table, prefix, module, declaration);
-    if (header == no_node() || table[header].interface_kind != kind || table[header].object_words == 0u64)
+    if (header == no_node() || table[header].interface_kind != kind || table[header].object_words == 0u64 ||
+        table[header].aggregate_storage == NonBitsAggregate)
         return no_node();
     val layout <- base + header;
     if (!(case plans[layout] of { NoObjectAggregateOperation -> true; _ -> false })) return layout;
@@ -290,6 +295,54 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
             };
             _ -> { return site }
         }
+    };
+    return at
+}
+
+func prepare_array_edge_record(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
+    layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I, published:UInt64,
+    plans:ObjectAggregateSites in P, at:UInt64, record:const DeclaredType in D, owner_site:UInt64,
+    first:UInt64, last:UInt64) -> UInt64
+    where {const owner C, const owner N, const owner L, const owner I, owner P, const owner D} {
+    val words <- object_extent(record, layouts, interfaces, published);
+    if (words == 0u64 || words > 1152921504606846975u64) return at;
+    val item <- first;
+    val operand <- no_node();
+    val field <- no_node();
+    val next <- no_node();
+    val offset <- no_node();
+    val edge <- false;
+    for (unused in 0u64 .. at + 1u64) {
+        if (item == no_node()) {
+            plans[at] <- make ConstructArrayEdgeRecord { owner_site <- owner_site; words <- words; first <- first };
+            return no_node()
+        };
+        if (item >= at) return at;
+        case cases[item] of {
+            ReferenceFieldInitializer { val parent <- construction, val target <-, val input <- operand, val member <- field, } -> {
+                if (parent != at || target.kind != array_type()) return item;
+                operand <- input;
+                field <- member;
+                (edge <- true):void
+            };
+            ScalarFieldInitializer { val parent <- construction, val input <- operand, val member <- field, } -> {
+                if (parent != at) return item;
+                operand <- input;
+                field <- member;
+                (edge <- false):void
+            };
+            _ -> { return item }
+        };
+        if (operand >= item) return item;
+        offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, true);
+        next <- if (item == last) { no_node() } else { (links[item].next) };
+        if (offset >= words || (item != last && (next <= item || next > last))) return item;
+        if (edge) {
+            (plans[item] <- make InitializeArrayEdge { operand <- operand; offset <- offset; next <- next }):void
+        } else {
+            (plans[item] <- make InitializeBitsField { operand <- operand; offset <- offset; layout <- no_node(); next <- next }):void
+        };
+        (item <- next):void
     };
     return at
 }
@@ -452,6 +505,23 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
                 if (offset == no_node()) return at;
                 (plans[at] <- make ProjectRegionRoot {
                     owner_site <- owner_site; offset <- offset; words <- layouts[field].words
+                }):void
+            };
+            ReferenceRecordConstruction {
+                val record <-, val owner_site <-, val first <- first_initializer, val last <- last_initializer,
+            } -> {
+                problem <- prepare_array_edge_record(cases, links, layouts, interfaces, published,
+                    plans, at, record, owner_site, first, last);
+                if (problem != no_node()) return problem
+            };
+            ReferenceFieldInitializer -> {};
+            ScalarFieldInitializer -> {};
+            StoredArrayField { val receiver <-, val owner_site <-, val record <-, val field <-, val formal_owner <-, } -> {
+                if (formal_owner) return at;
+                offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, true);
+                if (offset == no_node()) return at;
+                (plans[at] <- make ProjectArrayEdge {
+                    receiver <- receiver; owner_site <- owner_site; offset <- offset
                 }):void
             };
             RegionFactory -> {};

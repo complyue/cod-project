@@ -4,7 +4,7 @@ using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
         NoObjectAggregateOperation, ConstructBits, AcquireRegion, BindRegion, ProjectRegionRoot,
-        InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
+        ConstructArrayEdgeRecord, ProjectArrayEdge, InitializeArrayEdge, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
         ProjectBitsField, ConstructArray, IndexArray, ReplaceBits, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField
     }
 };
@@ -114,7 +114,7 @@ using "./NativeCommands.cod" {
     text_literal, text_size, text_byte, text_slice, text_contains_nul, text_allocate, text_release,
     create_builder, append_builder_piece,
     lexical_extent, advance_words, reference_symbol_address, array_data,
-    region_acquire, region_reserve, region_address, region_release,
+    region_acquire, region_reserve, region_address, region_release, region_locator,
     require_initialized_place, copy_completion, source_site, here_entry, invoke_here, pending_target, call_target,
     acquire_exception, exception_root, store_exception_field, load_exception_field, move_exception, release_exception,
     pending_exception_owner, call_exception_owner, exception_name, native_argument, native_call, invalid_native_category,
@@ -1267,6 +1267,21 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
                       plan:NativePlan in P, state:LoweringState in R, at:UInt64,
                       place:UInt64, input:UInt64, rebind:bool) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
+    if (rebind && place < intrinsic (len)(state.aggregates)) {
+        case state.aggregates[place] of {
+            ProjectArrayEdge { val receiver <-, val owner_site <-, val offset <-, } -> {
+                lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
+                if (!state.live || plan.diagnostic != 0u8) return;
+                command(code, plan, offset_address(), slot(place), slot(receiver), offset, 0u64);
+                lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
+                if (!state.live || plan.diagnostic != 0u8) return;
+                store_array_edge(code, plan, slot(place), slot(input), region_controller(state, owner_site));
+                emit(code, plan, copy_word(), slot(at), slot(input));
+                return
+            };
+            _ -> {}
+        }
+    };
     if (rebind && facts[place].array_slot != no_node()) {
         prepare_array_slot_address(names, facts, code, plan, state, facts[place].array_slot, place, slot(place));
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
@@ -2264,6 +2279,38 @@ func region_controller(state:const LoweringState in R, owner_site:UInt64) -> UIn
     }
 }
 
+func store_array_edge(code:NativeCommands in C, plan:NativePlan in P,
+    place:UInt64, target:UInt64, controller:UInt64) -> void where {owner C, owner P} {
+    if (controller != no_node()) {
+        val offset <- new_slot(plan);
+        command(code, plan, region_locator(), offset, controller, target, 0u64);
+        emit(code, plan, store_target(), place, offset)
+    } else { emit(code, plan, store_target(), place, target) }
+}
+
+func decode_array_edge(code:NativeCommands in C, plan:NativePlan in P,
+    value:UInt64, controller:UInt64) -> void where {owner C, owner P} {
+    emit(code, plan, load_target(), value, value);
+    if (controller != no_node()) {
+        val header <- new_slot(plan);
+        emit(code, plan, word_constant(), header, 16u64);
+        command(code, plan, region_address(), value, controller, value, header)
+    }
+}
+
+func reserve_regional_extent(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    destination:UInt64, controller:UInt64, extent:UInt64, alignment:UInt64, first:UInt64)
+    -> void where {owner C, owner P, owner R} {
+    val offset <- new_slot(plan);
+    val reserved <- new_slot(plan);
+    val exhausted <- new_slot(plan);
+    emit(code, plan, word_constant(), exhausted, no_node());
+    command(code, plan, region_reserve(), offset, controller, extent, alignment);
+    command(code, plan, compare_words(), reserved, offset, exhausted, unequal_words());
+    guard_word(code, plan, state, reserved, true, region_capacity_identity(), first);
+    command(code, plan, region_address(), destination, controller, offset, extent)
+}
+
 func project_region_root(code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R,
     at:UInt64, owner_site:UInt64, offset:UInt64, words:UInt64) -> void where {owner C, owner P, const owner R} {
     val controller <- region_controller(state, owner_site);
@@ -2337,14 +2384,7 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
         command(code, plan, lexical_extent(), slot(at), extent, owner_address, alignment);
         guard_word(code, plan, state, slot(at), true, out_of_memory_identity(), first)
     } else {
-        val offset <- new_slot(plan);
-        val reserved <- new_slot(plan);
-        val exhausted <- new_slot(plan);
-        emit(code, plan, word_constant(), exhausted, no_node());
-        command(code, plan, region_reserve(), offset, controller, extent, alignment);
-        command(code, plan, compare_words(), reserved, offset, exhausted, unequal_words());
-        guard_word(code, plan, state, reserved, true, region_capacity_identity(), first);
-        command(code, plan, region_address(), slot(at), controller, offset, extent)
+        reserve_regional_extent(code, plan, state, slot(at), controller, extent, alignment, first)
     };
 
     val data <- new_slot(plan);
@@ -2432,10 +2472,10 @@ func lower_bits_replacement(nodes:const ExprNodes in N, names:const NameBindings
     }
 }
 
-func initialize_bits(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+func initialize_aggregate_fields(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, target:UInt64,
-    tag:UInt64, first:UInt64) -> void
+    tag:UInt64, first:UInt64, controller:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
         owner C, owner P, owner R} {
     val item <- first;
@@ -2465,6 +2505,14 @@ func initialize_bits(nodes:const ExprNodes in N, names:const NameBindings in B, 
                 } else {
                     copy_active_bits(code, plan, state, address, slot(operand), layout)
                 };
+                (item <- next):void
+            };
+            InitializeArrayEdge { val operand <-, val offset <-, val next <-, } -> {
+                lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
+                if (!state.live || plan.diagnostic != 0u8) return;
+                address <- new_slot(plan);
+                command(code, plan, offset_address(), address, target, offset, 0u64);
+                store_array_edge(code, plan, address, slot(operand), controller);
                 (item <- next):void
             };
             _ -> { plan.diagnostic <- invalid_native_module(); return }
@@ -2503,7 +2551,7 @@ func lower_region_acquisition(nodes:const ExprNodes in N, names:const NameBindin
     command(code, plan, region_reserve(), offset, slot(at), extent, 8u64);
     guard_word(code, plan, state, offset, false, invalid_native_category(), located);
     command(code, plan, region_address(), root, slot(at), offset, extent);
-    initialize_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, root, no_node(), first);
+    initialize_aggregate_fields(nodes, names, links, interfaces, facts, sites, code, plan, state, root, no_node(), first, no_node());
     if (plan.diagnostic != 0u8) return;
     val complete <- if (state.live) { new_block(plan) } else { no_node() };
     if (state.live) { finish_block(code, plan, state, complete) };
@@ -2512,6 +2560,25 @@ func lower_region_acquisition(nodes:const ExprNodes in N, names:const NameBindin
     finish_block(code, plan, state, outer_failure);
     state.exception_target <- outer_failure;
     if (complete != no_node()) { position(code, plan, state, complete) }
+}
+
+func lower_array_edge_record(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
+    sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, at:UInt64, owner_site:UInt64, words:UInt64, first:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F,
+        const owner S, owner C, owner P, owner R} {
+    val controller <- region_controller(state, owner_site);
+    if (controller == no_node()) {
+        emit(code, plan, allocate_words(), slot(at), words)
+    } else {
+        val bytes <- new_slot(plan);
+        emit(code, plan, word_constant(), bytes, words * 8u64);
+        reserve_regional_extent(code, plan, state, slot(at), controller, bytes, 8u64,
+            syntax_first(nodes, state.syntax_used, at))
+    };
+    initialize_aggregate_fields(nodes, names, links, interfaces, facts, sites, code, plan, state,
+        slot(at), no_node(), first, controller)
 }
 
 func lower_construction(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
@@ -3056,7 +3123,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
         case state.aggregates[at] of {
             ConstructBits { val words <-, val tag <-, val first <-, } -> {
                 emit(code, plan, allocate_words(), slot(at), words);
-                initialize_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, slot(at), tag, first);
+                initialize_aggregate_fields(nodes, names, links, interfaces, facts, sites, code, plan, state, slot(at), tag, first, no_node());
                 return
             };
             AcquireRegion { val capacity <-, val words <-, val first <-, } -> {
@@ -3069,6 +3136,18 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 if (state.live && plan.diagnostic == 0u8) {
                     emit(code, plan, write_flow_flag(), slot(at), 1u64)
                 };
+                return
+            };
+            ConstructArrayEdgeRecord { val owner_site <-, val words <-, val first <-, } -> {
+                lower_array_edge_record(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                    at, owner_site, words, first);
+                return
+            };
+            ProjectArrayEdge { val receiver <-, val owner_site <-, val offset <-, } -> {
+                lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
+                if (!state.live || plan.diagnostic != 0u8) return;
+                command(code, plan, offset_address(), slot(at), slot(receiver), offset, 0u64);
+                decode_array_edge(code, plan, slot(at), region_controller(state, owner_site));
                 return
             };
             ProjectRegionRoot { val owner_site <-, val offset <-, val words <-, } -> {

@@ -184,6 +184,7 @@ func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in
     if (reference && ((kind == array_type() && target < used) ||
         (kind == ordinary_selection() && imported_array_referent(interfaces, interface_used, selected, target)))) {
         receipt.storage <- NonBitsAggregate;
+        if (object_layout && formal.mode == ReferenceFormal) { (receipt.words <- 1u64):void };
         return;
     };
     val storage <- UnprovedAggregate;

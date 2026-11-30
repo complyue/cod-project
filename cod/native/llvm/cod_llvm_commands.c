@@ -742,6 +742,7 @@ static bool cod_llvm_construct_region(cod_llvm_construction *state, cod_llvm_com
   const uint64_t a = command.a, b = command.b, c = command.c, d = command.d;
   const size_t slots = state->units[state->unit_index].slots;
   if (a >= slots) return false;
+  cod_llvm_supply_exception_site(state);
   switch (command.opcode) {
     case COD_LLVM_REGION_ACQUIRE: {
       if (b >= slots || c || d) return false;
@@ -769,6 +770,16 @@ static bool cod_llvm_construct_region(cod_llvm_construction *state, cod_llvm_com
       };
       LLVMValueRef address = cod_llvm_runtime_call(state, "cod_lang_region_address", state->pointer, types, args, 3);
       cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, address, state->word, ""));
+      return true;
+    }
+    case COD_LLVM_REGION_LOCATOR: {
+      if (b >= slots || c >= slots || d) return false;
+      LLVMTypeRef types[] = {state->pointer, state->word, state->word};
+      LLVMValueRef zero = cod_llvm_word(state, 0);
+      LLVMValueRef args[] = {cod_llvm_read_address(state, b), zero, zero};
+      LLVMValueRef base = cod_llvm_runtime_call(state, "cod_lang_region_address", state->pointer, types, args, 3);
+      LLVMValueRef base_word = LLVMBuildPtrToInt(builder, base, state->word, "");
+      cod_llvm_write_word(state, a, LLVMBuildSub(builder, cod_llvm_read_word(state, c), base_word, ""));
       return true;
     }
     case COD_LLVM_REGION_RELEASE: {
@@ -872,6 +883,7 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
     case COD_LLVM_REGION_RESERVE:
     case COD_LLVM_REGION_ADDRESS:
     case COD_LLVM_REGION_RELEASE:
+    case COD_LLVM_REGION_LOCATOR:
       return cod_llvm_construct_region(state, command);
     case COD_LLVM_ADVANCE_BYTES: {
       if (a >= slots || b >= slots || c >= slots || d > PTRDIFF_MAX) return false;
