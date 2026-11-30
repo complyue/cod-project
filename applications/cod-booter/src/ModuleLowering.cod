@@ -12,6 +12,7 @@ using "./CaseSchemas.cod" ConstructorCaseFacts;
 using "./ParserStorage.cod" ExprPayload {
     IntegerLiteral, NameReference, ArrayLength, Call, EmptyCall, ReturnValue, ReturnVoid, RangeLoop, Parenthesized, BooleanLiteral,
     ModuleSelection, BulkModuleSelection, DefaultPublicSet, CallableDefinition, CProviderDeclaration, HandleType, EnumDefinition, TypeSynonym,
+    OwningHandleBinding, BorrowedHandleBinding,
     RecordDefinition, GenericRecordDefinition, SumDefinition, ArrayDefinition, Publication, TextLiteral, NullLiteral,
     BlockSyntax, ScopeSyntax, DiscardedExpression, CheckedTypeAssertion, PredicateAssertion, ProtectedBlock, CaseExpression,
     BreakValue, BreakVoid, ContinueValue, ContinueVoid, CaseFallthrough, CaseFailure, RaiseValue, RaisePending, NamedThrow,
@@ -68,6 +69,7 @@ using "./ExceptionConstructionFacts.cod" ExceptionConstructionFacts;
 using "./ExceptionPayload.cod" CaughtFieldUses;
 using "./ExceptionObjectLayout.cod" {
     ObjectExceptionSites, first_object_exception, prepare_object_exceptions,
+    ExceptionObjectLayout, describe_native_failure,
     ObjectExceptionOperation {
         NoObjectExceptionOperation, ObjectExceptionRaise, ObjectExceptionWrite, ObjectExceptionRead,
         ObjectExceptionReceiver, ObjectExceptionCatch
@@ -75,7 +77,7 @@ using "./ExceptionObjectLayout.cod" {
 };
 using "./NameResolution.cod" { NameBindings, NameWork, exception_binding, builtin_void };
 using "./NativeDeclarations.cod" { SuppliedViews, object_native_width, has_object_native_call };
-using "./NativeDeclarations.cod" SuppliedView { PreparedNativeLoanCall, PreparedNativeOperand };
+using "./NativeDeclarations.cod" SuppliedView { PreparedNativeLoanCall, PreparedNativeOperand, PreparedObjectAcquisition };
 using "./HereObjectPlan.cod" {
     HereObjectSites, HereObjectSite, has_here_formals, collect_here_objects,
     HereObjectOperation { OrdinaryObjectSite, HereLaunch, HereEnter, HereOperand, HereOutline,
@@ -83,7 +85,7 @@ using "./HereObjectPlan.cod" {
 };
 using "./OperandChecking.cod" {
     OperandFacts, scalar_kind, product_kind, immutable_text_kind, has_value_tail, independent_value, local_place,
-    nullable_ptr, borrowed_ref,
+    nullable_ptr, borrowed_ref, source_handle_loan,
     unreachable_case_item, misses_case_arm, tests_case_arm, case_guard_passes, case_guard_declines, case_guard_tests,
     case_resumes_after_cleanup, present_target, absent_target, unknown_target, selected_target_presence,
 };
@@ -106,25 +108,47 @@ using "./NativeCommands.cod" {
     require_initialized_place, copy_completion, source_site, here_entry, invoke_here, pending_target, call_target,
     acquire_exception, exception_root, store_exception_field, load_exception_field, move_exception, release_exception,
     pending_exception_owner, call_exception_owner, exception_name, native_argument, native_call, invalid_native_category,
+    native_construct, native_destroy, native_failure_payload,
 };
 
 data ObjectNativeSite =
     NoNativeSite {} |
     NativeAdapterCall { header:UInt64, first:UInt64, arity:UInt64, width:UInt64, } |
+    NativeAdapterAcquisition { header:UInt64, first:UInt64, arity:UInt64, parent:UInt64,
+        tag:UInt64, size:UInt64, alignment:UInt64, } |
+    NativeHandleRelease { header:UInt64, acquisition:UInt64, } |
     NativeAdapterOperand { input:UInt64, width:UInt64, };
 array ObjectNativeSites[UInt64]:ObjectNativeSite;
 
 func first_native_adapter(views:const SuppliedViews in V, used:UInt64) -> UInt64 where {const owner V} {
     for (at in 0u64 .. used) {
-        if (has_object_native_call(views, at)) return at
+        if (has_object_native_call(views, at) ||
+            (case views[at] of { PreparedObjectAcquisition -> true; _ -> false })) return at
     };
     return no_node()
 }
 
-func stage_native_adapters(views:const SuppliedViews in V, links:const NameWork in L,
-    native:ObjectNativeSites in A, first:UInt64, used:UInt64) -> void
+func stage_native_operands(views:const SuppliedViews in V, links:const NameWork in L,
+    native:ObjectNativeSites in A, first:UInt64, arity:UInt64) -> void
     where {const owner V, const owner L, owner A} {
-    val argument <- no_node();
+    val argument <- first;
+    for (position in 0u64 .. arity) {
+        case views[argument] of {
+            PreparedNativeOperand { val input <-, val kind <-, } -> {
+                (native[argument] <- make NativeAdapterOperand { input <- input; width <- object_native_width(kind) }):void
+            };
+            _ -> {}
+        };
+        (argument <- links[argument].next):void
+    };
+}
+
+func stage_native_adapters(views:const SuppliedViews in V, links:const NameWork in L,
+    native:ObjectNativeSites in A, interfaces:const ModuleInterfaces in I, published:UInt64,
+    local_types:const ModuleInterfaces in K, type_prefix:UInt64, module:UInt64,
+    first:UInt64, used:UInt64) -> UInt64
+    where {const owner V, const owner L, owner A, const owner I, const owner K} {
+    ref failure = make ExceptionObjectLayout { tag <- 0u64; size <- 0u64; alignment <- 0u64; offset <- 0u64; width <- 0u64 };
     for (at in first .. used) {
         case views[at] of {
             PreparedNativeLoanCall { val header <- object_header, val start <- first, val arity <-, val result <- object_result, } -> {
@@ -132,21 +156,30 @@ func stage_native_adapters(views:const SuppliedViews in V, links:const NameWork 
                     native[at] <- make NativeAdapterCall {
                         header <- header; first <- start; arity <- arity; width <- object_native_width(result)
                     };
-                    argument <- start;
-                    for (position in 0u64 .. arity) {
-                        case views[argument] of {
-                            PreparedNativeOperand { val input <-, val kind <-, } -> {
-                                (native[argument] <- make NativeAdapterOperand { input <- input; width <- object_native_width(kind) }):void
-                            };
-                            _ -> {}
-                        };
-                        (argument <- links[argument].next):void
-                    }
+                    stage_native_operands(views, links, native, start, arity)
                 }
+            };
+            PreparedObjectAcquisition { val header <-, val start <- first, val arity <-, val parent <-,
+                val owner_site <-, val nominal <-, } -> {
+                failure.size <- 0u64;
+                if (nominal.defining_module != 0u64 &&
+                    (!describe_native_failure(interfaces, published, local_types, type_prefix, module,
+                        nominal.defining_module, nominal.declaration, failure) || failure.size <= 24u64)) return at;
+                native[at] <- make NativeAdapterAcquisition {
+                    header <- header; first <- start; arity <- arity;
+                    parent <- if (parent == no_node()) { no_node() } else { owner_site };
+                    tag <- failure.tag; size <- failure.size; alignment <- failure.alignment
+                };
+                if (parent == no_node()) {
+                    if (owner_site <= at || owner_site >= used) return at;
+                    (native[owner_site] <- make NativeHandleRelease { header <- header; acquisition <- at }):void
+                };
+                stage_native_operands(views, links, native, start, arity)
             };
             _ -> {}
         }
     };
+    return no_node()
 }
 
 data LoweringState {
@@ -875,36 +908,54 @@ func lower_text_intrinsic(nodes:const ExprNodes in N, links:const NameWork in L,
     command(code, plan, text_byte(), slot(at), slot(text), slot(index), 0u64);
 }
 
+func lower_native_arguments(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F,
+    sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    first:UInt64, arity:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S,
+        owner C, owner P, owner R} {
+    val argument <- first;
+    for (position in 0u64 .. arity) {
+        case state.adapters[argument] of {
+            NativeAdapterOperand { val input <-, val width <-, } -> {
+                if (width == 0u64) {
+                    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input)
+                } else { lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, input) }
+            };
+            _ -> { plan.diagnostic <- invalid_native_module(); return; }
+        };
+        if (!state.live || plan.diagnostic != 0u8) return;
+        (argument <- links[argument].next):void
+    };
+}
+
+func pass_native_arguments(links:const NameWork in L, code:NativeCommands in C, plan:NativePlan in P,
+    state:const LoweringState in R, first:UInt64, arity:UInt64) -> void
+    where {const owner L, owner C, owner P, const owner R} {
+    val argument <- first;
+    for (position in 0u64 .. arity) {
+        case state.adapters[argument] of {
+            NativeAdapterOperand { val input <-, val bytes <- width, } ->
+                emit(code, plan, native_argument(), slot(input), bytes);
+            _ -> { plan.diagnostic <- invalid_native_module(); return; }
+        };
+        (argument <- links[argument].next):void
+    };
+}
+
 func lower_native_provider_call(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F,
     sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     at:UInt64, first:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S,
         owner C, owner P, owner R} {
-    val argument <- no_node();
     val status <- no_node();
     val output <- 0u64;
     case state.adapters[at] of {
         NativeAdapterCall { val start <- first, val arity <-, val header <-, val width <-, } -> {
-            argument <- start;
-            for (position in 0u64 .. arity) {
-                case state.adapters[argument] of {
-                    NativeAdapterOperand { val input <-, } ->
-                        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
-                    _ -> { plan.diagnostic <- invalid_native_module(); return; }
-                };
-                if (!state.live || plan.diagnostic != 0u8) return;
-                (argument <- links[argument].next):void
-            };
-            argument <- start;
-            for (position in 0u64 .. arity) {
-                case state.adapters[argument] of {
-                    NativeAdapterOperand { val input <-, val bytes <- width, } ->
-                        emit(code, plan, native_argument(), slot(input), bytes);
-                    _ -> { plan.diagnostic <- invalid_native_module(); return; }
-                };
-                (argument <- links[argument].next):void
-            };
+            lower_native_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, start, arity);
+            if (!state.live || plan.diagnostic != 0u8) return;
+            pass_native_arguments(links, code, plan, state, start, arity);
             status <- new_slot(plan);
             output <- if (width == 0u64) { 0u64 } else { slot(at) };
             command(code, plan, native_call(), header, output, status, width);
@@ -912,6 +963,94 @@ func lower_native_provider_call(nodes:const ExprNodes in N, names:const NameBind
         };
         _ -> { (plan.diagnostic <- invalid_native_module()):void }
     }
+}
+
+# An owning binding registers an action. Its pair is stored at the acquisition,
+# while the binding's slot is reserved for the already existing cleanup flag.
+func native_handle_word(state:const LoweringState in R, declaration:UInt64) -> UInt64 where {const owner R} {
+    if (declaration < intrinsic (len)(state.adapters)) {
+        case state.adapters[declaration] of {
+            NativeHandleRelease { val acquisition <-, } -> { return slot(acquisition) };
+            _ -> {}
+        }
+    };
+    return slot(declaration)
+}
+
+func lower_acquisition_failure(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    status:UInt64, payload:UInt64, size:UInt64, alignment:UInt64, tag:UInt64, located:UInt64) -> void
+    where {owner C, owner P, owner R} {
+    val declared <- new_block(plan);
+    val invalid <- new_block(plan);
+    command(code, plan, branch_equal(), status, 1u64, declared, invalid);
+    position(code, plan, state, invalid);
+    source_failure(code, plan, invalid_native_category(), located);
+    finish_block(code, plan, state, state.exception_target);
+    position(code, plan, state, declared);
+
+    val owner_slot <- new_slot(plan);
+    val root <- new_slot(plan);
+    val field <- new_slot(plan);
+    command(code, plan, acquire_exception(), owner_slot, size, alignment, 0u64);
+    guard_word(code, plan, state, owner_slot, true, out_of_memory_identity(), located);
+    command(code, plan, exception_root(), root, owner_slot, size, 0u64);
+    emit(code, plan, word_constant(), field, tag);
+    command(code, plan, store_exception_field(), field, root, 0u64, 8u64);
+    emit(code, plan, source_site(), field, located);
+    command(code, plan, store_exception_field(), field, root, 8u64, 8u64);
+    emit(code, plan, word_constant(), field, 0u64);
+    command(code, plan, store_exception_field(), field, root, 16u64, 8u64);
+    command(code, plan, native_failure_payload(), root, payload, size - 24u64, 0u64);
+    command(code, plan, exception_name(), tag, located, 0u64, 0u64);
+    plan.exception_names <- plan.exception_names + 1u64;
+    source_failure(code, plan, tag, located);
+    emit(code, plan, move_exception(), pending_exception_owner(), owner_slot);
+    finish_block(code, plan, state, state.exception_target)
+}
+
+func lower_native_acquisition(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F,
+    sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    at:UInt64, header:UInt64, first:UInt64, arity:UInt64, parent:UInt64,
+    tag:UInt64, size:UInt64, alignment:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S,
+        owner C, owner P, owner R} {
+    lower_native_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, first, arity);
+    if (!state.live || plan.diagnostic != 0u8) return;
+    val resource <- new_slot(plan);
+    val payload <- new_slot(plan);
+    val status <- new_slot(plan);
+    val parent_word <- if (parent == no_node()) { no_node() } else { native_handle_word(state, parent) };
+    command(code, plan, allocate_words(), resource, 1u64, 0u64, 0u64);
+    if (size != 0u64) {
+        command(code, plan, allocate_words(), payload, (size - 24u64) / 8u64, 0u64, 0u64)
+    };
+    if (parent_word != no_node()) { emit(code, plan, native_argument(), parent_word, 0u64) };
+    pass_native_arguments(links, code, plan, state, first, arity);
+    emit(code, plan, native_argument(), resource, 0u64);
+    if (size != 0u64) { emit(code, plan, native_argument(), payload, 0u64) };
+    command(code, plan, native_construct(), header, 0u64, status, 0u64);
+    val located <- syntax_first(nodes, state.syntax_used, at);
+    if (size == 0u64) {
+        guard_word(code, plan, state, status, false, invalid_native_category(), located)
+    } else {
+        val ready <- new_block(plan);
+        val failed <- new_block(plan);
+        command(code, plan, branch_equal(), status, 0u64, ready, failed);
+        position(code, plan, state, failed);
+        lower_acquisition_failure(code, plan, state, status, payload, size, alignment, tag, located);
+        position(code, plan, state, ready)
+    };
+    emit(code, plan, load_target(), resource, resource);
+    val pair <- slot(at);
+    command(code, plan, allocate_words(), pair, 2u64, 0u64, 0u64);
+    emit(code, plan, store_target(), pair, resource);
+    if (parent_word != no_node()) {
+        command(code, plan, offset_address(), payload, parent_word, 1u64, 0u64);
+        emit(code, plan, load_target(), resource, payload)
+    };
+    command(code, plan, offset_address(), payload, pair, 1u64, 0u64);
+    emit(code, plan, store_target(), payload, resource)
 }
 
 func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
@@ -2247,6 +2386,10 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
         return
     };
     val declaration <- names[at].declaration;
+    if (facts[at].kind == source_handle_loan() && declaration != no_node()) {
+        emit(code, plan, copy_word(), slot(at), native_handle_word(state, declaration));
+        return
+    };
     if (facts[at].kind == received_product() || facts[at].kind == received_sum()) {
         emit(code, plan, copy_word(), slot(at), slot(declaration));
         return
@@ -2274,7 +2417,7 @@ func lower_group(nodes:const ExprNodes in N, names:const NameBindings in B, link
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
     if (facts[at].kind == source_sum_target() || facts[at].kind == independent_sum_bits() ||
         facts[at].kind == source_product_loan() || facts[at].kind == independent_product_bits() ||
-        facts[at].kind == source_array_loan()) {
+        facts[at].kind == source_array_loan() || facts[at].kind == source_handle_loan()) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, inside);
         if (state.live) { emit(code, plan, copy_word(), slot(at), slot(inside)) };
         return
@@ -2498,6 +2641,17 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (!state.live || plan.diagnostic != 0u8) return;
     if (at >= state.syntax_used) { plan.diagnostic <- invalid_native_module(); return; };
     plan.node <- at;
+    if (at < intrinsic (len)(state.adapters)) {
+        case state.adapters[at] of {
+            NativeAdapterAcquisition { val header <-, val first <-, val arity <-, val parent <-,
+                val tag <-, val size <-, val alignment <-, } -> {
+                lower_native_acquisition(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                    at, header, first, arity, parent, tag, size, alignment);
+                return
+            };
+            _ -> {}
+        }
+    };
     if (at < intrinsic (len)(state.exceptions)) {
         case state.exceptions[at] of {
             ObjectExceptionRaise { val size <-, val alignment <-, val tag <-, val first <-,
@@ -2591,6 +2745,24 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 BulkModuleSelection -> { return; };
                 (CallableDefinition) -> { return; };
                 (CProviderDeclaration) -> { return; };
+                OwningHandleBinding { val initializer <-, } -> {
+                    if (!published_syntax_id(nodes, state.syntax_revision, at, initializer)) {
+                        plan.diagnostic <- invalid_native_module();
+                        return
+                    };
+                    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, initializer.index);
+                    if (state.live) { emit(code, plan, write_flow_flag(), slot(at), 1u64) };
+                    return
+                };
+                BorrowedHandleBinding { val initializer <-, } -> {
+                    if (!published_syntax_id(nodes, state.syntax_revision, at, initializer)) {
+                        plan.diagnostic <- invalid_native_module();
+                        return
+                    };
+                    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, initializer.index);
+                    if (state.live) { emit(code, plan, copy_word(), slot(at), slot(initializer.index)) };
+                    return
+                };
                 (HandleType) -> { return; };
                 (EnumDefinition) -> { return; };
                 (TypeSynonym) -> { return; };
@@ -2949,6 +3121,22 @@ func finish_deferred_invocation(code:NativeCommands in C, plan:NativePlan in P, 
     finish_block(code, plan, state, next);
 }
 
+func drain_native_handle(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    action:UInt64, next:UInt64) -> bool where {owner C, owner P, owner R} {
+    if (action >= intrinsic (len)(state.adapters)) return false;
+    val resource <- no_node();
+    case state.adapters[action] of {
+        NativeHandleRelease { val header <-, val acquisition <-, } -> {
+            resource <- new_slot(plan);
+            emit(code, plan, load_target(), resource, slot(acquisition));
+            emit(code, plan, native_destroy(), header, resource);
+            finish_block(code, plan, state, next);
+            return true
+        };
+        _ -> { return false }
+    };
+}
+
 func drain_scope(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
                  sites:const CompletionSites in S, code:NativeCommands in C,
                  plan:NativePlan in P, state:LoweringState in R, scope:UInt64) -> void
@@ -2969,25 +3157,27 @@ func drain_scope(nodes:const ExprNodes in N, names:const NameBindings in B, link
         command(code, plan, branch_on_flow_flag(), slot(action), 0u64, next, invoke_block);
         position(code, plan, state, invoke_block);
         emit(code, plan, write_flow_flag(), slot(action), 0u64);
-        kind <- inspect_defer(nodes, state.syntax_revision, state.syntax_used, action, deferred);
-        if (kind == DeferBody) {
-            lower_delayed_block(nodes, names, links, interfaces, facts, sites, code, plan, state, deferred.operand, next);
-        } else {
-            here <- planned_here_call(state, deferred.invocation);
-            if (here != no_node()) {
-                emit_here_call(links, facts, code, plan, state, here);
-                finish_deferred_invocation(code, plan, state, slot(here), next);
+        if (!drain_native_handle(code, plan, state, action, next)) {
+            kind <- inspect_defer(nodes, state.syntax_revision, state.syntax_used, action, deferred);
+            if (kind == DeferBody) {
+                lower_delayed_block(nodes, names, links, interfaces, facts, sites, code, plan, state, deferred.operand, next);
             } else {
-                invocation_mode <- inspect_invocation(nodes, state.syntax_revision, state.syntax_used, deferred.invocation, call);
-                if (kind != DeferCall || (invocation_mode != OrdinaryInvocation && invocation_mode != EffectfulInvocation) ||
-                    !first_sequence_entry(nodes, state.syntax_revision, state.syntax_used, call.arguments, ArgumentSequence, argument)) {
-                    plan.diagnostic <- invalid_native_module();
-                    return;
+                here <- planned_here_call(state, deferred.invocation);
+                if (here != no_node()) {
+                    emit_here_call(links, facts, code, plan, state, here);
+                    finish_deferred_invocation(code, plan, state, slot(here), next);
+                } else {
+                    invocation_mode <- inspect_invocation(nodes, state.syntax_revision, state.syntax_used, deferred.invocation, call);
+                    if (kind != DeferCall || (invocation_mode != OrdinaryInvocation && invocation_mode != EffectfulInvocation) ||
+                        !first_sequence_entry(nodes, state.syntax_revision, state.syntax_used, call.arguments, ArgumentSequence, argument)) {
+                        plan.diagnostic <- invalid_native_module();
+                        return;
+                    };
+                    invoke(nodes, links, facts, code, plan, deferred.invocation, argument, invocation_mode == EffectfulInvocation);
+                    if (invocation_mode == OrdinaryInvocation) {
+                        finish_deferred_invocation(code, plan, state, no_node(), next)
+                    } else { finish_block(code, plan, state, next); };
                 };
-                invoke(nodes, links, facts, code, plan, deferred.invocation, argument, invocation_mode == EffectfulInvocation);
-                if (invocation_mode == OrdinaryInvocation) {
-                    finish_deferred_invocation(code, plan, state, no_node(), next)
-                } else { finish_block(code, plan, state, next); };
             };
         };
         position(code, plan, state, next);
@@ -3388,7 +3578,15 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
     val first_native <- first_native_adapter(views, tree.used);
     ref adapters = make ObjectNativeSites(if (first_native == no_node()) { 0u64 } else { (tree.used) },
         make NoNativeSite {});
-    if (first_native != no_node()) { stage_native_adapters(views, links, adapters, first_native, tree.used); };
+    if (first_native != no_node()) {
+        val native_problem <- stage_native_adapters(views, links, adapters, interfaces, published,
+            local_types, type_prefix, module, first_native, tree.used);
+        if (native_problem != no_node()) {
+            plan.node <- native_problem;
+            plan.diagnostic <- native_unsupported();
+            return false
+        }
+    };
     const ref state = make LoweringState {
         adapters = adapters;
         here = here;

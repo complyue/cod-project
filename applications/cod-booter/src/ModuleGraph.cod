@@ -129,7 +129,7 @@ using "./ExceptionConstruction.cod" { ExceptionConstructionResult, check_excepti
 using "./ModuleCompiler.cod" write_bound_commands;
 using "./NativeCommands.cod" {
     NativeCommand, NativeCommands, NativePlan, NativeUnitRow, NativeUnitRows,
-    NativeLiteralRange, NativeLiteralRanges, text_literal, exception_name, native_call,
+    NativeLiteralRange, NativeLiteralRanges, text_literal, exception_name, has_native_adapter_name,
 };
 using "./ModuleIndex.cod" {
     Visits, VisitFailure, KeyLookup, lookup_path, insert_visit, visit_has_membership, visit_rejection, mark_failed_visit, growth_capacity,
@@ -439,7 +439,7 @@ func measure_exception_name(command:const NativeCommand in C, keys:const SourceB
     staged:const ModuleInterfaces in L, local_count:UInt64, local_key_first:UInt64, local_key_past:UInt64,
     source_size:UInt64, plan:ExceptionNamePlan in P) -> bool
     where {const owner C, const owner G, const owner L, owner P} {
-    if (command.a < 256u64 || command.b >= source_size || command.c >= command.d ||
+    if (command.a < 256u64 || command.b >= source_size || (command.c >= command.d && (command.c != 0u64 || command.d != 0u64)) ||
         command.d > source_size || local_key_first >= local_key_past ||
         local_key_past > key_used || key_used > intrinsic (len)(keys) ||
         prefix > intrinsic (len)(published) || local_count > intrinsic (len)(staged)) return false;
@@ -467,7 +467,7 @@ func measure_exception_name(command:const NativeCommand in C, keys:const SourceB
     val name_bytes <- plan.name_past - plan.name_first;
     if (module_bytes >= no_node() - 2u64 || name_bytes >= no_node() - (module_bytes + 2u64)) return false;
     plan.bytes <- module_bytes + 2u64 + name_bytes;
-    if (plan.imported) {
+    if (plan.imported && command.c < command.d) {
         val alias_bytes <- command.d - command.c;
         if (alias_bytes >= no_node() - 3u64 || plan.bytes >= no_node() - (alias_bytes + 3u64)) return false;
         (plan.bytes <- plan.bytes + alias_bytes + 3u64):void
@@ -479,7 +479,8 @@ func copy_exception_name(source:const SourceBytes in S, keys:const SourceBytes i
     spelling:SourceBytes in G, written_first:UInt64, written_past:UInt64,
     plans:const ExceptionNamePlans in P, name_index:UInt64, start:UInt64) -> UInt64 where {const owner S, owner G, const owner P} {
     val destination <- start;
-    if (plans[name_index].imported) {
+    val alias_written <- plans[name_index].imported && written_first < written_past;
+    if (alias_written) {
         destination <- copy_span(source, written_first, written_past, spelling, destination);
         spelling[destination] <- SPACE;
         spelling[destination + 1u64] <- LEFT_PAREN;
@@ -491,8 +492,11 @@ func copy_exception_name(source:const SourceBytes in S, keys:const SourceBytes i
     destination <- destination + 2u64;
     if (plans[name_index].imported) {
         destination <- copy_span(spelling, plans[name_index].name_first, plans[name_index].name_past, spelling, destination);
-        spelling[destination] <- RIGHT_PAREN;
-        return destination + 1u64
+        if (alias_written) {
+            spelling[destination] <- RIGHT_PAREN;
+            return destination + 1u64
+        };
+        return destination
     };
     return copy_span(source, plans[name_index].name_first, plans[name_index].name_past, spelling, destination)
 }
@@ -525,7 +529,7 @@ func measure_unit_material(commands:const NativeCommands in F, command_count:UIn
                 literals <- literals + 1u64;
                 (name_index <- name_index + 1u64):void
             } else {
-                if (commands[i].opcode == native_call()) {
+                if (has_native_adapter_name(commands[i].opcode)) {
                     header <- commands[i].a;
                     if (header < prefix) {
                         if (interfaces[header].name_first >= interfaces[header].name_past ||
@@ -610,7 +614,7 @@ func copy_unit_material(source:const SourceBytes in S, staged:const NativeComman
                 name_index <- name_index + 1u64;
                 (start <- past):void
             } else {
-                if (staged[i].opcode == native_call()) {
+                if (has_native_adapter_name(staged[i].opcode)) {
                     header <- staged[i].a;
                     literals[literal_index].first <- interfaces[header].name_first;
                     literals[literal_index].past <- interfaces[header].name_past;

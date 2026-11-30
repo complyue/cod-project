@@ -1,3 +1,4 @@
+using "./ParserStorage.cod" HandleBindingSyntax { OwnHandleBinding, BorrowHandleBinding };
 using "./GenericBodyChecking.cod" complete_generic_field_body;
 using "./ModuleExportStorage.cod" {
     generic_callable_interface, GenericMethodExit, GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
@@ -81,6 +82,7 @@ using "./ParserStorage.cod" {
     RangeBounds, RangeSites, inspect_range_header, inspect_range_loop, classify_literal_range,
     inspect_logical, LogicalSites, boolean_literal, unequal_words,
     ungrouped, native_installation_input, IndexSites, inspect_index_selection,
+    BoundHandleSites, inspect_handle_binding,
     SumArmSites, inspect_sum_arm,
 };
 using "./ParserStorage.cod" DeferSyntax { DeferBody };
@@ -99,7 +101,7 @@ using "./ParserStorage.cod" NameSyntax { OrdinaryName };
 using "./ParserStorage.cod" name_syntax;
 using "./ParserStorage.cod" LiteralRange { EmptyLiteralRange, NonemptyLiteralRange, InvalidRange };
 using "./ParserInput.cod" ParseResult;
-using "./NameResolution.cod" { c_operation, c_handle_type };
+using "./NameResolution.cod" { c_operation, c_handle_type, handle_binding };
 using "./NameResolution.cod" {
     NameBindings, NameWork, enclosing_callable, builtin_u64, builtin_u32,
     builtin_void, builtin_bool, ordinary_selection, symbolic_selection, callable_binding, procedure_symbol_binding,
@@ -161,7 +163,7 @@ using "./NativeDeclarations.cod" { completed_niladic_source_kind, has_prepared_n
 using "./NativeDeclarations.cod" { prepared_workspace_loans, workspace_sum_output, published_array_field_record };
 using "./NativeDeclarations.cod" SuppliedView {
     PreparedArrayLengthMethod, ImportedArrayLengthCall, ImportedSourceTextCall, ImportedTextWriterCall, BoundReferenceSymbol, PreparedTextInstallation,
-    SuppliedArrayView, PreparedNativeLoanCall, PreparedNativeOperand, NativeHereForward,
+    SuppliedArrayView, PreparedNativeLoanCall, PreparedNativeOperand, PreparedObjectAcquisition, BoundHandleLoan, NativeHereForward,
     OrdinaryHereBody, OrdinaryHereReceiver, OrdinaryHereCall, OrdinaryHereArgument,
     OrdinaryHereArrayReceiver,
     OrdinaryHereLabel, OrdinaryHereWrapper, OrdinaryHereInvocation,
@@ -272,7 +274,7 @@ func string_kind() -> UInt8 { return 9u8; }
 func c_string_kind() -> UInt8 { return 10u8; }
 export func scalar_u8() -> UInt8 { return 11u8; }
 export func source_array_loan() -> UInt8 { return 12u8 }
-func source_handle_loan() -> UInt8 { return 13u8 }
+export func source_handle_loan() -> UInt8 { return 13u8 }
 export func source_u32() -> UInt8 { return 14u8 }
 export func source_sum_target() -> UInt8 { return 15u8 }
 export func received_product() -> UInt8 { return 16u8 }
@@ -690,12 +692,10 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, fac
         ref handle = make HandleContract { marker <- no_node(); owner_site <- no_node(); readonly <-
             false };
         if (!inspect_handle_contract(views, formal, handle)) return unproved_operand();
-        if (source_only) {
-            set_fact(facts, formal, source_handle_loan(), borrowed_ref(), handle.owner_site,
-                     type_identity(names, selected, handle.marker), 0u8);
-            facts[formal].identity_module <- type_module(names, selected, handle.marker, 0u64);
-            (facts[formal].target_readonly <- if (handle.readonly) { 1u8 } else { 0u8 }):void
-        };
+        set_fact(facts, formal, source_handle_loan(), borrowed_ref(), handle.owner_site,
+                 type_identity(names, selected, handle.marker), 0u8);
+        facts[formal].identity_module <- type_module(names, selected, handle.marker, 0u64);
+        (facts[formal].target_readonly <- if (handle.readonly) { 1u8 } else { 0u8 }):void;
         return 0u8
     };
     val annotation <- binding.annotation;
@@ -2587,14 +2587,13 @@ func check_prepared_native_operand(nodes:const ExprNodes in N, names:const NameB
 
 func check_prepared_native_arguments(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, facts:OperandFacts in F, views:const SuppliedViews in H,
-    at:UInt64, arguments:UInt64, arity:UInt64, object_result:UInt8, used:UInt64, revision:UInt64) -> UInt8
+    at:UInt64, first:UInt64, arity:UInt64, used:UInt64, revision:UInt64) -> UInt8
     where {const owner N, const owner B, const owner L, owner F, const owner H} {
-    ref first = make UInt64 { no_node() };
-    if (arity > at || !first_sequence_entry(nodes, revision, at, arguments, ArgumentSequence,
-        first)) return invalid_operand_tree();
+    if (arity > at) return invalid_operand_tree();
     val argument <- first;
     val diagnostic <- 0u8;
     val borrows_array <- false;
+    val borrows_handle <- false;
     for (position in 0u64 .. arity) {
         if (argument >= at) return invalid_operand_tree();
         diagnostic <- check_prepared_native_operand(nodes, names, links, facts, views, at,
@@ -2605,20 +2604,23 @@ func check_prepared_native_arguments(nodes:const ExprNodes in N, names:const Nam
             return 0u8
         };
         borrows_array <- borrows_array || facts[argument].kind == source_array_loan();
+        borrows_handle <- borrows_handle || facts[argument].kind == source_handle_loan();
         argument <- links[argument].next
     };
     if (argument != no_node()) return invalid_operand_tree();
-    diagnostic <- if (object_result == 0u8) {
-        remember_native_result(facts, at, links[at].value_kind, links[at].value_module, links[at].value_identity)
-    } else { remember_native_result(facts, at, object_result, 0u64, 0u64) };
+    facts[at].loans_local_handle <- borrows_handle && has_object_native_call(views, at);
     facts[at].loans_scoped_aggregate <- borrows_array;
-    return diagnostic
+    return 0u8
 }
 
 func check_prepared_native_loans(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, facts:OperandFacts in F, views:const SuppliedViews in H,
     selected_module:UInt64, selected_definition:UInt64, at:UInt64, arguments:UInt64, used:UInt64, revision:UInt64) -> UInt8
     where {const owner N, const owner B, const owner L, owner F, const owner H} {
+    ref first = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, revision, at, arguments, ArgumentSequence, first))
+        return invalid_operand_tree();
+    val diagnostic <- 0u8;
     return case views[at] of {
         PreparedNativeLoanCall {
             val module <- module, val definition <- definition,
@@ -2627,8 +2629,12 @@ func check_prepared_native_loans(nodes:const ExprNodes in N, names:const NameBin
             if (module != selected_module || definition != selected_definition || origin != revision ||
                 activation != enclosing_callable(nodes, names, names[at].scope))
                 return unproved_call_target();
-            check_prepared_native_arguments(nodes, names, links, facts, views, at, arguments,
-                                            arity, object_result, used, revision)
+            diagnostic <- check_prepared_native_arguments(nodes, names, links, facts, views, at, first,
+                arity, used, revision);
+            if (diagnostic != 0u8 || facts[at].kind == never_result()) return diagnostic;
+            if (object_result == 0u8)
+                return remember_native_result(facts, at, links[at].value_kind, links[at].value_module, links[at].value_identity);
+            remember_native_result(facts, at, object_result, 0u64, 0u64)
         };
         _ -> { return unsupported_imported_call(); }
     }
@@ -6819,7 +6825,7 @@ func check_bound_name(names:const NameBindings in B, links:const NameWork in L,
         return 0u8
     };
     if (binding == formal_binding() || binding == local_binding() || binding == exception_binding() ||
-        binding == loop_index()) {
+        binding == loop_index() || binding == handle_binding()) {
         val declaration <- names[at].declaration;
         copy_fact(facts, at, declaration);
         if (facts[declaration].array_slot == declaration) {
@@ -8093,6 +8099,24 @@ func check_imported_scoped_routine(nodes:const ExprNodes in N, names:const NameB
     return diagnostic
 }
 
+func check_object_handle_binding(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, facts:OperandFacts in F, views:const SuppliedViews in H,
+    at:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner E, owner F, const owner H} {
+    ref binding = make BoundHandleSites { binding <- no_node(); initializer <- no_node(); readonly <- false };
+    val form <- inspect_handle_binding(nodes, revision, used, at, binding);
+    if (form != OwnHandleBinding && form != BorrowHandleBinding) return 0u8;
+    if (facts[binding.initializer].kind == never_result()) { set_result(facts, at, never_result()); return 0u8 };
+    if (facts[binding.initializer].kind != source_handle_loan()) return unproved_operand();
+    ref handle = make HandleContract { marker <- no_node(); owner_site <- no_node(); readonly <- false };
+    if (!inspect_handle_contract(views, at, handle)) return unproved_operand();
+    set_fact(facts, at, source_handle_loan(), borrowed_ref(), handle.owner_site,
+             type_identity(names, selected, handle.marker), 0u8);
+    facts[at].identity_module <- type_module(names, selected, handle.marker, 0u64);
+    (facts[at].target_readonly <- if (handle.readonly) { 1u8 } else { 0u8 }):void;
+    return 0u8
+}
+
 func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
                    selected:const SelectedExports in E, facts:OperandFacts in F, owners:CallOwners in O,
                    fields:const CaughtFieldUses in X, views:const SuppliedViews in H, products:const Products in M, arguments:const TypeKeys in M,
@@ -8106,6 +8130,20 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     val array_problem <- 0u8;
     if (at < intrinsic (len)(views)) {
         case views[at] of {
+            BoundHandleLoan -> {
+                if (!source_only) {
+                    array_problem <- check_object_handle_binding(nodes, names, selected, facts, views, at, used, revision);
+                    if (array_problem != 0u8 || facts[at].kind != 0u8) return array_problem
+                }
+            };
+            PreparedObjectAcquisition { val first <-, val arity <-, val marker <-, val owner_site <-, } -> {
+                array_problem <- check_prepared_native_arguments(nodes, names, links, facts, views, at, first, arity, used, revision);
+                if (array_problem != 0u8 || facts[at].kind == never_result()) return array_problem;
+                set_fact(facts, at, source_handle_loan(), borrowed_ref(), owner_site,
+                         type_identity(names, selected, marker), 0u8);
+                facts[at].identity_module <- type_module(names, selected, marker, 0u64);
+                return 0u8
+            };
             ImportedArrayLengthCall { val first <-, val past <-, val argument <-, val input <-, } -> {
                 return check_imported_array_length(nodes, interfaces, facts, at, first, past, argument, input)
             };

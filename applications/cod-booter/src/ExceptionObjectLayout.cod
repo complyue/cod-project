@@ -25,7 +25,7 @@ export data ObjectExceptionOperation =
     ObjectExceptionCatch { tag:UInt64, };
 export array ObjectExceptionSites[UInt64]:ObjectExceptionOperation;
 
-data ExceptionObjectLayout {
+export data ExceptionObjectLayout {
     tag:UInt64,
     size:UInt64,
     alignment:UInt64,
@@ -101,6 +101,15 @@ func describe_exception_object(published:const ModuleInterfaces in I, prefix:UIn
     val header <- find_interface(published, prefix, defining_module, declaration);
     if (header == no_node()) return false;
     return describe_layout(published, header, header, ordinal, fields, layout)
+}
+
+export func describe_native_failure(published:const ModuleInterfaces in I, prefix:UInt64,
+    staged:const ModuleInterfaces in L, staged_count:UInt64, module:UInt64,
+    defining_module:UInt64, declaration:UInt64, layout:ExceptionObjectLayout in R)
+    -> bool where {const owner I, const owner L, owner R} {
+    ref unretained = make ExceptionFieldLayouts(0u64, make ExceptionFieldLayout { offset <- 0u64; width <- 0u64 });
+    return describe_exception_object(published, prefix, staged, staged_count, module,
+        defining_module, declaration, no_node(), unretained, layout)
 }
 
 export func first_object_exception(nodes:const ExprNodes in N, facts:const OperandFacts in F,

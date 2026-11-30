@@ -22,7 +22,8 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_EXCEPTION_ACQUIRE, COD_LLVM_EXCEPTION_ROOT,
   COD_LLVM_EXCEPTION_STORE, COD_LLVM_EXCEPTION_LOAD,
   COD_LLVM_EXCEPTION_MOVE, COD_LLVM_EXCEPTION_RELEASE, COD_LLVM_EXCEPTION_NAME,
-  COD_LLVM_NATIVE_ARGUMENT, COD_LLVM_NATIVE_CALL
+  COD_LLVM_NATIVE_ARGUMENT, COD_LLVM_NATIVE_CALL, COD_LLVM_NATIVE_CONSTRUCT,
+  COD_LLVM_NATIVE_DESTROY, COD_LLVM_NATIVE_FAILURE_PAYLOAD
 } cod_llvm_command_kind;
 
 /* DECLARE.d distinguishes an outlined here entry, whose first parameter is
@@ -54,8 +55,13 @@ typedef enum cod_llvm_command_kind {
 #define COD_LLVM_CALL_EXCEPTION_OWNER 9u
 
 /* NATIVE_ARGUMENT passes a checked scalar word from slot a with byte width b.
+   Width zero passes the address held in that slot, including a handle pair.
    NATIVE_CALL uses the retained defining identifier (a, one-based), result
-   slot b, transport status slot c and result byte width d (0 for void). */
+   slot b, transport status slot c and result byte width d (0 for void).
+   NATIVE_CONSTRUCT uses that transport status and takes its output pointers
+   from the argument tape. NATIVE_DESTROY takes the resource word from b.
+   NATIVE_FAILURE_PAYLOAD copies c bytes from b into the owned object at a
+   after its exception prefix. */
 
 /* Arithmetic faults occupy the top of the outcome category range. */
 typedef enum cod_llvm_arithmetic_fault {

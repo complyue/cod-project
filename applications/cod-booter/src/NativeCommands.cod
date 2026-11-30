@@ -131,6 +131,13 @@ export func release_exception() -> UInt8 { return 49u8; }
 export func exception_name() -> UInt8 { return 50u8; }
 export func native_argument() -> UInt8 { return 51u8; }
 export func native_call() -> UInt8 { return 52u8; }
+export func native_construct() -> UInt8 { return 53u8; }
+export func native_destroy() -> UInt8 { return 54u8; }
+export func native_failure_payload() -> UInt8 { return 55u8; }
+
+export func has_native_adapter_name(opcode:UInt8) -> bool {
+    return opcode == native_call() || opcode == native_construct() || opcode == native_destroy()
+}
 
 # Private failure category shared with COD_LLVM_INVALID_NATIVE_CATEGORY.
 export func invalid_native_category() -> UInt64 { return 18446744073709551611u64; }

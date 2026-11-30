@@ -460,23 +460,23 @@ static LLVMTypeRef cod_llvm_native_scalar(cod_llvm_construction *state, uint64_t
 }
 
 static LLVMValueRef cod_llvm_native_adapter(cod_llvm_construction *state, uint64_t index,
-    LLVMTypeRef result, LLVMTypeRef *parameters, unsigned arity) {
+    const char *suffix, LLVMTypeRef result, LLVMTypeRef *parameters, unsigned arity) {
   const cod_llvm_command_unit *unit = &state->units[state->unit_index];
   const char stem[] = "cod_native_";
-  const char suffix[] = "_call";
+  const size_t suffix_size = strlen(suffix) + 1;
   if (!index || index > unit->literal_count) return NULL;
   const cod_llvm_literal_spelling name = unit->literals[index - 1];
-  if (!name.bytes || !name.size || name.size > PTRDIFF_MAX - sizeof(stem) - sizeof(suffix)) return NULL;
+  if (!name.bytes || !name.size || name.size > PTRDIFF_MAX - sizeof(stem) - suffix_size) return NULL;
   for (size_t i = 0; i < name.size; ++i) {
     const uint8_t ch = name.bytes[i];
     if (ch != '_' && (ch < 'a' || ch > 'z') && (ch < 'A' || ch > 'Z') &&
         (i == 0 || ch < '0' || ch > '9')) return NULL;
   }
-  char *symbol = malloc(sizeof(stem) + name.size + sizeof(suffix) - 1);
+  char *symbol = malloc(sizeof(stem) + name.size + suffix_size - 1);
   if (!symbol) return NULL;
   memcpy(symbol, stem, sizeof(stem) - 1);
   memcpy(symbol + sizeof(stem) - 1, name.bytes, name.size);
-  memcpy(symbol + sizeof(stem) - 1 + name.size, suffix, sizeof(suffix));
+  memcpy(symbol + sizeof(stem) - 1 + name.size, suffix, suffix_size);
   LLVMModuleRef module = state->session->module;
   LLVMTypeRef signature = LLVMFunctionType(result, parameters, arity, false);
   LLVMValueRef function = LLVMGetNamedFunction(module, symbol);
@@ -490,10 +490,10 @@ static bool cod_llvm_native_argument(cod_llvm_construction *state, cod_llvm_comm
   const size_t slots = state->units[state->unit_index].slots;
   if (command.a >= slots || command.c || command.d ||
       state->argument_count == state->argument_capacity || !state->native_parameters) return false;
-  LLVMTypeRef type = cod_llvm_native_scalar(state, command.b);
+  LLVMTypeRef type = command.b ? cod_llvm_native_scalar(state, command.b) : state->pointer;
   if (!type) return false;
-  LLVMValueRef value = cod_llvm_read_word(state, command.a);
-  if (command.b != 8) value = LLVMBuildTrunc(state->session->builder, value, type, "");
+  LLVMValueRef value = command.b ? cod_llvm_read_word(state, command.a) : cod_llvm_read_address(state, command.a);
+  if (command.b && command.b != 8) value = LLVMBuildTrunc(state->session->builder, value, type, "");
   state->native_arguments = true;
   state->native_parameters[state->argument_count] = type;
   state->arguments[state->argument_count++] = value;
@@ -502,7 +502,8 @@ static bool cod_llvm_native_argument(cod_llvm_construction *state, cod_llvm_comm
 
 static bool cod_llvm_invoke_native(cod_llvm_construction *state, cod_llvm_command command) {
   const size_t slots = state->units[state->unit_index].slots;
-  if (command.c >= slots ||
+  const bool construct = command.opcode == COD_LLVM_NATIVE_CONSTRUCT;
+  if (command.c >= slots || (construct && (command.b || command.d)) ||
       (!command.d && command.b) || (command.d && (command.b >= slots || command.b == command.c))) return false;
   LLVMBuilderRef builder = state->session->builder;
   LLVMContextRef context = state->session->context;
@@ -517,7 +518,7 @@ static bool cod_llvm_invoke_native(cod_llvm_construction *state, cod_llvm_comman
     state->arguments[count++] = output;
   }
   LLVMTypeRef status_type = LLVMInt32TypeInContext(context);
-  LLVMValueRef adapter = cod_llvm_native_adapter(state, command.a,
+  LLVMValueRef adapter = cod_llvm_native_adapter(state, command.a, construct ? "_construct" : "_call",
       status_type, state->native_parameters, count);
   if (!adapter) return false;
   LLVMValueRef status = LLVMBuildCall2(builder, LLVMGlobalGetValueType(adapter), adapter, state->arguments, count, "");
@@ -550,7 +551,8 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
   const size_t slots = unit->slots;
   if (state->argument_count) {
     if (state->native_arguments) {
-      if (command.opcode != COD_LLVM_NATIVE_ARGUMENT && command.opcode != COD_LLVM_NATIVE_CALL) return false;
+      if (command.opcode != COD_LLVM_NATIVE_ARGUMENT && command.opcode != COD_LLVM_NATIVE_CALL &&
+          command.opcode != COD_LLVM_NATIVE_CONSTRUCT) return false;
     } else if (command.opcode != COD_LLVM_ARGUMENT &&
                command.opcode != COD_LLVM_INVOKE && command.opcode != COD_LLVM_INVOKE_HERE) return false;
   }
@@ -746,7 +748,26 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
     case COD_LLVM_NATIVE_ARGUMENT:
       return cod_llvm_native_argument(state, command);
     case COD_LLVM_NATIVE_CALL:
+    case COD_LLVM_NATIVE_CONSTRUCT:
       return cod_llvm_invoke_native(state, command);
+    case COD_LLVM_NATIVE_DESTROY: {
+      if (b >= slots || c || d) return false;
+      LLVMContextRef context = state->session->context;
+      LLVMValueRef destroy = cod_llvm_native_adapter(state, a, "_destroy",
+          LLVMVoidTypeInContext(context), &state->word, 1);
+      if (!destroy) return false;
+      LLVMValueRef resource = cod_llvm_read_word(state, b);
+      LLVMBuildCall2(builder, LLVMGlobalGetValueType(destroy), destroy, &resource, 1, "");
+      return true;
+    }
+    case COD_LLVM_NATIVE_FAILURE_PAYLOAD: {
+      if (a >= slots || b >= slots || c == 0 || c > PTRDIFF_MAX - 24 || d) return false;
+      LLVMValueRef prefix = cod_llvm_word(state, 3);
+      LLVMValueRef destination = LLVMBuildGEP2(builder, state->word,
+          cod_llvm_read_address(state, a), &prefix, 1, "");
+      LLVMBuildMemCpy(builder, destination, 1, cod_llvm_read_address(state, b), 1, cod_llvm_word(state, c));
+      return true;
+    }
     case COD_LLVM_PRINT:
       if (a >= slots) return false;
       cod_llvm_print_word(state, a);
@@ -810,7 +831,7 @@ static bool cod_llvm_measure_units(const cod_llvm_command_unit *units, size_t co
         if (arguments == UINT_MAX) return false;
         ++arguments;
       } else {
-        if (command.opcode == COD_LLVM_NATIVE_CALL) {
+        if (command.opcode == COD_LLVM_NATIVE_CALL || command.opcode == COD_LLVM_NATIVE_CONSTRUCT) {
           limits->native_calls = true;
           if (command.d) {
             if (arguments == UINT_MAX) return false;
