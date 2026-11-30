@@ -3365,6 +3365,9 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
     val result_owner <- links[at].imported_owner_argument;
     val returned_kind <- links[at].imported_kind;
     val readonly_call <- source_only && (case views[at] of { CheckedReadonlyCall -> true; _ -> false });
+    val accepts_product_receipt <- readonly_call ||
+        (!source_only && links[at].imported_callable_kind == CheckedFunction &&
+         result_owner == no_node() && scalar_kind(returned_kind));
     val case_field_loan <- readonly_call || (source_only && links[at].imported_callable_kind == CheckedProcedure &&
         (case views[at] of { CheckedArrayCall -> true; _ -> false }));
     val inline_product_loan <- source_only && (slot_call || (case views[at] of {
@@ -3442,7 +3445,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
                 (value <- argument):void
             };
             if (source_aggregate_loan && expected == source_product_loan() && facts[value].kind == received_product()) {
-                if (!readonly_call ||
+                if (!accepts_product_receipt ||
                     !lend_imported_product_receipt(names, links, facts, at, argument, value))
                     return wrong_operand_type();
                 (value <- argument):void

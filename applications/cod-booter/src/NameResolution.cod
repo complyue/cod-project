@@ -1772,7 +1772,7 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
             # The indexed transfer must later prove a complete bits operand.
             (work[at].repeated_indexed_initializer <- true):void
         };
-        val imported_enum <- state.source_only && shape == BracedConstruction && kind == ordinary_selection() &&
+        val imported_enum <- shape == BracedConstruction && kind == ordinary_selection() &&
             bindings[definition].imported_kind == enum_export();
         array_initializer <- shape == PositionalConstruction &&
             !text_initializer && !builder_initializer && !record_initializer &&
