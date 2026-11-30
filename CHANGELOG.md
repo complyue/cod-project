@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Borrow a handle formal inside an imported here group
+
+<a id="k-booter-object-here-handle-capture-20261130"></a>
+**K-BOOTER-OBJECT-HERE-HANDLE-CAPTURE-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/d89f0bad017cd55560c55d9d122a1f51b766f058) captures the supplier slot holding the already prepared borrowed handle for an imported synchronous here group. The actual `report_package_path` module now emits an object and passes declaration checking. A linked client reads distinct live owners 17 and 29 through the real `with_source` bridge, then observes one release per owner after normal return (42) and bounds failure (73). A refused handoff skips both captured uses and unwinds the same owners. The enlarged-graph compiler probe passes this module and preserves its prior object at the capture of `path` in `LoadPackageInputs.cod:116:54`. The older standalone C-entry package harness is still outside the object command's admitted entry profile.
+
 ## 2026-11-30 — Record superseded bootstrap checkpoints
 
 <a id="k-booter-parser-checkpoint-delivery-20261130"></a>
