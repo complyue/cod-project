@@ -2792,8 +2792,8 @@ export func readonly_indexed_byte_reader(views:const SuppliedViews in V, site:UI
     return site < intrinsic (len)(views) && (case views[site] of { ReadonlyIndexedByteReader -> true; _ -> false })
 }
 
-# A query receives independent scalar values and one readonly loan at
-# each owner role, in owner-clause order. Check the two lists from their tails.
+# A query receives independent scalar values and readonly loans grouped
+# by owner-clause order. Check the two lists from their tails.
 func readonly_query_inputs(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, contracts:const ModuleInterfaces in C, published:UInt64,
     aggregate:const AggregateFacts in A, signature:UInt64, used:UInt64, revision:UInt64) -> bool
@@ -2806,7 +2806,7 @@ func readonly_query_inputs(nodes:const ExprNodes in N, names:const NameBindings 
         result == signature || inspect_signature(nodes, revision, used, result, clause) != ValueResultClause ||
         clause.annotation >= used) return false;
     val kind <- native_value_kind(names, selected, clause.annotation);
-    if (kind != builtin_bool() && kind != builtin_u64() && kind != builtin_u8() && kind != enum_type())
+    if (!source_call_scalar(kind) && kind != enum_type())
         return false;
     if (inspect_signature(nodes, revision, used, clause.previous, clause) != SignatureHead) return false;
     return check_readonly_input_parameters(nodes, names, selected, contracts, published, aggregate,
@@ -2827,7 +2827,8 @@ func check_readonly_input_parameters(nodes:const ExprNodes in N, names:const Nam
     };
     ref type = make DeclaredType { kind <- 0u8; defining_module <- 0u64; identity <- no_node() };
     val formal <- tail;
-    val role <- last_owner;
+    val role <- no_node();
+    val next_owner <- last_owner;
     val marker <- no_node();
     val annotation <- no_node();
     val parameter_kind <- 0u8;
@@ -2836,16 +2837,21 @@ func check_readonly_input_parameters(nodes:const ExprNodes in N, names:const Nam
     val leading_array <- false;
     val found_record <- false;
     for (unused in 0u64 .. used) {
-        if (formal == no_node()) return role == result && (!require_record || found_record);
+        if (formal == no_node()) return next_owner == result && (!require_record || found_record);
         if (inspect_sequence_entry(nodes, revision, used, formal, entry) != FormalSequence) return false;
         annotation <- independent_formal_type(nodes, formal, used, revision);
         parameter_kind <- if (annotation < used) { native_value_kind(names, selected, annotation) } else { 0u8 };
         leading_array <- only_arrays && entry.previous == no_node();
         if (leading_array || (!source_call_scalar(parameter_kind) && parameter_kind != enum_type())) {
-            if (role == result ||
-                inspect_signature(nodes, revision, used, role, clause) != OwnerSignatureClause || !clause.readonly)
-                return false;
             marker <- readonly_formal_marker(nodes, names, formal, role, used, revision);
+            if (marker >= used) {
+                if (next_owner == result ||
+                    inspect_signature(nodes, revision, used, next_owner, clause) != OwnerSignatureClause || !clause.readonly)
+                    return false;
+                role <- next_owner;
+                next_owner <- clause.previous;
+                (marker <- readonly_formal_marker(nodes, names, formal, role, used, revision)):void
+            };
             if (marker >= used) return false;
             array_kind <- describe_slot_array(nodes, names, selected, contracts, published, aggregate,
                 marker, used, revision, bytes);
@@ -2858,13 +2864,11 @@ func check_readonly_input_parameters(nodes:const ExprNodes in N, names:const Nam
                     if (only_arrays || !describe_type(nodes, names, selected, marker, 0u64, revision, used, type))
                         return false;
                     if (!checked_bits_sum(contracts, published, aggregate, type)) {
-                        if (!(require_record || (formal == tail && entry.previous == no_node() && clause.previous == result)) ||
-                            !checked_bits_record(contracts, published, aggregate, type)) return false;
+                        if (!checked_bits_record(contracts, published, aggregate, type)) return false;
                         (found_record <- true):void
                     }
                 }
             };
-            (role <- clause.previous):void
         };
         (formal <- entry.previous):void
     };

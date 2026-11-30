@@ -724,7 +724,9 @@ Both commands check the imported C calls in `ObjectCompiler.write_object`. They 
 
 Both commands check the imported `measure_provider_primitives` call in `ObjectCompiler.measure_primitives`. The defining visit completes the helper and its local field-writing calls before publishing the ordinary signature and its escaping bounds and arithmetic information. The caller lends the live `ProviderLayout` handle and the initialized writable `ABIPrimitiveLayouts` under their respective actual owners. The independent `UInt64` result follows the selected body. A reached failure can leave earlier field writes visible. The linked provider command measures the native layout before publishing either file. Named regions remain outside the booter's object profile. [Native target layout for provider rows](docs/ModuleGraph.md#target-layout-for-provider-rows)
 
-The unchanged compiler entry now stops at `provider_boundary_error` in `ObjectCompiler.render_providers`. That read-only query needs a completed `UInt32` result and an interface for its two graph arrays under one actual owner and its separate prefix record loan. Provider mode preserves its prior files at this diagnostic.
+Both source commands check `provider_boundary_error` in the provider preflight. The two graph arrays lend under the same actual owner, and the readonly prefix record supplies its own owner role. The preflight passes along an independent `UInt32` status through local initialization, value transfer and comparison. The checked body includes the bounded reads of the provider-name rules. A reserved field stops the linked provider command before target layout acquisition and preserves both prior files. [Provider publication](docs/ModuleGraph.md#generating-and-publishing-the-provider-pair)
+
+On the unchanged compiler entry both source commands now reach `render_provider_pair` in `ObjectCompiler.render_providers`. The source check still stops at the imported renderer that receives the two writable builders and the readonly layout and graph inputs. Provider mode preserves both prior files.
 
 ### Readonly queries
 

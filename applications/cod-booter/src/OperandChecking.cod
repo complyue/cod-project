@@ -272,7 +272,7 @@ func c_string_kind() -> UInt8 { return 10u8; }
 export func scalar_u8() -> UInt8 { return 11u8; }
 func source_array_loan() -> UInt8 { return 12u8 }
 func source_handle_loan() -> UInt8 { return 13u8 }
-func source_u32() -> UInt8 { return 14u8 }
+export func source_u32() -> UInt8 { return 14u8 }
 func source_sum_target() -> UInt8 { return 15u8 }
 func received_product() -> UInt8 { return 16u8 }
 func received_sum() -> UInt8 { return 17u8 }
@@ -472,6 +472,7 @@ func supplies_enum_backing(facts:const OperandFacts in F, operand:UInt64, expect
 func require_value_bits(nodes:const ExprNodes in N, facts:OperandFacts in F, operand:UInt64, expected:UInt8) -> UInt8
     where {const owner N, owner F} {
     val read_kind <- if (supplies_enum_backing(facts, operand, expected)) { scalar_enum() } else { expected };
+    if (read_kind == source_u32()) return require_source_u32(nodes, facts, operand, false);
     return require_typed_bits(nodes, facts, operand, read_kind)
 }
 
@@ -1102,7 +1103,10 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
         if (readonly != 0u8) { (facts[at].target_readonly <- readonly):void };
         return 0u8
     };
-    val declared_kind <- if (type_name == no_node()) { 0u8 } else { declared_borrow(names, facts, type_name) };
+    val declared_kind <- if (type_name == no_node()) { 0u8 } else {
+        if (source_only && value_binding && names[type_name].kind == builtin_u32()) { source_u32() }
+        else { declared_borrow(names, facts, type_name) }
+    };
     val identity <- if (type_name == no_node()) { (facts[initializer].identity) } else { nominal_identity(names, type_name) };
     val module <- if (type_name == no_node()) { (facts[initializer].identity_module) } else { 0u64 };
     if (type_name != no_node() && (value_binding || (source_only && local.mode == ReferenceLocal))) {
@@ -1840,7 +1844,11 @@ func remember_transfer(facts:OperandFacts in F, at:UInt64, destination:UInt64) -
 func check_transfer(nodes:const ExprNodes in N, facts:OperandFacts in F,
                     at:UInt64, destination:UInt64, supplied:UInt64, source_only:bool)
     -> UInt8 where {const owner N, owner F} {
-    val diagnostic <- check_transfer_destination(nodes, facts, destination);
+    val diagnostic <- if (source_only && facts[destination].kind == source_u32()) {
+        if (facts[destination].reception != local_place() || facts[destination].target_readonly != 0u8)
+            return expected_writable_place();
+        require_source_u32(nodes, facts, destination, false)
+    } else { check_transfer_destination(nodes, facts, destination) };
     if (diagnostic != 0u8) return diagnostic;
     if (facts[supplied].kind == never_result()) {
         set_result(facts, at, never_result());
@@ -4167,14 +4175,18 @@ func readonly_array_element(contracts:const ModuleInterfaces in I, published:UIn
 func checked_readonly_query_inputs(contracts:const ModuleInterfaces in I, published:UInt64,
     first:UInt64, past:UInt64, owners:UInt64, aggregate_loan:bool in S, records:bool)
     -> bool where {const owner I, owner S} {
-    val role <- 0u64;
+    val seen_roles <- 0u64;
+    val role <- no_node();
     val kind <- 0u8;
     val storage <- UnprovedAggregate;
     val element <- 0u8;
     for (row in first .. past) {
         if (!checked_source_scalar_parameter(contracts, published, row)) {
             kind <- contracts[row].value_kind;
+            role <- contracts[row].owner_role;
             if (role >= owners || !checked_readonly_loan_row(contracts[row], kind, role)) return false;
+            if (role == seen_roles) { (seen_roles <- seen_roles + 1u64):void }
+            else { if (role + 1u64 != seen_roles) return false };
             if (kind == sum_type()) {
                 if (checked_aggregate_storage(contracts, published, contracts[row].type_module,
                     contracts[row].type_identity, kind) != CoDBitsAggregate) return false;
@@ -4194,10 +4206,9 @@ func checked_readonly_query_inputs(contracts:const ModuleInterfaces in I, publis
                     }
                 }
             };
-            (role <- role + 1u64):void
         }
     };
-    return role == owners
+    return seen_roles == owners
 }
 
 func checked_readonly_query_past(contracts:const ModuleInterfaces in I, published:UInt64,
@@ -4221,7 +4232,7 @@ func checked_readonly_query_past(contracts:const ModuleInterfaces in I, publishe
     if (result == enum_type()) {
         if (!published_enum_domain(contracts, published, header)) return no_node()
     } else {
-        if ((result != builtin_bool() && result != builtin_u64() && result != builtin_u8()) ||
+        if (!source_call_scalar(result) ||
             contracts[header].type_module != 0u64 || contracts[header].type_identity != 0u64) return no_node()
     };
     val first <- header + 1u64;
@@ -4232,7 +4243,7 @@ func checked_readonly_query_past(contracts:const ModuleInterfaces in I, publishe
         aggregate_loan <- true;
         return past
     };
-    if (checked_readonly_query_inputs(contracts, published, first, past, owner_count, aggregate_loan, false))
+    if (checked_readonly_query_inputs(contracts, published, first, past, owner_count, aggregate_loan, true))
         return past;
     aggregate_loan <- false;
     if (!record_key) return no_node();
