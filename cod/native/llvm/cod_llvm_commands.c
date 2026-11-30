@@ -77,6 +77,35 @@ static inline LLVMValueRef cod_llvm_read_address(cod_llvm_construction *state, u
   return LLVMBuildIntToPtr(state->session->builder, cod_llvm_read_word(state, index), state->pointer, "");
 }
 
+static LLVMValueRef cod_llvm_array_data(cod_llvm_construction *state, LLVMValueRef header) {
+  LLVMBuilderRef builder = state->session->builder;
+  LLVMContextRef context = state->session->context;
+  LLVMValueRef one = cod_llvm_word(state, 1);
+  LLVMValueRef offset_word = LLVMBuildGEP2(builder, state->word, header, &one, 1, "");
+  LLVMValueRef offset = LLVMBuildLoad2(builder, state->word, offset_word, "array.inline_offset");
+  LLVMBasicBlockRef managed = LLVMAppendBasicBlockInContext(context, state->current, "array.inline");
+  LLVMBasicBlockRef foreign = LLVMAppendBasicBlockInContext(context, state->current, "array.foreign");
+  LLVMBasicBlockRef joined = LLVMAppendBasicBlockInContext(context, state->current, "array.data");
+  LLVMBuildCondBr(builder, LLVMBuildIsNull(builder, offset, ""), foreign, managed);
+
+  LLVMPositionBuilderAtEnd(builder, managed);
+  LLVMValueRef inline_data = LLVMBuildGEP2(builder, LLVMInt8TypeInContext(context), header, &offset, 1, "");
+  LLVMBuildBr(builder, joined);
+
+  LLVMPositionBuilderAtEnd(builder, foreign);
+  LLVMValueRef two = cod_llvm_word(state, 2);
+  LLVMValueRef data_word = LLVMBuildGEP2(builder, state->word, header, &two, 1, "");
+  LLVMValueRef foreign_data = LLVMBuildLoad2(builder, state->pointer, data_word, "");
+  LLVMBuildBr(builder, joined);
+
+  LLVMPositionBuilderAtEnd(builder, joined);
+  LLVMValueRef data = LLVMBuildPhi(builder, state->pointer, "");
+  LLVMValueRef addresses[] = {inline_data, foreign_data};
+  LLVMBasicBlockRef origins[] = {managed, foreign};
+  LLVMAddIncoming(data, addresses, origins, 2);
+  return data;
+}
+
 static LLVMValueRef cod_llvm_text_size(cod_llvm_construction *state, LLVMValueRef text) {
   return LLVMBuildLoad2(state->session->builder, state->word, text, "");
 }
@@ -603,9 +632,9 @@ static LLVMValueRef cod_llvm_native_here_bridge(cod_llvm_construction *state,
   LLVMValueRef entry = LLVMBuildLoad2(builder, state->word,
       LLVMBuildIntToPtr(builder, descriptor, pointer, ""), "");
   LLVMTypeRef native_fields[] = {pointer, state->word};
-  LLVMTypeRef loan_fields[] = {state->word, pointer};
+  LLVMTypeRef loan_fields[] = {state->word, state->word, pointer};
   LLVMTypeRef native_view = LLVMStructTypeInContext(context, native_fields, 2, false);
-  LLVMTypeRef loan_view = LLVMStructTypeInContext(context, loan_fields, 2, false);
+  LLVMTypeRef loan_view = LLVMStructTypeInContext(context, loan_fields, 3, false);
   state->arguments[0] = descriptor;
   for (unsigned i = 0; i < offers; ++i) {
     LLVMValueRef index = cod_llvm_word(state, i);
@@ -616,7 +645,8 @@ static LLVMValueRef cod_llvm_native_here_bridge(cod_llvm_construction *state,
     LLVMValueRef count = LLVMBuildLoad2(builder, state->word,
         LLVMBuildStructGEP2(builder, native_view, input, 1, ""), "");
     LLVMBuildStore(builder, count, LLVMBuildStructGEP2(builder, loan_view, loan, 0, ""));
-    LLVMBuildStore(builder, base, LLVMBuildStructGEP2(builder, loan_view, loan, 1, ""));
+    LLVMBuildStore(builder, cod_llvm_word(state, 0), LLVMBuildStructGEP2(builder, loan_view, loan, 1, ""));
+    LLVMBuildStore(builder, base, LLVMBuildStructGEP2(builder, loan_view, loan, 2, ""));
     state->arguments[i + 1] = LLVMBuildPtrToInt(builder, loan, state->word, "");
   }
   LLVMTypeRef signature = LLVMFunctionType(state->result, state->word_parameters, offers + 1, false);
@@ -819,6 +849,13 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       LLVMValueRef offset = LLVMBuildMul(builder, index, cod_llvm_word(state, d), "");
       LLVMValueRef address = LLVMBuildGEP2(builder, state->word, base, &offset, 1, "");
       cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, address, state->word, ""));
+      return true;
+    }
+    case COD_LLVM_ARRAY_DATA: {
+      if (a >= slots || b >= slots || c || d) return false;
+      LLVMValueRef header = cod_llvm_read_address(state, b);
+      LLVMValueRef data = cod_llvm_array_data(state, header);
+      cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, data, state->word, ""));
       return true;
     }
     case COD_LLVM_LEXICAL_EXTENT: {

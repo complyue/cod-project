@@ -111,7 +111,7 @@ using "./NativeCommands.cod" {
     call_site, arithmetic_fault, slot, reservation_tag, allocate_words, offset_address, initialization_access,
     text_literal, text_size, text_byte, text_slice, text_contains_nul, text_allocate, text_release,
     create_builder, append_builder_piece,
-    lexical_extent, advance_words, reference_symbol_address,
+    lexical_extent, advance_words, reference_symbol_address, array_data,
     require_initialized_place, copy_completion, source_site, here_entry, invoke_here, pending_target, call_target,
     acquire_exception, exception_root, store_exception_field, load_exception_field, move_exception, release_exception,
     pending_exception_owner, call_exception_owner, exception_name, native_argument, native_call, invalid_native_category,
@@ -979,12 +979,12 @@ func lower_text_intrinsic(nodes:const ExprNodes in N, links:const NameWork in L,
     command(code, plan, text_byte(), slot(at), slot(text), slot(index), 0u64);
 }
 
-# The private array header holds count, then data. The generated native
-# view refers to that backing and extent with those words in reverse order.
+# A C view carries the selected data pointer and count in that order.
 func emit_native_array_view(code:NativeCommands in C, plan:NativePlan in P, view:UInt64, array:UInt64)
     -> void where {owner C, owner P} {
     val count <- descriptor_load(code, plan, array, 0u64);
-    val data <- descriptor_load(code, plan, array, 1u64);
+    val data <- new_slot(plan);
+    emit(code, plan, array_data(), data, array);
     emit(code, plan, allocate_words(), view, 2u64);
     emit(code, plan, store_target(), view, data);
     emit(code, plan, store_target(), descriptor_word(code, plan, view, 1u64), count)
@@ -2290,8 +2290,8 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
     val first <- syntax_first(nodes, state.syntax_used, at);
     val maximum <- new_slot(plan);
     val fits <- new_slot(plan);
-    # The view contains the initialized length and the actual data base. Check
-    # the full extent before computing it or calling the lexical allocator.
+    # Managed arrays hold the length and aligned inline data offset.
+    # Check the full extent before calling the allocator.
     emit(code, plan, word_constant(), maximum, (9223372036854775807u64 - data_offset) / stride);
     command(code, plan, compare_words(), fits, slot(length), maximum, at_most_words());
     guard_word(code, plan, state, fits, true, out_of_memory_identity(), first);
@@ -2317,7 +2317,7 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
     val write <- new_block(plan);
     val finished <- new_block(plan);
     command(code, plan, offset_address(), data, slot(at), data_offset, 1u64);
-    emit(code, plan, store_target(), descriptor_word(code, plan, slot(at), 1u64), data);
+    emit(code, plan, store_target(), descriptor_word(code, plan, slot(at), 1u64), header);
     emit(code, plan, word_constant(), cursor, 0u64);
     emit(code, plan, word_constant(), step, 1u64);
     finish_block(code, plan, state, test);
@@ -2357,7 +2357,8 @@ func lower_array_index(nodes:const ExprNodes in N, names:const NameBindings in B
     emit(code, plan, load_target(), count, slot(array));
     command(code, plan, compare_words(), in_bounds, slot(index), count, less_words());
     guard_word(code, plan, state, in_bounds, true, index_out_of_bounds_identity(), syntax_first(nodes, state.syntax_used, at));
-    val data <- descriptor_load(code, plan, slot(array), 1u64);
+    val data <- new_slot(plan);
+    emit(code, plan, array_data(), data, slot(array));
     if (byte_stride) { command(code, plan, advance_bytes(), slot(at), data, slot(index), stride) }
     else { command(code, plan, advance_words(), slot(at), data, slot(index), stride) };
     if (scalar_kind(facts[at].kind) && facts[at].reception == independent_value()) {
