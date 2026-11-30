@@ -20,7 +20,8 @@ using "./NativeDeclarations.cod" {
         ImportedHereCall, ImportedHereArrayReceiver },
 };
 using "./OperandChecking.cod" {
-    OperandFacts, scalar_kind, independent_value, local_place, source_array_loan, source_handle_loan, borrowed_ref
+    OperandFacts, scalar_kind, independent_value, local_place, source_array_loan, source_handle_loan,
+    product_kind, borrowed_ref
 };
 using "./CompletionChecking.cod" CompletionSites;
 
@@ -121,6 +122,13 @@ func capturable_place(nodes:const ExprNodes in N, facts:const OperandFacts in F,
     };
     if (facts[place].kind == source_array_loan()) {
         return imported && facts[place].reception == borrowed_ref() && !facts[place].aliases_array_slot
+    };
+    if (facts[place].kind == product_kind()) {
+        # The formal already holds a live address of the checked flat product.
+        val type <- facts[place].identity;
+        return imported && binding == formal_binding() && facts[place].reception == borrowed_ref() &&
+            facts[place].target_readonly != 0u8 && facts[place].identity_module == 0u64 &&
+            type < used && facts[type].bits_product
     };
     return scalar_kind(facts[place].kind) &&
         (facts[place].reception == independent_value() || facts[place].reception == local_place())
