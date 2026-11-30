@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Plan a bundled UUID value type for production CoD
+
+<a id="h-production-uuid-library-20261130"></a>
+**H-PRODUCTION-UUID-LIBRARY-20261130.** In the [UUID discussion](codex://threads/01a22ba8-e656-7713-97a9-b986ba5defc2), the project user requested “把 UUID bundled lib 类型计入 e-wrks/cod 的规划细节。” [D-20-REPOSITORIES, roadmap r57→58](applications/cod-booter/README.md#next-stage-repositories-and-native-runtime) assigns `uuid.cod` to the installed production libraries. The [bootstrap division of responsibilities](https://github.com/complyue/cod-project/blob/aa28aa5dd792fec190bb94df07848bc7fe8e97f5/applications/cod-booter/README.md#next-stage-repositories-and-native-runtime) and [H-352’s manually assigned marker](https://github.com/complyue/cod-project/blob/aa28aa5dd792fec190bb94df07848bc7fe8e97f5/design/DomainLanguageDesign.md#dl-04) are **continued**. That marker is a candidate consumer. Registry r1401→1402.
+
 ## 2026-11-28 — Verify the inline callback example
 
 <a id="k-inline-here-example-20261128"></a>
