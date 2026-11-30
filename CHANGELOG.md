@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Bind object case patterns from a fixed imported enum result
+
+<a id="k-booter-object-case-imported-enum-result-20261130"></a>
+**K-BOOTER-OBJECT-CASE-IMPORTED-ENUM-RESULT-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/1f6d9662ed1fb16da88f82d2bef88ef281bafcd6) reads the canonical enum domain of a selected fixed object signature before binding the case members. Prepared operands and the executable target still follow the ordinary call checks. Linked controls call the real renamed `ParserStorage.classify_literal_range` directly and through an inferred local and both print 41. An unknown member rejects and preserves the previous object. The updated declaration-type module and the focused client pass declaration checking. The complete object probe with the enlarged diagnostic graph passes the range-shape case and retains its output at `CompletionChecking.cod:1615:50` on a writable indexed record-field loan.
+
 ## 2026-11-30 — Emit lexical deque methods in booter objects
 
 <a id="k-booter-object-deque-methods-20261130"></a>
