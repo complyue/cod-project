@@ -115,7 +115,7 @@ using "./ParserStorage.cod" { ConstructionSites, inspect_construction,
     ConstructionSyntax { PositionalConstruction, BracedConstruction } };
 using "./DeclarationTypes.cod" {
     prepare_native_operand_types, publish_type_interfaces, DeclaredExpressionResult,
-        check_declared_expressions, prepare_enum_assertions
+        check_declared_expressions, prepare_enum_uses
 };
 using "./ModuleWorkspace.cod" { plan_module_source, plan_module_workspace, ExpressionScratchPlan, ModuleWorkspacePlan };
 using "./OperandChecking.cod" OwnerRequirement { NoOwnerRequirement };
@@ -747,8 +747,8 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in W,
         work, interfaces, interface_count, facts, views, native, allow_structural, result, recovery))
         return false;
     ref expressions = make DeclaredExpressionResult { diagnostic <- 0u8; node <- no_node(); };
-    if (!prepare_enum_assertions(source, nodes, names, selected, work, spellings, interfaces, interface_count,
-        used, result.frontend.tree.revision, expressions)) {
+    if (!prepare_enum_uses(source, nodes, names, selected, work, spellings, interfaces, interface_count,
+        used, result.frontend.tree.revision, native, expressions)) {
         binding_diagnostic(nodes, result, module_binding_failed(), expressions.diagnostic, expressions.node);
         return false
     };

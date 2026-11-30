@@ -5276,7 +5276,7 @@ func interface_parameter(nodes:const ExprNodes in N, facts:const OperandFacts in
         return scalar_kind(kind) && (syntax.mode == ValueFormal || syntax.mode == ExplicitValueFormal);
     if (facts[formal].writable_text_place != 0u8) return false;
     if (mode == borrowed_ref()) {
-        if (source_only && kind == source_handle_loan()) return syntax.mode == HandleFormal;
+        if (kind == source_handle_loan()) return syntax.mode == HandleFormal;
         if (syntax.mode == ReferenceSlotFormal)
             return !source_only && kind == source_array_loan() && facts[formal].aliases_array_slot;
         if (syntax.mode == ReferenceFormal) {
@@ -6378,10 +6378,8 @@ func check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
         !(borrowed && (kind == scalar_u64() || kind == scalar_u8())))
         return operand_problem(report, at, unsupported_case_subject());
     val imported_enum <- kind == scalar_enum() && facts[subject].identity_module != 0u64;
-    if (imported_enum &&
-        ((borrowed && (facts[subject].reception != local_place() ||
-                      facts[subject].target_presence != present_target())) ||
-         intrinsic (len)(demand) == 0u64))
+    if (imported_enum && borrowed &&
+        (facts[subject].reception != local_place() || facts[subject].target_presence != present_target()))
         return operand_problem(report, at, unsupported_case_subject());
     ref coverage = make CaseCoverage {
         total <- 0u64; remaining <- 0u64; absent <- false; only <- no_node(); generation <- at; exclusions <- no_node();

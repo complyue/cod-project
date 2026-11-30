@@ -1529,7 +1529,7 @@ export data SuppliedView =
         activation:UInt64, arity:UInt64, first:UInt64, object_header:UInt64, object_result:UInt8, requires_body:bool, function_form:bool, } |
     PreparedNativeOperand { call_site:UInt64, revision:UInt64, position:UInt64, input:UInt64,
         kind:UInt8, owner_role:UInt64, owner_site:UInt64, type_module:UInt64, type_identity:UInt64,
-        target_readonly:bool, owner_readonly:bool, } |
+        target_readonly:bool, owner_readonly:bool, object_width:UInt64, } |
     ObjectScalarIndex { target:UInt64, index:UInt64, writable:bool, } |
     ReadonlyByteRead { array_site:UInt64, index:UInt64, formal:UInt64, owner_site:UInt64,
         type_module:UInt64, type_identity:UInt64, } |
@@ -5363,14 +5363,16 @@ export func inspect_local_handle_loan(nodes:const ExprNodes in N, names:const Na
 }
 
 func remember_native_operand(views:SuppliedViews in V, argument:UInt64, call:UInt64,
-    revision:UInt64, position:UInt64, input:UInt64, owner_site:UInt64, module:UInt64, row:const ModuleInterfaceRow in R)
+    revision:UInt64, position:UInt64, input:UInt64, owner_site:UInt64, module:UInt64,
+    row:const ModuleInterfaceRow in R, object_width:UInt64)
     -> void where {owner V, const owner R} {
     views[argument] <- make PreparedNativeOperand {
         call_site <- call; revision <- revision; position <- position; input <- input;
         kind <- row.value_kind; owner_role <- row.owner_role; owner_site <- owner_site;
         type_module <- if (row.value_kind == array_type() && row.type_module == module) { 0u64 } else { (row.type_module) };
         type_identity <- row.type_identity;
-        target_readonly <- row.target_readonly != 0u8; owner_readonly <- row.owner_readonly != 0u8
+        target_readonly <- row.target_readonly != 0u8; owner_readonly <- row.owner_readonly != 0u8;
+        object_width <- object_width
     };
     return
 }
@@ -5398,6 +5400,7 @@ func prepare_imported_native_loans(nodes:const ExprNodes in N, names:const NameB
     val owner_site <- no_node();
     val kind <- 0u8;
     val type <- no_node();
+    val object_width <- no_node();
     val requires_body <- !function_form && object_header == no_node();
     for (position in 0u64 .. arity) {
         row <- head + 1u64 + position;
@@ -5437,7 +5440,15 @@ func prepare_imported_native_loans(nodes:const ExprNodes in N, names:const NameB
             };
             (requires_body <- true):void
         };
-        remember_native_operand(views, argument, at, revision, position, entry.item, owner_site, scope_module, contracts[row]);
+        if (object_header != no_node() && kind != array_type()) {
+            object_width <- object_native_operand_width(contracts, published, row);
+            if (object_width == no_node()) {
+                reject_declaration(report, entry.item, invalid_native_parameter());
+                return false
+            }
+        } else { (object_width <- no_node()):void };
+        remember_native_operand(views, argument, at, revision, position, entry.item, owner_site,
+            scope_module, contracts[row], object_width);
         (argument <- work[argument].next):void
     };
     if (argument != no_node()) {
@@ -5544,7 +5555,7 @@ func prepare_local_native_loans(nodes:const ExprNodes in N, names:const NameBind
                 return false
             }
         };
-        remember_native_operand(views, argument, at, revision, position, entry.item, actual_owner, 0u64, row);
+        remember_native_operand(views, argument, at, revision, position, entry.item, actual_owner, 0u64, row, no_node());
         argument <- work[argument].next;
         parameter <- work[parameter].next
     };
@@ -5774,7 +5785,7 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
                         return false
                     };
                     remember_native_operand(views, argument, at, revision, position, entry.item,
-                        if (row.value_kind == c_handle_type()) { actual_owner } else { no_node() }, 0u64, row)
+                        if (row.value_kind == c_handle_type()) { actual_owner } else { no_node() }, 0u64, row, no_node())
                 }
             } else {
                 if (typed_formal(nodes, revision, used, parameter, formal, binding) &&
@@ -7243,6 +7254,16 @@ export func object_native_width(kind:UInt8) -> UInt64 {
     return no_node()
 }
 
+func object_native_operand_width(contracts:const ModuleInterfaces in I, prefix:UInt64, row:UInt64)
+    -> UInt64 where {const owner I} {
+    val kind <- contracts[row].value_kind;
+    if (kind != enum_type()) return object_native_width(kind);
+    val head <- find_interface(contracts, prefix, contracts[row].type_module, contracts[row].type_identity);
+    if (head == no_node() || contracts[head].interface_kind != enum_type()) return no_node();
+    val backing <- contracts[head].element_kind;
+    return if (backing == builtin_i64()) { 8u64 } else { object_native_width(backing) }
+}
+
 func prepare_object_native_call(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W, views:SuppliedViews in V,
     contracts:const ModuleInterfaces in C, count:UInt64, head:UInt64, absolute:UInt64, at:UInt64,
@@ -7259,7 +7280,8 @@ func prepare_object_native_call(nodes:const ExprNodes in N, names:const NameBind
             (marker == no_node() && contracts[row].value_kind == array_type())) {
             if (!checked_native_loan_row(contracts[row], contracts[head].owner_count)) return true
         } else {
-            if (width == no_node() || width == 0u64 || !checked_native_value_row(contracts[row])) return true
+            if ((width == no_node() && contracts[row].value_kind != enum_type()) ||
+                width == 0u64 || !checked_native_value_row(contracts[row])) return true
         }
     };
     ref first = make UInt64 { no_node() };

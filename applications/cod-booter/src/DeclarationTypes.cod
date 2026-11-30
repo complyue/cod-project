@@ -607,14 +607,15 @@ func prepare_selected_enum_value(names:const NameBindings in B, selected:const S
     return true
 }
 
-# Complete only the bound enum selection. Value operands are checked later,
-# against this selection and their own ordered evaluation facts.
-export func prepare_enum_assertions(source:const SourceBytes in S, nodes:const ExprNodes in N, names:NameBindings in B,
+# Complete enum uses before operand checking consumes the nominal domain.
+export func prepare_enum_uses(source:const SourceBytes in S, nodes:const ExprNodes in N, names:NameBindings in B,
                                    selected:const SelectedExports in E, work:NameWork in W,
                                    spellings:const SourceBytes in P, interfaces:const ModuleInterfaces in I,
-                                   interface_count:UInt64, used:UInt64, revision:UInt64, report:DeclaredExpressionResult in R) -> bool
+                                   interface_count:UInt64, used:UInt64, revision:UInt64,
+                                   object_cases:bool, report:DeclaredExpressionResult in R) -> bool
     where {const owner S, const owner N, owner B, const owner E, owner W, const owner P, const owner I, owner R} {
     ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node(); colon <- 0u64; };
+    ref choice = make CaseSites { subject <- no_node(); items <- no_node(); };
     ref wanted = make DeclaredType { kind <- 0u8; defining_module <- 0u64; identity <- 0u64; };
     ref code = make UInt64 { 0u64 };
     ref literal = make EnumIntegerSyntax { magnitude <- 0u64; negative <- false; width <- 0u64; };
@@ -651,6 +652,9 @@ export func prepare_enum_assertions(source:const SourceBytes in S, nodes:const E
             };
             remember_type(work, at, wanted);
         };
+        if (object_cases && inspect_case(nodes, revision, used, at, choice) &&
+            !check_case_declaration(source, nodes, names, selected, work, spellings, interfaces,
+                interface_count, at, used, revision, choice, true, report)) return false;
     };
     return true
 }
@@ -711,7 +715,8 @@ func check_case_pattern(source:const SourceBytes in S, nodes:const ExprNodes in 
 func check_case_declaration(source:const SourceBytes in S, nodes:const ExprNodes in N, names:NameBindings in B,
                             selected:const SelectedExports in E, work:NameWork in W,
                             spellings:const SourceBytes in P, interfaces:const ModuleInterfaces in I, interface_count:UInt64,
-                            at:UInt64, used:UInt64, revision:UInt64, choice:const CaseSites in C, report:DeclaredExpressionResult in R) -> bool
+                            at:UInt64, used:UInt64, revision:UInt64, choice:const CaseSites in C,
+                            only_imported_enum:bool, report:DeclaredExpressionResult in R) -> bool
     where {const owner S, const owner N, owner B, const owner E, owner W, const owner P, const owner I, const owner C, owner R} {
     ref subject = make DeclaredType { kind <- 0u8; defining_module <- 0u64; identity <- 0u64; };
     ref predicate = make DeclaredType { kind <- 0u8; defining_module <- 0u64; identity <- 0u64; };
@@ -719,6 +724,7 @@ func check_case_declaration(source:const SourceBytes in S, nodes:const ExprNodes
     # Null patterns retain their syntax. The flow checker will prove
     # presence and readability for the execution of the other patterns.
     val known <- trace_type(source, nodes, names, selected, work, spellings, interfaces, interface_count, operand, used, revision, subject);
+    if (only_imported_enum && (!known || subject.kind != enum_type() || subject.defining_module == 0u64)) return true;
     ref item = make UInt64 { no_node() };
     if (!first_sequence_entry(nodes, revision, used, choice.items, BlockSequence, item))
         return declared_expression_failure(report, unproved_case_subject(), at);
@@ -740,7 +746,7 @@ func check_case_declaration(source:const SourceBytes in S, nodes:const ExprNodes
                 if (code != 0u8) return declared_expression_failure(report, code, pattern);
             } else {};
             guard <- arm.guard;
-            if (guard != no_node() &&
+            if (!only_imported_enum && guard != no_node() &&
                 trace_type(source, nodes, names, selected, work, spellings, interfaces, interface_count, guard, used, revision, predicate) &&
                 predicate.kind != builtin_bool())
                 return declared_expression_failure(report, invalid_case_guard_type(), guard);
@@ -793,7 +799,7 @@ export func check_declared_expressions(source:const SourceBytes in S, nodes:cons
             !check_type_assertion(source, nodes, names, selected, work, spellings, interfaces, interface_count, at, used, revision, assertion, report)) return false;
         if (!work[at].case_schema_prepared && inspect_case(nodes, revision, used, at, choice)) {
             if (!check_case_declaration(source, nodes, names, selected, work, spellings,
-                interfaces, interface_count, at, used, revision, choice, report)) return false;
+                interfaces, interface_count, at, used, revision, choice, false, report)) return false;
             subject <- ungrouped(nodes, revision, used, choice.subject);
             if (subject < at && work[subject].value_kind != 0u8 &&
                 inspect_field_selection(nodes, revision, at, subject, field)) {

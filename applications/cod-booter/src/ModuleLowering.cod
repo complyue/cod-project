@@ -147,11 +147,11 @@ func stage_native_operands(views:const SuppliedViews in V, links:const NameWork 
     val argument <- first;
     for (position in 0u64 .. arity) {
         case views[argument] of {
-            PreparedNativeOperand { val input <-, val kind <-, } -> {
+            PreparedNativeOperand { val input <-, val kind <-, val width <- object_width, } -> {
                 if (kind == array_type()) {
                     (native[argument] <- make NativeArrayAdapterOperand { input <- input }):void
                 } else {
-                    (native[argument] <- make NativeAdapterOperand { input <- input; width <- object_native_width(kind) }):void
+                    (native[argument] <- make NativeAdapterOperand { input <- input; width <- width }):void
                 }
             };
             _ -> {}
