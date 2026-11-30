@@ -1087,7 +1087,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0u8)
                 return unproved_deferred_error();
             val supplier <- sites[at].supplied_body;
-            # A synchronous single-brace body uses the supplying call's completion context.
+            # A synchronous body borrows the supplying activation's live places.
             if (supplier != no_node() && (facts[at].loans_local_handle ||
                 (!prepared_synchronous_group(views, supplier) && !synchronous_object_loan_group(views, supplier))))
                 return unproved_deferred_error()

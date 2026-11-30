@@ -306,7 +306,7 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                             !capturable_place(nodes, facts, used, place, binding, imported))
                             return at;
                         requires_binding <- names[place].guarded_local != 0u8;
-                        if (requires_binding && (!imported || facts[place].kind != source_array_loan())) return at;
+                        if (requires_binding && !imported) return at;
                         offset <- 3u64 + here[outline].captures;
                         here[at].operation <- make HereCaptureUse {
                             place <- place; offset <- offset; requires_binding <- requires_binding;

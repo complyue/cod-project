@@ -808,6 +808,10 @@ Prepare the written arguments normally. If they complete, the handler sees the t
 
 Verify these observations through the real growth helper. Exercise recursive visits with distinct slots, ordinary-argument reentry and an argument failure before entry. Check that a mutating call lacking proof of its selected frame rejects, and that the caller cannot reuse an equality or other refinement established only for the former selection.
 
+### Staging slots in a source callback
+
+For the admitted imported `with_source` object route, a supplied body can lend the original staging slot to a fixed ordinary CoD helper. A forwarded `ref var` supplies the caller’s slot address. The private callback context borrows the supplier’s existing owner words when the body needs them for placement or allocation. It also checks initialization at attachment for captured local bindings that can be skipped on an exceptional path. Native offers keep the existing provider interface. If the helper fails before a rebind, the original backing remains selected. After a successful rebind, the supplier sees the replacement on either exit, and its owner performs the workspace cleanup.
+
 ## Constructing a linked object from completed units
 
 Before releasing a visit’s indexed source S and workspace F, CoD stages its checked commands, required literal spellings and unit metadata in the compilation graph G. Publish the unit row and its used ranges together after all required transfers succeed. Only units with emitted commands enter the native unit list. CoD selects their deterministic order, assigns artifact-wide function identities and marks the sole entry in its declaration. Labels, slots and literal indices are local to each unit. The builtin catalog keeps its separate owner.
