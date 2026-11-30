@@ -5736,7 +5736,8 @@ export func prepare_object_array_operands(nodes:const ExprNodes in N, names:cons
             }
         };
         if (!prepare_array_slot_formal(nodes, names, work, selected, contracts, published,
-            aggregate, views, at, used, revision, report)) return false
+            aggregate, views, at, used, revision, report)) return false;
+        prepare_array_length_method(nodes, names, selected, work, views, at, used, revision)
     };
     return true
 }
@@ -6617,8 +6618,8 @@ func array_length_method_count(names:const NameBindings in B, work:const NameWor
     return 0u64
 }
 
-func stage_array_length_family(names:const NameBindings in B, work:const NameWork in W,
-    views:const SuppliedViews in V, head:UInt64, used:UInt64, defining_module:UInt64,
+export func stage_array_length_family(names:const NameBindings in B, work:const NameWork in W,
+    views:const SuppliedViews in V, head:UInt64, used:UInt64, defining_module:UInt64, function_base:UInt64,
     contracts:ModuleInterfaces in C, first:UInt64) -> UInt64
     where {const owner B, const owner W, const owner V, owner C} {
     val count <- array_length_method_count(names, work, views, head, used);
@@ -6643,7 +6644,10 @@ func stage_array_length_family(names:const NameBindings in B, work:const NameWor
                 contracts[row].owner_role <- 0u64;
                 contracts[row].target_readonly <- 1u8;
                 contracts[row].owner_readonly <- 1u8;
-                (contracts[row].field_mode <- ReferenceFormal):void
+                contracts[row].field_mode <- ReferenceFormal;
+                if (function_base != no_node()) {
+                    (contracts[row].native_function <- function_base + method):void
+                }
             };
             _ -> { return no_node() }
         };
@@ -7021,7 +7025,7 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                     first <- count;
                     if (ordinary && failure == no_node()) {
                         (count <- stage_array_length_family(names, work, views, at, used,
-                            defining_module, contracts, count)):void
+                            defining_module, no_node(), contracts, count)):void
                     };
                     if (count == first && ordinary && failure == no_node()) {
                         (count <- stage_source_text_family(nodes, names, selected, work, views, at, used,

@@ -13,7 +13,8 @@ using "./CaseSchemas.cod" {
         NoConstructorCase, CaseSumFormal, InlineProductFormal, WritableLocalProductFormal, DirectCaseSubject, FieldLoanCaseSubject, CaseConstructor,
         CaseFieldReceipt, LexicalSumReference, ConstructedProductReference, LexicalBitsArray,
         FreshSumArgument, FreshSumInvocation, BitsConstruction, BitsFieldInitializer, InlineProductField,
-        IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation
+        IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation,
+        CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject
     }
 };
 
@@ -22,7 +23,7 @@ export data ObjectAggregateOperation =
     ConstructBits { words:UInt64, tag:UInt64, first:UInt64, } |
     InitializeBitsField { operand:UInt64, offset:UInt64, layout:UInt64, next:UInt64, } |
     ReceiveBitsFields { first:UInt64, } |
-    ReceiveBitsField { offset:UInt64, next:UInt64, } |
+    ReceiveBitsField { offset:UInt64, words:UInt64, layout:UInt64, next:UInt64, } |
     ProjectBitsField { receiver:UInt64, offset:UInt64, } |
     ConstructWordArray { length:UInt64, fill:UInt64, words:UInt64, layout:UInt64, } |
     IndexWordArray { array:UInt64, index:UInt64, words:UInt64, } |
@@ -70,6 +71,14 @@ func product_field_offset(table:const ModuleInterfaces in I, prefix:UInt64, modu
     val field <- header + 1u64 + ordinal;
     if (table[field].object_words == 0u64) return no_node();
     return table[field].object_offset
+}
+
+func record_projection_offset(interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in K,
+    prefixes:const LayoutPrefixes in B, record:const DeclaredType in T, ordinal:UInt64) -> UInt64
+    where {const owner I, const owner K, const owner B, const owner T} {
+    if (record.defining_module == 0u64)
+        return product_field_offset(local_types, prefixes.local, prefixes.module, record.identity, ordinal);
+    return product_field_offset(interfaces, prefixes.imported, record.defining_module, record.identity, ordinal);
 }
 
 func copy_layout(type:const DeclaredType in T, interfaces:const ModuleInterfaces in I,
@@ -273,11 +282,22 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
                     prefixes, plans, at, type, tag, first, last);
                 if (problem != no_node()) return problem
             };
-            CaseFieldReceipt { val pattern <-, val field <-, } -> {
-                if (pattern >= used || !scalar_kind(facts[at].kind)) return at;
+            CaseSumReceipt -> {};
+            ReceiptCaseSubject -> {};
+            CaseFieldReceipt { val pattern <-, val field <-, val type <- value_type, } -> {
+                if (pattern >= used) return at;
+                words <- 1u64;
+                recipe <- no_node();
+                if (type.kind == record_type() || type.kind == sum_type()) {
+                    words <- object_extent(type, layouts, interfaces, published);
+                    recipe <- copy_layout(type, interfaces, local_types, prefixes, plans);
+                    if (words == 0u64 || recipe == no_node()) return at
+                } else {
+                    if (!scalar_kind(facts[at].kind)) return at
+                };
                 case cases[pattern] of {
                     CaseConstructor { val module <- defining_module, } -> {
-                        offset <- field_word_offset(module, field, layouts, interfaces, published, true);
+                        offset <- field_word_offset(module, field, layouts, interfaces, published, recipe == no_node());
                         if (offset == no_node()) return at
                     };
                     _ -> { return at }
@@ -286,17 +306,30 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
                     ReceiveBitsFields { val first <-, } -> first;
                     _ -> no_node()
                 };
-                plans[at] <- make ReceiveBitsField { offset <- offset; next <- next };
+                plans[at] <- make ReceiveBitsField { offset <- offset; words <- words; layout <- recipe; next <- next };
                 (plans[pattern] <- make ReceiveBitsFields { first <- at }):void
             };
             InlineProductField { val receiver <-, val record <-, val ordinal <-, } -> {
-                offset <- if (record.defining_module == 0u64) {
-                    product_field_offset(local_types, local, module, record.identity, ordinal)
-                } else {
-                    product_field_offset(interfaces, published, record.defining_module, record.identity, ordinal)
-                };
+                offset <- record_projection_offset(interfaces, local_types, prefixes, record, ordinal);
                 if (offset == no_node()) return at;
                 (plans[at] <- make ProjectBitsField { receiver <- receiver; offset <- offset }):void
+            };
+            CaseProductField { val receiver <-, val record <-, val ordinal <-, } -> {
+                offset <- record_projection_offset(interfaces, local_types, prefixes, record, ordinal);
+                if (offset == no_node()) return at;
+                (plans[at] <- make ProjectBitsField { receiver <- receiver; offset <- offset }):void
+            };
+            CaseSumProjection { val receiver <-, val record <-, val ordinal <-, } -> {
+                offset <- record_projection_offset(interfaces, local_types, prefixes, record, ordinal);
+                if (offset == no_node()) return at;
+                (plans[at] <- make ProjectBitsField { receiver <- receiver; offset <- offset }):void
+            };
+            IndexedCaseSubject { val expression <-, val array <- array_site, val index <-, val element <- value_type, } -> {
+                if (at == expression) {
+                    words <- object_extent(element, layouts, interfaces, published);
+                    if (words == 0u64) return at;
+                    (plans[at] <- make IndexWordArray { array <- array; index <- index; words <- words }):void
+                }
             };
             IndexedAggregateLoan { val array <-, val index <-, val element <-, } -> {
                 words <- object_extent(element, layouts, interfaces, published);

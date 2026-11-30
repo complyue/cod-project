@@ -5,7 +5,7 @@ using "./AggregateObjectPlan.cod" {
         ProjectBitsField, ConstructWordArray, IndexWordArray, ReplaceBits, CopyProduct, CopySum, CopyAlternative, CopyField
     }
 };
-using "./OperandChecking.cod" { source_sum_target, independent_sum_bits, source_array_loan, source_product_loan, independent_product_bits };
+using "./OperandChecking.cod" { source_sum_target, independent_sum_bits, source_array_loan, source_product_loan, independent_product_bits, received_product, received_sum };
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./CaseSchemas.cod" ConstructorCaseFacts;
 using "./ParserStorage.cod" ExprPayload {
@@ -674,9 +674,12 @@ func invoke(nodes:const ExprNodes in N, links:const NameWork in L,
     val target <- no_node();
     for (unused in 0u64 .. syntax_len(nodes)) {
         if (argument == no_node()) {
-            target <- if (links[call].imported_function == no_node()) {
-                plan.function_base + facts[call].call_definition
-            } else { (links[call].imported_function) };
+            target <- facts[call].object_callee;
+            if (target == no_node()) {
+                target <- if (links[call].imported_function == no_node()) {
+                    plan.function_base + facts[call].call_definition
+                } else { (links[call].imported_function) }
+            };
             command(code, plan, invoke_function(), target, slot(call),
                     call_category(), call_site());
             return;
@@ -1082,11 +1085,11 @@ func lower_conditional(nodes:const ExprNodes in N, names:const NameBindings in B
     if (yes_continues || no_continues) { position(code, plan, state, joined); } else {};
 }
 
-func receive_case_bits(aggregates:const ObjectAggregateSites in A, code:NativeCommands in C, plan:NativePlan in P,
-    subject:UInt64, pattern:UInt64) -> void where {const owner A, owner C, owner P} {
-    val used <- intrinsic (len)(aggregates);
+func receive_case_bits(state:LoweringState in R, code:NativeCommands in C, plan:NativePlan in P,
+    subject:UInt64, pattern:UInt64) -> void where {owner R, owner C, owner P} {
+    val used <- intrinsic (len)(state.aggregates);
     if (pattern >= used) return;
-    val first <- case aggregates[pattern] of {
+    val first <- case state.aggregates[pattern] of {
         ReceiveBitsFields { val first <-, } -> first;
         _ -> no_node()
     };
@@ -1094,11 +1097,16 @@ func receive_case_bits(aggregates:const ObjectAggregateSites in A, code:NativeCo
     val address <- no_node();
     for (unused in 0u64 .. used) {
         if (receipt == no_node()) return;
-        case aggregates[receipt] of {
-            ReceiveBitsField { val offset <-, val next <-, } -> {
+        case state.aggregates[receipt] of {
+            ReceiveBitsField { val offset <-, val words <-, val layout <-, val next <-, } -> {
                 address <- new_slot(plan);
                 command(code, plan, offset_address(), address, slot(subject), offset, 0u64);
-                emit(code, plan, load_target(), slot(receipt), address);
+                if (layout == no_node()) {
+                    emit(code, plan, load_target(), slot(receipt), address)
+                } else {
+                    emit(code, plan, allocate_words(), slot(receipt), words);
+                    copy_active_bits(code, plan, state, slot(receipt), address, layout)
+                };
                 (receipt <- next):void
             };
             _ -> { plan.diagnostic <- invalid_native_module(); return }
@@ -1151,7 +1159,7 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
     if (pattern_kind == ReferenceCaseTarget) {
         emit(code, plan, copy_word(), slot(pattern), slot(subject))
     };
-    receive_case_bits(state.aggregates, code, plan, subject, pattern);
+    receive_case_bits(state, code, plan, subject, pattern);
     val guard <- syntax.guard;
     if (guard != no_node()) {
         lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, guard);
@@ -1995,6 +2003,10 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
         return
     };
     val declaration <- names[at].declaration;
+    if (facts[at].kind == received_product() || facts[at].kind == received_sum()) {
+        emit(code, plan, copy_word(), slot(at), slot(declaration));
+        return
+    };
     if (!scalar_kind(facts[at].kind) && facts[at].kind != product_kind() && facts[at].kind != source_sum_target() &&
         facts[at].kind != source_product_loan() && facts[at].kind != source_array_loan() && !immutable_text_kind(facts[at].kind)) { plan.diagnostic <- native_unsupported(); return; };
     if (declaration != no_node() && names[declaration].guarded_local != 0u8) {

@@ -38,7 +38,7 @@ using "./NameResolution.cod" {
     owner_binding, local_binding, callable_binding, native_scalar, record_initializer_label, enclosing_callable, local_sum_value_type
 };
 using "./ModuleExports.cod" { SelectedExports, array_export, record_export, callable_export, ordinary_callable_shape };
-using "./DeclarationTypes.cod" { DeclaredType, DeclaredExpressionResult, describe_type, describe_record_field, describe_record_member, local_sum_constructor, SumConstructorPosition, remember_type, type_module, type_identity };
+using "./DeclarationTypes.cod" { DeclaredType, DeclaredExpressionResult, describe_type, describe_record_member, local_sum_constructor, SumConstructorPosition, remember_type, type_module, type_identity };
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./ModuleExportStorage.cod" {
     ModuleInterfaces, find_interface, sum_type, enum_type, constructor_type, checked_sum_constructor, checked_aggregate_storage,
@@ -72,7 +72,7 @@ export data ConstructorCaseFact =
     CaseFieldReceipt { case_site:UInt64, arm:UInt64, pattern:UInt64, field:UInt64, value_type:DeclaredType, } |
     CaseProductField { receiver:UInt64, field:UInt64, ordinal:UInt64, record:DeclaredType, value_type:DeclaredType, } |
     CaseSumReceipt { receipt:UInt64, arm:UInt64, value_type:DeclaredType, } |
-    CaseSumProjection { receiver:UInt64, field:UInt64, receipt:UInt64, arm:UInt64, record:DeclaredType, value_type:DeclaredType, } |
+    CaseSumProjection { receiver:UInt64, field:UInt64, ordinal:UInt64, receipt:UInt64, arm:UInt64, record:DeclaredType, value_type:DeclaredType, } |
     SumValueResult { value_type:DeclaredType, } |
     IndexedAggregateLoan {
         consumer:UInt64, array:UInt64, index:UInt64, owner_site:UInt64, array_module:UInt64, array_type:UInt64,
@@ -983,9 +983,11 @@ func prepare_projected_sum_case(source:const SourceBytes in S, nodes:const ExprN
         };
         _ -> { return case_problem(report, subject, unproved_sum_subject()) }
     };
+    ref ordinal = make UInt64 { no_node() };
+    ref readonly = make bool { false };
     if (!case_bits_type(record, aggregate, interfaces, published) ||
-        !describe_record_field(source, nodes, names, selected, work, spellings, spelling_used, interfaces,
-            published, projection.field, used, revision, sum))
+        !describe_record_member(source, nodes, names, selected, work, spellings, spelling_used, interfaces,
+            published, projection.field, used, revision, false, sum, ordinal, readonly))
         return case_problem(report, projection.field, unproved_case_field());
     if (sum.kind != sum_type()) return true;
     if (!case_bits_type(sum, aggregate, interfaces, published))
@@ -996,7 +998,7 @@ func prepare_projected_sum_case(source:const SourceBytes in S, nodes:const ExprN
         interfaces, published, aggregate, facts, at, subject, choice.items, sum, used,
         revision, count, report)) return false;
     facts[subject] <- make CaseSumProjection {
-        receiver <- projection.receiver; field <- projection.field; receipt <- receipt; arm <- arm;
+        receiver <- projection.receiver; field <- projection.field; ordinal <- ordinal; receipt <- receipt; arm <- arm;
         record <- record; value_type <- sum
     };
     facts[at] <- make ReceiptCaseSubject {
