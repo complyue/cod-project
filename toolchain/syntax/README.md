@@ -11,6 +11,7 @@ boundaries, see [Idiomatic CoD](../../docs/IdiomaticCoD.md).
 | 07–09 | Control expressions, callbacks, exception and cleanup forms, generators, pipelines, text |
 | 10 | Ranges, slice selectors, case patterns, and method-parameter patterns |
 | 11 | Generic types, native handles, OO indexing heads, and inline callbacks |
+| 12 | Numeric and opaque brands, type synonyms, and postfix type annotations |
 
 The previews follow the language design, including forms that bootstrap compilers may not accept yet. The released names `fold` and `len` and the former `local` modifier are ordinary identifiers. `touch` remains special, and ordinary construction is written `make`.
 
@@ -21,7 +22,9 @@ The previews follow the language design, including forms that bootstrap compiler
 
 Both previews distinguish the ancestor type in `super(Ancestor).method()` from the ordinary argument in `super(raw)`. They recognize explicit OO declaration heads (including indexing) and give grouped-method arrows and inline callback arrows separate scopes.
 
-The range and slice examples follow the [selector design](../../design/RangedForAndGenerators.md#concrete-types-of-range-and-slice-literals). Both previews highlight `..` and `..=` as operators and recognize `by` in common step clauses, including mirrored slice patterns. These are token patterns, not full expression parsing; in a complex range, `by` may keep identifier styling. The previews use [canonical scalar names](../../design/DesignAuthorityRegistry.md#d-07-scalar-names) such as `Int64` while retaining literal suffixes such as `u64` in `5u64`.
+The range and slice examples follow the [selector design](../../design/RangedForAndGenerators.md#concrete-types-of-range-and-slice-literals). Both previews highlight `..` and `..=` as operators and recognize `by` in common step clauses, including mirrored slice patterns. These are token patterns, not full expression parsing; in a complex range, `by` may keep identifier styling.
+
+Both previews recognize `=:` in `type` and `data` brand declarations and style the backing type. In the current [numeric literal design](../../design/NumericLiterals.md), write `5:UInt64` instead of `5u64`. A postfix annotation applies before infix operators: `a + b:UInt64` annotates `b`, whereas `(a + b):UInt64` applies to the sum. The previews mark the written type boundary without evaluating precedence or conversions. They continue to color legacy suffixes as numbers in pre-migration bootstrap source.
 
 Triple-quoted text keeps its string boundaries even when it contains comments or braces. Doclet styling requires a recognizable declaration boundary and head; ambiguous tokens stay text. TextMate uses region and line-local lookahead rules, so some split heads fall back to ordinary scopes. Symbolic operators use [maximal runs](../../design/SymbolicDynamicScope.md#symbolic-operator-tokens), including augmented transfers and unknown spellings.
 

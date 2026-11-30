@@ -1,6 +1,8 @@
 (comment) @comment
 [(string) (multiline_string)] @string
 (number) @number
+((number) @number.legacy
+  (#match? @number.legacy "(u8|u32|u64|f32|f64)$"))
 (boolean) @boolean
 (null_literal) @constant.builtin
 (builtin_type) @type.builtin
@@ -18,390 +20,289 @@
   . (comment)*
   . (multiline_string) @comment.doc
   . (comment)*
-  . (identifier)? @_doc_default
+  . (identifier "default")?
   . (comment)*
-  . ((keyword) @_doc_prefix . (comment)*)*
-  . [(keyword) @_doc_declaration (identifier) @_doc_contextual_declaration]
-  (#eq? @_doc_default "default")
-  (#any-of? @_doc_prefix "export" "const")
-  (#any-of? @_doc_declaration "func" "function" "proc" "procedure" "data" "type"
-    "array" "unit" "region" "symbol")
-  (#any-of? @_doc_contextual_declaration "enum" "handle"))
+  . ((keyword ["export" "const"]) . (comment)*)*
+  . [(keyword ["func" "function" "proc" "procedure" "data" "type" "array" "unit" "region" "symbol"])
+     (identifier ["enum" "handle"])])
 
 (source_file
-  [(block) (delimiter) @_doc_boundary]
+  [(block) (delimiter ";")]
   . (comment)*
   . (multiline_string) @comment.doc
   . (comment)*
-  . (identifier)? @_doc_default
+  . (identifier "default")?
   . (comment)*
-  . ((keyword) @_doc_prefix . (comment)*)*
-  . [(keyword) @_doc_declaration (identifier) @_doc_contextual_declaration]
-  (#eq? @_doc_boundary ";")
-  (#eq? @_doc_default "default")
-  (#any-of? @_doc_prefix "export" "const")
-  (#any-of? @_doc_declaration "func" "function" "proc" "procedure" "data" "type"
-    "array" "unit" "region" "symbol")
-  (#any-of? @_doc_contextual_declaration "enum" "handle"))
+  . ((keyword ["export" "const"]) . (comment)*)*
+  . [(keyword ["func" "function" "proc" "procedure" "data" "type" "array" "unit" "region" "symbol"])
+     (identifier ["enum" "handle"])])
 
+; Match exact tokens in the tree before trying sibling branches. Broad text
+; predicates here can exhaust Zed's query match limit on a full module.
 (source_file
-  (keyword) @_type_declaration
+  (keyword ["array" "data" "type" "unit"])
   . (comment)*
-  . (identifier) @type.cod
-  (#any-of? @_type_declaration "array" "data" "type" "unit"))
+  . (identifier) @type.cod)
 
 ; `enum` is contextual: a declaration head names an enum and its backing type.
 (source_file
-  (identifier) @keyword.declaration.cod
+  (identifier "enum") @keyword.declaration.cod
   . (comment)*
   . (identifier) @type.cod
   . (comment)*
-  . (delimiter) @_enum_colon
-  (#eq? @keyword.declaration.cod "enum")
-  (#eq? @_enum_colon ":"))
+  . (delimiter ":"))
 
 ; Both forms of a module's default export selection.
 (source_file
-  (identifier) @keyword.module.cod
+  (identifier "default") @keyword.module.cod
   . (comment)*
-  . [(block) (keyword) @_default_export]
-  (#eq? @keyword.module.cod "default")
-  (#eq? @_default_export "export"))
+  . [(block) (keyword "export")])
 
 ; In a declaration head, `<:` names an abstract parent or conformance type.
 (source_file
-  (keyword) @_abstract_relation
+  (keyword ["data" "type"])
   . (comment)*
   . (identifier)
   . (comment)*
-  . (operator) @_abstract_relation_operator
+  . (operator "<:")
   . (comment)*
-  . (identifier) @type.cod
-  (#any-of? @_abstract_relation "data" "type")
-  (#eq? @_abstract_relation_operator "<:"))
+  . (identifier) @type.cod)
 
 ; `extends` is an identifier except in a product declaration head.
 (source_file
-  (keyword) @_product
+  (keyword "data")
   . (comment)*
   . (identifier) @type.cod
   . (comment)*
-  . (identifier) @keyword.declaration.cod
+  . (identifier "extends") @keyword.declaration.cod
   . (comment)*
   . (identifier) @type.cod
   . (comment)*
-  . (block)
-  (#eq? @_product "data")
-  (#eq? @keyword.declaration.cod "extends"))
+  . (block))
 
 ; The dot distinguishes ancestor selection from a parent constructor call.
-((keyword) @_super
+((keyword "super")
   . (comment)*
   . (parenthesized "(" . (comment)* . (identifier) @type.cod . (comment)* . ")")
   . (comment)*
-  . (delimiter) @_super_dot
+  . (delimiter ".")
   . (comment)*
   . (identifier)
   . (comment)*
-  . (parenthesized)
-  (#eq? @_super "super")
-  (#eq? @_super_dot "."))
+  . (parenthesized))
 
-((keyword) @_member_declaration
+((keyword ["func" "function" "proc" "procedure"])
   . (comment)*
   . [
     (identifier) @type.cod
-    ((keyword) @_receiver_const . (comment)* . (identifier) @type.cod)
+    ((keyword "const") . (comment)* . (identifier) @type.cod)
     (parenthesized
-      "(" . (comment)* . (keyword)? @_receiver_const
+      "(" . (comment)* . (keyword "const")?
       . (comment)* . (identifier) @type.cod
-      . (comment)* . (keyword) @_receiver_in
+      . (comment)* . (keyword "in")
       . (comment)* . (identifier) . (comment)* . ")")
   ]
-  . (comment)* . (delimiter) @_member_dot
+  . (comment)* . (delimiter ".")
   . (comment)* . [(identifier) @function (symbol) @function (parenthesized)]
-  . (comment)* . (parenthesized)
-  (#any-of? @_member_declaration "func" "function" "proc" "procedure")
-  (#eq? @_receiver_const "const")
-  (#eq? @_receiver_in "in")
-  (#eq? @_member_dot "."))
+  . (comment)* . (parenthesized))
 
-; Match arguments only after syntax that identifies a type. `q[i]` remains
-; an ordinary indexed expression. Query the written list and its nested lists.
-((delimiter) @_type_separator
+; A `:` target ends at its written type: a following infix token is separate.
+; `q[i]` remains an ordinary indexed expression.
+((delimiter ":")
   . (comment)*
-  . (keyword)? @_type_modifier
+  . (keyword "const")?
   . (comment)*
   . (identifier) @type.cod
-  . (bracketed [(identifier) @type.cod (bracketed (identifier) @type.cod)])?
-  (#eq? @_type_separator ":")
-  (#eq? @_type_modifier "const"))
+  . (bracketed [(identifier) @type.cod (bracketed (identifier) @type.cod)])?)
 
 (source_file
-  (keyword) @_generic_declaration
+  (keyword ["data" "array"])
   . (comment)*
   . (identifier)
   . (comment)*
-  . (bracketed (identifier) @type.cod)
-  (#any-of? @_generic_declaration "data" "array"))
+  . (bracketed (identifier) @type.cod))
 
 (source_file
-  (keyword) @_type_alias
+  (keyword "type")
   . (comment)*
   . (identifier)
   . (comment)*
-  . (operator) @_alias_equals
+  . (operator "=")
+  . (comment)*
+  . (identifier) @type.cod
+  . (bracketed [(identifier) @type.cod (bracketed (identifier) @type.cod)])?)
+
+; Both brand declarations name a backing type; `data Name =` remains a sum head.
+(source_file
+  (keyword ["type" "data"])
+  . (comment)* . (identifier)
+  . (comment)* . (operator "=:")
+  . (comment)* . (identifier) @type.cod)
+
+((keyword "where")
+  . (comment)* . (block
+    ["{" (delimiter ",")] . (comment)* . (identifier) @type.cod
+    . (comment)* . [(delimiter ",") "}"]))
+
+((keyword ["make" "isa"])
   . (comment)*
   . (identifier) @type.cod
   . (bracketed [(identifier) @type.cod (bracketed (identifier) @type.cod)])?
-  (#eq? @_type_alias "type")
-  (#eq? @_alias_equals "="))
-
-((keyword) @_where
-  . (comment)*
-  . (block
-    "{" . (comment)* . (identifier) @type.cod
-    . (comment)* . [(delimiter) @_where_item_end "}"])
-  (#eq? @_where "where")
-  (#eq? @_where_item_end ","))
-
-((keyword) @_where
-  . (comment)*
-  . (block
-    (delimiter) @_where_comma . (comment)* . (identifier) @type.cod
-    . (comment)* . [(delimiter) @_where_item_end "}"])
-  (#eq? @_where "where")
-  (#eq? @_where_comma ",")
-  (#eq? @_where_item_end ","))
-
-((keyword) @_type_operator
-  . (comment)*
-  . (identifier) @type.cod
-  . (bracketed [(identifier) @type.cod (bracketed (identifier) @type.cod)])?
-  (#any-of? @_type_operator "make" "isa")
   (#not-eq? @type.cod "exception")
   (#not-eq? @type.cod "handle")
   (#not-eq? @type.cod "own"))
 
-((keyword) @_callable_declaration
+((keyword ["func" "function" "proc" "procedure" "here"])
   . (comment)*
   . [(identifier) (parenthesized) (symbol)]?
   . (comment)*
   . (parenthesized)
   . (comment)*
-  . (operator) @_result_arrow
+  . (operator "->")
   . (comment)*
-  . ((keyword) @_result_modifier . (comment)*)*
+  . ((keyword ["ref" "ptr" "val" "const"]) . (comment)*)*
   . (identifier) @type.cod
   . (bracketed [(identifier) @type.cod (bracketed (identifier) @type.cod)])?
-  (#any-of? @_callable_declaration "func" "function" "proc" "procedure" "here")
-  (#eq? @_result_arrow "->")
-  (#any-of? @_result_modifier "ref" "ptr" "val" "const")
   (#not-match? @type.cod "^(own|handle|exception|throws)$"))
 
 ([(parenthesized) (identifier) (builtin_type) (bracketed)]
   . (comment)*
-  . (identifier) @keyword.declaration.cod
+  . (identifier "throws") @keyword.declaration.cod
   . (comment)*
-  . (identifier) @type.cod
-  (#eq? @keyword.declaration.cod "throws"))
+  . (identifier) @type.cod)
 
-; The parentheses after a numeric representation name a unit only in a type.
-; Check optional modifiers together with the required representation so the
-; predicate also matches an unqualified type.
-((delimiter) @_unit_colon
-  . (keyword)? @_unit_head
-  . (builtin_type) @_unit_head
-  . (parenthesized (identifier) @type.cod)
-  (#eq? @_unit_colon ":")
-  (#any-of? @_unit_head "const" "Int64" "UInt8" "UInt32" "UInt64" "Float32" "Float64"))
+; Parentheses after a numeric representation name a unit in a type position.
+((delimiter ":")
+  . (keyword "const")?
+  . (builtin_type ["Int64" "UInt8" "UInt32" "UInt64" "Float32" "Float64"])
+  . (parenthesized (identifier) @type.cod))
 
-((keyword) @_unit_callable
+((keyword ["func" "function" "proc" "procedure" "here"])
   . [(identifier) (parenthesized)]?
   . (parenthesized)
-  . (operator) @_unit_arrow
-  . (keyword)* @_unit_head
-  . (builtin_type) @_unit_head
-  . (parenthesized (identifier) @type.cod)
-  (#any-of? @_unit_callable "func" "function" "proc" "procedure" "here")
-  (#eq? @_unit_arrow "->")
-  (#any-of? @_unit_head "const" "val" "ref" "ptr"
-    "Int64" "UInt8" "UInt32" "UInt64" "Float32" "Float64"))
+  . (operator "->")
+  . (keyword ["const" "val" "ref" "ptr"])*
+  . (builtin_type ["Int64" "UInt8" "UInt32" "UInt64" "Float32" "Float64"])
+  . (parenthesized (identifier) @type.cod))
 
 (source_file
-  (keyword) @_using
-  . (keyword) @_units
+  (keyword "using")
+  . (keyword "units")
   . (string)
-  . (block (identifier) @type.cod)
-  (#eq? @_using "using")
-  (#eq? @_units "units"))
+  . (block (identifier) @type.cod))
 
 ; Recognize written ownership and native-resource heads, not bare names.
-((identifier) @keyword.declaration.cod
-  . (comment)* . [(keyword) @_owner_kind (identifier) @_owner_kind]
-  (#eq? @keyword.declaration.cod "own")
-  (#any-of? @_owner_kind "region" "handle" "exception"))
+((identifier "own") @keyword.declaration.cod
+  . (comment)* . [(keyword "region") (identifier ["handle" "exception"])])
 
 (source_file
-  (identifier) @keyword.declaration.cod
-  . (comment)* . (keyword) @_handle_type
+  (identifier "handle") @keyword.declaration.cod
+  . (comment)* . (keyword "type")
   . (comment)* . (identifier) @type.cod
-  . ((comment)* . (keyword) @_handle_in . (comment)* . (identifier) @type.cod)?
-  (#eq? @keyword.declaration.cod "handle")
-  (#eq? @_handle_type "type")
-  (#eq? @_handle_in "in"))
+  . ((comment)* . (keyword "in") . (comment)* . (identifier) @type.cod)?)
 
-((identifier) @keyword.declaration.cod
+((identifier ["handle" "exception"]) @keyword.declaration.cod
   . (comment)* . (identifier)
-  . (comment)* . (delimiter) @_resource_colon
-  (#any-of? @keyword.declaration.cod "handle" "exception")
-  (#eq? @_resource_colon ":"))
+  . (comment)* . (delimiter ":"))
 
-((keyword) @_make_resource
-  . (comment)* . (identifier)? @_resource_own
-  . (comment)* . [(identifier) @keyword.declaration.cod (keyword) @keyword.declaration.cod]
-  . (comment)* . (identifier) @type.cod
-  (#eq? @_make_resource "make")
-  (#eq? @_resource_own "own")
-  (#any-of? @keyword.declaration.cod "handle" "exception" "region"))
+((keyword "make")
+  . (comment)* . (identifier "own")?
+  . (comment)* . [(identifier ["handle" "exception"]) @keyword.declaration.cod (keyword "region") @keyword.declaration.cod]
+  . (comment)* . (identifier) @type.cod)
 
-((operator) @_resource_result_arrow
-  . (comment)* . (identifier)? @_resource_result_own
-  . (comment)* . (identifier) @keyword.declaration.cod
-  . (comment)* . (delimiter) @_resource_result_colon
-  (#eq? @_resource_result_arrow "->")
-  (#eq? @_resource_result_own "own")
-  (#any-of? @keyword.declaration.cod "handle" "exception")
-  (#eq? @_resource_result_colon ":"))
+((operator "->")
+  . (comment)* . (identifier "own")?
+  . (comment)* . (identifier ["handle" "exception"]) @keyword.declaration.cod
+  . (comment)* . (delimiter ":"))
 
-((keyword) @_selection
-  . (comment)* . (identifier) @keyword.module.cod
-  . (comment)* . (string)
-  (#any-of? @_selection "export" "symbol" "import" "using" "mixin")
-  (#eq? @keyword.module.cod "from"))
+((keyword ["export" "symbol" "import" "using" "mixin"])
+  . (comment)* . (identifier "from") @keyword.module.cod
+  . (comment)* . (string))
 
-((keyword) @_construction
-  . (comment)* . (identifier)? @_exception_marker
+((keyword ["make" "throw"])
+  . (comment)* . (identifier "exception")?
   . (comment)* . (identifier) @type.cod
   . (comment)* . (parenthesized)?
-  . (comment)* . (identifier) @keyword.declaration.cod
-  (#any-of? @_construction "make" "throw")
-  (#eq? @_exception_marker "exception")
-  (#eq? @keyword.declaration.cod "from"))
+  . (comment)* . (identifier "from") @keyword.declaration.cod)
 
-((identifier) @_rethrow
-  . (comment)* . (identifier) @keyword.declaration.cod
-  (#eq? @_rethrow "rethrow")
-  (#eq? @keyword.declaration.cod "from"))
+((identifier "rethrow")
+  . (comment)* . (identifier "from") @keyword.declaration.cod)
 
-((identifier) @keyword.declaration.cod
-  . (comment)* . [(identifier) (keyword) @_init_mode]
-  . (comment)* . [(parenthesized) (identifier)]
-  (#eq? @keyword.declaration.cod "init")
-  (#any-of? @_init_mode "val" "ref" "ptr"))
+((identifier "init") @keyword.declaration.cod
+  . (comment)* . [(identifier) (keyword ["val" "ref" "ptr"])]
+  . (comment)* . [(parenthesized) (identifier)])
 
 (block
-  (identifier) @keyword.control.cod
-  . (comment)* . [(delimiter) @_control_end "}"]
-  (#eq? @keyword.control.cod "rethrow")
-  (#eq? @_control_end ";"))
+  (identifier "rethrow") @keyword.control.cod
+  . (comment)* . [(delimiter ";") "}"])
 
-((keyword) @_case_of
+((keyword "of")
   . (comment)* . (block
-    (operator) @_case_arrow
+    (operator "->")
     . (comment)* . (block
-      (identifier) @keyword.control.cod
-      . (comment)* . [(delimiter) @_control_end "}"]))
-  (#eq? @_case_of "of")
-  (#eq? @_case_arrow "->")
-  (#eq? @keyword.control.cod "fallthrough")
-  (#eq? @_control_end ";"))
+      (identifier "fallthrough") @keyword.control.cod
+      . (comment)* . [(delimiter ";") "}"])))
 
-((identifier) @keyword.control.cod
-  . (comment)* . [(identifier) (keyword)]
-  (#eq? @keyword.control.cod "rethrow"))
+((identifier "rethrow") @keyword.control.cod
+  . (comment)* . [(identifier) (keyword)])
 
 ([(identifier) (number) (boolean) (null_literal) (parenthesized) (bracketed)]
-  . (comment)* . (identifier) @operator.cod
-  . (comment)* . [(identifier) (number) (boolean) (null_literal) (parenthesized) (keyword) @_word_operand]
-  (#any-of? @operator.cod "and" "or")
-  (#any-of? @_word_operand "not" "true" "false"))
+  . (comment)* . (identifier ["and" "or"]) @operator.cod
+  . (comment)* . [(identifier) (number) (boolean) (null_literal) (parenthesized) (keyword "not")])
 
 ; Match common compound stops without crossing a comma or an unrelated token.
 ; `by` is an identifier everywhere else.
-((operator) @_range
+((operator [".." "..="])
   . (comment)*
-  . (operator)? @_stop_sign
+  . (operator ["+" "-"])?
   . [(identifier) (number) (parenthesized)]
-  . ((comment)* . (operator) @_stop_operator . (comment)* . [(identifier) (number) (parenthesized)])*
+  . ((comment)* . [
+    ((operator ["+" "-" "*" "/" "%"]) . (comment)* . [(identifier) (number) (parenthesized)])
+    ((delimiter ":") . (comment)* . [(identifier) (builtin_type)])
+  ])*
   . (comment)*
-  . (identifier) @keyword
+  . (identifier "by") @keyword
   . (comment)*
-  . [(identifier) (number) (parenthesized) (operator) @_step_sign]
-  (#any-of? @_range ".." "..=")
-  (#any-of? @_stop_sign "+" "-")
-  (#any-of? @_stop_operator "+" "-" "*" "/" "%")
-  (#eq? @keyword "by")
-  (#any-of? @_step_sign "+" "-"))
+  . [(identifier) (number) (parenthesized) (operator ["+" "-"])])
 
-([
-  (bracketed
-    (operator) @_open_range
-    . (comment)*
-    . (identifier) @keyword
-    . (comment)*
-    . [(identifier) (number) (parenthesized) (operator) @_open_step_sign])
-  (parenthesized
-    (operator) @_open_range
-    . (comment)*
-    . (identifier) @keyword
-    . (comment)*
-    . [(identifier) (keyword) @_step_binder])
- ]
-  (#any-of? @_open_range ".." "..=")
-  (#eq? @keyword "by")
-  (#eq? @_step_binder "val")
-  (#any-of? @_open_step_sign "+" "-"))
+(bracketed
+  (operator [".." "..="])
+  . (comment)*
+  . (identifier "by") @keyword
+  . (comment)*
+  . [(identifier) (number) (parenthesized) (operator ["+" "-"])])
 
 (parenthesized
-  (operator) @_slice_range
-  . (comment)* . (keyword) @_slice_val
+  (operator [".." "..="])
+  . (comment)* . (identifier "by") @keyword
+  . (comment)* . [(identifier) (keyword "val")])
+
+(parenthesized
+  (operator [".." "..="])
+  . (comment)* . (keyword "val")
   . (comment)* . (identifier)
-  . ((comment)* . (delimiter) @_slice_colon . (comment)* . [(identifier) (builtin_type)] . (parenthesized)?)?
-  . (comment)* . (identifier) @keyword
-  . (comment)* . [(identifier) (keyword) @_slice_step_val]
-  (#any-of? @_slice_range ".." "..=")
-  (#eq? @_slice_val "val")
-  (#eq? @_slice_colon ":")
-  (#eq? @keyword "by")
-  (#eq? @_slice_step_val "val"))
+  . ((comment)* . (delimiter ":") . (comment)* . [(identifier) (builtin_type)] . (parenthesized)?)?
+  . (comment)* . (identifier "by") @keyword
+  . (comment)* . [(identifier) (keyword "val")])
 
 ; More specific keyword patterns follow the generic fallback.
 (keyword) @keyword
 
-((keyword) @keyword.control.cod
-  (#any-of? @keyword.control.cod
-    "assert" "break" "case" "catch" "continue" "defer" "else" "fallback"
-    "finally" "for" "if" "of" "return" "returning" "throw" "try"
-    "yield"))
+(keyword [
+  "assert" "break" "case" "catch" "continue" "defer" "else" "fallback"
+  "finally" "for" "if" "of" "return" "returning" "throw" "try" "yield"
+]) @keyword.control.cod
 
-((keyword) @keyword.declaration.cod
-  (#any-of? @keyword.declaration.cod
-    "array" "data" "func" "function" "global" "here" "in" "owner"
-    "proc" "procedure" "ptr" "ref" "region" "symbol" "type" "unit"
-    "units" "val" "var" "where" "yields"))
+(keyword [
+  "array" "data" "func" "function" "global" "here" "in" "owner"
+  "proc" "procedure" "ptr" "ref" "region" "symbol" "type" "unit"
+  "units" "val" "var" "where" "yields"
+]) @keyword.declaration.cod
 
-((keyword) @keyword.allocation.cod
-  (#eq? @keyword.allocation.cod "make"))
-
-((keyword) @keyword.modifier.const.cod
-  (#eq? @keyword.modifier.const.cod "const"))
-
-((keyword) @keyword.module.cod
-  (#any-of? @keyword.module.cod "export" "import" "mixin" "using"))
-
-((keyword) @operator.cod
-  (#any-of? @operator.cod "is" "isa" "not"))
+(keyword "make") @keyword.allocation.cod
+(keyword "const") @keyword.modifier.const.cod
+(keyword ["export" "import" "mixin" "using"]) @keyword.module.cod
+(keyword ["is" "isa" "not"]) @operator.cod
 
 [
   (operator)
@@ -416,75 +317,57 @@
 (delimiter) @punctuation.delimiter
 ["(" ")" "[" "]" "{" "}"] @punctuation.bracket
 
+; A numeral or explicit group makes this colon an expression operator.
+([(number) (parenthesized) (string) (multiline_string) (boolean) (null_literal)]
+  . (comment)* . (delimiter ":") @operator.cod
+  . (comment)* . [(identifier) (builtin_type)])
+
 ; The immediate list owns the arm arrow, rather than a nested callback.
-((keyword) @_method_of
+((keyword "of")
   . (comment)* . (block
     (parenthesized)
-    . (comment)* . (operator) @operator.cod.method)
-  (#eq? @_method_of "of")
-  (#eq? @operator.cod.method "=>"))
+    . (comment)* . (operator "=>") @operator.cod.method))
 
 (parenthesized
   (parenthesized)
-  . (comment)* . (operator) @operator.cod.callback
-  . (comment)* . (block)
-  (#eq? @operator.cod.callback "=>"))
+  . (comment)* . (operator "=>") @operator.cod.callback
+  . (comment)* . (block))
 
 ((parenthesized)
   . (comment)* . (parenthesized)
-  . (comment)* . (operator) @operator.cod.callback
-  . (comment)* . (block)
-  (#eq? @operator.cod.callback "=>"))
+  . (comment)* . (operator "=>") @operator.cod.callback
+  . (comment)* . (block))
 
-((keyword) @_method_of
+((keyword "of")
   . (comment)* . (block
-    (parenthesized (identifier) @constant.builtin)
-    . (comment)* . (operator) @_arm_arrow)
-  (#eq? @_method_of "of")
-  (#eq? @_arm_arrow "=>")
-  (#eq? @constant.builtin "_"))
+    (parenthesized (identifier "_") @constant.builtin)
+    . (comment)* . (operator "=>")))
 
-((keyword) @_method_of
+((keyword "of")
   . (comment)* . (block
-    (parenthesized (operator) @_pattern_equals . (comment)* . (identifier) @constant)
-    . (comment)* . (operator) @_arm_arrow)
-  (#eq? @_method_of "of")
-  (#eq? @_arm_arrow "=>")
-  (#eq? @_pattern_equals "="))
+    (parenthesized (operator "=") . (comment)* . (identifier) @constant)
+    . (comment)* . (operator "=>")))
 
-((keyword) @_case_of
+((keyword "of")
   . (comment)* . (block
-    [(identifier) @constant.builtin (parenthesized (identifier) @constant.builtin)]
-    . (comment)* . (operator) @_case_arrow)
-  (#eq? @_case_of "of")
-  (#any-of? @_case_arrow "->" "|")
-  (#eq? @constant.builtin "_"))
+    [(identifier "_") @constant.builtin (parenthesized (identifier "_") @constant.builtin)]
+    . (comment)* . (operator ["->" "|"])))
 
 (parenthesized
-  (operator) @_slice_operator
-  . (comment)* . (identifier) @constant.builtin
-  (#any-of? @_slice_operator ".." "..=")
-  (#eq? @constant.builtin "_"))
+  (operator [".." "..="])
+  . (comment)* . (identifier "_") @constant.builtin)
 
 (parenthesized
-  (operator) @_slice_operator
-  (_)*
-  (identifier) @_slice_by . (comment)* . (identifier) @constant.builtin
-  (#any-of? @_slice_operator ".." "..=")
-  (#eq? @_slice_by "by")
-  (#eq? @constant.builtin "_"))
+  (operator [".." "..="])
+  (identifier "by") . (comment)* . (identifier "_") @constant.builtin)
 
-((keyword) @_oo_declaration
-  . (comment)* . (keyword)? @_oo_const
+((keyword ["func" "function" "proc" "procedure"])
+  . (comment)* . (keyword "const")?
   . (comment)* . [(identifier) (parenthesized)]
-  . (comment)* . (delimiter) @_oo_dot
+  . (comment)* . (delimiter ".")
   . (comment)* . (parenthesized
     "(" @function
     . [(parenthesized "(" @function . ")" @function) (bracketed "[" @function . "]" @function)]
-    . (operator)? @function
+    . (operator ["<-" "="])? @function
     . ")" @function)
-  . (comment)* . (parenthesized)
-  (#any-of? @_oo_declaration "func" "function" "proc" "procedure")
-  (#eq? @_oo_const "const")
-  (#eq? @_oo_dot ".")
-  (#any-of? @function "(" ")" "[" "]" "<-" "="))
+  . (comment)* . (parenthesized))

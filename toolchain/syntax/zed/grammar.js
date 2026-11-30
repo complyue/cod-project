@@ -2,7 +2,7 @@
 // categories, but leave declaration validity and operator roles to the compiler.
 module.exports = grammar({
   name: 'cod',
-  word: $ => $.identifier,
+  word: $ => $._word,
   extras: $ => [/\s/, $.comment],
   rules: {
     source_file: $ => repeat($._item),
@@ -17,7 +17,13 @@ module.exports = grammar({
     parenthesized: $ => seq('(', repeat($._item), ')'),
     bracketed: $ => seq('[', repeat($._item), ']'),
 
-    identifier: _ => /[a-zA-Z_][a-zA-Z_0-9]*/,
+    _word: _ => /[a-zA-Z_][a-zA-Z_0-9]*/,
+    // These spellings stay identifiers; exposing the exact token lets queries
+    // select the context without starting a match at every ordinary name.
+    identifier: $ => choice(
+      $._word, '_', 'and', 'by', 'default', 'enum', 'exception', 'extends',
+      'fallthrough', 'from', 'handle', 'init', 'or', 'own', 'rethrow', 'throws',
+    ),
     symbol: _ => /@[a-zA-Z_][a-zA-Z_0-9]*/,
     comment: _ => /#[^\r\n]*/,
     // An incomplete path stays highlighted up to the end of the line. Unlike
@@ -25,6 +31,7 @@ module.exports = grammar({
     string: _ => token(/"([^"\\\r\n]|\\[^\r\n])*"?/),
     // Neither newlines nor grouping punctuation inside this token start code.
     multiline_string: _ => token(/"""([^"\\]|\\[^\r\n]|"{1,2}([^"\\]|\\[^\r\n]))*"{0,3}/),
+    // Keep legacy suffixes in a single token for pre-migration bootstrap code.
     number: _ => token(choice(
       /[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?f(32|64)/,
       /[0-9]+(\.[0-9]+([eE][+-]?[0-9]+)?|[eE][+-]?[0-9]+)/,
@@ -50,7 +57,7 @@ module.exports = grammar({
     reserved_operator: _ => '//',
     operator: _ => choice(
       '<-:+', '<-:-', '<-:*', '<-:/', '<-:%',
-      '<=>', '<->', '...', '..=', '->', '<-', '<:', ':=', '=>', '..', '==', '!=', '<=',
+      '<=>', '<->', '...', '..=', '->', '<-', '<:', ':=', '=:', '=>', '..', '==', '!=', '<=',
       '>=', '&&', '||', '++', '+', '-', '*', '/', '%', '<', '>', '=', '!', '|',
     ),
     // Exact known spellings win ties; otherwise keep the whole run intact.
