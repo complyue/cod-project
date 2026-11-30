@@ -3542,13 +3542,13 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
             # under one owner. The result promises no particular field write.
             indexed_product_outputs <- result_kind == builtin_u64() && readonly_arrays != 0u64 &&
                 !reads_record && writable_arrays == 0u64 && writable_records == 2u64 && shared_product_owner;
-            # The here planner fills two initialized row tables and returns
-            # an independent site index. Each written table keeps its role.
+            # Object planners can fill paired initialized row tables and
+            # return an independent site index.
             row_plan <- result_kind == builtin_u64() && readonly_arrays != 0u64 &&
                 ((writable_records == 0u64 &&
                     ((writable_arrays == 1u64 && (writable_record_arrays == 1u64 || writable_sum_array)) ||
                      (reads_record && writable_arrays == 2u64 && writable_record_arrays == 2u64 &&
-                      adjacent_arrays && value_parameters))) ||
+                      adjacent_arrays))) ||
                  (writable_records == 1u64 && !reads_record && readonly_arrays > 1u64 &&
                     writable_arrays == writable_record_arrays && (writable_arrays == 1u64 || writable_arrays == 2u64)));
             # Text completion updates already initialized outcome and view
