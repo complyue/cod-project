@@ -1,8 +1,10 @@
 # CoD symbols, dynamic scope and callable kinds
 
-Design revision: 292 · Recorded: 2026-11-30 · Phase: language/application co-design.
+Design revision: 293 · Recorded: 2026-11-30 · Phase: language/application co-design.
 
 ## Design authority
+
+At r293 the [runtime logging decision](../CHANGELOG.md#h-runtime-logging-20261130) applies scoped procedure installation and checked I/O failure to [runtime logs and warnings](#runtime-logging). The r292 lexical selection, handler capture, restoration and fresh process bindings continue under [D-10-RUNTIME-LOGGING](DesignAuthorityRegistry.md#d-10-runtime-logging).
 
 At r292 [D-10-TYPED-EXPR](DesignAuthorityRegistry.md#d-10-typed-expr) adopts the [postfix typing decision](../CHANGELOG.md#h-postfix-literal-types-20261130). The r291 conversion, assertion, explicit discard and control contracts continue for their respective operands.
 
@@ -888,6 +890,25 @@ proc check_score() -> void {
 ```
 
 Normal and exceptional exits restore the preceding installation. A skipped installation creates no snapshot. Direct calls and activation both require a compatible family and live defining slots wherever a reachable method needs them. A bodyless signature can identify a symbol but supplies no executable method. Check the selected body's access, required effects, checked failures and cleanup in its defining interpretation. Ordinary `func` restrictions still apply. In a value position a procedure symbol cannot produce a stored callable. Two distinct equally specific methods in one lexical family remain subject to the ordinary ambiguity rules.
+
+### Runtime logging
+
+The runtime supplies a symbolic procedure for log output, including warnings. It installs the standard stderr handler in the initial dynamic bindings, available from module initialization onward. A [fresh go process](#go-process-launch) starts with this default. An application can install a handler with `effect proc` for the ordinary dynamic extent of that installation. Exiting the scope restores the previous handler.
+
+The logging methods declare `throws IOException`. A handler can catch a failed write, report it through the standard handler, or let the exception reach its caller under the ordinary checked-exception rules. If a write succeeded only in part, the application decides whether to emit a second report. The same contract applies when the stderr write itself fails.
+
+For example, a handler can send an I/O failure report to stderr even while nested inside another application handler. In the following fragment, `@log` illustrates the logging symbol, the lexical import selects the runtime's standard family, and `report` is the prepared record.
+
+```cod
+{{
+    effect proc @log
+    perform @log(report)
+}}
+```
+
+The name-only installation selects the standard family in this scope. The `perform` calls that installation. On return or unwind, the application handler is current again. A rename alone preserves the selected symbol's identity. The [lexical and dynamic call rules](#lexical-selection-installation-and-invocation) determine which handler runs for a nested call.
+
+An opt-in [reuse traversal warning](RegionalOwnership.md#reuse-traversal-diagnostics) is one consumer. Verify default stderr delivery, a scoped replacement, explicit delegation back to stderr, and a checked I/O failure after partial output. The public symbol spelling, record fields and output format can be set with the first logging interface.
 
 ### Method registration and scoped installation
 

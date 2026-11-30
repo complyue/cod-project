@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 144 · Recorded: 2026-11-30 · Status: design draft with scoped confirmed requirements.
+Design revision: 145 · Recorded: 2026-11-30 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+At r145 [reuse traversal warnings](#reuse-traversal-diagnostics) use the [symbolic runtime logging contract](SymbolicDynamicScope.md#runtime-logging). The two r144 categories, default severity and completed-offer rules continue. [User decision](../CHANGELOG.md#h-runtime-logging-20261130)
 
 At r144 [reuse traversal diagnostics](#reuse-traversal-diagnostics) replace the r143 silent handling of repeated targets and cycles with two independent runtime checks. [D-14-REUSE-POLICY](DesignAuthorityRegistry.md#d-14-reuse-policy), P-795, uses the D-17 unchecked `Error` root. P-793/P-794 continue for policy authority, providers, entry preparation and overlapping extents. [User decision](../CHANGELOG.md#h-reuse-revisit-diagnostics-20261130)
 
@@ -768,9 +770,9 @@ Acceptance uses distinct page instances with the two concrete managers above, sh
 
 #### Reuse traversal diagnostics
 
-Classify the repeated edge by the state of its exact target in the current traversal. Both categories raise an unchecked runtime `Error` by default. Each category has an independent compile-time opt-in to emit a runtime warning when the program reaches that edge. With warning severity, report the occurrence, skip the repeated edge, and continue in field order. The target is neither traversed nor offered a second time. These settings belong to the compiled program and apply across concrete `Reuse` implementations. [Unchecked errors and catch](ExceptionControl.md#checked-exception-and-unchecked-error-roots)
+Classify the repeated edge by the state of its exact target in the current traversal. Both categories raise an unchecked runtime `Error` by default. Each category has an independent compile-time opt-in to emit a runtime warning when the program reaches that edge. With warning severity, deliver the occurrence through [runtime logging](SymbolicDynamicScope.md#runtime-logging). When reporting returns normally, skip the repeated edge and continue in field order. If reporting propagates `IOException`, apply ordinary abrupt traversal cleanup. Previously offered children stay offered and the unfinished parent stays unavailable. The target is neither traversed nor offered a second time. These settings belong to the compiled program and apply across concrete `Reuse` implementations. [Unchecked errors and catch](ExceptionControl.md#checked-exception-and-unchecked-error-roots)
 
-| Category | Example | Default error | With that category set to warning |
+| Category | Example | Default error | When the warning handler returns normally |
 | --- | --- | --- | --- |
 | Cycle through an active target | `A → B → A`, starting at A | Raise at the edge from B back to A. Both visits unwind with their extents still unavailable. | Warn at B's back edge, skip it and resume B. On normal completion, offer B and then A. |
 | Duplicate completed target | `Page.left` and `Page.right` both select the same buffer | The first visit offers the buffer. Raise at the second edge. The buffer stays offered and the page stays unavailable. | Warn at the second edge, skip it and finish the page. The buffer is offered once. |
