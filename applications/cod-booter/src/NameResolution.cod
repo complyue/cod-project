@@ -2466,6 +2466,10 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     return;
                 };
                 (ScopedProcedureDefinition) -> {
+                    if (!state.source_only && state.repeated) {
+                        reject_name(state, at, unsupported_scoped_procedure());
+                        return
+                    };
                     resolve_nested_callable(source, nodes, bindings, work, state, at, true);
                     return
                 };

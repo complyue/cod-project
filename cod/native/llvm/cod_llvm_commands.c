@@ -1043,6 +1043,10 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
                             LLVMVoidTypeInContext(state->session->context), &state->pointer, &allocations, 1);
       return true;
     }
+    case COD_LLVM_BORROW_WORD_SLOT:
+      if (a >= slots || b >= slots || a == b || state->slots[a] || current != state->entry) return false;
+      state->slots[a] = cod_llvm_read_address(state, b);
+      return true;
     case COD_LLVM_COPY:
     case COD_LLVM_ADDRESS:
     case COD_LLVM_LOAD_TARGET:

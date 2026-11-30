@@ -18,7 +18,7 @@ using "./ParserStorage.cod" ConstructionSyntax {
 };
 using "./ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, LocalPublication, EnumTypeDeclaration,
-    TypeSynonymDeclaration, AbstractTypeDeclaration, ReferenceSymbolDeclaration,
+    TypeSynonymDeclaration, AbstractTypeDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration,
     OtherDeclaration, GenericProductDeclaration, HandleTypeDeclaration, NamedRegion
 };
 using "./ParserStorage.cod" CallableSyntax { ModuleCallable, CProvider, CEntry };
@@ -188,7 +188,8 @@ func extended_declaration(nodes:const ExprNodes in N, revision:UInt64, used:UInt
     val reexport <- inspect_module_selection(nodes, revision, used, form, selected) == SelectionReady &&
         selected.mode == ReexportResource;
     if (emit_object && (shape == NominalRecord || shape == NativeRecord || shape == NominalSum || shape == ArrayTypeDeclaration || shape == NamedRegion ||
-        shape == AbstractTypeDeclaration || shape == ReferenceSymbolDeclaration || shape == LocalPublication ||
+        shape == AbstractTypeDeclaration || shape == ReferenceSymbolDeclaration || shape == ProcedureSymbolDeclaration ||
+        shape == LocalPublication ||
         shape == HandleTypeDeclaration || mode == ModuleCallable || mode == CProvider || reexport)) return false;
     return shape != OtherDeclaration || mode == CProvider || mode == CEntry || reexport || module_item_publication(nodes, used, item);
 }
@@ -290,9 +291,9 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                     if (mode == ExceptionLocal) return 28u8;
                     0u8
                 };
-                (ProcedureSymbol) -> { if (emit_object) { unsupported_procedure_symbol() } else { 0u8 } };
+                ProcedureSymbol -> 0u8;
                 ValueSymbol -> unsupported_module_declaration();
-                (ScopedProcedureDefinition) -> { if (emit_object) { unsupported_scoped_procedure() } else { 0u8 } };
+                ScopedProcedureDefinition -> 0u8;
                 (ProcedureActivation) -> { unsupported_scoped_procedure() };
                 RegionDefinition -> 0u8;
                 RegionConstruction -> 0u8;

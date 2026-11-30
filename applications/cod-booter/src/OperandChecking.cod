@@ -109,6 +109,7 @@ using "./NameResolution.cod" { c_operation, c_handle_type, handle_binding };
 using "./NameResolution.cod" {
     NameBindings, NameWork, enclosing_callable, builtin_u64, builtin_u32,
     builtin_void, builtin_bool, ordinary_selection, symbolic_selection, callable_binding, procedure_symbol_binding,
+    selected_scoped_handler,
     formal_binding, local_binding, loop_index, exception_binding, find_enum_member,
     record_type, find_record_field, has_exception_parent, builtin_string, builtin_c_string, builtin_u8, owner_binding,
     definition_name, transfer_name, record_initializer_label, array_type, here_receiver_binding, enum_value,
@@ -5720,7 +5721,7 @@ func check_symbolic_call(nodes:const ExprNodes in N, names:const NameBindings in
     where {const owner N, const owner B, const owner L, const owner E, owner F} {
     if (names[callee].kind == procedure_symbol_binding()) {
         val issue <- check_procedure_actuals(nodes, names, links, facts, at, names[callee].declaration, argument, used, revision);
-        if (issue == 0u8 && facts[at].kind != never_result()) {
+        if (issue == 0u8) {
             (facts[at].call_definition <- handler):void
         };
         return issue
@@ -9264,8 +9265,12 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
     val invocation <- inspect_invocation(nodes, revision, used, at, call);
     if (invocation == InvalidCallSyntax) return invalid_operand_tree();
-    if (invocation == EffectfulInvocation)
-        return check_symbolic_call(nodes, names, links, selected, facts, at, call.callee, call.arguments, symbolic_handler, used, revision);
+    if (invocation == EffectfulInvocation) {
+        val handler <- if (source_only) { symbolic_handler } else {
+            selected_scoped_handler(nodes, names, links, call.callee, used, revision)
+        };
+        return check_symbolic_call(nodes, names, links, selected, facts, at, call.callee, call.arguments, handler, used, revision)
+    };
     ref tail = make UInt64 { no_node() };
     if (block_tail(nodes, revision, used, at, tail)) {
         if (is_scope_block(nodes, at)) return check_scope_tail(facts, at, tail);
@@ -9869,7 +9874,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
                 !supported_transfer_signature(nodes, links, facts, at, tree.used, tree.revision))
                 return operand_problem(report, at, unsupported_transfer_signature());
         } else {
-            if (source_only && needs_signature_check(demand, at) &&
+            if (needs_signature_check(demand, at) &&
                 inspect_scoped_procedure(nodes, tree.revision, tree.used, at, handler)) {
                 check_scoped_operand_signature(nodes, names, links, facts, views, selected, cases,
                     report, at, tree.used, tree.revision, handler);

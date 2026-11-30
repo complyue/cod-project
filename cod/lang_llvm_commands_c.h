@@ -33,7 +33,7 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_BUILDER_CREATE, COD_LLVM_BUILDER_APPEND, COD_LLVM_TEXT_SLICE,
   COD_LLVM_REFERENCE_SYMBOL_ADDRESS, COD_LLVM_ARRAY_DATA,
   COD_LLVM_REGION_ACQUIRE, COD_LLVM_REGION_RESERVE, COD_LLVM_REGION_ADDRESS, COD_LLVM_REGION_RELEASE,
-  COD_LLVM_REGION_LOCATOR
+  COD_LLVM_REGION_LOCATOR, COD_LLVM_BORROW_WORD_SLOT
 } cod_llvm_command_kind;
 
 /* TEXT_ALLOCATE.d selects the input layout (0 for String, 1 for builder).
@@ -58,6 +58,9 @@ typedef enum cod_llvm_command_kind {
 /* REFERENCE_SYMBOL_ADDRESS writes the address of a private zero-initialized
    TLS pair to slot a. The defining module (b) and declaration (c) identify
    the symbol for the entire artifact. The words hold target and actual owner. */
+
+/* BORROW_WORD_SLOT binds a previously unused slot a to the live address in
+   slot b. The command belongs to the entry block, before any use of slot a. */
 
 /* DECLARE.d distinguishes an outlined here entry, whose first parameter is
    the address of a borrowed descriptor. HERE_ENTRY writes that outline's

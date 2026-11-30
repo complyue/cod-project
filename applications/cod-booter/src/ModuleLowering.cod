@@ -24,7 +24,7 @@ using "./ParserStorage.cod" ExprPayload {
     IntegerLiteral, NameReference, ArrayLength, Call, EmptyCall, ReturnValue, ReturnVoid, RangeLoop, Parenthesized, BooleanLiteral,
     ModuleSelection, BulkModuleSelection, DefaultPublicSet, CallableDefinition, CProviderDeclaration, HandleType, EnumDefinition, TypeSynonym,
     OwningHandleBinding, BorrowedHandleBinding,
-    RecordDefinition, GenericRecordDefinition, SumDefinition, ArrayDefinition, RegionDefinition, Publication, TextLiteral, NullLiteral,
+    RecordDefinition, GenericRecordDefinition, SumDefinition, ArrayDefinition, RegionDefinition, Publication, ProcedureSymbol, TextLiteral, NullLiteral,
     BlockSyntax, ScopeSyntax, DiscardedExpression, CheckedTypeAssertion, PredicateAssertion, ProtectedBlock, CaseExpression,
     BreakValue, BreakVoid, ContinueValue, ContinueVoid, CaseFallthrough, CaseFailure, RaiseValue, RaisePending, NamedThrow,
 };
@@ -105,6 +105,10 @@ using "./OperandChecking.cod" {
 using "./CompletionChecking.cod" {
     CompletionSites, can_continue, can_miss_return, skipped_operand
 };
+using "./ScopedObjectPlan.cod" {
+    ScopedObjectSites, ScopedCaptures, ScopedObjectSite, ScopedCapture,
+    ScopedObjectOperation { NoScopedOperation, ScopedHandler, ScopedBehave }, prepare_scoped_objects,
+};
 using "./ModuleExports.cod" {
     exception_root_identity, null_pointer_identity, missing_return_identity, unexpected_case_identity,
     out_of_memory_identity, region_capacity_identity, invalid_capacity_identity,
@@ -123,7 +127,7 @@ using "./NativeCommands.cod" {
     call_site, arithmetic_fault, slot, reservation_tag, allocate_words, offset_address, initialization_access,
     text_literal, text_size, text_byte, text_slice, text_contains_nul, text_allocate, text_release,
     create_builder, append_builder_piece,
-    lexical_extent, advance_words, reference_symbol_address, array_data,
+    lexical_extent, advance_words, reference_symbol_address, borrow_word_slot, array_data,
     region_acquire, region_reserve, region_address, region_release, region_locator,
     require_initialized_place, copy_completion, source_site, here_entry, invoke_here, pending_target, call_target,
     acquire_exception, exception_root, store_exception_field, load_exception_field, move_exception, release_exception,
@@ -232,6 +236,9 @@ data LoweringState {
     const ref aggregates:const ObjectAggregateSites,
     const ref exceptions:const ObjectExceptionSites,
     const ref references:const ReferenceSites,
+    const ref scoped:const ScopedObjectSites,
+    const ref captures:const ScopedCaptures,
+    module:UInt64,
     return_identity:UInt64,
     supplier_return:UInt64,
     supplier_call:UInt64,
@@ -3378,6 +3385,102 @@ func restore_references(code:NativeCommands in C, plan:NativePlan in P,
     }
 }
 
+func procedure_cell(code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R,
+    symbol_site:UInt64) -> UInt64 where {owner C, owner P, const owner R} {
+    val cell <- new_slot(plan);
+    command(code, plan, reference_symbol_address(), cell, state.module, symbol_site, 0u64);
+    return cell
+}
+
+func establish_scoped_handler(code:NativeCommands in C, plan:NativePlan in P,
+    state:const LoweringState in R, handler:UInt64, symbol_site:UInt64, installed:UInt64) -> void
+    where {owner C, owner P, const owner R} {
+    val frame <- new_slot(plan);
+    val count <- state.scoped[handler].captures;
+    emit(code, plan, allocate_words(), frame, if (count == 0u64) { 1u64 } else { count });
+    val capture <- state.scoped[handler].first_capture;
+    val address <- no_node();
+    for (index in 0u64 .. count) {
+        address <- new_slot(plan);
+        emit(code, plan, place_address(), address, state.captures[capture].word);
+        emit(code, plan, store_target(), descriptor_word(code, plan, frame, index), address);
+        (capture <- state.captures[capture].next):void
+    };
+    val cell <- procedure_cell(code, plan, state, symbol_site);
+    emit(code, plan, load_target(), slot(handler), cell);
+    emit(code, plan, store_target(), cell, frame);
+    emit(code, plan, word_constant(), installed, 1u64)
+}
+
+func open_effect_scope(code:NativeCommands in C, plan:NativePlan in P,
+    state:const LoweringState in R, scope:UInt64) -> void where {owner C, owner P, const owner R} {
+    open_reference_scope(code, plan, state, scope);
+    if (scope >= intrinsic (len)(state.scoped)) return;
+    val handler <- state.scoped[scope].first_restore;
+    for (unused in 0u64 .. state.syntax_used) {
+        if (handler == no_node()) return;
+        case state.scoped[handler].operation of {
+            ScopedHandler { val installed <-, } -> emit(code, plan, word_constant(), installed, 0u64);
+            _ -> { plan.diagnostic <- invalid_native_module(); return }
+        };
+        (handler <- state.scoped[handler].next_restore):void
+    }
+}
+
+func restore_effects(code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, scope:UInt64) -> void where {owner C, owner P, owner R} {
+    restore_references(code, plan, state, scope);
+    if (scope >= intrinsic (len)(state.scoped)) return;
+    val handler <- state.scoped[scope].first_restore;
+    val restore <- no_node();
+    val done <- no_node();
+    for (unused in 0u64 .. state.syntax_used) {
+        if (handler == no_node()) return;
+        case state.scoped[handler].operation of {
+            ScopedHandler { val symbol_site <-, val installed <-, } -> {
+                restore <- new_block(plan);
+                done <- new_block(plan);
+                command(code, plan, branch_equal(), installed, 0u64, done, restore);
+                position(code, plan, state, restore);
+                emit(code, plan, store_target(), procedure_cell(code, plan, state, symbol_site), slot(handler));
+                finish_block(code, plan, state, done);
+                position(code, plan, state, done)
+            };
+            _ -> { plan.diagnostic <- invalid_native_module(); return }
+        };
+        (handler <- state.scoped[handler].next_restore):void
+    }
+}
+
+func lower_scoped_behave(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    at:UInt64, handler:UInt64, first:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        owner C, owner P, owner R} {
+    val symbol_site <- case state.scoped[handler].operation of {
+        ScopedHandler { val symbol_site <-, } -> symbol_site;
+        _ -> no_node()
+    };
+    if (symbol_site == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+    val pinned <- new_slot(plan);
+    emit(code, plan, load_target(), pinned, procedure_cell(code, plan, state, symbol_site));
+    prepare_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, first);
+    if (!state.live || plan.diagnostic != 0u8) return;
+    emit(code, plan, pass_argument(), pinned, 0u64);
+    val argument <- first;
+    for (unused in 0u64 .. state.syntax_used) {
+        if (argument == no_node()) {
+            command(code, plan, invoke_function(), plan.function_base + handler, slot(at), call_category(), call_site());
+            propagate_invocation_failure(code, plan, state, slot(at), no_node());
+            return
+        };
+        emit(code, plan, pass_argument(), slot(argument), 0u64);
+        (argument <- links[argument].next):void
+    };
+    (plan.diagnostic <- invalid_native_module()):void
+}
+
 func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                       facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                       plan:NativePlan in P, state:LoweringState in R, at:UInt64, read_result:bool) -> void
@@ -3386,6 +3489,19 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (at >= state.syntax_used) { plan.diagnostic <- invalid_native_module(); return; };
     plan.node <- at;
     val cell <- no_node();
+    if (at < intrinsic (len)(state.scoped)) {
+        case state.scoped[at].operation of {
+            ScopedHandler { val symbol_site <-, val installed <-, } -> {
+                establish_scoped_handler(code, plan, state, at, symbol_site, installed);
+                return
+            };
+            ScopedBehave { val handler <-, val first <- first_argument, } -> {
+                lower_scoped_behave(nodes, names, links, interfaces, facts, sites, code, plan, state, at, handler, first);
+                return
+            };
+            _ -> {}
+        }
+    };
     if (at < intrinsic (len)(state.references)) {
         case state.references[at].operation of {
             ReadReferenceSymbol -> {
@@ -3561,6 +3677,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 DefaultPublicSet -> { return; };
                 BulkModuleSelection -> { return; };
                 (CallableDefinition) -> { return; };
+                ProcedureSymbol -> { return };
                 (CProviderDeclaration) -> { return; };
                 OwningHandleBinding { val initializer <-, } -> {
                     if (!published_syntax_id(nodes, state.syntax_revision, at, initializer)) {
@@ -3832,10 +3949,10 @@ func formal_count(links:const NameWork in L, facts:const OperandFacts in F, firs
 
 func receive_formals(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
                      code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R,
-                     first:UInt64, result_destination:UInt64) -> void
+                     first:UInt64, first_argument:UInt64, result_destination:UInt64) -> void
     where {const owner N, const owner L, const owner F, owner C, owner P, const owner R} {
     val formal <- first;
-    val index <- 0u64;
+    val index <- first_argument;
     val chain <- no_node();
     ref sites = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal; };
     val form <- OrdinaryFormal;
@@ -4070,7 +4187,7 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     val destination <- if (scalar_kind(facts[scope].kind)) { slot(scope) } else { no_node() };
     state.return_slot <- destination;
     state.local_return <- false;
-    open_reference_scope(code, plan, state, scope);
+    open_effect_scope(code, plan, state, scope);
     initialize_defer_flags(sites, code, plan, scope, syntax_len(nodes));
     initialize_guarded_locals(names, code, plan, scope);
     begin_lexical_owner(facts, code, plan, scope);
@@ -4081,7 +4198,7 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (state.live) { finish_block(code, plan, state, cleanup); } else {};
     position(code, plan, state, cleanup);
     drain_scope(nodes, names, links, interfaces, facts, sites, code, plan, state, scope);
-    restore_references(code, plan, state, scope);
+    restore_effects(code, plan, state, scope);
     release_lexical_owner(facts, code, plan, scope);
     val resumes <- normal || state.local_return;
     state.active_scope <- outer_scope;
@@ -4195,6 +4312,19 @@ func lower_generic_method(operations:const GenericBodyOperations in O,
     command(code, plan, return_outcome(), returned_word(), pending_category(), pending_site(), 0u64)
 }
 
+func receive_scoped_frame(code:NativeCommands in C, plan:NativePlan in P,
+    state:const LoweringState in R, handler:UInt64) -> void where {owner C, owner P, const owner R} {
+    val frame <- new_slot(plan);
+    emit(code, plan, receive_parameter(), frame, 0u64);
+    val capture <- state.scoped[handler].first_capture;
+    val address <- no_node();
+    for (index in 0u64 .. state.scoped[handler].captures) {
+        address <- descriptor_load(code, plan, frame, index);
+        emit(code, plan, borrow_word_slot(), state.captures[capture].word, address);
+        (capture <- state.captures[capture].next):void
+    }
+}
+
 func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                       facts:const OperandFacts in F, sites:const CompletionSites in S,
                       code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, scope:UInt64) -> void
@@ -4203,7 +4333,20 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
     val program <- scope == tree.root;
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     ref first = make UInt64 { no_node() };
-    if (!program && (inspect_callable(nodes, tree.revision, tree.used, scope, callable) != ModuleCallable ||
+    val is_handler <- false;
+    val result_kind <- facts[scope].kind;
+    if (scope < intrinsic (len)(state.scoped)) {
+        case state.scoped[scope].operation of {
+            ScopedHandler { val body <-, val parameter <- first_parameter, val result <-, } -> {
+                callable.body <- body;
+                first <- parameter;
+                result_kind <- result;
+                (is_handler <- true):void
+            };
+            _ -> {}
+        }
+    };
+    if (!program && !is_handler && (inspect_callable(nodes, tree.revision, tree.used, scope, callable) != ModuleCallable ||
         !callable_parameters(nodes, tree, callable.signature, first))) {
         plan.diagnostic <- invalid_native_module();
         return;
@@ -4217,21 +4360,23 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
     val return_ready <- if (check_return) { new_slot(plan) } else { no_node() };
     val result_layout <- sum_result_layout(state, scope);
     val result_destination <- if (result_layout == no_node()) { no_node() } else { new_slot(plan) };
-    val return_slot <- if (scalar_kind(facts[scope].kind) || facts[scope].kind == owned_region_value() ||
+    val return_slot <- if (scalar_kind(result_kind) || result_kind == owned_region_value() ||
         facts[scope].reception == borrowed_ref() || result_destination != no_node()) {
         returned_word()
     } else { no_node() };
     reset_activation(state, scope, cleanup, returned, return_slot, return_ready);
     start_activation(code, plan, state, entry);
     if (check_return) { emit(code, plan, word_constant(), return_ready, 0u64); } else {};
-    open_reference_scope(code, plan, state, scope);
+    open_effect_scope(code, plan, state, scope);
     initialize_defer_flags(sites, code, plan, scope, syntax_len(nodes));
     initialize_guarded_locals(names, code, plan, scope);
     begin_lexical_owner(facts, code, plan, scope);
     if (program) {
         lower_list(nodes, names, links, interfaces, facts, sites, code, plan, state, scope, ModuleSequence, no_node(), false);
     } else {
-        receive_formals(nodes, links, facts, code, plan, state, first, result_destination);
+        if (is_handler) { receive_scoped_frame(code, plan, state, scope) };
+        receive_formals(nodes, links, facts, code, plan, state, first,
+            if (is_handler) { 1u64 } else { 0u64 }, result_destination);
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, body);
     };
     if (plan.diagnostic != 0u8) return;
@@ -4247,7 +4392,7 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
     forward_return(code, plan, state, returned, cleanup, no_node(), return_ready);
     position(code, plan, state, cleanup);
     drain_scope(nodes, names, links, interfaces, facts, sites, code, plan, state, scope);
-    restore_references(code, plan, state, scope);
+    restore_effects(code, plan, state, scope);
     release_lexical_owner(facts, code, plan, scope);
     if (check_return) {
         val normal <- new_block(plan);
@@ -4480,7 +4625,8 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
                                 layouts:const AggregateFacts in V, c_layouts:const ABIStorageRows in Q,
                                 constructions:const ExceptionConstructionFacts in E, fields:const CaughtFieldUses in E,
                                 published:UInt64, local_types:const ModuleInterfaces in K,
-                                type_prefix:UInt64, module:UInt64, bodies:const GenericObjectBodies in G,
+                                type_prefix:UInt64, module:UInt64, first_scoped:UInt64,
+                                bodies:const GenericObjectBodies in G,
                                 operations:const GenericBodyOperations in G, generic_count:UInt64, operation_count:UInt64,
                                 ref var units:NativeUnitRows in G,
                                 ref var code:NativeCommands in C, ordinary_capacity:UInt64, plan:NativePlan in P, base:UInt64, entry:bool) -> bool
@@ -4596,12 +4742,35 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
             return false
         }
     };
+    val scoped_used <- if (first_scoped == no_node()) { 0u64 } else { (tree.used) };
+    if (scoped_used > 9223372036854775807u64) {
+        plan.node <- first_scoped;
+        plan.diagnostic <- native_command_capacity();
+        return false
+    };
+    ref scoped = make ScopedObjectSites(scoped_used, make ScopedObjectSite {
+        operation <- make NoScopedOperation {}; installation <- no_node();
+        first_restore <- no_node(); next_restore <- no_node(); first_capture <- no_node(); captures <- 0u64;
+        word_seen_by <- no_node(); owner_seen_by <- no_node()
+    });
+    ref captures = make ScopedCaptures(scoped_used * 2u64, make ScopedCapture { word <- 0u64; next <- no_node() });
+    if (first_scoped != no_node()) {
+        val scoped_problem <- prepare_scoped_objects(nodes, tree, names, links, facts, sites, scoped, captures);
+        if (scoped_problem != no_node()) {
+            plan.node <- scoped_problem;
+            plan.diagnostic <- native_unsupported();
+            return false
+        }
+    };
     const ref state = make LoweringState {
         adapters = adapters;
         here = here;
         aggregates = aggregates;
         exceptions = exceptions;
         references = references;
+        scoped = scoped;
+        captures = captures;
+        module <- module;
         return_identity <- no_node(); supplier_return <- no_node();
         supplier_call <- no_node(); descriptor <- no_node();
         syntax_revision <- tree.revision; syntax_used <- tree.used;
@@ -4679,6 +4848,14 @@ func write_checked_activations(nodes:const ExprNodes in N, tree:const ParseResul
     for (at in 0u64 .. tree.used) {
         plan.node <- at;
         if (!module_command_supported(names, sites, state.exceptions, at)) { plan.diagnostic <- native_unsupported(); return false; } else {};
+        if (at < intrinsic (len)(state.scoped)) {
+            case state.scoped[at].operation of {
+                ScopedHandler { val arity <-, } -> {
+                    command(code, plan, declare_function(), base + at, arity + 1u64, 0u64, 0u64)
+                };
+                _ -> {}
+            }
+        };
         if (plan.here_outcomes) {
             case state.here[at].operation of {
                 HereOutline { val offers <- offers, } -> {
@@ -4704,10 +4881,13 @@ func write_checked_activations(nodes:const ExprNodes in N, tree:const ParseResul
         } else {};
     };
     if (entry) { command(code, plan, declare_function(), base + tree.root, 0u64, 1u64, 0u64); };
+    val scoped_handler <- false;
     for (at in 0u64 .. tree.used) {
+        scoped_handler <- at < intrinsic (len)(state.scoped) &&
+            (case state.scoped[at].operation of { ScopedHandler -> true; _ -> false });
         if ((!names[at].object_body_deferred &&
              inspect_callable(nodes, tree.revision, tree.used, at, callable) == ModuleCallable) ||
-            (entry && at == tree.root)) {
+            (entry && at == tree.root) || scoped_handler) {
             lower_activation(nodes, tree, names, links, interfaces, facts, sites, code, plan, state, at);
             if (plan.diagnostic != 0u8) return false;
         } else {};

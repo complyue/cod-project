@@ -51,7 +51,8 @@ export proc write_bound_commands(nodes:const ExprNodes in N, bindings:const Name
         return false
     };
     if (!lower_native_module(nodes, report.frontend.tree, bindings, work, interfaces, facts, sites, views,
-        cases, layouts, c_layouts, constructions, fields, interface_count, local_types, type_prefix, module, bodies, operations, generic_count, operation_count, units,
+        cases, layouts, c_layouts, constructions, fields, interface_count, local_types, type_prefix,
+        module, report.first_scoped, bodies, operations, generic_count, operation_count, units,
         commands, ordinary_capacity, plan, base, entry)) return false;
     ref initialization = make InitializationResult { diagnostic <- 0u8; node <- no_node(); };
     if (!check_native_initialization(commands, plan, initialization)) {

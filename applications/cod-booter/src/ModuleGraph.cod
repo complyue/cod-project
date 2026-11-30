@@ -38,7 +38,7 @@ using "./ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCallablePromi
 using "./ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, EnumTypeDeclaration, TypeSynonymDeclaration,
     AbstractTypeDeclaration, GenericProductDeclaration, LocalPublication,
-    NativeSymbolDeclaration, ReferenceSymbolDeclaration, HandleTypeDeclaration, NamedRegion
+    NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration, HandleTypeDeclaration, NamedRegion
 };
 using "./ParserStorage.cod" AstSlot { Vacant };
 using "./ParserStorage.cod" { name_syntax, NameSyntax { SymbolicName } };
@@ -830,7 +830,8 @@ func library_declaration(nodes:const ExprNodes in N, tree:const ParseResult in T
     val shape <- inspect_declaration(nodes, tree.revision, tree.used, at, declaration);
     return shape == NominalRecord || shape == NativeRecord || shape == NominalSum || shape == ArrayTypeDeclaration ||
         shape == AbstractTypeDeclaration || shape == GenericProductDeclaration || shape == EnumTypeDeclaration ||
-        shape == TypeSynonymDeclaration || shape == ReferenceSymbolDeclaration || shape == LocalPublication ||
+        shape == TypeSynonymDeclaration || shape == ReferenceSymbolDeclaration || shape == ProcedureSymbolDeclaration ||
+        shape == LocalPublication ||
         shape == HandleTypeDeclaration || shape == NamedRegion
 }
 
@@ -872,7 +873,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
             progress[0u64].function_base + result.frontend.tree.used, result) &&
          analyze_bound_completion(nodes, names, work, facts, views, interfaces,
              imported_text_completion, sites, result));
-    if (checked && imported_text_completion) {
+    if (checked && (imported_text_completion || result.first_scoped != no_node())) {
         ref demand = make DeclarationDemands(0u64, make DeclarationDemand {
             scope <- no_node(); first_call <- no_node(); next_call <- no_node(); callee <- no_node();
             pending <- no_node(); receipt_pending <- no_node(); declared_failure <- no_node();
