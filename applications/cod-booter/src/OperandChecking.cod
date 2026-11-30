@@ -8178,6 +8178,7 @@ func prepare_object_generic_keys(products:const Products in M,
     val existing <- no_node();
     val member <- 0u64;
     val first <- 0u64;
+    val argument <- no_node();
     val size <- 0u64;
     for (call in 0u64 .. count) {
         bad <- requests[call].site;
@@ -8185,7 +8186,11 @@ func prepare_object_generic_keys(products:const Products in M,
         first <- requests[call].first;
         if (first == 0u64 || products[member].arity != 1u64) return no_node();
         key.interface_row <- first - 1u64;
-        key.argument <- arguments[products[member].arguments];
+        argument <- products[member].arguments;
+        key.argument.category <- arguments[argument].category;
+        key.argument.type_kind <- arguments[argument].type_kind;
+        key.argument.module <- arguments[argument].module;
+        key.argument.identity <- arguments[argument].identity;
         if (key.argument.category != ScalarType && key.argument.category != BitsNominal) return no_node();
         existing <- find_generic_method(entries, method_count, key);
         if (existing != no_node()) {
@@ -8196,7 +8201,11 @@ func prepare_object_generic_keys(products:const Products in M,
                 size <- requests[call].past - requests[call].body;
                 if (capacity >= no_node() - size || base >= no_node() - group) return no_node();
                 first_calls[group] <- call;
-                bodies[group].method.key <- key;
+                bodies[group].method.key.interface_row <- key.interface_row;
+                bodies[group].method.key.argument.category <- key.argument.category;
+                bodies[group].method.key.argument.type_kind <- key.argument.type_kind;
+                bodies[group].method.key.argument.module <- key.argument.module;
+                bodies[group].method.key.argument.identity <- key.argument.identity;
                 bodies[group].method.ordinal <- base + group;
                 counts.count <- group + 1u64;
                 (capacity <- capacity + size):void
@@ -8237,15 +8246,23 @@ proc finish_object_generic_calls(nodes:const ExprNodes in N, rows:const ModuleIn
         base, selected, first, bodies, counts, bad);
     if (capacity == no_node()) return operand_problem(report, bad, unsupported_generic_type());
     operations = make GenericBodyOperations(capacity, make NoGenericOperation {}) in P;
+    ref completed = make GenericBodyPlan {
+        allocation <- no_node(); first_operation <- 0u64; past_operation <- 0u64; formals <- 0u64; slots <- 0u64
+    };
     val request <- no_node();
     for (group in 0u64 .. counts.count) {
         request <- first[group];
         (bodies[group].valid <- plan_generic_field_body(rows, published, products, arguments, fields,
             work.requests[request].first, work.requests[request].body, work.requests[request].past, work.requests[request].member,
-            operations, counts.used, bodies[group].body)):void;
+            operations, counts.used, completed)):void;
         if (bodies[group].valid) {
-            counts.used <- bodies[group].body.past_operation;
-            (bodies[group].method.allocation <- bodies[group].body.allocation):void
+            counts.used <- completed.past_operation;
+            bodies[group].method.allocation <- completed.allocation;
+            bodies[group].body.allocation <- completed.allocation;
+            bodies[group].body.first_operation <- completed.first_operation;
+            bodies[group].body.past_operation <- completed.past_operation;
+            bodies[group].body.formals <- completed.formals;
+            (bodies[group].body.slots <- completed.slots):void
         }
     };
     return apply_prepared_generic_calls(nodes, work, entries, method_count, bodies, selected, facts, report)
