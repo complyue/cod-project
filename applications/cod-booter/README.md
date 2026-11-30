@@ -714,7 +714,9 @@ The source commands check local named region schemas with finite-bits roots. Thi
 
 The direct acquisition profile covers the production graph budget and root initializer in a local owning declaration. A seed-linked check confirms that insufficient capacity skips the initializers and that a later failing operand releases the unfinished region while preserving preceding effects.
 
-On the unchanged compiler entry both source commands now stop at the owning region result of `ObjectCompiler.fresh_graph`. Owning factory results, placement and field selection through the holder, and booter object lowering for named regions still require their own checks. Provider mode preserves both existing files at the factory diagnostic.
+Both source commands check the private `ObjectCompiler.fresh_graph` pattern. A niladic function declares one concrete local region schema and returns a fresh construction directly. Its body may prepare constant values before the return. The caller receives the same schema into a new owning local. The factory can appear after its callers in source. Cleanup registered with the factory itself stays outside this profile, as do discarded, forwarded and exported owning results.
+
+On the unchanged compiler entry both commands now reach the first `make SourceBytes(...) in graph` in `ObjectCompiler.check_graph`. Placement and root selection through the owning holder still need source checking. Named regions remain outside the booter’s object profile. Provider mode preserves both existing files at the placement diagnostic.
 
 ### Readonly queries
 

@@ -6032,7 +6032,8 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
     };
     for (at in 0u64 .. used) {
-        if (inspect_signature(nodes, revision, used, at, clause) == OwningRegionResultClause) {
+        if (inspect_signature(nodes, revision, used, at, clause) == OwningRegionResultClause &&
+            (emit_object || names[at].declaration >= used)) {
             reject_declaration(report, at, unsupported_owning_region_result());
             return false;
         };
@@ -6956,7 +6957,9 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                 (count <- stage_handle_interface(nodes, names, selected, work, contracts, count,
                                                  defining_module, names[at].declaration, used, revision)):void;
             } else {
-                ordinary <- form == ModuleCallable && kind == callable_binding() && names[at].declaration == at;
+                # Private owning results have no ordinary module interface.
+                ordinary <- form == ModuleCallable && kind == callable_binding() && names[at].declaration == at &&
+                    names[callable.signature].declaration != at;
                 if (ordinary &&
                     !find_signature_clause(nodes, revision, used, callable.signature,
                         ThrowsSignatureClause, failure)) return no_node();

@@ -24,7 +24,7 @@ using "./ParserStorage.cod" FormalMode {
     ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal, PlaceFormal, InitializingPlaceFormal,
 };
 using "./ParserStorage.cod" SignatureSyntax {
-    SignatureHead, ScopedProcedureHead, ValueResultClause, BorrowedResultClause, ThrowsSignatureClause
+    SignatureHead, ScopedProcedureHead, ValueResultClause, BorrowedResultClause, OwningRegionResultClause, ThrowsSignatureClause
 };
 using "./ParserStorage.cod" DeclarationSyntax { NominalRecord, EnumTypeDeclaration };
 using "./ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary, InvalidBinary };
@@ -139,7 +139,7 @@ using "./CaseSchemas.cod" {
         StoredArrayElementReference, BitsPlaceTransfer, SumValueResult,
         IndexedAggregateLoan, IndexedAggregateDestination, LexicalSumReference, LexicalProductReference, LexicalSumRebind,
         FreshSumInvocation, AggregateLoanInvocation, FreshSumArgument, BitsConstruction, BitsFieldInitializer,
-        DirectRegionAcquisition, RegionLocalAcquisition,
+        DirectRegionAcquisition, RegionLocalAcquisition, RegionFactory, RegionFactoryCall, RegionFactoryCallee,
         FixedReferenceRecordConstruction, ReferenceFieldInitializer, ScalarFieldInitializer,
         StoredProductReference, StoredProductAlias }
 }
@@ -276,6 +276,7 @@ export func source_builder_loan() -> UInt8 { return 19u8 }
 export func independent_sum_bits() -> UInt8 { return 20u8 }
 func independent_product_bits() -> UInt8 { return 21u8 }
 func generic_member_loan() -> UInt8 { return 22u8 }
+func owned_region_value() -> UInt8 { return 23u8 }
 func unproved_generic_body() -> UInt8 { return 167u8 }
 
 func nominal_source_loan(kind:UInt8) -> bool {
@@ -892,6 +893,19 @@ func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBinding
                     }
                 }
             };
+        };
+        if (shape == OwningRegionResultClause) {
+            if (!source_only || definition >= intrinsic (len)(cases)) {
+                report.node <- clause;
+                report.diagnostic <- unproved_result_contract();
+                return
+            };
+            case cases[definition] of {
+                RegionFactory { val schema <-, } -> {
+                    set_fact(facts, definition, owned_region_value(), 0u8, no_node(), schema, 0u8)
+                };
+                _ -> { (report.diagnostic <- unproved_result_contract()):void }
+            }
         };
         if (shape == BorrowedResultClause) {
             (report.diagnostic <- check_borrowed_result(nodes, names, facts, definition, clause, signature, revision, used)):void;
@@ -6425,6 +6439,11 @@ func validate_return(nodes:const ExprNodes in N, names:const NameBindings in B, 
         return 0u8;
     } else {};
     if (value == no_node()) return wrong_return_type();
+    if (facts[result_site].kind == owned_region_value()) {
+        return if (facts[value].kind == owned_region_value() && facts[value].identity == facts[result_site].identity) {
+            0u8
+        } else { wrong_return_type() }
+    };
     if (facts[result_site].kind == independent_sum_bits()) {
         return if (facts[value].kind == independent_sum_bits() && facts[value].reception == independent_value() &&
             facts[value].identity == facts[result_site].identity && facts[value].identity_module == facts[result_site].identity_module) {
@@ -7248,7 +7267,7 @@ func check_bits_construction(facts:OperandFacts in F, links:const NameWork in L,
         if (item == no_node()) {
             if (type.kind == named_region_schema()) {
                 if (ready != count) return missing_region_initializer();
-                set_result(facts, at, void_result());
+                set_fact(facts, at, owned_region_value(), 0u8, no_node(), type.identity, 0u8);
                 return 0u8
             };
             if (ready != count) return missing_product_initializer();
@@ -8008,7 +8027,20 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             };
             RegionLocalAcquisition { val input <-, } -> {
                 if (!source_only || input >= at) return unsupported_named_region();
-                set_result(facts, at, facts[input].kind);
+                if (facts[input].kind == never_result()) {
+                    set_result(facts, at, never_result());
+                    return 0u8
+                };
+                if (facts[input].kind != owned_region_value()) return unsupported_named_region();
+                only_void(facts, at);
+                return 0u8
+            };
+            RegionFactoryCallee -> { return 0u8 };
+            RegionFactoryCall { val definition <-, } -> {
+                if (!source_only || definition >= used || facts[definition].kind != owned_region_value())
+                    return unproved_result_contract();
+                set_fact(facts, at, owned_region_value(), 0u8, no_node(), facts[definition].identity, 0u8);
+                facts[at].call_definition <- definition;
                 return 0u8
             };
             IndexedCaseSubject {

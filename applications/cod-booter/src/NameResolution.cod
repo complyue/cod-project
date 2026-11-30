@@ -42,7 +42,7 @@ using "./ParserStorage.cod" CallableSyntax {
 };
 using "./ParserStorage.cod" SignatureSyntax {
     SignatureHead, ValueResultClause, BorrowedResultClause, ExceptionResultClause, ThrowsSignatureClause,
-    TypeSignatureClause, OwnerSignatureClause, InvalidSignature, OtherSignatureSyntax, PointerResultClause,
+    TypeSignatureClause, OwnerSignatureClause, InvalidSignature, OtherSignatureSyntax, PointerResultClause, OwningRegionResultClause,
 };
 using "./ParserStorage.cod" BindingSyntax { InvalidBindingSyntax, TypedBinding };
 using "./ParserStorage.cod" FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal,
@@ -70,7 +70,7 @@ using "./ParserStorage.cod" HereSyntax { HereReady };
 using "./ParserStorage.cod" NameSyntax { NotAName, OrdinaryName, SymbolicName };
 using "./ParserStorage.cod" {
     ExprNodes, NodeId, len as syntax_len, DeclarationSites, inspect_declaration, CallableSites, inspect_callable,
-    SignatureSites, inspect_signature, find_signature_clause, explicit_value_result_type, ModuleSelectionSites,
+    SignatureSites, inspect_signature, find_signature_clause, signature_formals, explicit_value_result_type, ModuleSelectionSites,
         inspect_module_selection,
     DeclarationSyntax, formal_variadic_at,
     BindingSites, inspect_binding, inspect_type_annotation, FormalSites, inspect_formal, formal_binding_is_fixed, is_scope_block,
@@ -1578,6 +1578,24 @@ func resolve_region_schema(source:const SourceBytes in S, nodes:const ExprNodes 
     remember(bindings, name, bindings[found].declaration, named_region_schema())
 }
 
+func resolve_region_acquisition(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, work:NameWork in W, state:NameState in R, input:UInt64,
+    schema:UInt64, acquisition:const RegionConstructionSites in A) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R, const owner A} {
+    resolve_region_schema(source, nodes, bindings, work, state, acquisition.schema);
+    if (state.diagnostic != 0u8) return;
+    if (bindings[schema].declaration != bindings[acquisition.schema].declaration) {
+        reject_name(state, acquisition.schema, unsupported_named_region());
+        return
+    };
+    bindings[input].scope <- state.scope_node;
+    bindings[input].finalizer <- state.finalizer;
+    work[input].effect_prefix <- state.effect_prefix;
+    resolve_expression(source, nodes, bindings, work, state, acquisition.capacity);
+    if (state.diagnostic != 0u8) return;
+    resolve_record_initializer(source, nodes, bindings, work, state, acquisition.initializers, true)
+}
+
 func resolve_region_local(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:NameBindings in B, work:NameWork in W, state:NameState in R, at:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
@@ -1585,27 +1603,27 @@ func resolve_region_local(source:const SourceBytes in S, nodes:const ExprNodes i
     ref holder = make RegionBindingSites {
         name <- no_node(); schema <- no_node(); input <- no_node(); readonly <- false; transfer_at <- 0u64;
     };
-    ref acquisition = make RegionConstructionSites {
-        schema <- no_node(); capacity <- no_node(); initializers <- no_node(); capacity_at <- 0u64;
-    };
     if (state.repeated || !inspect_region_binding(nodes,
-        state.syntax_revision, state.syntax_used, at, holder) ||
-        !inspect_region_construction(nodes, state.syntax_revision, state.syntax_used, holder.input, acquisition)) {
+        state.syntax_revision, state.syntax_used, at, holder)) {
         reject_name(state, at, unsupported_named_region());
         return
     };
     resolve_region_schema(source, nodes, bindings, work, state, holder.schema);
     if (state.diagnostic != 0u8) return;
-    resolve_region_schema(source, nodes, bindings, work, state, acquisition.schema);
-    if (state.diagnostic != 0u8) return;
-    if (bindings[holder.schema].declaration != bindings[acquisition.schema].declaration) {
-        reject_name(state, acquisition.schema, unsupported_named_region());
-        return
+    ref acquisition = make RegionConstructionSites {
+        schema <- no_node(); capacity <- no_node(); initializers <- no_node(); capacity_at <- 0u64;
     };
-    resolve_expression(source, nodes, bindings, work, state, acquisition.capacity);
-    if (state.diagnostic != 0u8) return;
-    bindings[holder.input].scope <- state.scope_node;
-    resolve_record_initializer(source, nodes, bindings, work, state, acquisition.initializers, true);
+    if (inspect_region_construction(nodes, state.syntax_revision, state.syntax_used, holder.input, acquisition)) {
+        resolve_region_acquisition(source, nodes, bindings, work, state, holder.input, holder.schema, acquisition)
+    } else {
+        ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+        if (direct_invocation(nodes, state.syntax_revision, state.syntax_used, holder.input, call) != DirectInvocationReady ||
+            call.arguments != no_node()) {
+            reject_name(state, holder.input, unsupported_named_region());
+            return
+        };
+        resolve_expression(source, nodes, bindings, work, state, holder.input)
+    };
     if (state.diagnostic != 0u8) return;
     declare_name(source, nodes, bindings, work, state, holder.name, at, owned_region_binding(), duplicate_binding())
 }
@@ -2331,10 +2349,24 @@ func resolve_return_operand(source:const SourceBytes in S, nodes:const ExprNodes
     val previous_input <- state.inline_field_input;
     if (state.source_only) {
         ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
-        if (inspect_callable(nodes, state.syntax_revision, state.syntax_used, state.scope_node, callable) == ModuleCallable &&
-            !callable.function_form &&
-            local_sum_value_type(nodes, bindings, callable.signature, state.syntax_revision, state.syntax_used) != no_node()) {
-            (state.inline_field_input <- operand):void
+        if (inspect_callable(nodes, state.syntax_revision, state.syntax_used, state.scope_node, callable) == ModuleCallable) {
+            if (bindings[callable.signature].declaration == state.scope_node) {
+                ref result = make SignatureSites {
+                    previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
+                };
+                ref acquisition = make RegionConstructionSites {
+                    schema <- no_node(); capacity <- no_node(); initializers <- no_node(); capacity_at <- 0u64;
+                };
+                if (inspect_signature(nodes, state.syntax_revision, state.syntax_used, callable.signature, result) == OwningRegionResultClause &&
+                    inspect_region_construction(nodes, state.syntax_revision, state.syntax_used, operand, acquisition)) {
+                    resolve_region_acquisition(source, nodes, bindings, work, state, operand, result.annotation, acquisition);
+                    return
+                }
+            };
+            if (!callable.function_form &&
+                local_sum_value_type(nodes, bindings, callable.signature, state.syntax_revision, state.syntax_used) != no_node()) {
+                (state.inline_field_input <- operand):void
+            }
         }
     };
     resolve_expression(source, nodes, bindings, work, state, operand);
@@ -3144,6 +3176,7 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
     where {const owner S, const owner N, owner B, const owner E, const owner C, owner W, owner R, const owner I} {
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
     ref sites = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
+    ref result = make UInt64 { no_node() };
     val item <- first;
     val form <- no_node();
     val name <- no_node();
@@ -3161,6 +3194,12 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
         };
         form <- entry.item;
         if (inspect_callable(nodes, state.syntax_revision, state.syntax_used, form, sites) == ModuleCallable) {
+            if (module_item_publication(nodes, state.syntax_used, item) &&
+                find_signature_clause(nodes, state.syntax_revision, state.syntax_used, sites.signature,
+                    OwningRegionResultClause, result) && result != no_node()) {
+                reject_name(state, result, unsupported_named_region());
+                return
+            };
             name <- signature_name(nodes, state.syntax_revision, state.syntax_used, sites.signature);
             if (name == no_node()) { reject_name(state, form, invalid_module_tree()); return; };
             found <- lookup(source, nodes, work, name, 0u64, state.used);
@@ -3291,7 +3330,12 @@ func register_c_callable(source:const SourceBytes in S, nodes:const ExprNodes in
         if (find_signature_clause(nodes, state.syntax_revision, state.syntax_used, signature, PointerResultClause, result) &&
             result != no_node()) {
             reject_name(state, result, unsupported_pointer_result())
-        } else { reject_name(state, form, invalid_module_tree()) };
+        } else {
+            if (find_signature_clause(nodes, state.syntax_revision, state.syntax_used, signature,
+                OwningRegionResultClause, result) && result != no_node()) {
+                reject_name(state, result, unsupported_named_region())
+            } else { reject_name(state, form, invalid_module_tree()) }
+        };
         return;
     };
     if (provider && result == no_node()) {
@@ -3381,6 +3425,27 @@ func register_constraints(source:const SourceBytes in S, nodes:const ExprNodes i
     return type_parameters
 }
 
+func bind_private_region_result(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, work:const NameWork in W, state:NameState in R,
+    clause:UInt64, signature:const SignatureSites in H) -> void
+    where {const owner S, const owner N, owner B, const owner W, owner R, const owner H} {
+    val definition <- state.scope_node;
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    ref parameter = make UInt64 { no_node() };
+    if (!state.source_only || signature.annotation == no_node() || signature.readonly ||
+        inspect_callable(nodes, state.syntax_revision, state.syntax_used, definition, callable) != ModuleCallable ||
+        !callable.function_form || callable.signature != clause ||
+        bindings[definition].declaration != definition || work[definition].next_method != no_node() ||
+        !signature_formals(nodes, state.syntax_revision, state.syntax_used, clause, parameter) ||
+        parameter != no_node()) {
+        reject_name(state, clause, unsupported_named_region());
+        return
+    };
+    resolve_region_schema(source, nodes, bindings, work, state, signature.annotation);
+    # Publish the association with this definition only after binding the schema.
+    if (state.diagnostic == 0u8) { (bindings[clause].declaration <- definition):void }
+}
+
 func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                           work:const NameWork in W, state:NameState in R, head:UInt64) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
@@ -3401,6 +3466,10 @@ func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes i
                 (bindings[state.generic_method].kind <- generic_method_binding()):void
             };
             (bindings[clause].kind <- generic_method_binding()):void
+        };
+        if (shape == OwningRegionResultClause) {
+            bind_private_region_result(source, nodes, bindings, work, state, clause, signature);
+            return
         };
         if (shape == ValueResultClause || shape == BorrowedResultClause || shape == PointerResultClause ||
             shape == ThrowsSignatureClause || shape == ExceptionResultClause) {

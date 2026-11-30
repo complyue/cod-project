@@ -30,7 +30,7 @@ using "./ModuleExportStorage.cod" { ModuleInterfaces, sum_type, enum_type };
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./ModuleExportStorage.cod" ArrayReadCompletion { NoArrayRead };
 using "./CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { CaseFieldReceipt, CaseProductField, InlineProductFormal, ArrayFieldRecordFormal, InlineProductField, BitsConstruction, BitsPlaceTransfer, IndexedAggregateDestination, IndexedAggregateLoan, LexicalProductReference, LexicalSumReference, FreshSumInvocation, AggregateLoanInvocation, ImportedFreshSumInvocation, SumValueResult } };
-using "./CaseSchemas.cod" ConstructorCaseFact { DirectRegionAcquisition };
+using "./CaseSchemas.cod" ConstructorCaseFact { DirectRegionAcquisition, RegionFactoryCall };
 
 export data DeclarationDemand {
     scope:UInt64,
@@ -632,6 +632,7 @@ export func discover_declaration_demand(
                         (case cases[receiver] of { InlineProductField -> true; _ -> false });
                     LexicalSumReference -> true;
                     DirectRegionAcquisition -> true;
+                    RegionFactoryCall -> true;
                     ImportedFreshSumInvocation -> true;
                     _ -> false
                 });

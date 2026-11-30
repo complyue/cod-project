@@ -300,7 +300,11 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                     0u8
                 };
                 (RegionConstruction) -> { if (emit_object) { unsupported_named_region() } else { 0u8 } };
-                (OwningRegionResult) -> { unsupported_owning_region_result() };
+                (OwningRegionResult) -> {
+                    if (emit_object) return unsupported_owning_region_result();
+                    requires_operand_checks <- true;
+                    0u8
+                };
                 BareReferenceBinding -> unsupported_reference_group();
                 ReferenceBindingGroup -> unsupported_reference_group();
                 InitializeReservation -> unsupported_reserved_initializer();
