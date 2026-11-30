@@ -31,7 +31,7 @@ export data HereObjectOperation =
     HereOperand { value:UInt64, descriptor:bool, } |
     HereOutline { body:UInt64, first_offer:UInt64, offers:UInt64, full_scope:bool, result:UInt8, } |
     HereWrappedLaunch { call:UInt64, } |
-    HereCaptureUse { place:UInt64, offset:UInt64, };
+    HereCaptureUse { place:UInt64, offset:UInt64, requires_binding:bool, };
 export data HereObjectSite {
     operation:HereObjectOperation,
     next:UInt64,
@@ -146,6 +146,7 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
     val wrapper <- no_node();
     val deferred <- false;
     val imported <- false;
+    val requires_binding <- false;
     val allocation_owner <- no_node();
     ref trailing_sites = make HereArgumentMap(used, no_node());
 
@@ -250,11 +251,15 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                                 trailing_sites[call] != no_node() && here[trailing_sites[call]].next == outline;
                             _ -> false
                         })) {
-                        if (names[place].guarded_local != 0u8 || facts[place].reservation != no_node() ||
+                        if (facts[place].reservation != no_node() ||
                             !capturable_place(nodes, facts, used, place, binding, imported))
                             return at;
+                        requires_binding <- names[place].guarded_local != 0u8;
+                        if (requires_binding && (!imported || facts[place].kind != source_array_loan())) return at;
                         offset <- 3u64 + here[outline].captures;
-                        here[at].operation <- make HereCaptureUse { place <- place; offset <- offset };
+                        here[at].operation <- make HereCaptureUse {
+                            place <- place; offset <- offset; requires_binding <- requires_binding
+                        };
                         here[at].next <- here[outline].first_capture;
                         here[outline].first_capture <- at;
                         (here[outline].captures <- here[outline].captures + 1u64):void;

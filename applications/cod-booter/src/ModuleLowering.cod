@@ -786,7 +786,10 @@ func supplied_descriptor(code:NativeCommands in C, plan:NativePlan in P,
     val pointer <- no_node();
     for (unused in 0u64 .. state.here[outline].captures) {
         case state.here[use].operation of {
-            HereCaptureUse { val place <- place, val offset <- offset, } -> {
+            HereCaptureUse { val place <-, val offset <-, val requires_binding <-, } -> {
+                if (requires_binding) {
+                    storage_operation(code, plan, use_local(), 0u64, 0u64, place, use)
+                };
                 pointer <- new_slot(plan);
                 emit(code, plan, place_address(), pointer, slot(place));
                 emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, offset), pointer);
