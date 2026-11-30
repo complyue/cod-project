@@ -720,7 +720,7 @@ The workspace contracts for `CaseSchemas.prepare_constructor_cases` and `Declara
 
 The source commands apply a completed workspace interface to the `collect_here_objects` call in `ModuleLowering`. It borrows the parse result and the readonly syntax and checking tables, writes the initialized `HereObjectSites` table, and returns an independent `UInt64`. The defining visit checks the body and entered dependencies before publishing, including the bounds and lexical allocation outcomes. Callers prepare their own loans under the actual owners and distinguish failures in operand preparation from failures after entry.
 
-Both source commands check `ModuleCompiler`'s calls to `analyze_bound_operands` and `analyze_bound_completion` using completed workspace interfaces. The first call takes writable `OperandFacts` and `CallOwners` tables. When it returns true, the second call borrows `OperandFacts` readonly and takes a writable `CompletionSites` table. Both can update the initialized diagnostic record.
+The module graph checks operands into writable `OperandFacts` and `CallOwners` tables. `analyze_bound_declaration_completion` then borrows the checked operands readonly, consumes the applicable text and exception facts, and writes `CompletionSites`. The source and object commands share that completion interface.
 
 The completed `ModuleCompiler.compile_bound_commands` interface also covers the readonly `SuppliedViews` loan, four initialized writable tables and two initialized writable records. It preserves each formal's nominal type and owner role through source-preserving renames. The defining visit checks lowering and command initialization before publishing the interface.
 
