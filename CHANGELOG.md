@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Treat line comments as whitespace between tokens
+
+<a id="h-comments-as-whitespace-20261130"></a>
+**H-COMMENTS-AS-WHITESPACE-20261130.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) proposed “按注释作为whitespace的规则” for the [type bracket example](https://github.com/complyue/cod-project/blob/f89f1ffe5c89ebbe4761ea7e69c577ae4ddeb806/design/DomainLanguageDesign.md#brackets-in-generic-type-heads). [D-10 r295→296](design/SymbolicDynamicScope.md#semicolon-omission-and-syntax-ux) states the general token-gap rule. P-570–P-572 and the earlier [newline decision](#h-newline-and-long-text-20261123) continue. Source locations, literal contents and operator spellings retain their existing meaning.
+
 ## 2026-11-30 — Parse type arguments inside postfix expression annotations
 
 <a id="h-postfix-type-brackets-20261130"></a>
