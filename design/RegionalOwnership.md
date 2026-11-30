@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 142 · Recorded: 2026-11-30 · Status: design draft with scoped confirmed requirements.
+Design revision: 143 · Recorded: 2026-11-30 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+At r143 [intrinsic field selection for reuse](#intrinsic-field-selection-for-reuse) separates the field policy from the concrete storage manager under [D-14-REUSE-POLICY](DesignAuthorityRegistry.md#d-14-reuse-policy), P-793/P-794. The r142 owner, fit, initialization and destructive access rules continue. [User decision](../CHANGELOG.md#h-intrinsic-reuse-policy-20261130)
 
 At r142 [fitting and reusing storage](#fitting-and-reusing-storage) covers lexical and regional extents. [D-14-STORAGE-REUSE](DesignAuthorityRegistry.md#d-14-storage-reuse), P-791/P-792, extends the r141 typed-slot example to destructive reuse. The sole outlives check in P-162 and the ordinary owner, access and relocation rules continue. [User decision](../CHANGELOG.md#h-destructive-storage-reuse-20261130)
 
@@ -736,6 +738,31 @@ Erasing an ordinary ref or ptr to `ptr p:void` preserves nullness, access, the a
 On a miss the library can use ordinary `make`. On a hit the caller is responsible for [initialization in the fitted storage](ConstructionAndAcquisition.md#initialization-in-reused-storage). Recording a spare in separate metadata, or checking its fit, leaves the current object in place. Once destructive reuse begins, reading or writing the displaced object through an old typed reference is **author-responsibility undefined behavior**. If a free list overwrites the object header with its own link, that write already repurposes the storage, even if the next allocation comes later. Keeping the reference does not itself perform such an access. CoD requires no per-item owner, generation check or scan for older references.
 
 For example, an old `SourceBytes` loan can observe a later byte write while the same array remains in place. If the library constructs a `Visits` array over that storage, it may expose the initialized `Visits` on success. Access through the displaced `SourceBytes` loan then has undefined behavior. Acceptance checks the failed fit with the old array still usable and the successful placement through the new type. Assign no expected value to a stale read. A container must also honor its public guarantees, including the detached slot returned by deque pop. [Container pointer results](CollectionsAndBuiltinContainers.md#container-pointer-results)
+
+### Intrinsic field selection for reuse
+
+CoD provides the nominal abstract type `Reuse` and the field declaration `reuse Page { bytes }`. Library types such as `LinkedReuse` or `SizeClassReuse` declare conformance to `Reuse` and own their concrete representation. The caller constructs a concrete manager in the appropriate lexical scope or region.
+
+```cod
+array PageBytes[UInt64]:UInt8
+data Dictionary { version:UInt64, }
+data Page {
+    ref bytes:PageBytes,
+    ref dictionary:Dictionary,
+    checksum:UInt64,
+}
+reuse Page { bytes }
+```
+
+Given `pool.spare(page)`, follow `page.bytes`, leave the dictionary target alone, then register the page's own extent when the traversal of its selected fields completes normally. The inline checksum is already part of the page. A leaf receives shallow reuse. A null selected pointer has no child target. An object whose fields are all omitted still offers its own extent. The container author lists fields. The common operation registers the object's storage.
+
+The application entry selects one intrinsic `@reuse` policy family. The item's concrete nominal identity determines its field policy. An erased storage extent retains the owner and access established at the typed selection. The call carries the actual manager and item with their same-owner relationship. The manager class or instance can change bookkeeping, allocation and fit strategy. Neither changes the field list. A named policy has no runtime installation step for the application author. See [entry preparation](AheadOfTimeExecutionPreparation.md#entry-installation-and-unused-dependency-code).
+
+Track a reached target before descending. Two selected refs to the same target offer its extent once in a traversal. A back edge to an active target terminates that path. On abrupt completion, clear the active mark for the parent. Previously completed children stay offered and the unfinished parent stays unavailable. These observable requirements leave the bookkeeping representation and provider method names to their own design. [Reference identity](RegionalAndLexicalStorageRefactor.md#reference-identity-and-the-is-operator) · [Container guarantees](CollectionsAndBuiltinContainers.md#container-pointer-results)
+
+Two integration choices are under review: where an author can declare a policy for a foreign nominal type, and how to handle distinct selected targets with overlapping byte extents. An array and its first element can overlap while comparing distinct under `is`. Exact-target deduplication alone cannot resolve that case.
+
+Acceptance uses distinct page instances with the two concrete managers above, shared and cyclic targets, and a child failure after a previous child completed. Both providers must observe the same eligible extents. A provider that writes free-list metadata over the old object starts [destructive reuse](#fitting-and-reusing-storage) at that write. The public detached slot of a deque continues to obey its lifetime and shallow stability contract.
 
 ### Owner-bearing types are intrinsic
 
