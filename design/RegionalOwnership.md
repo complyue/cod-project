@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 143 · Recorded: 2026-11-30 · Status: design draft with scoped confirmed requirements.
+Design revision: 144 · Recorded: 2026-11-30 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+At r144 [reuse traversal diagnostics](#reuse-traversal-diagnostics) replace the r143 silent handling of repeated targets and cycles with two independent runtime checks. [D-14-REUSE-POLICY](DesignAuthorityRegistry.md#d-14-reuse-policy), P-795, uses the D-17 unchecked `Error` root. P-793/P-794 continue for policy authority, providers, entry preparation and overlapping extents. [User decision](../CHANGELOG.md#h-reuse-revisit-diagnostics-20261130)
 
 At r143 [intrinsic field selection for reuse](#intrinsic-field-selection-for-reuse) separates the field policy from the concrete storage manager under [D-14-REUSE-POLICY](DesignAuthorityRegistry.md#d-14-reuse-policy), P-793/P-794. The r142 owner, fit, initialization and destructive access rules continue. [User decision](../CHANGELOG.md#h-intrinsic-reuse-policy-20261130)
 
@@ -758,11 +760,22 @@ Given `pool.spare(page)`, follow `page.bytes`, leave the dictionary target alone
 
 The application entry selects one intrinsic `@reuse` policy family. The item's concrete nominal identity determines its field policy. An erased storage extent retains the owner and access established at the typed selection. The call carries the actual manager and item with their same-owner relationship. The manager class or instance can change bookkeeping, allocation and fit strategy. Neither changes the field list. A named policy has no runtime installation step for the application author. See [entry preparation](AheadOfTimeExecutionPreparation.md#entry-installation-and-unused-dependency-code).
 
-Visit selected fields in their written order. Track a reached target before descending. Two selected refs to the same target offer its extent once in a traversal. A back edge to an active target terminates that path. On abrupt completion, clear the active mark for the parent. Previously completed children stay offered and the unfinished parent stays unavailable. These observable requirements leave the bookkeeping representation and provider method names to their own design. [Reference identity](RegionalAndLexicalStorageRefactor.md#reference-identity-and-the-is-operator) · [Container guarantees](CollectionsAndBuiltinContainers.md#container-pointer-results)
+Visit selected fields in their written order. Track a reached target before descending and mark it complete when its extent has been offered. A second visit in the same traversal triggers a [reuse traversal diagnostic](#reuse-traversal-diagnostics). On abrupt completion, clear the active marks as unfinished visits unwind. Previously completed children stay offered and the unfinished parent stays unavailable. [Reference identity](RegionalAndLexicalStorageRefactor.md#reference-identity-and-the-is-operator) · [Container guarantees](CollectionsAndBuiltinContainers.md#container-pointer-results)
 
-**Distinct extents must be disjoint.** An array and its first element are distinct targets under `is` even though their bytes overlap. If a field policy offers both extents, its execution has undefined behavior attributable solely to the type author. The same rule applies when one extent is reached through several levels of field selection. Merely storing two such references is valid. A concrete `Reuse` implementation has no duty to detect or prevent an overlapping offer. Exact duplicate targets and cycles retain the once-per-traversal behavior above.
+**Distinct extents must be disjoint.** An array and its first element are distinct targets under `is` even though their bytes overlap. If a field policy offers both extents, its execution has undefined behavior attributable solely to the type author. The same rule applies when one extent is reached through several levels of field selection. Merely storing two such references is valid. A concrete `Reuse` implementation has no duty to detect or prevent an overlapping offer. The traversal diagnoses exact repeats and cycles by target identity. Neither diagnostic requires searching for overlapping byte ranges.
 
-Acceptance uses distinct page instances with the two concrete managers above, shared and cyclic targets, and a child failure after a previous child completed. Both providers must observe the same eligible extents. Verify that a policy survives a renamed import, a type without a policy stays shallow, and a foreign declaration for either type rejects. An overlapping offer has no prescribed runtime result or required diagnostic. A provider that writes free-list metadata over the old object starts [destructive reuse](#fitting-and-reusing-storage) at that write. The public detached slot of a deque continues to obey its lifetime and shallow stability contract.
+Acceptance uses distinct page instances with the two concrete managers above, shared and cyclic targets, and a child failure after a previous child completed. Both providers must observe the same traversal outcome and the same completed offers under the selected diagnostic settings. Verify that a policy survives a renamed import, a type without a policy stays shallow, and a foreign declaration for either type rejects. An overlapping offer has no prescribed runtime result or required diagnostic. A provider that writes free-list metadata over the old object starts [destructive reuse](#fitting-and-reusing-storage) at that write. The public detached slot of a deque continues to obey its lifetime and shallow stability contract.
+
+#### Reuse traversal diagnostics
+
+Classify the repeated edge by the state of its exact target in the current traversal. Both categories raise an unchecked runtime `Error` by default. Each category has an independent compile-time opt-in to emit a runtime warning when the program reaches that edge. With warning severity, report the occurrence, skip the repeated edge, and continue in field order. The target is neither traversed nor offered a second time. These settings belong to the compiled program and apply across concrete `Reuse` implementations. [Unchecked errors and catch](ExceptionControl.md#checked-exception-and-unchecked-error-roots)
+
+| Category | Example | Default error | With that category set to warning |
+| --- | --- | --- | --- |
+| Cycle through an active target | `A → B → A`, starting at A | Raise at the edge from B back to A. Both visits unwind with their extents still unavailable. | Warn at B's back edge, skip it and resume B. On normal completion, offer B and then A. |
+| Duplicate completed target | `Page.left` and `Page.right` both select the same buffer | The first visit offers the buffer. Raise at the second edge. The buffer stays offered and the page stays unavailable. | Warn at the second edge, skip it and finish the page. The buffer is offered once. |
+
+Verify both mixed settings. Downgrading cycles alone leaves a duplicate completed target as an error, and downgrading duplicates alone leaves a cycle as an error. Distinct targets with overlapping bytes retain the type-author UB rule in every setting. The public flag spellings and any finer `Error` subtypes remain open. The traversal implementation chooses its bookkeeping representation.
 
 ### Owner-bearing types are intrinsic
 
