@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Emit imported enum cases and native operands in booter objects
+
+<a id="k-booter-imported-enum-abi-20261130"></a>
+**K-BOOTER-IMPORTED-ENUM-ABI-20261130.** The [object implementation](https://github.com/complyue/cod-project/commit/f4ab12987b2b1b5032b2acb507449c59540e4b9f) binds imported enum case patterns from the defining domain and prepares C operands with that enum's backing width. The unchanged `ProviderTargetLayout` routines link with the real host layout provider and report the expected sizes and alignments. The guarded alias control returns 17, 19 and 23. A member from another enum rejects with the previous object intact. An ordinary imported call to the unchanged `insert_visit` preserves publication, the first reserve on later failure, and the native handoff and cleanup. Both full source commands pass with byte-identical provider files against the default seed. The full compiler object command reaches `ModuleExports.cod:323:18` and preserves the previous object.
+
 ## 2026-11-30 — Forward the actual storage owner in booter growth calls
 
 <a id="k-booter-pool-growth-owners-20261130"></a>
