@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Build the full booter with the normal object command
+
+<a id="k-booter-default-self-object-20261130"></a>
+**K-BOOTER-DEFAULT-SELF-OBJECT-20261130.** The [normal object path](https://github.com/complyue/cod-project/commit/1633b8fdd91ee1742272321e5ed4634e18e7d418) uses a 384 MiB graph and the two source commands retain their 64 MiB graph. All three pass capacity through the private region factory with normal argument preparation and ownership delivery. A linked control prints 71 on success and 91 when the capacity operand fails before entry. Missing arity preserves the previous object. The default seed rebuilt the booter, and its normal object command emitted the full compiler with 1,446,892 KiB peak RSS on x86-64 Linux. The linked compiler runs the control and the real deferred-release workload. An injected exhaustion after successful root initialization reports scratch diagnostic 3, returns launcher status 6, releases the acquired graph once and keeps the previous object. The 49-module and 512-function fixture runs stay within the published budgets on the comparable seed-linked build. The object-built executable stays within both object budgets. Its dense declaration and provider peaks were 74,056 and 75,180 KiB in the focused run against the earlier 73,728 KiB source budget. This records the separate build profile without changing those budgets.
+
 ## 2026-11-30 — Emit and link the full booter object
 
 <a id="k-booter-first-full-object-20261130"></a>
