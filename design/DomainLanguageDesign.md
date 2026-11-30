@@ -1,12 +1,14 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 244
+Discussion revision: 245
 
 Recorded: 2026-11-30
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+At r245 the entry-composition summary follows [entry procedure family defaults](AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults) and P-339. All other r244 language decisions continue. [Entry default decision](../CHANGELOG.md#h-entry-procedure-defaults-20261130)
 
 At r244 the fraction summary and named sum example follow the [D-16 type spelling](FixedWidthFractions.md#purpose-and-type-model) and [canonical source style](../docs/IdiomaticsGuideline.md#canonical-code-style). The r243 type application and sum grammar continue.
 
@@ -1103,7 +1105,7 @@ Lean acceptance should exercise explicit conformance without eager body complete
 <a id="dl-02"></a>
 ### DL-02 — Methods, effects and entry execution
 
-H-492 admits declaration-only module cycles after identities and independent signatures are registered; callable bodies may refer across the cycle. H-495–H-498 requires static definitions in runtime module namespaces before executable initialization. The compiler orders each dependency prefix as one implicit postpon block with all explicit ordered postpon suffixes, retaining each module's context; the entry's ordinary executable prefix runs last, after its own postponed blocks. Emit a fixed native order, rejecting unproved/cyclic readiness without runtime scheduling or block splitting. [D-15](ModuleWorlds.md#module-dependency-cycles-and-initialization) owns ordering, H-379 installation interactions and remaining proof/representation work.
+H-492 admits declaration-only module cycles after identities and independent signatures are registered; callable bodies may refer across the cycle. H-495–H-498 requires static definitions in runtime module namespaces before executable initialization. The compiler orders each dependency prefix as one implicit postpon block with all explicit ordered postpon suffixes, retaining each module's context; the entry's ordinary executable prefix runs last, after its own postponed blocks. Emit a fixed native order, rejecting unproved/cyclic readiness without runtime scheduling or block splitting. [D-15](ModuleWorlds.md#module-dependency-cycles-and-initialization) owns ordering, entry default and explicit installation interactions and remaining proof/representation work.
 
 Package means the dependency/version unit; namespace means an internal grouping of modules, and a namespace segment names one level. The CLI selects the namespace containing the reserved local entry module `__main__`, with several selectable entry namespaces permitted per package (H-499/H-500). Other modules cannot select/re-export an entry. Namespace ancestry grants no imports, publication, module ownership or initialization, and unselected sibling entries do not execute. [D-15](ModuleWorlds.md#packages-namespaces-and-entry-selection) owns entry acceptance and the still-unselected CLI grammar/path mapping; existing file-based CLI support is not the new contract.
 
@@ -1332,7 +1334,7 @@ This first local example is a possible intermediate milestone. The charter's bro
 
 **Selection migration:** H-372/H-373 supersedes the implicit-installation portion of H-119/H-120’s using abbreviation. Selection/aliases and runtime installation must be separate; preserve same-identity aliases, explicit definition installation and once-only source initialization. The compiler’s current shorthand/destination paths remain implementation evidence pending coordinated migration, not the final stage contract. [D-10](SymbolicDynamicScope.md#source-selection-and-explicit-installation) identifies this boundary. Namespace and exact grammar choices remain DD-AOT-07 work.
 
-**Entry installation:** H-379 requires an entry module that extends a dependency callable to install it explicitly; omission is a compilation error. Accepted entry installation cancels dependency installations, exposing unused world code to LLVM elimination. The [D-21 contract](AheadOfTimeExecutionPreparation.md#entry-installation-and-unused-dependency-code) preserves still-reachable views, evaluates canceled initialization operands and retains procedure-local installations; identity/conditional-coverage mechanisms remain under review.
+**Entry installation.** The command entry’s selected symbolic procedure family supplies a default when initial TLS can satisfy its capture. An ineligible family remains selected and can be installed explicitly once its requirements are available. See [entry procedure family defaults](AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults) and the [dependency-write boundary](AheadOfTimeExecutionPreparation.md#entry-installation-and-unused-dependency-code).
 
 **Decision evidence:** alias/version separation, nested effects, both call modes, transitive `behave` dependencies, a reachable path missing a required binding, scan-time absence of effects/captures and an encounter order different from dependency scan order. No independent module compiler is presumed.
 

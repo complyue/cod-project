@@ -2,9 +2,11 @@
 
 *显式组合，动态上下文 · Explicit composition and dynamic context*
 
-Design revision 40 · 2026-11-28
+Design revision 41 · 2026-11-30
 
 ## Design authority
+
+At r41 the TLS summary follows [entry procedure family defaults](AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults) under P-339. The r40 per-process binding and scoped restoration rules continue. [Entry default decision](../CHANGELOG.md#h-entry-procedure-defaults-20261130)
 
 At r40 the [swarm implementation decision](../CHANGELOG.md#h-swarm-implementations-and-chan-payloads-20261128) continues P-702/P-788 for pooled workers. A new go process starts with fresh initial TLS, including when a worker previously ran another entry.
 
@@ -98,7 +100,7 @@ Module selection establishes which family a definition uses. Ordinary lexical pr
 
 Installed handlers preserve families and use actual argument types to select methods, including through abstract interfaces. Whole-program compilation prepares the admitted alternatives before execution; direct method selection is an optimization. This lets business code retain abstraction and module interpretation without depending on whether the compiler can specialize a particular call. [Canonical world model](ModuleWorlds.md) · [AOT execution preparation](AheadOfTimeExecutionPreparation.md)
 
-An entry module that extends a dependency callable must explicitly install its chosen family. The accepted entry installation cancels dependency installations, allowing LLVM to exclude otherwise unused world code. This is a composition rule, not automatic mutation of source methods. [D-21](AheadOfTimeExecutionPreparation.md#entry-installation-and-unused-dependency-code) records the required compiler error, final-image acceptance and preserved operand effects; cancellation applies only to dependency initialization.
+At startup the entry’s selected symbolic procedure families can supply the initial dynamic handlers. A missing default-TLS capture leaves selection valid and permits explicit installation later. The same test applies to the entry’s extended family. See [entry procedure family defaults](AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults) and [dependency initialization writes](AheadOfTimeExecutionPreparation.md#entry-installation-and-unused-dependency-code).
 
 ## Shared vocabularies, independent worlds
 

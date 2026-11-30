@@ -1,8 +1,10 @@
 # Module worlds and flat TLS bindings
 
-Design revision: 94 · Recorded: 2026-11-28 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
+Design revision: 95 · Recorded: 2026-11-30 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
 
 ## Design authority
+
+At r95 [Entry default decision](../CHANGELOG.md#h-entry-procedure-defaults-20261130) applies [entry procedure family defaults](AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults) to D-15 entry composition. The r94 identity, extension permission, source interpretation and once-only module initialization rules continue. P-339 governs default versus explicit activation.
 
 At r94 the [projection decision](../CHANGELOG.md#h-type-level-prefix-projections-20261128) gives the product-kind example a prefix projection and an explicit field mapping. D-15/P-102/P-208 continue the r93 bootstrap scope and nominal identity rules. The decision covers the three quoted forms below for `e-wrks/cod`. General equation syntax and rules for contributing mappings remain open.
 
@@ -453,7 +455,7 @@ symbol from "./billing-vocabulary.cod" @quote
 ```
 
 ```cod
-# Batch entry selects the complete carrier tariff for a scoped effect proc @quote installation.
+# Batch entry selects the complete carrier tariff as a candidate default.
 using "./carrier-tariff.cod" proc @quote
 ```
 
@@ -462,7 +464,7 @@ using "./carrier-tariff.cod" proc @quote
 import "./carrier-tariff.cod" proc @quote
 ```
 
-The batch entry can introduce a free `@quote` with the single `using` directive. Its `effect proc @quote` installs the family for downstream dynamic calls. Selection itself performs no installation. The refrigerated-shipping import introduces the tariff’s published symbol at a free name. An explicit identity selection from the billing vocabulary is also valid when it denotes that same symbol. Its contributed methods undergo the ordinary extension and overload checks. A module with only `using` cannot add that method. Prefer an ordinary named callable for a fixed calculation. [Programming guideline](../docs/IdiomaticsGuideline.md#selecting-a-symbolic-procedure-family) · [Worked example](../docs/IdiomaticCoD.md#keep-symbolic-procedure-families-at-integration-boundaries)
+The batch entry can introduce a free `@quote` with the single `using` directive. Startup installs that selected tariff if default TLS supplies its capture. Otherwise the entry can activate it explicitly for the billing run once its inputs are available. The refrigerated-shipping import introduces the tariff’s published symbol at a free name. An explicit identity selection from the billing vocabulary is also valid when it denotes that same symbol. Its contributed methods undergo the ordinary extension and overload checks. A module with only `using` cannot add that method. Prefer an ordinary named callable for a fixed calculation. [Programming guideline](../docs/IdiomaticsGuideline.md#selecting-a-symbolic-procedure-family) · [Worked example](../docs/IdiomaticCoD.md#keep-symbolic-procedure-families-at-integration-boundaries)
 
 ### Selecting a symbolic variable
 
@@ -768,11 +770,11 @@ A declared symbol carries its identity and signature in the module world. Its ba
 | `@sym(args)` for a functor-valued symbol | Check the owner-qualified callable type. | Invoke the installed functor value on its bound receiver. |
 | `effect @sym = other` or `effect @sym = @other` for procedure symbols | Reject assignment installation. | |
 
-A family installation retains its selected interpretation and uses ordinary method dispatch. Export, using/import/mixin and extension remain module construction; none implicitly installs a receiver TLS value. Dependency initialization still follows its once-only incorporation contract and can execute its own explicit effects.
+A family installation retains its selected interpretation and uses ordinary method dispatch. Export, selection, mixin and extension operate on module-world information. The runtime prepares eligible [entry procedure family defaults](AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults) from the resulting entry view. Dependency initialization still follows its once-only incorporation contract and can execute its own explicit effects.
 
 A skipped effect installs nothing. Reentering a body site creates a new activation of its local family. Whole-program compilation prepares dispatch for admitted actual types and value refinements. Independent module interpretations remain fixed for that composition and can coexist; a new explicit integration stage is separate from invocation.
 
-Entry-module composition additionally follows H-379: extending a dependency callable requires an explicit entry installation, and that installation cancels dependency installations of the callable. Module definitions and explicitly retained source interpretations remain available. CoD must expose unused installation roots to LLVM elimination; the [cancellation contract](AheadOfTimeExecutionPreparation.md#entry-installation-and-unused-dependency-code) preserves initialization operand effects and all procedure-local installations. Once-only dependency initialization does not override this rule.
+A family extended in the entry is subject to the same default-capture test as a source-preserving selection. The [entry installation contract](AheadOfTimeExecutionPreparation.md#entry-installation-and-unused-dependency-code) governs cancellation of affected dependency-initialization writes, their operand effects, and retention of live source interpretations. A skipped default leaves ordinary use-site availability checks in force.
 
 ## Storage and execution stages
 
@@ -813,11 +815,12 @@ An entry module is an execution root and cannot be selected or re-exported by an
 
 ### Static namespaces and the startup sequence
 
-H-495–H-498 fixes the following order for the selected entry and its incorporated dependency closure:
+H-495–H-498 and the [entry default rule](AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults) establish the following order for the selected entry and its incorporated dependency closure:
 
 1. Static definitions populate the runtime module namespaces before any initialization block executes. Establish declared identities, types, signatures, method definitions and selected public-name relationships in their module contexts.
-2. Execute one compiler-selected linear sequence containing each dependency module's ordinary initialization prefix as one implicit postpon block, together with all explicit postpon blocks, including the entry module's.
-3. Execute the selected entry module's ordinary executable prefix last, after successful completion of that sequence.
+2. With static entry selections resolved, establish eligible [entry procedure family defaults](AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults) against fresh default TLS.
+3. Execute one compiler-selected linear sequence containing each dependency module's ordinary initialization prefix as one implicit postpon block, together with all explicit postpon blocks, including the entry module's.
+4. Execute the selected entry module's ordinary executable prefix last, after successful completion of that sequence.
 
 Static namespace population is semantic preparation of runtime module worlds, not merely a checker symbol table. It does not evaluate arbitrary global initializers, invoke functions/procedures, install dynamic effects, acquire user-owned regions or materialize callable captures. A definition is available before its dynamically initialized value is ready. H-481's definition/view distinction and H-482's installation-selected owners remain in force. No runtime dictionary ABI, user-visible module value or permission to mutate another world's definitions is selected.
 
@@ -938,7 +941,7 @@ Each scheduled fragment executes once when reached in the emitted initialization
 
 ### Entry installation and remaining analysis boundaries
 
-**Entry callable installations.** [D-21's entry-installation contract](AheadOfTimeExecutionPreparation.md#entry-installation-and-unused-dependency-code) still requires explicit installation when entry extends a dependency callable, and retains operands/effects/failures when affected dependency TLS writes are suppressed. Static definition preparation does not perform that installation. If a dependency initializer requires the entry's installed value, the entry installation belongs in a sufficiently early entry postpon block with valid capture dependencies. A future entry-prefix write cannot justify an earlier read or suppressed-write replacement. If the resulting requirements cycle, reject; neither implicit hoisting nor runtime scheduling repairs them. General identity/cancellation proofs remain D-21 work.
+**Entry callable installations.** A dependency initializer may use an eligible entry default from the start. If default TLS lacks a capture and the initializer needs this family installed, establish it in an earlier entry `postpon` block where its inputs are ready. A write in the final entry prefix cannot satisfy the earlier read. A readiness cycle still rejects. Suppressing a dependency TLS write preserves operand evaluation, effects and failures. [Entry defaults and cancellation](AheadOfTimeExecutionPreparation.md#entry-installation-and-unused-dependency-code)
 
 **Binding versions and proof coverage.** H-494 preserves the same-module repeated-write sequence; H-502 permits another module to observe intermediate state at a legal boundary between separate blocks. For the chosen static schedule, prove each block's incoming state and normal-completion changes using actual contexts, target/binding identities and aliases. Distinct legal schedules yielding different values do not by themselves create an ambiguity error or require every read to follow the last source write. A reference to one symbol identity in two retained module contexts is not automatically a shared provider. Unproved context/alias/initialization facts still reject; more precise recognition can be added without changing the established order.
 
@@ -1018,7 +1021,7 @@ The graph ordering algorithm is straightforward; producing sound context-sensiti
 
 Future acceptance must cover declaration-only mutual imports; rejection of ordinary forms after a postponed suffix starts and nested postpon forms; no-defining-object export cycles; unique identity/context through diamonds; successful interleaving of dependency prefixes and ordered suffixes; rejection when a dependency opposes per-module order; hidden helper and used-default dependencies; declaration/type-only mentions; capture versus invocation; conditional outputs; same-module successive binding versions and unproved cross-module providers; an unschedulable cycle with an explanatory dependency path; ordinary-order constraints; preserved module resource visibility/lifetimes; exact once-only execution; failure cleanup with retained prior side effects; and reproducible independent-node ordering. D-16 fraction validity, bits representation, UoM dispatch and the separation of explicit init flow from future pure knot-tying remain unchanged.
 
-Startup/entry acceptance additionally requires static definition availability without premature dynamic-value readiness; shared evolving module contexts; entry postpon before entry prefix; rejection of a dependency on a later entry-prefix installation; correct H-379 installation availability; emitted fixed order with no runtime scheduler; a missing/ambiguous namespace entry diagnostic; two selectable entry namespaces in one package with only the selected closure initialized; rejection of entry reuse through every source-selection/publication route; and no entry execution after uncaught initialization failure.
+Startup/entry acceptance additionally requires static definition availability without premature dynamic-value readiness; shared evolving module contexts; entry postpon before entry prefix; rejection of a dependency on a later entry-prefix installation; entry default availability and later explicit activation under P-339; emitted fixed order with no runtime scheduler; a missing/ambiguous namespace entry diagnostic; two selectable entry namespaces in one package with only the selected closure initialized; rejection of entry reuse through every source-selection/publication route; and no entry execution after uncaught initialization failure.
 
 The existing source compiler still discovers only acyclic modules and has no postpon parser/planner. Its CLI accepts --run FILE / --check FILE; namespace-selected `__main__` entry routing and the new static-namespace/startup contract are not implemented by this documentation change. No executable acceptance evidence is supplied. Full dependency-proof coverage, namespace representation and exact CLI grammar remain separate work; the stated ordering and namespace-selection decisions are settled.
 

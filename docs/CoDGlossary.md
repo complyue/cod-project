@@ -1,8 +1,8 @@
 # CoD glossary
 
-Edition 2. Use the general context for terms a CoD programmer and a designer or implementer need when discussing the same program. Each definition links to its contract or to the example that gives the term its meaning.
+Edition 3. Use the general context for terms a CoD programmer and a designer or implementer need when discussing the same program. Each definition links to its contract or to the example that gives the term its meaning.
 
-For worked examples, use the [user context](#user-context). For vocabulary specific to compiler internals, use the [design and implementation context](#design-and-implementation-context). [Editorial scope](../CHANGELOG.md#h-idiomatic-guide-and-shared-terms-20261130)
+For worked examples, use the [user context](#user-context). For vocabulary specific to compiler internals, use the [design and implementation context](#design-and-implementation-context). [Editorial scope](../CHANGELOG.md#h-idiomatic-guide-and-shared-terms-20261130) · [Entry default terminology](../CHANGELOG.md#h-entry-procedure-defaults-20261130)
 
 ## General context
 
@@ -102,6 +102,8 @@ For example, binding a reference to a graph root selects the existing root. A li
 **Function, procedure.** A `func` operates on explicit inputs and can write through an admitted writable input. A `proc` may also consult or install dynamic effect bindings. **Function value** (`func …`) means a capture-free function selection with its checked signature. **Functor value** (`func … in O`) binds a selected call operator to a particular initialized receiver under owner `O`. These are distinct callable types. [Functions and procedures](../design/SymbolicDynamicScope.md#functions-and-procedures) · [Function and functor values](../design/CallableStorageAndHereAccess.md#function-value-and-functor-value)
 
 **Effect symbol, installation, handler.** An effect symbol identifies a binding that can change with the dynamic scope. Installing a procedure handler for `@quote` saves the bindings its family requires. `perform @quote()` prepares arguments in the caller, then replays those bindings for the invocation. `behave @quote()` invokes the installed handler under the current bindings. Both retain live access to the handler’s lexical slots. A direct `@quote()` on a procedure symbol calls the lexically selected family. [Selection and installation](../design/SymbolicDynamicScope.md#lexical-selection-installation-and-invocation) · [Capture and replay](../design/SymbolicDynamicScope.md#captured-values-and-call-behavior)
+
+**Entry default handler.** The handler established before module initialization for a symbolic procedure family selected by the command entry with `using` or `import`. The selected family must implement the symbol and fresh default TLS must supply its complete capture. If a binding is missing, the selection remains available and the application can activate the family later. [Entry defaults](../design/AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults)
 
 **Family-wide effect requirement.** The set of dynamic symbols a visible method family needs from its caller after accounting for bindings installed locally at each use. Before 2.0 the checking rule takes the union across the visible methods, including transitive requirements. A call can therefore require a symbol used only by an unselected overload. Call execution still enters the selected method. [Checking family requirements](../design/SymbolicDynamicScope.md#family-wide-effect-requirements-before-20)
 
