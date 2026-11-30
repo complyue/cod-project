@@ -490,11 +490,11 @@ export func project_module_selection_candidates(
     source:const SourceBytes in S, nodes:const ExprNodes in N, catalog:const SourceBytes in B,
     graph:const SourceBytes in G, graph_used:UInt64, selections:const CheckedSelections in F,
     selected_used:UInt64, tree:const ParseResult in T, work:NameWork in W)
-    -> bool where {const owner S, const owner N, const owner B, const owner G, const owner F,
+    -> UInt64 where {const owner S, const owner N, const owner B, const owner G, const owner F,
                    const owner T, owner W} {
     if (tree.used > syntax_len(nodes) || tree.used > intrinsic (len)(work) ||
         selected_used > intrinsic (len)(selections) || graph_used > intrinsic (len)(graph))
-        return false;
+        return tree.root;
     val first <- 0u64;
     val past <- 0u64;
     val candidate <- no_node();
@@ -507,28 +507,28 @@ export func project_module_selection_candidates(
         if (name_syntax(nodes, tree.used, at) != NotAName || named_operator_at(nodes, at) != no_node()) {
             first <- spelling_start(nodes, at);
             past <- spelling_end(source, nodes, at);
-            if (first >= past || past > intrinsic (len)(source)) return false;
+            if (first >= past || past > intrinsic (len)(source)) return at;
             candidate <- find_selected_name(selections, selected_used, tree.revision,
                 source, catalog, graph, graph_used, first, past);
             if (candidate != no_node()) {
                 kind <- checked_lexical_selection_kind(selections, selected_used, candidate, tree.revision, tree.used);
-                if (kind == 0u8) return false;
+                if (kind == 0u8) return at;
                 work[at].module_selection <- candidate;
                 work[at].module_kind <- kind;
                 if (kind == scalar_type_export()) {
                     case selections[candidate] of {
                         SelectedResource { val shape <-, val origin <- defining_module, val identity <-, } -> {
                             scalar_identity <- shape;
-                            if (origin != 0u64 || identity != scalar_identity || !builtin_type_kind(shape)) return false;
+                            if (origin != 0u64 || identity != scalar_identity || !builtin_type_kind(shape)) return at;
                             (work[at].module_scalar <- shape):void
                         };
-                        (_) -> { return false; };
+                        (_) -> { return at; };
                     }
                 }
             }
         }
     };
-    return true
+    return no_node()
 }
 
 func same_name(source:const SourceBytes in S, nodes:const ExprNodes in N, left:UInt64, right:UInt64) -> bool

@@ -1,0 +1,216 @@
+using "./NameResolution.cod" { record_type, builtin_bool, builtin_u8, builtin_u32, builtin_u64 };
+using "./ParserStorage.cod" {
+    no_node, ExprNodes, CatchSites, inspect_catch_binding, FormalMode { ValueFormal, ExplicitValueFormal }
+};
+using "./ModuleExportStorage.cod" {
+    ModuleInterfaces, find_interface, AggregateStorage { CLayoutBitsRecord },
+    ExceptionSchema { OrdinarySchema }
+};
+using "./ProviderRecordLayout.cod" { ABIRecordLayout, append_layout_field, finish_layout };
+using "./OperandChecking.cod" { OperandFacts, exception_type };
+using "./CompletionChecking.cod" CompletionSites;
+using "./ExceptionConstructionFacts.cod" {
+    ExceptionConstructionFacts, ExceptionConstructionFact {
+        ConstructedException, ExceptionFieldInitializer, ExceptionInitializerTargetRead
+    }
+};
+using "./ExceptionPayload.cod" { CaughtFieldUses, CaughtFieldUse { CaughtField } };
+
+export data ObjectExceptionOperation =
+    NoObjectExceptionOperation {} |
+    ObjectExceptionRaise { size:UInt64, alignment:UInt64, tag:UInt64, first:UInt64, name_first:UInt64, name_past:UInt64, } |
+    ObjectExceptionWrite { offset:UInt64, width:UInt64, input:UInt64, next:UInt64, checked_read:bool, } |
+    ObjectExceptionRead { binding:UInt64, size:UInt64, offset:UInt64, width:UInt64, } |
+    ObjectExceptionReceiver {} |
+    ObjectExceptionCatch { tag:UInt64, };
+export array ObjectExceptionSites[UInt64]:ObjectExceptionOperation;
+
+data ExceptionObjectLayout {
+    tag:UInt64,
+    size:UInt64,
+    alignment:UInt64,
+    offset:UInt64,
+    width:UInt64,
+}
+
+data ExceptionFieldLayout { offset:UInt64, width:UInt64, }
+array ExceptionFieldLayouts[UInt64]:ExceptionFieldLayout;
+
+func field_width(kind:UInt8) -> UInt64 {
+    if (kind == builtin_u64()) return 8u64;
+    if (kind == builtin_u32()) return 4u64;
+    if (kind == builtin_u8() || kind == builtin_bool()) return 1u64;
+    return 0u64
+}
+
+func describe_layout(rows:const ModuleInterfaces in I, header:UInt64, graph_header:UInt64,
+    ordinal:UInt64, fields:ExceptionFieldLayouts in F, layout:ExceptionObjectLayout in R) -> bool
+    where {const owner I, owner F, owner R} {
+    val count <- rows[header].entry_count;
+    val retain_fields <- intrinsic (len)(fields) != 0u64;
+    if (retain_fields && intrinsic (len)(fields) != count) return false;
+    if (rows[header].interface_kind != record_type() ||
+        rows[header].aggregate_storage != CLayoutBitsRecord ||
+        rows[header].exception_schema == (OrdinarySchema:ExceptionSchema) ||
+        # The final four category values encode fatal arithmetic failures.
+        graph_header >= no_node() - (256u64 + 3u64) ||
+        (ordinal != no_node() && ordinal >= count)) return false;
+    # The runtime prefix contains the category, creation site and cause locator.
+    ref record = make ABIRecordLayout { size <- 24u64; alignment <- 8u64 };
+    val width <- 0u64;
+    val offset <- 0u64;
+    val field <- no_node();
+    layout.offset <- 0u64;
+    layout.width <- 0u64;
+    for (index in 0u64 .. count) {
+        field <- header + 1u64 + index;
+        width <- field_width(rows[field].value_kind);
+        if (width == 0u64 ||
+            (rows[field].field_mode != (ValueFormal:FormalMode) &&
+             rows[field].field_mode != (ExplicitValueFormal:FormalMode))) return false;
+        offset <- append_layout_field(record, width, width);
+        if (offset == no_node()) return false;
+        if (retain_fields) {
+            (fields[index] <- make ExceptionFieldLayout { offset <- offset; width <- width }):void
+        };
+        if (ordinal == index) {
+            layout.offset <- offset;
+            (layout.width <- width):void
+        }
+    };
+    val size <- finish_layout(record);
+    # Shared runtime's default exception-region capacity, in bytes.
+    if (size > 104857600u64) return false;
+    layout.tag <- graph_header + 256u64;
+    layout.size <- size;
+    layout.alignment <- record.alignment;
+    return true
+}
+
+func describe_exception_object(published:const ModuleInterfaces in I, prefix:UInt64,
+    staged:const ModuleInterfaces in L, staged_count:UInt64, module:UInt64,
+    defining_module:UInt64, declaration:UInt64, ordinal:UInt64,
+    fields:ExceptionFieldLayouts in F, layout:ExceptionObjectLayout in R)
+    -> bool where {const owner I, const owner L, owner F, owner R} {
+    if (defining_module == 0u64 || defining_module == no_node() || declaration == no_node()) return false;
+    if (defining_module == module) {
+        val local <- find_interface(staged, staged_count, defining_module, declaration);
+        if (local == no_node() || prefix >= no_node() - local) return false;
+        return describe_layout(staged, local, prefix + local, ordinal, fields, layout)
+    };
+    val header <- find_interface(published, prefix, defining_module, declaration);
+    if (header == no_node()) return false;
+    return describe_layout(published, header, header, ordinal, fields, layout)
+}
+
+export func first_object_exception(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    constructions:const ExceptionConstructionFacts in E, fields:const CaughtFieldUses in E,
+    used:UInt64, revision:UInt64) -> UInt64 where {const owner N, const owner F, const owner E} {
+    if (intrinsic (len)(constructions) != 0u64 || intrinsic (len)(fields) != 0u64) return 0u64;
+    ref caught = make CatchSites { name <- no_node(); annotation <- no_node(); readonly <- false };
+    for (at in 0u64 .. used) {
+        if (facts[at].kind == exception_type() && facts[at].identity_module != 0u64 &&
+            inspect_catch_binding(nodes, revision, used, at, caught)) return at
+    };
+    return no_node()
+}
+
+func prepare_exception_writes(constructions:const ExceptionConstructionFacts in E,
+    fields:const ExceptionFieldLayouts in F, at:UInt64, first:UInt64, operations:ObjectExceptionSites in O)
+    -> UInt64 where {const owner E, const owner F, owner O} {
+    val field_site <- first;
+    for (unused in 0u64 .. at) {
+        if (field_site == no_node()) return no_node();
+        if (field_site >= at) return at;
+        case constructions[field_site] of {
+            ExceptionFieldInitializer { val parent <- construction, val field <-, val input <-, val next <-, } -> {
+                if (parent != at || input >= field_site || (next != no_node() && next <= field_site) ||
+                    field >= intrinsic (len)(fields)) return field_site;
+                operations[field_site] <- make ObjectExceptionWrite {
+                    offset <- fields[field].offset; width <- fields[field].width; input <- input; next <- next;
+                    checked_read <- case constructions[input] of { ExceptionInitializerTargetRead -> true; _ -> false }
+                };
+                (field_site <- next):void
+            };
+            _ -> { return field_site }
+        }
+    };
+    return at
+}
+
+func prepare_exception_raise(rows:const ModuleInterfaces in I, header:UInt64, graph_header:UInt64,
+    constructions:const ExceptionConstructionFacts in E, at:UInt64, first:UInt64, name_first:UInt64, name_past:UInt64,
+    operations:ObjectExceptionSites in O) -> UInt64 where {const owner I, const owner E, owner O} {
+    ref layout = make ExceptionObjectLayout {
+        tag <- 0u64; size <- 0u64; alignment <- 0u64; offset <- 0u64; width <- 0u64
+    };
+    ref fields = make ExceptionFieldLayouts(rows[header].entry_count, make ExceptionFieldLayout {
+        offset <- 0u64; width <- 0u64
+    });
+    if (!describe_layout(rows, header, graph_header, no_node(), fields, layout)) return at;
+    val problem <- prepare_exception_writes(constructions, fields, at, first, operations);
+    if (problem != no_node()) return problem;
+    operations[at] <- make ObjectExceptionRaise {
+        size <- layout.size; alignment <- layout.alignment; tag <- layout.tag; first <- first;
+        name_first <- name_first; name_past <- name_past
+    };
+    return no_node()
+}
+
+export func prepare_object_exceptions(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    completion:const CompletionSites in S,
+    constructions:const ExceptionConstructionFacts in E, fields:const CaughtFieldUses in E,
+    published:const ModuleInterfaces in I, prefix:UInt64, staged:const ModuleInterfaces in L, staged_count:UInt64,
+    module:UInt64, used:UInt64, revision:UInt64, first_site:UInt64, operations:ObjectExceptionSites in O)
+    -> UInt64 where {const owner N, const owner F, const owner S, const owner E, const owner I, const owner L, owner O} {
+    ref layout = make ExceptionObjectLayout {
+        tag <- 0u64; size <- 0u64; alignment <- 0u64; offset <- 0u64; width <- 0u64
+    };
+    ref caught = make CatchSites { name <- no_node(); annotation <- no_node(); readonly <- false };
+    ref unretained = make ExceptionFieldLayouts(0u64, make ExceptionFieldLayout { offset <- 0u64; width <- 0u64 });
+    val problem <- no_node();
+    val header <- no_node();
+    for (at in first_site .. used) {
+        if (facts[at].kind == exception_type() && facts[at].identity_module != 0u64 &&
+            inspect_catch_binding(nodes, revision, used, at, caught)) {
+            if (!describe_exception_object(published, prefix, staged, staged_count, module,
+                facts[at].identity_module, facts[at].identity, no_node(), unretained, layout)) return at;
+            (operations[at] <- make ObjectExceptionCatch { tag <- layout.tag }):void
+        };
+        if (at < intrinsic (len)(fields)) {
+            case fields[at] of {
+                CaughtField { val binding <-, val receiver <-, val nominal <-, val ordinal <-, val kind <-, } -> {
+                    if (receiver >= at || binding >= at || completion[binding].supplied_body != completion[at].supplied_body ||
+                        !describe_exception_object(published, prefix, staged, staged_count, module,
+                        nominal.defining_module, nominal.declaration, ordinal, unretained, layout) ||
+                        layout.width != field_width(kind)) return at;
+                    operations[receiver] <- make ObjectExceptionReceiver {};
+                    (operations[at] <- make ObjectExceptionRead {
+                        binding <- binding; size <- layout.size; offset <- layout.offset; width <- layout.width
+                    }):void
+                };
+                _ -> {}
+            }
+        };
+        if (at < intrinsic (len)(constructions)) {
+            case constructions[at] of {
+                ConstructedException { val nominal <-, val first <- first_initializer, val name_first <-, val name_past <-, } -> {
+                    if (nominal.defining_module == module) {
+                        header <- find_interface(staged, staged_count, module, nominal.declaration);
+                        if (header == no_node() || prefix >= no_node() - header) return at;
+                        (problem <- prepare_exception_raise(staged, header, prefix + header, constructions,
+                            at, first, name_first, name_past, operations)):void
+                    } else {
+                        header <- find_interface(published, prefix, nominal.defining_module, nominal.declaration);
+                        if (header == no_node()) return at;
+                        (problem <- prepare_exception_raise(published, header, header, constructions,
+                            at, first, name_first, name_past, operations)):void
+                    };
+                    if (problem != no_node()) return problem
+                };
+                _ -> {}
+            }
+        }
+    };
+    return no_node()
+}

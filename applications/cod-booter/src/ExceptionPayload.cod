@@ -26,7 +26,7 @@ export array PayloadFields[UInt64]:PayloadField;
 export data PayloadSchema { count:UInt64, local_first:UInt64, imported_header:UInt64, }
 export data CaughtFieldUse =
     NoCaughtField {} |
-    CaughtField { binding:UInt64, nominal:ExceptionType, ordinal:UInt64, kind:UInt8, readonly:bool, };
+    CaughtField { binding:UInt64, receiver:UInt64, nominal:ExceptionType, ordinal:UInt64, kind:UInt8, readonly:bool, };
 export array CaughtFieldUses[UInt64]:CaughtFieldUse;
 
 export func unknown_exception_field() -> UInt8 { return 51u8 }
@@ -166,7 +166,7 @@ func prepare_caught_field(source:const SourceBytes in S, nodes:const ExprNodes i
                               aggregates:const AggregateFacts in A,
                           spellings:const SourceBytes in P, spelling_used:UInt64,
                               interfaces:const ModuleInterfaces in I, published:UInt64,
-                          uses:CaughtFieldUses in F, at:UInt64, binding:UInt64, field:UInt64, module:UInt64,
+                          uses:CaughtFieldUses in F, at:UInt64, binding:UInt64, receiver:UInt64, field:UInt64, module:UInt64,
                               used:UInt64, revision:UInt64)
     -> UInt8 where {const owner S, const owner N, const owner B, const owner W, const owner E,
         const owner A,
@@ -194,7 +194,7 @@ func prepare_caught_field(source:const SourceBytes in S, nodes:const ExprNodes i
     } else { select_payload_field(source, name_first, name_past, spellings, fields) };
     if (ordinal == no_node()) return unknown_exception_field();
     uses[at] <- make CaughtField {
-        binding <- binding; nominal <- type; ordinal <- ordinal; kind <- fields[ordinal].kind;
+        binding <- binding; receiver <- receiver; nominal <- type; ordinal <- ordinal; kind <- fields[ordinal].kind;
         readonly <- caught.readonly || fields[ordinal].readonly;
     };
     return 0u8
@@ -244,6 +244,7 @@ export func prepare_caught_fields(source:const SourceBytes in S, nodes:const Exp
                 diagnostic <- prepare_caught_field(source, nodes, names, work, selected, aggregates,
                     spellings, spelling_used,
                                                    interfaces, published, uses, at, binding,
+                                                   ungrouped(nodes, revision, used, selection.receiver),
                                                    selection.field, module, used, revision);
                 if (diagnostic != 0u8) { failed <- at; return diagnostic }
             } else {};

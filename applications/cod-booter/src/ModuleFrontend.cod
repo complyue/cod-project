@@ -674,7 +674,8 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
 # Check a bound module before lowering its commands.
 export func analyze_bound_operands(source:const SourceBytes in S, nodes:const ExprNodes in N,
                                    selected:const SelectedExports in X, bindings:const NameBindings in Y,
-                                   work:const NameWork in W, interfaces:const ModuleInterfaces in I, interface_count:UInt64, facts:OperandFacts in F,
+                                   work:const NameWork in W, interfaces:const ModuleInterfaces in I, interface_count:UInt64,
+                                   module:UInt64, facts:OperandFacts in F,
                                    owners:CallOwners in O, views:const SuppliedViews in H,
                                    cases:const ConstructorCaseFacts in H, result:ModuleBindingResult in R) -> bool
     where {const owner S, const owner N, const owner X, const owner Y, const owner W, const owner I,
@@ -700,7 +701,7 @@ export func analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
     ref arguments = make TypeKeys(0u64, make TypeKey {
         category <- UnknownType; type_kind <- 0u8; module <- 0u64; identity <- no_node()
     });
-    if (!check_module_operands(source, nodes, result.frontend.tree, bindings, work, selected, 1u64,
+    if (!check_module_operands(source, nodes, result.frontend.tree, bindings, work, selected, module,
         facts, interfaces, interface_count, owners,
                                fields, views, products, arguments, cases, executable, operands)) {
         binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node);

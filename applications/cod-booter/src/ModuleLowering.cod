@@ -14,7 +14,7 @@ using "./ParserStorage.cod" ExprPayload {
     ModuleSelection, BulkModuleSelection, DefaultPublicSet, CallableDefinition, EnumDefinition, TypeSynonym,
     RecordDefinition, GenericRecordDefinition, SumDefinition, ArrayDefinition, Publication, TextLiteral, NullLiteral,
     BlockSyntax, ScopeSyntax, DiscardedExpression, CheckedTypeAssertion, PredicateAssertion, ProtectedBlock, CaseExpression,
-    BreakValue, BreakVoid, ContinueValue, ContinueVoid, CaseFallthrough, CaseFailure, RaiseValue, RaisePending,
+    BreakValue, BreakVoid, ContinueValue, ContinueVoid, CaseFallthrough, CaseFailure, RaiseValue, RaisePending, NamedThrow,
 };
 using "./ParserStorage.cod" {
     ExprNodes, len as syntax_len, published_syntax_id, no_node,
@@ -64,6 +64,15 @@ using "./ParserStorage.cod" AssignmentSyntax {
 using "./ParserStorage.cod" LiteralRange { EmptyLiteralRange, NonemptyLiteralRange, InvalidRange };
 using "./ParserInput.cod" ParseResult;
 using "./ModuleExportStorage.cod" ModuleInterfaces;
+using "./ExceptionConstructionFacts.cod" ExceptionConstructionFacts;
+using "./ExceptionPayload.cod" CaughtFieldUses;
+using "./ExceptionObjectLayout.cod" {
+    ObjectExceptionSites, first_object_exception, prepare_object_exceptions,
+    ObjectExceptionOperation {
+        NoObjectExceptionOperation, ObjectExceptionRaise, ObjectExceptionWrite, ObjectExceptionRead,
+        ObjectExceptionReceiver, ObjectExceptionCatch
+    },
+};
 using "./NameResolution.cod" { NameBindings, NameWork, exception_binding, builtin_void };
 using "./NativeDeclarations.cod" SuppliedViews;
 using "./HereObjectPlan.cod" {
@@ -94,11 +103,14 @@ using "./NativeCommands.cod" {
     call_site, arithmetic_fault, slot, reservation_tag, allocate_words, offset_address, initialization_access,
     text_literal, text_size, text_byte, text_contains_nul, text_allocate, text_release, lexical_extent, advance_words,
     require_initialized_place, copy_completion, source_site, here_entry, invoke_here, pending_target, call_target,
+    acquire_exception, exception_root, store_exception_field, load_exception_field, move_exception, release_exception,
+    pending_exception_owner, call_exception_owner, exception_name,
 };
 
 data LoweringState {
     const ref here:const HereObjectSites,
     const ref aggregates:const ObjectAggregateSites,
+    const ref exceptions:const ObjectExceptionSites,
     return_identity:UInt64,
     supplier_return:UInt64,
     supplier_call:UInt64,
@@ -129,6 +141,19 @@ data LoweringState {
     break_landing:UInt64,
     break_value:UInt64,
     scan_landing:UInt64,
+    pending_break:bool,
+    pending_scan:bool,
+}
+
+data ExceptionDestinations {
+    failure:UInt64,
+    returned:UInt64,
+    case_join:UInt64,
+    case_next:UInt64,
+    breaking:UInt64,
+    scanning:UInt64,
+    completed_case:bool,
+    resumed_case:bool,
     pending_break:bool,
     pending_scan:bool,
 }
@@ -221,6 +246,7 @@ func forward_return(code:NativeCommands in C, plan:NativePlan in P, state:Loweri
 
 func source_failure(code:NativeCommands in C, plan:NativePlan in P, category:UInt64, at:UInt64) -> void
     where {owner C, owner P} {
+    emit(code, plan, release_exception(), pending_exception_owner(), 0u64);
     emit(code, plan, word_constant(), pending_category(), category);
     emit(code, plan, source_site(), pending_site(), at);
     clear_pending_target(code, plan);
@@ -232,6 +258,8 @@ func clear_pending_target(code:NativeCommands in C, plan:NativePlan in P) -> voi
 }
 
 func invocation_failure(code:NativeCommands in C, plan:NativePlan in P) -> void where {owner C, owner P} {
+    emit(code, plan, release_exception(), pending_exception_owner(), 0u64);
+    emit(code, plan, move_exception(), pending_exception_owner(), call_exception_owner());
     command(code, plan, copy_completion(), pending_category(), call_category(), 1u64, 0u64);
     emit(code, plan, copy_word(), pending_site(), call_site());
     clear_pending_target(code, plan);
@@ -246,11 +274,19 @@ func save_failure(code:NativeCommands in C, plan:NativePlan in P) -> UInt64 wher
         val target <- new_slot(plan);
         emit(code, plan, copy_word(), target, pending_target());
     };
+    val owner_slot <- new_slot(plan);
+    emit(code, plan, move_exception(), owner_slot, pending_exception_owner());
     return category;
+}
+
+func saved_exception_owner(plan:const NativePlan in P, saved:UInt64) -> UInt64 where {const owner P} {
+    return saved + (if (plan.here_outcomes) { 3u64 } else { 2u64 })
 }
 
 func restore_failure(code:NativeCommands in C, plan:NativePlan in P, saved:UInt64) -> void
     where {owner C, owner P} {
+    emit(code, plan, release_exception(), pending_exception_owner(), 0u64);
+    emit(code, plan, move_exception(), pending_exception_owner(), saved_exception_owner(plan, saved));
     emit(code, plan, copy_completion(), pending_category(), saved);
     emit(code, plan, copy_word(), pending_site(), saved + 1u64);
     if (plan.here_outcomes) { emit(code, plan, copy_word(), pending_target(), saved + 2u64); };
@@ -272,7 +308,65 @@ func suspend_cleanup(code:NativeCommands in C, plan:NativePlan in P) -> UInt64 w
 func resume_cleanup(code:NativeCommands in C, plan:NativePlan in P, saved:UInt64) -> void
     where {owner C, owner P} {
     restore_failure(code, plan, saved);
-    if (plan.here_outcomes) { emit(code, plan, copy_word(), returned_word(), saved + 3u64); };
+    if (plan.here_outcomes) { emit(code, plan, copy_word(), returned_word(), saved + 4u64); };
+}
+
+func exception_exit(plan:NativePlan in P, target:UInt64) -> UInt64 where {owner P} {
+    return if (target == no_node()) { no_node() } else { new_block(plan) }
+}
+
+func dispose_on_exit(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    exit:UInt64, owner_slot:UInt64, target:UInt64) -> void where {owner C, owner P, owner R} {
+    if (exit == no_node()) return;
+    position(code, plan, state, exit);
+    emit(code, plan, release_exception(), owner_slot, 0u64);
+    finish_block(code, plan, state, target)
+}
+
+func protect_exception_owner(plan:NativePlan in P, state:LoweringState in R,
+    outer:ExceptionDestinations in O) -> void where {owner P, owner R, owner O} {
+    outer.failure <- state.exception_target;
+    outer.returned <- state.return_target;
+    outer.case_join <- state.case_join;
+    outer.case_next <- state.case_next;
+    outer.breaking <- state.break_landing;
+    outer.scanning <- state.scan_landing;
+    outer.completed_case <- state.case_completed;
+    outer.resumed_case <- state.case_resumed;
+    outer.pending_break <- state.pending_break;
+    outer.pending_scan <- state.pending_scan;
+    state.exception_target <- exception_exit(plan, outer.failure);
+    state.return_target <- exception_exit(plan, outer.returned);
+    state.case_join <- exception_exit(plan, outer.case_join);
+    state.case_next <- exception_exit(plan, outer.case_next);
+    state.break_landing <- exception_exit(plan, outer.breaking);
+    state.scan_landing <- exception_exit(plan, outer.scanning);
+    state.case_completed <- false;
+    state.case_resumed <- false;
+    state.pending_break <- false;
+    state.pending_scan <- false;
+    return
+}
+
+func leave_exception_owner(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    held:UInt64, outer:const ExceptionDestinations in O) -> void where {owner C, owner P, owner R, const owner O} {
+    dispose_on_exit(code, plan, state, state.exception_target, held, outer.failure);
+    dispose_on_exit(code, plan, state, state.return_target, held, outer.returned);
+    if (state.case_completed) { dispose_on_exit(code, plan, state, state.case_join, held, outer.case_join) };
+    if (state.case_resumed) { dispose_on_exit(code, plan, state, state.case_next, held, outer.case_next) };
+    if (state.pending_break) { dispose_on_exit(code, plan, state, state.break_landing, held, outer.breaking) };
+    if (state.pending_scan) { dispose_on_exit(code, plan, state, state.scan_landing, held, outer.scanning) };
+    state.exception_target <- outer.failure;
+    state.return_target <- outer.returned;
+    state.case_join <- outer.case_join;
+    state.case_next <- outer.case_next;
+    state.break_landing <- outer.breaking;
+    state.scan_landing <- outer.scanning;
+    state.case_completed <- state.case_completed || outer.completed_case;
+    state.case_resumed <- state.case_resumed || outer.resumed_case;
+    state.pending_break <- state.pending_break || outer.pending_break;
+    state.pending_scan <- state.pending_scan || outer.pending_scan;
+    return
 }
 
 # A targeted completion belongs to a live supplying site or activation.
@@ -321,10 +415,21 @@ func lower_dispatch(nodes:const ExprNodes in N, links:const NameWork in L,
             return;
         };
         category <- facts[caught.binding].identity;
-        if (category == no_node() || category == exception_root_identity()) {
+        if (facts[caught.binding].identity_module == 0u64 &&
+            (category == no_node() || category == exception_root_identity())) {
             finish_block(code, plan, state, handler);
             return;
         } else {};
+        if (facts[caught.binding].identity_module != 0u64) {
+            if (caught.binding >= intrinsic (len)(state.exceptions)) {
+                plan.diagnostic <- native_unsupported();
+                return
+            };
+            case state.exceptions[caught.binding] of {
+                ObjectExceptionCatch { val tag <-, } -> { (category <- tag):void };
+                _ -> { plan.diagnostic <- native_unsupported(); return }
+            }
+        };
         next <- new_block(plan);
         command(code, plan, branch_equal(), pending_category(), category, handler, next);
         position(code, plan, state, next);
@@ -1437,6 +1542,8 @@ func lower_handlers(nodes:const ExprNodes in N, names:const NameBindings in B, l
     lower_dispatch(nodes, links, facts, code, plan, state, at, first);
     val enclosing_failure <- state.caught_failure;
     val handler <- no_node();
+    val category <- no_node();
+    val takes_owner <- false;
     ref caught = make HandlerSites { binding <- no_node(); body <- no_node(); };
     for (unused in 0u64 .. syntax_len(nodes)) {
         if (plan.diagnostic != 0u8 ||
@@ -1447,16 +1554,50 @@ func lower_handlers(nodes:const ExprNodes in N, names:const NameBindings in B, l
             return false;
         };
         position(code, plan, state, handler);
-        state.caught_failure <- if (sites[handler].retains_caught != 0u8) { save_failure(code, plan) } else { no_node() };
+        category <- facts[caught.binding].identity;
+        takes_owner <- category == no_node() || category == exception_root_identity() ||
+            facts[caught.binding].identity_module != 0u64;
+        state.caught_failure <- if (takes_owner || sites[handler].retains_caught != 0u8) {
+            save_failure(code, plan)
+        } else { no_node() };
         emit(code, plan, word_constant(), pending_category(), 0u64);
-        if (lower_result_arm(nodes, names, links, interfaces, facts, sites, code, plan, state,
-                             caught.body, at, next, read_result)) {
-            (normal <- true):void;
-        } else {};
+        if (takes_owner) {
+            if (lower_owned_handler(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                caught, at, next, read_result)) { (normal <- true):void }
+        } else {
+            if (lower_result_arm(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                caught.body, at, next, read_result)) { (normal <- true):void }
+        };
         state.caught_failure <- enclosing_failure;
         clause <- links[clause].next;
     };
     return normal;
+}
+
+func lower_owned_handler(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    caught:const HandlerSites in H, at:UInt64, next:UInt64, read_result:bool) -> bool
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        owner C, owner P, owner R, const owner H} {
+    val held <- saved_exception_owner(plan, state.caught_failure);
+    if (facts[caught.binding].identity_module != 0u64) {
+        emit(code, plan, copy_word(), slot(caught.binding), held)
+    };
+    ref departures = make ExceptionDestinations {
+        failure <- no_node(); returned <- no_node(); case_join <- no_node(); case_next <- no_node();
+        breaking <- no_node(); scanning <- no_node();
+        completed_case <- false; resumed_case <- false; pending_break <- false; pending_scan <- false
+    };
+    protect_exception_owner(plan, state, departures);
+    val normal <- prepare_result_arm(nodes, names, links, interfaces, facts, sites, code, plan, state,
+        caught.body, at, slot(at), read_result);
+    if (normal) {
+        emit(code, plan, release_exception(), held, 0u64);
+        finish_block(code, plan, state, next)
+    };
+    leave_exception_owner(code, plan, state, held, departures);
+    return normal
 }
 
 func enter_finalizer(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -1563,21 +1704,33 @@ func lower_try(nodes:const ExprNodes in N, names:const NameBindings in B, links:
         if (pending_scan) { enter_finalizer(code, plan, state, on_scan, reason, 4u64, after_arm); } else {};
         position(code, plan, state, after_arm);
         val saved <- suspend_cleanup(code, plan);
-        val cleanup_return <- if (plan.here_outcomes) { new_block(plan) } else { outer_return };
+        val held <- saved_exception_owner(plan, saved);
+        ref departures = make ExceptionDestinations {
+            failure <- no_node(); returned <- no_node(); case_join <- no_node(); case_next <- no_node();
+            breaking <- no_node(); scanning <- no_node();
+            completed_case <- false; resumed_case <- false; pending_break <- false; pending_scan <- false
+        };
+        protect_exception_owner(plan, state, departures);
+        val replaced <- state.return_target;
+        val cleanup_return <- if (plan.here_outcomes) { new_block(plan) } else { replaced };
         state.return_target <- cleanup_return;
         state.local_return <- false;
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, closing.target);
         if (plan.diagnostic != 0u8) return;
-        state.return_target <- outer_return;
-        val cleanup_returned <- state.local_return;
         val cleanup_continues <- state.live;
+        val cleanup_tail <- if (cleanup_continues) { new_block(plan) } else { no_node() };
+        if (cleanup_continues) { finish_block(code, plan, state, cleanup_tail) };
+        state.return_target <- replaced;
+        leave_exception_owner(code, plan, state, held, departures);
+        if (cleanup_continues) { position(code, plan, state, cleanup_tail) };
+        val cleanup_returned <- state.local_return;
         continues <- normal && cleanup_continues;
         state.local_return <- returned_earlier || cleanup_returned;
         if (plan.here_outcomes && cleanup_returned) {
             val resumed <- new_block(plan);
             if (cleanup_continues) { finish_block(code, plan, state, resumed); };
             position(code, plan, state, cleanup_return);
-            dispatch_cleanup_return(code, plan, state, saved, resumed, outer_return);
+            dispatch_cleanup_return(code, plan, state, saved, resumed, replaced);
             position(code, plan, state, resumed);
         } else {
             if (!cleanup_continues) return;
@@ -2175,6 +2328,80 @@ func here_break_target(state:const LoweringState in R, at:UInt64) -> bool where 
     }
 }
 
+func lower_exception_initializers(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
+    sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, at:UInt64, first:UInt64, root:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        owner C, owner P, owner R} {
+    val item <- first;
+    for (unused in 0u64 .. at) {
+        if (item == no_node() || !state.live || plan.diagnostic != 0u8) return;
+        case state.exceptions[item] of {
+            ObjectExceptionWrite { val offset <-, val width <-, val input <-, val next <-, val checked_read <-, } -> {
+                if (checked_read) {
+                    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
+                    if (state.live) {
+                        check_target_presence(sites, code, plan, state, input, syntax_first(nodes, state.syntax_used, input))
+                    };
+                    if (state.live) {
+                        storage_operation(code, plan, load_target(), slot(input), slot(input), facts[input].reservation, input)
+                    }
+                } else {
+                    lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, input)
+                };
+                if (state.live) {
+                    command(code, plan, store_exception_field(), slot(input), root, offset, width)
+                };
+                (item <- next):void
+            };
+            _ -> { plan.diagnostic <- invalid_native_module(); return }
+        }
+    };
+}
+
+func lower_constructing_throw(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
+    sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, at:UInt64, size:UInt64, alignment:UInt64, tag:UInt64, first:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        owner C, owner P, owner R} {
+    val owner_slot <- new_slot(plan);
+    val root <- new_slot(plan);
+    val header <- new_slot(plan);
+    val located <- syntax_first(nodes, state.syntax_used, at);
+    val allocated <- new_block(plan);
+    val unavailable <- new_block(plan);
+    val outer_exception <- state.exception_target;
+    command(code, plan, acquire_exception(), owner_slot, size, alignment, 0u64);
+    command(code, plan, branch_equal(), owner_slot, 0u64, unavailable, allocated);
+    position(code, plan, state, unavailable);
+    source_failure(code, plan, out_of_memory_identity(), located);
+    finish_block(code, plan, state, outer_exception);
+
+    position(code, plan, state, allocated);
+    command(code, plan, exception_root(), root, owner_slot, size, 0u64);
+    emit(code, plan, word_constant(), header, tag);
+    command(code, plan, store_exception_field(), header, root, 0u64, 8u64);
+    emit(code, plan, source_site(), header, located);
+    command(code, plan, store_exception_field(), header, root, 8u64, 8u64);
+    emit(code, plan, word_constant(), header, 0u64);
+    command(code, plan, store_exception_field(), header, root, 16u64, 8u64);
+    ref departures = make ExceptionDestinations {
+        failure <- no_node(); returned <- no_node(); case_join <- no_node(); case_next <- no_node();
+        breaking <- no_node(); scanning <- no_node();
+        completed_case <- false; resumed_case <- false; pending_break <- false; pending_scan <- false
+    };
+    protect_exception_owner(plan, state, departures);
+    lower_exception_initializers(nodes, names, links, interfaces, facts, sites, code, plan, state, at, first, root);
+    if (state.live) {
+        source_failure(code, plan, tag, located);
+        emit(code, plan, move_exception(), pending_exception_owner(), owner_slot);
+        finish_block(code, plan, state, outer_exception)
+    };
+    leave_exception_owner(code, plan, state, owner_slot, departures)
+}
+
 func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                       facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                       plan:NativePlan in P, state:LoweringState in R, at:UInt64, read_result:bool) -> void
@@ -2182,6 +2409,24 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (!state.live || plan.diagnostic != 0u8) return;
     if (at >= state.syntax_used) { plan.diagnostic <- invalid_native_module(); return; };
     plan.node <- at;
+    if (at < intrinsic (len)(state.exceptions)) {
+        case state.exceptions[at] of {
+            ObjectExceptionRaise { val size <-, val alignment <-, val tag <-, val first <-,
+                                   val name_first <-, val name_past <-, } -> {
+                command(code, plan, exception_name(), tag, syntax_first(nodes, state.syntax_used, at), name_first, name_past);
+                plan.exception_names <- plan.exception_names + 1u64;
+                lower_constructing_throw(nodes, names, links, interfaces, facts, sites, code,
+                    plan, state, at, size, alignment, tag, first);
+                return
+            };
+            ObjectExceptionRead { val binding <-, val size <-, val offset <-, val width <-, } -> {
+                command(code, plan, exception_root(), slot(at), slot(binding), size, 0u64);
+                command(code, plan, load_exception_field(), slot(at), slot(at), offset, width);
+                return
+            };
+            _ -> {}
+        }
+    };
     if (at < intrinsic (len)(state.aggregates)) {
         case state.aggregates[at] of {
             ConstructBits { val words <-, val tag <-, val first <-, } -> {
@@ -2331,6 +2576,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                     return;
                 };
                 (RaisePending) -> { lower_caught_raise(code, plan, state); return; };
+                (NamedThrow) -> { plan.diagnostic <- native_unsupported(); return };
                 (RaiseValue) -> { lower_caught_raise(code, plan, state); return; };
                 (BooleanLiteral { val truth <- truth, }) -> {
                     emit(code, plan, word_constant(), slot(at), if (truth) { 1u64 } else { 0u64 });
@@ -2550,11 +2796,14 @@ func lower_delayed_block(nodes:const ExprNodes in N, names:const NameBindings in
     val return_target <- state.return_target;
     val caught_failure <- state.caught_failure;
     val saved <- suspend_cleanup(code, plan);
-    state.exception_target <- next;
+    val held <- saved_exception_owner(plan, saved);
+    val failed <- new_block(plan);
+    state.exception_target <- failed;
     val ready <- if (state.active_scope == state.active_function) { state.return_ready } else { no_node() };
     val scan_flag <- state.scope_scan_flag;
     val completes_return <- if (ready != no_node() || scan_flag != no_node()) { new_block(plan) } else { next };
-    val returned <- if (plan.here_outcomes) { new_block(plan) } else { completes_return };
+    val returned <- new_block(plan);
+    val replaced <- if (plan.here_outcomes) { new_block(plan) } else { returned };
     state.return_target <- returned;
     state.caught_failure <- no_node();
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, body);
@@ -2565,7 +2814,7 @@ func lower_delayed_block(nodes:const ExprNodes in N, names:const NameBindings in
         val resumed <- new_block(plan);
         if (state.live) { finish_block(code, plan, state, resumed); };
         position(code, plan, state, returned);
-        dispatch_cleanup_return(code, plan, state, saved, resumed, completes_return);
+        dispatch_cleanup_return(code, plan, state, saved, resumed, replaced);
         position(code, plan, state, resumed);
         resume_cleanup(code, plan, saved);
         finish_block(code, plan, state, next);
@@ -2575,6 +2824,8 @@ func lower_delayed_block(nodes:const ExprNodes in N, names:const NameBindings in
             finish_block(code, plan, state, next);
         };
     };
+    dispose_on_exit(code, plan, state, failed, held, next);
+    dispose_on_exit(code, plan, state, replaced, held, completes_return);
     if (scan_flag != no_node()) {
         # This edge is reached only once a replacement return has been
         # prepared and delivered by its enclosing guards and finalizers.
@@ -2957,10 +3208,15 @@ func check_initialized_formals(nodes:const ExprNodes in N, links:const NameWork 
     };
 }
 
-func module_command_supported(names:const NameBindings in B, sites:const CompletionSites in S, at:UInt64) -> bool
-    where {const owner B, const owner S} {
-    return sites[at].event == skipped_operand() || names[at].scope == no_node() ||
-        names[at].kind != exception_binding() || sites[at].forwarded_operand != 0u8;
+func module_command_supported(names:const NameBindings in B, sites:const CompletionSites in S,
+    exceptions:const ObjectExceptionSites in E, at:UInt64) -> bool
+    where {const owner B, const owner S, const owner E} {
+    if (sites[at].event == skipped_operand() || names[at].scope == no_node() ||
+        names[at].kind != exception_binding() || sites[at].forwarded_operand != 0u8) return true;
+    return at < intrinsic (len)(exceptions) && (case exceptions[at] of {
+        ObjectExceptionReceiver -> true;
+        _ -> false
+    });
 }
 
 # Consume one successful checked revision. The caller may publish commands
@@ -2968,12 +3224,15 @@ func module_command_supported(names:const NameBindings in B, sites:const Complet
 export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B,
                                 links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
                                 views:const SuppliedViews in V, cases:const ConstructorCaseFacts in V,
-                                layouts:const AggregateFacts in V, published:UInt64, local_types:const ModuleInterfaces in K,
+                                layouts:const AggregateFacts in V,
+                                constructions:const ExceptionConstructionFacts in E, fields:const CaughtFieldUses in E,
+                                published:UInt64, local_types:const ModuleInterfaces in K,
                                 type_prefix:UInt64, module:UInt64,
                                 ref var code:NativeCommands in C, ordinary_capacity:UInt64, plan:NativePlan in P, base:UInt64, entry:bool) -> bool
     where {const owner N, const owner T, const owner B, const owner L, const owner EC, const owner F, const owner S,
-        const owner V, const owner K, owner C, owner P} {
+        const owner V, const owner E, const owner K, owner C, owner P} {
     plan.used <- 0u64;
+    plan.exception_names <- 0u64;
     plan.initialization_notes <- false;
     plan.initialization_obligations <- false;
     plan.functions <- tree.used;
@@ -3003,6 +3262,18 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
             return false
         };
     };
+    val first_exception <- first_object_exception(nodes, facts, constructions, fields, tree.used, tree.revision);
+    val exception_capacity <- if (first_exception == no_node()) { 0u64 } else { (tree.used) };
+    ref exceptions = make ObjectExceptionSites(exception_capacity, make NoObjectExceptionOperation {});
+    if (first_exception != no_node()) {
+        val exception_problem <- prepare_object_exceptions(nodes, facts, sites, constructions, fields, interfaces,
+            published, local_types, type_prefix, module, tree.used, tree.revision, first_exception, exceptions);
+        if (exception_problem != no_node()) {
+            plan.node <- exception_problem;
+            plan.diagnostic <- native_unsupported();
+            return false
+        }
+    };
     val object_sites <- intrinsic (len)(cases);
     if (object_sites != 0u64 && (published > no_node() - object_sites ||
         type_prefix > no_node() - object_sites - published)) {
@@ -3026,6 +3297,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
     const ref state = make LoweringState {
         here = here;
         aggregates = aggregates;
+        exceptions = exceptions;
         return_identity <- no_node(); supplier_return <- no_node();
         supplier_call <- no_node(); descriptor <- no_node();
         syntax_revision <- tree.revision; syntax_used <- tree.used;
@@ -3056,7 +3328,7 @@ func write_checked_activations(nodes:const ExprNodes in N, tree:const ParseResul
             (plan.slots <- slot(facts[at].owner_chain + 1u64)):void;
         };
         plan.node <- at;
-        if (!module_command_supported(names, sites, at)) { plan.diagnostic <- native_unsupported(); return false; } else {};
+        if (!module_command_supported(names, sites, state.exceptions, at)) { plan.diagnostic <- native_unsupported(); return false; } else {};
         if (plan.here_outcomes) {
             case state.here[at].operation of {
                 HereOutline { val offers <- offers, } -> {

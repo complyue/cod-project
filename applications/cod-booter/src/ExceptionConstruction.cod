@@ -40,7 +40,7 @@ func prepare_initializers(source:const SourceBytes in S, nodes:const ExprNodes i
                               field_names:const SourceBytes in P,
                           fields:const PayloadFields in F,
                               plans:ExceptionConstructionFacts in C,
-                          type:const ExceptionType in T, site:UInt64, tail:UInt64, revision:UInt64,
+                          type:const ExceptionType in T, site:UInt64, requested:UInt64, tail:UInt64, revision:UInt64,
                               result:ExceptionConstructionResult in R)
     -> bool where {const owner S, const owner N, const owner B, const owner W, const owner A,
         const owner P,
@@ -65,6 +65,8 @@ func prepare_initializers(source:const SourceBytes in S, nodes:const ExprNodes i
                 return reject(result, site, incomplete_exception_initialization());
             plans[site] <- make ConstructedException {
                 nominal <- type; first_initializer <- first;
+                name_first <- syntax_first(nodes, site, requested);
+                name_past <- syntax_past(nodes, site, requested)
             };
             return true;
         };
@@ -147,8 +149,8 @@ export proc check_exception_construction(source:const SourceBytes in S, nodes:co
     if (schema.imported_header == no_node())
         return prepare_initializers(source, nodes, names, work, arguments, source, fields,
             plans,
-                                    type, site, syntax.fields, revision, result);
+                                    type, site, syntax.requested, syntax.fields, revision, result);
     return prepare_initializers(source, nodes, names, work, arguments, spellings, fields,
         plans,
-                                type, site, syntax.fields, revision, result)
+                                type, site, syntax.requested, syntax.fields, revision, result)
 }

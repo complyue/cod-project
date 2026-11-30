@@ -18,7 +18,10 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_TEXT_SIZE, COD_LLVM_TEXT_BYTE, COD_LLVM_TEXT_CONTAINS_NUL,
   COD_LLVM_TEXT_ALLOCATE, COD_LLVM_TEXT_RELEASE,
   COD_LLVM_SOURCE_SITE = 39, COD_LLVM_HERE_ENTRY, COD_LLVM_INVOKE_HERE,
-  COD_LLVM_LEXICAL_EXTENT, COD_LLVM_ADVANCE_WORDS
+  COD_LLVM_LEXICAL_EXTENT, COD_LLVM_ADVANCE_WORDS,
+  COD_LLVM_EXCEPTION_ACQUIRE, COD_LLVM_EXCEPTION_ROOT,
+  COD_LLVM_EXCEPTION_STORE, COD_LLVM_EXCEPTION_LOAD,
+  COD_LLVM_EXCEPTION_MOVE, COD_LLVM_EXCEPTION_RELEASE, COD_LLVM_EXCEPTION_NAME
 } cod_llvm_command_kind;
 
 /* DECLARE.d distinguishes an outlined here entry, whose first parameter is
@@ -34,6 +37,20 @@ typedef enum cod_llvm_command_kind {
    RETURN.d of zero supplies the constant zero as the target.
    Target zero denotes ordinary success or failure. A nonzero target is
    the address identifying a live lexical destination, even during unwind. */
+
+/* An artifact with fresh owning exception construction adds a pointer to
+   its private outcome. RETURN uses the pending owner. INVOKE and INVOKE_HERE
+   publish the returned owner in the call owner slot. A function enters with
+   an empty pending owner. The producer owns transfers and disposal around
+   every cleanup edge.
+   ACQUIRE has a result slot, checked root size and alignment. ROOT resolves
+   an acquired owner and checked root extent. STORE and LOAD use word slots
+   with a byte offset and width into the prepared root. MOVE vacates the
+   source, and RELEASE vacates and drops any live owner in its operand.
+   NAME associates a category and unit-relative byte with a one-based
+   retained raw spelling. It contributes diagnostic metadata only. */
+#define COD_LLVM_PENDING_EXCEPTION_OWNER 8u
+#define COD_LLVM_CALL_EXCEPTION_OWNER 9u
 
 /* Arithmetic faults occupy the top of the outcome category range. */
 typedef enum cod_llvm_arithmetic_fault {

@@ -1,3 +1,4 @@
+using "ASCII.cod" ASCII { SPACE, LEFT_PAREN, RIGHT_PAREN, COLON };
 using "./FormattingProcedures.cod" { prepare_formatting_procedures, finish_formatting_procedures };
 using "./ScopedTextChecking.cod" check_scoped_text_requirements;
 using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter };
@@ -75,7 +76,7 @@ using "./ModuleDefaults.cod" {
 using "./ModuleFrontend.cod" {
     ModuleBindingResult, check_parsed_module_profile, bind_selected_module_recovering, module_read_failed, module_binding_failed,
     module_selection_failed, module_operands_failed, binding_diagnostic, rejected_unsupported_declaration,
-    analyze_bound_declaration_completion,
+    analyze_bound_declaration_completion, analyze_bound_operands, analyze_bound_completion,
 };
 using "./DeclarationDemand.cod" {
     DeclarationDemand, DeclarationDemands, discover_declaration_demand
@@ -125,10 +126,10 @@ using "./ExceptionPayload.cod" {
 };
 using "./ExceptionConstructionFacts.cod" { ExceptionConstructionFacts, ExceptionConstructionFact { NoExceptionConstruction } };
 using "./ExceptionConstruction.cod" { ExceptionConstructionResult, check_exception_construction };
-using "./ModuleCompiler.cod" compile_bound_commands;
+using "./ModuleCompiler.cod" write_bound_commands;
 using "./NativeCommands.cod" {
     NativeCommand, NativeCommands, NativePlan, NativeUnitRow, NativeUnitRows,
-    NativeLiteralRange, NativeLiteralRanges, text_literal,
+    NativeLiteralRange, NativeLiteralRanges, text_literal, exception_name,
 };
 using "./ModuleIndex.cod" {
     Visits, VisitFailure, KeyLookup, lookup_path, insert_visit, visit_has_membership, visit_rejection, mark_failed_visit, growth_capacity,
@@ -373,17 +374,14 @@ func measure_written_publications(nodes:const ExprNodes in N, revision:UInt64, u
 
 func measure_publication(source:const SourceBytes in S, exports:const ModuleExports in F,
                          names:const StagedExportNames in F, graph_used:UInt64,
-                         interfaces:const ModuleInterfaces in F, commands:const NativeCommands in F,
-                         module:UInt64, export_count:UInt64, interface_count:UInt64, command_count:UInt64,
+                         interfaces:const ModuleInterfaces in F,
+                         module:UInt64, export_count:UInt64, interface_count:UInt64,
                          size:PublicationSize in M)
     -> bool where {const owner S, const owner F, owner M} {
     if (export_count > intrinsic (len)(exports) || export_count > intrinsic (len)(names) ||
-        interface_count > intrinsic (len)(interfaces) ||
-        command_count > intrinsic (len)(commands)) return false;
+        interface_count > intrinsic (len)(interfaces)) return false;
     val limit <- intrinsic (len)(source);
     val spelling_bytes <- 0u64;
-    val literal_bytes <- 0u64;
-    val literals <- 0u64;
     val remaining_members <- 0u64;
     for (i in 0u64 .. export_count) {
         if (exports[i].publishing_module != module) return false;
@@ -412,18 +410,126 @@ func measure_publication(source:const SourceBytes in S, exports:const ModuleExpo
         spelling_bytes <- add_span(spelling_bytes, interfaces[i].name_first, interfaces[i].name_past, limit);
         if (spelling_bytes == no_node()) return false;
     };
-    for (i in 0u64 .. command_count) {
-        if (commands[i].opcode == text_literal()) {
-            literal_bytes <- add_span(literal_bytes, commands[i].b, commands[i].c, limit);
-            if (literal_bytes == no_node() || commands[i].c - commands[i].b < 2u64) return false;
-            literals <- literals + 1u64;
-        };
-    };
     size.source_bytes <- limit;
     size.spelling_bytes <- spelling_bytes;
-    size.literal_bytes <- literal_bytes;
-    size.literals <- literals;
     return true;
+}
+
+data ExceptionNamePlan {
+    key_first:UInt64,
+    key_past:UInt64,
+    name_first:UInt64,
+    name_past:UInt64,
+    imported:bool,
+    bytes:UInt64,
+}
+array ExceptionNamePlans[UInt64]:ExceptionNamePlan;
+
+func valid_exception_header(rows:const ModuleInterfaces in I, head:UInt64) -> bool where {const owner I} {
+    return rows[head].interface_kind == record_type() &&
+        rows[head].exception_schema != OrdinarySchema &&
+        rows[head].name_first < rows[head].name_past
+}
+
+# The tag already identifies this exact header. Complete source/graph spans
+# before growing the publication buffers. The copy pass reads only this plan.
+func measure_exception_name(command:const NativeCommand in C, keys:const SourceBytes in G,
+    visits:const Visits in G, visit_count:UInt64, key_used:UInt64,
+    published:const ModuleInterfaces in G, prefix:UInt64, spelling_used:UInt64,
+    staged:const ModuleInterfaces in L, local_count:UInt64, local_key_first:UInt64, local_key_past:UInt64,
+    source_size:UInt64, plan:ExceptionNamePlan in P) -> bool
+    where {const owner C, const owner G, const owner L, owner P} {
+    if (command.a < 256u64 || command.b >= source_size || command.c >= command.d ||
+        command.d > source_size || local_key_first >= local_key_past ||
+        local_key_past > key_used || key_used > intrinsic (len)(keys) ||
+        prefix > intrinsic (len)(published) || local_count > intrinsic (len)(staged)) return false;
+    val head <- command.a - 256u64;
+    plan.imported <- head < prefix;
+    if (plan.imported) {
+        ref key = make CanonicalKeyRange { first <- 0u64; past <- 0u64 };
+        if (!valid_exception_header(published, head) ||
+            !published_module_key(visits, visit_count, key_used, published[head].defining_module, key) ||
+            published[head].name_past > spelling_used) return false;
+        plan.key_first <- key.first;
+        plan.key_past <- key.past;
+        plan.name_first <- published[head].name_first;
+        plan.name_past <- published[head].name_past;
+    } else {
+        val local <- head - prefix;
+        if (local >= local_count || !valid_exception_header(staged, local) ||
+            staged[local].name_past > source_size) return false;
+        plan.key_first <- local_key_first;
+        plan.key_past <- local_key_past;
+        plan.name_first <- staged[local].name_first;
+        plan.name_past <- staged[local].name_past;
+    };
+    val module_bytes <- plan.key_past - plan.key_first;
+    val name_bytes <- plan.name_past - plan.name_first;
+    if (module_bytes >= no_node() - 2u64 || name_bytes >= no_node() - (module_bytes + 2u64)) return false;
+    plan.bytes <- module_bytes + 2u64 + name_bytes;
+    if (plan.imported) {
+        val alias_bytes <- command.d - command.c;
+        if (alias_bytes >= no_node() - 3u64 || plan.bytes >= no_node() - (alias_bytes + 3u64)) return false;
+        (plan.bytes <- plan.bytes + alias_bytes + 3u64):void
+    };
+    return true
+}
+
+func copy_exception_name(source:const SourceBytes in S, keys:const SourceBytes in G,
+    spelling:SourceBytes in G, written_first:UInt64, written_past:UInt64,
+    plans:const ExceptionNamePlans in P, name_index:UInt64, start:UInt64) -> UInt64 where {const owner S, owner G, const owner P} {
+    val destination <- start;
+    if (plans[name_index].imported) {
+        destination <- copy_span(source, written_first, written_past, spelling, destination);
+        spelling[destination] <- SPACE;
+        spelling[destination + 1u64] <- LEFT_PAREN;
+        (destination <- destination + 2u64):void
+    };
+    destination <- copy_span(keys, plans[name_index].key_first, plans[name_index].key_past, spelling, destination);
+    spelling[destination] <- COLON;
+    spelling[destination + 1u64] <- COLON;
+    destination <- destination + 2u64;
+    if (plans[name_index].imported) {
+        destination <- copy_span(spelling, plans[name_index].name_first, plans[name_index].name_past, spelling, destination);
+        spelling[destination] <- RIGHT_PAREN;
+        return destination + 1u64
+    };
+    return copy_span(source, plans[name_index].name_first, plans[name_index].name_past, spelling, destination)
+}
+
+func measure_unit_material(commands:const NativeCommands in F, command_count:UInt64,
+    keys:const SourceBytes in G, visits:const Visits in G, visit_count:UInt64, key_used:UInt64,
+    interfaces:const ModuleInterfaces in G, prefix:UInt64, spelling_used:UInt64,
+    staged:const ModuleInterfaces in F, local_count:UInt64, key_first:UInt64, key_past:UInt64,
+    plans:ExceptionNamePlans in M, size:PublicationSize in M) -> bool
+    where {const owner F, const owner G, owner M} {
+    if (command_count > intrinsic (len)(commands)) return false;
+    val limit <- size.source_bytes;
+    val bytes <- 0u64;
+    val literals <- 0u64;
+    val name_index <- 0u64;
+    for (i in 0u64 .. command_count) {
+        if (commands[i].opcode == text_literal()) {
+            bytes <- add_span(bytes, commands[i].b, commands[i].c, limit);
+            if (bytes == no_node() || commands[i].c - commands[i].b < 2u64) return false;
+            (literals <- literals + 1u64):void
+        } else {
+            if (commands[i].opcode == exception_name()) {
+                if (name_index >= intrinsic (len)(plans) ||
+                    !measure_exception_name(commands[i], keys, visits, visit_count, key_used,
+                        interfaces, prefix, spelling_used, staged, local_count,
+                        key_first, key_past, limit, plans[name_index])) return false;
+                bytes <- add_span(bytes, 0u64, plans[name_index].bytes, no_node());
+                if (bytes == no_node()) return false;
+                literals <- literals + 1u64;
+                (name_index <- name_index + 1u64):void
+            }
+        }
+    };
+    if (name_index != intrinsic (len)(plans)) return false;
+    size.literal_bytes <- bytes;
+    size.literals <- literals;
+    return true
 }
 
 func copy_span(source:const SourceBytes in S, first:UInt64, past:UInt64,
@@ -461,9 +567,11 @@ func copy_publication(source:const SourceBytes in S, exports:const ModuleExports
 }
 
 func copy_unit_material(source:const SourceBytes in S, staged:const NativeCommands in F,
+                        keys:const SourceBytes in G, plans:const ExceptionNamePlans in M,
                         commands:NativeCommands in G, literals:NativeLiteralRanges in G, spellings:SourceBytes in G,
                         count:UInt64, command_first:UInt64, literal_first:UInt64, spelling_first:UInt64)
-    -> void where {const owner S, const owner F, owner G} {
+    -> void where {const owner S, const owner F, const owner M, owner G} {
+    val name_index <- 0u64;
     val literal_index <- literal_first;
     val start <- spelling_first;
     val past <- spelling_first;
@@ -475,7 +583,18 @@ func copy_unit_material(source:const SourceBytes in S, staged:const NativeComman
             literals[literal_index].past <- past;
             literal_index <- literal_index + 1u64;
             commands[command_first + i].d <- literal_index - literal_first;
-            start <- past;
+            (start <- past):void
+        } else {
+            if (staged[i].opcode == exception_name()) {
+                past <- copy_exception_name(source, keys, spellings, staged[i].c, staged[i].d, plans, name_index, start);
+                literals[literal_index].first <- start;
+                literals[literal_index].past <- past;
+                literal_index <- literal_index + 1u64;
+                commands[command_first + i].c <- literal_index - literal_first;
+                commands[command_first + i].d <- 0u64;
+                name_index <- name_index + 1u64;
+                (start <- past):void
+            }
         };
     };
 }
@@ -495,6 +614,7 @@ data ModuleProgress {
     function_base:UInt64,
     functions:UInt64,
     command_count:UInt64,
+    exception_names:UInt64,
     primitive_namespace:bool,
     labels:UInt64,
     slots:UInt64,
@@ -683,6 +803,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                             owners:CallOwners in W,
                         sites:CompletionSites in W, ref var commands:NativeCommands in W, ordinary_capacity:UInt64, views:const SuppliedViews in H,
                         cases:const ConstructorCaseFacts in H, aggregate:const AggregateFacts in H,
+                        constructions:const ExceptionConstructionFacts in H, fields:const CaughtFieldUses in H,
                         local_types:const ModuleInterfaces in L, type_prefix:UInt64, result:ModuleBindingResult in R, keys:const SourceBytes in G,
                             key_first:UInt64, key_past:UInt64, run:DiagnosticRuns in G) -> CompilerStatus
     where {const owner S, owner D, owner W, const owner H, const owner L, owner R, owner G} {
@@ -697,13 +818,17 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         };
     };
     ref plan = make NativePlan {
-        here_outcomes <- false;
+        here_outcomes <- false; exception_names <- 0u64;
         used <- 0u64; functions <- 0u64; function_base <- 0u64; labels <- 0u64; slots <- 0u64; diagnostic <- 0u8; node <- no_node();
         initialization_notes <- false; initialization_obligations <- false;
     };
-    if (!compile_bound_commands(source, nodes, selected, names, work, interfaces, interface_count, facts, owners, sites, commands, ordinary_capacity,
-                                 views, cases, aggregate, local_types, type_prefix, progress[0u64].identity,
-                                 plan, result, progress[0u64].function_base, progress[0u64].entry != 0u8)) {
+    val checked <- intrinsic (len)(constructions) != 0u64 || intrinsic (len)(fields) != 0u64 ||
+        (analyze_bound_operands(source, nodes, selected, names, work, interfaces, interface_count,
+            progress[0u64].identity, facts, owners, views, cases, result) &&
+         analyze_bound_completion(nodes, names, work, facts, views, sites, result));
+    if (!checked || !write_bound_commands(nodes, names, work, interfaces, interface_count, facts, sites,
+        constructions, fields, commands, ordinary_capacity, views, cases, aggregate, local_types, type_prefix,
+        progress[0u64].identity, plan, result, progress[0u64].function_base, progress[0u64].entry != 0u8)) {
         if (result.stage != 0u8) {
             delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic, result.frontend.diagnostic_first,
                              result.frontend.diagnostic_past, result.related_first, keys, key_first, key_past, run);
@@ -723,6 +848,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         return LoweringFailed;
     };
     progress[0u64].command_count <- plan.used;
+    progress[0u64].exception_names <- plan.exception_names;
     progress[0u64].functions <- plan.functions;
     progress[0u64].labels <- plan.labels;
     progress[0u64].slots <- plan.slots;
@@ -746,6 +872,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
                                 interface_count:UInt64, aggregate_facts:const AggregateFacts in A,
                                 views:SuppliedViews in H, routines:ScopedRoutineContracts in H, products:const Products in M, arguments:const TypeKeys in M, cases:const ConstructorCaseFacts in C,
                                 module:UInt64, first:UInt64, caught_field:UInt64, executable:bool,
+                                plans:ExceptionConstructionFacts in H, fields:CaughtFieldUses in H,
                                 facts:OperandFacts in W, owners:CallOwners in W,
                                     sites:CompletionSites in W, result:ModuleBindingResult in R)
     -> bool where {const owner S, owner W, const owner G, const owner A, owner H, const owner M, const owner C, owner R} {
@@ -760,8 +887,6 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         slot_body <- false; fixed_borrow <- false; text_call <- false; public_text_routine <- false; requires_byte_completion <- false;
         signature <- false; body <- false;
     });
-    val field_capacity <- if (caught_field == no_node()) { 0u64 } else { used };
-    ref fields = make CaughtFieldUses(field_capacity, make NoCaughtField {});
     if (caught_field != no_node()) {
         val field_problem <- prepare_caught_fields(source, nodes, names, work, selected,
             aggregate_facts, spellings, spelling_used,
@@ -789,8 +914,6 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
     val text_capacity <- if (executable) { 0u64 } else { used };
     ref text_outcomes = make ScopedTextOutcomes(text_capacity, make ScopedTextOutcome { out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false });
     if (!executable) { collect_text_outcomes(interfaces, facts, text_outcomes, used) };
-    val construction_count <- if (first == no_node()) { 0u64 } else { used };
-    ref plans = make ExceptionConstructionFacts(construction_count, make NoExceptionConstruction {});
     if (first != no_node()) {
         ref syntax = make NamedThrowSites { requested <- no_node(); fields <- no_node(); cause <-
             no_node(); };
@@ -1079,10 +1202,12 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         if (delivered != Complete) return delivered;
         return Rejected
     };
-    if (!project_module_selection_candidates(source, nodes, catalog_spellings, spellings, spelling_size,
-        checked_selections, checked_used, result.frontend.tree, work)) {
+    val invalid_selection <- project_module_selection_candidates(source, nodes, catalog_spellings, spellings, spelling_size,
+        checked_selections, checked_used, result.frontend.tree, work);
+    if (invalid_selection != no_node()) {
         delivered <- report_graph_rejection(source, lines, diagnostic, module_selection_failed(), invalid_export_tree(),
-            0u64, 0u64, no_node(), keys, key_first, key_past, run);
+            syntax_first(nodes, used, invalid_selection), syntax_past(nodes, used, invalid_selection), no_node(),
+            keys, key_first, key_past, run);
         if (delivered != Complete) return delivered;
         return Rejected
     };
@@ -1202,6 +1327,9 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     val constructed <- first_named_throw(nodes, revision, used);
     val caught_field <- first_caught_field(nodes, names, used, revision);
+    ref constructions = make ExceptionConstructionFacts(
+        if (constructed == no_node()) { 0u64 } else { used }, make NoExceptionConstruction {});
+    ref fields = make CaughtFieldUses(if (caught_field == no_node()) { 0u64 } else { used }, make NoCaughtField {});
     val declared <- first_declared_failure(nodes, used, revision);
     val source_helper <- if (native) { no_node() } else {
         first_source_handle_callable(nodes, names, selected, work, used, revision)
@@ -1255,21 +1383,13 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             spelling_size,
                                         published_interfaces, interface_count, aggregate_facts,
                                             views, routines, member_products, member_arguments, cases, progress[0u64].identity,
-                                        constructed, caught_field, native, facts, owners, sites,
+                                        constructed, caught_field, native, constructions, fields, facts, owners, sites,
                                             result)) {
             delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic,
                 result.frontend.diagnostic_first,
                              result.frontend.diagnostic_past, result.related_first, keys, key_first, key_past, run);
             if (delivered != Complete) return delivered;
             return Rejected;
-        };
-        if (native) {
-            val unsupported <- if (constructed == no_node()) { caught_field } else { constructed };
-            delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(), 43u8,
-                             syntax_first(nodes, used, unsupported), syntax_past(nodes, used,
-                                 unsupported), no_node(), keys, key_first, key_past, run);
-            if (delivered != Complete) return delivered;
-            return FormUnsupported;
         };
     };
     val native_prefix <- generic_prefix;
@@ -1282,7 +1402,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         };
         val checked_unit <- compile_graph_unit(source, lines, diagnostic, nodes, selected, names,
             work, published_interfaces, interface_count, progress, facts, owners, sites, commands, ordinary_capacity, views, cases, aggregate_facts,
-            staged_interfaces, native_prefix, result, keys, key_first, key_past, run);
+            constructions, fields, staged_interfaces, native_prefix, result, keys, key_first, key_past, run);
         if (checked_unit != Complete) return checked_unit;
     };
     ref publication = make ModulePublication {
@@ -1400,6 +1520,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
                    staged_defaults:const StagedDefaultExports in F,
                    staged_interfaces:const ModuleInterfaces in F,
                    staged_commands:const NativeCommands in F, pool:SourceBytePool in G, visits:Visits in G,
+                   keys:const SourceBytes in G, visit_count:UInt64, key_used:UInt64,
                    ref var exports:ModuleExports in G, ref var defaults:DefaultExportRefs in G,
                    ref var interfaces:ModuleInterfaces in G,
                    ref var spellings:SourceBytes in G, ref var commands:NativeCommands in G,
@@ -1415,12 +1536,19 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     const val interface_count <- progress[0u64].interface_count;
     const val command_count <- progress[0u64].command_count;
     const val spelling_first <- spelling_used;
+    const val interface_first <- interface_used;
+    ref exception_plans = make ExceptionNamePlans(progress[0u64].exception_names, make ExceptionNamePlan {
+        key_first <- 0u64; key_past <- 0u64; name_first <- 0u64; name_past <- 0u64; imported <- false; bytes <- 0u64
+    });
     ref sizes = make PublicationSizes(1u64, make PublicationSize {
         source_bytes <- 0u64; spelling_bytes <- 0u64; literal_bytes <- 0u64; literals <- 0u64;
     });
     val measured <- with_source(opened) (source, lines) => {
-        if (!measure_publication(source, staged, staged_names, spelling_first, staged_interfaces, staged_commands,
-                                 module, export_count, interface_count, command_count, sizes[0u64]))
+        if (!measure_publication(source, staged, staged_names, spelling_first, staged_interfaces,
+                                 module, export_count, interface_count, sizes[0u64]) ||
+            !measure_unit_material(staged_commands, command_count, keys, visits, visit_count, key_used,
+                interfaces, interface_first, spelling_first, staged_interfaces, interface_count,
+                key_first, key_past, exception_plans, sizes[0u64]))
             { continue ScratchFailed; };
         continue Complete;
     };
@@ -1428,7 +1556,6 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
 
     const val export_first <- export_used;
     val default_first <- default_used;
-    const val interface_first <- interface_used;
     const val command_first <- command_used;
     const val literal_first <- literal_used;
     val export_past <- add_span(export_first, 0u64, export_count, no_node());
@@ -1459,7 +1586,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     with_source(opened) (source, lines) => {
         copy_publication(source, staged, staged_names, staged_interfaces, exports, interfaces, spellings,
                          export_count, interface_count, export_first, interface_first, spelling_first);
-        copy_unit_material(source, staged_commands, commands, literals, spellings, command_count,
+        copy_unit_material(source, staged_commands, keys, exception_plans, commands, literals, spellings, command_count,
                            command_first, literal_first, literal_start);
         continue Complete;
     };
@@ -1683,7 +1810,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             read_rejected <- false;
             count <- 0u64; default_count <- 0u64; interface_count <- 0u64;
             purpose <- purpose; entry <- if (depth == 0u64) { 1u8 } else { 0u8 };
-            function_base <- 0u64; functions <- 0u64; command_count <- 0u64; primitive_namespace <- false;
+            function_base <- 0u64; functions <- 0u64; command_count <- 0u64; exception_names <- 0u64; primitive_namespace <- false;
             labels <- 0u64; slots <- 0u64;
             variadic_stop <- make VariadicProfileStop {
                 first_byte <- 0u64; past_byte <- 0u64;
@@ -1855,8 +1982,8 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         };
         return publish_visit(opened, progress, staged, export_names, staged_defaults, staged_interfaces,
             staged_commands, pool,
-            visits, exports, defaults, interfaces, spellings, commands, units, literals,
-                export_used,
+            visits, keys, visit_count, diagnostic_key_used, exports, defaults, interfaces, spellings,
+            commands, units, literals, export_used,
             default_used, interface_used, spelling_used, command_used, unit_used, literal_used,
             function_used, key_first, key_past)
     } catch (error:const OutOfMemoryError) {

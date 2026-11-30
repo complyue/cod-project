@@ -51,6 +51,7 @@ export array NativeUnitRows[UInt64]:NativeUnitRow;
 
 export data NativePlan {
     here_outcomes:bool,
+    exception_names:UInt64,
     used:UInt64,
     functions:UInt64,
     function_base:UInt64,
@@ -121,6 +122,13 @@ export func invoke_here() -> UInt8 { return 41u8; }
 export func lexical_extent() -> UInt8 { return 42u8; }
 # Dynamic projection uses a checked index and the completed word stride.
 export func advance_words() -> UInt8 { return 43u8; }
+export func acquire_exception() -> UInt8 { return 44u8; }
+export func exception_root() -> UInt8 { return 45u8; }
+export func store_exception_field() -> UInt8 { return 46u8; }
+export func load_exception_field() -> UInt8 { return 47u8; }
+export func move_exception() -> UInt8 { return 48u8; }
+export func release_exception() -> UInt8 { return 49u8; }
+export func exception_name() -> UInt8 { return 50u8; }
 
 # Invocations publish three consecutive completion words at their category
 # operand: category, source site, live transfer target. A zero target denotes
@@ -133,7 +141,9 @@ export func call_site() -> UInt64 { return 4u64; }
 export func call_target() -> UInt64 { return 5u64; }
 export func arithmetic_fault() -> UInt64 { return 6u64; }
 export func pending_target() -> UInt64 { return 7u64; }
-export func slot(node:UInt64) -> UInt64 { return node + 8u64; }
+export func pending_exception_owner() -> UInt64 { return 8u64; }
+export func call_exception_owner() -> UInt64 { return 9u64; }
+export func slot(node:UInt64) -> UInt64 { return node + 10u64; }
 
 # Before native verification, storage operations and binding facts can carry
 # the relevant construction or declaration index plus one in c and source node in d.
