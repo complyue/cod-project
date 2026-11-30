@@ -706,7 +706,9 @@ The root call to `visit_open_revision` lends the `Path` selected by `make handle
 
 Both source commands check `measure_publication` inside the single-brace `with_source` callback. The checked relay lends the source bytes under the live revision owner. The measurement helper receives the exact writable `sizes[0u64]` place after argument preparation succeeds. A checked exception escaping such a helper is routed in the lexical supplier's context after the relay unwinds. Normal `ScratchFailed` feedback remains a result of the callback. This completion profile covers direct local aggregate loans in the proved synchronous group. Deferred calls, double-brace groups and calls that prepare local handle or rebindable array slot loans retain their separate completion limits.
 
-On the unchanged compiler entry both source commands advance through publication. They next reach the `report_graph_rejection` call in the source callback on the module selection error path. Its imported contract allows a fatal arithmetic exit, which still needs a supported cleanup route through the callback. Provider mode preserves both existing output files on this diagnostic.
+Both source commands check the imported `report_graph_rejection` call in the source callback on the module selection error path. Completion checking follows each bound synchronous single-brace relay to its supplier and checks the lexical cleanup route. Fatal arithmetic bypasses catches and still runs finalizers and releases the acquired source revision. Catchable bounds failures and normal diagnostic feedback follow their own completion routes. An active defer or an unrepresented callback boundary still needs its own completion proof.
+
+On the unchanged compiler entry both commands advance to the `compile_graph` declaration. Its ordinary cross-module signature still lacks a supported import contract. Provider mode preserves both existing output files on this diagnostic.
 
 ### Readonly queries
 

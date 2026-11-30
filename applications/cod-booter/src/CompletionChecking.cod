@@ -846,13 +846,26 @@ func check_case_transfer(nodes:const ExprNodes in N, names:const NameBindings in
     return invalid_completion_tree();
 }
 
-# Immediate calls use the abrupt exit, which bypasses catches and runs
-# lexical cleanup and finally. Delayed and supplied calls have separate
-# completion boundaries; an active defer also still needs its own proof.
+# Each synchronous single-brace relay can forward the abrupt outcome to its supplier.
+func forwards_numeric_exit(views:const SuppliedViews in V, sites:const CompletionSites in X,
+    first:UInt64, used:UInt64) -> bool where {const owner V, const owner X} {
+    val supplier <- first;
+    for (unused in 0u64 .. used) {
+        if (supplier == no_node()) return true;
+        if (supplier >= used || !prepared_synchronous_group(views, supplier)) return false;
+        (supplier <- sites[supplier].supplied_body):void
+    };
+    return false
+}
+
+# Fatal arithmetic bypasses catches and runs lexical cleanup and finally.
+# An active defer still needs its own completion proof.
 func supports_immediate_numeric_exit(nodes:const ExprNodes in N, names:const NameBindings in B,
-    sites:const CompletionSites in X, at:UInt64, used:UInt64) -> bool
-    where {const owner N, const owner B, const owner X} {
-    if (sites[at].supplied_body != no_node()) return false;
+    views:const SuppliedViews in V, sites:const CompletionSites in X, at:UInt64, used:UInt64) -> bool
+    where {const owner N, const owner B, const owner V, const owner X} {
+    if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0u8) return false;
+    val supplier <- sites[at].supplied_body;
+    if (supplier != no_node() && !forwards_numeric_exit(views, sites, supplier, used)) return false;
     val scope <- names[at].scope;
     for (unused in 0u64 .. used) {
         if (scope == no_node()) return true;
@@ -955,7 +968,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             # Keep the declared exit in the ordinary completion row. For a
             # slot call the distinct unchecked escapes use the published
             # category set and this site's existing handler/cleanup context.
-            if (links[at].imported_numeric_fault && !supports_immediate_numeric_exit(nodes, names, sites, at, used))
+            if (links[at].imported_numeric_fault && !supports_immediate_numeric_exit(nodes, names, views, sites, at, used))
                 return unproved_numeric_fault_route();
             if (links[at].imported_array_read_completion == ArrayReadMayFailBounds)
                 return route_failure(nodes, names, links, facts, sites, at, used, revision,
@@ -966,7 +979,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         val text_oom <- at < intrinsic (len)(text) && text[at].out_of_memory;
         val text_bounds <- at < intrinsic (len)(text) && text[at].bounds;
         if (at < intrinsic (len)(text) && text[at].numeric_fault &&
-            !supports_immediate_numeric_exit(nodes, names, sites, at, used)) return unproved_numeric_fault_route();
+            !supports_immediate_numeric_exit(nodes, names, views, sites, at, used)) return unproved_numeric_fault_route();
         if ((text_oom || slice || text_bounds || (at < intrinsic (len)(text) && text[at].invalid_slice)) &&
             (sites[at].registration != no_node() || sites[at].in_delayed_body != 0u8))
             return unproved_deferred_error();
