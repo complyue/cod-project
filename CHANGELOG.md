@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-11-30 — Route runtime warnings through scoped logging with checked I/O
+
+<a id="h-runtime-logging-20261130"></a>
+**H-RUNTIME-LOGGING-20261130.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) chose symbolic runtime logging with a stderr default and application-installed handlers, then specified “日志接口方法接口声明 `throws IOException`” and application-controlled delegation to the default. [D-10 r292→293](design/SymbolicDynamicScope.md#runtime-logging) uses the existing [installation and invocation rules](https://github.com/complyue/cod-project/blob/33d160e0154e39c4e09156f4ad4dcd2799f6422a/design/SymbolicDynamicScope.md#lexical-selection-installation-and-invocation). [D-14 r144→145](design/RegionalOwnership.md#reuse-traversal-diagnostics) applies checked report failure to the [two existing warning categories](https://github.com/complyue/cod-project/blob/33d160e0154e39c4e09156f4ad4dcd2799f6422a/design/RegionalOwnership.md#reuse-traversal-diagnostics). Normal warning delivery still skips the repeated edge and continues.
+
+## 2026-11-30 — Show the reserved command entry in the production project tree
+
+<a id="h-command-entry-basename-20261130"></a>
+**H-COMMAND-ENTRY-BASENAME-20261130.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) confirmed the spelling `__main__.cod`. [D-03 r6→r7](design/CodProjectStructureAndPkgMgmt.md#default-production-project-layout) applies the existing [H-499 basename and H-500 namespace selection](https://github.com/complyue/cod-project/blob/33d160e0154e39c4e09156f4ad4dcd2799f6422a/design/ModuleWorlds.md#packages-namespaces-and-entry-selection) to the production project example. The r6 project-root and output rules continue.
+
 ## 2026-11-30 — Diagnose cycles and duplicate targets during reuse
 
 <a id="h-reuse-revisit-diagnostics-20261130"></a>
