@@ -1538,7 +1538,10 @@ export data SuppliedView =
     OrdinaryHereBody { call:UInt64, result_kind:UInt8, result_module:UInt64, result_identity:UInt64, } |
     OrdinaryHereReceiver { kind:UInt8, } |
     OrdinaryHereArrayReceiver { offer:UInt64, call:UInt64, } |
-    ImportedHereArrayReceiver { call:UInt64, type_module:UInt64, type_identity:UInt64, element_kind:UInt8, } |
+    ImportedHereArrayReceiver {
+        call:UInt64, type_module:UInt64, type_identity:UInt64, element_kind:UInt8,
+        c_record_module:UInt64, c_record_identity:UInt64,
+    } |
     ImportedHereCall { header:UInt64, supplier:UInt64, actual_owner:UInt64, } |
     OrdinaryHereCall { definition:UInt64, first_ordinary:UInt64, owner_role:UInt64, } |
     OrdinaryHereArgument { formal:UInt64, operand:UInt64, } |
@@ -4387,10 +4390,19 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
         return;
     };
     val supplied <- sites.supplied;
-    if (head >= published || contracts[head].entry_count >= published - head ||
-        (emit_object && (contracts[head].native_function == no_node() ||
-            contracts[head].interface_kind != callable_binding() || contracts[head].membership != FixedMethods ||
-            contracts[head].callable_kind != CheckedProcedure))) {
+    if (head >= published || contracts[head].entry_count >= published - head) {
+        reject_declaration(report, supplied, unproved_imported_here_signature());
+        return
+    };
+    val native <- contracts[head].interface_kind == c_operation();
+    if (emit_object && (if (native) {
+        contracts[head].native_function != no_node() ||
+            contracts[head].failure_identity != no_node() ||
+            (contracts[head].callable_kind != CheckedProcedure && contracts[head].callable_kind != CheckedFunction)
+    } else {
+        contracts[head].native_function == no_node() || contracts[head].interface_kind != callable_binding() ||
+            contracts[head].membership != FixedMethods || contracts[head].callable_kind != CheckedProcedure
+    })) {
         reject_declaration(report, supplied, unproved_imported_here_signature());
         return
     };
@@ -4414,6 +4426,7 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
     val module <- no_node();
     val identity <- no_node();
     val array <- no_node();
+    val record <- no_node();
     for (row in head + 2u64 .. head + 1u64 + contracts[head].entry_count) {
         if (receiver == no_node()) { reject_declaration(report, supplied, mismatched_here_receivers()); return; } else {};
         if (contracts[row].value_kind != array_type() ||
@@ -4429,13 +4442,22 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
             if (array == no_node() || contracts[array].interface_kind != array_type() ||
                 contracts[array].array_index_kind != builtin_u64() ||
                 (contracts[array].element_kind != builtin_u8() && contracts[array].element_kind != record_type()) ||
-                contracts[row].target_readonly == 0u8) {
+                contracts[row].target_readonly == 0u8 ||
+                (native && !object_native_here_offer(contracts, published, module, identity))) {
                 reject_declaration(report, supplied, unproved_imported_here_signature());
                 return
             };
+            record <- no_node();
+            if (contracts[array].element_kind == record_type()) {
+                record <- find_interface(contracts, published, contracts[array].type_module,
+                    contracts[array].type_identity);
+                if (record != no_node() && !contracts[record].declared_c) { (record <- no_node()):void }
+            };
             (views[receiver] <- make ImportedHereArrayReceiver {
                 call <- sites.call; type_module <- module; type_identity <- identity;
-                element_kind <- contracts[array].element_kind
+                element_kind <- contracts[array].element_kind;
+                c_record_module <- if (record == no_node()) { 0u64 } else { (contracts[record].defining_module) };
+                c_record_identity <- if (record == no_node()) { no_node() } else { (contracts[record].declaration) }
             }):void
         } else { remember_supplied_view(views, receiver, contracts[row], loan.owner, sites.body) };
         receiver <- work[receiver].next;
@@ -4445,7 +4467,22 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
         work[sites.call].value_kind <- contracts[head].result_kind;
         work[sites.call].value_module <- contracts[head].type_module;
         work[sites.call].value_identity <- contracts[head].type_identity;
-        views[sites.call] <- make ImportedHereCall { header <- head; supplier <- operand; actual_owner <- loan.owner };
+        if (native) {
+            val width <- object_native_here_width(nodes, names, contracts, published, contracts[head],
+                no_node(), used, revision);
+            val offers <- contracts[head].entry_count - 1u64;
+            if (offers == 0u64 || offers > (no_node() - 8u64) / 16u64 ||
+                (width != 1u64 && width != 4u64 && width != 8u64)) {
+                reject_declaration(report, supplied, unproved_imported_here_signature());
+                return
+            };
+            (views[sites.call] <- make PreparedObjectNativeHere {
+                header <- head; supplier <- operand; actual_owner <- loan.owner;
+                formal <- no_node(); offers <- offers; width <- width
+            }):void
+        } else {
+            (views[sites.call] <- make ImportedHereCall { header <- head; supplier <- operand; actual_owner <- loan.owner }):void
+        };
         views[supplied] <- make OrdinaryHereBody {
             call <- sites.call; result_kind <- contracts[head].result_kind;
             result_module <- contracts[head].type_module; result_identity <- contracts[head].type_identity
@@ -6624,6 +6661,7 @@ func stage_interface(nodes:const ExprNodes in N, names:const NameBindings in B,
     val next <- count + 1u64;
     ref parameter = make UInt64 { no_node() };
     ref result_marker = make UInt64 { no_node() };
+    ref native_failure = make UInt64 { no_node() };
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     ref clause = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
@@ -6710,6 +6748,11 @@ func stage_interface(nodes:const ExprNodes in N, names:const NameBindings in B,
             contracts[count].array_read_completion <- array_read_completion;
             contracts[count].source_writer <- source_writer;
             contracts[count].scalar_source_body <- scalar_source_body;
+            if (kind == c_operation() && callback != no_node()) {
+                if (!find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, native_failure) ||
+                    !stage_checked_source_failure(nodes, names, selected, contracts[count], native_failure,
+                        defining_module, used, revision)) return no_node()
+            }
             if (source_array_reader || scalar_source_body || scoped_routine) { (contracts[count].failure_identity <- no_node()):void };
             if (result_kind == enum_type() || result_kind == sum_type()) {
                 contracts[count].type_module <- type_module(names, selected, result_marker, defining_module);
@@ -7395,8 +7438,8 @@ func object_native_here_width(nodes:const ExprNodes in N, names:const NameBindin
     return if (backing == builtin_i64()) { 8u64 } else { object_native_width(backing) }
 }
 
-# Foreign views retain the provider's data base. Admit packed bytes and
-# records whose full-width value fields have the same native word layout.
+# Foreign views retain the provider's data base. A record has either its
+# declared C layout or an already compatible full-width word layout.
 func object_native_here_offer(types:const ModuleInterfaces in I, count:UInt64,
     module:UInt64, identity:UInt64) -> bool where {const owner I} {
     val array <- find_interface(types, count, module, identity);
@@ -7408,8 +7451,13 @@ func object_native_here_offer(types:const ModuleInterfaces in I, count:UInt64,
     if (record == no_node() || types[record].interface_kind != record_type()) return false;
     val fields <- types[record].entry_count;
     if (fields == 0u64 || fields >= count - record || types[record].object_words != fields) return false;
+    val declared_c <- types[record].declared_c;
+    if (declared_c && types[record].aggregate_storage != CLayoutBitsRecord) return false;
+    val kind <- 0u8;
     for (field in record + 1u64 .. record + 1u64 + fields) {
-        if (types[field].field_mode != ValueFormal || types[field].value_kind != builtin_u64() ||
+        kind <- types[field].value_kind;
+        if (types[field].field_mode != ValueFormal ||
+            (kind != builtin_u64() && !(declared_c && (kind == builtin_u8() || kind == builtin_bool()))) ||
             types[field].object_words != 1u64 || types[field].object_offset != field - record - 1u64)
             return false
     };

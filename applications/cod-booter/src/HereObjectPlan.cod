@@ -17,7 +17,7 @@ using "./NativeDeclarations.cod" {
     SuppliedViews,
     SuppliedView { OrdinaryHereCall, OrdinaryHereArgument, OrdinaryHereInvocation,
         OrdinaryHereBody, OrdinaryHereWrapper, OrdinaryHereReceiver, OrdinaryHereArrayReceiver,
-        ImportedHereCall, ImportedHereArrayReceiver },
+        ImportedHereCall, ImportedHereArrayReceiver, PreparedObjectNativeHere },
 };
 using "./OperandChecking.cod" {
     OperandFacts, scalar_kind, independent_value, local_place, source_array_loan, source_handle_loan,
@@ -55,7 +55,11 @@ export func needs_here_outcomes(nodes:const ExprNodes in N, views:const Supplied
     -> bool where {const owner N, const owner V} {
     for (at in 0u64 .. used) {
         if (is_here_formal(nodes, used, at)) return true;
-        if (case views[at] of { ImportedHereCall -> true; _ -> false }) return true;
+        if (case views[at] of {
+            ImportedHereCall -> true;
+            PreparedObjectNativeHere -> true;
+            _ -> false
+        }) return true;
     };
     return false
 }

@@ -362,15 +362,15 @@ The proposed build starts with the existing seed, checks the declarations, gener
 
 ### Builtin catalog and rejection reporting
 
-The first shipped booter uses a scoped native `IntrinsicCatalog`. Its checked synchronous use operation lends the spelling bytes and export rows together. Both readonly views belong to the same actual catalog owner B for the duration of the callback. A row’s module and name spans index those exact bytes. Each span must satisfy `first <= past <= byte_count`. Seed and booter consume one canonical definition of spellings, kinds, identities and checkedness. The owner may lend immutable static backing directly. See the [builtin definitions](../../../cod/lang_intrinsic_catalog.h) and the [CoD row layout](../src/ModuleExports.cod).
+The booter uses a scoped native `IntrinsicCatalog`. Its checked synchronous use operation lends the spelling bytes and export rows together. Both readonly views belong to the same actual catalog owner B for the duration of the callback. A row’s module and name spans index those exact bytes. Each span must satisfy `first <= past <= byte_count`. Seed and booter consume one canonical definition of spellings, kinds, identities and checkedness. The generated adapter validates both foreign views, and the object callback reads the original backing. `ModuleExports` uses the declared C element layout for both foreign loans and managed arrays. Managed rows can be writable under their ordinary owner and target permissions. [Builtin definitions](../../../cod/lang_intrinsic_catalog.h) · [CoD row layout](../src/ModuleExportStorage.cod)
 
 ```cod
-handle type IntrinsicCatalog;
-func "C" IntrinsicCatalog();
-func "C" catalog_use(
-    here work(ref spellings:const SourceBytes in B, ref exports:const ModuleExports in B) -> u8,
+export handle type IntrinsicCatalog;
+proc "C" IntrinsicCatalog();
+export proc "C" catalog_use(
+    here work(ref spellings:const SourceBytes in B, ref exports:const ModuleExports in B) -> CompilerStatus,
     handle catalog:IntrinsicCatalog in B
-) -> u8 where {const owner B};
+) -> CompilerStatus where {const owner B};
 ```
 
 The existing launcher supplies one initially empty, fixed-size bits record under its own live owner. It suffices for one rejection. Whole-file recovery requires every recovered diagnostic to reach the normal caller. Keep the primary report available and deliver the ordered sequence using caller-owned storage or synchronous delivery. Repeatedly overwriting the primary record loses earlier diagnostics. Take offsets from scratch-backed nodes while those nodes are live. Resolve the half-open source span and any available related location through the live revision’s line index. Write the existing stage, diagnostic code and available numeric positions into the record. A failure before a revision is available has no source position. In particular, the OS error of a failed open remains available through the ordinary typed acquisition path.
