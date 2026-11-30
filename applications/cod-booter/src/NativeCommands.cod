@@ -7,7 +7,8 @@ using "std:exceptions" OutOfMemoryError;
 # A word slot is local to one generated activation. Branches name blocks,
 # and invocations consume preceding argument commands in source order.
 # A checked arithmetic command writes a value and a separate fault category.
-export data NativeCommand {
+# LLVM's native provider reads these command, literal and unit arrays in place.
+export data "C" NativeCommand {
     opcode:UInt8,
     a:UInt64,
     b:UInt64,
@@ -30,13 +31,13 @@ export proc reserve_command_stage(ref var rows:NativeCommands in C, capacity:UIn
     }
 }
 
-export data NativeLiteralRange {
+export data "C" NativeLiteralRange {
     first:UInt64,
     past:UInt64,
 }
 export array NativeLiteralRanges[UInt64]:NativeLiteralRange;
 
-export data NativeUnitRow {
+export data "C" NativeUnitRow {
     command_first:UInt64,
     command_past:UInt64,
     literal_first:UInt64,
