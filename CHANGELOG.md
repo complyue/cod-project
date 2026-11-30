@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Diagnose cycles and duplicate targets during reuse
+
+<a id="h-reuse-revisit-diagnostics-20261130"></a>
+**H-REUSE-REVISIT-DIAGNOSTICS-20261130.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) specified “默认在运行时抛Error” with compile-time opt-in to runtime warnings and independently controllable categories. D-14 r143→144 [distinguishes an active back edge from a second visit to a completed target](design/RegionalOwnership.md#reuse-traversal-diagnostics). P-795 supersedes [r143's silent handling of both cases](https://github.com/complyue/cod-project/blob/6d1af3e60aa94a66c160fe1a3c4e17ee2e4c18fb/design/RegionalOwnership.md#intrinsic-field-selection-for-reuse). P-793/P-794 are **continued** for type-author policy, overlap UB, manager independence and intrinsic entry availability. Registry r1409→1410. Design only.
+
 ## 2026-11-30 — Give reuse one intrinsic entry policy and library storage managers
 
 <a id="h-intrinsic-reuse-policy-20261130"></a>
