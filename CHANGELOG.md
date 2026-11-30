@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Complete omitted void results for object calls
+
+<a id="k-booter-object-omitted-void-20261130"></a>
+**K-BOOTER-OBJECT-OMITTED-VOID-20261130.** The [object implementation](https://github.com/complyue/cod-project/commit/5a7580c55b60d199f20cd842186316d063012692) seals omitted void signatures from independent body evidence. A linked control exercises local and imported statement calls, zero iterations, a prepared writable indexed loan and distinct pre-entry and entered bounds failures. A value-producing tail stays outside the profile and leaves its previous object intact. The full compiler object command advances through the unchanged `prepare_native_operand_types` and reaches an inline sum field transfer at `NativeDeclarations.cod:6615:13` with the previous object preserved.
+
 ## 2026-11-30 — Emit repeated indexed bits initialization
 
 <a id="k-booter-repeated-indexed-bits-20261130"></a>
