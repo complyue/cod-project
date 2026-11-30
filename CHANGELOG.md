@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Lend writable indexed fields to ordinary object calls
+
+<a id="k-booter-object-indexed-field-loan-20261130"></a>
+**K-BOOTER-OBJECT-INDEXED-FIELD-LOAN-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/8636eed09e8bade50110a4f34741f6f6a0c77b7c) lets a direct checked object call lend an initialized writable inline product field of an indexed value. It retains the selected target, access and actual owner through later operand preparation. A linked control with the compiler's real `ByteArrayFailures` type prints 1, 2, 4 and 7. The selected field changes, the adjacent row retains its value, and bounds failure skips the later operand and call. Readonly and different nominal fields reject and preserve prior objects. Both full source commands pass with byte-identical C provider files against the default seed. The full object probe with the enlarged diagnostic graph passes the field loan in `CompletionChecking` and preserves its prior output at the imported sum writer in `FormattingProcedures.cod:287:21`.
+
 ## 2026-11-30 — Bind object case patterns from a fixed imported enum result
 
 <a id="k-booter-object-case-imported-enum-result-20261130"></a>
