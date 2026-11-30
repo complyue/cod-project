@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Emit repeated indexed bits initialization
+
+<a id="k-booter-repeated-indexed-bits-20261130"></a>
+**K-BOOTER-REPEATED-INDEXED-BITS-20261130.** The [object implementation](https://github.com/complyue/cod-project/commit/769c47737dcc59e0698b54f76c077df7aad9b2c8) admits an immediate finite-bits initializer for a builtin indexed value transfer in an ordinary loop. A linked `SchemaDeclaration` control checks distinct completed rows, a skipped row and failure on a later destination index before its initializer runs. The full compiler object command advances through `AggregateSchemas` to `DeclarationTypes.cod:819:13` and preserves the previous object.
+
 ## 2026-11-30 — Use imported enum initialization and case receipt loans in objects
 
 <a id="k-booter-imported-enum-init-receipt-20261130"></a>
