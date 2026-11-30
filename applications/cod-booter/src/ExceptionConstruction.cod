@@ -10,7 +10,7 @@ using "./ModuleExportStorage.cod" ModuleInterfaces;
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./ExceptionTypes.cod" { ExceptionType, resolve_exception_type };
 using "./ExceptionConstructionFacts.cod" {
-    ExceptionConstructionFacts, ExceptionConstructionFact { ConstructedException, ExceptionInitializerTargetRead },
+    ExceptionConstructionFacts, ExceptionConstructionFact { ConstructedException, ExceptionFieldInitializer, ExceptionInitializerTargetRead },
 };
 using "./ExceptionPayload.cod" { PayloadField, PayloadFields, PayloadSchema, find_payload_schema,
     read_payload_schema,
@@ -48,6 +48,7 @@ func prepare_initializers(source:const SourceBytes in S, nodes:const ExprNodes i
     val item <- no_node();
     if (!first_sequence_entry(nodes, revision, site, tail, BlockSequence, item))
         return reject(result, site, unsupported_constructed_exception());
+    val first <- item;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
     ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node();
         operator_at <- 0u64; };
@@ -57,12 +58,13 @@ func prepare_initializers(source:const SourceBytes in S, nodes:const ExprNodes i
     val ready <- 0u64;
     val abrupt <- false;
     val diagnostic <- 0u8;
+    val next <- no_node();
     for (unused in 0u64 .. site + 1u64) {
         if (item == no_node()) {
             if (!abrupt && ready != field_count)
                 return reject(result, site, incomplete_exception_initialization());
             plans[site] <- make ConstructedException {
-                nominal <- type; last_initializer <- tail; reaches_throw <- !abrupt;
+                nominal <- type; first_initializer <- first;
             };
             return true;
         };
@@ -95,7 +97,13 @@ func prepare_initializers(source:const SourceBytes in S, nodes:const ExprNodes i
             initialized[field] <- true;
             (ready <- ready + 1u64):void;
         };
-        if (item == tail) { (item <- no_node()):void; } else { (item <- work[item].next):void; };
+        next <- if (item == tail) { no_node() } else { (work[item].next) };
+        if (item != tail && (next <= item || next > tail))
+            return reject(result, item, unsupported_constructed_exception());
+        plans[item] <- make ExceptionFieldInitializer {
+            construction <- site; field <- field; input <- assignment.input; next <- next
+        };
+        (item <- next):void;
     };
     return reject(result, site, unsupported_constructed_exception());
 }

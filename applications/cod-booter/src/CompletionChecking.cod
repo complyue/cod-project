@@ -23,7 +23,7 @@ using "./ParserStorage.cod" CompletionSyntax { ReturnCompletion, BreakCompletion
 using "./DeclarationDemand.cod" { DeclarationDemands, needs_body_check };
 using "./ExceptionTypes.cod" ExceptionType;
 using "./ExceptionConstructionFacts.cod" {
-    ExceptionConstructionFacts, ExceptionConstructionFact { ConstructedException, ExceptionInitializerTargetRead },
+    ExceptionConstructionFacts, ExceptionConstructionFact { ConstructedException, ExceptionFieldInitializer, ExceptionInitializerTargetRead },
 };
 using "./NativeDeclarations.cod" SuppliedView { OrdinaryHereBody, OrdinaryHereWrapper, OrdinaryHereLabel };
 using "./NativeDeclarations.cod" { has_prepared_native_loans, prepared_synchronous_group };
@@ -907,6 +907,28 @@ func requires_byte_completion(views:const SuppliedViews in V, demand:const Decla
         else { definition < intrinsic (len)(demand) && demand[definition].requires_byte_completion }
 }
 
+enum ExceptionInitialization:UInt8 { InitializedException, AbruptExceptionInitializer, InvalidExceptionInitializers, }
+
+func exception_initialization(constructions:const ExceptionConstructionFacts in E,
+    sites:const CompletionSites in X, construction:UInt64, first:UInt64) -> ExceptionInitialization
+    where {const owner E, const owner X} {
+    val item <- first;
+    for (unused in 0u64 .. construction + 1u64) {
+        if (item == no_node()) return InitializedException:ExceptionInitialization;
+        if (item >= construction) return InvalidExceptionInitializers:ExceptionInitialization;
+        case constructions[item] of {
+            ExceptionFieldInitializer { val parent <- construction, val input <-, val next <-, } -> {
+                if (parent != construction || input >= item || (next != no_node() && next <= item))
+                    return InvalidExceptionInitializers:ExceptionInitialization;
+                if (!can_continue(sites, input)) return AbruptExceptionInitializer:ExceptionInitialization;
+                (item <- next):void
+            };
+            _ -> { return InvalidExceptionInitializers:ExceptionInitialization }
+        }
+    };
+    return InvalidExceptionInitializers:ExceptionInitialization
+}
+
 func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
                  facts:const OperandFacts in F, views:const SuppliedViews in H,
                  demand:const DeclarationDemands in D, constructions:const ExceptionConstructionFacts in E,
@@ -1099,11 +1121,15 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
                     sites[at].can_continue <- 0u8;
                     if (at >= intrinsic (len)(constructions)) return unproved_throw_operand();
                     return case constructions[at] of {
-                        (ConstructedException { val failure <- nominal, val tail <- last_initializer, val reaches <- reaches_throw, }) -> {
-                            if (!reaches || !can_continue(sites, tail)) return 0u8;
-                            route_exception(nodes, names, links, facts, sites, at, used, revision,
-                                failure.defining_module, failure.declaration,
-                                if (failure.checked) { 1u8 } else { 0u8 }, definite_failure())
+                        (ConstructedException { val failure <- nominal, val first <- first_initializer, }) -> {
+                            case exception_initialization(constructions, sites, at, first) of {
+                                InitializedException ->
+                                    route_exception(nodes, names, links, facts, sites, at, used, revision,
+                                        failure.defining_module, failure.declaration,
+                                        if (failure.checked) { 1u8 } else { 0u8 }, definite_failure());
+                                AbruptExceptionInitializer -> 0u8;
+                                InvalidExceptionInitializers -> invalid_completion_tree()
+                            }
                         };
                         _ -> unproved_throw_operand()
                     };
