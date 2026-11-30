@@ -1,10 +1,12 @@
 # CoD booter: a compiler application written in CoD
 
-Roadmap revision: 58 · Recorded: 2026-11-30 · Phase: initial seed delivery through alternating booter and seed development.
+Roadmap revision: 59 · Recorded: 2026-11-30 · Phase: initial seed delivery through alternating booter and seed development.
 
 **Compiler design target.** On the command line, `cod` (Compile on Demand) compiles the entry for the host and executes it immediately, leaving no user-facing executable. The planned production command `cfe` (Compile for Ever) builds optimized executables for the host or a supported cross target and saves them for later use. The booter provides one practical code-generation mode. Both bootstrap compilers prioritize Go-like compile speed with moderate runtime performance. User-selectable performance options belong to `cfe`. **The seed’s default bootstrap build produces and keeps the `cod-booter` binary.** [Compiler modes and release milestones](docs/CompilerPipeline.md#default-execution-and-optimized-builds)
 
 ## Design authority
+
+At r59 the [production project layout](../../design/CodProjectStructureAndPkgMgmt.md#default-production-project-layout) applies from the first project scaffold and lookup in `e-wrks/cod`. The [project decision](../../CHANGELOG.md#h-production-project-root-20261130) continues r58’s repository responsibilities.
 
 At r58 the [UUID library decision](../../CHANGELOG.md#h-production-uuid-library-20261130) adds a bundled module to the production roadmap under [D-20-REPOSITORIES](../../design/DesignAuthorityRegistry.md#d-20-repositories). The bootstrap workload and r57 repository responsibilities continue.
 
@@ -1006,7 +1008,7 @@ The `e-wrks/cod` toolchain will bundle `pcl.cod`, the parser combinator library 
 
 The `e-wrks/cod` toolchain will bundle `uuid.cod` so a program can import a UUID value type from the installed library. One possible consumer is a DBMR producer and reader that agree on a manually assigned root-type compatibility identifier. The first concrete consumer will guide the API, any external encoding and whether UUID generation is needed. The booter continues to use workspace-local identifiers for modules, AST nodes and declarations. [DBMR root compatibility](../../design/DomainLanguageDesign.md#dl-04)
 
-Future package management belongs in `e-wrks/cod`. The bootstrap consumes [manually staged source roots](../../design/CodProjectStructureAndPkgMgmt.md#directory-layout).
+The first [production project scaffold and lookup](../../design/CodProjectStructureAndPkgMgmt.md#default-production-project-layout) in `e-wrks/cod` use the project directory as the namespace root. Future package management belongs there. The bootstrap consumes [manually staged source roots](../../design/CodProjectStructureAndPkgMgmt.md#directory-layout).
 
 After the split, a change to what a CoD program means belongs in `cod-lang`. Each compiler repository documents how it implements the rule, its current coverage and any known gaps.
 
