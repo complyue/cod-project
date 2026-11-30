@@ -345,8 +345,6 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: a direct String place requires a String or CString source\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 111)
         fputs(": error: dependency initialization is outside the supported object profile\n", stderr);
-    else if (diagnostic->stage == 3 && diagnostic->code == 114)
-        fputs(": error: nominal sum declaration checking is outside the current compiler profile\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 116)
         fputs(": error: named region checking is outside the current compiler profile\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 117)

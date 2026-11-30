@@ -2,7 +2,7 @@ using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./ParserStorage.cod" ExprPayload {
     IntegerLiteral, NameReference, Call, EmptyCall, ReturnValue, ReturnVoid, RangeLoop, Parenthesized, BooleanLiteral,
     ModuleSelection, BulkModuleSelection, DefaultPublicSet, CallableDefinition, EnumDefinition, TypeSynonym,
-    RecordDefinition, GenericRecordDefinition, Publication, TextLiteral, NullLiteral,
+    RecordDefinition, GenericRecordDefinition, SumDefinition, ArrayDefinition, Publication, TextLiteral, NullLiteral,
     BlockSyntax, ScopeSyntax, DiscardedExpression, CheckedTypeAssertion, PredicateAssertion, ProtectedBlock, CaseExpression,
     BreakValue, BreakVoid, ContinueValue, ContinueVoid, CaseFallthrough, CaseFailure, RaiseValue, RaisePending,
 };
@@ -1936,6 +1936,8 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 (TypeSynonym) -> { return; };
                 (RecordDefinition) -> { return; };
                 GenericRecordDefinition -> { return; };
+                SumDefinition -> { return; };
+                ArrayDefinition -> { return; };
                 (Publication) -> { return; };
                 (TextLiteral) -> {
                     command(code, plan, text_literal(), slot(at), syntax.span.first, syntax.span.past, 0u64);

@@ -678,6 +678,8 @@ Check the actual `AstSlot` and `VisitSlot` through separate consumers and a rena
 
 ### Checking aggregate fields before publication
 
+The object command accepts nominal sum and named array declarations as type-only items. It checks their defining schemas before publishing the module interface, and the declarations emit no instructions. An object client can select `DelimiterLink` and its constructors through a renamed re-export of the unchanged `SourceStorage.cod`. Executable construction, constructor-pattern reception and named-array operations require their own lowering support.
+
 The booter checks the actual declaration chain `ExprNodes[UInt64]:AstSlot` → `Occupied.node:ExprNode` → `ExprNode.payload:ExprPayload`. Several alternatives of `ExprPayload` contain `NodeLink`, whose `LinkTo` contains a `NodeId`. The indices in `NodeId` are scalar fields. A syntax link thus terminates the storage walk even when the compiler later follows that link to another node. A consumer that imports only `AstSlot { Vacant }` still relies on the storage of `Occupied` when it declares a field of type `AstSlot`. [Finite bits ADTs](../../../design/ConstructionAndAcquisition.md#confirmed-requirements)
 
 After local type binding, collect each aggregate header and its fields in source order for the current revision. A field contributes an inline dependency on a local declaration, a terminal storage classification, or a located error. Resolve imported storage from completed interface evidence. Record structural errors at the step where the ordered walk would encounter them, including an invalid successor after the current field. Keep root eligibility distinct from type validity at a field use.
