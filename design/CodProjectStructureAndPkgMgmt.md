@@ -2,6 +2,8 @@
 
 ## Design authority
 
+At r7 the [command entry clarification](../CHANGELOG.md#h-command-entry-basename-20261130) applies H-499/H-500 to the production example. The r6 source root and build-output rules continue.
+
 At r6 the [production project decision](../CHANGELOG.md#h-production-project-root-20261130) extends [D-03](DesignAuthorityRegistry.md#d-03) to the default production project. The project directory supplies the namespace root in both stages. The r5 manual bootstrap dependency layout continues.
 
 At r5 the [native package decision](../CHANGELOG.md#h-native-package-toolchain-20261127) adds a production build reference under [D-20-TARGET-TOOLCHAIN](DesignAuthorityRegistry.md#d-20-target-toolchain). The r4 bootstrap layout and package-management responsibilities continue.
@@ -15,6 +17,7 @@ In `e-wrks/cod`, the project directory itself is the source and namespace root. 
 ```text
 greetings/
   greet/             # command namespace
+    __main__.cod     # entry selected by this namespace
   words/
     format.cod       # reusable module
 ```
@@ -38,7 +41,7 @@ project/
           rates.cod
 ```
 
-Here `project` and `project/.cod/packages/vendor-a` are the two source roots. The label `vendor-a` organizes the staged directories. The namespace path starts inside that root.
+This bootstrap example passes `app/Main.cod` explicitly as the input file. Here `project` and `project/.cod/packages/vendor-a` are the two source roots. The label `vendor-a` organizes the staged directories. The namespace path starts inside that root.
 
 `app/Main.cod`
 

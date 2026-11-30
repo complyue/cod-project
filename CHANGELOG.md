@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Show the reserved command entry in the production project tree
+
+<a id="h-command-entry-basename-20261130"></a>
+**H-COMMAND-ENTRY-BASENAME-20261130.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) confirmed the spelling `__main__.cod`. [D-03 r6→r7](design/CodProjectStructureAndPkgMgmt.md#default-production-project-layout) applies the existing [H-499 basename and H-500 namespace selection](https://github.com/complyue/cod-project/blob/33d160e0154e39c4e09156f4ad4dcd2799f6422a/design/ModuleWorlds.md#packages-namespaces-and-entry-selection) to the production project example. The r6 project-root and output rules continue.
+
 ## 2026-11-30 — Diagnose cycles and duplicate targets during reuse
 
 <a id="h-reuse-revisit-diagnostics-20261130"></a>
