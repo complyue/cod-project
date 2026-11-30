@@ -1,8 +1,10 @@
 # CoD symbols, dynamic scope and callable kinds
 
-Design revision: 291 · Recorded: 2026-11-28 · Phase: language/application co-design.
+Design revision: 292 · Recorded: 2026-11-30 · Phase: language/application co-design.
 
 ## Design authority
+
+At r292 [D-10-TYPED-EXPR](DesignAuthorityRegistry.md#d-10-typed-expr) adopts the [postfix typing decision](../CHANGELOG.md#h-postfix-literal-types-20261130). The r291 conversion, assertion, explicit discard and control contracts continue for their respective operands.
 
 At r291 D-10-TRAILING-CALLBACK and P-567–P-569 are **continued**. The [executable example and failure clarification](../CHANGELOG.md#k-inline-here-example-20261128) illustrate the existing D-18 control rules.
 
@@ -1414,6 +1416,8 @@ temporary pack backing has that call's lexical lifetime. The existing bounds rul
 either element mode.
 
 ### Expression type conversion and assertion
+
+A postfix `:` applies to the immediately preceding operand before an infix operation. Thus `a + b:T` groups as `a + (b:T)`; use `(a + b):T` to apply the operation to the sum. The same grouping applies when `b` is a numeral. For an untyped numeral with a numeric target, the annotation specifies its initial type. A typed operand follows the conversion or assertion rules below. [Literal typing and range](NumericLiterals.md#postfix-type-annotations)
 
 H-453 selects `expression : Type` for explicit conversion/type assertion. It is not a named-argument separator; declaration annotations retain their own grammar. A void target requests [explicit discard](#void-inference-and-explicit-discard). For other targets H-468/H-471 chooses the operation from its concrete types at semantic specialization. An integer literal or backing value with a concrete enum target uses [checked code membership](TypedEnums.md#decoding-an-integer-into-an-enum). A pure numeric value-to-value pair uses the [destination rule](ScalarUnitsAndIndexTypes.md#explicit-scalar-numeric-conversions). Floating conversions round directly. Integer conversions require an exact result and raise InexactError on failure. Other admitted type assertions follow H-467/H-470: resolve provable success/failure at compile time and check unresolved membership at runtime, throwing an unchecked mismatch. Numeric warnings and bounds-check opt-out do not disable those checks. A numeric payload inside a ref/ptr, unit-bearing type or other nominal contract does not erase that contract or turn the whole operation into a pure numeric value conversion.
 

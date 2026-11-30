@@ -1,8 +1,12 @@
 # Scalar units, strict brands and array index domains
 
-Discussion revision: 44 · Recorded: 2026-11-27 · Status: alternatives under discussion.
+Discussion revision: 46 · Recorded: 2026-11-30 · Status: alternatives under discussion.
 
 ## Design authority
+
+At r46 the [postfix typing decision](../CHANGELOG.md#h-postfix-literal-types-20261130) supplies the spelling for literal types. The r45 distinction between numeric and opaque brands and the existing conversion of typed values continue.
+
+At r45 [D-11](DesignAuthorityRegistry.md#d-11) distinguishes [numeric and opaque brands](#numeric-and-opaque-brands) for the AST index workload. The [human decision](../CHANGELOG.md#h-numeric-and-opaque-brands-20261130) applies the r44 literal rules and whole-type widening to the numeric form. UoM and fraction calculations retain their separate contracts.
 
 At r44 [numeric literals and module defaults](NumericLiterals.md) govern the choice of a literal’s initial scalar type. Once typed, r43’s nominal unit and whole-type lossless conversion rules continue. [User decision](../CHANGELOG.md#h-numeric-literals-and-signs-20261127)
 
@@ -55,7 +59,7 @@ H-256 requests prompt implementation planning for representation-independent UoM
 
 Acceptance for this prerequisite should demonstrate one shared unit identity used with multiple supported integer/floating representations, preservation of distinct same-spelled unit identities, typed conversions with differing input/output representations, rejected incompatible routes, source/receiver isolation and preserved per-argument conversion order. No fraction runtime is needed to establish those properties. K-402 records native acceptance of this prerequisite; full fraction execution remains deferred.
 
-H-260 selects independent `unit m;` declarations and quantity annotations such as `f64(m)`, `u64(m)` and `x:f64(m* <- cm <- mm)`. `m(3u64)` associates m's identity with the supplied u64 bits; `scalar` exposes the underlying representation. H-261 selects whole-type lossless widening.
+H-260 selects independent `unit m;` declarations and quantity annotations such as `f64(m)`, `u64(m)` and `x:f64(m* <- cm <- mm)`. `m(3:UInt64)` associates m's identity with the supplied u64 bits; `scalar` exposes the underlying representation. H-261 selects whole-type lossless widening.
 
 ### Quantity types and lossless widening
 
@@ -99,8 +103,8 @@ The default compiler accepts possible precision loss in an explicit floating con
 | --- | --- |
 | Convert the integer values `2^53 + 1` and `2^53 + 3` to `Float64` | Respectively `2^53` and `2^53 + 4`. These are mathematical powers. |
 | Convert `2^62 + 2^38 + 1` from `Int64` directly to `Float32` | `2^62 + 2^39`. A detour through binary64 would give the lower neighbor. |
-| `255.0f64 : UInt8` or `-0.0f64 : UInt8` | 255 or 0. |
-| `300u64 : UInt8`, `3.5f64 : UInt64`, negative one to unsigned, NaN or infinity to integer | Catchable `InexactError` on reaching the expression. |
+| `(255.0:Float64):UInt8` or `(-0.0:Float64):UInt8` | 255 or 0. |
+| `(300:UInt64):UInt8`, `(3.5:Float64):UInt64`, negative one to unsigned, NaN or infinity to integer | Catchable `InexactError` on reaching the expression. |
 
 Compare constant and runtime operands, including rounded overflow and underflow for floating narrowing. Use a reached handler and a later observable argument to check failure order and cleanup. Preserve whole-type losslessness for implicit compatibility and overload selection. Boolean values, enum decoding, changing units, planned fractions, references and user-defined conversions have separate contracts. This decision specifies the builtin by-value conversions. [Julia numerical conversions](https://docs.julialang.org/en/v1/manual/mathematical-operations/#Numerical-Conversions) · [Julia default rounding](https://docs.julialang.org/en/v1/manual/integers-and-floating-point-numbers/#Rounding-modes)
 
@@ -117,6 +121,23 @@ The requirements have three distinct parts:
 3. **Value validity:** whether the result fits the representation and is inside this array or class.
 
 A solution to one part does not automatically solve the other two.
+
+### Numeric and opaque brands
+
+```cod
+type AstRow =: UInt64
+type ExportRow =: UInt64
+data Opaque64 =: UInt64
+type RawRow = UInt64
+```
+
+Each `=:` declaration introduces a distinct nominal type. The `type` form declares a numeric type with the specified backing representation. The `data` form declares an opaque type. Its backing grants no numeric literal matching or inherited arithmetic. An author can define operations for the opaque type explicitly. The ordinary synonym `RawRow` denotes `UInt64`.
+
+For an `AstRow` value `site` and a `UInt32` value `step`, `site + step` produces an `AstRow`. Ordinary whole-type widening admits the step to `UInt64`; the addition uses the backing type’s overflow behavior. Comparing `site` with a `UInt64` count produces `bool`. Two distinct numeric brands require an explicitly applicable operator method to participate together. Comparing the two backing representations cannot establish that method. Mixed arithmetic whose primitive result would require a wider representation than the brand remains open.
+
+For an integer numeral in range, a numeric brand participates in the ordinary [dispatch-before-typing rules](NumericLiterals.md#dispatch-before-literal-typing). Given only `f(AstRow)` and `f(Opaque64)`, `f(7)` selects the numeric formal. With `f(AstRow)` and `f(ExportRow)`, the same call is ambiguous. The module’s numeric defaults cannot break that tie. An already typed backing integer requires an explicit domain boundary when passed to an ordinary branded formal or used on a builtin branded array axis.
+
+The first compiler workload uses one declared AST-row domain for tables keyed by the same syntax node and a separate domain for published export rows. Check a valid lookup, a swapped site and export row rejected at the call, and a wrong-domain subscript. A correctly branded index still needs the source revision, published-prefix, occupancy and bounds checks required by the lookup. Keep UoM for quantity calculations. [Checked object call](https://github.com/complyue/cod-project/blob/3e8b74b929ea1b883f8540e6e010bfb13d715b7f/applications/cod-booter/src/OperandChecking.cod#L4683) · [AST publication check](https://github.com/complyue/cod-project/blob/3e8b74b929ea1b883f8540e6e010bfb13d715b7f/applications/cod-booter/src/ParserStorage.cod#L202-L209)
 
 ## Independent UoM identity
 
@@ -180,7 +201,7 @@ A declaration that names an unavailable or disconnected route needs a direct dia
 
 H-148 requires left-to-right argument evaluation with each selected automatic conversion completed before evaluating the next argument. Each original argument is evaluated exactly once. This applies consistently to functions, procedures and overloaded operators, including their parenthesized call spelling.
 
-A conversion function can fail a numeric check; its function context excludes dynamic-effect access. For `consume(source(0u64), { behave @print(99); 1 })`, if the first parameter converts through `target(100u64 / scalar(x))`, division by zero stops execution before `99` is printed. Function syntax does not permit moving a potentially failing conversion past another argument’s effects.
+A conversion function can fail a numeric check; its function context excludes dynamic-effect access. For `consume(source(0:UInt64), { behave @print(99); 1 })`, if the first parameter converts through `target(100:UInt64 / scalar(x))`, division by zero stops execution before `99` is printed. Function syntax does not permit moving a potentially failing conversion past another argument’s effects.
 
 Overload and route selection remain compile-time operations. The compiler can collect the argument types before choosing the method, provided the emitted execution order follows H-148. Exact arguments need no conversion, and the callable body starts only after all arguments and their conversions finish.
 

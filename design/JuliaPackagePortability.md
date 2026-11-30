@@ -1,10 +1,12 @@
 # Porting Julia packages to CoD with `julia.cod`
 
-Research WIP · revision 7 · 2026-11-27
+Research WIP · revision 8 · 2026-11-30
 
 An agent porting a one-sample t-test should be able to recognize the sample, compute the same statistic and ask for the same tail probability in CoD. A second agent porting a distance function should be able to reuse those array operations without learning which C library supplies a probability. These two ports test whether a small CoD package can make important Julia algorithms economical to bring over and maintain.
 
 ## Design authority
+
+At r8 the [postfix typing decision](../CHANGELOG.md#h-postfix-literal-types-20261130) supersedes r5’s compact numeric suffix spelling. Its builtin names and opt-in synonyms continue.
 
 At r7, resume discussion of the concrete `julia.cod` array interface and library operator declarations once the `e-wrks/cod` repository is established. The [project user’s scheduling decision](../CHANGELOG.md#h-dispatch-by-call-form-20261127) retains r6’s library responsibilities and port workloads.
 
@@ -76,9 +78,9 @@ An identifier consisting of `i` followed by decimal digits is an ordinary identi
 func distance(i31:Int64, i32:Int64) -> Int64 { i32 - i31 }
 ```
 
-The default lookup has no short numeric type names or `float`/`double` aliases. A literal suffix belongs to the numeric token: `255u8` supplies a `UInt8` value even in a scope with a local named `u8`. Signed and unsigned source types retain distinct dispatch and operations. `Int64` and `UInt64` both lower to LLVM `i64`, and `Float64` lowers to LLVM `double`. The C provider uses its existing ABI. [Numeric conversions](ScalarUnitsAndIndexTypes.md#explicit-scalar-numeric-conversions) · [LLVM integer types](https://llvm.org/docs/LangRef.html#integer-type)
+The default lookup has no short numeric type names or `float`/`double` aliases. An explicit literal annotation uses ordinary type lookup. Write `255:UInt8` for an unsigned byte. Signed and unsigned source types retain distinct dispatch and operations. `Int64` and `UInt64` both lower to LLVM `i64`, and `Float64` lowers to LLVM `double`. The C provider uses its existing ABI. [Numeric conversions](ScalarUnitsAndIndexTypes.md#explicit-scalar-numeric-conversions) · [LLVM integer types](https://llvm.org/docs/LangRef.html#integer-type)
 
-Migrate the booter’s type references to the canonical names as the seed and booter acquire them. Check a no-import module that binds `i1`, `i31`, `i32`, `i34` and `i64` as values, a `UInt8` return of `255u8`, distinct signed and unsigned overloads, and the generated C signatures before and after the migration. Existing bootstrap source and examples using the earlier names identify the same representations. A package can explicitly offer short spellings through ordinary type synonyms:
+Migrate the booter’s type references to the canonical names as the seed and booter acquire them. Check a no-import module that binds `i1`, `i31`, `i32`, `i34` and `i64` as values, a `UInt8` return of `255:UInt8`, distinct signed and unsigned overloads, and the generated C signatures before and after the migration. Existing bootstrap source and examples using the earlier names identify the same representations. A package can explicitly offer short spellings through ordinary type synonyms:
 
 ```cod
 export type i64 = Int64

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-11-30 — Use postfix type annotations for numeric literals
+
+<a id="h-postfix-literal-types-20261130"></a>
+**H-POSTFIX-LITERAL-TYPES-20261130.** The project user proposed “只有 `1:UInt64`，不再支持 `1u64`” and chose [option 2 in the design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), “这样 parser 方便把 `1:Int32` parse成 typed literal”. [D-10 r291→292](design/SymbolicDynamicScope.md#expression-type-conversion-and-assertion) applies tight postfix grouping to any operand. [Numeric literals r4→5](design/NumericLiterals.md#postfix-type-annotations) and portability r7→8 supersede the suffix provision of [D-07-SCALAR-NAMES](https://github.com/complyue/cod-project/blob/60b79bc983f5b2196aee016f31dac352e01360c4/design/JuliaPackagePortability.md#scalar-names-and-transparent-type-synonyms). Scalar/index r45→46 and guide r22→23 apply the new spelling. P-782 is revised. P-783–P-785 are **continued** for dispatch-before-typing, floating rounding and sign grouping. Operand conversion of an already typed value keeps its failure and cleanup contract. Registry r1403→1404.
+
+## 2026-11-30 — Distinguish numeric and opaque brands for row identifiers
+
+<a id="h-numeric-and-opaque-brands-20261130"></a>
+**H-NUMERIC-AND-OPAQUE-BRANDS-20261130.** The project user [prioritized branded AST and analysis IDs](codex://threads/01a22ba8-e656-7713-97a9-b986ba5defc2) and clarified in the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) that “`type Numeric64 =: UInt64` 认为是数值类型，`data Opaque64 =: UInt64` 不认为是数值类型”. They confirmed `site + 1u32` follows backing arithmetic and an in-range untyped literal may infer a numeric type. [D-11 r44→45](design/ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands) specializes P-116 for workspace indices. The [whole-type widening rules](https://github.com/complyue/cod-project/blob/60b79bc983f5b2196aee016f31dac352e01360c4/design/ScalarUnitsAndIndexTypes.md#quantity-types-and-lossless-widening) and [dispatch-before-typing rule](https://github.com/complyue/cod-project/blob/60b79bc983f5b2196aee016f31dac352e01360c4/design/NumericLiterals.md#dispatch-before-literal-typing) are **continued**. Registry r1402→1403.
+
 ## 2026-11-30 — Plan a bundled UUID value type for production CoD
 
 <a id="h-production-uuid-library-20261130"></a>
