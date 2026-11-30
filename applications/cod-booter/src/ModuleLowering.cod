@@ -87,9 +87,10 @@ using "./ExceptionObjectLayout.cod" {
         ObjectExceptionReceiver, ObjectExceptionCatch
     },
 };
-using "./NameResolution.cod" { NameBindings, NameWork, exception_binding, builtin_void, array_type };
+using "./NameResolution.cod" { NameBindings, NameWork, exception_binding, builtin_void, builtin_string, builtin_c_string, array_type };
 using "./NativeDeclarations.cod" { SuppliedViews, object_native_width, has_object_native_call,
-    SuppliedView { PreparedObjectNativeHere, BoundReferenceSymbol, ObjectTextInstallation } };
+    SuppliedView { PreparedObjectNativeHere, BoundReferenceSymbol, ObjectTextInstallation,
+        ObjectHandleSymbolRead, ObjectHandleSymbolInstallation } };
 using "./NativeDeclarations.cod" SuppliedView { PreparedNativeLoanCall, PreparedNativeOperand, PreparedObjectAcquisition };
 using "./HereObjectPlan.cod" {
     HereObjectSites, HereObjectSite, HereOwnerCaptures, HereOwnerCapture, needs_here_outcomes, collect_here_objects,
@@ -144,6 +145,7 @@ data ObjectNativeSite =
         tag:UInt64, size:UInt64, alignment:UInt64, } |
     NativeHandleRelease { header:UInt64, acquisition:UInt64, } |
     NativeAdapterOperand { input:UInt64, width:UInt64, } |
+    NativeTextAdapterOperand { input:UInt64, } |
     NativeArrayAdapterOperand { input:UInt64, };
 array ObjectNativeSites[UInt64]:ObjectNativeSite;
 
@@ -165,7 +167,11 @@ func stage_native_operands(views:const SuppliedViews in V, links:const NameWork 
                 if (kind == array_type()) {
                     (native[argument] <- make NativeArrayAdapterOperand { input <- input }):void
                 } else {
-                    (native[argument] <- make NativeAdapterOperand { input <- input; width <- width }):void
+                    if (kind == builtin_string() || kind == builtin_c_string()) {
+                        (native[argument] <- make NativeTextAdapterOperand { input <- input }):void
+                    } else {
+                        (native[argument] <- make NativeAdapterOperand { input <- input; width <- width }):void
+                    }
                 }
             };
             _ -> {}
@@ -220,6 +226,8 @@ func stage_native_adapters(views:const SuppliedViews in V, links:const NameWork 
 
 data ReferenceOperation =
     NoReferenceOperation {} |
+    ReadHandleSymbol {} |
+    InstallHandleSymbol { acquisition:UInt64, } |
     ReadReferenceSymbol {} |
     InstallReferenceSymbol { input:UInt64, group:UInt64, };
 
@@ -1102,6 +1110,23 @@ func emit_native_array_view(code:NativeCommands in C, plan:NativePlan in P, view
     emit(code, plan, store_target(), descriptor_word(code, plan, view, 1u64), count)
 }
 
+func emit_native_text_view(code:NativeCommands in C, plan:NativePlan in P, view:UInt64, text:UInt64)
+    -> void where {owner C, owner P} {
+    val bytes <- new_slot(plan);
+    val size <- new_slot(plan);
+    val extent <- new_slot(plan);
+    val terminator <- new_slot(plan);
+    # The immutable text's one-word length precedes its terminated bytes.
+    command(code, plan, offset_address(), bytes, text, 1u64, 0u64);
+    emit(code, plan, text_size(), size, text);
+    emit(code, plan, word_constant(), terminator, 1u64);
+    command(code, plan, checked_add(), extent, size, terminator, arithmetic_fault());
+    emit(code, plan, allocate_words(), view, 3u64);
+    emit(code, plan, store_target(), view, bytes);
+    emit(code, plan, store_target(), descriptor_word(code, plan, view, 1u64), size);
+    emit(code, plan, store_target(), descriptor_word(code, plan, view, 2u64), extent)
+}
+
 func lower_native_arguments(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F,
     sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -1115,6 +1140,11 @@ func lower_native_arguments(nodes:const ExprNodes in N, names:const NameBindings
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
                 if (!state.live || plan.diagnostic != 0u8) return;
                 emit_native_array_view(code, plan, slot(argument), slot(input))
+            };
+            NativeTextAdapterOperand { val input <-, } -> {
+                lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
+                if (!state.live || plan.diagnostic != 0u8) return;
+                emit_native_text_view(code, plan, slot(argument), slot(input))
             };
             NativeAdapterOperand { val input <-, val width <-, } -> {
                 if (width == 0u64) {
@@ -1137,6 +1167,7 @@ func pass_native_arguments(links:const NameWork in L, code:NativeCommands in C, 
             NativeAdapterOperand { val input <-, val bytes <- width, } ->
                 emit(code, plan, native_argument(), slot(input), bytes);
             NativeArrayAdapterOperand -> emit(code, plan, native_argument(), slot(argument), 0u64);
+            NativeTextAdapterOperand -> emit(code, plan, native_argument(), slot(argument), 0u64);
             _ -> { plan.diagnostic <- invalid_native_module(); return; }
         };
         (argument <- links[argument].next):void
@@ -3524,6 +3555,10 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     if (at < intrinsic (len)(state.references)) {
         case state.references[at].operation of {
+            ReadHandleSymbol -> {
+                emit(code, plan, load_target(), slot(at), reference_cell(code, plan, state, at));
+                return
+            };
             ReadReferenceSymbol -> {
                 cell <- reference_cell(code, plan, state, at);
                 emit(code, plan, load_target(), slot(at), cell);
@@ -3538,6 +3573,15 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 if (state.live && group != no_node()) {
                     establish_reference(nodes, facts, code, plan, state, group, input)
                 };
+                return
+            };
+            InstallHandleSymbol { val acquisition <-, } -> {
+                lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, acquisition);
+                if (!state.live || plan.diagnostic != 0u8) return;
+                cell <- reference_cell(code, plan, state, at);
+                emit(code, plan, load_target(), state.references[at].saved_target, cell);
+                emit(code, plan, store_target(), cell, slot(acquisition));
+                emit(code, plan, write_flow_flag(), slot(at), 1u64);
                 return
             };
             _ -> {}
@@ -4088,6 +4132,13 @@ func drain_native_handle(code:NativeCommands in C, plan:NativePlan in P, state:L
     val resource <- no_node();
     case state.adapters[action] of {
         NativeHandleRelease { val header <-, val acquisition <-, } -> {
+            if (action < intrinsic (len)(state.references) && (case state.references[action].operation of {
+                InstallHandleSymbol -> true;
+                _ -> false
+            })) {
+                emit(code, plan, store_target(), reference_cell(code, plan, state, action),
+                    state.references[action].saved_target)
+            };
             resource <- new_slot(plan);
             emit(code, plan, load_target(), resource, slot(acquisition));
             emit(code, plan, native_destroy(), header, resource);
@@ -4571,6 +4622,8 @@ func first_reference_operation(views:const SuppliedViews in V, facts:const Opera
     for (at in 0u64 .. used) {
         if (case views[at] of {
             ObjectTextInstallation -> true;
+            ObjectHandleSymbolRead -> true;
+            ObjectHandleSymbolInstallation -> true;
             BoundReferenceSymbol -> is_current_reference(facts, at);
             _ -> false
         }) return at
@@ -4604,6 +4657,19 @@ func stage_reference_sites(names:const NameBindings in B, views:const SuppliedVi
         input <- no_node();
         if (sites[at].event != skipped_operand()) {
             case views[at] of {
+                ObjectHandleSymbolRead { val origin <- symbol_module, val identity <- symbol_identity, } -> {
+                    references[at].module <- if (origin == 0u64) { module } else { origin };
+                    references[at].identity <- identity;
+                    (references[at].operation <- make ReadHandleSymbol {}):void
+                };
+                ObjectHandleSymbolInstallation { val origin <- symbol_module, val identity <- symbol_identity,
+                    val acquisition <-, } -> {
+                    if (acquisition >= at || names[at].scope >= used) return at;
+                    references[at].module <- if (origin == 0u64) { module } else { origin };
+                    references[at].identity <- identity;
+                    references[at].saved_target <- new_slot(plan);
+                    (references[at].operation <- make InstallHandleSymbol { acquisition <- acquisition }):void
+                };
                 ObjectTextInstallation { val name <-, val value <- input, } -> {
                     binding <- name;
                     (input <- value):void

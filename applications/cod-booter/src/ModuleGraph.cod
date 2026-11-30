@@ -830,9 +830,9 @@ func library_declaration(nodes:const ExprNodes in N, tree:const ParseResult in T
     val shape <- inspect_declaration(nodes, tree.revision, tree.used, at, declaration);
     return shape == NominalRecord || shape == NativeRecord || shape == NominalSum || shape == ArrayTypeDeclaration ||
         shape == AbstractTypeDeclaration || shape == GenericProductDeclaration || shape == EnumTypeDeclaration ||
-        shape == TypeSynonymDeclaration || shape == ReferenceSymbolDeclaration || shape == ProcedureSymbolDeclaration ||
-        shape == LocalPublication ||
-        shape == HandleTypeDeclaration || shape == NamedRegion
+        shape == TypeSynonymDeclaration || shape == NativeSymbolDeclaration || shape == ReferenceSymbolDeclaration ||
+        shape == ProcedureSymbolDeclaration || shape == LocalPublication || shape == HandleTypeDeclaration ||
+        shape == NamedRegion
 }
 
 proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines in S,

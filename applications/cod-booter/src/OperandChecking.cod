@@ -137,6 +137,7 @@ using "./ModuleExportStorage.cod" { array_length_family_interface, source_text_f
 using "./ParserStorage.cod" { completion_syntax, CompletionSyntax { ReturnCompletion, ContinueCompletion } };
 using "./ExceptionTypes.cod" { ExceptionType, resolve_exception_type };
 using "./DeclarationDemand.cod" { DeclarationDemands, needs_body_check, needs_signature_check };
+using "./NativeDeclarations.cod" SuppliedView { ObjectHandleSymbolRead, ObjectHandleSymbolInstallation };
 using "./NameResolution.cod" EnumAssertion { FoldedEnumOperand, ConstantEnumAssertion, ValueEnumAssertion };
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, describe_type, lexical_builder_conforms };
@@ -8657,6 +8658,23 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     val object_piece <- no_node();
     if (at < intrinsic (len)(views)) {
         case views[at] of {
+            ObjectHandleSymbolRead { val type_module <-, val type_identity <-, val owner_site <-, } -> {
+                if (owner_site >= at || type_identity == no_node()) return unproved_owner();
+                set_fact(facts, at, source_handle_loan(), borrowed_ref(), owner_site, type_identity, 0u8);
+                facts[at].identity_module <- type_module;
+                return 0u8
+            };
+            ObjectHandleSymbolInstallation { val acquisition <-, } -> {
+                if (acquisition >= at || links[acquisition].active != at) return unproved_operand();
+                if (facts[acquisition].kind == never_result()) {
+                    set_result(facts, at, never_result());
+                    return 0u8
+                };
+                if (facts[acquisition].kind != source_handle_loan() || facts[acquisition].owner != at)
+                    return unproved_owner();
+                only_void(facts, at);
+                return 0u8
+            };
             BoundHandleLoan -> {
                 if (!source_only) {
                     array_problem <- check_object_handle_binding(nodes, names, selected, facts, views, at, used, revision);

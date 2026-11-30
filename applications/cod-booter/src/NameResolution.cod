@@ -1435,7 +1435,10 @@ func resolve_handle_construction(source:const SourceBytes in S, nodes:const Expr
         state.enclosing_defer <- state.delayed;
         return;
     } else {};
-    if (state.repeated && !installs_effect) { reject_name(state, at, repeated_handle_acquisition()); return; } else {};
+    if (state.repeated && (!installs_effect || !state.source_only)) {
+        reject_name(state, at, repeated_handle_acquisition());
+        return
+    };
     if (state.here_group) { reject_name(state, at, unsupported_here_group_storage()); return; } else {};
     ref constructor = make HandleConstructionSites { marker <- no_node(); arguments <- no_node(); actual_owner <- no_node(); };
     val mode <- inspect_handle_construction(nodes, state.syntax_revision, state.syntax_used, at, constructor);

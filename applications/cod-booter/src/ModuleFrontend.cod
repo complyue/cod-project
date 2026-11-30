@@ -18,7 +18,7 @@ using "./ParserStorage.cod" ConstructionSyntax {
 };
 using "./ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, LocalPublication, EnumTypeDeclaration,
-    TypeSynonymDeclaration, AbstractTypeDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration,
+    TypeSynonymDeclaration, AbstractTypeDeclaration, NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration,
     OtherDeclaration, GenericProductDeclaration, HandleTypeDeclaration, NamedRegion
 };
 using "./ParserStorage.cod" CallableSyntax { ModuleCallable, CProvider, CEntry };
@@ -188,7 +188,8 @@ func extended_declaration(nodes:const ExprNodes in N, revision:UInt64, used:UInt
     val reexport <- inspect_module_selection(nodes, revision, used, form, selected) == SelectionReady &&
         selected.mode == ReexportResource;
     if (emit_object && (shape == NominalRecord || shape == NativeRecord || shape == NominalSum || shape == ArrayTypeDeclaration || shape == NamedRegion ||
-        shape == AbstractTypeDeclaration || shape == ReferenceSymbolDeclaration || shape == ProcedureSymbolDeclaration ||
+        shape == AbstractTypeDeclaration || shape == NativeSymbolDeclaration ||
+        shape == ReferenceSymbolDeclaration || shape == ProcedureSymbolDeclaration ||
         shape == LocalPublication ||
         shape == HandleTypeDeclaration || mode == ModuleCallable || mode == CProvider || reexport)) return false;
     return shape != OtherDeclaration || mode == CProvider || mode == CEntry || reexport || module_item_publication(nodes, used, item);

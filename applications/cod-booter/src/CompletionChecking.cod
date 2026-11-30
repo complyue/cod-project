@@ -26,7 +26,8 @@ using "./ExceptionConstructionFacts.cod" {
     ExceptionConstructionFacts, ExceptionConstructionFact { ConstructedException, ExceptionFieldInitializer, ExceptionInitializerTargetRead },
 };
 using "./NativeDeclarations.cod" SuppliedView { OrdinaryHereBody, OrdinaryHereWrapper, OrdinaryHereLabel, ImportedHereCall };
-using "./NativeDeclarations.cod" { has_prepared_native_loans, has_object_native_call, prepared_synchronous_group, SuppliedView { BoundHandleLoan, PreparedObjectAcquisition } };
+using "./NativeDeclarations.cod" { has_prepared_native_loans, has_object_native_call, prepared_synchronous_group,
+    SuppliedView { BoundHandleLoan, PreparedObjectAcquisition, ObjectHandleSymbolInstallation } };
 using "./NativeDeclarations.cod" { SuppliedViews, read_acquisition_failure, source_literal_kind, array_reader_result_kind, checked_literal_call };
 using "./ParserStorage.cod" {
     HandleConstructionSites, inspect_handle_construction,
@@ -1013,9 +1014,10 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         defining_module <- 0u64; declaration <- no_node(); checked <- false;
     };
     if (at < intrinsic (len)(views) && (case views[at] of {
-        BoundHandleLoan { val owner_site <-, } -> owner_site == at;
+        BoundHandleLoan { val owner_site <-, } -> owner_site == at && facts[at].kind == source_handle_loan();
+        ObjectHandleSymbolInstallation -> true;
         _ -> false
-    }) && facts[at].kind == source_handle_loan()) {
+    })) {
         if (delayed || names[at].scope == no_node()) return unproved_deferred_error();
         record_registration(sites, names[at].scope, at);
         return 0u8
