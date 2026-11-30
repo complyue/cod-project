@@ -84,19 +84,13 @@ export proc write_provider_preamble(header:StringBuilder in H, stubs:StringBuild
     if (features.incoming_text || features.c_string_output) {
         append(stubs, "#include <stdlib.h>\n#include <string.h>\n");
     };
-    if (features.incoming_text) { append(stubs, "#include <cod_utf8.h>\n"); };
-    append(stubs, "\nstatic int cod_text_has_extent(const cod_native_text *text) {\n");
-    append(stubs, "    return text && text->bytes && text->size <= text->extent && text->extent <= PTRDIFF_MAX &&\n");
-    append(stubs, "           text->size < PTRDIFF_MAX;\n}\n\n");
     if (features.incoming_text) {
-        append(stubs, "static int cod_text_snapshot(const cod_native_text *input, int c_string, cod_native_text *output) {\n");
-        append(stubs, "    if (!cod_text_has_extent(input)) return 0;\n");
-        append(stubs, "    const size_t size = (size_t)input->size;\n");
-        append(stubs, "    if (c_string && (input->extent == input->size || input->bytes[size] != 0)) return 0;\n");
-        append(stubs, "    uint8_t *bytes = malloc(size + 1);\n    if (!bytes) return 0;\n");
-        append(stubs, "    memcpy(bytes, input->bytes, size);\n    bytes[size] = 0;\n");
-        append(stubs, "    if (!cod_utf8_valid(bytes, size) || (c_string && memchr(bytes, 0, size))) { free(bytes); return 0; }\n");
-        append(stubs, "    *output = (cod_native_text){bytes, size, size + 1};\n    return 1;\n}\n\n");
+        append(stubs, "\nextern void *cod_lang_native_text_snapshot(const void *input, int c_string);\n\n");
+    };
+    if (features.bounded_text_output || features.c_string_output) {
+        append(stubs, "\nstatic int cod_text_has_extent(const cod_native_text *text) {\n");
+        append(stubs, "    return text && text->bytes && text->size <= text->extent && text->extent <= PTRDIFF_MAX &&\n");
+        append(stubs, "           text->size < PTRDIFF_MAX;\n}\n\n");
     };
     if (features.c_string_output) {
         append(stubs, "static const char *cod_text_c_string(const cod_native_text *text, char **temporary) {\n");

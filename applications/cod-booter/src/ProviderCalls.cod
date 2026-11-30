@@ -14,7 +14,7 @@ using "./ProviderTypeNames.cod" {
 using "./ProviderViews.cod" { ABIPrimitiveLayouts, write_provider_view, emit_provider_scalar_type };
 using "./ParserStorage.cod" no_node;
 
-enum ArgumentABI:UInt8 { CallInput, ImplementationInput, EntryInput, }
+enum ArgumentABI:UInt8 { CallInput, ImplementationInput, EntryInput, EntryBodyInput, }
 
 proc emit_call_name(name:const String in N, ending:const String in E) -> void
     where {const owner N, const owner E} {
@@ -41,28 +41,28 @@ proc emit_argument(name:const String in N, visits:const Visits in G, keys:const 
                    spellings:const SourceBytes in G, rows:const ModuleInterfaces in G, prefix:const ProviderPrefixes in R,
                    input:UInt64, index:UInt64, abi:ArgumentABI) -> bool where {const owner N, const owner G, const owner R} {
     val kind <- rows[input].value_kind;
+    val entry <- abi == (EntryInput:ArgumentABI) || abi == (EntryBodyInput:ArgumentABI);
     if (kind == c_handle_type() || kind == array_type()) {
         if (abi != (ImplementationInput:ArgumentABI)) { emit("const "); };
         if (kind == c_handle_type()) {
             val borrowed <- find_provider_handle(rows, prefix.interfaces, rows[input].type_module, rows[input].type_identity);
             if (borrowed == no_node() || !emit_provider_handle_type(spellings, prefix.spellings, rows, borrowed)) return false;
         } else {
-            if (abi == (EntryInput:ArgumentABI)) return false;
+            if (entry) return false;
             emit_indexed_name(name, "_view", index);
         };
         emit(" ");
         if (abi == (CallInput:ArgumentABI)) { emit("*"); };
-        if (abi == (EntryInput:ArgumentABI)) { emit("* "); };
+        if (entry) { emit("* "); };
     } else {
-        if (kind == builtin_string()) { emit("const cod_native_text *"); }
-        else {
-            if (kind == builtin_c_string()) {
-                if (abi == (ImplementationInput:ArgumentABI)) { emit("const char *"); } else { emit("const cod_native_text *"); };
-            } else {
-                if (!emit_provider_bits_type(visits, keys, spellings, rows, prefix, kind,
-                                             rows[input].type_module, rows[input].type_identity)) return false;
-                emit(" ");
-            };
+        if (text_type(kind)) {
+            if (abi == (EntryBodyInput:ArgumentABI)) { emit("const void *"); }
+            else { if (kind == builtin_c_string() && abi == (ImplementationInput:ArgumentABI)) { emit("const char *"); }
+                   else { emit("const cod_native_text *"); } };
+        } else {
+            if (!emit_provider_bits_type(visits, keys, spellings, rows, prefix, kind,
+                                         rows[input].type_module, rows[input].type_identity)) return false;
+            emit(" ");
         };
     };
     emit("arg");
@@ -95,7 +95,7 @@ proc emit_signature(name:const String in N, visits:const Visits in G, keys:const
         emit_call_name(name, if (implementation) { "_impl" } else { "_call" });
     };
     emit("(");
-    val abi <- if (entry) { (EntryInput:ArgumentABI) }
+    val abi <- if (entry) { if (implementation) { (EntryBodyInput:ArgumentABI) } else { (EntryInput:ArgumentABI) } }
                else { if (implementation) { (ImplementationInput:ArgumentABI) } else { (CallInput:ArgumentABI) } };
     for (index in 0u64 .. count) {
         if (index != 0u64) { emit(", "); };
@@ -215,9 +215,9 @@ func prepared_text(kind:UInt8, entry:bool) -> bool {
 
 proc emit_text_release(index:UInt64, entry:bool, indentation:const String in I) -> void where {const owner I} {
     emit(indentation);
-    if (entry) { emit("free((void *)text"); } else { emit("free(text_backing"); };
+    if (entry) { emit("free(text"); } else { emit("free(text_backing"); };
     emitStr(index);
-    if (entry) { emit(".bytes);\n"); } else { emit(");\n"); };
+    emit(");\n");
     return;
 }
 
@@ -227,13 +227,13 @@ proc emit_text_inputs(rows:const ModuleInterfaces in G, head:UInt64, entry:bool)
         kind <- rows[head + 1u64 + index].value_kind;
         if (prepared_text(kind, entry)) {
             if (entry) {
-                emit("    cod_native_text text");
+                emit("    void *text");
                 emitStr(index);
-                emit(";\n    if (!cod_text_snapshot(arg");
+                emit(" = cod_lang_native_text_snapshot(arg");
                 emitStr(index);
-                emit(if (kind == builtin_c_string()) { ", 1, &text" } else { ", 0, &text" });
+                emit(if (kind == builtin_c_string()) { ", 1);\n    if (!text" } else { ", 0);\n    if (!text" });
                 emitStr(index);
-                emit(")) {\n");
+                emit(") {\n");
             } else {
                 emit("    char *text_backing");
                 emitStr(index);
@@ -275,7 +275,6 @@ proc emit_implementation_call(name:const String in N, rows:const ModuleInterface
         if (index != 0u64) { emit(", "); };
         kind <- rows[head + 1u64 + index].value_kind;
         if (prepared_text(kind, entry)) {
-            if (entry) { emit("&"); };
             emit("text");
         } else {
             if (!entry && (kind == array_type() || kind == c_handle_type())) { emit("*"); };

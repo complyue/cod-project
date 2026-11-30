@@ -726,7 +726,9 @@ Both commands check the imported `measure_provider_primitives` call in `ObjectCo
 
 Both source commands check `provider_boundary_error` in the provider preflight. The two graph arrays lend under the same actual owner, and the readonly prefix record supplies its own owner role. The preflight passes along an independent `UInt32` status through local initialization, value transfer and comparison. The checked body includes the bounded reads of the provider-name rules. A reserved field stops the linked provider command before target layout acquisition and preserves both prior files. [Provider publication](docs/ModuleGraph.md#generating-and-publishing-the-provider-pair)
 
-On the unchanged compiler entry both source commands now reach `render_provider_pair` in `ObjectCompiler.render_providers`. The source check still stops at the imported renderer that receives the two writable builders and the readonly layout and graph inputs. Provider mode preserves both prior files.
+Both source commands check the imported `render_provider_pair`. Its helpers `emit_borrow_once` and `emit_callable` use independent `bool` results from full scopes that install their selected spelling builder. The completed renderer interface carries the two writable output builders, the readonly layout and graph loans, and the outcomes of its reached operations. The renderer's callers check the actual owner and access at each argument. [Provider publication](docs/ModuleGraph.md#generating-and-publishing-the-provider-pair)
+
+Both source commands complete on the unchanged booter entry. The CoD renderer generates the full provider pair byte for byte with the default seed, including the C entry adapter that creates and releases the runtime's private immutable text snapshots. Relinking the seed-translated booter with that pair runs the checked cross-module and deferred-release workloads. Object compilation of the booter itself currently stops at the `DelimiterLink` sum declaration in `SourceStorage.cod` and preserves the previous object. [Standalone build evidence](docs/ModuleGraph.md#standalone-build-cutover)
 
 ### Readonly queries
 
