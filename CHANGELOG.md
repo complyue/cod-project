@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Pass the LLVM command records through the object writer
+
+<a id="k-booter-object-llvm-wire-rows-20261130"></a>
+**K-BOOTER-OBJECT-LLVM-WIRE-ROWS-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/e30705bfc41d0736c52677435897e8ac52d09d13) gives the three named LLVM wire arrays their explicit C row layouts. The default seed generates the same C provider files byte for byte. A linked CoD client rejects an invalid command prefix, then constructs, verifies and emits a program that links and prints 42 and 2 from occupied command and literal rows. A fixed private function borrows the indexed C row under its actual owner. Linked controls distinguish adjacent byte fields, the second row's padded stride, mutation of the selected row during a later operand, and one entry after a failed call and retry. Both source commands accept the row control. Mixed layout and public entry controls retain the previous object. The enlarged self-object run passes `measure_exception_name(commands[i], ...)` and preserves the previous object at the writable catch in `ObjectCompiler.cod:90:13`. [Native row profile](applications/cod-booter/README.md#object-emission-for-named-arrays)
+
 ## 2026-11-30 — Lower lexical procedures that borrow a handle formal
 
 <a id="k-booter-object-lexical-handle-capture-20261130"></a>
