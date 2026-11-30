@@ -5073,10 +5073,12 @@ func imported_native_loan_profile(contracts:const ModuleInterfaces in C, publish
         return contracts[head + 1u64].value_kind == array_type() &&
             contracts[head + 4u64].value_kind == array_type()
     };
-    if (contracts[head].result_kind == builtin_u8() && arity == 2u64) {
+    if (arity == 2u64 &&
+        (contracts[head].result_kind == builtin_u8() || contracts[head].result_kind == builtin_u64())) {
         val second <- contracts[head + 2u64].value_kind;
         return contracts[head + 1u64].value_kind == c_handle_type() &&
-            (second == c_handle_type() || second == builtin_c_string())
+            (second == c_handle_type() ||
+                (contracts[head].result_kind == builtin_u8() && second == builtin_c_string()))
     };
     return contracts[head].result_kind == enum_type() && arity == 5u64 &&
         contracts[head + 1u64].value_kind == c_handle_type() &&
@@ -5194,7 +5196,7 @@ func prepare_imported_native_loans(nodes:const ExprNodes in N, names:const NameB
     val roles <- contracts[head].owner_count;
     val arity <- contracts[head].entry_count;
     val function_form <- contracts[head].callable_kind == CheckedFunction;
-    val byte_procedure <- !function_form && contracts[head].result_kind == builtin_u64();
+    val byte_procedure <- !function_form && arity == 6u64 && contracts[head].result_kind == builtin_u64();
     if (contracts[head].failure_module != 0u64 || contracts[head].failure_identity != 0u64 ||
         contracts[head].failure_checked != 0u8 || roles == 0u64 || roles > arity ||
         contracts[head].owner_role != no_node() ||

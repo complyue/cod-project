@@ -696,7 +696,11 @@ The module workspace planners can borrow `workspaces[0u64].plan` and its inline 
 
 The source checker accepts a fixed local alias of the checked `SourceBytePool` formal. The alias retains the pool's target, actual owner and access. A fresh read of `spare` selects the current array after growth. A scoped handler can prepare a captured array `ref var` argument from the live lexical declaration's slot. Its caller observes a successful replacement in that same slot. Rebinding a fixed local or forwarding it as a writable slot still rejects.
 
-The stored diagnostic call in `complete_graph_profile` lends `pending.first` and `pending.past` from the live `StructuralOnly` case reception. The checked procedure receives two readonly `SourcePosition` loans with the exact field selections and the case reception's actual owner. Both source commands advance past these operands and the dependency handler call in the compiler entry. The next operand limit is the `prepare_root` native import. The later scoped-procedure checks remain open.
+The stored diagnostic call in `complete_graph_profile` lends `pending.first` and `pending.past` from the live `StructuralOnly` case reception. The checked procedure receives two readonly `SourcePosition` loans with the exact field selections and the case reception's actual owner. Both source commands advance past these operands and the dependency handler call in the compiler entry.
+
+In the root graph path, the imported native procedure `prepare_root` lends the writable `PathOwner` and the readonly `Path` under their actual owner roles. Its normal `UInt64` errno result is separate from native boundary status. The checked ordinary import `lookup_path` can borrow the successfully acquired local `PathOwner` synchronously under its readonly owner role. The lookup uses the selected handle, arrays and writable result record and retains the declared `PathNotReadyException` route. Both source commands check this lookup followed by `insert_visit` in the focused root-index input.
+
+On the unchanged compiler entry, both source commands reach the call to `visit_open_revision` after the root insertion. That call still reaches an operand owner-checking limit. The later scoped-procedure checks remain open.
 
 ### Readonly queries
 

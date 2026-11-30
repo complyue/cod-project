@@ -3238,7 +3238,8 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
                 (expected == source_sum_target() && links[at].imported_array_read_completion != NoArrayRead));
         if (expected == source_handle_loan() || source_aggregate_loan) {
             if (checked_ref_argument(nodes, argument)) return wrong_operand_type();
-            if (slot_call && expected == source_handle_loan() && facts[value].kind == 0u8) {
+            if (source_only && expected == source_handle_loan() && facts[value].kind == 0u8 &&
+                (slot_call || links[argument].imported_owner_readonly != 0u8)) {
                 if (!prepare_acquired_handle_argument(nodes, names, selected, links, facts, value,
                     argument, at, used, revision)) return unproved_owner();
                 owns_handle <- true;

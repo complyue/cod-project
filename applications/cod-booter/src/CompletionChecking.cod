@@ -927,7 +927,8 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             # The declaration alone cannot prove coverage of residual
             # failures raised while draining an imported deferred call.
             if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0u8 ||
-                ((facts[at].loans_scoped_aggregate || facts[at].loans_array_slot) && sites[at].supplied_body != no_node()))
+                ((facts[at].loans_owning_handle || facts[at].loans_scoped_aggregate || facts[at].loans_array_slot) &&
+                    sites[at].supplied_body != no_node()))
                 return unproved_deferred_error();
             # Keep the declared exit in the ordinary completion row. For a
             # slot call the distinct unchecked escapes use the published
