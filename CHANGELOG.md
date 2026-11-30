@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Keep native handle disposal free of callbacks into CoD
+
+<a id="h-native-handle-disposal-20261130"></a>
+**H-NATIVE-HANDLE-DISPOSAL-20261130.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) specified “handle cleanup 就是不允许 callback to CoD” and chose `defer init(res_var)()` for CoD work. [D-20-C-HANDLES, interop r34→35](applications/cod-booter/docs/LLVMInterop.md#native-handle-disposal) continues P-646/P-647 for exactly-once disposal and uses the existing [D-17 registration order](design/ExceptionControl.md#deferred-work-and-explicit-scopes). [D-ARCH-REVIEW r230→231](design/ImplementationArchitecture.md#emission-boundary-for-live-handler-installations) supersedes the [release-hook callback example and its replay requirement](https://github.com/complyue/cod-project/blob/24ca9eab287e89db3826ff55d63d074beac3fec2/design/ImplementationArchitecture.md#emission-boundary-for-live-handler-installations). Explicit callback-capable native calls retain their contracts.
+
 ## 2026-11-30 — Allow an explicit return of a void expression
 
 <a id="h-return-void-expression-20261130"></a>
