@@ -1,8 +1,10 @@
 # Collections and builtin containers
 
-Design revision 23 · 2026-11-27 · Source design draft
+Design revision 24 · 2026-11-30 · Source design draft
 
 ## Design authority
+
+At r24 the [builtin array inventory](#builtin-containers-and-related-forms) makes the one-dimensional limit explicit. The [two-receiver example](#multidimensional-subscript-overloads) applies the existing library array policy and typed subscript rules of D-30r23. P-758/P-759 and P-766/P-767 are continued for library-defined axes and layout, dispatch, operand order, access and actual owners. [User clarification](../CHANGELOG.md#h-builtin-array-rank-20261130)
 
 At r23 the [construction terminology](../CHANGELOG.md#h-make-by-ctor-and-init-20261127) applies to the r22 public deque contract under D-30/P-590. The constructor, item storage and pointer results are continued.
 
@@ -78,7 +80,7 @@ A key type’s public `hash` overload returns `UInt64` on every target. A map ma
 
 ## Builtin containers and related forms
 
-The named regional array below describes the current bootstrap representation. The bundled native interop vocabulary is explicitly selected as `CArray`; `julia.cod` can export `Array`. Each library specifies its own axes, layout and slice/view behavior. [Array policy and migration](JuliaPackagePortability.md#library-defined-arrays-and-the-native-c-boundary) · [Stepped subscripts](JuliaPackagePortability.md#stepped-subscripts)
+CoD’s only builtin array is one-dimensional. A named regional array declares one index domain and one element type. Libraries and applications define higher-dimensional arrays, including each axis’s origin (zero, one or a custom origin), how coordinates select elements, and whether slicing copies elements or borrows a view. The bundled native interop vocabulary is explicitly selected as `CArray`. The `julia.cod` library can export `Array`. [Library-defined arrays and the native C boundary](JuliaPackagePortability.md#library-defined-arrays-and-the-native-c-boundary) · [Stepped subscripts](JuliaPackagePortability.md#stepped-subscripts)
 
 | Form | Element and owner model | Design and source status |
 | --- | --- | --- |
@@ -109,6 +111,8 @@ The results are 16 and 10. The written bounds and seed are evaluated once in tha
 For a writable `array Counts[u32]:u64` in a live owner, the builtin selection in `ref cell = counts[i]` borrows that element. After `counts[i] <- 9u64`, `cell` reads 9. In contrast, `val saved <- counts[i]` retains the bits read at reception. A readonly array supplies at most a readonly view. Preserve bounds checks, nominal index domains and once-only evaluation. An indexed read with a by-value result grants no borrow of the element’s storage. A packed collection can provide indexed value transfer without exposing a borrow of its internal storage. A library needing a specifically named borrow can publish an ordinary function returning `ref T in O`. The standard array element count comes from the visible `len` family.
 
 ## Multidimensional subscript overloads
+
+For a library or application receiver, `m[1, 2]` makes one indexed read with two typed operands. Ordinary indexing dispatch selects the method that interprets those coordinates. Consider two dense receivers, each with two rows and three columns, whose six backing elements in storage order are 10, 11, 12, 13, 14 and 15. With zero-based axes and row-major layout, `m[1, 2]` reads 15 at element offset 5. With one-based axes and column-major layout, the same expression reads 12 at offset 2. Each method defines its coordinate-to-offset mapping. A borrowed result retains its backing owner and permitted access.
 
 Commas inside brackets separate positional arguments to **one** indexing operation. Scalar indices keep their ordinary argument types. A bounded range is one range value, irrespective of its length. An axis-relative selector preserves its supplied fields and indicates which bound was omitted. The two range forms preserve the endpoint policy, the typed bounds and the step. A library can inspect those values at the call without receiving an enumerated list, byte offsets or fabricated first/last coordinates. No public tuple, allocation or physical selector layout is required.
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Clarify the rank of builtin arrays
+
+<a id="h-builtin-array-rank-20261130"></a>
+**H-BUILTIN-ARRAY-RANK-20261130.** In the [discussion of the booter backlog](codex://threads/01a22c7a-5f58-73c2-a6b1-ce697ac9d00c), the project user reaffirmed “语言本身只支持1维数组” and assigned higher-dimensional arrays, layout and index origins to libraries and applications. [D-30 r23→24](design/CollectionsAndBuiltinContainers.md#multidimensional-subscript-overloads) makes that boundary explicit with two receivers that interpret `m[1, 2]` differently. The [library array policy](https://github.com/complyue/cod-project/blob/a4899ef89f6d9866e81e326c1f7fd9c8c8d57309/design/JuliaPackagePortability.md#library-defined-arrays-and-the-native-c-boundary) and [typed index operands](https://github.com/complyue/cod-project/blob/a4899ef89f6d9866e81e326c1f7fd9c8c8d57309/design/CollectionsAndBuiltinContainers.md#multidimensional-subscript-overloads) are **continued** under P-758/P-759 and P-766/P-767. Registry r1405→1406.
+
 ## 2026-11-30 — Advance the booter object build through named-array growth
 
 <a id="k-booter-object-growth-delivery-20261130"></a>
