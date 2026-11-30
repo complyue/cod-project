@@ -1708,7 +1708,7 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         initializer <- no_node(); contents <- no_node();
     };
     val shape <- inspect_construction(nodes, state.syntax_revision, state.syntax_used, at, construction);
-    if (state.repeated && (!state.source_only || state.here_group || state.local_sum_input != at ||
+    if (state.repeated && (state.here_group || state.local_sum_input != at ||
         (shape != BracedConstruction && shape != StorageReservation) || construction.placement != no_node() ||
         construction.queried_operand != no_node())) {
         reject_name(state, at, unsupported_repeated_construction());
