@@ -3956,14 +3956,14 @@ export func native_loan_requires_body(views:const SuppliedViews in V, at:UInt64)
     }
 }
 
-# Native operand preparation has already checked the selected identity and
-# its ordered arguments. A C procedure plan cannot supply function completion.
-export func prepared_native_function(views:const SuppliedViews in V, at:UInt64,
-    revision:UInt64) -> bool where {const owner V} {
+# The plan has no here body or declared failure. The caller still needs the
+# appropriate callable permissions and completed operands.
+export func prepared_native_scalar_call(views:const SuppliedViews in V, at:UInt64,
+    revision:UInt64, procedure_context:bool) -> bool where {const owner V} {
     if (at >= intrinsic (len)(views)) return false;
     return case views[at] of {
         PreparedNativeLoanCall { val origin <- revision, val function_form <-, } ->
-            function_form && origin == revision;
+            (function_form || procedure_context) && origin == revision;
         _ -> false
     }
 }
@@ -6208,6 +6208,7 @@ func source_handle_signature(
     val has_output <- false;
     val has_record <- false;
     val has_readonly_array <- false;
+    val has_product_output <- false;
     ref element = make DeclaredType { kind <- 0u8; defining_module <- 0u64; identity <- no_node() };
     val parameter_kind <- 0u8;
     val owner_kind <- ReadonlyOwnerConstraint;
@@ -6218,6 +6219,7 @@ func source_handle_signature(
             if (!array_procedure) return if (has_handle) { (SourceHandle:SourceHandleProfile) } else { (NoSourceHandle:SourceHandleProfile) };
             if (!has_array) return (NoSourceHandle:SourceHandleProfile);
             if (sum_value) return (ArrayProcedure:SourceHandleProfile);
+            if (has_product_output && !has_handle) return (NoSourceHandle:SourceHandleProfile);
             if (has_record || (kind == builtin_u8() && has_output)) {
                 return if ((kind == builtin_u8() || kind == enum_type()) && has_handle &&
                     has_record && has_readonly_array && has_output) {
@@ -6230,7 +6232,7 @@ func source_handle_signature(
                 if (has_readonly_array && has_output) return (AllocatingArrayProcedure:SourceHandleProfile);
                 return (ArrayProcedure:SourceHandleProfile)
             };
-            if (if (has_output) { has_readonly_array } else { has_handle })
+            if (has_handle || (has_output && has_readonly_array))
                 return (ArrayProcedure:SourceHandleProfile);
             return (NoSourceHandle:SourceHandleProfile)
         };
@@ -6257,11 +6259,17 @@ func source_handle_signature(
                     if (sum_value && (!binding.readonly || owner_kind != ReadonlyOwnerConstraint))
                         return (NoSourceHandle:SourceHandleProfile);
                     if (!binding.readonly && owner_kind != WritableOwnerConstraint) return (NoSourceHandle:SourceHandleProfile);
-                    if (!binding.readonly && kind != enum_type() && kind != builtin_u8() &&
-                        (kind != builtin_void() || target_kind != array_type() ||
-                         !describe_local_u64_array_element(nodes, names, selected, names[binding.target_type].declaration,
-                            used, revision, element) || element.kind != sum_type() || element.defining_module != 0u64))
-                        return (NoSourceHandle:SourceHandleProfile);
+                    if (!binding.readonly && kind != enum_type() && kind != builtin_u8()) {
+                        if ((kind != builtin_void() && kind != builtin_u64()) || target_kind != array_type() ||
+                            !describe_local_u64_array_element(nodes, names, selected, names[binding.target_type].declaration,
+                                used, revision, element) || element.defining_module != 0u64)
+                            return (NoSourceHandle:SourceHandleProfile);
+                        if (element.kind == record_type()) {
+                            (has_product_output <- true):void
+                        } else {
+                            if (kind != builtin_void() || element.kind != sum_type()) return (NoSourceHandle:SourceHandleProfile)
+                        }
+                    };
                     has_array <- true;
                     has_output <- has_output || !binding.readonly;
                     (has_readonly_array <- has_readonly_array || binding.readonly):void

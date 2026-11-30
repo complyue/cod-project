@@ -23,7 +23,7 @@ using "./DeclarationDemand.cod" DeclarationDemands;
 using "./ModuleExports.cod" { index_out_of_bounds_identity, out_of_memory_identity, builder_append_export, text_size_export, text_byte_export, text_slice_export };
 using "./NativeDeclarations.cod" {
     prepared_product_writer, prepared_aggregate_writer, prepared_scalar_predicate, prepared_scalar_function, prepared_readonly_query,
-    prepared_array_procedure, prepared_native_function, prepared_text_writer,
+    prepared_array_procedure, prepared_native_scalar_call, prepared_text_writer,
     prepared_parser_writer, prepared_workspace_writer, source_call_allocates, prepared_array_inspector, prepared_array_length_call, checked_literal_call, checked_source_array_call, checked_scalar_call, readonly_indexed_byte_reader
 };
 using "./CompletionChecking.cod" { can_miss_return, possible_failure, definite_failure, skipped_operand, invocation_reached };
@@ -680,6 +680,7 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
     val text_acquisition <- false;
     val entered <- false;
     val generic_call <- false;
+    val native_call <- false;
     for (at in 0u64 .. used) {
         definition <- demand[at].scope;
         if (definition < used && definition != at && local[definition].available &&
@@ -696,8 +697,9 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
             text_acquisition <- lexical_text_acquisition(nodes, facts, at, names[at].scope);
             entered <- ordinary && invocation_reached(nodes, sites, at, used, revision);
             generic_call <- facts[at].kind != 0u8 && (case views[at] of { BoundGenericCall -> true; _ -> false });
+            native_call <- ordinary && prepared_native_scalar_call(views, at, revision, !is_function(nodes, definition));
             checked_call <- ordinary && (text_operation || imported_effects || generic_call ||
-                prepared_native_function(views, at, revision) ||
+                native_call ||
                 (work[at].imported_interface != no_node() &&
                  (work[at].imported_array_read_completion != NoArrayRead ||
                   prepared_synchronous_here(views, work[at].active, at))));
@@ -728,7 +730,7 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
                 if ((entered && !text_operation && work[at].imported_callable_kind == CheckedProcedure &&
                      (case views[at] of { CheckedWorkspaceWriterCall -> false; _ -> true })) ||
                     (ordinary && checked_call && !text_operation && !imported_effects &&
-                        (prepared_native_function(views, at, revision) ||
+                        (native_call ||
                          (work[at].imported_interface != no_node() && work[at].imported_array_read_completion == NoArrayRead))) ||
                     (case nodes[at] of {
                         Occupied { val syntax <- node, } -> case syntax.payload of {
