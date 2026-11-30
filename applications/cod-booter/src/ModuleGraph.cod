@@ -1,5 +1,5 @@
 using "./NativeProviderLayout.cod" { ProviderLayout, ProviderLayoutException };
-using "./ProviderTargetLayout.cod" { ABITypeLayouts, ABITypeLayout, host_layout_entries, host_record_alignment, measure_provider_types };
+using "./providers/ProviderTargetLayout.cod" { ABITypeLayouts, ABITypeLayout, host_layout_entries, host_record_alignment, measure_provider_types };
 using "./ObjectRecordLayouts.cod" first_c_storage_operation;
 using "ASCII.cod" ASCII { SPACE, LEFT_PAREN, RIGHT_PAREN, COLON };
 using "./FormattingProcedures.cod" { prepare_formatting_procedures, finish_formatting_procedures };

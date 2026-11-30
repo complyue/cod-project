@@ -1,4 +1,4 @@
-using "./NativeProviderLayout.cod" {
+using "./../NativeProviderLayout.cod" {
     ProviderLayout, provider_alloc_size, provider_abi_alignment, provider_struct_alignment,
     ABIRepresentation { ABIInt8, ABIInt32, ABIInt64, ABIFloat32, ABIFloat64 },
 };

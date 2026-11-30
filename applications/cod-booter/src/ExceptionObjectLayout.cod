@@ -6,7 +6,7 @@ using "./ModuleExportStorage.cod" {
     ModuleInterfaces, find_interface, AggregateStorage { CLayoutBitsRecord },
     ExceptionSchema { OrdinarySchema }
 };
-using "./ProviderRecordLayout.cod" { ABIRecordLayout, append_layout_field, finish_layout };
+using "./providers/ProviderRecordLayout.cod" { ABIRecordLayout, append_layout_field, finish_layout };
 using "./OperandChecking.cod" { OperandFacts, exception_type };
 using "./CompletionChecking.cod" CompletionSites;
 using "./ExceptionConstructionFacts.cod" {

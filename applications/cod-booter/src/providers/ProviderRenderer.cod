@@ -1,10 +1,10 @@
 using "string.cod" { StringBuilder, append };
 using symbol "string.cod" @sout;
-using "./SourceStorage.cod" SourceBytes;
-using "./SourceAccess.cod" same_bytes;
-using "./ModuleIndex.cod" { Visits, CanonicalKeyRange, checked_module_key };
-using "./ModuleExportStorage.cod" { ModuleInterfaces, enum_type, find_interface };
-using "./NameResolution.cod" {
+using "./../SourceStorage.cod" SourceBytes;
+using "./../SourceAccess.cod" same_bytes;
+using "./../ModuleIndex.cod" { Visits, CanonicalKeyRange, checked_module_key };
+using "./../ModuleExportStorage.cod" { ModuleInterfaces, enum_type, find_interface };
+using "./../NameResolution.cod" {
     c_constructor, c_entry, c_operation, c_handle_type, array_type, record_type
 };
 using "./ProviderTypeNames.cod" {
@@ -20,7 +20,7 @@ using "./ProviderCalls.cod" {
     native_argument_array, write_provider_call_views, write_provider_callable
 };
 using "./ProviderHere.cod" write_provider_here;
-using "./ParserStorage.cod" no_node;
+using "./../ParserStorage.cod" no_node;
 
 data ProviderTypeUse { seen:bool, borrowed:bool, }
 array ProviderTypeUses[UInt64]:ProviderTypeUse;

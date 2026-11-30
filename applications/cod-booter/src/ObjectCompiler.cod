@@ -33,10 +33,10 @@ using symbol "./NativeLLVM.cod" @llvmSession;
 using "./NativeLLVM.cod" {
     LLVMSession, LLVMOpenException, llvm_construct_units, llvm_verify, llvm_emit_object
 };
-using "./ProviderTargetLayout.cod" { ABITypeLayouts, ABITypeLayout, host_layout_entries, measure_provider_types };
+using "./providers/ProviderTargetLayout.cod" { ABITypeLayouts, ABITypeLayout, host_layout_entries, measure_provider_types };
 using "./NativeProviderOutput.cod" publish_provider_pair;
-using "./ProviderTypeNames.cod" ProviderPrefixes;
-using "./ProviderRenderer.cod" {
+using "./providers/ProviderTypeNames.cod" ProviderPrefixes;
+using "./providers/ProviderRenderer.cod" {
     provider_record_layout_needed, provider_boundary_error, render_provider_pair
 };
 using "./CompilerStatus.cod" CompilerStatus {

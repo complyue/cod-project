@@ -1,10 +1,10 @@
 using "string.cod" { StringBuilder, emit, emitStr };
 using symbol "string.cod" @sout;
-using "./SourceStorage.cod" SourceBytes;
-using "./ParserStorage.cod" no_node;
-using "./ModuleExportStorage.cod" { ModuleInterfaces, enum_type, find_interface };
-using "./ModuleIndex.cod" Visits;
-using "./NameResolution.cod" { builtin_bool, c_constructor, c_handle_type, record_type };
+using "./../SourceStorage.cod" SourceBytes;
+using "./../ParserStorage.cod" no_node;
+using "./../ModuleExportStorage.cod" { ModuleInterfaces, enum_type, find_interface };
+using "./../ModuleIndex.cod" Visits;
+using "./../NameResolution.cod" { builtin_bool, c_constructor, c_handle_type, record_type };
 using "./ProviderNames.cod" { emit_provider_identifier, emit_provider_member };
 using "./ProviderViews.cod" emit_provider_scalar_type;
 using "./ProviderTypeNames.cod" {

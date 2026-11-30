@@ -8,7 +8,7 @@ import re
 
 NATIVE = Path(__file__).resolve().parent
 SOURCE = NATIVE / "provider_member_names.def"
-DEFAULT_COD = NATIVE.parents[1] / "applications/cod-booter/src/ProviderNames.cod"
+DEFAULT_COD = NATIVE.parents[1] / "applications/cod-booter/src/providers/ProviderNames.cod"
 START = "    # BEGIN GENERATED MEMBER RESERVATIONS\n"
 END = "    # END GENERATED MEMBER RESERVATIONS\n"
 ROW = re.compile(r'COD_PROVIDER_(EXACT|PREFIX)\("([A-Za-z_][A-Za-z_0-9]*)"\)')

@@ -1139,7 +1139,7 @@ A linked client exercises the real path and source providers with two live path 
 
 ### Standalone build cutover
 
-The tracked [booter Makefile](../Makefile) builds the generated `compile_cli`, `check_cli` and `providers_cli` entries. [ModuleGraph.cod](../src/ModuleGraph.cod) owns visits and typed workspace. [ProviderRenderer.cod](../src/ProviderRenderer.cod) renders the generated C pair. The application links native path, source, catalog, file publication, target layout, diagnostic and LLVM adapters. The launcher reads the private diagnostic values in [compile_diagnostic.h](../native/compile_diagnostic.h).
+The tracked [booter Makefile](../Makefile) builds the generated `compile_cli`, `check_cli` and `providers_cli` entries. [ModuleGraph.cod](../src/ModuleGraph.cod) owns visits and typed workspace. [ProviderRenderer.cod](../src/providers/ProviderRenderer.cod) renders the generated C pair. The application links native path, source, catalog, file publication, target layout, diagnostic and LLVM adapters. The launcher reads the private diagnostic values in [compile_diagnostic.h](../native/compile_diagnostic.h).
 
 The Makefile records the CoD and C source sets in its input stamps and links the objects for the current C sources. When comparing seed modes, use separate output directories with the same prepared inputs. Repeating a build with identical inputs preserves the generated files, compiled objects and executable timestamps.
 
