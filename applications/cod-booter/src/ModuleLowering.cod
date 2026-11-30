@@ -819,7 +819,7 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
                       plan:NativePlan in P, state:LoweringState in R, at:UInt64,
                       place:UInt64, input:UInt64, rebind:bool) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
-    if (rebind && scalar_kind(facts[place].kind)) {
+    if (rebind && (scalar_kind(facts[place].kind) || facts[place].kind == source_sum_target())) {
         val declaration <- names[place].declaration;
         if (names[declaration].guarded_local != 0u8) {
             storage_operation(code, plan, use_local(), 0u64, 0u64, declaration, place)

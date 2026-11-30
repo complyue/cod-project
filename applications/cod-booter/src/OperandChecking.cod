@@ -4298,20 +4298,23 @@ func checked_readonly_query_past(contracts:const ModuleInterfaces in I, publishe
     return past
 }
 
-func prepare_imported_query_aggregate_loans(nodes:const ExprNodes in N, names:const NameBindings in B,
+func prepare_imported_aggregate_loans(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, links:const NameWork in W, contracts:const ModuleInterfaces in I,
     published:UInt64, aggregate:const AggregateFacts in A, cases:ConstructorCaseFacts in C,
-    arguments:UInt64, first:UInt64, past:UInt64, used:UInt64, revision:UInt64) -> bool
+    arguments:UInt64, first:UInt64, past:UInt64, used:UInt64, revision:UInt64, source_only:bool) -> bool
     where {const owner N, const owner B, const owner E, const owner W, const owner I, const owner A, owner C} {
     ref argument = make UInt64 { no_node() };
     if (!first_sequence_entry(nodes, revision, used, arguments, ArgumentSequence, argument)) return false;
     val kind <- 0u8;
     for (row in first .. past) {
         if (argument >= used) return false;
-        kind <- contracts[row].value_kind;
+        kind <- if (source_only) { (contracts[row].value_kind) } else {
+            if (links[argument].imported_kind == source_product_loan()) { record_type() } else { 0u8 }
+        };
         if (kind == sum_type() || kind == record_type()) {
             prepare_imported_indexed_loan(nodes, names, selected, contracts, published,
-                aggregate, cases, argument, used, revision, kind, false)
+                aggregate, cases, argument, used, revision, kind,
+                !source_only && links[argument].imported_target_readonly == 0u8)
         };
         (argument <- links[argument].next):void
     };
@@ -4936,8 +4939,8 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
                 !contains_checked_interface(visits, visit_count, origin_module, query_past - 1u64, interface_count)) return true;
             if (!bind_imported_call(nodes, links, contracts, at, header, call.arguments, used, revision, false, true))
                 return operand_problem(report, at, wrong_argument_count());
-            if (aggregate_loan && !prepare_imported_query_aggregate_loans(nodes, names, selected, links, contracts, interface_count,
-                aggregate, cases, call.arguments, header + 1u64, query_past, used, revision))
+            if (aggregate_loan && !prepare_imported_aggregate_loans(nodes, names, selected, links, contracts, interface_count,
+                aggregate, cases, call.arguments, header + 1u64, query_past, used, revision, true))
                 return operand_problem(report, at, invalid_operand_tree());
             remember_imported_call(links, contracts, at, header, true);
             links[at].imported_type_module <- contracts[header].type_module;
@@ -5020,6 +5023,10 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             revision, handles, array_read))
             return operand_problem(report, at, wrong_argument_count())
     };
+    if (!source_only && intrinsic (len)(cases) != 0u64 &&
+        !prepare_imported_aggregate_loans(nodes, names, selected, links, contracts, interface_count,
+            aggregate, cases, call.arguments, header + 1u64, header + 1u64 + contracts[header].entry_count,
+            used, revision, false)) return operand_problem(report, at, invalid_operand_tree());
     remember_imported_call(links, contracts, at, header, handles || scalar_reader);
     if (array_read) {
         links[at].imported_array_read_completion <- contracts[header].array_read_completion;
@@ -8184,7 +8191,6 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 return check_reference_record(nodes, facts, links, cases, at, record, owner_site, count, begin, last, used)
             };
             LexicalSumRebind { val destination <-, val construction <-, val owner_site <-, } -> {
-                if (!source_only) return unsupported_product_layout();
                 return check_lexical_sum_rebind(facts, at, destination, construction, owner_site)
             };
             BitsConstruction {

@@ -14,7 +14,7 @@ using "./CaseSchemas.cod" {
         CaseFieldReceipt, LexicalSumReference, ConstructedProductReference, LexicalBitsArray,
         FreshSumArgument, FreshSumInvocation, BitsConstruction, BitsFieldInitializer, InlineProductField,
         IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation,
-        CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject
+        CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject, LexicalSumRebind
     }
 };
 
@@ -266,6 +266,7 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
             FieldLoanCaseSubject -> {};
             CaseConstructor -> {};
             LexicalSumReference -> {};
+            LexicalSumRebind -> {};
             ConstructedProductReference -> {};
             LexicalBitsArray -> {};
             FreshSumArgument -> {};

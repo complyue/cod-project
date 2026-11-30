@@ -2195,7 +2195,7 @@ func resolve_assignment(source:const SourceBytes in S, nodes:const ExprNodes in 
             reject_name(state, assignment.destination, unsupported_handle_rebind());
             return
         };
-        if (state.source_only && name == assignment.destination && bindings[name].kind == local_binding()) {
+        if (name == assignment.destination && bindings[name].kind == local_binding()) {
             ref local = make LocalBindingSites {
                 binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
             };
