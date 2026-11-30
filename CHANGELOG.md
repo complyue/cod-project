@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Emit fixed stored array fields and element loans
+
+<a id="k-booter-fixed-workspace-fields-20261130"></a>
+**K-BOOTER-FIXED-WORKSPACE-FIELDS-20261130.** The [object implementation](https://github.com/complyue/cod-project/commit/aa1372001ecee95b46b32b09b9524d8607f4da5d) distinguishes stored fields from callable formals and keeps the selected array element for a fixed local loan. A linked client constructs the real `ConcreteMembers` with its three named arrays, updates each through the checked field and reads the selected `Product` through the earlier loan. The linked result is 59. Readonly writes and rebinding a fixed slot reject with old objects intact. The full object request with the diagnostic graph capacity passes `GenericTypes` and reaches the dormant constructor of `Deque.cod` at 12:14, preserving the previous object.
+
 ## 2026-11-30 — Emit checked transfers to inline sum places
 
 <a id="k-booter-inline-sum-transfer-20261130"></a>
