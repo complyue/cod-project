@@ -22,7 +22,7 @@ module.exports = grammar({
     // select the context without starting a match at every ordinary name.
     identifier: $ => choice(
       $._word, '_', 'and', 'by', 'default', 'enum', 'exception', 'extends',
-      'fallthrough', 'from', 'handle', 'init', 'or', 'own', 'rethrow', 'throws',
+      'fallthrough', 'from', 'handle', 'init', 'or', 'own', 'rethrow', 'reuse', 'throws',
     ),
     symbol: _ => /@[a-zA-Z_][a-zA-Z_0-9]*/,
     comment: _ => /#[^\r\n]*/,

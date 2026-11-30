@@ -1,24 +1,21 @@
 # CoD syntax preview
 
-[`showcase.cod`](showcase.cod) is a single-file gallery for inspecting how CoD source is displayed.
-Its numbered fragments can be read independently. For programming idioms and examples across module
-boundaries, see [Idiomatic CoD](../../docs/IdiomaticCoD.md).
+[`showcase.cod`](showcase.cod) shows idiomatic CoD, including normally written examples of planned features. [`weirdo.cod`](weirdo.cod) uses unusual spellings, token boundaries, and layout to exercise the same highlighters. Read each section independently; neither gallery is a compilable module. For longer examples, see [Idiomatic CoD](../../docs/IdiomaticCoD.md).
 
 | Sections | Syntax |
 | --- | --- |
-| 01–03 | Literals, units, operators, storage and owner annotations, data alternatives, enums, cases |
-| 04–06 | Storage parents, constructors, accessors, methods, call operators, `super`, symbols |
-| 07–09 | Control expressions, callbacks, exception and cleanup forms, generators, pipelines, text |
-| 10 | Ranges, slice selectors, case patterns, and method-parameter patterns |
-| 11 | Generic types, native handles, OO indexing heads, and inline callbacks |
-| 12 | Numeric and opaque brands, type synonyms, and postfix type annotations |
+| 01–03 | Modules, text, fractions, generic arrays, owning regions, enums and default exports |
+| 04 | Object-oriented CoD: storage inheritance, member interfaces, functors, and indexed methods |
+| 05–06 | Function values, inline callbacks, method patterns, symbolic storage, handlers and replay |
+| 07–08 | Range and slice patterns, generators, pipelines, and deferred catches |
+| 09–10 | Native handles, brands, postfix annotations, and storage reuse |
 
 The previews follow the language design, including forms that bootstrap compilers may not accept yet. The released names `fold` and `len` and the former `local` modifier are ordinary identifiers. `touch` remains special, and ordinary construction is written `make`.
 
 - [`CoD.tmLanguage.json`](CoD.tmLanguage.json) is a TextMate grammar with scope `source.cod`, available for future Linguist submission. It is not registered with GitHub.
 - [`zed/`](zed/) contains the Tree-sitter grammar, extension metadata, and Zed queries for `.cod`. The grammar recognizes tokens and balanced groups for highlighting and bracket matching. It does not validate declarations, infer operator roles, or establish CoD source compatibility.
 
-`own`, `from`, `throws`, `enum`, `default`, `extends`, and `by` are highlighted in recognizable syntax positions, not merely by spelling. The previews still style `data`, `type`, `unit`, and `array` by spelling, including positions where the [lexical name rules](../../design/DesignAuthorityRegistry.md#d-10-contextual-names) allow them as names.
+`own`, `from`, `throws`, `enum`, `default`, `extends`, `by`, and `reuse` are highlighted in recognizable syntax positions, not merely by spelling. The previews still style `data`, `type`, `unit`, and `array` by spelling, including positions where the [lexical name rules](../../design/DesignAuthorityRegistry.md#d-10-contextual-names) allow them as names.
 
 Both previews distinguish the ancestor type in `super(Ancestor).method()` from the ordinary argument in `super(raw)`. They recognize explicit OO declaration heads (including indexing) and give grouped-method arrows and inline callback arrows separate scopes.
 
@@ -28,7 +25,7 @@ Both previews recognize `=:` in `type` and `data` brand declarations and style t
 
 Triple-quoted text keeps its string boundaries even when it contains comments or braces. Doclet styling requires a recognizable declaration boundary and head; ambiguous tokens stay text. TextMate uses region and line-local lookahead rules, so some split heads fall back to ordinary scopes. Symbolic operators use [maximal runs](../../design/SymbolicDynamicScope.md#symbolic-operator-tokens), including augmented transfers and unknown spellings.
 
-The previews recognize written type positions, including generic arguments, callable results and aliases. Zed's token queries cover a bounded nesting depth for generic arguments. Neither preview resolves names: a bare call such as `Position(...)` or an unqualified module selection keeps ordinary identifier highlighting.
+The previews recognize written type positions, including both bracket groups in `array VectorCells[T][UInt64]:T`, generic arguments, callable results and aliases. In `x:Table[K][i]`, `[K]` belongs to the annotation even when a line comment or newline follows `Table`; `[i]` is indexing. Zed's token queries cover a bounded nesting depth for generic arguments. Neither preview resolves names: a bare call such as `Position(...)` or an unqualified module selection keeps ordinary identifier highlighting.
 
 ## Activate in local Zed
 
@@ -76,4 +73,4 @@ Select **CoD Dark** with `theme selector: toggle`. No `theme_overrides` are need
 
 ## Check grammar changes
 
-When changing either grammar, check the showcase for comments inside and outside strings, quoted module paths, fraction `//` versus division `/`, ranges next to decimals, and both orientations of the pipeline connectors. Check contextual words used as names and compare generic arguments with indexed values. The booter's [`Deque.cod`](../../applications/cod-booter/src/Deque.cod) and [`NativeSource.cod`](../../applications/cod-booter/src/NativeSource.cod) exercise generic types and native handle heads. For redundant path separators and other lexer edge cases, see [`comments.cod`](https://github.com/complyue/cod-project/blob/b7fd6327984f537e2256ca14383bbeedd7e833bd/tests/cod/language/comments.cod). A highlight match is not a feature-support claim; see the [archived seed scope](https://github.com/complyue/cod-project/blob/b7fd6327984f537e2256ca14383bbeedd7e833bd/tests/cod/language/README.md#current-implementation-boundary) and the [design authority registry](../../design/DesignAuthorityRegistry.md).
+Use [`showcase.cod`](showcase.cod) for a visual check of ordinary CoD and [`weirdo.cod`](weirdo.cod) for edge cases such as `#` inside strings, `//` versus division `/`, contextual words used as names, and type arguments versus indexing across comments. The booter's [`Deque.cod`](../../applications/cod-booter/src/Deque.cod) and [`NativeSource.cod`](../../applications/cod-booter/src/NativeSource.cod) exercise generic types and native handle heads. For redundant path separators and other lexer edge cases, see [`comments.cod`](https://github.com/complyue/cod-project/blob/b7fd6327984f537e2256ca14383bbeedd7e833bd/tests/cod/language/comments.cod). A highlight match is not a feature-support claim; see the [archived seed scope](https://github.com/complyue/cod-project/blob/b7fd6327984f537e2256ca14383bbeedd7e833bd/tests/cod/language/README.md#current-implementation-boundary) and the [design authority registry](../../design/DesignAuthorityRegistry.md).

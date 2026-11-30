@@ -6,6 +6,7 @@
   "patterns": [
     { "include": "#doclets" },
     { "include": "#default-head" },
+    { "include": "#reuse-head" },
     { "include": "#code" }
   ],
   "repository": {
@@ -132,6 +133,7 @@
       "patterns": [
         { "include": "#comments" },
         { "include": "#generic-type" },
+        { "include": "#type-argument-list" },
         { "include": "#type-name" },
         { "include": "#parens" },
         { "include": "#operators" },
@@ -149,7 +151,38 @@
         { "match": "(?<![!$%&*+\\-./:<=>|])(?::)(?![!$%&*+\\-./:<=>|])", "name": "punctuation.separator.colon.cod" }
       ]
     },
+    "type-argument-list": {
+      "name": "meta.type.arguments.cod",
+      "begin": "\\[",
+      "end": "\\]",
+      "beginCaptures": {"0": {"name": "punctuation.section.brackets.begin.cod"}},
+      "endCaptures": {"0": {"name": "punctuation.section.brackets.end.cod"}},
+      "patterns": [
+        { "include": "#type-arguments" }
+      ]
+    },
     "annotation-target": {
+      "patterns": [
+        { "include": "#annotation-with-type-head" },
+        { "include": "#annotation-split-head" }
+      ]
+    },
+    "annotation-with-type-head": {
+      "comment": "After the type name, wait through whitespace and comments for at most one argument list.",
+      "name": "meta.type.annotation.cod",
+      "begin": "(?<![!$%&*+\\-./:<=>|])(:)(?![!$%&*+\\-./:<=>|])[ \\t]*(?:(const)[ \\t]+)?(?!(?:const|ref|ptr|val|var|own|handle|region|exception)\\b)([A-Za-z_][A-Za-z_0-9]*)",
+      "end": "(?<=\\])|(?=[^\\s#\\[])",
+      "beginCaptures": {
+        "1": {"name": "punctuation.separator.colon.cod"},
+        "2": {"name": "storage.modifier.cod"},
+        "3": {"patterns": [{"include": "#type-name"}]}
+      },
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#type-argument-list" }
+      ]
+    },
+    "annotation-split-head": {
       "name": "meta.type.annotation.cod",
       "begin": "(?<![!$%&*+\\-./:<=>|])(?::)(?![!$%&*+\\-./:<=>|])",
       "end": "(?<=\\])|([A-Za-z_][A-Za-z_0-9]*)|(?=\\S)",
@@ -202,6 +235,17 @@
         { "include": "#comments" },
         { "include": "#type-name" },
         { "include": "#operators" },
+        { "include": "#delimiters" }
+      ]
+    },
+    "array-type-parameters": {
+      "name": "meta.type.parameters.cod",
+      "begin": "\\[(?=[ \\t]*[A-Za-z_][A-Za-z_0-9]*(?:[ \\t]*,[ \\t]*[A-Za-z_][A-Za-z_0-9]*)*[ \\t]*,?[ \\t]*\\][ \\t]*\\[)",
+      "end": "\\]",
+      "beginCaptures": {"0": {"name": "punctuation.section.brackets.begin.cod"}},
+      "endCaptures": {"0": {"name": "punctuation.section.brackets.end.cod"}},
+      "patterns": [
+        { "include": "#type-name" },
         { "include": "#delimiters" }
       ]
     },
@@ -299,6 +343,7 @@
           "beginCaptures": {"1": {"name": "storage.type.declaration.cod"}, "2": {"name": "entity.name.type.cod"}},
           "patterns": [
             { "include": "#comments" },
+            { "include": "#array-type-parameters" },
             { "include": "#array-index-type" }
           ]
         },
@@ -326,6 +371,10 @@
           "captures": {"1": {"name": "storage.type.declaration.cod"}, "2": {"name": "entity.name.type.cod"}}
         }
       ]
+    },
+    "reuse-head": {
+      "match": "(?:^|(?<=[;}]))[ \\t]*(reuse)[ \\t]+([A-Za-z_][A-Za-z_0-9]*)\\b(?=[ \\t]*(?:\\{|#|$))",
+      "captures": {"1": {"name": "storage.type.declaration.cod"}, "2": {"name": "entity.name.type.cod"}}
     },
     "default-head": {
       "comment": "With no visible selection or export, require an explicit module-item boundary rather than treating every line-leading default as a keyword.",
