@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Keep dormant generic constructor recipes in object graphs
+
+<a id="k-booter-dormant-constructor-recipe-20261130"></a>
+**K-BOOTER-DORMANT-CONSTRUCTOR-RECIPE-20261130.** The [binder and recipe changes](https://github.com/complyue/cod-project/commit/579a8477937cc3e5c774c4c8def26ad10d86ef7e) publish the confirmed generic constructor recipe while leaving its unspecialized body out of object checking. A client of the unchanged `Deque.cod` links an ordinary fixed function and prints 42. An unknown name in the dormant constructor still rejects. Declarations accept a reached deque constructor, while object compilation retains a located unsupported diagnostic and the previous file. With the diagnostic graph capacity, the complete object request passes the `Deque` declaration and stops at the actual `make deque[UInt64]()` in `DeclarationDemand.cod:261:19`.
+
 ## 2026-11-30 — Emit fixed stored array fields and element loans
 
 <a id="k-booter-fixed-workspace-fields-20261130"></a>
