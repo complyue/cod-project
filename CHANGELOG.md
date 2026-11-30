@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Emit lexical deque methods in booter objects
+
+<a id="k-booter-object-deque-methods-20261130"></a>
+**K-BOOTER-OBJECT-DEQUE-METHODS-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/03f6a9f1897880dfffd05a4b19e8022422dabc26) lowers the real deque's fixed push and pop methods for lexical scalar and imported finite-bits items. A selected defining recipe and concrete member layout produce the checked body once per artifact entry. Separate importers in either order share one UInt64 push and one pop entry and print 83 and 29. The first popped slot keeps its value across later mutation. A linked artifact with an additional nominal sum prints 83 and 36. Failed input bounds skips node allocation, a failed second allocation leaves the first item available, and an uncaught allocation failure reports Deque.cod byte 783 in either import order. A wrong actual, wrong nominal reception and invalid method body preserve prior objects. Both full source commands pass with byte-identical C provider files against the default seed. The full object probe with the enlarged diagnostic graph keeps its previous object and stops at the existing range-shape case in OperandChecking.cod:6863:22. The default graph capacity and full self-object delivery remain open.
+
 ## 2026-11-30 — Treat line comments as whitespace between tokens
 
 <a id="h-comments-as-whitespace-20261130"></a>
