@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Forward the actual storage owner in booter growth calls
+
+<a id="k-booter-pool-growth-owners-20261130"></a>
+**K-BOOTER-POOL-GROWTH-OWNERS-20261130.** The [object implementation](https://github.com/complyue/cod-project/commit/e394f04883391633ddd5b0d55d5e63264d4d6686) carries the actual placement for a stored array edge and the actual allocator for a placed array. Linked reductions use the unchanged `reserve_visits`, `reserve_keys`, `insert_visit` and `mark_visiting` bodies. They exercise lexical and regional growth, reuse, bounds and capacity failures, and the original native path callback. A failed second reserve preserves the first reserve, and passing slots under different owners is rejected before a new object is published. Both full source commands pass, and the C provider pair matches the default seed. The full compiler object command preserves the existing file and reports the next limit at the imported enum case in `ProviderTargetLayout.cod:20:12`.
+
 ## 2026-11-30 — Define destructive reuse in lexical and regional storage
 
 <a id="h-destructive-storage-reuse-20261130"></a>
