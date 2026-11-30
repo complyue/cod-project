@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Forward native source views through ordinary here calls
+
+<a id="k-booter-object-native-source-forward-20261130"></a>
+**K-BOOTER-OBJECT-NATIVE-SOURCE-FORWARD-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/c860fbd908a91badacb7c636c75614895068f4c9) lets the object route lower the real `NativeSourceUse.with_source` relay. It forwards the supplied descriptor with its original control destinations and prepares the borrowed source handle before entering the unchanged C bridge. This profile admits readonly packed bytes and records of contiguous UInt64 value fields. The real provider validates both original bases and extents. A linked renamed import reads both views and observes results 42, 6, 73 and 79 for normal feedback, distinct enum feedback, a supplier bounds catch and a supplier return. Each path runs deferred cleanup before closing the revision once. A refused native handoff closes the revision without entering the callback. Reversed offers and a narrow record layout reject with the prior object intact. The existing one-view path checks pass, and the real source module's provider pair matches the published booter output byte for byte. The enlarged-graph self-object probe passes the relay and retains its object at the borrowed diagnostic handle capture in `PackageDiagnostics.cod:59:43`.
+
 ## 2026-11-30 — Use the same separator for fraction types and values
 
 <a id="h-fraction-type-separator-20261130"></a>
