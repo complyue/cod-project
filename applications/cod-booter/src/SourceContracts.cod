@@ -41,7 +41,8 @@ using "./NativeDeclarations.cod" {
     SuppliedView { ReadonlyTextPredicate, ReadonlyTextPredicateBody, CheckedReadonlyReader, CheckedProductWriter,
         CheckedAggregateWriter, CheckedScalarPredicate, CheckedScalarFunction, CheckedParserWriter, CheckedWorkspaceWriter,
         CheckedWorkspaceWriterCall, CheckedArrayInspector, CheckedArrayProcedure, PreparedArrayProcedure, PreparedArrayConstruction,
-        EmptySumArrayFill, PreparedGenericConstruction, BoundGenericCall, PreparedSynchronousHere, CheckedTextWriterMethod }
+        EmptySumArrayFill, PreparedGenericConstruction, BoundGenericCall, PreparedSynchronousHere, CheckedTextWriterMethod,
+        ObjectTextRelay, CheckedObjectTextRelay, BoundReferenceSymbol }
 };
 using "./OperandChecking.cod" { OperandFacts, scalar_bool, ScopedTextOutcomes };
 using "./CompletionChecking.cod" { CompletionSites, can_continue };
@@ -447,6 +448,7 @@ export func finish_text_writer_contracts(nodes:const ExprNodes in N, names:const
     complete_text_writer_exits(operations, exits, used);
     val target <- no_node();
     val piece <- no_node();
+    val first_relay <- no_node();
     for (method in 0u64 .. used) {
         if (exits[method] != (UnknownTextExit:TextWriterExit)) {
             target <- operations[method].target;
@@ -457,6 +459,44 @@ export func finish_text_writer_contracts(nodes:const ExprNodes in N, names:const
                 string_piece <- immutable_text_kind(facts[piece].kind);
                 out_of_memory <- exits[method] == (TextMayRaiseOutOfMemory:TextWriterExit)
             }):void
+        } else {
+            if (first_relay == no_node() && (case views[method] of { ObjectTextRelay -> true; _ -> false })) {
+                (first_relay <- method):void
+            }
+        }
+    };
+    if (first_relay != no_node()) { finish_object_text_relays(views, facts, first_relay, used) }
+}
+
+# The emitted relay used this selected writer. Publish its exit and
+# receiver from the completed rows without selecting a second method.
+func finish_object_text_relays(views:SuppliedViews in V, facts:const OperandFacts in F,
+    first:UInt64, used:UInt64)
+    -> void where {owner V, const owner F} {
+    val writer <- no_node();
+    for (at in first .. used) {
+        case views[at] of {
+            ObjectTextRelay { val formal_type <-, val operation <-, val receiver <-, } -> {
+                writer <- facts[operation].call_definition;
+                if (writer < used) {
+                    case views[writer] of {
+                        CheckedTextWriterMethod { val target_module <-, val target_identity <-, val out_of_memory <-, } ->
+                            case views[receiver] of {
+                                BoundReferenceSymbol { val symbol_module <-, val symbol_identity <-, } -> {
+                                    (views[at] <- make CheckedObjectTextRelay {
+                                        formal_type <- formal_type;
+                                        symbol_module <- symbol_module; symbol_identity <- symbol_identity;
+                                        receiver_module <- target_module; receiver_identity <- target_identity;
+                                        out_of_memory <- out_of_memory
+                                    }):void
+                                };
+                                _ -> {}
+                            };
+                        _ -> {}
+                    }
+                }
+            };
+            _ -> {}
         }
     }
 }

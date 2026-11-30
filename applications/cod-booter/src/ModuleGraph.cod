@@ -859,6 +859,26 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
             progress[0u64].identity, facts, owners, views, cases, result) &&
          analyze_bound_completion(nodes, names, work, facts, views, interfaces,
              imported_text_completion, sites, result));
+    if (checked && imported_text_completion) {
+        ref demand = make DeclarationDemands(0u64, make DeclarationDemand {
+            scope <- no_node(); first_call <- no_node(); next_call <- no_node(); callee <- no_node();
+            pending <- no_node(); receipt_pending <- no_node(); declared_failure <- no_node();
+            receipt_body <- false; aggregate_body_dependency <- false; mixed_aggregate_loan <- false;
+            slot_body <- false; fixed_borrow <- false; text_call <- false; public_text_routine <- false; requires_byte_completion <- false;
+            signature <- false; body <- false;
+        });
+        ref exits = make ScopedRoutineExits(0u64, make ScopedRoutineExit {
+            available <- false; out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false
+        });
+        ref contracts = make ScopedRoutineContracts(0u64, make NoInterfacePayload {});
+        ref operands = make OperandCheckResult { diagnostic <- 0u8; node <- no_node() };
+        checked <- check_scoped_text_requirements(nodes, names, work, views, interfaces, facts, demand,
+            sites, exits, contracts, progress[0u64].identity, result.frontend.tree.root,
+            result.frontend.tree.used, result.frontend.tree.revision, interface_count, operands);
+        if (!checked) {
+            binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node)
+        }
+    };
     val storage <- if (checked) {
         first_c_storage_operation(views, facts, result.frontend.tree.used)
     } else { no_node() };

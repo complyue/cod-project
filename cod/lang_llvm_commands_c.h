@@ -30,7 +30,8 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_BYTE_DIVIDE, COD_LLVM_BYTE_REMAINDER,
   COD_LLVM_U32_ADD, COD_LLVM_U32_SUBTRACT, COD_LLVM_U32_MULTIPLY,
   COD_LLVM_U32_DIVIDE, COD_LLVM_U32_REMAINDER,
-  COD_LLVM_BUILDER_CREATE, COD_LLVM_BUILDER_APPEND, COD_LLVM_TEXT_SLICE
+  COD_LLVM_BUILDER_CREATE, COD_LLVM_BUILDER_APPEND, COD_LLVM_TEXT_SLICE,
+  COD_LLVM_REFERENCE_SYMBOL_ADDRESS
 } cod_llvm_command_kind;
 
 /* TEXT_ALLOCATE.d selects the input layout (0 for String, 1 for builder).
@@ -40,6 +41,10 @@ typedef enum cod_llvm_command_kind {
    TEXT_SLICE.a holds the allocation head address and receives the result
    pointer (null on failure). Its b/c/d hold the text and the ordered
    bounds. After the call c reports whether the range was invalid. */
+
+/* REFERENCE_SYMBOL_ADDRESS writes the address of a private zero-initialized
+   TLS pair to slot a. The defining module (b) and declaration (c) identify
+   the symbol for the entire artifact. The words hold target and actual owner. */
 
 /* DECLARE.d distinguishes an outlined here entry, whose first parameter is
    the address of a borrowed descriptor. HERE_ENTRY writes that outline's

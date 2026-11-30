@@ -833,6 +833,23 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, storage, state->word, ""));
       return true;
     }
+    case COD_LLVM_REFERENCE_SYMBOL_ADDRESS: {
+      if (a >= slots || b == 0 || b == UINT64_MAX || c == UINT64_MAX) return false;
+      LLVMModuleRef module = state->session->module;
+      char name[64];
+      int length = snprintf(name, sizeof(name), "cod.reference.%" PRIu64 ".%" PRIu64, b, c);
+      if (length < 0 || (size_t)length >= sizeof(name)) return false;
+      LLVMValueRef cell = LLVMGetNamedGlobal(module, name);
+      if (!cell) {
+        LLVMTypeRef pair = LLVMArrayType2(state->word, 2);
+        cell = LLVMAddGlobal(module, pair, name);
+        LLVMSetLinkage(cell, LLVMInternalLinkage);
+        LLVMSetThreadLocalMode(cell, LLVMGeneralDynamicTLSModel);
+        LLVMSetInitializer(cell, LLVMConstNull(pair));
+      }
+      cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, cell, state->word, ""));
+      return true;
+    }
     case COD_LLVM_TEXT_LITERAL: {
       if (a >= slots) return false;
       LLVMValueRef text = cod_llvm_text_literal(state, b, c, d);

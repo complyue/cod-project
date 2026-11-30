@@ -1597,6 +1597,14 @@ export data SuppliedView =
         out_of_memory:bool, invalid_slice:bool, numeric_fault:bool,
     } |
     PreparedTextWriterMethod {} |
+    ObjectTextRelay { formal_type:UInt64, operation:UInt64, receiver:UInt64, } |
+    CheckedObjectTextRelay {
+        formal_type:UInt64,
+        symbol_module:UInt64, symbol_identity:UInt64, receiver_module:UInt64, receiver_identity:UInt64,
+        out_of_memory:bool,
+    } |
+    ObjectTextInvocation { receiver:UInt64, writer:UInt64, first:UInt64, } |
+    ObjectTextInstallation { name:UInt64, input:UInt64, } |
     CheckedTextWriterMethod { target_module:UInt64, target_identity:UInt64,
         piece_module:UInt64, piece_identity:UInt64, string_piece:bool, out_of_memory:bool, } |
     BoundReferenceSymbol { symbol_module:UInt64, symbol_identity:UInt64, target_module:UInt64,
@@ -5831,8 +5839,10 @@ export func prepare_module_calls(nodes:const ExprNodes in N, names:const NameBin
     };
     if (emit_object) {
         for (site in 0u64 .. used) {
+            bind_reference_symbol(nodes, names, selected, views, site, used, revision);
             prepare_text_writer_family(nodes, names, work, views, site, used, revision):void
         };
+        prepare_object_text_operations(nodes, names, work, views, used, revision);
         return true
     };
     val head <- no_node();
@@ -6897,6 +6907,54 @@ export func bind_text_receiver(nodes:const ExprNodes in N, names:const NameBindi
     return true
 }
 
+# The object plan retains the exact receiver expression and the ordinary
+# family it will invoke. Operand checking resolves the method from its formals.
+func prepare_object_text_operations(nodes:const ExprNodes in N, names:const NameBindings in B,
+    work:const NameWork in W, views:SuppliedViews in V, used:UInt64, revision:UInt64) -> void
+    where {const owner N, const owner B, const owner W, owner V} {
+    ref sites = make SourceTextMethodSites { formal <- no_node(); body <- no_node(); signature <- no_node() };
+    ref bound = make TextReceiverSite { operation <- no_node(); receiver <- no_node(); writer <- no_node() };
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    val marker <- no_node();
+    val name_site <- no_node();
+    for (site in 0u64 .. used) {
+        if (names[site].kind == callable_binding() &&
+            (case views[site] of { NoSuppliedView -> true; _ -> false })) {
+            marker <- unary_text_method(nodes, names, work, site, used, revision, sites);
+            if (marker < used && names[marker].kind != builtin_u64() &&
+                bind_text_receiver(nodes, names, views, sites, bound, used, revision) &&
+                direct_invocation(nodes, revision, used, bound.operation, call) == DirectInvocationReady &&
+                inspect_sequence_entry(nodes, revision, used, call.arguments, entry) == ArgumentSequence) {
+                views[site] <- make ObjectTextRelay {
+                    formal_type <- marker; operation <- bound.operation; receiver <- bound.receiver
+                };
+                (views[bound.operation] <- make ObjectTextInvocation {
+                    receiver <- bound.receiver; writer <- bound.writer; first <- entry.previous
+                }):void
+            }
+        };
+        case nodes[site] of {
+            Occupied { val syntax <- node, } -> case syntax.payload of {
+                BindSymbolEffect { val name <-, val input <-, } -> {
+                    if (published_syntax_id(nodes, revision, site, name) &&
+                        published_syntax_id(nodes, revision, site, input)) {
+                        name_site <- name.index;
+                        if (case views[name_site] of {
+                            BoundReferenceSymbol { val readonly <-, val nullable <-, } -> !readonly && !nullable;
+                            _ -> false
+                        }) {
+                            (views[site] <- make ObjectTextInstallation { name <- name_site; input <- input.index }):void
+                        }
+                    }
+                };
+                _ -> {}
+            };
+            _ -> {}
+        }
+    }
+}
+
 export func complete_text_receiver(work:const NameWork in W, views:const SuppliedViews in V,
     operation:UInt64, receiver:UInt64, writer:UInt64, string_piece:bool, piece_module:UInt64,
     piece_identity:UInt64, defining_module:UInt64, used:UInt64, result:InterfacePayload in P) -> void
@@ -6952,7 +7010,7 @@ func stage_text_receiver(nodes:const ExprNodes in N, names:const NameBindings in
 # family fits. A pending dispatch carries no body completion.
 func stage_source_text_family(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W, views:const SuppliedViews in V, head:UInt64, used:UInt64,
-    defining_module:UInt64, revision:UInt64, contracts:ModuleInterfaces in C, first:UInt64) -> UInt64
+    defining_module:UInt64, revision:UInt64, object_base:UInt64, contracts:ModuleInterfaces in C, first:UInt64) -> UInt64
     where {const owner N, const owner B, const owner E, const owner W, const owner V, owner C} {
     if (first >= intrinsic (len)(contracts)) return no_node();
     val next <- first + 1u64;
@@ -6973,7 +7031,14 @@ func stage_source_text_family(nodes:const ExprNodes in N, names:const NameBindin
             return next
         };
         if (method >= used || names[method].declaration != head) return first;
-        marker <- unary_text_method(nodes, names, work, method, used, revision, sites);
+        marker <- if (object_base == no_node()) {
+            unary_text_method(nodes, names, work, method, used, revision, sites)
+        } else {
+            case views[method] of {
+                CheckedObjectTextRelay { val formal_type <-, } -> formal_type;
+                _ -> no_node()
+            }
+        };
         if (marker == no_node()) return first;
         builder <- is_lexical_builder(nodes, names, marker, revision, used);
         numeric <- names[marker].kind == builtin_u64();
@@ -6995,6 +7060,19 @@ func stage_source_text_family(nodes:const ExprNodes in N, names:const NameBindin
             (contracts[next].owner_readonly <- 1u8):void
         };
         case views[method] of {
+            CheckedObjectTextRelay {
+                val symbol_module <-, val symbol_identity <-, val receiver_module <-, val receiver_identity <-,
+                val out_of_memory <-,
+            } -> {
+                contracts[next].native_function <- object_base + method;
+                (contracts[next].payload <- make CheckedTextReceiver {
+                    symbol_module <- if (symbol_module == 0u64) { defining_module } else { symbol_module };
+                    symbol_identity <- symbol_identity;
+                    receiver_module <- if (receiver_module == 0u64) { defining_module } else { receiver_module };
+                    receiver_identity <- receiver_identity;
+                    out_of_memory <- out_of_memory; invalid_slice <- false; numeric_fault <- false; bounds <- false
+                }):void
+            };
             CompletedFormattingMethod {
                 val symbol_module <-, val symbol_identity <-, val receiver_module <-, val receiver_identity <-,
                 val out_of_memory <-, val invalid_slice <-, val numeric_fault <-,
@@ -7241,6 +7319,11 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                 count <- stage_text_writer_family(names, work, views, site, used, defining_module,
                     is_function(nodes, site), object_base, contracts, count);
                 if (count == no_node()) return no_node()
+            };
+            if (names[site].declaration == site && (case views[site] of { CheckedObjectTextRelay -> true; _ -> false })) {
+                count <- stage_source_text_family(nodes, names, selected, work, views, site, used,
+                    defining_module, revision, object_base, contracts, count);
+                if (count == no_node()) return no_node()
             }
         };
         return count
@@ -7295,7 +7378,7 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                     };
                     if (count == first && ordinary && failure == no_node()) {
                         (count <- stage_source_text_family(nodes, names, selected, work, views, at, used,
-                            defining_module, revision, contracts, count)):void
+                            defining_module, revision, no_node(), contracts, count)):void
                     };
                     if (count == first && ordinary && failure == no_node()) {
                         (count <- stage_text_writer_family(names, work, views, at, used, defining_module,

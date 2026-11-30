@@ -837,16 +837,24 @@ chain for the immutable result. An invalid range or UTF-8 boundary raises
 Either failure during argument preparation prevents writer entry. The
 linked slice check observes both catches and the intervening cleanup.
 
-Both source commands also check a nested `@sout` scope with its own
-writer. The inner scope can inherit the outer writer or install a shadow.
-Normal completion restores the enclosing selection before the next use.
-An incompatible shadow or a call with no live supply still fails checking.
+The source and object commands cover nested `@sout` scopes in the closed
+writer profile. An imported `emit` relay uses the fixed `writeUtf8` method
+selected for its prepared String or builder piece. All units in an object
+share one private thread-local binding per canonical symbol, including
+renamed imports. A receiver read selects the target and its actual owner
+at the operand. An installation publishes only after successful target
+preparation. A reached `finally` can use the current writer before the
+scope restores its predecessor on normal and abrupt exits.
 
-The object module graph treats abstract type and reference symbol
-declarations as declarations. The scoped renderer reduction reaches the
-`emit` family, which still needs executable dispatch. Object compilation
-of the full `string.cod` library stops at its generic concatenation
-signature.
+Linked controls exercise inherited and reinstalled writers, separate
+same-spelled symbols, and a failed installation. In the unwind control,
+the inner `finally` writes to the inner builder and the outer catch writes
+to the restored outer builder. A call with no proved supply or with an
+incompatible concrete writer stops before object publication.
+
+The object route covers direct imports of the fixed text relay family.
+Full `string.cod` still stops at its generic concatenation signature.
+The linked renderer control uses the reduced family.
 
 ### Imported parser recovery
 

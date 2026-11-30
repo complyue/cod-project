@@ -163,6 +163,7 @@ using "./NativeDeclarations.cod" { completed_niladic_source_kind, has_prepared_n
 using "./NativeDeclarations.cod" { prepared_workspace_loans, workspace_sum_output, published_array_field_record };
 using "./NativeDeclarations.cod" SuppliedView {
     PreparedArrayLengthMethod, ImportedArrayLengthCall, ImportedSourceTextCall, ImportedTextWriterCall, BoundReferenceSymbol, PreparedTextInstallation,
+    ObjectTextRelay, ObjectTextInvocation, ObjectTextInstallation,
     SuppliedArrayView, PreparedNativeLoanCall, PreparedNativeOperand, PreparedObjectAcquisition, BoundHandleLoan, NativeHereForward,
     OrdinaryHereBody, OrdinaryHereReceiver, OrdinaryHereCall, OrdinaryHereArgument, PreparedObjectNativeHere,
     OrdinaryHereArrayReceiver,
@@ -2753,6 +2754,7 @@ func check_value_family(nodes:const ExprNodes in N, links:const NameWork in L, f
                         array_lengths:bool, views:const SuppliedViews in V, report:OperandCheckResult in R) -> bool
     where {const owner N, const owner L, const owner F, const owner V, owner R} {
     val function_form <- is_function(nodes, family);
+    val object_relay <- family < intrinsic (len)(views) && (case views[family] of { ObjectTextRelay -> true; _ -> false });
     val method <- family;
     ref formals = make UInt64 { no_node() };
     val issue <- 0u8;
@@ -2764,7 +2766,9 @@ func check_value_family(nodes:const ExprNodes in N, links:const NameWork in L, f
         };
         if (is_function(nodes, method) != function_form ||
             !callable_formals(nodes, revision, used, method, false, formals) ||
-            (!array_lengths && !text_writer && !supported_value_method(nodes, links, facts, method, formals, used, revision)))
+            (!array_lengths && !text_writer && !object_relay &&
+                !supported_value_method(nodes, links, facts, method, formals, used, revision)) ||
+            (object_relay && !(case views[method] of { ObjectTextRelay -> true; _ -> false })))
             return operand_problem(report, method, unsupported_value_family());
         if (array_lengths && (!(case views[method] of { PreparedArrayLengthMethod -> true; _ -> false }) ||
             formals >= used || facts[formals].kind != source_array_loan() || facts[formals].reception != borrowed_ref() ||
@@ -3146,6 +3150,8 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
     };
     if (!is_function(nodes, definition) && is_function(nodes, enclosing_callable(nodes, names, names[at].scope)))
         return procedure_call_in_function();
+    if (!source_only && definition < intrinsic (len)(views) && (case views[definition] of { ObjectTextRelay -> true; _ -> false }))
+        return unproved_text_receiver();
     if (!callable_formals(nodes, revision, used, definition, source_only, formal)) return invalid_operand_tree();
     val pending <- facts[definition].omitted_result;
     if (pending && !facts[at].statement_operand) return unproved_result_contract();
@@ -4690,10 +4696,16 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         if (required == no_node()) { (required <- at):void };
         return true
     };
-    if (source_only && header != no_node() && contracts[header].interface_kind == source_text_family_interface()) {
+    if (header != no_node() && contracts[header].interface_kind == source_text_family_interface()) {
         if (obligation || selected[site].dependency_module != origin_module ||
-            !direct_source_using(nodes, selected[site].selection_site, used, revision)) return true;
+            !direct_source_using(nodes, selected[site].selection_site, used, revision))
+            return source_only || operand_problem(report, at, unproved_call_target());
         val text_family_past <- source_text_family_past(contracts, interface_count, visits, visit_count, header, origin_module);
+        if (!source_only && (text_family_past == no_node() ||
+            !matches_object_call(views, selected[site].checked_resource, revision,
+                selected[site].selection_site, selected[site].selection_public_row, origin_module,
+                origin_module, selected[site].identity, contracts[header + 1u64].native_function)))
+            return operand_problem(report, at, unproved_call_target());
         if (text_family_past != no_node()) {
             supplied[at] <- make ImportedSourceTextCall { family <- header; first <- header + 1u64; past <- text_family_past };
             if (required == no_node()) { (required <- at):void }
@@ -5108,7 +5120,7 @@ func prepare_text_installation(nodes:const ExprNodes in N, views:SuppliedViews i
             case syntax.payload of {
                 BindSymbolEffect { val name <-, val input <-, } -> {
                     if (published_syntax_id(nodes, revision, operation, name) &&
-                        published_syntax_id(nodes, revision, operation, input) && plain_text_operand(nodes, input.index)) {
+                        published_syntax_id(nodes, revision, operation, input)) {
                         (views[at] <- make PreparedTextInstallation {
                             operation <- operation; name <- name.index; input <- input.index; previous <- entry.previous
                         }):void
@@ -5135,7 +5147,7 @@ export func prepare_imported_calls(nodes:const ExprNodes in N, names:const NameB
     required <- no_node();
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
     for (at in 0u64 .. used) {
-        if (source_only) { prepare_text_installation(nodes, supplied, at, used, revision) };
+        prepare_text_installation(nodes, supplied, at, used, revision);
         if (direct_invocation(nodes, revision, used, at, call) == DirectInvocationReady &&
             !prepare_imported_call(nodes, names, selected, links, contracts, interface_count,
                 catalog, views, supplied, aggregate, cases, visits, visit_count, used, revision, source_only, required, at, call, report)) return false
@@ -7967,6 +7979,11 @@ func check_imported_source_text(nodes:const ExprNodes in N, names:const NameBind
     case interfaces[method].payload of {
         CheckedTextReceiver -> {
             only_void(facts, at);
+            if (interfaces[method].native_function != no_node()) {
+                if (interfaces[method].value_kind == builtin_u64()) return unsupported_imported_call();
+                copy_fact(facts, call.arguments, input);
+                (facts[at].object_callee <- interfaces[method].native_function):void
+            };
             facts[at].text_method <- method;
             return 0u8
         };
@@ -8077,6 +8094,47 @@ export func collect_text_outcomes(interfaces:const ModuleInterfaces in I, facts:
     return
 }
 
+# Every candidate is a checked two-loan writer. The prepared piece must
+# identify one member without assuming a concrete target from the symbol type.
+func check_object_text_receiver(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, selected:const SelectedExports in E, interfaces:const ModuleInterfaces in I,
+    facts:OperandFacts in F, views:const SuppliedViews in V, published:UInt64,
+    receiver:UInt64, writer:UInt64, piece:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, const owner E, const owner I, owner F, const owner V} {
+    val candidate <- no_node();
+    val method <- writer;
+    val first <- no_node();
+    val second <- no_node();
+    for (step in 0u64 .. used) {
+        if (method == no_node()) {
+            if (candidate == no_node()) return unproved_text_receiver();
+            case views[receiver] of {
+                BoundReferenceSymbol { val target_module <-, val target_identity <-, val readonly <-, val nullable <-, } -> {
+                    if (readonly || nullable || !lexical_builder_conforms(nodes, names, selected, interfaces, published,
+                        facts[candidate].identity_module, facts[candidate].identity, target_module, target_identity,
+                        used, revision)) return unproved_text_receiver();
+                    set_fact(facts, receiver, source_builder_loan(), borrowed_ref(), receiver, facts[candidate].identity, 0u8);
+                    (facts[receiver].identity_module <- facts[candidate].identity_module):void;
+                    return 0u8
+                };
+                _ -> { return unproved_text_receiver() }
+            }
+        };
+        if (method >= used || !prepared_text_writer(views, method)) return unproved_text_receiver();
+        first <- binary_formals(nodes, links, method, revision, used);
+        if (first == no_node()) return invalid_operand_tree();
+        second <- links[first].next;
+        if ((immutable_text_kind(facts[piece].kind) && facts[second].kind == string_kind()) ||
+            (facts[piece].kind == source_builder_loan() && facts[second].kind == source_builder_loan() &&
+             compatible_operand_nominal(facts, piece, facts[second].kind, facts[second].identity, facts[second].identity_module))) {
+            if (candidate != no_node()) return unproved_text_receiver();
+            (candidate <- first):void
+        };
+        (method <- links[method].next_method):void
+    };
+    return unproved_text_receiver()
+}
+
 # A checked installation supplies an existing lexical target to the
 # independently bound symbol view.
 func check_builder_installation(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -8148,6 +8206,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     if (at >= used) return invalid_operand_tree();
     if (links[at].enum_assertion == FoldedEnumOperand) return 0u8;
     val array_problem <- 0u8;
+    val object_piece <- no_node();
     if (at < intrinsic (len)(views)) {
         case views[at] of {
             BoundHandleLoan -> {
@@ -8169,6 +8228,18 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             };
             ImportedTextWriterCall { val family <-, val past <-, } -> {
                 return check_imported_text_writer(nodes, names, interfaces, facts, at, family, past, used, revision)
+            };
+            ImportedSourceTextCall { val family <-, val first <-, val past <-, } -> {
+                if (family == first)
+                    return check_imported_scoped_routine(nodes, names, selected, links, facts, cases, views, at, used, revision, family);
+                return check_imported_source_text(nodes, names, interfaces, facts, at, family, past, used, revision)
+            };
+            ObjectTextInvocation { val receiver <-, val writer <-, val first <-, } -> {
+                object_piece <- ordinary_argument_value(nodes, used, revision, links[first].next);
+                if (object_piece >= at) return invalid_operand_tree();
+                array_problem <- check_object_text_receiver(nodes, names, links, selected, interfaces, facts, views,
+                    published, receiver, writer, object_piece, used, revision);
+                if (array_problem != 0u8) return array_problem
             };
             PreparedArrayConstruction {
                 val requested <-, val placement <-, val length <-, val fill <-, val owner_site <-,
@@ -8208,11 +8279,6 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 if (owner_site >= used || names[at].scope != owner_site) return unproved_owner();
                 set_fact(facts, at, generic_member_loan(), borrowed_ref(), owner_site, member, 0u8);
                 return 0u8
-            };
-            ImportedSourceTextCall { val family <-, val first <-, val past <-, } -> {
-                if (family == first)
-                    return check_imported_scoped_routine(nodes, names, selected, links, facts, cases, views, at, used, revision, family);
-                return check_imported_source_text(nodes, names, interfaces, facts, at, family, past, used, revision)
             };
             EmptySumArrayFill { val parent <- construction, val sum <-, val arm <-, } -> {
                 return check_empty_sum_array_fill(nodes, names, facts, views, at, used, revision, parent, sum, arm)
@@ -8457,17 +8523,24 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 (NameReference) -> { return check_bound_name(names, links, facts, views, at); };
                 (ScopedProcedureDefinition) -> { only_void(facts, at); return 0u8 };
                 (BindSymbolEffect { val name <-, val input <-, }) -> {
-                    if (!source_only) return 0u8;
+                    if (!source_only && (at >= intrinsic (len)(views) ||
+                        !(case views[at] of { ObjectTextInstallation -> true; _ -> false })))
+                        return unsupported_text_operation();
                     if (!published_syntax_id(nodes, revision, at, name) ||
                         !published_syntax_id(nodes, revision, at, input)) return invalid_operand_tree();
                     if (facts[input.index].kind == never_result()) {
                         set_result(facts, at, never_result());
                         return 0u8
                     };
-                    if (facts[input.index].kind == source_builder_loan())
-                        return check_builder_installation(nodes, names, selected, views, interfaces, published,
+                    if (facts[input.index].kind == source_builder_loan()) {
+                        array_problem <- check_builder_installation(nodes, names, selected, views, interfaces, published,
                             facts, at, name.index, input.index, used, revision);
-                    return 0u8
+                        if (!source_only && array_problem == 0u8) {
+                            (facts[facts[input.index].owner].owner_chain <- 0u64):void
+                        };
+                        return array_problem
+                    };
+                    return if (source_only) { 0u8 } else { wrong_operand_type() }
                 };
                 (ArrayLength { val target <- target, }) -> {
                     if (!published_syntax_id(nodes, revision, at, target)) return invalid_operand_tree();

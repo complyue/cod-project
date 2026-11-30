@@ -41,7 +41,7 @@ using "./ParserStorage.cod" ArithmeticOperation {
     Addition, Subtraction, Multiplication, Division, Remainder
 };
 using "./ParserStorage.cod" ComparisonRelation { Equal, Unequal, Less, AtMost, Greater, AtLeast };
-using "./ParserStorage.cod" NameSyntax { OrdinaryName };
+using "./ParserStorage.cod" NameSyntax { OrdinaryName, SymbolicName };
 using "./ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, ExceptionLocal };
 using "./ParserStorage.cod" GuardClauseSyntax { HandlerClause, CleanupClause };
 using "./ParserStorage.cod" CasePatternSyntax { NullCaseTarget, ReferenceCaseTarget };
@@ -78,7 +78,7 @@ using "./ExceptionObjectLayout.cod" {
 };
 using "./NameResolution.cod" { NameBindings, NameWork, exception_binding, builtin_void, array_type };
 using "./NativeDeclarations.cod" { SuppliedViews, object_native_width, has_object_native_call,
-    SuppliedView { PreparedObjectNativeHere } };
+    SuppliedView { PreparedObjectNativeHere, BoundReferenceSymbol, ObjectTextInstallation } };
 using "./NativeDeclarations.cod" SuppliedView { PreparedNativeLoanCall, PreparedNativeOperand, PreparedObjectAcquisition };
 using "./HereObjectPlan.cod" {
     HereObjectSites, HereObjectSite, has_here_formals, collect_here_objects,
@@ -111,7 +111,7 @@ using "./NativeCommands.cod" {
     call_site, arithmetic_fault, slot, reservation_tag, allocate_words, offset_address, initialization_access,
     text_literal, text_size, text_byte, text_slice, text_contains_nul, text_allocate, text_release,
     create_builder, append_builder_piece,
-    lexical_extent, advance_words,
+    lexical_extent, advance_words, reference_symbol_address,
     require_initialized_place, copy_completion, source_site, here_entry, invoke_here, pending_target, call_target,
     acquire_exception, exception_root, store_exception_field, load_exception_field, move_exception, release_exception,
     pending_exception_owner, call_exception_owner, exception_name, native_argument, native_call, invalid_native_category,
@@ -200,11 +200,25 @@ func stage_native_adapters(views:const SuppliedViews in V, links:const NameWork 
     return no_node()
 }
 
+data ReferenceOperation =
+    NoReferenceOperation {} |
+    ReadReferenceSymbol {} |
+    InstallReferenceSymbol { input:UInt64, group:UInt64, };
+
+data ReferenceSite {
+    operation:ReferenceOperation,
+    module:UInt64, identity:UInt64,
+    first_group:UInt64, next_group:UInt64,
+    saved_target:UInt64, saved_owner:UInt64, installed:UInt64,
+}
+array ReferenceSites[UInt64]:ReferenceSite;
+
 data LoweringState {
     const ref adapters:const ObjectNativeSites,
     const ref here:const HereObjectSites,
     const ref aggregates:const ObjectAggregateSites,
     const ref exceptions:const ObjectExceptionSites,
+    const ref references:const ReferenceSites,
     return_identity:UInt64,
     supplier_return:UInt64,
     supplier_call:UInt64,
@@ -602,6 +616,10 @@ func lower_bits(nodes:const ExprNodes in N, names:const NameBindings in B, links
 
 # A local owner stores its chain head. A formal stores the address
 # of that same head in the supplying activation.
+func is_current_reference(view:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
+    view[at].kind == source_builder_loan() && view[at].owner == at
+}
+
 func prepare_owner_address(nodes:const ExprNodes in N, facts:const OperandFacts in F,
                            code:NativeCommands in C, plan:NativePlan in P,
                            owner_site:UInt64, destination:UInt64, revision:UInt64, used:UInt64) -> void
@@ -611,7 +629,8 @@ func prepare_owner_address(nodes:const ExprNodes in N, facts:const OperandFacts 
     ref signature = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
     };
-    val operation <- if (inspect_signature(nodes, revision, used, owner_site, signature) == OwnerSignatureClause) {
+    val operation <- if ((is_current_reference(facts, owner_site) && name_syntax(nodes, used, owner_site) == SymbolicName) ||
+        inspect_signature(nodes, revision, used, owner_site, signature) == OwnerSignatureClause) {
         copy_word()
     } else { place_address() };
     emit(code, plan, operation, destination, slot(chain));
@@ -2795,6 +2814,68 @@ func lower_constructing_throw(nodes:const ExprNodes in N, names:const NameBindin
     leave_exception_owner(code, plan, state, owner_slot, departures)
 }
 
+func reference_cell(code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R,
+    site:UInt64) -> UInt64 where {owner C, owner P, const owner R} {
+    val cell <- new_slot(plan);
+    command(code, plan, reference_symbol_address(), cell, state.references[site].module,
+        state.references[site].identity, 0u64);
+    return cell
+}
+
+func establish_reference(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, group:UInt64, input:UInt64)
+    -> void where {const owner N, const owner F, owner C, owner P, owner R} {
+    val cell <- reference_cell(code, plan, state, group);
+    val owner <- descriptor_word(code, plan, cell, 1u64);
+    val actual <- new_slot(plan);
+    prepare_owner_address(nodes, facts, code, plan, facts[input].owner, actual, state.syntax_revision, state.syntax_used);
+    val save <- new_block(plan);
+    val write <- new_block(plan);
+    val flag <- state.references[group].installed;
+    command(code, plan, branch_equal(), flag, 0u64, save, write);
+    position(code, plan, state, save);
+    emit(code, plan, load_target(), state.references[group].saved_target, cell);
+    emit(code, plan, load_target(), state.references[group].saved_owner, owner);
+    emit(code, plan, word_constant(), flag, 1u64);
+    finish_block(code, plan, state, write);
+    position(code, plan, state, write);
+    emit(code, plan, store_target(), cell, slot(input));
+    emit(code, plan, store_target(), owner, actual)
+}
+
+func open_reference_scope(code:NativeCommands in C, plan:NativePlan in P,
+    state:const LoweringState in R, scope:UInt64) -> void where {owner C, owner P, const owner R} {
+    if (scope >= intrinsic (len)(state.references)) return;
+    val group <- state.references[scope].first_group;
+    for (unused in 0u64 .. state.syntax_used) {
+        if (group == no_node()) return;
+        emit(code, plan, word_constant(), state.references[group].installed, 0u64);
+        (group <- state.references[group].next_group):void
+    }
+}
+
+func restore_references(code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, scope:UInt64) -> void where {owner C, owner P, owner R} {
+    if (scope >= intrinsic (len)(state.references)) return;
+    val group <- state.references[scope].first_group;
+    val restore <- no_node();
+    val done <- no_node();
+    val cell <- no_node();
+    for (unused in 0u64 .. state.syntax_used) {
+        if (group == no_node()) return;
+        restore <- new_block(plan);
+        done <- new_block(plan);
+        command(code, plan, branch_equal(), state.references[group].installed, 0u64, done, restore);
+        position(code, plan, state, restore);
+        cell <- reference_cell(code, plan, state, group);
+        emit(code, plan, store_target(), cell, state.references[group].saved_target);
+        emit(code, plan, store_target(), descriptor_word(code, plan, cell, 1u64), state.references[group].saved_owner);
+        finish_block(code, plan, state, done);
+        position(code, plan, state, done);
+        (group <- state.references[group].next_group):void
+    }
+}
+
 func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                       facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                       plan:NativePlan in P, state:LoweringState in R, at:UInt64, read_result:bool) -> void
@@ -2802,6 +2883,28 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (!state.live || plan.diagnostic != 0u8) return;
     if (at >= state.syntax_used) { plan.diagnostic <- invalid_native_module(); return; };
     plan.node <- at;
+    val cell <- no_node();
+    if (at < intrinsic (len)(state.references)) {
+        case state.references[at].operation of {
+            ReadReferenceSymbol -> {
+                cell <- reference_cell(code, plan, state, at);
+                emit(code, plan, load_target(), slot(at), cell);
+                if (facts[at].owner_chain != no_node()) {
+                    emit(code, plan, load_target(), slot(facts[at].owner_chain),
+                        descriptor_word(code, plan, cell, 1u64))
+                };
+                return
+            };
+            InstallReferenceSymbol { val input <-, val group <-, } -> {
+                lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
+                if (state.live && group != no_node()) {
+                    establish_reference(nodes, facts, code, plan, state, group, input)
+                };
+                return
+            };
+            _ -> {}
+        }
+    };
     if (at < intrinsic (len)(state.adapters)) {
         case state.adapters[at] of {
             NativeAdapterAcquisition { val header <-, val first <-, val arity <-, val parent <-,
@@ -3412,6 +3515,7 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     val destination <- if (scalar_kind(facts[scope].kind)) { slot(scope) } else { no_node() };
     state.return_slot <- destination;
     state.local_return <- false;
+    open_reference_scope(code, plan, state, scope);
     initialize_defer_flags(sites, code, plan, scope, syntax_len(nodes));
     initialize_guarded_locals(names, code, plan, scope);
     begin_lexical_owner(facts, code, plan, scope);
@@ -3422,6 +3526,7 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (state.live) { finish_block(code, plan, state, cleanup); } else {};
     position(code, plan, state, cleanup);
     drain_scope(nodes, names, links, interfaces, facts, sites, code, plan, state, scope);
+    restore_references(code, plan, state, scope);
     release_lexical_owner(facts, code, plan, scope);
     val resumes <- normal || state.local_return;
     state.active_scope <- outer_scope;
@@ -3528,6 +3633,7 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
     reset_activation(state, scope, cleanup, returned, return_slot, return_ready);
     start_activation(code, plan, state, entry);
     if (check_return) { emit(code, plan, word_constant(), return_ready, 0u64); } else {};
+    open_reference_scope(code, plan, state, scope);
     initialize_defer_flags(sites, code, plan, scope, syntax_len(nodes));
     initialize_guarded_locals(names, code, plan, scope);
     begin_lexical_owner(facts, code, plan, scope);
@@ -3550,6 +3656,7 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
     forward_return(code, plan, state, returned, cleanup, no_node(), return_ready);
     position(code, plan, state, cleanup);
     drain_scope(nodes, names, links, interfaces, facts, sites, code, plan, state, scope);
+    restore_references(code, plan, state, scope);
     release_lexical_owner(facts, code, plan, scope);
     if (check_return) {
         val normal <- new_block(plan);
@@ -3680,6 +3787,85 @@ func module_command_supported(names:const NameBindings in B, sites:const Complet
     });
 }
 
+func first_reference_operation(views:const SuppliedViews in V, facts:const OperandFacts in F, used:UInt64)
+    -> UInt64 where {const owner V, const owner F} {
+    for (at in 0u64 .. used) {
+        if (case views[at] of {
+            ObjectTextInstallation -> true;
+            BoundReferenceSymbol -> is_current_reference(facts, at);
+            _ -> false
+        }) return at
+    };
+    return no_node()
+}
+
+func reference_group(references:const ReferenceSites in A, scope:UInt64, at:UInt64, used:UInt64)
+    -> UInt64 where {const owner A} {
+    val group <- references[scope].first_group;
+    for (unused in 0u64 .. used) {
+        if (group == no_node() || (references[group].module == references[at].module &&
+            references[group].identity == references[at].identity)) return group;
+        (group <- references[group].next_group):void
+    };
+    return no_node()
+}
+
+# One group shares a predecessor across all installations of one symbol in
+# the same full-scope activation. A flag tracks whether any of them committed.
+func stage_reference_sites(names:const NameBindings in B, views:const SuppliedViews in V,
+    facts:const OperandFacts in F, sites:const CompletionSites in S, references:ReferenceSites in A,
+    plan:NativePlan in P, module:UInt64, first:UInt64, used:UInt64) -> UInt64
+    where {const owner B, const owner V, const owner F, const owner S, owner A, owner P} {
+    val binding <- no_node();
+    val input <- no_node();
+    val scope <- no_node();
+    val group <- no_node();
+    for (at in first .. used) {
+        binding <- no_node();
+        input <- no_node();
+        if (sites[at].event != skipped_operand()) {
+            case views[at] of {
+                ObjectTextInstallation { val name <-, val value <- input, } -> {
+                    binding <- name;
+                    (input <- value):void
+                };
+                BoundReferenceSymbol -> { if (is_current_reference(facts, at)) { (binding <- at):void } };
+                _ -> {}
+            }
+        };
+        if (binding != no_node()) {
+            case views[binding] of {
+                BoundReferenceSymbol { val origin <- symbol_module, val identity <- symbol_identity, } -> {
+                    references[at].module <- if (origin == 0u64) { module } else { origin };
+                    (references[at].identity <- identity):void
+                };
+                _ -> { return at }
+            };
+            if (input == no_node()) {
+                (references[at].operation <- make ReadReferenceSymbol {}):void
+            } else {
+                scope <- names[at].scope;
+                if (scope >= used || sites[at].registration != no_node() ||
+                    sites[at].in_delayed_body != 0u8 || sites[at].supplied_body != no_node()) return at;
+                group <- no_node();
+                if (can_continue(sites, input)) {
+                    group <- reference_group(references, scope, at, used);
+                    if (group == no_node()) {
+                        group <- at;
+                        references[at].next_group <- references[scope].first_group;
+                        references[scope].first_group <- at;
+                        references[at].saved_target <- new_slot(plan);
+                        references[at].saved_owner <- new_slot(plan);
+                        (references[at].installed <- new_slot(plan)):void
+                    }
+                };
+                (references[at].operation <- make InstallReferenceSymbol { input <- input; group <- group }):void
+            }
+        }
+    };
+    return no_node()
+}
+
 # Consume one successful checked revision. The caller may publish commands
 # to LLVM only when this operation succeeds.
 export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B,
@@ -3773,11 +3959,33 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
             return false
         }
     };
+    for (at in 0u64 .. tree.used) {
+        if (facts[at].owner_chain != no_node()) {
+            (plan.slots <- slot(facts[at].owner_chain + 1u64)):void
+        }
+    };
+    val first_reference <- first_reference_operation(views, facts, tree.used);
+    ref references = make ReferenceSites(if (first_reference == no_node()) { 0u64 } else { (tree.used) },
+        make ReferenceSite {
+            operation <- make NoReferenceOperation {}; module <- no_node(); identity <- no_node();
+            first_group <- no_node(); next_group <- no_node();
+            saved_target <- no_node(); saved_owner <- no_node(); installed <- no_node()
+        });
+    if (first_reference != no_node()) {
+        val reference_problem <- stage_reference_sites(names, views, facts, sites, references, plan,
+            module, first_reference, tree.used);
+        if (reference_problem != no_node()) {
+            plan.node <- reference_problem;
+            plan.diagnostic <- native_unsupported();
+            return false
+        }
+    };
     const ref state = make LoweringState {
         adapters = adapters;
         here = here;
         aggregates = aggregates;
         exceptions = exceptions;
+        references = references;
         return_identity <- no_node(); supplier_return <- no_node();
         supplier_call <- no_node(); descriptor <- no_node();
         syntax_revision <- tree.revision; syntax_used <- tree.used;
@@ -3804,9 +4012,6 @@ func write_checked_activations(nodes:const ExprNodes in N, tree:const ParseResul
     ref first = make UInt64 { no_node() };
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     for (at in 0u64 .. tree.used) {
-        if (facts[at].owner_chain != no_node()) {
-            (plan.slots <- slot(facts[at].owner_chain + 1u64)):void;
-        };
         plan.node <- at;
         if (!module_command_supported(names, sites, state.exceptions, at)) { plan.diagnostic <- native_unsupported(); return false; } else {};
         if (plan.here_outcomes) {

@@ -4,14 +4,16 @@ using "./ParserStorage.cod" {
     ScopedProcedureSites, inspect_scoped_procedure, ungrouped,
     LogicalSites, inspect_logical, LogicalSyntax { LogicalAnd, LogicalOr, LogicalNot, OtherLogicalSyntax },
     RhsEvaluation { ConditionalRhs, SkipsRhs }, boolean_literal, BooleanSyntax { LiteralFalse, LiteralTrue, OtherBooleanSyntax },
-    block_tail, is_scope_block, first_sequence_entry, inspect_sequence_entry, SequenceEntry, SequenceSyntax { BlockSequence },
+    block_tail, is_scope_block, first_sequence_entry, inspect_sequence_entry, SequenceEntry, SequenceSyntax { BlockSequence, ClauseSequence },
     ConditionalSites, inspect_conditional, AssignmentSites, inspect_assignment, AssignmentSyntax { PlaceTransfer },
     name_syntax, NameSyntax { OrdinaryName },
+    inspect_protected, ProtectedSites, inspect_guard_clause, GuardClauseSites, inspect_handler, HandlerSites,
+    GuardClauseSyntax { HandlerClause, CleanupClause },
 };
 using "./ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable };
 using "./ParserStorage.cod" AstSlot { Occupied };
 using "./ParserStorage.cod" ExprPayload { BindSymbolEffect, DiscardedExpression, ScopedProcedureDefinition };
-using "./NameResolution.cod" { NameBindings, NameWork, callable_binding };
+using "./NameResolution.cod" { NameBindings, NameWork, callable_binding, enclosing_callable };
 using "./DeclarationDemand.cod" { DeclarationDemands, needs_body_check, published_local_family };
 using "./NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { ImportedSourceTextCall, ImportedTextWriterCall, BoundReferenceSymbol, PreparedTextInstallation },
@@ -105,7 +107,7 @@ func record_text_call_prefix(nodes:const ExprNodes in N, facts:const OperandFact
     where {const owner N, const owner F, const owner X, owner U} {
     if (sites[at].event == skipped_operand() || boolean_literal(nodes, used, at) != OtherBooleanSyntax ||
         (facts[at].kind == scalar_bool() && name_syntax(nodes, used, at) == OrdinaryName)) return true;
-    if ((facts[at].call_definition == no_node() && facts[at].text_method == no_node()) ||
+    if ((facts[at].call_definition == no_node() && facts[at].text_method == no_node() && facts[at].text_intrinsic == 0u8) ||
         !invocation_reached(nodes, sites, at, used, revision) ||
         !preserves_text_installations(nodes, facts, used, revision, at)) return false;
     uses[at].installation_prefix <- prefix;
@@ -152,10 +154,10 @@ func record_text_installation_uses(nodes:const ExprNodes in N, facts:const Opera
 
 # The checked RHS runs before a bare lexical store. Only a builtin
 # scalar store carries the same prefix on to the following statement.
-func record_text_statement(nodes:const ExprNodes in N, facts:const OperandFacts in F,
-    sites:const CompletionSites in X, uses:TextUses in U,
-    item:UInt64, prefix:UInt64, used:UInt64, revision:UInt64) -> bool
-    where {const owner N, const owner F, const owner X, owner U} {
+func record_text_statement(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    facts:const OperandFacts in F, sites:const CompletionSites in X, uses:TextUses in U,
+    item:UInt64, scope:UInt64, prefix:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner L, const owner F, const owner X, owner U} {
     if (sites[item].event == skipped_operand()) return true;
     val expression <- ungrouped(nodes, revision, used, item);
     if (expression >= used) return false;
@@ -168,7 +170,7 @@ func record_text_statement(nodes:const ExprNodes in N, facts:const OperandFacts 
                 };
                 ScopedProcedureDefinition -> {
                     uses[expression].installation_prefix <- prefix;
-                    return can_continue(sites, item)
+                    return true
                 };
                 _ -> {}
             }
@@ -180,8 +182,11 @@ func record_text_statement(nodes:const ExprNodes in N, facts:const OperandFacts 
         # A standalone full scope enters with the current binding and
         # restores its predecessor before the normal successor.
         uses[expression].installation_prefix <- prefix;
-        return can_continue(sites, item)
+        return true
     };
+    ref protected = make ProtectedSites { body <- no_node(); clauses <- no_node(); discarded <- false };
+    if (inspect_protected(nodes, revision, used, expression, protected))
+        return record_text_protected(nodes, names, links, facts, sites, uses, protected, scope, prefix, used, revision);
     ref transfer = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- no_node() };
     val store_preserves <- true;
     if (inspect_assignment(nodes, revision, used, expression, transfer) == PlaceTransfer &&
@@ -190,17 +195,17 @@ func record_text_statement(nodes:const ExprNodes in N, facts:const OperandFacts 
         (expression <- transfer.input):void
     };
     return record_text_installation_uses(nodes, facts, sites, uses, expression, prefix, used, revision) &&
-        store_preserves && can_continue(sites, item)
+        store_preserves
 }
 
 func record_text_arm(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     facts:const OperandFacts in F, sites:const CompletionSites in X, uses:TextUses in U,
     arm:UInt64, scope:UInt64, prefix:UInt64, used:UInt64, revision:UInt64) -> bool
     where {const owner N, const owner B, const owner L, const owner F, const owner X, owner U} {
-    if (sites[arm].event == skipped_operand()) return true;
+    if (arm == no_node() || sites[arm].event == skipped_operand()) return true;
     if (names[arm].scope != scope) return false;
     if (is_scope_block(nodes, arm))
-        return record_text_statement(nodes, facts, sites, uses, arm, prefix, used, revision);
+        return record_text_statement(nodes, names, links, facts, sites, uses, arm, scope, prefix, used, revision);
     ref tail = make UInt64 { no_node() };
     if (!block_tail(nodes, revision, used, arm, tail)) return false;
     ref first = make UInt64 { no_node() };
@@ -211,8 +216,39 @@ func record_text_arm(nodes:const ExprNodes in N, names:const NameBindings in B, 
         if (at == no_node()) return tail == no_node();
         if (inspect_sequence_entry(nodes, revision, used, at, entry) != BlockSequence ||
             names[entry.item].scope != scope ||
-            !record_text_statement(nodes, facts, sites, uses, entry.item, prefix, used, revision)) return false;
-        if (at == tail) return true;
+            !record_text_statement(nodes, names, links, facts, sites, uses, entry.item, scope, prefix, used, revision)) return false;
+        if (at == tail || !can_continue(sites, entry.item)) return true;
+        (at <- links[at].next):void
+    };
+    return false
+}
+
+# Ordinary protected braces can share an incoming prefix when every reached
+# clause preserves it, including paths leaving the body with a failure.
+func record_text_protected(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    facts:const OperandFacts in F, sites:const CompletionSites in X, uses:TextUses in U,
+    protected:const ProtectedSites in P, scope:UInt64, prefix:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner L, const owner F, const owner X, owner U, const owner P} {
+    if (!record_text_arm(nodes, names, links, facts, sites, uses, protected.body, scope, prefix, used, revision))
+        return false;
+    ref first = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, revision, used, protected.clauses, ClauseSequence, first)) return false;
+    ref clause = make GuardClauseSites { target <- no_node(); previous <- no_node() };
+    ref handler = make HandlerSites { binding <- no_node(); body <- no_node() };
+    val at <- first;
+    val body <- no_node();
+    val kind <- CleanupClause;
+    for (step in 0u64 .. used) {
+        if (at >= used) return false;
+        kind <- inspect_guard_clause(nodes, revision, used, at, clause);
+        body <- clause.target;
+        if (kind == HandlerClause) {
+            if (!inspect_handler(nodes, revision, used, body, handler)) return false;
+            (body <- handler.body):void
+        } else { if (kind != CleanupClause) return false };
+        if (!record_text_arm(nodes, names, links, facts, sites, uses, body, scope, prefix, used, revision))
+            return false;
+        if (at == protected.clauses) return true;
         (at <- links[at].next):void
     };
     return false
@@ -249,11 +285,20 @@ func record_text_successors(nodes:const ExprNodes in N, names:const NameBindings
                     record_text_arm(nodes, names, links, facts, sites, uses, branch.alternative, scope, prefix, used, revision);
                 if (!yes || !no || !can_continue(sites, entry.item)) return
             } else {
-                if (!record_text_statement(nodes, facts, sites, uses, entry.item, prefix, used, revision)) return
+                if (!record_text_statement(nodes, names, links, facts, sites, uses, entry.item, scope, prefix, used, revision) ||
+                    !can_continue(sites, entry.item)) return
             }
         };
         (at <- links[at].next):void
     }
+}
+
+func text_use_caller(nodes:const ExprNodes in N, names:const NameBindings in B,
+    demand:const DeclarationDemands in D, at:UInt64, root:UInt64, used:UInt64)
+    -> UInt64 where {const owner N, const owner B, const owner D} {
+    val caller <- if (at < intrinsic (len)(demand)) { (demand[at].scope) }
+        else { enclosing_callable(nodes, names, names[at].scope) };
+    return if (caller < used) { caller } else { root }
 }
 
 # Freeze the entered local call edges, complete imported interface ranges,
@@ -288,7 +333,7 @@ func collect_text_uses(nodes:const ExprNodes in N, names:const NameBindings in B
             if (sites[at].event != skipped_operand()) {
                 # Capturing requires the whole family even if no call enters.
                 # Only an entered invocation adds a selected receiver edge.
-                uses[at].caller <- if (demand[at].scope < used) { (demand[at].scope) } else { root };
+                uses[at].caller <- text_use_caller(nodes, names, demand, at, root, used);
                 uses[at].later_family <- scopes[at].family_uses;
                 (scopes[at].family_uses <- at):void
             }
@@ -322,16 +367,17 @@ func collect_text_uses(nodes:const ExprNodes in N, names:const NameBindings in B
                         if (last_imported == no_node()) { (first_imported <- at):void }
                         else { (uses[last_imported].next_imported <- at):void };
                         last_imported <- at;
-                        (uses[at].caller <- if (demand[at].scope < used) { (demand[at].scope) } else { root }):void
+                        (uses[at].caller <- text_use_caller(nodes, names, demand, at, root, used)):void
                     };
                     ImportedTextWriterCall -> {};
                     _ -> { return at }
                 }
             };
             method <- facts[at].call_definition;
-            family <- demand[at].callee;
+            family <- if (at < intrinsic (len)(demand)) { (demand[at].callee) }
+                else { if (method < used) { (names[method].declaration) } else { no_node() } };
             if (method < used && family < used && invocation_reached(nodes, sites, at, used, revision)) {
-                uses[at].caller <- if (demand[at].scope < used) { (demand[at].scope) } else { root };
+                uses[at].caller <- text_use_caller(nodes, names, demand, at, root, used);
                 uses[at].later_family <- scopes[family].family_uses;
                 scopes[family].family_uses <- at;
                 uses[at].later_selected <- scopes[method].selected_uses;
@@ -532,7 +578,8 @@ func collect_outstanding_text_need(scopes:const TextScopes in S, rows:const Text
     val at <- no_node();
     for (item in 0u64 .. count) {
         at <- rows[item].pending;
-        if (scopes[at].reusable && scopes[scopes[at].family].public_family && exits[at].available) {
+        if (scopes[at].reusable && scopes[scopes[at].family].public_family &&
+            at < intrinsic (len)(exits) && exits[at].available) {
             collect_routine_need(routines[at], key, rows[at].origin)
         } else {
             if (!scopes[at].reusable || scopes[scopes[at].family].public_family ||
@@ -618,7 +665,7 @@ export func check_scoped_text_requirements(nodes:const ExprNodes in N, names:con
                     }):void
                 }
             } else {
-                if (scopes[at].public_family && exits[at].available) {
+                if (scopes[at].public_family && at < intrinsic (len)(exits) && exits[at].available) {
                     (contracts[at] <- make CheckedLocalTextRoutine {
                         out_of_memory <- exits[at].out_of_memory; invalid_slice <- exits[at].invalid_slice;
                         numeric_fault <- exits[at].numeric_fault; bounds <- exits[at].bounds
