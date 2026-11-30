@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Lend staging slots and their live owners in source callbacks
+
+<a id="k-booter-object-source-callback-slots-20261130"></a>
+**K-BOOTER-OBJECT-SOURCE-CALLBACK-SLOTS-20261130.** The [object implementation](https://github.com/complyue/cod-project/commit/a0fcd99ce8f94d113a29d3a9df30583d20c154ec) forwards the supplier's original staging slot and required owner words through an imported `with_source` body. Linked local and forwarded `ref var` controls observe 265 after rebinding, 107 after a failing later operand, and 266 when failure follows rebinding. The observer checks the live allocation head and one release even when an injected allocation failure returns 207 with the old array still selected. Refused native handoff follows the existing invalid-status path and closes the source once. The fixed-slot negative preserves its previous object. The same change keeps an exported source-demand check off the exceptional object route. A linked scoped-handler control that previously raised an internal bounds error now prints 11 and 112, and both source commands accept it. The [attachment check](https://github.com/complyue/cod-project/commit/78e1e619f74f7bdce9c3bdfd453192ecb2b501b4) checks guarded scalar readiness in the supplying activation. The linked positive retains the observations above, and an unestablished scalar capture rejects before publication. The enlarged self-object run passes callback completion and retains the previous object at `ModuleGraph.cod:2045:17`, the guarded `edges` binding captured by `@followDependency`.
+
 ## 2026-11-30 — Lower stored product loans and writable imported workspace projections
 
 <a id="k-booter-object-stored-product-and-workspace-projection-20261130"></a>
