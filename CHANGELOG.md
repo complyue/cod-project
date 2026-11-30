@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Link ordinary imported here calls in booter objects
+
+<a id="k-booter-imported-here-object-20261130"></a>
+**K-BOOTER-IMPORTED-HERE-OBJECT-20261130.** The [booter object implementation](https://github.com/complyue/cod-project/commit/7f35b5ed5d5ee43f07f819ce4cdd8332fce71872) links a renamed import of the unchanged `NativeSource.path_key` from a caller with no `here` formal. It keeps native feedback, ownership, cleanup and protected callback exits distinct. Linked runs returned 42 for matching bytes, 6 for mismatch or empty input, 51 before handoff on an unready handle, and 73 or 79 for callback faults after cleanup. The invalid native status retained exit 70. A reduction with the unchanged `ModuleIndex.lookup_path` and `fill_path` bodies copied bytes including 195 and published the lookup's length. It distinguished failed argument preparation from callback bounds failure. Wrong nominal reception and wrong feedback kept previous objects. Both full source commands passed and the provider pair matched the default seed byte for byte. The complete object request now stops at `ModuleIndex.cod:113:23` on `SourceBytePool.spare` and preserves the previous object.
+
 ## 2026-11-30 — Clarify the rank of builtin arrays
 
 <a id="h-builtin-array-rank-20261130"></a>
