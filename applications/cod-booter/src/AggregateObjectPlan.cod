@@ -8,7 +8,10 @@ using "./ModuleExportStorage.cod" {
 };
 using "./DeclarationTypes.cod" DeclaredType;
 using "./NameResolution.cod" { NameWork, record_type, named_region_schema, array_type };
-using "./NativeDeclarations.cod" { SuppliedViews, SuppliedView { PreparedArrayConstruction, ObjectScalarIndex }, ArraySlotElement { ProductArrayElement, SumArrayElement, ByteArrayElement } };
+using "./NativeDeclarations.cod" {
+    SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedGenericConstruction, ObjectScalarIndex },
+    ArraySlotElement { ProductArrayElement, SumArrayElement, ByteArrayElement },
+};
 using "./OperandChecking.cod" { OperandFacts, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits };
 using "./CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
@@ -24,6 +27,7 @@ using "./CaseSchemas.cod" {
 
 export data ObjectAggregateOperation =
     NoObjectAggregateOperation {} |
+    ConstructNullFields { count:UInt64, } |
     ConstructBits { words:UInt64, tag:UInt64, first:UInt64, } |
     AcquireRegion { capacity:UInt64, words:UInt64, first:UInt64, } |
     BindRegion { input:UInt64, } |
@@ -177,6 +181,9 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
     val copy <- 0u64;
     for (at in 0u64 .. sites) {
         case plans[at] of {
+            ConstructNullFields { val count <-, } -> {
+                (commands <- add_commands(commands, 2u64 + count * 2u64)):void
+            };
             InitializeBitsField { val layout <-, } -> {
                 (commands <- add_commands(commands, copy_command_count(plans, layout))):void
             };
@@ -394,11 +401,16 @@ func record_array_index(interfaces:const ModuleInterfaces in I, local_types:cons
     return true
 }
 
-func prepare_array_allocation(views:const SuppliedViews in V, layouts:const AggregateFacts in L,
+func prepare_allocation(views:const SuppliedViews in V, layouts:const AggregateFacts in L,
     interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in K, prefixes:const LayoutPrefixes in B,
     c_layouts:const ABIStorageRows in C, plans:ObjectAggregateSites in P, at:UInt64, use_c_layout:bool) -> bool
     where {const owner V, const owner L, const owner I, const owner K, const owner B, const owner C, owner P} {
     return case views[at] of {
+        PreparedGenericConstruction { val fields <- null_fields, } -> {
+            if (fields > 1152921504606846975u64) return false;
+            (plans[at] <- make ConstructNullFields { count <- fields }):void;
+            true
+        };
         PreparedArrayConstruction {
             val length <-, val fill <-, val element <-,
             val module <- element_module, val identity <- element_identity,
@@ -448,7 +460,7 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
     ref root_type = make DeclaredType { kind <- named_region_schema(); defining_module <- 0u64; identity <- no_node() };
     for (back in 0u64 .. used) {
         at <- used - back - 1u64;
-        if (!prepare_array_allocation(views, layouts, interfaces, local_types, prefixes, c_layouts, plans,
+        if (!prepare_allocation(views, layouts, interfaces, local_types, prefixes, c_layouts, plans,
             at, facts[at].c_record_storage)) return at;
         case cases[at] of {
             NoConstructorCase -> {

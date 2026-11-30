@@ -91,7 +91,6 @@ static const char *unsupported_source_form(uint32_t code) {
     case 159: return "concrete generic layout";
     case 161: return "checking a generic constructor body";
     case 165: return "generic constructor placement";
-    case 166: return "generic constructor object emission";
     default: return NULL;
     }
 }

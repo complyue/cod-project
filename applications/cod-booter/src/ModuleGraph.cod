@@ -1162,7 +1162,7 @@ data ModuleBindingWorkspace {
 func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W, staged:ModuleInterfaces in I,
     imported:const ModuleInterfaces in G, imported_count:UInt64, module:UInt64, prefix:UInt64,
-    members:ConcreteMembers in M, views:SuppliedViews in V, report:NativeDeclarationResult in R, used:UInt64, revision:UInt64, native:bool) -> bool
+    members:ConcreteMembers in M, views:SuppliedViews in V, report:NativeDeclarationResult in R, used:UInt64, revision:UInt64) -> bool
     where {const owner N, const owner B, const owner E, const owner W, owner I, const owner G, owner M, owner V, owner R} {
     ref requests = make GenericConstructionRequests(used, make GenericConstructionRequest {
         first <- no_node(); past <- no_node(); site <- no_node(); owner_site <- no_node();
@@ -1180,11 +1180,6 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
         if (shape == PositionalConstruction || shape == BracedConstruction) {
             requested <- construction.requested;
             if (requested < at && names[requested].kind == closed_product_binding()) {
-                if (native) {
-                    report.diagnostic <- 166u8;
-                    (report.node <- at):void;
-                    return false
-                };
                 requests[requested].site <- at;
                 requests[requested].form <- if (shape == PositionalConstruction) { ByConstructor } else { ByInitializer };
                 requests[requested].has_arguments <- construction.contents != no_node();
@@ -1345,7 +1340,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         (result.has_closed_application &&
          !prepare_generic_constructions(nodes, names, selected, work, staged_interfaces,
              published_interfaces, interface_count, progress[0u64].identity, generic_prefix,
-             members, views, interface_report, used, revision, native))) {
+             members, views, interface_report, used, revision))) {
         if (interface_report.diagnostic == 0u8) {
             report_scratch_error(diagnostic, 1u32);
             return ScratchFailed
@@ -1359,7 +1354,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     if (result.has_closed_application) { (result.requires_operand_checks <- true):void };
     val source_call_profile <- if (native) { no_node() } else { first_source_call_profile(views, used) };
-    val object_cases <- native && needs_object_aggregate_plan(nodes, work, used, revision);
+    val object_cases <- native && (result.has_closed_application || needs_object_aggregate_plan(nodes, work, used, revision));
     val source_cases <- !native && (source_call_profile != no_node() ||
         needs_constructor_case_plan(nodes, names, selected, views, used, revision));
     if (object_cases && !prepare_object_array_operands(nodes, names, selected, published_interfaces,

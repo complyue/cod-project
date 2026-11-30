@@ -1500,7 +1500,7 @@ export enum ArraySlotElement:UInt8 {
 
 export data SuppliedView =
     NoSuppliedView {} |
-    PreparedGenericConstruction { owner_site:UInt64, member:UInt64, } |
+    PreparedGenericConstruction { owner_site:UInt64, member:UInt64, null_fields:UInt64, } |
     BoundGenericCall { header:UInt64, past:UInt64, arguments:UInt64, } |
     SuppliedArrayView { type_module:UInt64, type_identity:UInt64, owner_role:UInt64, body:UInt64, readonly:bool,
         } |

@@ -5,6 +5,11 @@
 <a id="h-intrinsic-reuse-policy-20261130"></a>
 **H-INTRINSIC-REUSE-POLICY-20261130.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) selected a language field declaration, intrinsic abstract `Reuse`, library implementations, one policy independent of the concrete manager, and implicit entry activation. The user confirmed that only the defining module can declare the policy, omission means shallow reuse everywhere, and a policy offering distinct overlapping extents has author-responsibility UB with no provider detection or prevention duty. D-14 r142→143, D-07 r240→241, D-21 r39→40 and D-30 r24→25 cover [field selection and the storage provider](design/RegionalOwnership.md#intrinsic-field-selection-for-reuse) and [entry preparation](design/AheadOfTimeExecutionPreparation.md#entry-installation-and-unused-dependency-code). P-791/P-792 and the [previous ownership and initialization contract](https://github.com/complyue/cod-project/blob/5a3c76a41f64693cee63768d555d64fb9834e393/design/RegionalOwnership.md#fitting-and-reusing-storage) are **continued**. P-793/P-794 qualify the new policy boundary. Registry r1408→1409. Design only.
 
+## 2026-11-30 — Emit checked lexical generic constructors
+
+<a id="k-booter-lexical-generic-ctor-20261130"></a>
+**K-BOOTER-LEXICAL-GENERIC-CTOR-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/c3b5789f153bb07fc67132f32186df53b680b5f8) lowers a checked zero-argument make by ctor when its completed lexical constructor initializes every pointer field to null. A linked client constructs the real `deque[UInt64]` and prints 42. The constructor emits both endpoint writes. Both source commands accept the client. An incomplete constructor fails before object publication. The enlarged-graph full object request advances to the first `push_back` in `DeclarationDemand.cod:265:13` and preserves its previous object.
+
 ## 2026-11-30 — Keep dormant generic constructor recipes in object graphs
 
 <a id="k-booter-dormant-constructor-recipe-20261130"></a>
