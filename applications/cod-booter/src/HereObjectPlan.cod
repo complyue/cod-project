@@ -114,7 +114,7 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
     val revision <- tree.revision;
     ref here_syntax = make HereSites { call <- no_node(); supplied <- no_node(); receivers <- no_node(); body <- no_node(); full_scope <- false };
     ref direct = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
-    ref contract = make HereContract { first_parameter <- no_node(); result_kind <- 0u8; result_module <- 0u64; result_identity <- 0u64 };
+    ref contract = make HereContract { first_parameter <- no_node(); result_kind <- 0u8; result_module <- 0u64; result_identity <- 0u64; ordinary <- false; owner_role <- no_node() };
     ref first = make UInt64 { no_node() };
     val order <- no_node();
     val outline <- no_node();

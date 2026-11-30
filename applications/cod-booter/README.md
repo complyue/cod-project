@@ -718,7 +718,9 @@ Both source commands check the private `ObjectCompiler.fresh_graph` pattern. A n
 
 The receiving holder can supply placement for a finite named array and for a checked braced reference record such as `SourceBytePool`. Reference initializers keep their actual owner and must match the record's placement. Selection of a named bits root such as `graph.progress` supplies a loan of that root with the holder's owner and access. An ordinary call can use the same actual owner for the array, pool and progress inputs. A readonly holder can expose readonly roots.
 
-On the unchanged compiler entry both commands reach the trailing body supplied to `traverse_graph` in `ObjectCompiler.check_graph`. The ordinary `here` checker still needs to handle the combination of borrowed arrays and scalar offers. Provider mode preserves its existing files at that diagnostic. Named regions remain outside the booter’s object profile.
+Both source commands check a trailing ordinary `here` body that receives readonly named arrays under one owner role alongside independent scalar offers. The check uses the actual owner determined by the supplier call's ordinary arguments. The callback retains each array's nominal type and position, and checks scalar, void or nominal enum feedback. Inline and forwarded array offers and mixed-array object lowering remain outside this profile.
+
+On the unchanged compiler entry both commands pass the earlier callback binding limit and reach `llvm_construct_units` in `ObjectCompiler.write_object`. This imported native procedure needs its checked handle, array and scalar arguments supported together. Provider mode preserves its existing files at that diagnostic. Named regions remain outside the booter’s object profile.
 
 ### Readonly queries
 
