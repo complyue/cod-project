@@ -1,8 +1,10 @@
 # Native C providers, LLVM bindings and scoped cleanup
 
-Revision 34 · 2026-11-28 · Confirmed for the first booter: synchronous calls, scoped native handles, LLVM session ownership, C declaration direction, typed `SourceRevision` failure generation and declared owner CTypes for borrowed handles.
+Revision 35 · 2026-11-30 · Confirmed for the first booter: synchronous calls, scoped native handles, LLVM session ownership, C declaration direction, typed `SourceRevision` failure generation and declared owner CTypes for borrowed handles.
 
 ## Design authority
+
+At r35 [D-20-C-HANDLES](../../../design/DesignAuthorityRegistry.md#d-20-c-handles) requires every native handle disposal hook to keep the release within native code. The r34 ownership, borrowing and release order continue. CoD cleanup runs as an explicit deferred action under D-17. Check the order on normal and exceptional exit. [User decision](../../../CHANGELOG.md#h-native-handle-disposal-20261130) · [Native handle disposal](#native-handle-disposal)
 
 At r34 the [swarm-bound handle decision](../../../CHANGELOG.md#h-swarm-bound-handle-types-20261128) qualifies the production concurrency design. [D-20-C-HANDLES](../../../design/DesignAuthorityRegistry.md#d-20-c-handles) continues to govern the first booter’s native handles.
 
@@ -109,6 +111,12 @@ For the swarm-independent handles supported by the booter, the following rules a
 - Nonempty by-value `data "C"` records are recursively bits-only, including nested records. Borrowed handles can travel as explicit locals, arguments and results with their owner obligations. Native aggregates holding handles stay in C behind a typed handle. Native resources and their handle payloads are process-local.
 
 The lexical storage lifetime, the actual resource owner and the dependencies of any native child remain distinct. A failed acquisition must unwind partial native resources without leaving a live owner or borrow for the caller. In the [first host contract](#declarations-and-the-first-host-call), the disposal hook returns `void` and releases the resource once. Operations promising output report failure while the owner is live. For example, the provider publisher checks both staging-file closes before publishing the pair. A future provider that needs to raise an error from implicit disposal requires a separate decision. [Provider output](../native/provider_output.c)
+
+### Native handle disposal
+
+Every native handle disposal hook must keep control in native code until it returns. The provider must uphold this rule through the functions it calls, including a library close routine that invokes user callbacks. Invoking a CoD entry or a lent CoD callback during disposal violates the provider contract. Ordinary native operations retain the callback permissions of their declared interface.
+
+Use `defer init(res_var)()` for cleanup written in CoD. At registration, `init(res_var)` runs and returns the callable to save. At scope exit, the final `()` invokes that callable. If the owning handle was acquired earlier in the same scope and is still held there, reverse registration order runs the CoD action while the handle is live, then runs native disposal. If initialization fails, that call registers no action. If the registered CoD cleanup throws, D-17 processes the failure and continues draining earlier releases. [Deferred work and explicit scopes](../../../design/ExceptionControl.md#deferred-work-and-explicit-scopes)
 
 ### Declaring and borrowing native handles
 
