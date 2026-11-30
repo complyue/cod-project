@@ -57,6 +57,9 @@ using "./ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CE
 using "./ParserStorage.cod" native_installation_input;
 using "./ParserStorage.cod" { HereSites, HereSyntax { HereReady }, inspect_here_invocation, inspect_here_actual };
 using "./ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause, ValueResultClause };
+using "./ParserStorage.cod" {
+    RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction
+};
 using "./ParserStorage.cod" LogicalSyntax { LogicalNot, LogicalAnd, LogicalOr, InvalidLogical };
 using "./ParserStorage.cod" RhsEvaluation { ConditionalRhs, SkipsRhs, TakesRhs };
 using "./ParserStorage.cod" ConstructionSyntax {
@@ -413,6 +416,22 @@ func prepare_context(nodes:const ExprNodes in N, facts:const OperandFacts in F, 
         inherit_context(sites, at, call.arguments, guard, incoming, replacing);
         return;
     };
+    ref region_holder = make RegionBindingSites {
+        name <- no_node(); schema <- no_node(); input <- no_node(); readonly <- false; transfer_at <- 0u64;
+    };
+    if (inspect_region_binding(nodes, revision, used, at, region_holder)) {
+        inherit_context(sites, at, region_holder.input, guard, incoming, replacing);
+        return
+    };
+    ref acquisition_site = make RegionConstructionSites {
+        schema <- no_node(); capacity <- no_node(); initializers <- no_node(); capacity_at <- 0u64;
+    };
+    if (inspect_region_construction(nodes, revision, used, at, acquisition_site)) {
+        inherit_context(sites, at, acquisition_site.capacity, guard, incoming, replacing);
+        inherit_context(sites, at, acquisition_site.initializers, guard, incoming, replacing);
+        if (facts[acquisition_site.capacity].kind == never_result()) { (sites[acquisition_site.initializers].event <- skipped_operand()):void };
+        return
+    };
     ref binding = make LocalBindingSites { binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false; };
     if (inspect_local_binding(nodes, revision, used, at, binding) && binding.mode != ExceptionLocal) {
         inherit_context(sites, at, binding.initializer, guard, incoming, replacing);
@@ -656,6 +675,11 @@ func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSit
     val shape <- inspect_construction(nodes, revision, used, at, construction);
     if (shape == StorageReservation || shape == PositionalConstruction || shape == BracedConstruction)
         return can_continue(sites, construction.contents);
+    ref acquisition_site = make RegionConstructionSites {
+        schema <- no_node(); capacity <- no_node(); initializers <- no_node(); capacity_at <- 0u64;
+    };
+    if (inspect_region_construction(nodes, revision, used, at, acquisition_site))
+        return can_continue(sites, acquisition_site.capacity) && can_continue(sites, acquisition_site.initializers);
     ref acquisition = make HandleConstructionSites {
         marker <- no_node(); arguments <- no_node(); actual_owner <- no_node();
     };
@@ -1378,6 +1402,9 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
     val routed <- false;
     val imported <- false;
     val allocation <- false;
+    ref region_site = make RegionConstructionSites {
+        schema <- no_node(); capacity <- no_node(); initializers <- no_node(); capacity_at <- 0u64;
+    };
     val broad_rethrow <- false;
     val replacement <- false;
     val invalid_slice <- false;
@@ -1409,7 +1436,9 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
                             (!facts[at].loans_array_slot && links[at].imported_array_read_completion == NoArrayRead))
                 } else { can_continue(sites, at) });
             allocation <- array_summary && category != index_out_of_bounds_identity() &&
-                allocated_source_array(facts, at) && can_continue(sites, at);
+                ((allocated_source_array(facts, at) && can_continue(sites, at)) ||
+                 (event != skipped_operand() && inspect_region_construction(nodes, revision, used, at, region_site) &&
+                    can_continue(sites, region_site.capacity)));
             broad_rethrow <- routed && is_failure_statement(nodes, at) &&
                 sites[at].category_module == 0u64 && sites[at].category == exception_root_identity();
             replacement <- routed && sites[at].category_module == 0u64 && sites[at].category == category &&

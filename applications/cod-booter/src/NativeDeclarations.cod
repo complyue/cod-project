@@ -37,7 +37,7 @@ using "./ParserStorage.cod" {
 };
 using "./ParserStorage.cod" DeclarationSyntax {
     InvalidDeclaration, NominalRecord, NativeRecord, HandleTypeDeclaration, ArrayTypeDeclaration,
-    AbstractTypeDeclaration, NativeSymbolDeclaration, ReferenceSymbolDeclaration, LocalPublication, EnumTypeDeclaration, NominalSum,
+    AbstractTypeDeclaration, NativeSymbolDeclaration, ReferenceSymbolDeclaration, LocalPublication, EnumTypeDeclaration, NominalSum, NamedRegion,
 };
 using "./ParserStorage.cod" FormalMode {
     ValueFormal, ExplicitValueFormal, ReferenceFormal, ReferenceSlotFormal, PointerFormal, HandleFormal, RetainedHandleFormal,
@@ -72,7 +72,7 @@ using "./ParserStorage.cod" HandleConstructionSyntax {
     OwnHandleMake, BorrowHandleMake, InvalidHandleConstruction
 };
 using "./ParserStorage.cod" LocalMode { ValueLocal };
-using "./NameResolution.cod" { source_call_scalar, source_place_scalar, source_aggregate_formal, direct_source_using,
+using "./NameResolution.cod" { source_call_scalar, source_place_scalar, source_aggregate_formal, direct_source_using, unsupported_named_region,
     NameBindings, NameWork, here_receiver_binding,
     c_handle_type, handle_binding, formal_binding, local_binding, loop_index, enclosing_callable,
     record_type, array_type, c_constructor, c_operation, c_entry, callable_binding, owner_binding,
@@ -372,6 +372,11 @@ func check_type_declaration(nodes:const ExprNodes in N, names:const NameBindings
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
     };
     val shape <- inspect_declaration(nodes, revision, used, form, declaration);
+    if (shape == NamedRegion) {
+        if (facts[form] != CLayoutBitsRecord && facts[form] != CoDBitsAggregate)
+            { reject_declaration(report, form, unsupported_named_region()); };
+        return
+    };
     if (shape == NativeSymbolDeclaration) {
         val marker <- declaration.value_type;
         if (!is_owning_handle(nodes, names, selected, marker, used, revision))

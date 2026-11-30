@@ -17,6 +17,7 @@ using "./ParserStorage.cod" ExprPayload {
     RaisePending, RaiseValue, NamedThrow, NullLiteral, CaseFallthrough, CaseFailure, CaseExpression,
         CaseArm,
     LocalBinding, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction, BorrowHandleConstruction,
+    OwningRegionBinding, RegionConstruction,
     BindSymbolEffect, InstallSymbolEffect, CheckedTypeAssertion, PredicateAssertion, ProtectedBlock, DeferredBlock, DeferredInvocation,
     CallableDefinition, ScopedProcedureDefinition,
 };
@@ -29,7 +30,7 @@ using "./ParserStorage.cod" { inspect_reference_case, CasePatternSyntax { NamedC
 using "./ParserStorage.cod" DeclarationSyntax {
     OtherDeclaration, InvalidDeclaration, NominalRecord, NativeRecord, HandleTypeDeclaration, ArrayTypeDeclaration,
     EnumTypeDeclaration, AbstractTypeDeclaration, TypeSynonymDeclaration, NativeSymbolDeclaration, ReferenceSymbolDeclaration,
-    LocalPublication, NominalSum, GenericProductDeclaration, ProcedureSymbolDeclaration,
+    LocalPublication, NominalSum, GenericProductDeclaration, ProcedureSymbolDeclaration, NamedRegion,
 };
 using "./ParserStorage.cod" {
     ProcedureTypeSites, inspect_procedure_type, module_item_publication,
@@ -77,6 +78,7 @@ using "./ParserStorage.cod" {
     DirectCallSites, direct_invocation, CaseSites, CaseArmSites, inspect_case, inspect_case_arm,
     ConstructorCaseSites, inspect_constructor_case, case_pattern,
     BoundHandleSites, HandleConstructionSites, inspect_handle_binding, inspect_handle_construction, inspect_group,
+    RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction,
     ProtectedSites, inspect_protected, GuardClauseSites, inspect_guard_clause, CatchSites, inspect_catch_binding,
     HandlerSites, inspect_handler, EnumMemberSites, inspect_enum_member, EnumIntegerSyntax, inspect_enum_integer, completion_syntax, syntax_first, syntax_past, published_syntax_id,
     NodeLink, SequenceEntry, inspect_sequence_entry, first_sequence_entry, first_module_item, block_tail,
@@ -286,6 +288,8 @@ export func generic_constructor_binding() -> UInt8 { return 43u8; }
 export func generic_method_binding() -> UInt8 { return 44u8; }
 export func closed_product_binding() -> UInt8 { return 45u8; }
 export func procedure_symbol_binding() -> UInt8 { return 46u8; }
+export func named_region_schema() -> UInt8 { return 47u8; }
+func owned_region_binding() -> UInt8 { return 48u8; }
 export func product_application_binding(kind:UInt8) -> bool {
     return kind == applied_product_binding() || kind == closed_product_binding()
 }
@@ -376,6 +380,7 @@ func cyclic_type_synonym() -> UInt8 { return 146u8 }
 func unsupported_signed_literal() -> UInt8 { return 144u8 }
 export func unsupported_generic_type() -> UInt8 { return 152u8; }
 export func unsupported_pointer_result() -> UInt8 { return 153u8; }
+export func unsupported_named_region() -> UInt8 { return 116u8; }
 func expected_generic_product() -> UInt8 { return 154u8; }
 export func wrong_type_argument_count() -> UInt8 { return 155u8; }
 func missing_type_arguments() -> UInt8 { return 156u8; }
@@ -644,7 +649,12 @@ func resolve_value(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     };
     val kind <- bindings[found].kind;
     val declaration <- bindings[found].declaration;
+    if (kind == owned_region_binding()) {
+        reject_name(state, name, unsupported_named_region());
+        return
+    };
     if (nominal_type_kind(kind) || builtin_type_kind(kind) || kind == generic_product_binding() ||
+        kind == named_region_schema() ||
         (kind == ordinary_selection() && (work[declaration].module_kind == scalar_type_export() ||
             work[declaration].module_kind == generic_product_export()))) {
         reject_name(state, name, expected_value_binding());
@@ -1556,6 +1566,50 @@ func resolve_record_initializer(source:const SourceBytes in S, nodes:const ExprN
     resolve_record_fields(source, nodes, bindings, work, state, body, tail, inline_fields);
 }
 
+func resolve_region_schema(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, work:const NameWork in W, state:NameState in R, name:UInt64) -> void
+    where {const owner S, const owner N, owner B, const owner W, owner R} {
+    val found <- lookup(source, nodes, work, name, 0u64, state.module_names);
+    if (found == no_node()) { reject_name(state, name, unresolved_name()); return };
+    if (bindings[found].kind != named_region_schema()) {
+        reject_name(state, name, expected_type_binding());
+        return
+    };
+    remember(bindings, name, bindings[found].declaration, named_region_schema())
+}
+
+func resolve_region_local(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, work:NameWork in W, state:NameState in R, at:UInt64) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R} {
+    if (!local_declaration_allowed(nodes, state, at)) return;
+    ref holder = make RegionBindingSites {
+        name <- no_node(); schema <- no_node(); input <- no_node(); readonly <- false; transfer_at <- 0u64;
+    };
+    ref acquisition = make RegionConstructionSites {
+        schema <- no_node(); capacity <- no_node(); initializers <- no_node(); capacity_at <- 0u64;
+    };
+    if (state.repeated || !inspect_region_binding(nodes,
+        state.syntax_revision, state.syntax_used, at, holder) ||
+        !inspect_region_construction(nodes, state.syntax_revision, state.syntax_used, holder.input, acquisition)) {
+        reject_name(state, at, unsupported_named_region());
+        return
+    };
+    resolve_region_schema(source, nodes, bindings, work, state, holder.schema);
+    if (state.diagnostic != 0u8) return;
+    resolve_region_schema(source, nodes, bindings, work, state, acquisition.schema);
+    if (state.diagnostic != 0u8) return;
+    if (bindings[holder.schema].declaration != bindings[acquisition.schema].declaration) {
+        reject_name(state, acquisition.schema, unsupported_named_region());
+        return
+    };
+    resolve_expression(source, nodes, bindings, work, state, acquisition.capacity);
+    if (state.diagnostic != 0u8) return;
+    bindings[holder.input].scope <- state.scope_node;
+    resolve_record_initializer(source, nodes, bindings, work, state, acquisition.initializers, true);
+    if (state.diagnostic != 0u8) return;
+    declare_name(source, nodes, bindings, work, state, holder.name, at, owned_region_binding(), duplicate_binding())
+}
+
 func resolve_constructing_throw(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:NameBindings in B,
                                  work:NameWork in W, state:NameState in R, at:UInt64) -> void
@@ -2302,6 +2356,8 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
             bindings[at].finalizer <- state.finalizer;
             work[at].effect_prefix <- state.effect_prefix;
             case syntax.payload of {
+                OwningRegionBinding -> { resolve_region_local(source, nodes, bindings, work, state, at); return };
+                RegionConstruction -> { reject_name(state, at, unsupported_named_region()); return };
                 (Parenthesized { val expression <- expression, }) -> {
                     if (!published_syntax_id(nodes, state.syntax_revision, at, expression)) {
                         reject_name(state, at, invalid_module_tree());
@@ -2726,6 +2782,10 @@ func register_module(source:const SourceBytes in S, nodes:const ExprNodes in N, 
         };
         kind <- declaration_binding_kind(declaration_shape);
         if (kind != 0u8) {
+            if (kind == named_region_schema() && module_item_publication(nodes, state.syntax_used, item)) {
+                reject_name(state, form, unsupported_named_region());
+                return
+            };
             if (kind == procedure_symbol_binding() && module_item_publication(nodes, state.syntax_used, item)) {
                 reject_name(state, form, unsupported_procedure_symbol());
                 return
@@ -2750,6 +2810,7 @@ func declaration_binding_kind(shape:DeclarationSyntax) -> UInt8 {
     return case shape of {
         (HandleTypeDeclaration) -> { c_handle_type() };
         (NominalRecord) -> { record_type() };
+        NamedRegion -> named_region_schema();
         GenericProductDeclaration -> generic_product_binding();
         (NativeRecord) -> { record_type() };
         (ArrayTypeDeclaration) -> { array_type() };
@@ -4054,7 +4115,7 @@ func resolve_module_types(source:const SourceBytes in S, nodes:const ExprNodes i
                     if (state.diagnostic != 0u8) return;
                 };
             };
-            if (shape == NominalRecord || shape == NativeRecord) {
+            if (shape == NominalRecord || shape == NativeRecord || shape == NamedRegion) {
                 recovered <- false;
                 if (plain && recovery.maximum != 0u64) {
                     (recovered <- resolve_plain_product(source, nodes, bindings, work, state, selections,

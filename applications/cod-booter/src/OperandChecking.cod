@@ -8,6 +8,7 @@ using "./ModuleExportStorage.cod" {
 };
 using "./GenericTypes.cod" { Products, TypeKeys, TypeKey, TypeCategory { BitsNominal, ScalarType }, matches_member_application };
 using "./NameResolution.cod" { source_aggregate_formal, source_call_scalar, source_place_scalar };
+using "./NameResolution.cod" { named_region_schema, unsupported_named_region };
 using "./NativeDeclarations.cod" {
     checked_source_array_call, published_sum_array, prepared_text_writer, prepared_formatting_method, independent_formal_type,
 };
@@ -138,6 +139,7 @@ using "./CaseSchemas.cod" {
         StoredArrayElementReference, BitsPlaceTransfer, SumValueResult,
         IndexedAggregateLoan, IndexedAggregateDestination, LexicalSumReference, LexicalProductReference, LexicalSumRebind,
         FreshSumInvocation, AggregateLoanInvocation, FreshSumArgument, BitsConstruction, BitsFieldInitializer,
+        DirectRegionAcquisition, RegionLocalAcquisition,
         FixedReferenceRecordConstruction, ReferenceFieldInitializer, ScalarFieldInitializer,
         StoredProductReference, StoredProductAlias }
 }
@@ -333,6 +335,7 @@ export func unsupported_product_layout() -> UInt8 { return 30u8; }
 func unknown_product_field() -> UInt8 { return 31u8; }
 func repeated_readonly_initializer() -> UInt8 { return 32u8; }
 func missing_product_initializer() -> UInt8 { return 33u8; }
+func missing_region_initializer() -> UInt8 { return 171u8; }
 func string_operand_required() -> UInt8 { return 34u8; }
 func c_string_operand_required() -> UInt8 { return 35u8; }
 func interior_literal_nul() -> UInt8 { return 36u8; }
@@ -7243,6 +7246,11 @@ func check_bits_construction(facts:OperandFacts in F, links:const NameWork in L,
     val diagnostic <- 0u8;
     for (unused in 0u64 .. used) {
         if (item == no_node()) {
+            if (type.kind == named_region_schema()) {
+                if (ready != count) return missing_region_initializer();
+                set_result(facts, at, void_result());
+                return 0u8
+            };
             if (ready != count) return missing_product_initializer();
             kind <- if (type.kind == sum_type()) { independent_sum_bits() } else { independent_product_bits() };
             set_fact(facts, at, kind, independent_value(), no_node(), type.identity, 0u8);
@@ -7274,6 +7282,21 @@ func check_bits_construction(facts:OperandFacts in F, links:const NameWork in L,
         }
     };
     return invalid_operand_tree()
+}
+
+func check_region_initialization(nodes:const ExprNodes in N, facts:OperandFacts in F,
+    links:const NameWork in L, cases:const ConstructorCaseFacts in C, at:UInt64, used:UInt64,
+    schema:UInt64, capacity:UInt64, count:UInt64, begin:UInt64, last:UInt64) -> UInt8
+    where {const owner N, owner F, const owner L, const owner C} {
+    if (capacity >= at) return invalid_operand_tree();
+    if (facts[capacity].kind == never_result()) {
+        set_result(facts, at, never_result());
+        return 0u8
+    };
+    val diagnostic <- require_widening_u64(nodes, facts, capacity);
+    if (diagnostic != 0u8) return diagnostic;
+    ref type = make DeclaredType { kind <- named_region_schema(); defining_module <- 0u64; identity <- schema };
+    return check_bits_construction(facts, links, cases, at, type, count, begin, last, used)
 }
 
 func check_indexed_bits_transfer(names:const NameBindings in B, facts:OperandFacts in F,
@@ -7975,6 +7998,18 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             } -> {
                 if (!source_only) return unsupported_product_layout();
                 return check_bits_construction(facts, links, cases, at, type, count, begin, last, used)
+            };
+            DirectRegionAcquisition {
+                val schema <-, val capacity <-, val count <- field_count,
+                val begin <- first_initializer, val last <- last_initializer,
+            } -> {
+                if (!source_only) return unsupported_named_region();
+                return check_region_initialization(nodes, facts, links, cases, at, used, schema, capacity, count, begin, last)
+            };
+            RegionLocalAcquisition { val input <-, } -> {
+                if (!source_only || input >= at) return unsupported_named_region();
+                set_result(facts, at, facts[input].kind);
+                return 0u8
             };
             IndexedCaseSubject {
                 val expression <- expression, val array_site <- array_site, val index <- index,

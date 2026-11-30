@@ -1,7 +1,7 @@
 using "./ParserStorage.cod" {
     ExprNodes, no_node, DeclarationSites, inspect_declaration, FormalSites, inspect_formal, BindingSites, inspect_binding,
     SumArmSites, inspect_sum_arm, first_sequence_entry, SequenceEntry, inspect_sequence_entry,
-    DeclarationSyntax { NominalRecord, NativeRecord, NominalSum },
+    DeclarationSyntax { NominalRecord, NativeRecord, NominalSum, NamedRegion },
     SequenceSyntax { FormalSequence, SumSequence },
     FormalSyntax { OrdinaryFormal }, BindingSyntax { TypedBinding },
     FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal },
@@ -18,7 +18,7 @@ using "./ModuleExportStorage.cod" {
 
 export array AggregateFacts[UInt64]:AggregateStorage;
 
-enum SchemaKind:UInt8 { NoSchema, ProductSchema, NativeSchema, SumSchema, }
+enum SchemaKind:UInt8 { NoSchema, ProductSchema, NativeSchema, SumSchema, RegionSchema, }
 data SchemaDeclaration { kind:SchemaKind, referent:bool, entries:UInt64, }
 array SchemaDeclarations[UInt64]:SchemaDeclaration;
 
@@ -115,8 +115,11 @@ func collect_schema_declarations(nodes:const ExprNodes in N, names:const NameBin
     val shape <- NominalRecord;
     for (at in 0u64 .. used) {
         shape <- inspect_declaration(nodes, revision, used, at, sites);
-        if (shape == NominalSum) {
-            declarations[at] <- make SchemaDeclaration { kind <- (SumSchema:SchemaKind); referent <- true; entries <- sites.entries }
+        if (shape == NominalSum || shape == NamedRegion) {
+            declarations[at] <- make SchemaDeclaration {
+                kind <- if (shape == NamedRegion) { (RegionSchema:SchemaKind) } else { (SumSchema:SchemaKind) };
+                referent <- shape == NominalSum; entries <- sites.entries
+            }
         } else {
             if ((shape == NominalRecord || shape == NativeRecord) &&
                 !lexical_builder_record(nodes, names, at, revision, used)) {

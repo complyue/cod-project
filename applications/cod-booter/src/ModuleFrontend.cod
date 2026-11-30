@@ -1,6 +1,6 @@
 using "./GenericTypes.cod" { Products, Product, TypeKeys, TypeKey, TypeCategory { UnknownType } };
 using "./ParserStorage.cod" NodeLink { NoLink };
-using "./NameResolution.cod" { unsupported_reference_slot_formal, unsupported_fixed_formal };
+using "./NameResolution.cod" { unsupported_reference_slot_formal, unsupported_fixed_formal, unsupported_named_region };
 using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./ParserStorage.cod" ExprPayload {
     NameReference, IntegerLiteral, BooleanLiteral, NamedThrow, LocalBinding, Formal, ExceptionResult, TypeConstraint, SumDefinition,
@@ -102,7 +102,6 @@ func unsupported_array_length() -> UInt8 { return 74u8; }
 func invalid_catch_annotation() -> UInt8 { return 77u8; }
 func unsupported_lexical_callable() -> UInt8 { return 108u8; }
 func unsupported_nominal_sum() -> UInt8 { return 114u8; }
-func unsupported_named_region() -> UInt8 { return 116u8; }
 func unsupported_const_local() -> UInt8 { return 117u8; }
 func unsupported_constructor_case() -> UInt8 { return 120u8; }
 func unsupported_reference_group() -> UInt8 { return 134u8; }
@@ -294,9 +293,13 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                 ValueSymbol -> unsupported_module_declaration();
                 (ScopedProcedureDefinition) -> { if (emit_object) { unsupported_scoped_procedure() } else { 0u8 } };
                 (ProcedureActivation) -> { unsupported_scoped_procedure() };
-                (RegionDefinition) -> { unsupported_named_region() };
-                (OwningRegionBinding) -> { unsupported_named_region() };
-                (RegionConstruction) -> { unsupported_named_region() };
+                (RegionDefinition) -> { if (emit_object) { unsupported_named_region() } else { 0u8 } };
+                (OwningRegionBinding) -> {
+                    if (emit_object) return unsupported_named_region();
+                    requires_operand_checks <- true;
+                    0u8
+                };
+                (RegionConstruction) -> { if (emit_object) { unsupported_named_region() } else { 0u8 } };
                 (OwningRegionResult) -> { unsupported_owning_region_result() };
                 BareReferenceBinding -> unsupported_reference_group();
                 ReferenceBindingGroup -> unsupported_reference_group();

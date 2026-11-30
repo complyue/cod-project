@@ -710,7 +710,11 @@ Both source commands check the imported `report_graph_rejection` call in the sou
 
 The checked array-slot interface for `compile_graph` carries the exact nominal `GraphPurpose` value in its declared position. This by-value argument adds no owner role. Both source commands check the full signature through a renamed direct import of `compile_graph`. The rename retains the defining enum identity. The writable array slots keep their own places and actual owner substitutions through argument preparation and entry.
 
-On the unchanged compiler entry both commands advance through publication of `ModuleGraph` to the named `GraphRoot` declaration in `ObjectCompiler`. That region schema still needs source checking. Provider mode preserves both existing output files on this diagnostic.
+The source commands check local named region schemas with finite-bits roots. This includes `GraphRoot` and its inline `GraphProgress` root. A direct owning local resolves the same schema at the declaration and the acquisition. The checker prepares the capacity as a `UInt64` and checks the root initializers in written order. A completing acquisition requires every root to be initialized. Writable roots may be written again. A readonly root allows its initial write.
+
+The direct acquisition profile covers the production graph budget and root initializer in a local owning declaration. A seed-linked check confirms that insufficient capacity skips the initializers and that a later failing operand releases the unfinished region while preserving preceding effects.
+
+On the unchanged compiler entry both source commands now stop at the owning region result of `ObjectCompiler.fresh_graph`. Owning factory results, placement and field selection through the holder, and booter object lowering for named regions still require their own checks. Provider mode preserves both existing files at the factory diagnostic.
 
 ### Readonly queries
 
