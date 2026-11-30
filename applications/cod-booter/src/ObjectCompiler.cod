@@ -87,7 +87,7 @@ proc write_object(commands:const NativeCommands in G, units:const NativeUnitRows
         val emitted <- llvm_emit_object(@llvmSession, output:CString);
         if (emitted != 0u8) return report_failure(emitted, FinishFailed);
         return Complete;
-    } catch (error:LLVMOpenException) {
+    } catch (error:const LLVMOpenException) {
         return report_failure(error.status, OpenFailed);
     }
 }
