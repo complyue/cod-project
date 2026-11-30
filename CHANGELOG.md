@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-30 — Record delivered seed and booter verification
+
+<a id="k-booter-indexed-source-delivery-20261130"></a>
+**K-BOOTER-INDEXED-SOURCE-DELIVERY-20261130.** Published booter revisions checked declarations and C providers for [indexed sum reads and fresh loans](https://github.com/complyue/cod-project/commit/a3acad4796ff1be4deaf72c7d7c92c15a9ea9f2a), [lexical sum references and rebinding](https://github.com/complyue/cod-project/commit/c5041eaa4faa61cbe65b5c62f359413f70ebe84f), [imported array length families](https://github.com/complyue/cod-project/commit/90f729afcd244ee7cbf0bb2efa203f962cfc06fa), and [readonly offset readers](https://github.com/complyue/cod-project/commit/cbc711f1b02bcde420df2b5ac6affd8f80bfd639). The specialized seed linked the booter with existing LLVM and native services. The recorded provider pairs were unchanged, and 33 compatibility and 76 frozen source comparisons matched at the indexed-sum, lexical-reference and offset-reader checkpoints. Separately seed-linked witnesses returned 42, covering runtime owner and completion behavior, capacity and bounds cases. The booter evidence covers source checking and provider generation. General object support remained open at these revisions.
+
+<a id="k-seed-ordered-here-delivery-20261130"></a>
+**K-SEED-ORDERED-HERE-DELIVERY-20261130.** [Seed revision `e4aa3c0e`](https://github.com/complyue/cod-project/commit/e4aa3c0e649e208896afae7c6b9d91ac70df82c4) exercised the ordered ordinary here slots under [H-SEED-ORDINARY-HERE-ARITY](#h-seed-ordinary-here-arity-20261128). The linked expression driver preserved begin, emit, finish and release order, including failure paths. The ordered pair and swapped control returned 42 and 24. The linked traversal witness returned 42 with separately supplied visitors, early stop and retained aliases. The native C provider pair and runtime observations matched the reference. The independent inline-witness design and its worked example are recorded under [H-INLINE-HERE-ACTUALS](#h-inline-here-actuals-20261128) and [K-INLINE-HERE-EXAMPLE](#k-inline-here-example-20261128).
+
 ## 2026-11-30 — Use the project directory as the production source root
 
 <a id="h-production-project-root-20261130"></a>
