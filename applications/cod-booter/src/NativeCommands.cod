@@ -134,9 +134,14 @@ export func native_call() -> UInt8 { return 52u8; }
 export func native_construct() -> UInt8 { return 53u8; }
 export func native_destroy() -> UInt8 { return 54u8; }
 export func native_failure_payload() -> UInt8 { return 55u8; }
+export func advance_bytes() -> UInt8 { return 56u8; }
+export func load_byte() -> UInt8 { return 57u8; }
+export func store_byte() -> UInt8 { return 58u8; }
+export func native_here_call() -> UInt8 { return 59u8; }
 
 export func has_native_adapter_name(opcode:UInt8) -> bool {
-    return opcode == native_call() || opcode == native_construct() || opcode == native_destroy()
+    return opcode == native_call() || opcode == native_construct() || opcode == native_destroy() ||
+        opcode == native_here_call()
 }
 
 # Private failure category shared with COD_LLVM_INVALID_NATIVE_CATEGORY.

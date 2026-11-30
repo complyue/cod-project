@@ -16,7 +16,7 @@ using "./NameResolution.cod" {
 using "./NativeDeclarations.cod" {
     SuppliedViews, HereContract, inspect_here_contract,
     SuppliedView { OrdinaryHereCall, OrdinaryHereArgument, OrdinaryHereInvocation,
-        OrdinaryHereBody, OrdinaryHereWrapper, OrdinaryHereReceiver },
+        OrdinaryHereBody, OrdinaryHereWrapper, OrdinaryHereReceiver, OrdinaryHereArrayReceiver },
 };
 using "./OperandChecking.cod" { OperandFacts, scalar_kind, independent_value, local_place };
 using "./CompletionChecking.cod" CompletionSites;
@@ -193,7 +193,12 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                     place <- names[at].declaration;
                     if (place >= used) return at;
                     if (completes[place].supplied_body != outline &&
-                        !(case views[place] of { OrdinaryHereReceiver -> true; _ -> false })) {
+                        !(case views[place] of {
+                            OrdinaryHereReceiver -> true;
+                            OrdinaryHereArrayReceiver { val call <-, } ->
+                                trailing_sites[call] != no_node() && here[trailing_sites[call]].next == outline;
+                            _ -> false
+                        })) {
                         if (names[place].guarded_local != 0u8 || facts[place].reservation != no_node() ||
                             (!is_here_formal(nodes, used, place) &&
                              (!scalar_kind(facts[place].kind) ||

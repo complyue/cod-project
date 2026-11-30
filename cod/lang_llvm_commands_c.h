@@ -23,7 +23,9 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_EXCEPTION_STORE, COD_LLVM_EXCEPTION_LOAD,
   COD_LLVM_EXCEPTION_MOVE, COD_LLVM_EXCEPTION_RELEASE, COD_LLVM_EXCEPTION_NAME,
   COD_LLVM_NATIVE_ARGUMENT, COD_LLVM_NATIVE_CALL, COD_LLVM_NATIVE_CONSTRUCT,
-  COD_LLVM_NATIVE_DESTROY, COD_LLVM_NATIVE_FAILURE_PAYLOAD
+  COD_LLVM_NATIVE_DESTROY, COD_LLVM_NATIVE_FAILURE_PAYLOAD,
+  COD_LLVM_ADVANCE_BYTES, COD_LLVM_LOAD_BYTE, COD_LLVM_STORE_BYTE,
+  COD_LLVM_NATIVE_HERE_CALL
 } cod_llvm_command_kind;
 
 /* DECLARE.d distinguishes an outlined here entry, whose first parameter is
@@ -61,7 +63,12 @@ typedef enum cod_llvm_command_kind {
    NATIVE_CONSTRUCT uses that transport status and takes its output pointers
    from the argument tape. NATIVE_DESTROY takes the resource word from b.
    NATIVE_FAILURE_PAYLOAD copies c bytes from b into the owned object at a
-   after its exception prefix. */
+   after its exception prefix.
+   NATIVE_HERE_CALL consumes one handle address from the argument tape.
+   It uses the retained identifier a, result slot b and descriptor slot c.
+   Operand d is 16 times the number of packed byte offers plus the scalar
+   result width. It writes the ordinary invocation completion slots. The
+   producer supplies the call site in slot 4 for an invalid native exit. */
 
 /* Arithmetic faults occupy the top of the outcome category range. */
 typedef enum cod_llvm_arithmetic_fault {

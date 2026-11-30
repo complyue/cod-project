@@ -3,7 +3,7 @@ using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
         NoObjectAggregateOperation, ConstructBits, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
-        ProjectBitsField, ConstructWordArray, IndexWordArray, ReplaceBits, CopyProduct, CopySum, CopyAlternative, CopyField
+        ProjectBitsField, ConstructArray, IndexArray, ReplaceBits, CopyProduct, CopySum, CopyAlternative, CopyField
     }
 };
 using "./OperandChecking.cod" { source_sum_target, independent_sum_bits, source_array_loan, source_product_loan, independent_product_bits, received_product, received_sum };
@@ -76,7 +76,8 @@ using "./ExceptionObjectLayout.cod" {
     },
 };
 using "./NameResolution.cod" { NameBindings, NameWork, exception_binding, builtin_void };
-using "./NativeDeclarations.cod" { SuppliedViews, object_native_width, has_object_native_call };
+using "./NativeDeclarations.cod" { SuppliedViews, object_native_width, has_object_native_call,
+    SuppliedView { PreparedObjectNativeHere } };
 using "./NativeDeclarations.cod" SuppliedView { PreparedNativeLoanCall, PreparedNativeOperand, PreparedObjectAcquisition };
 using "./HereObjectPlan.cod" {
     HereObjectSites, HereObjectSite, has_here_formals, collect_here_objects,
@@ -108,12 +109,13 @@ using "./NativeCommands.cod" {
     require_initialized_place, copy_completion, source_site, here_entry, invoke_here, pending_target, call_target,
     acquire_exception, exception_root, store_exception_field, load_exception_field, move_exception, release_exception,
     pending_exception_owner, call_exception_owner, exception_name, native_argument, native_call, invalid_native_category,
-    native_construct, native_destroy, native_failure_payload,
+    native_construct, native_destroy, native_failure_payload, advance_bytes, load_byte, store_byte, native_here_call,
 };
 
 data ObjectNativeSite =
     NoNativeSite {} |
     NativeAdapterCall { header:UInt64, first:UInt64, arity:UInt64, width:UInt64, } |
+    NativeHereAdapterCall { header:UInt64, supplier:UInt64, offers:UInt64, width:UInt64, } |
     NativeAdapterAcquisition { header:UInt64, first:UInt64, arity:UInt64, parent:UInt64,
         tag:UInt64, size:UInt64, alignment:UInt64, } |
     NativeHandleRelease { header:UInt64, acquisition:UInt64, } |
@@ -123,7 +125,7 @@ array ObjectNativeSites[UInt64]:ObjectNativeSite;
 func first_native_adapter(views:const SuppliedViews in V, used:UInt64) -> UInt64 where {const owner V} {
     for (at in 0u64 .. used) {
         if (has_object_native_call(views, at) ||
-            (case views[at] of { PreparedObjectAcquisition -> true; _ -> false })) return at
+            (case views[at] of { PreparedObjectAcquisition -> true; PreparedObjectNativeHere -> true; _ -> false })) return at
     };
     return no_node()
 }
@@ -158,6 +160,11 @@ func stage_native_adapters(views:const SuppliedViews in V, links:const NameWork 
                     };
                     stage_native_operands(views, links, native, start, arity)
                 }
+            };
+            PreparedObjectNativeHere { val header <-, val supplier <-, val offers <-, val width <-, } -> {
+                (native[at] <- make NativeHereAdapterCall {
+                    header <- header; supplier <- supplier; offers <- offers; width <- width
+                }):void
             };
             PreparedObjectAcquisition { val header <-, val start <- first, val arity <-, val parent <-,
                 val owner_site <-, val nominal <-, } -> {
@@ -558,7 +565,8 @@ func lower_completed_bits(nodes:const ExprNodes in N, names:const NameBindings i
     if (!state.live || facts[at].reception == independent_value()) return;
     require_target(nodes, facts, sites, code, plan, state, at);
     if (state.live) {
-        storage_operation(code, plan, load_target(), slot(at), slot(at), facts[at].reservation, at);
+        if (facts[at].byte_place) { emit(code, plan, load_byte(), slot(at), slot(at)) }
+        else { storage_operation(code, plan, load_target(), slot(at), slot(at), facts[at].reservation, at) };
     } else {};
 }
 
@@ -622,6 +630,11 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, argument:UInt64, actual:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
            owner C, owner P, owner R} {
+    if (facts[actual].byte_place && facts[argument].reception != independent_value()) {
+        plan.node <- actual;
+        plan.diagnostic <- native_unsupported();
+        return
+    };
     if (facts[argument].reception == independent_value()) {
         lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
         if (state.live) { emit(code, plan, copy_word(), slot(argument), slot(actual)); } else {};
@@ -758,8 +771,7 @@ func emit_here_launch(facts:const OperandFacts in F, code:NativeCommands in C, p
     return;
 }
 
-# The completed ordinary here contract declares by-value scalar offers.
-# A selected place supplies its contents, including for a named formal.
+# Value offers read bits. Array offers pass the already selected loan.
 func prepare_here_offers(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
     sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -774,7 +786,11 @@ func prepare_here_offers(nodes:const ExprNodes in N, names:const NameBindings in
             plan.diagnostic <- invalid_native_module();
             return
         };
-        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, entry.item);
+        if (facts[entry.item].kind == source_array_loan()) {
+            lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, entry.item)
+        } else {
+            lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, entry.item)
+        };
         if (!state.live || plan.diagnostic != 0u8) return;
         emit(code, plan, copy_word(), slot(argument), slot(entry.item));
         argument <- links[argument].next;
@@ -1176,7 +1192,8 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
         if (!state.live) return;
         lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
         if (!state.live) return;
-        storage_operation(code, plan, store_target(), slot(place), slot(input), facts[place].reservation, place);
+        if (facts[place].byte_place) { emit(code, plan, store_byte(), slot(place), slot(input)) }
+        else { storage_operation(code, plan, store_target(), slot(place), slot(input), facts[place].reservation, place) };
         emit(code, plan, copy_word(), slot(at), slot(place));
         return;
     };
@@ -1348,7 +1365,8 @@ func lower_list(nodes:const ExprNodes in N, names:const NameBindings in B, links
         expression <- entry.item;
         discarded_reservation <- reserves_storage(nodes, state.syntax_revision, state.syntax_used, expression) && (item != tail || destination == no_node());
         if (!discarded_reservation && scalar_kind(facts[item].kind) && facts[item].discarded_result == 0u8) {
-            if (facts[item].arm_result != 0u8 && !(read_result && item == tail)) {
+            if ((facts[item].arm_result != 0u8 || (item == tail && facts[container].byte_place)) &&
+                !(read_result && item == tail)) {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, expression);
             } else {
                 lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, expression);
@@ -2085,10 +2103,10 @@ func copy_active_bits(code:NativeCommands in C, plan:NativePlan in P, state:Lowe
     }
 }
 
-func lower_word_array(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64,
-    length:UInt64, fill:UInt64, words:UInt64, layout:UInt64) -> void
+    length:UInt64, fill:UInt64, words:UInt64, layout:UInt64, packed_byte:bool) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
         owner C, owner P, owner R} {
     lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, length);
@@ -2106,13 +2124,13 @@ func lower_word_array(nodes:const ExprNodes in N, names:const NameBindings in B,
         copy_active_bits(code, plan, state, fill_value, slot(fill), layout)
     };
 
-    val stride <- words * 8u64;
+    val stride <- if (packed_byte) { 1u64 } else { words * 8u64 };
     val first <- syntax_first(nodes, state.syntax_used, at);
     val maximum <- new_slot(plan);
     val fits <- new_slot(plan);
-    # The first word is the initialized length. Prove the byte extent before
-    # computing it. Unrepresentable lexical extents use the allocator failure.
-    emit(code, plan, word_constant(), maximum, (9223372036854775807u64 - 8u64) / stride);
+    # The view contains the initialized length and the actual data base. Check
+    # the full extent before computing it or calling the lexical allocator.
+    emit(code, plan, word_constant(), maximum, (9223372036854775807u64 - 16u64) / stride);
     command(code, plan, compare_words(), fits, slot(length), maximum, at_most_words());
     guard_word(code, plan, state, fits, true, out_of_memory_identity(), first);
     val extent <- new_slot(plan);
@@ -2120,7 +2138,7 @@ func lower_word_array(nodes:const ExprNodes in N, names:const NameBindings in B,
     val header <- new_slot(plan);
     val owner_address <- new_slot(plan);
     emit(code, plan, word_constant(), factor, stride);
-    emit(code, plan, word_constant(), header, 8u64);
+    emit(code, plan, word_constant(), header, 16u64);
     command(code, plan, checked_multiply(), extent, slot(length), factor, arithmetic_fault());
     command(code, plan, checked_add(), extent, extent, header, arithmetic_fault());
     prepare_owner_address(nodes, facts, code, plan, facts[at].allocation_owner, owner_address,
@@ -2136,7 +2154,8 @@ func lower_word_array(nodes:const ExprNodes in N, names:const NameBindings in B,
     val test <- new_block(plan);
     val write <- new_block(plan);
     val finished <- new_block(plan);
-    command(code, plan, offset_address(), data, slot(at), 1u64, 0u64);
+    command(code, plan, offset_address(), data, slot(at), 2u64, 0u64);
+    emit(code, plan, store_target(), descriptor_word(code, plan, slot(at), 1u64), data);
     emit(code, plan, word_constant(), cursor, 0u64);
     emit(code, plan, word_constant(), step, 1u64);
     finish_block(code, plan, state, test);
@@ -2144,9 +2163,10 @@ func lower_word_array(nodes:const ExprNodes in N, names:const NameBindings in B,
     command(code, plan, compare_words(), condition, cursor, slot(length), less_words());
     command(code, plan, branch_equal(), condition, 0u64, finished, write);
     position(code, plan, state, write);
-    command(code, plan, advance_words(), destination, data, cursor, words);
+    if (packed_byte) { command(code, plan, advance_bytes(), destination, data, cursor, 0u64) }
+    else { command(code, plan, advance_words(), destination, data, cursor, words) };
     if (layout == no_node()) {
-        emit(code, plan, store_target(), destination, fill_value)
+        emit(code, plan, if (packed_byte) { store_byte() } else { store_target() }, destination, fill_value)
     } else {
         copy_active_bits(code, plan, state, destination, fill_value, layout)
     };
@@ -2156,10 +2176,10 @@ func lower_word_array(nodes:const ExprNodes in N, names:const NameBindings in B,
     emit(code, plan, store_target(), slot(at), slot(length))
 }
 
-func lower_word_index(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+func lower_array_index(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    at:UInt64, array:UInt64, index:UInt64, words:UInt64) -> void
+    at:UInt64, array:UInt64, index:UInt64, words:UInt64, packed_byte:bool) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
         owner C, owner P, owner R} {
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, array);
@@ -2168,14 +2188,14 @@ func lower_word_index(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (!state.live || plan.diagnostic != 0u8) return;
     val count <- new_slot(plan);
     val in_bounds <- new_slot(plan);
-    val data <- new_slot(plan);
     emit(code, plan, load_target(), count, slot(array));
     command(code, plan, compare_words(), in_bounds, slot(index), count, less_words());
     guard_word(code, plan, state, in_bounds, true, index_out_of_bounds_identity(), syntax_first(nodes, state.syntax_used, at));
-    command(code, plan, offset_address(), data, slot(array), 1u64, 0u64);
-    command(code, plan, advance_words(), slot(at), data, slot(index), words);
+    val data <- descriptor_load(code, plan, slot(array), 1u64);
+    if (packed_byte) { command(code, plan, advance_bytes(), slot(at), data, slot(index), 0u64) }
+    else { command(code, plan, advance_words(), slot(at), data, slot(index), words) };
     if (scalar_kind(facts[at].kind) && facts[at].reception == independent_value()) {
-        emit(code, plan, load_target(), slot(at), slot(at))
+        emit(code, plan, if (packed_byte) { load_byte() } else { load_target() }, slot(at), slot(at))
     }
 }
 
@@ -2356,6 +2376,7 @@ func lower_return(nodes:const ExprNodes in N, names:const NameBindings in B, lin
         if (state.return_slot != no_node() && facts[names[at].scope].reception != borrowed_ref()) {
             lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, value);
         } else {
+            if (facts[value].byte_place) { plan.diagnostic <- native_unsupported(); return };
             lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, value);
         };
         if (!state.live) return;
@@ -2577,7 +2598,8 @@ func lower_exception_initializers(nodes:const ExprNodes in N, names:const NameBi
                         check_target_presence(sites, code, plan, state, input, syntax_first(nodes, state.syntax_used, input))
                     };
                     if (state.live) {
-                        storage_operation(code, plan, load_target(), slot(input), slot(input), facts[input].reservation, input)
+                        if (facts[input].byte_place) { emit(code, plan, load_byte(), slot(input), slot(input)) }
+                        else { storage_operation(code, plan, load_target(), slot(input), slot(input), facts[input].reservation, input) }
                     }
                 } else {
                     lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, input)
@@ -2677,13 +2699,13 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                     at, words, tag, first);
                 return
             };
-            ConstructWordArray { val length <-, val fill <-, val words <-, val layout <-, } -> {
-                lower_word_array(nodes, names, links, interfaces, facts, sites, code, plan, state,
-                    at, length, fill, words, layout);
+            ConstructArray { val length <-, val fill <-, val words <-, val layout <-, val packed_byte <-, } -> {
+                lower_array(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                    at, length, fill, words, layout, packed_byte);
                 return
             };
-            IndexWordArray { val array <-, val index <-, val words <-, } -> {
-                lower_word_index(nodes, names, links, interfaces, facts, sites, code, plan, state, at, array, index, words);
+            IndexArray { val array <-, val index <-, val words <-, val packed_byte <-, } -> {
+                lower_array_index(nodes, names, links, interfaces, facts, sites, code, plan, state, at, array, index, words, packed_byte);
                 return
             };
             ProjectBitsField { val receiver <-, val offset <-, } -> {
@@ -2704,8 +2726,27 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
         }
     };
     if (plan.here_outcomes) {
+        val destination <- no_node();
+        val outline <- no_node();
         case state.here[at].operation of {
             HereWrappedLaunch { val call <- call, } -> {
+                if (call < intrinsic (len)(state.adapters)) {
+                    case state.adapters[call] of {
+                        NativeHereAdapterCall { val header <-, val supplier <-, val offers <-, val width <-, } -> {
+                            lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, supplier);
+                            if (!state.live || plan.diagnostic != 0u8) return;
+                            destination <- new_destination(code, plan);
+                            outline <- state.here[at].next;
+                            supplied_descriptor(code, plan, state, outline, destination);
+                            emit(code, plan, source_site(), call_site(), syntax_first(nodes, state.syntax_used, call));
+                            emit(code, plan, native_argument(), slot(supplier), 0u64);
+                            command(code, plan, native_here_call(), header, slot(at), slot(outline), 16u64 * offers + width);
+                            propagate_invocation_failure(code, plan, state, slot(at), destination);
+                            return
+                        };
+                        _ -> {}
+                    }
+                };
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, call);
                 if (state.live) { emit(code, plan, copy_word(), slot(at), slot(call)); };
                 return

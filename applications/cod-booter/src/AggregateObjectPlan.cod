@@ -6,8 +6,8 @@ using "./ModuleExportStorage.cod" {
 };
 using "./DeclarationTypes.cod" DeclaredType;
 using "./NameResolution.cod" { NameWork, record_type };
-using "./NativeDeclarations.cod" { SuppliedViews, SuppliedView { PreparedArrayConstruction, ObjectScalarIndex }, ArraySlotElement { ProductArrayElement, SumArrayElement } };
-using "./OperandChecking.cod" { OperandFacts, scalar_kind, never_result, independent_product_bits, independent_sum_bits };
+using "./NativeDeclarations.cod" { SuppliedViews, SuppliedView { PreparedArrayConstruction, ObjectScalarIndex }, ArraySlotElement { ProductArrayElement, SumArrayElement, ByteArrayElement } };
+using "./OperandChecking.cod" { OperandFacts, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits };
 using "./CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
         NoConstructorCase, CaseSumFormal, InlineProductFormal, WritableLocalProductFormal, DirectCaseSubject, FieldLoanCaseSubject, CaseConstructor,
@@ -25,8 +25,8 @@ export data ObjectAggregateOperation =
     ReceiveBitsFields { first:UInt64, } |
     ReceiveBitsField { offset:UInt64, words:UInt64, layout:UInt64, next:UInt64, } |
     ProjectBitsField { receiver:UInt64, offset:UInt64, } |
-    ConstructWordArray { length:UInt64, fill:UInt64, words:UInt64, layout:UInt64, } |
-    IndexWordArray { array:UInt64, index:UInt64, words:UInt64, } |
+    ConstructArray { length:UInt64, fill:UInt64, words:UInt64, layout:UInt64, packed_byte:bool, } |
+    IndexArray { array:UInt64, index:UInt64, words:UInt64, packed_byte:bool, } |
     ReplaceBits { destination:UInt64, input:UInt64, words:UInt64, layout:UInt64, } |
     CopyProduct { first:UInt64, past:UInt64, commands:UInt64, } |
     CopySum { first:UInt64, past:UInt64, commands:UInt64, } |
@@ -173,7 +173,7 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
                     (commands <- add_commands(commands, add_commands(1u64, copy_command_count(plans, layout)))):void
                 }
             };
-            ConstructWordArray { val fill <-, val layout <-, } -> {
+            ConstructArray { val fill <-, val layout <-, } -> {
                 if (layout != no_node()) {
                     copy <- copy_command_count(plans, layout);
                     commands <- add_commands(commands, copy);
@@ -290,7 +290,7 @@ func prepare_array_allocation(views:const SuppliedViews in V, layouts:const Aggr
         } -> {{
             if (placement != no_node()) return false;
             if (element != ProductArrayElement && element != SumArrayElement) {
-                plans[at] <- make ConstructWordArray { length <- length; fill <- fill; words <- 1u64; layout <- no_node() };
+                plans[at] <- make ConstructArray { length <- length; fill <- fill; words <- 1u64; layout <- no_node(); packed_byte <- element == ByteArrayElement };
                 return true
             };
             ref type = make DeclaredType {
@@ -300,7 +300,7 @@ func prepare_array_allocation(views:const SuppliedViews in V, layouts:const Aggr
             val words <- object_extent(type, layouts, interfaces, prefixes.imported);
             val layout <- copy_layout(type, interfaces, local_types, prefixes, plans);
             if (words == 0u64 || layout == no_node()) return false;
-            plans[at] <- make ConstructWordArray { length <- length; fill <- fill; words <- words; layout <- layout };
+            plans[at] <- make ConstructArray { length <- length; fill <- fill; words <- words; layout <- layout; packed_byte <- false };
             return true
         }};
         _ -> true
@@ -329,7 +329,7 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
                 case views[at] of {
                     ObjectScalarIndex { val target <-, val index <-, } -> {
                         if (facts[at].checks_array_bounds) {
-                            (plans[at] <- make IndexWordArray { array <- target; index <- index; words <- 1u64 }):void
+                            (plans[at] <- make IndexArray { array <- target; index <- index; words <- 1u64; packed_byte <- facts[target].array_scalar == scalar_u8() }):void
                         }
                     };
                     _ -> {}
@@ -408,19 +408,19 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
                 if (at == expression) {
                     words <- object_extent(element, layouts, interfaces, published);
                     if (words == 0u64) return at;
-                    (plans[at] <- make IndexWordArray { array <- array; index <- index; words <- words }):void
+                    (plans[at] <- make IndexArray { array <- array; index <- index; words <- words; packed_byte <- false }):void
                 }
             };
             IndexedAggregateLoan { val array <-, val index <-, val element <-, } -> {
                 words <- object_extent(element, layouts, interfaces, published);
                 if (words == 0u64) return at;
-                (plans[at] <- make IndexWordArray { array <- array; index <- index; words <- words }):void
+                (plans[at] <- make IndexArray { array <- array; index <- index; words <- words; packed_byte <- false }):void
             };
             IndexedAggregateDestination { val transfer <-, val input <-, val array <-, val index <-, val element <-, } -> {
                 words <- object_extent(element, layouts, interfaces, published);
                 recipe <- copy_layout(element, interfaces, local_types, prefixes, plans);
                 if (words == 0u64 || recipe == no_node() || transfer >= used || input >= transfer) return at;
-                plans[at] <- make IndexWordArray { array <- array; index <- index; words <- words };
+                plans[at] <- make IndexArray { array <- array; index <- index; words <- words; packed_byte <- false };
                 (plans[transfer] <- make ReplaceBits { destination <- at; input <- input; words <- words; layout <- recipe }):void
             };
             _ -> { return at }

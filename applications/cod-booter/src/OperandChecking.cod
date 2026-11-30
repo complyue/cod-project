@@ -164,7 +164,7 @@ using "./NativeDeclarations.cod" { prepared_workspace_loans, workspace_sum_outpu
 using "./NativeDeclarations.cod" SuppliedView {
     PreparedArrayLengthMethod, ImportedArrayLengthCall, ImportedSourceTextCall, ImportedTextWriterCall, BoundReferenceSymbol, PreparedTextInstallation,
     SuppliedArrayView, PreparedNativeLoanCall, PreparedNativeOperand, PreparedObjectAcquisition, BoundHandleLoan, NativeHereForward,
-    OrdinaryHereBody, OrdinaryHereReceiver, OrdinaryHereCall, OrdinaryHereArgument,
+    OrdinaryHereBody, OrdinaryHereReceiver, OrdinaryHereCall, OrdinaryHereArgument, PreparedObjectNativeHere,
     OrdinaryHereArrayReceiver,
     OrdinaryHereLabel, OrdinaryHereWrapper, OrdinaryHereInvocation,
     ObjectScalarIndex, ReadonlyByteRead, PreparedArrayConstruction, PreparedGenericConstruction, BoundGenericCall, ArraySlotFormal, IndexedArrayDestination,
@@ -186,6 +186,7 @@ export data OperandFact {
     loans_scoped_aggregate:bool,
     case_receipt:UInt64,
     checks_array_bounds:bool,
+    byte_place:bool,
     array_scalar:UInt8,
     array_element_module:UInt64,
     array_element_identity:UInt64,
@@ -388,6 +389,7 @@ func set_fact(facts:OperandFacts in F, at:UInt64, kind:UInt8, reception:UInt8,
     facts[at].loans_scoped_aggregate <- false;
     facts[at].case_receipt <- no_node();
     facts[at].checks_array_bounds <- false;
+    facts[at].byte_place <- false;
     facts[at].array_scalar <- 0u8;
     facts[at].array_element_module <- 0u64;
     facts[at].array_element_identity <- no_node();
@@ -412,6 +414,7 @@ func copy_fact(facts:OperandFacts in F, destination:UInt64, source:UInt64) -> vo
              facts[source].identity, facts[source].checked_exception);
     facts[destination].identity_module <- facts[source].identity_module;
     facts[destination].array_scalar <- facts[source].array_scalar;
+    facts[destination].byte_place <- facts[source].byte_place;
     facts[destination].array_element_module <- facts[source].array_element_module;
     facts[destination].array_element_identity <- facts[source].array_element_identity;
     facts[destination].case_receipt <- facts[source].case_receipt;
@@ -1197,6 +1200,7 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
     facts[at].identity_module <- facts[initializer].identity_module;
     facts[at].target_readonly <- if (type_name == no_node()) { (facts[initializer].target_readonly) } else { readonly };
     facts[at].reservation <- facts[initializer].reservation;
+    facts[at].byte_place <- facts[initializer].byte_place;
     facts[at].text_nul <- facts[initializer].text_nul;
     if (pointer) {
         facts[at].target_presence <- facts[initializer].target_presence;
@@ -1752,6 +1756,7 @@ func check_local_rebind(nodes:const ExprNodes in N, names:const NameBindings in 
     if (binds_local_storage(nodes, input) || facts[input].reservation != no_node() ||
         (facts[input].reception != borrowed_ref() && facts[input].reception != local_place()) ||
         !same_operand_type(facts, destination, input)) return wrong_operand_type();
+    if (facts[destination].byte_place != facts[input].byte_place) return unproved_operand();
     val owner_site <- facts[destination].owner;
     if (owner_site == no_node() || owner_site != facts[input].owner)
         return owner_conflict(nodes, owner_site, facts[input].owner);
@@ -1759,6 +1764,7 @@ func check_local_rebind(nodes:const ExprNodes in N, names:const NameBindings in 
         return expected_writable_place();
     set_fact(facts, at, facts[destination].kind, borrowed_ref(), owner_site, facts[destination].identity, 0u8);
     facts[at].identity_module <- facts[destination].identity_module;
+    facts[at].byte_place <- facts[destination].byte_place;
     (facts[at].target_readonly <- facts[destination].target_readonly):void;
     return 0u8
 }
@@ -1845,6 +1851,7 @@ func remember_transfer(facts:OperandFacts in F, at:UInt64, destination:UInt64) -
     facts[at].identity_module <- facts[destination].identity_module;
     facts[at].target_readonly <- 1u8;
     facts[at].reservation <- facts[destination].reservation;
+    facts[at].byte_place <- facts[destination].byte_place;
     return
 }
 
@@ -3069,6 +3076,23 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
                     if (facts[supplier].kind != source_handle_loan() || facts[supplier].owner != actual_owner)
                         return unproved_owner();
                     return remember_native_result(facts, at, links[at].value_kind, links[at].value_module, links[at].value_identity)
+                };
+                _ -> {}
+            }
+        };
+        if (!source_only && at < intrinsic (len)(views)) {
+            val problem <- 0u8;
+            case views[at] of {
+                PreparedObjectNativeHere { val supplier <-, val actual_owner <-, } -> {
+                    if (facts[supplier].kind == never_result()) {
+                        set_result(facts, at, never_result());
+                        return 0u8
+                    };
+                    if (facts[supplier].kind != source_handle_loan() || facts[supplier].owner != actual_owner)
+                        return unproved_owner();
+                    problem <- check_prepared_here_call(nodes, links, facts, at, used, revision);
+                    if (problem == 0u8) { (facts[at].here_owner <- actual_owner):void };
+                    return problem
                 };
                 _ -> {}
             }
@@ -5726,6 +5750,8 @@ func merge_arm_result(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UI
         if (scalar_kind(kind)) { set_bits_result(facts, at, arm); } else { set_result(facts, at, kind); };
         return 0u8;
     } else {};
+    val byte_place <- facts[arm].byte_place;
+    if (facts[at].byte_place != byte_place) return unproved_result_contract();
     val identity <- facts[at].identity;
     val owner_site <- facts[at].owner;
     if (owner_site == no_node() || facts[arm].owner == no_node()) return unproved_owner();
@@ -5740,6 +5766,7 @@ func merge_arm_result(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UI
     facts[at].identity_module <- facts[arm].identity_module;
     facts[at].target_readonly <- readonly;
     facts[at].reservation <- reservation;
+    facts[at].byte_place <- byte_place;
     if (present == facts[arm].target_presence) { (facts[at].target_presence <- present):void; } else {};
     if (selected == facts[arm].selection) { (facts[at].selection <- selected):void; } else {};
     return 0u8;
@@ -6080,6 +6107,7 @@ func prepare_reference_case(nodes:const ExprNodes in N, names:const NameBindings
         return owner_conflict(nodes, owner_site, names[receiver.owner_name].declaration);
     if (facts[subject].target_readonly != 0u8 && !receiver.readonly) return expected_writable_place();
     set_fact(facts, pattern, kind, borrowed_ref(), owner_site, 0u64, 0u8);
+    facts[pattern].byte_place <- facts[subject].byte_place;
     facts[pattern].target_readonly <- if (receiver.readonly) { 1u8 } else { 0u8 };
     return 0u8
 }
@@ -8397,11 +8425,16 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
         }
     };
     if (!source_only && at < intrinsic (len)(views)) {
+        val diagnostic <- 0u8;
         case views[at] of {
             ObjectScalarIndex { val target <-, val index <-, val writable <-, } -> {
-                if (facts[target].array_scalar != 0u8 || facts[target].kind == never_result())
-                    return check_slot_array_index(nodes, facts, at, target, index, writable);
-                return unsupported_transfer_signature()
+                if (facts[target].array_scalar == 0u8 && facts[target].kind != never_result())
+                    return unsupported_transfer_signature();
+                diagnostic <- check_slot_array_index(nodes, facts, at, target, index, writable);
+                if (diagnostic == 0u8) {
+                    (facts[at].byte_place <- writable && facts[at].kind == scalar_u8()):void
+                };
+                return diagnostic
             };
             _ -> {}
         }

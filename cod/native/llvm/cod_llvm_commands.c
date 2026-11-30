@@ -414,6 +414,19 @@ static inline bool cod_llvm_checked_arithmetic(cod_llvm_construction *state, cod
   return true;
 }
 
+static void cod_llvm_write_call_result(cod_llvm_construction *state, LLVMValueRef result,
+    uint64_t value_slot, uint64_t category_slot) {
+  LLVMBuilderRef builder = state->session->builder;
+  cod_llvm_write_word(state, value_slot, LLVMBuildExtractValue(builder, result, 0, ""));
+  for (unsigned field = 0; field < 3; ++field)
+    cod_llvm_write_word(state, category_slot + field, LLVMBuildExtractValue(builder, result, field + 1, ""));
+  if (state->owned_outcomes) {
+    LLVMValueRef owner = LLVMBuildExtractValue(builder, result, 4, "");
+    cod_llvm_write_word(state, COD_LLVM_CALL_EXCEPTION_OWNER,
+        LLVMBuildPtrToInt(builder, owner, state->word, ""));
+  }
+}
+
 static bool cod_llvm_invoke_words(cod_llvm_construction *state, cod_llvm_command command) {
   const size_t slots = state->units[state->unit_index].slots;
   if (command.b >= slots || command.c >= slots || slots - command.c < 3 ||
@@ -443,14 +456,7 @@ static bool cod_llvm_invoke_words(cod_llvm_construction *state, cod_llvm_command
   }
   LLVMValueRef result = LLVMBuildCall2(builder, type, function, state->arguments, count, "");
   state->argument_count = 0;
-  cod_llvm_write_word(state, command.b, LLVMBuildExtractValue(builder, result, 0, ""));
-  for (unsigned field = 0; field < 3; ++field)
-    cod_llvm_write_word(state, command.c + field, LLVMBuildExtractValue(builder, result, field + 1, ""));
-  if (state->owned_outcomes) {
-    LLVMValueRef owner = LLVMBuildExtractValue(builder, result, 4, "");
-    cod_llvm_write_word(state, COD_LLVM_CALL_EXCEPTION_OWNER,
-        LLVMBuildPtrToInt(builder, owner, state->word, ""));
-  }
+  cod_llvm_write_call_result(state, result, command.b, command.c);
   return true;
 }
 
@@ -544,6 +550,136 @@ static bool cod_llvm_invoke_native(cod_llvm_construction *state, cod_llvm_comman
   return true;
 }
 
+/* The generated adapter has already validated each provider view. Pass
+   a private bounded header over that original backing for this invocation. */
+static LLVMValueRef cod_llvm_native_here_bridge(cod_llvm_construction *state,
+    LLVMTypeRef frame, unsigned offers, LLVMTypeRef feedback, unsigned width) {
+  LLVMContextRef context = state->session->context;
+  LLVMModuleRef module = state->session->module;
+  LLVMBuilderRef builder = state->session->builder;
+  LLVMTypeRef status_type = LLVMInt32TypeInContext(context);
+  const LLVMTypeRef pointer = state->pointer;
+  char name[64];
+  snprintf(name, sizeof(name), "cod.native.here.%u.%u", offers, width);
+  LLVMValueRef shim = LLVMGetNamedFunction(module, name);
+  if (shim) return shim;
+  LLVMTypeRef parameters[] = {pointer, pointer, pointer};
+  shim = LLVMAddFunction(module, name, LLVMFunctionType(status_type, parameters, 3, false));
+  LLVMSetLinkage(shim, LLVMInternalLinkage);
+
+  LLVMBasicBlockRef caller = LLVMGetInsertBlock(builder);
+  LLVMPositionBuilderAtEnd(builder, LLVMAppendBasicBlockInContext(context, shim, "entry"));
+  LLVMValueRef saved = LLVMGetParam(shim, 0);
+  LLVMValueRef views = LLVMGetParam(shim, 1);
+  LLVMValueRef descriptor = LLVMBuildLoad2(builder, state->word,
+      LLVMBuildStructGEP2(builder, frame, saved, 0, ""), "");
+  LLVMValueRef entry = LLVMBuildLoad2(builder, state->word,
+      LLVMBuildIntToPtr(builder, descriptor, pointer, ""), "");
+  LLVMTypeRef native_fields[] = {pointer, state->word};
+  LLVMTypeRef loan_fields[] = {state->word, pointer};
+  LLVMTypeRef native_view = LLVMStructTypeInContext(context, native_fields, 2, false);
+  LLVMTypeRef loan_view = LLVMStructTypeInContext(context, loan_fields, 2, false);
+  state->arguments[0] = descriptor;
+  for (unsigned i = 0; i < offers; ++i) {
+    LLVMValueRef index = cod_llvm_word(state, i);
+    LLVMValueRef input = LLVMBuildGEP2(builder, native_view, views, &index, 1, "");
+    LLVMValueRef loan = LLVMBuildAlloca(builder, loan_view, "");
+    LLVMValueRef base = LLVMBuildLoad2(builder, pointer,
+        LLVMBuildStructGEP2(builder, native_view, input, 0, ""), "");
+    LLVMValueRef count = LLVMBuildLoad2(builder, state->word,
+        LLVMBuildStructGEP2(builder, native_view, input, 1, ""), "");
+    LLVMBuildStore(builder, count, LLVMBuildStructGEP2(builder, loan_view, loan, 0, ""));
+    LLVMBuildStore(builder, base, LLVMBuildStructGEP2(builder, loan_view, loan, 1, ""));
+    state->arguments[i + 1] = LLVMBuildPtrToInt(builder, loan, state->word, "");
+  }
+  LLVMTypeRef signature = LLVMFunctionType(state->result, state->word_parameters, offers + 1, false);
+  LLVMValueRef result = LLVMBuildCall2(builder, signature, LLVMBuildIntToPtr(builder, entry, pointer, ""),
+      state->arguments, offers + 1, "");
+  LLVMValueRef category = LLVMBuildExtractValue(builder, result, 1, "");
+  LLVMValueRef target = LLVMBuildExtractValue(builder, result, 3, "");
+  LLVMValueRef abrupt = LLVMBuildOr(builder, LLVMBuildIsNotNull(builder, category, ""),
+      LLVMBuildIsNotNull(builder, target, ""), "");
+  LLVMBasicBlockRef protected = LLVMAppendBasicBlockInContext(context, shim, "protected");
+  LLVMBasicBlockRef normal = LLVMAppendBasicBlockInContext(context, shim, "normal");
+  LLVMBuildCondBr(builder, abrupt, protected, normal);
+  LLVMPositionBuilderAtEnd(builder, protected);
+  LLVMBuildStore(builder, result, LLVMBuildStructGEP2(builder, frame, saved, 1, ""));
+  LLVMBuildRet(builder, LLVMConstInt(status_type, 1, false));
+  LLVMPositionBuilderAtEnd(builder, normal);
+  LLVMValueRef value = LLVMBuildExtractValue(builder, result, 0, "");
+  LLVMBuildStore(builder, LLVMBuildIntCast2(builder, value, feedback, false, ""), LLVMGetParam(shim, 2));
+  LLVMBuildRet(builder, LLVMConstNull(status_type));
+  LLVMPositionBuilderAtEnd(builder, caller);
+  return shim;
+}
+
+static bool cod_llvm_invoke_native_here(cod_llvm_construction *state, cod_llvm_command command) {
+  enum { call_category = 3, call_site = 4, step_protected = 1, step_invalid = 2 };
+  const size_t slots = state->units[state->unit_index].slots;
+  const uint64_t offers = command.d / 16, width = command.d % 16;
+  LLVMTypeRef feedback = cod_llvm_native_scalar(state, width);
+  if (!feedback || !offers || offers >= state->argument_capacity || command.b >= slots ||
+      command.c >= slots || state->argument_count != 1 || !state->native_arguments ||
+      state->native_parameters[0] != state->pointer) return false;
+  LLVMContextRef context = state->session->context;
+  LLVMBuilderRef builder = state->session->builder;
+  LLVMTypeRef status_type = LLVMInt32TypeInContext(context);
+  LLVMTypeRef parameters[] = {state->pointer, state->pointer, state->pointer, state->pointer, state->pointer};
+  LLVMValueRef adapter = cod_llvm_native_adapter(state, command.a, "_call", status_type, parameters, 5);
+  if (!adapter) return false;
+  LLVMTypeRef fields[] = {state->word, state->result};
+  LLVMTypeRef frame = LLVMStructTypeInContext(context, fields, 2, false);
+  LLVMValueRef handle = state->arguments[0];
+  LLVMValueRef shim = cod_llvm_native_here_bridge(state, frame, (unsigned)offers, feedback, (unsigned)width);
+  LLVMValueRef saved = cod_llvm_allocate_words(state, state->owned_outcomes ? 6 : 5);
+  LLVMBuildStore(builder, cod_llvm_read_word(state, command.c),
+      LLVMBuildStructGEP2(builder, frame, saved, 0, ""));
+  LLVMValueRef step = cod_llvm_allocate_words(state, 1);
+  LLVMBuildStore(builder, LLVMConstInt(status_type, step_invalid, false), step);
+  LLVMValueRef output = cod_llvm_allocate_words(state, 1);
+  LLVMValueRef arguments[] = {handle, shim, saved, step, output};
+  LLVMValueRef status = LLVMBuildCall2(builder, LLVMGlobalGetValueType(adapter), adapter, arguments, 5, "");
+  LLVMValueRef completion = LLVMBuildLoad2(builder, status_type, step, "");
+  state->argument_count = 0;
+  state->native_arguments = false;
+
+  LLVMBasicBlockRef protected = LLVMAppendBasicBlockInContext(context, state->current, "native.here.protected");
+  LLVMBasicBlockRef ordinary = LLVMAppendBasicBlockInContext(context, state->current, "native.here.ordinary");
+  LLVMBasicBlockRef normal = LLVMAppendBasicBlockInContext(context, state->current, "native.here.value");
+  LLVMBasicBlockRef invalid = LLVMAppendBasicBlockInContext(context, state->current, "native.here.invalid");
+  LLVMBasicBlockRef done = LLVMAppendBasicBlockInContext(context, state->current, "native.here.complete");
+  LLVMValueRef is_protected = LLVMBuildICmp(builder, LLVMIntEQ, completion,
+      LLVMConstInt(status_type, step_protected, false), "");
+  LLVMBuildCondBr(builder, is_protected, protected, ordinary);
+  LLVMPositionBuilderAtEnd(builder, protected);
+  LLVMValueRef protected_result = LLVMBuildLoad2(builder, state->result,
+      LLVMBuildStructGEP2(builder, frame, saved, 1, ""), "");
+  LLVMBuildBr(builder, done);
+
+  LLVMPositionBuilderAtEnd(builder, ordinary);
+  LLVMValueRef ready = LLVMBuildAnd(builder, LLVMBuildIsNull(builder, completion, ""),
+      LLVMBuildIsNull(builder, status, ""), "");
+  LLVMBuildCondBr(builder, ready, normal, invalid);
+  LLVMPositionBuilderAtEnd(builder, normal);
+  LLVMValueRef value = LLVMBuildLoad2(builder, feedback, output, "");
+  value = LLVMBuildIntCast2(builder, value, state->word, false, "");
+  LLVMValueRef normal_result = LLVMBuildInsertValue(builder, LLVMConstNull(state->result), value, 0, "");
+  LLVMBuildBr(builder, done);
+  LLVMPositionBuilderAtEnd(builder, invalid);
+  LLVMValueRef invalid_result = LLVMBuildInsertValue(builder, LLVMConstNull(state->result),
+      cod_llvm_word(state, COD_LLVM_INVALID_NATIVE_CATEGORY), 1, "");
+  invalid_result = LLVMBuildInsertValue(builder, invalid_result, cod_llvm_read_word(state, call_site), 2, "");
+  LLVMBuildBr(builder, done);
+
+  LLVMPositionBuilderAtEnd(builder, done);
+  LLVMValueRef result = LLVMBuildPhi(builder, state->result, "");
+  LLVMValueRef results[] = {protected_result, normal_result, invalid_result};
+  LLVMBasicBlockRef predecessors[] = {protected, normal, invalid};
+  LLVMAddIncoming(result, results, predecessors, 3);
+  cod_llvm_write_call_result(state, result, command.b, call_category);
+  return true;
+}
+
 static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_llvm_command command) {
   LLVMBuilderRef builder = state->session->builder;
   const uint64_t a = command.a, b = command.b, c = command.c, d = command.d;
@@ -552,7 +688,7 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
   if (state->argument_count) {
     if (state->native_arguments) {
       if (command.opcode != COD_LLVM_NATIVE_ARGUMENT && command.opcode != COD_LLVM_NATIVE_CALL &&
-          command.opcode != COD_LLVM_NATIVE_CONSTRUCT) return false;
+          command.opcode != COD_LLVM_NATIVE_CONSTRUCT && command.opcode != COD_LLVM_NATIVE_HERE_CALL) return false;
     } else if (command.opcode != COD_LLVM_ARGUMENT &&
                command.opcode != COD_LLVM_INVOKE && command.opcode != COD_LLVM_INVOKE_HERE) return false;
   }
@@ -626,6 +762,27 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
     case COD_LLVM_EXCEPTION_MOVE:
     case COD_LLVM_EXCEPTION_RELEASE:
       return cod_llvm_construct_exception(state, command);
+    case COD_LLVM_ADVANCE_BYTES: {
+      if (a >= slots || b >= slots || c >= slots || d) return false;
+      LLVMTypeRef byte = LLVMInt8TypeInContext(state->session->context);
+      LLVMValueRef index = cod_llvm_read_word(state, c);
+      LLVMValueRef address = LLVMBuildGEP2(builder, byte, cod_llvm_read_address(state, b), &index, 1, "");
+      cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, address, state->word, ""));
+      return true;
+    }
+    case COD_LLVM_LOAD_BYTE:
+    case COD_LLVM_STORE_BYTE: {
+      if (a >= slots || b >= slots || c || d) return false;
+      LLVMTypeRef byte = LLVMInt8TypeInContext(state->session->context);
+      if (command.opcode == COD_LLVM_LOAD_BYTE) {
+        LLVMValueRef value = LLVMBuildLoad2(builder, byte, cod_llvm_read_address(state, b), "");
+        cod_llvm_write_word(state, a, LLVMBuildZExt(builder, value, state->word, ""));
+      } else {
+        LLVMValueRef value = LLVMBuildTrunc(builder, cod_llvm_read_word(state, b), byte, "");
+        LLVMBuildStore(builder, value, cod_llvm_read_address(state, a));
+      }
+      return true;
+    }
     case COD_LLVM_ADVANCE_WORDS: {
       if (a >= slots || b >= slots || c >= slots || d == 0 || d > PTRDIFF_MAX / sizeof(uint64_t)) return false;
       LLVMValueRef base = cod_llvm_read_address(state, b);
@@ -750,6 +907,8 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
     case COD_LLVM_NATIVE_CALL:
     case COD_LLVM_NATIVE_CONSTRUCT:
       return cod_llvm_invoke_native(state, command);
+    case COD_LLVM_NATIVE_HERE_CALL:
+      return cod_llvm_invoke_native_here(state, command);
     case COD_LLVM_NATIVE_DESTROY: {
       if (b >= slots || c || d) return false;
       LLVMContextRef context = state->session->context;
@@ -838,6 +997,11 @@ static bool cod_llvm_measure_units(const cod_llvm_command_unit *units, size_t co
             ++arguments;
           }
           if (arguments > limits->arity) limits->arity = arguments;
+        } else if (command.opcode == COD_LLVM_NATIVE_HERE_CALL) {
+          const uint64_t offers = command.d / 16;
+          if (arguments != 1 || !offers || offers >= UINT_MAX || offers > unit->count) return false;
+          limits->native_calls = true;
+          if (offers + 1 > limits->arity) limits->arity = (unsigned)offers + 1;
         }
         arguments = 0;
       }
