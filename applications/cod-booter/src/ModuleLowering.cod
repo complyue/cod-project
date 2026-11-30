@@ -1680,6 +1680,9 @@ func lower_list(nodes:const ExprNodes in N, names:const NameBindings in B, links
             } else {};
         } else {
             lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, expression);
+            if (state.live && item == tail && destination != no_node() && immutable_text_kind(facts[item].kind)) {
+                emit(code, plan, copy_word(), destination, slot(expression))
+            }
         };
         item <- links[item].next;
     };
@@ -1690,7 +1693,8 @@ func prepare_result_arm(nodes:const ExprNodes in N, names:const NameBindings in 
                         plan:NativePlan in P, state:LoweringState in R,
                         arm:UInt64, at:UInt64, destination:UInt64, read_result:bool) -> bool
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
-    val used <- scalar_kind(facts[at].kind) && facts[at].discarded_result == 0u8;
+    val used <- (scalar_kind(facts[at].kind) || immutable_text_kind(facts[at].kind)) &&
+        facts[at].discarded_result == 0u8;
     val has_result <- used && scalar_kind(facts[arm].kind);
     ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node(); };
     ref cases = make CaseSites { subject <- no_node(); items <- no_node(); };
@@ -3173,7 +3177,9 @@ func lower_block_expression(nodes:const ExprNodes in N, names:const NameBindings
                              facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                              plan:NativePlan in P, state:LoweringState in R, at:UInt64, read_result:bool) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
-    val destination <- if (scalar_kind(facts[at].kind) && facts[at].discarded_result == 0u8) { slot(at) } else { no_node() };
+    val carries_result <- (scalar_kind(facts[at].kind) || immutable_text_kind(facts[at].kind)) &&
+        facts[at].discarded_result == 0u8;
+    val destination <- if (carries_result) { slot(at) } else { no_node() };
     lower_list(nodes, names, links, interfaces, facts, sites, code, plan, state, at, BlockSequence, destination, read_result);
 }
 

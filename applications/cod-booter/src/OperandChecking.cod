@@ -3454,7 +3454,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
         };
         expected <- links[argument].imported_kind;
         source_aggregate_loan <- expected == source_array_loan() || expected == source_product_loan() ||
-            (source_only && expected == source_builder_loan()) ||
+            expected == source_builder_loan() ||
             (expected == source_sum_target() && (!source_only || links[at].imported_array_read_completion != NoArrayRead));
         if (expected == source_handle_loan() || source_aggregate_loan) {
             if (checked_ref_argument(nodes, argument)) return wrong_operand_type();
@@ -3638,7 +3638,7 @@ func bind_imported_call(nodes:const ExprNodes in N, links:NameWork in L, contrac
         if (handles || array_loan || product_loan || sum_loan || builder_loan ||
             (source_declared_signature && kind == enum_type()) ||
             (!source_handles && !source_declared_signature &&
-                (kind == scalar_enum() || nominal_source_loan(kind)))) {
+                (kind == scalar_enum() || nominal_source_loan(kind) || kind == source_builder_loan()))) {
             links[argument].imported_type_module <- contracts[row].type_module;
             (links[argument].imported_type_identity <- contracts[row].type_identity):void
         };
@@ -5330,7 +5330,7 @@ func interface_parameter(nodes:const ExprNodes in N, facts:const OperandFacts in
         if (syntax.mode == ReferenceFormal) {
             if (kind == source_product_loan() ||
                 (kind == source_array_loan() && (!source_only || has_slot_array(facts, formal)))) return true;
-            if (!source_only && kind == source_sum_target()) return true;
+            if (!source_only && (kind == source_sum_target() || kind == source_builder_loan())) return true;
             if (kind == product_kind()) {
                 val type <- facts[formal].identity;
                 return facts[formal].identity_module == 0u64 && type < used &&
@@ -5680,7 +5680,7 @@ func publish_callable_parameter(nodes:const ExprNodes in N, links:const NameWork
     };
     val binder <- facts[formal].owner;
     if (row.value_kind == product_kind()) { (row.value_kind <- source_product_loan()):void };
-    if (nominal_source_loan(row.value_kind)) {
+    if (nominal_source_loan(row.value_kind) || row.value_kind == source_builder_loan()) {
         publish_nominal_identity(facts, formal, module_id, row);
         row.field_mode <- if (row.value_kind == source_handle_loan()) { HandleFormal } else {
             if (facts[formal].aliases_array_slot) { ReferenceSlotFormal } else { ReferenceFormal }
@@ -5802,7 +5802,7 @@ func static_string(facts:const OperandFacts in F, at:UInt64) -> bool where {cons
 # List entries carry the reached normal tail type. Explicit discard still
 # checks that type, without imposing a read of the tail's target.
 func check_sequence_item(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
-    entry:const SequenceEntry in E, source_only:bool) -> void
+    entry:const SequenceEntry in E) -> void
     where {const owner N, owner F, const owner E} {
     val previous <- entry.previous;
     if (previous != no_node() && facts[previous].kind == never_result()) {
@@ -5821,7 +5821,7 @@ func check_sequence_item(nodes:const ExprNodes in N, facts:OperandFacts in F, at
     };
     if (!binds_local_storage(nodes, expression)) {
         if (facts[at].arm_result != 0u8 &&
-            (scalar_kind(facts[expression].kind) || (source_only && static_string(facts, expression)))) {
+            (scalar_kind(facts[expression].kind) || static_string(facts, expression))) {
             copy_fact(facts, at, expression);
             return;
         } else {};
@@ -5898,30 +5898,28 @@ func merge_arm_result(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UI
 }
 
 func check_conditional(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
-    branch:const ConditionalSites in C, source_only:bool) -> UInt8
+    branch:const ConditionalSites in C) -> UInt8
     where {const owner N, owner F, const owner C} {
     val condition <- branch.test;
     if (facts[condition].kind == never_result()) { set_result(facts, at, never_result()); return 0u8; } else {};
     if (require_typed_bits(nodes, facts, condition, scalar_bool()) != 0u8) return expected_boolean_condition();
-    if (source_only) {
-        val yes <- branch.consequent;
-        val other <- branch.alternative;
-        val yes_text <- static_string(facts, yes);
-        val other_text <- static_string(facts, other);
-        if ((yes_text && (other_text || facts[other].kind == never_result())) ||
-            (other_text && facts[yes].kind == never_result())) {
-            if (facts[at].discarded_result == loop_discard() || facts[at].discarded_result == statement_guard_discard()) {
-                only_void(facts, at)
-            } else {
-                set_fact(facts, at, string_kind(), borrowed_ref(), static_text_owner(), 0u64, 0u8);
-                facts[at].target_readonly <- 1u8;
-                if (!yes_text || !other_text || facts[yes].text_nul == facts[other].text_nul) {
-                    (facts[at].text_nul <- if (yes_text) { (facts[yes].text_nul) } else { (facts[other].text_nul) }):void
-                }
-            };
-            return 0u8
-        }
-    };
+    val yes <- branch.consequent;
+    val other <- branch.alternative;
+    val yes_text <- static_string(facts, yes);
+    val other_text <- static_string(facts, other);
+    if ((yes_text && (other_text || facts[other].kind == never_result())) ||
+        (other_text && facts[yes].kind == never_result())) {
+        if (facts[at].discarded_result == loop_discard() || facts[at].discarded_result == statement_guard_discard()) {
+            only_void(facts, at)
+        } else {
+            set_fact(facts, at, string_kind(), borrowed_ref(), static_text_owner(), 0u64, 0u8);
+            facts[at].target_readonly <- 1u8;
+            if (!yes_text || !other_text || facts[yes].text_nul == facts[other].text_nul) {
+                (facts[at].text_nul <- if (yes_text) { (facts[yes].text_nul) } else { (facts[other].text_nul) }):void
+            }
+        };
+        return 0u8
+    }
     val diagnostic <- merge_arm_result(nodes, facts, at, branch.consequent, true);
     if (diagnostic != 0u8) return diagnostic;
     diagnostic <- merge_arm_result(nodes, facts, at, branch.alternative, true);
@@ -6585,7 +6583,7 @@ func check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
             } else {};
         };
         if (diagnostic != 0u8) return operand_problem(report, at, diagnostic);
-        check_sequence_item(nodes, facts, item, entry, false);
+        check_sequence_item(nodes, facts, item, entry);
         cursor <- item + 1u64;
         item <- links[item].next;
     };
@@ -9271,7 +9269,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     val sequence <- inspect_sequence_entry(nodes, revision, used, at, entry);
     if (sequence == InvalidSequence) return invalid_operand_tree();
     if (sequence == BlockSequence || sequence == ModuleSequence) {
-        check_sequence_item(nodes, facts, at, entry, source_only);
+        check_sequence_item(nodes, facts, at, entry);
         return 0u8;
     };
     ref caught = make CatchSites { name <- no_node(); annotation <- no_node(); readonly <- false; };
@@ -9327,7 +9325,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     if (inspect_protected(nodes, revision, used, at, protected))
         return check_try_result(nodes, links, facts, at, used, revision, protected);
     ref branches = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node(); };
-    if (inspect_conditional(nodes, revision, used, at, branches)) return check_conditional(nodes, facts, at, branches, source_only);
+    if (inspect_conditional(nodes, revision, used, at, branches)) return check_conditional(nodes, facts, at, branches);
     ref arm = make CaseArmSites { pattern <- no_node(); guard <- no_node(); body <- no_node(); arrow <- 0u64; };
     if (inspect_case_arm(nodes, revision, used, at, arm))
         return prepare_case_arm(nodes, names, links, facts, at, used, revision, arm);
