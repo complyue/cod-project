@@ -6256,7 +6256,7 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
     };
     for (at in 0u64 .. used) {
         if (inspect_signature(nodes, revision, used, at, clause) == OwningRegionResultClause &&
-            (emit_object || names[at].declaration >= used)) {
+            names[at].declaration >= used) {
             reject_declaration(report, at, unsupported_owning_region_result());
             return false;
         };

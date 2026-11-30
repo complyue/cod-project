@@ -737,6 +737,54 @@ static bool cod_llvm_invoke_native_here(cod_llvm_construction *state, cod_llvm_c
   return true;
 }
 
+static bool cod_llvm_construct_region(cod_llvm_construction *state, cod_llvm_command command) {
+  LLVMBuilderRef builder = state->session->builder;
+  const uint64_t a = command.a, b = command.b, c = command.c, d = command.d;
+  const size_t slots = state->units[state->unit_index].slots;
+  if (a >= slots) return false;
+  switch (command.opcode) {
+    case COD_LLVM_REGION_ACQUIRE: {
+      if (b >= slots || c || d) return false;
+      LLVMTypeRef types[] = {state->word};
+      LLVMValueRef args[] = {cod_llvm_read_word(state, b)};
+      LLVMValueRef owner = cod_llvm_runtime_call(state, "cod_lang_region_acquire", state->pointer, types, args, 1);
+      cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, owner, state->word, ""));
+      return true;
+    }
+    case COD_LLVM_REGION_RESERVE: {
+      if (b >= slots || c >= slots || !d || d > _Alignof(max_align_t) || (d & (d - 1))) return false;
+      LLVMTypeRef types[] = {state->pointer, state->word, state->word};
+      LLVMValueRef args[] = {
+        cod_llvm_read_address(state, b), cod_llvm_read_word(state, c), cod_llvm_word(state, d)
+      };
+      LLVMValueRef offset = cod_llvm_runtime_call(state, "cod_lang_region_reserve", state->word, types, args, 3);
+      cod_llvm_write_word(state, a, offset);
+      return true;
+    }
+    case COD_LLVM_REGION_ADDRESS: {
+      if (b >= slots || c >= slots || d >= slots) return false;
+      LLVMTypeRef types[] = {state->pointer, state->word, state->word};
+      LLVMValueRef args[] = {
+        cod_llvm_read_address(state, b), cod_llvm_read_word(state, c), cod_llvm_read_word(state, d)
+      };
+      LLVMValueRef address = cod_llvm_runtime_call(state, "cod_lang_region_address", state->pointer, types, args, 3);
+      cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, address, state->word, ""));
+      return true;
+    }
+    case COD_LLVM_REGION_RELEASE: {
+      if (b || c || d) return false;
+      LLVMTypeRef types[] = {state->pointer};
+      LLVMValueRef args[] = {cod_llvm_read_address(state, a)};
+      cod_llvm_write_word(state, a, cod_llvm_word(state, 0));
+      cod_llvm_runtime_call(state, "cod_lang_region_release",
+                            LLVMVoidTypeInContext(state->session->context), types, args, 1);
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
 static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_llvm_command command) {
   LLVMBuilderRef builder = state->session->builder;
   const uint64_t a = command.a, b = command.b, c = command.c, d = command.d;
@@ -820,6 +868,11 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
     case COD_LLVM_EXCEPTION_MOVE:
     case COD_LLVM_EXCEPTION_RELEASE:
       return cod_llvm_construct_exception(state, command);
+    case COD_LLVM_REGION_ACQUIRE:
+    case COD_LLVM_REGION_RESERVE:
+    case COD_LLVM_REGION_ADDRESS:
+    case COD_LLVM_REGION_RELEASE:
+      return cod_llvm_construct_region(state, command);
     case COD_LLVM_ADVANCE_BYTES: {
       if (a >= slots || b >= slots || c >= slots || d > PTRDIFF_MAX) return false;
       LLVMTypeRef byte = LLVMInt8TypeInContext(state->session->context);

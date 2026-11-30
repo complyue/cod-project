@@ -948,6 +948,11 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
                 region_capacity_identity(), 0u8, possible_failure());
         return 0u8
     };
+    if (region_holder_access(nodes, at) != NotRegionHolder) {
+        if (delayed || names[at].scope == no_node()) return unproved_deferred_error();
+        record_registration(sites, names[at].scope, at);
+        return 0u8
+    };
     val initializer_read <- at < intrinsic (len)(constructions) && (case constructions[at] of {
         ExceptionInitializerTargetRead -> true;
         _ -> false

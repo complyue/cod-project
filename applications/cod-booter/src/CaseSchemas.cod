@@ -8,7 +8,7 @@ using "./NativeDeclarations.cod" {
 using "./SourceStorage.cod" SourceBytes;
 using "./SourceAccess.cod" same_bytes;
 using "./ParserStorage.cod" {
-    AstSlot { Occupied }, ExprPayload { ArrayLength, Formal },
+    AstSlot { Occupied }, ExprPayload { ArrayLength, Formal, RegionDefinition },
     ExprNodes, no_node, checked_ref_argument, block_tail, ungrouped, binds_local_storage, syntax_first, syntax_past, DeclarationSites, inspect_declaration,
     SumArmSites, inspect_sum_arm, first_sequence_entry, FormalSites, inspect_formal, formal_binding_is_fixed,
     BindingSites, inspect_binding, DeclarationSyntax { ArrayTypeDeclaration, NativeRecord, NominalRecord, NominalSum, NamedRegion },
@@ -104,7 +104,7 @@ export data ConstructorCaseFact =
         field_count:UInt64, first_initializer:UInt64, last_initializer:UInt64,
     } |
     RegionLocalAcquisition { input:UInt64, schema:UInt64, } |
-    RegionRootField { owner_site:UInt64, value_type:DeclaredType, readonly:bool, } |
+    RegionRootField { owner_site:UInt64, field:UInt64, value_type:DeclaredType, readonly:bool, } |
     RegionFactory { schema:UInt64, name:UInt64, } |
     RegionFactoryCall { definition:UInt64, } |
     RegionFactoryCallee {} |
@@ -142,6 +142,7 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, work:const N
         if (case nodes[at] of {
             Occupied { val syntax <- node, } -> case syntax.payload of {
                 ArrayLength -> true;
+                RegionDefinition -> true;
                 Formal { val mode <-, } -> mode == ReferenceSlotFormal;
                 _ -> false
             };
@@ -2077,7 +2078,7 @@ func prepare_region_root_field(source:const SourceBytes in S, nodes:const ExprNo
         !(native_scalar(type.kind) || type.kind == enum_type() ||
           (type.kind == record_type() && case_bits_type(type, aggregate, interfaces, published))))
         return case_problem(report, selection.field, unsupported_bits_construction());
-    facts[at] <- make RegionRootField { owner_site <- holder; value_type <- type; readonly <- readonly };
+    facts[at] <- make RegionRootField { owner_site <- holder; field <- field; value_type <- type; readonly <- readonly };
     return true
 }
 

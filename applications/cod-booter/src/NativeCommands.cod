@@ -156,6 +156,10 @@ export func append_builder_piece() -> UInt8 { return 71u8 }
 export func text_slice() -> UInt8 { return 72u8 }
 export func reference_symbol_address() -> UInt8 { return 73u8 }
 export func array_data() -> UInt8 { return 74u8 }
+export func region_acquire() -> UInt8 { return 75u8 }
+export func region_reserve() -> UInt8 { return 76u8 }
+export func region_address() -> UInt8 { return 77u8 }
+export func region_release() -> UInt8 { return 78u8 }
 
 export func has_native_adapter_name(opcode:UInt8) -> bool {
     return opcode == native_call() || opcode == native_construct() || opcode == native_destroy() ||

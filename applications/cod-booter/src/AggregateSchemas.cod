@@ -136,7 +136,7 @@ func collect_schema_declarations(nodes:const ExprNodes in N, names:const NameBin
             declarations[at] <- make SchemaDeclaration {
                 kind <- if (shape == NamedRegion) { (RegionSchema:SchemaKind) } else { (SumSchema:SchemaKind) };
                 referent <- shape == NominalSum; entries <- sites.entries;
-                private_words <- shape == NominalSum && sites.parent_type == no_node()
+                private_words <- sites.parent_type == no_node()
             }
         } else {
             if ((shape == NominalRecord || shape == NativeRecord) &&

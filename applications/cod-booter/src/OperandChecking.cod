@@ -288,7 +288,7 @@ export func source_builder_loan() -> UInt8 { return 19u8 }
 export func independent_sum_bits() -> UInt8 { return 20u8 }
 export func independent_product_bits() -> UInt8 { return 21u8 }
 func generic_member_loan() -> UInt8 { return 22u8 }
-func owned_region_value() -> UInt8 { return 23u8 }
+export func owned_region_value() -> UInt8 { return 23u8 }
 func unproved_generic_body() -> UInt8 { return 167u8 }
 
 func nominal_source_loan(kind:UInt8) -> bool {
@@ -912,7 +912,7 @@ func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBinding
             };
         };
         if (shape == OwningRegionResultClause) {
-            if (!source_only || definition >= intrinsic (len)(cases)) {
+            if (definition >= intrinsic (len)(cases)) {
                 report.node <- clause;
                 report.diagnostic <- unproved_result_contract();
                 return
@@ -8404,11 +8404,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 val schema <-, val capacity <-, val count <- field_count,
                 val begin <- first_initializer, val last <- last_initializer,
             } -> {
-                if (!source_only) return unsupported_named_region();
                 return check_region_initialization(nodes, facts, links, cases, at, used, schema, capacity, count, begin, last)
             };
             RegionLocalAcquisition { val input <-, val schema <-, } -> {
-                if (!source_only || input >= at) return unsupported_named_region();
+                if (input >= at) return unsupported_named_region();
                 if (facts[input].kind == never_result()) {
                     set_result(facts, at, never_result());
                     return 0u8
@@ -8419,12 +8418,11 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 return 0u8
             };
             RegionRootField { val owner_site <-, val type <- value_type, val readonly <-, } -> {
-                if (!source_only) return unsupported_named_region();
                 return check_region_root_field(nodes, facts, at, owner_site, type, readonly)
             };
             RegionFactoryCallee -> { return 0u8 };
             RegionFactoryCall { val definition <-, } -> {
-                if (!source_only || definition >= used || facts[definition].kind != owned_region_value())
+                if (definition >= used || facts[definition].kind != owned_region_value())
                     return unproved_result_contract();
                 set_fact(facts, at, owned_region_value(), 0u8, no_node(), facts[definition].identity, 0u8);
                 facts[at].call_definition <- definition;

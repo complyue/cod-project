@@ -7,7 +7,7 @@ using "./ModuleExportStorage.cod" {
     InterfacePayload { ConstructorField }
 };
 using "./DeclarationTypes.cod" DeclaredType;
-using "./NameResolution.cod" { NameWork, record_type };
+using "./NameResolution.cod" { NameWork, record_type, named_region_schema };
 using "./NativeDeclarations.cod" { SuppliedViews, SuppliedView { PreparedArrayConstruction, ObjectScalarIndex }, ArraySlotElement { ProductArrayElement, SumArrayElement, ByteArrayElement } };
 using "./OperandChecking.cod" { OperandFacts, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits };
 using "./CaseSchemas.cod" {
@@ -16,13 +16,17 @@ using "./CaseSchemas.cod" {
         CaseFieldReceipt, LexicalSumReference, ConstructedProductReference, LexicalBitsArray,
         FreshSumArgument, FreshSumInvocation, ImportedFreshSumInvocation, BitsConstruction, BitsFieldInitializer, InlineProductField,
         IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation,
-        CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject, LexicalSumRebind
+        CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject, LexicalSumRebind,
+        DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField, RegionFactory, RegionFactoryCall, RegionFactoryCallee
     }
 };
 
 export data ObjectAggregateOperation =
     NoObjectAggregateOperation {} |
     ConstructBits { words:UInt64, tag:UInt64, first:UInt64, } |
+    AcquireRegion { capacity:UInt64, words:UInt64, first:UInt64, } |
+    BindRegion { input:UInt64, } |
+    ProjectRegionRoot { owner_site:UInt64, offset:UInt64, words:UInt64, } |
     InitializeBitsField { operand:UInt64, offset:UInt64, layout:UInt64, next:UInt64, } |
     ReceiveBitsFields { first:UInt64, } |
     ReceiveBitsField { offset:UInt64, words:UInt64, layout:UInt64, next:UInt64, } |
@@ -243,11 +247,13 @@ func complete_copy_layout(kind:UInt8, module:UInt64, declaration:UInt64, table:c
 func prepare_construction(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
     facts:const OperandFacts in F, layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I,
     local_types:const ModuleInterfaces in T, prefixes:const LayoutPrefixes in B, plans:ObjectAggregateSites in P,
-    at:UInt64, type:const DeclaredType in D, tag:UInt64, first:UInt64, last:UInt64) -> UInt64
+    at:UInt64, type:const DeclaredType in D, tag:UInt64, first:UInt64, last:UInt64, capacity:UInt64) -> UInt64
     where {const owner C, const owner N, const owner F, const owner L, const owner I,
         const owner T, const owner B, owner P, const owner D} {
     val words <- object_extent(type, layouts, interfaces, prefixes.imported);
-    if (words == 0u64 || (type.kind == sum_type() && tag == no_node())) return at;
+    if ((words == 0u64 && type.kind != named_region_schema()) ||
+        words > 1152921504606846975u64 ||
+        (type.kind == sum_type() && tag == no_node())) return at;
     val site <- first;
     val offset <- no_node();
     val nested <- no_node();
@@ -255,7 +261,11 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
     val single_word <- false;
     for (unused in 0u64 .. at + 1u64) {
         if (site == no_node()) {
-            plans[at] <- make ConstructBits { words <- words; tag <- tag; first <- first };
+            if (capacity == no_node()) {
+                (plans[at] <- make ConstructBits { words <- words; tag <- tag; first <- first }):void
+            } else {
+                (plans[at] <- make AcquireRegion { capacity <- capacity; words <- words; first <- first }):void
+            };
             return no_node()
         };
         if (site >= at) return at;
@@ -382,6 +392,7 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
     val recipe <- no_node();
     val native <- no_node();
     val physical <- no_node();
+    ref root_type = make DeclaredType { kind <- named_region_schema(); defining_module <- 0u64; identity <- no_node() };
     for (back in 0u64 .. used) {
         at <- used - back - 1u64;
         if (!prepare_array_allocation(views, layouts, interfaces, local_types, prefixes, c_layouts, plans,
@@ -422,9 +433,30 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
             };
             BitsConstruction { val type <- value_type, val tag <-, val first <- first_initializer, val last <- last_initializer, } -> {
                 problem <- prepare_construction(cases, links, facts, layouts, interfaces, local_types,
-                    prefixes, plans, at, type, tag, first, last);
+                    prefixes, plans, at, type, tag, first, last, no_node());
                 if (problem != no_node()) return problem
             };
+            DirectRegionAcquisition {
+                val schema <-, val capacity <-, val first <- first_initializer, val last <- last_initializer,
+            } -> {
+                root_type.identity <- schema;
+                problem <- prepare_construction(cases, links, facts, layouts, interfaces, local_types,
+                    prefixes, plans, at, root_type, no_node(), first, last, capacity);
+                if (problem != no_node()) return problem
+            };
+            RegionLocalAcquisition { val input <-, } -> {
+                (plans[at] <- make BindRegion { input <- input }):void
+            };
+            RegionRootField { val owner_site <-, val field <-, } -> {
+                offset <- field_word_offset(0u64, field, layouts, interfaces, published, false);
+                if (offset == no_node()) return at;
+                (plans[at] <- make ProjectRegionRoot {
+                    owner_site <- owner_site; offset <- offset; words <- layouts[field].words
+                }):void
+            };
+            RegionFactory -> {};
+            RegionFactoryCall -> {};
+            RegionFactoryCallee -> {};
             CaseSumReceipt -> {};
             ReceiptCaseSubject -> {};
             CaseFieldReceipt { val pattern <-, val field <-, val type <- value_type, } -> {

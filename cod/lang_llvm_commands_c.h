@@ -31,7 +31,8 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_U32_ADD, COD_LLVM_U32_SUBTRACT, COD_LLVM_U32_MULTIPLY,
   COD_LLVM_U32_DIVIDE, COD_LLVM_U32_REMAINDER,
   COD_LLVM_BUILDER_CREATE, COD_LLVM_BUILDER_APPEND, COD_LLVM_TEXT_SLICE,
-  COD_LLVM_REFERENCE_SYMBOL_ADDRESS, COD_LLVM_ARRAY_DATA
+  COD_LLVM_REFERENCE_SYMBOL_ADDRESS, COD_LLVM_ARRAY_DATA,
+  COD_LLVM_REGION_ACQUIRE, COD_LLVM_REGION_RESERVE, COD_LLVM_REGION_ADDRESS, COD_LLVM_REGION_RELEASE
 } cod_llvm_command_kind;
 
 /* TEXT_ALLOCATE.d selects the input layout (0 for String, 1 for builder).
@@ -46,6 +47,11 @@ typedef enum cod_llvm_command_kind {
    to slot a. The header holds count and the aligned offset of inline elements.
    A zero offset selects the original data pointer in the third word of a
    synchronous foreign view. */
+
+/* REGION_ACQUIRE reads capacity in b and writes a controller in a.
+   REGION_RESERVE reads controller b and extent c with alignment d.
+   REGION_ADDRESS resolves offset c and extent d against controller b.
+   REGION_RELEASE empties the owning slot a before releasing its controller. */
 
 /* REFERENCE_SYMBOL_ADDRESS writes the address of a private zero-initialized
    TLS pair to slot a. The defining module (b) and declaration (c) identify

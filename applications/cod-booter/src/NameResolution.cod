@@ -1793,7 +1793,7 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
     val owner_name <- construction.placement;
     if (owner_name != no_node()) {
         resolve_owner(source, nodes, bindings, work, state, owner_name, state.used,
-            state.source_only && (array_initializer || (record_initializer && shape == BracedConstruction)));
+            array_initializer || (record_initializer && shape == BracedConstruction));
         if (state.diagnostic != 0u8) return;
     } else {};
     if (shape == PositionalConstruction || text_initializer || builder_initializer) {
@@ -2357,26 +2357,24 @@ func resolve_return_operand(source:const SourceBytes in S, nodes:const ExprNodes
     work:NameWork in W, state:NameState in R, operand:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
     val previous_input <- state.inline_field_input;
-    if (state.source_only) {
-        ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
-        if (inspect_callable(nodes, state.syntax_revision, state.syntax_used, state.scope_node, callable) == ModuleCallable) {
-            if (bindings[callable.signature].declaration == state.scope_node) {
-                ref result = make SignatureSites {
-                    previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
-                };
-                ref acquisition = make RegionConstructionSites {
-                    schema <- no_node(); capacity <- no_node(); initializers <- no_node(); capacity_at <- 0u64;
-                };
-                if (inspect_signature(nodes, state.syntax_revision, state.syntax_used, callable.signature, result) == OwningRegionResultClause &&
-                    inspect_region_construction(nodes, state.syntax_revision, state.syntax_used, operand, acquisition)) {
-                    resolve_region_acquisition(source, nodes, bindings, work, state, operand, result.annotation, acquisition);
-                    return
-                }
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
+    if (inspect_callable(nodes, state.syntax_revision, state.syntax_used, state.scope_node, callable) == ModuleCallable) {
+        if (bindings[callable.signature].declaration == state.scope_node) {
+            ref result = make SignatureSites {
+                previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
             };
-            if (!callable.function_form &&
-                local_sum_value_type(nodes, bindings, callable.signature, state.syntax_revision, state.syntax_used) != no_node()) {
-                (state.inline_field_input <- operand):void
+            ref acquisition = make RegionConstructionSites {
+                schema <- no_node(); capacity <- no_node(); initializers <- no_node(); capacity_at <- 0u64;
+            };
+            if (inspect_signature(nodes, state.syntax_revision, state.syntax_used, callable.signature, result) == OwningRegionResultClause &&
+                inspect_region_construction(nodes, state.syntax_revision, state.syntax_used, operand, acquisition)) {
+                resolve_region_acquisition(source, nodes, bindings, work, state, operand, result.annotation, acquisition);
+                return
             }
+        };
+        if (state.source_only && !callable.function_form &&
+            local_sum_value_type(nodes, bindings, callable.signature, state.syntax_revision, state.syntax_used) != no_node()) {
+            (state.inline_field_input <- operand):void
         }
     };
     resolve_expression(source, nodes, bindings, work, state, operand);
@@ -2517,7 +2515,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                         reject_name(state, at, invalid_module_tree());
                         return;
                     };
-                    if (state.source_only && name_syntax(nodes, at, target.index) == OrdinaryName) {
+                    if (name_syntax(nodes, at, target.index) == OrdinaryName) {
                         bindings[target.index].scope <- state.scope_node;
                         bindings[target.index].finalizer <- state.finalizer;
                         work[target.index].effect_prefix <- state.effect_prefix;
@@ -3469,7 +3467,7 @@ func bind_private_region_result(source:const SourceBytes in S, nodes:const ExprN
     val definition <- state.scope_node;
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     ref parameter = make UInt64 { no_node() };
-    if (!state.source_only || signature.annotation == no_node() || signature.readonly ||
+    if (signature.annotation == no_node() || signature.readonly ||
         inspect_callable(nodes, state.syntax_revision, state.syntax_used, definition, callable) != ModuleCallable ||
         !callable.function_form || callable.signature != clause ||
         bindings[definition].declaration != definition || work[definition].next_method != no_node() ||
