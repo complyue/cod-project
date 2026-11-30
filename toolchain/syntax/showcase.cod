@@ -55,7 +55,7 @@ func Accepted(raw:UInt64) {
 }
 
 ref receipt = make Accepted(42u64)
-val accepted <- receipt isa Accepted
+val accepted <- receipt isa Accepted;
 
 """Returns the matching receipt ID for [Receipt](Receipt)."""
 func checked_id(ptr r:const Receipt in O, limit:UInt64) -> UInt64 where {const owner O} {
@@ -251,6 +251,9 @@ proc pipeline(here src() yields UInt64) {
 
 ref builder = "Total: " ++ price
 ref retained = make String(builder) in arena
+val greeting <- "Hello\n\u{1F680}"
+val template <- """A literal can contain #, //, and an unmatched }.
+Neither line is CoD code."""
 
 # Deferred fraction syntax, included for token highlighting.
 val fraction:Int64/Int32 <- 1 // 3
@@ -258,6 +261,7 @@ val fraction:Int64/Int32 <- 1 // 3
 # 10 — Range values, slice selectors and mirrored patterns
 
 val odd:Range <- 1 ..= 5 by 2
+val inner <- lo + 1 .. hi - 1 by stride_size * 2
 for (i in odd) { use(i) }
 val reverse <- values[.. by -1]
 val tail <- values[lo .., column]
@@ -271,6 +275,7 @@ func select(s:const Slice in O) -> Int64 where {const owner O} {
         (..)                         -> whole_axis();
         (.. by val d:Int64) | d == -1 -> reverse_axis();
         (val lo .. by _)             -> from_index(lo);
+        (..= val hi:Int64 by val d)  -> through_stride(axis, hi, d);
         (..= val hi)                 -> through_index(hi);
         _                            -> other_slice(s)
     }
@@ -284,3 +289,29 @@ func stride_code(s:const Slice in O) -> Int64 where {const owner O} of {
     ((.. by _))           => 2;
     (_)                   => 3
 }
+
+# 11 — Generic types, native resources and operation heads
+
+export data Link[T] { item:T, ptr next:Link[T], }
+func retain(link:Link[T] in O) -> ref Link[T] in O where {T, const owner O} { link }
+array Rows[Row]:RowValue
+type PublicError = InternalError
+
+export handle type PathOwner;
+export handle type Path in PathOwner;
+proc inspect_path(handle owner_path:PathOwner) {
+    handle path:Path = make handle Path() in owner_path
+    read_path(path)
+}
+
+# Assume Dense and its storage are provided by the containing module.
+func const Dense.([])(i:Int64) -> Int64 { self.items[i] }
+proc Dense.([]<-)(value:Int64, i:Int64) { self.items[i] <- value }
+
+# The first => belongs to a method list; the last belongs to a callback.
+const val unspecified:UInt8 <- 0u8
+func score(n:UInt8) -> UInt8 of {
+    (=unspecified) => 0u8;
+    (_) => 1u8
+}
+val inline_result <- use_second(first, () => {{ return 7 }} -> second);

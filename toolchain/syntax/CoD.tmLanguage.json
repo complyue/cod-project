@@ -110,9 +110,11 @@
       ]
     },
     "primitive-types": { "match": "\\b(?:Int64|UInt8|UInt32|UInt64|Float32|Float64|bool|void)\\b", "name": "storage.type.primitive.cod" },
+    "builtin-text-types": { "match": "\\b(?:String|CString)\\b", "name": "support.type.builtin.cod" },
     "type-name": {
       "patterns": [
         { "include": "#primitive-types" },
+        { "include": "#builtin-text-types" },
         { "match": "\\b[A-Za-z_][A-Za-z_0-9]*\\b", "name": "entity.name.type.cod" }
       ]
     },
