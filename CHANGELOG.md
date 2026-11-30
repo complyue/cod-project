@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Activate eligible entry procedure families from default TLS
+
+<a id="h-entry-procedure-defaults-20261130"></a>
+**H-ENTRY-PROCEDURE-DEFAULTS-20261130.** The project user confirmed that a missing capture in default TLS skips automatic installation while `using` and `import` proceed normally. The command entry’s final selected family, including its extensions, becomes a default handler before initialization when its whole capture is available. A fresh go process uses its own initial TLS. Explicit later activation retains ordinary capture and restoration. This supersedes the [previous explicit-installation requirement](https://github.com/complyue/cod-project/blob/2d8947b30674d113e2251b228d676afa0998f21e/design/AheadOfTimeExecutionPreparation.md#entry-installation-and-unused-dependency-code). H-379/H-380’s limits on cancellation of dependency writes and intrinsic reuse’s fixed field policy continue. [Confirmed design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) · [Contract and examples](design/AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults) · [Authority and lineage](design/DesignAuthorityRegistry.md#d-21-entry-defaults)
+
 ## 2026-11-30 — Lower direct owning LLVM session effects and native text arguments
 
 <a id="k-booter-object-native-session-effect-20261130"></a>
