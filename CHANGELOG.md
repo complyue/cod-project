@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Lower stored product loans and writable imported workspace projections
+
+<a id="k-booter-object-stored-product-and-workspace-projection-20261130"></a>
+**K-BOOTER-OBJECT-STORED-PRODUCT-AND-WORKSPACE-PROJECTION-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/b0e302113052c5ec850bbd51ea38aa46362c9ad7) lowers a fixed readonly stored reference to an ordinary finite-bits product using its checked field offset, referent extent and actual owner. A linked client of the real imported `ObjectPrefixes` type prints 1234, 9876 and 1734 with two selected targets and a write through the original target. This client uses the larger diagnostic graph reservation. A separate linked client calls the real `plan_module_source` by rename with `workspaces[index].plan.source`, observes 348 after the write and 11 when the index fails before entry, and checks the adjacent record. Both source commands accept the local stored-reference control and the imported planner client. Owner mismatch and a readonly inline field reject with the previous objects intact. The enlarged self-object probe passes both operand stops and preserves its output at `ModuleGraph.cod:2209:22`, where completion checking rejects the ref-var call from the `with_source` body.
+
 ## 2026-11-30 — Lower private recursive scoped handlers in the object command
 
 <a id="k-booter-object-scoped-visit-handler-20261130"></a>
