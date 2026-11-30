@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Lower lexical procedures that borrow a handle formal
+
+<a id="k-booter-object-lexical-handle-capture-20261130"></a>
+**K-BOOTER-OBJECT-LEXICAL-HANDLE-CAPTURE-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/0b8c592ff5258c6201b7ead16f650aba7832f113) lowers the direct lexical procedure profile used by `ObjectCompiler.write_object` for `report_failure`. Each call supplies the existing handle pair from the defining activation after written argument preparation. The linked recursive control observes 17, 29 and 17 and returns 172917. Its failing later argument never reaches the native operation. Both source commands accept the control. A capture of an unsupported local scalar keeps the preceding object intact. Full self-object emission still needs the object writer's native array and remaining call profiles. [Lexical helper](applications/cod-booter/docs/ModuleGraph.md#checking-the-object-writers-lexical-helper)
+
 ## 2026-11-30 — Activate eligible entry procedure families from default TLS
 
 <a id="h-entry-procedure-defaults-20261130"></a>
