@@ -244,6 +244,12 @@ ForInvoice<Consumer> ≡ Consumer<Invoice>
 
 用一个单样本 t 检验打通 CoD 调用 Rmath 的浮点结果，再让另一个智能体移植按列计算的距离矩阵，观察数组 API 还需要多少适配和人工纠正。对于 Julia 和 CoD 都用得上的操作，优先研究在 CoD 本身采用一致语义。首例是显式 `x : f64`：用不能精确表示的整数区分舍入结果，并单独决定精度警告。矩阵按列遍历、视图写回和底层存储的实际 owner 则决定数组包能复用到什么程度。[预研 WIP 与对照用例](../design/JuliaPackagePortability.md) · [现有数值转换契约](../design/ScalarUnitsAndIndexTypes.md#explicit-numeric-conversion-and-loss-warnings)
 
+<a id="bui-bokeh-portability"></a>
+
+## 10. 将 BUI 和 Bokeh 的 WebGL 绘制能力移植到 CoD
+
+与 `julia.cod` 并列预研。用 `BUI.cod` 承载原生窗口、输入和有序绘制，在其上用纯 CoD 实现 `Bokeh.cod` 的数据源、坐标映射、图元和交互。先让两个视图共享数据源，验证框选后两图都选中原表的同一行。再用一条半透明折线检验绘制语义。BUI 在软件光栅与无窗口 OpenGL 上均把重叠接头从 128 画到 192，这个差异可以用来判断现有网格是否足够，或是否需要覆盖率合成。物理 GPU 上的性能和 Bokeh 参考图仍待验证。[预研、实测与对照用例](../design/BUIAndBokehPortability.md)
+
 ## 生产阶段的包管理
 
 生产包中的 C、C++ 和目标汇编（`.s`、`.S`）由 `cod` 或 `cfe` 使用 [`codup` 配套工具链](../applications/cod-booter/docs/CompilerPipeline.md#codup-toolchain-for-native-packages)构建。宿主工具随版本安装，交叉目标可另装对应的 [sysroot 和运行库](../applications/cod-booter/docs/CompilerPipeline.md#host-tools-and-target-sysroots)。包管理留给未来的 `e-wrks/cod`。重启讨论时，从一个需要获取、选择版本和复现依赖的实际项目出发。旧 `codp` 的命令和 YAML 格式仅作历史参考。当前 seed 与 booter 使用[手工准备的项目目录](../design/CodProjectStructureAndPkgMgmt.md#directory-layout)。
