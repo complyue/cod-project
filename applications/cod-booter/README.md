@@ -806,6 +806,23 @@ The object command also supports ordinary `UInt32` values in locals, comparisons
 
 The checked readonly byte-reader contract carries possible fatal arithmetic separately from bounds failure. The linked decimal parser preserves the written width, magnitude and sign and reports an out-of-range literal before publishing a node. Both source routes check the indexed-token arguments in the unchanged calls to `integer_width` and `parse_integer_magnitude`.
 
+### Lexical text builders in objects
+
+The object command supports empty construction of a builder with the standard
+`Utf8BuilderStorage` marker, including a renamed type import. Fixed local
+callables can borrow a builder. Explicit `append_utf8` calls use the checked
+nominal identity, actual owner and target access. `make String(builder)`
+takes an immutable snapshot. LLVM uses
+the same runtime as the seed for lexical cleanup, appending either a String
+or another builder, and copying the current bytes into the snapshot.
+
+The linked builder control checks UTF-8 and NUL bytes, self-append, a
+snapshot that survives later appends, and a failed growth followed by
+continued use of the earlier prefix. Both builder buffers are released
+after the normal and recovered runs. Imported builder methods still require
+a supported object-call signature. Object compilation of the full
+`string.cod` library stops at its generic concatenation signature.
+
 ### Imported parser recovery
 
 Both source commands check the unchanged calls to `recover_syntax` and `recover_syntax_until`. The completed parser contract carries the readonly token array, the writable syntax array and initialized result record, and the independent value inputs. `recover_syntax` also receives the readonly source bytes. A by-value recovery role keeps the canonical identity of its enum. The call evaluates operands in written order, and a failed operand prevents entry.

@@ -709,7 +709,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, fac
         if (form != ReferenceFormal && form != PointerFormal && !place && !slot)
             return unproved_operand();
         val target <- binding.target_type;
-        val builder <- source_only && is_lexical_builder(nodes, names, target, revision, used);
+        val builder <- is_lexical_builder(nodes, names, target, revision, used);
         if (builder && form != ReferenceFormal) return unproved_operand();
         val imported_enum <- if (form == ReferenceFormal) {
             imported_enum_selection(names, selected, target)
@@ -1060,7 +1060,7 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
     val pointer <- local.mode == PointerLocal;
     if (value_binding && binding.owner_name != no_node()) return unproved_operand();
     val required_owner <- if (binding.owner_name == no_node()) { no_node() } else { (names[binding.owner_name].declaration) };
-    if (source_only && facts[initializer].kind == source_builder_loan()) {
+    if (facts[initializer].kind == source_builder_loan()) {
         if (local.mode != ReferenceLocal) return unsupported_text_operation();
         val actual <- facts[initializer].owner;
         if (required_owner != no_node() && actual != required_owner)
@@ -2362,7 +2362,7 @@ func check_builder_output(nodes:const ExprNodes in N, facts:const OperandFacts i
 func check_text_intrinsic(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, facts:OperandFacts in F,
                           at:UInt64, arguments:UInt64, intrinsic_kind:UInt8, used:UInt64, revision:UInt64, source_only:bool) -> UInt8
     where {const owner N, const owner B, const owner L, owner F} {
-    val append <- source_only && intrinsic_kind == builder_append_export();
+    val append <- intrinsic_kind == builder_append_export();
     val slice <- source_only && intrinsic_kind == text_slice_export();
     if (!append && !slice && intrinsic_kind != text_size_export() && intrinsic_kind != text_byte_export())
         return unproved_call_target();
@@ -8675,7 +8675,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             if (shape != PositionalConstruction) return unsupported_text_operation();
             return check_text_construction(nodes, names, facts, at, used, revision, construction);
         };
-        if (source_only && construction.requested < used &&
+        if (construction.requested < used &&
             is_lexical_builder(nodes, names, construction.requested, revision, used)) {
             if (shape != PositionalConstruction) return unsupported_text_operation();
             return check_empty_builder(names, selected, facts, at, construction);

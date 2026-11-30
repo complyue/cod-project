@@ -865,12 +865,36 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       return true;
     }
     case COD_LLVM_TEXT_ALLOCATE: {
-      if (a >= slots || b >= slots || c >= slots) return false;
+      if (a >= slots || b >= slots || c >= slots || d > 1) return false;
       cod_llvm_supply_exception_site(state);
       LLVMTypeRef types[] = {state->pointer, state->pointer};
       LLVMValueRef args[] = {cod_llvm_read_address(state, c), cod_llvm_read_address(state, b)};
-      LLVMValueRef text = cod_llvm_runtime_call(state, "cod_lang_lexical_text_create", state->pointer, types, args, 2);
+      const char *name = d ? "cod_lang_lexical_builder_finish" : "cod_lang_lexical_text_create";
+      LLVMValueRef text = cod_llvm_runtime_call(state, name, state->pointer, types, args, 2);
       cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, text, state->word, ""));
+      return true;
+    }
+    case COD_LLVM_BUILDER_CREATE: {
+      if (a >= slots || b >= slots) return false;
+      cod_llvm_supply_exception_site(state);
+      LLVMTypeRef integer = LLVMInt32TypeInContext(state->session->context);
+      LLVMTypeRef types[] = {state->pointer, state->pointer, state->pointer, integer};
+      LLVMValueRef args[] = {
+        cod_llvm_read_address(state, b), LLVMConstNull(state->pointer), LLVMConstNull(state->pointer), LLVMConstNull(integer)
+      };
+      LLVMValueRef target = cod_llvm_runtime_call(state, "cod_lang_lexical_builder_create", state->pointer, types, args, 4);
+      cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, target, state->word, ""));
+      return true;
+    }
+    case COD_LLVM_BUILDER_APPEND: {
+      if (a >= slots || b >= slots || c >= slots || d > 1) return false;
+      cod_llvm_supply_exception_site(state);
+      LLVMTypeRef integer = LLVMInt32TypeInContext(state->session->context);
+      LLVMTypeRef types[] = {state->pointer, state->pointer};
+      LLVMValueRef args[] = {cod_llvm_read_address(state, b), cod_llvm_read_address(state, c)};
+      const char *name = d ? "cod_lang_builder_append_builder" : "cod_lang_builder_append_text";
+      LLVMValueRef status = cod_llvm_runtime_call(state, name, integer, types, args, 2);
+      cod_llvm_write_word(state, a, LLVMBuildZExt(builder, status, state->word, ""));
       return true;
     }
     case COD_LLVM_TEXT_RELEASE: {
