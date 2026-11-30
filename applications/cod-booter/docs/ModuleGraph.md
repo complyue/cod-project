@@ -1075,6 +1075,8 @@ The declaration and provider commands check ordinary fixed calls within the curr
 
 The source profile admits ordered independent scalar offers with no declared callback failures. A trailing body can also receive readonly named arrays under one owner role established by the supplier’s ordinary arguments. The result check accepts scalar, void or exact nominal enum feedback in the source commands. A single-brace return uses the supplying callable's result. Its continue uses callback feedback and its break uses the supplying call's result. A double-brace body has its own return destination. Body checking includes supplied literals that may never run, while preparation and entry still follow the ordinary written argument order. The seed translates the linked workloads and the native callback bridge retains its existing interface. The booter object command supports the established scalar paths. Mixed array offers retain their own lowering limit. [Callback syntax and destinations](../../../design/SymbolicDynamicScope.md#inline-here-arguments)
 
+A locally attached ordinary here body can use its supplier’s fixed borrowed native handle and readonly immutable text formals. The descriptor refers to those live slots in the supplying activation. A forwarded callback retains its own descriptor and control destinations.
+
 ### Supplying the output destination
 
 Keep the three typed command entries. Object emission receives its output `String`, provider publication receives a borrowed native directory `Path`, and declaration checking needs only the common inputs. A `GraphPurpose` chooses the traversal work. Each entry supplies its output behavior by a synchronous `here` body with direct lexical access to that entry’s real arguments.

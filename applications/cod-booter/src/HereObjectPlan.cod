@@ -21,7 +21,7 @@ using "./NativeDeclarations.cod" {
 };
 using "./OperandChecking.cod" {
     OperandFacts, scalar_kind, independent_value, local_place, source_array_loan, source_handle_loan,
-    product_kind, source_product_loan, borrowed_ref
+    product_kind, source_product_loan, borrowed_ref, immutable_text_kind
 };
 using "./CompletionChecking.cod" CompletionSites;
 using "./CaseSchemas.cod" {
@@ -128,7 +128,11 @@ func capturable_place(nodes:const ExprNodes in N, facts:const OperandFacts in F,
     if (is_here_formal(nodes, used, place)) return true;
     if (facts[place].kind == source_handle_loan()) {
         # A handle formal's slot already holds the prepared borrow descriptor.
-        return imported && binding == formal_binding() && facts[place].reception == borrowed_ref()
+        return binding == formal_binding() && facts[place].reception == borrowed_ref()
+    };
+    if (immutable_text_kind(facts[place].kind)) {
+        return binding == formal_binding() && facts[place].reception == borrowed_ref() &&
+            facts[place].target_readonly != 0u8
     };
     if (facts[place].kind == source_array_loan()) {
         return imported && facts[place].reception == borrowed_ref()
