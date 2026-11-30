@@ -8246,16 +8246,29 @@ proc finish_object_generic_calls(nodes:const ExprNodes in N, rows:const ModuleIn
         base, selected, first, bodies, counts, bad);
     if (capacity == no_node()) return operand_problem(report, bad, unsupported_generic_type());
     operations = make GenericBodyOperations(capacity, make NoGenericOperation {}) in P;
+    complete_object_generic_bodies(rows, published, products, arguments, fields,
+        work.requests, first, bodies, operations, counts);
+    return apply_prepared_generic_calls(nodes, work, entries, method_count, bodies, selected, facts, report)
+}
+
+# The preparation driver owns the reference slots. Completion receives their
+# selected array targets and cannot rebind those slots or inspect source.
+func complete_object_generic_bodies(rows:const ModuleInterfaces in I, published:UInt64,
+    products:const Products in M, arguments:const TypeKeys in M, fields:const MemberFields in M,
+    requests:const GenericBodyRequests in Q, first:const GenericContractSelections in K,
+    bodies:GenericObjectBodies in P, operations:GenericBodyOperations in P, counts:GenericObjectCounts in P)
+    -> void where {const owner I, const owner M, const owner Q, const owner K, owner P} {
     ref completed = make GenericBodyPlan {
         allocation <- no_node(); first_operation <- 0u64; past_operation <- 0u64; formals <- 0u64; slots <- 0u64
     };
     val request <- no_node();
+    val ready <- false;
     for (group in 0u64 .. counts.count) {
         request <- first[group];
-        (bodies[group].valid <- plan_generic_field_body(rows, published, products, arguments, fields,
-            work.requests[request].first, work.requests[request].body, work.requests[request].past, work.requests[request].member,
-            operations, counts.used, completed)):void;
-        if (bodies[group].valid) {
+        ready <- plan_generic_field_body(rows, published, products, arguments, fields,
+            requests[request].first, requests[request].body, requests[request].past,
+            requests[request].member, operations, counts.used, completed);
+        if (ready) {
             counts.used <- completed.past_operation;
             bodies[group].method.allocation <- completed.allocation;
             bodies[group].body.allocation <- completed.allocation;
@@ -8263,9 +8276,9 @@ proc finish_object_generic_calls(nodes:const ExprNodes in N, rows:const ModuleIn
             bodies[group].body.past_operation <- completed.past_operation;
             bodies[group].body.formals <- completed.formals;
             (bodies[group].body.slots <- completed.slots):void
-        }
+        };
+        (bodies[group].valid <- ready):void
     };
-    return apply_prepared_generic_calls(nodes, work, entries, method_count, bodies, selected, facts, report)
 }
 
 func apply_prepared_generic_calls(nodes:const ExprNodes in N, work:const GenericCallWork in W,

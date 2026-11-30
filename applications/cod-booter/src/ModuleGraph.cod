@@ -1684,6 +1684,27 @@ proc reserve_generic_entries(ref var entries:GenericMethodEntries in G, used:UIn
     entries = next
 }
 
+func copy_generic_units(bodies:const GenericObjectBodies in F, staged:const NativeUnitRows in F,
+    count:UInt64, command_first:UInt64, literal_past:UInt64,
+    units:NativeUnitRows in G, unit_first:UInt64, methods:GenericMethodEntries in G, method_first:UInt64)
+    -> void where {const owner F, owner G} {
+    val published <- 0u64;
+    for (at in 0u64 .. count) {
+        write_unit_row(units, unit_first + at,
+            command_first + staged[at].command_first, command_first + staged[at].command_past,
+            literal_past, literal_past, staged[at].name_first, staged[at].name_past,
+            staged[at].source_size, staged[at].labels, staged[at].slots);
+        published <- method_first + at;
+        methods[published].key.interface_row <- bodies[at].method.key.interface_row;
+        methods[published].key.argument.category <- bodies[at].method.key.argument.category;
+        methods[published].key.argument.type_kind <- bodies[at].method.key.argument.type_kind;
+        methods[published].key.argument.module <- bodies[at].method.key.argument.module;
+        methods[published].key.argument.identity <- bodies[at].method.key.argument.identity;
+        methods[published].ordinal <- bodies[at].method.ordinal;
+        (methods[published].allocation <- bodies[at].method.allocation):void
+    };
+}
+
 proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgressRows in F,
                    staged:const ModuleExports in F, staged_names:const StagedExportNames in F,
                    staged_defaults:const StagedDefaultExports in F,
@@ -1775,13 +1796,8 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
                        sizes[0u64].source_bytes, progress[0u64].labels, progress[0u64].slots);
     };
     for (at in command_count .. staged_count) { (commands[command_first + at] <- staged_commands[at]):void };
-    for (at in 0u64 .. generic_count) {
-        write_unit_row(units, private_first + at,
-            command_first + generic_units[at].command_first, command_first + generic_units[at].command_past,
-            literal_past, literal_past, generic_units[at].name_first, generic_units[at].name_past,
-            generic_units[at].source_size, generic_units[at].labels, generic_units[at].slots);
-        (method_entries[method_used + at] <- generic_bodies[at].method):void
-    };
+    copy_generic_units(generic_bodies, generic_units, generic_count, command_first,
+        literal_past, units, private_first, method_entries, method_used);
     ref selections = make ModuleSelectionRanges {
         exports_first <- export_first; exports_past <- export_past;
         defaults_first <- default_first; defaults_past <- default_past
