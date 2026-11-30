@@ -176,6 +176,12 @@ func record_text_statement(nodes:const ExprNodes in N, facts:const OperandFacts 
         _ -> { return false }
     };
     if (expression >= used) return false;
+    if (is_scope_block(nodes, expression)) {
+        # A standalone full scope enters with the current binding and
+        # restores its predecessor before the normal successor.
+        uses[expression].installation_prefix <- prefix;
+        return can_continue(sites, item)
+    };
     ref transfer = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- no_node() };
     val store_preserves <- true;
     if (inspect_assignment(nodes, revision, used, expression, transfer) == PlaceTransfer &&
@@ -192,7 +198,9 @@ func record_text_arm(nodes:const ExprNodes in N, names:const NameBindings in B, 
     arm:UInt64, scope:UInt64, prefix:UInt64, used:UInt64, revision:UInt64) -> bool
     where {const owner N, const owner B, const owner L, const owner F, const owner X, owner U} {
     if (sites[arm].event == skipped_operand()) return true;
-    if (names[arm].scope != scope || is_scope_block(nodes, arm)) return false;
+    if (names[arm].scope != scope) return false;
+    if (is_scope_block(nodes, arm))
+        return record_text_statement(nodes, facts, sites, uses, arm, prefix, used, revision);
     ref tail = make UInt64 { no_node() };
     if (!block_tail(nodes, revision, used, arm, tail)) return false;
     ref first = make UInt64 { no_node() };
@@ -341,14 +349,15 @@ func collect_text_uses(nodes:const ExprNodes in N, names:const NameBindings in B
 }
 
 func installation_input(names:const NameBindings in B, views:const SuppliedViews in V,
-    facts:const OperandFacts in F, required:const TextNeed in K, module:UInt64, at:UInt64, used:UInt64, prefix:UInt64)
+    facts:const OperandFacts in F, required:const TextNeed in K, module:UInt64,
+    scope:UInt64, used:UInt64, prefix:UInt64)
     -> UInt64 where {const owner B, const owner V, const owner F, const owner K} {
     val previous <- prefix;
     for (unused in 0u64 .. used) {
         if (previous >= used) return no_node();
         case views[previous] of {
             PreparedTextInstallation { val operation <-, val name <-, val input <-, val predecessor <- previous, } -> {
-                if (names[operation].scope != names[at].scope ||
+                if (names[operation].scope != scope ||
                     facts[operation].kind != void_result() || facts[input].kind != source_builder_loan()) return no_node();
                 if (names_symbol(views, name, module, required)) return input;
                 (previous <- predecessor):void
@@ -366,15 +375,9 @@ func use_text_supply(nodes:const ExprNodes in N, names:const NameBindings in B,
         const owner S, const owner U, const owner K} {
     if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0u8 || sites[at].supplied_body != no_node())
         return (Unproved:TextSupply);
-    val input <- installation_input(names, views, facts, required, module, at, used, uses[at].installation_prefix);
-    if (input != no_node()) {
-        if (required.receiver_identity != no_node() &&
-            (local_symbol_module(facts[input].identity_module, module) != required.receiver_module ||
-                facts[input].identity != required.receiver_identity || facts[input].target_readonly != 0u8 ||
-                check_owner_access(nodes, facts[input].owner, true) != 0u8)) return (Unproved:TextSupply);
-        return (Supplied:TextSupply)
-    };
     val scope <- names[at].scope;
+    val point <- at;
+    val input <- no_node();
     val installation <- no_node();
     # A possibly intervening installation needs a concrete selection. The
     # existence of an incoming binding cannot discharge an unknown rebind.
@@ -385,7 +388,17 @@ func use_text_supply(nodes:const ExprNodes in N, names:const NameBindings in B,
             (installation <- uses[installation].later_installation):void
         } else {
             if (scope >= used) return (Incoming:TextSupply);
+            input <- installation_input(names, views, facts, required, module, scope, used,
+                uses[point].installation_prefix);
+            if (input != no_node()) {
+                if (required.receiver_identity != no_node() &&
+                    (local_symbol_module(facts[input].identity_module, module) != required.receiver_module ||
+                        facts[input].identity != required.receiver_identity || facts[input].target_readonly != 0u8 ||
+                        check_owner_access(nodes, facts[input].owner, true) != 0u8)) return (Unproved:TextSupply);
+                return (Supplied:TextSupply)
+            };
             installation <- scopes[scope].installations;
+            point <- scope;
             (scope <- if (scope == uses[at].caller) { no_node() } else { (names[scope].scope) }):void
         }
     };

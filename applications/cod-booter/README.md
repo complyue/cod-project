@@ -835,8 +835,16 @@ chain for the immutable result. An invalid range or UTF-8 boundary raises
 Either failure during argument preparation prevents writer entry. The
 linked slice check observes both catches and the intervening cleanup.
 
-Object compilation of the full `string.cod` library stops at its generic
-concatenation signature.
+Both source commands also check a nested `@sout` scope with its own
+writer. The inner scope can inherit the outer writer or install a shadow.
+Normal completion restores the enclosing selection before the next use.
+An incompatible shadow or a call with no live supply still fails checking.
+
+The object module graph treats abstract type and reference symbol
+declarations as declarations. The scoped renderer reduction reaches the
+`emit` family, which still needs executable dispatch. Object compilation
+of the full `string.cod` library stops at its generic concatenation
+signature.
 
 ### Imported parser recovery
 

@@ -37,7 +37,7 @@ using "./ParserStorage.cod" SequenceSyntax { ModuleSequence };
 using "./ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCallablePromise, CProvider };
 using "./ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, EnumTypeDeclaration, TypeSynonymDeclaration,
-    GenericProductDeclaration, LocalPublication,
+    AbstractTypeDeclaration, GenericProductDeclaration, LocalPublication,
     NativeSymbolDeclaration, ReferenceSymbolDeclaration, HandleTypeDeclaration, NamedRegion
 };
 using "./ParserStorage.cod" AstSlot { Vacant };
@@ -820,8 +820,9 @@ func library_declaration(nodes:const ExprNodes in N, tree:const ParseResult in T
     };
     val shape <- inspect_declaration(nodes, tree.revision, tree.used, at, declaration);
     return shape == NominalRecord || shape == NativeRecord || shape == NominalSum || shape == ArrayTypeDeclaration ||
-        shape == GenericProductDeclaration || shape == EnumTypeDeclaration || shape == TypeSynonymDeclaration ||
-        shape == LocalPublication || shape == HandleTypeDeclaration || shape == NamedRegion;
+        shape == AbstractTypeDeclaration || shape == GenericProductDeclaration || shape == EnumTypeDeclaration ||
+        shape == TypeSynonymDeclaration || shape == ReferenceSymbolDeclaration || shape == LocalPublication ||
+        shape == HandleTypeDeclaration || shape == NamedRegion
 }
 
 proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines in S,
