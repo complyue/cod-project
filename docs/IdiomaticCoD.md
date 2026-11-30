@@ -13,7 +13,7 @@ dependencies are identified where needed. For a compact reference to the source 
 
 ## Design authority
 
-Guide revision 26 applies the [authoring guideline](IdiomaticsGuideline.md) to the current
+Guide revision 27 updates the entry tariff example for [entry procedure family defaults](../design/AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults). It applies the [authoring guideline](IdiomaticsGuideline.md) to the current
 source contracts. It continues [D-DOC-IDIOMATICS](../design/DesignAuthorityRegistry.md#d-doc-idiomatics),
 P-694/P-695. The linked designs govern source behavior. The guide uses the glossary’s
 [general context](CoDGlossary.md#general-context) for the terms shared by programmers, designers
@@ -867,20 +867,20 @@ a lexically selected family would bypass an active replacement for that operatio
 
 The companion guide puts this decision into practice by routing two detectors' requests and tracing a missing or misplaced handler. [Facing Complexity with Scoped Effect Composition](ScopedEffectComposition.md)
 
-One reason to select the family is to install a complete policy for downstream code. Suppose a
-rating engine calls `behave @quote(shipment)`. The carrier package supplies methods for several
-shipment types under that same published symbol. The application entry can run a batch with all
-of the carrier's methods:
+Suppose the billing engine calls `behave @quote(shipment)`, and the carrier tariff supplies
+a fixed fee for each shipment type. Its family needs no incoming bindings. Selecting that
+family in the command entry gives billing its default handler:
 
 ```cod
 using "./carrier-tariff.cod" proc @quote
 using "./billing.cod" rate_pending_shipments
 
-proc run_carrier_batch() -> void {
-    effect proc @quote;
-    rate_pending_shipments()
-}
+rate_pending_shipments()
 ```
+
+If a tariff method instead needs an application-supplied rate, the entry can still select the
+family. Establish the rate, then execute `effect proc @quote` before running the batch. Even
+a method unused by this batch counts toward the family's capture. [Late capture example](../design/AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults)
 
 Use `import proc` only when a module needs to **contribute a method to that same operation**. For
 example, an integration package may add a rate for its own refrigerated shipment type and publish

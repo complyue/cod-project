@@ -1,6 +1,6 @@
 # Ahead-of-time execution preparation and runtime micro-dispatch
 
-Design revision: 40 · Recorded: 2026-11-30 America/Los_Angeles · Status: AOT execution-preparation behavior and native-coverage contract; bounded experimental evidence; permanent mechanisms retain their separate review scopes.
+Design revision: 41 · Recorded: 2026-11-30 America/Los_Angeles · Status: AOT execution-preparation behavior and native-coverage contract; bounded experimental evidence; permanent mechanisms retain their separate review scopes.
 
 The ordinary `cod` driver uses the fast path to compile and run a program. The seed uses that path to build and keep `cod-booter`. The production `cfe` (Compile for Ever) command can spend more compile time improving the machine code and saves the executable for later use. [Compiler modes and release milestones](../applications/cod-booter/docs/CompilerPipeline.md#default-execution-and-optimized-builds)
 
@@ -11,6 +11,8 @@ Semantic method selection uses actual argument types, declared conformance, any 
 Function preparation selects code under a static signature. Here invocation resolves live access to the actual defining activation. Maintain current owner-plus-locator resolution across nested calls and backing growth. Internal symbolic handler replay data and borrowed activation references have separate lifetime and cleanup responsibilities.
 
 ## Design authority
+
+At r41 [Entry default decision](../CHANGELOG.md#h-entry-procedure-defaults-20261130) qualifies [entry procedure family defaults](#entry-procedure-family-defaults) under D-10-HANDLER-INSTALL and P-339. Entry selection can establish a default before module initialization. An unavailable capture leaves the selection intact. The r40 intrinsic reuse policy, scoped activation, owner checks and initialization-side-effect rules continue.
 
 At r40 [D-14-REUSE-POLICY](DesignAuthorityRegistry.md#d-14-reuse-policy) adds entry preparation for the intrinsic reuse family under P-794. The explicit r39 installation and capture requirements continue for ordinary symbolic procedures. [User decision](../CHANGELOG.md#h-intrinsic-reuse-policy-20261130)
 
@@ -24,11 +26,11 @@ At r35 the [symbol identity decision](../CHANGELOG.md#h-runtime-symbol-identity-
 
 D-21 r34 applies the [grouped installation decision](../CHANGELOG.md#h-grouped-local-proc-install-20261124) and the [local handler decision](../CHANGELOG.md#h-local-proc-handler-body-20261124) under P-330/P-337. Entry installation must select the extended family. Validate the independent scoped override and the ordinary name-only entry activation. See [local procedure bodies](SymbolicDynamicScope.md#installing-a-local-procedure-body).
 
-[Confirmed symbolic procedure forms](../CHANGELOG.md#h-lexical-symbolic-proc-20261123) applies D-10-HANDLER-INSTALL to the explicit installation required by H-379. Check installation ordering and the selected family in the entry module. [Lexical and dynamic calls](SymbolicDynamicScope.md#lexical-selection-installation-and-invocation)
+[Confirmed symbolic procedure forms](../CHANGELOG.md#h-lexical-symbolic-proc-20261123) applied D-10-HANDLER-INSTALL to the explicit installation then required by H-379. Check installation ordering and the selected family in the entry module. [Lexical and dynamic calls](SymbolicDynamicScope.md#lexical-selection-installation-and-invocation)
 
 - **Callable lowering.** [H-CALLABLE-MODEL-20261118](../CHANGELOG.md#h-callable-model-20261118), D-18-HERE-STORAGE and D-21 preserve actual-type dispatch and prepared target selection. Mainline chooses the representation. Across inlining and separate compilation, repeated or recursive here calls must reach the correct original slots.
 
-- **D-21r30, entry installation.** [D-10-HANDLER-INSTALL](DesignAuthorityRegistry.md#d-10-handler-install) governs the source forms for effectful procedures. [H-EFFECTFUL-PROC-INSTALL-20261118](../CHANGELOG.md#h-effectful-proc-install-20261118) excludes assignment installation. H-379 still requires the entry to establish the handler for its extended family. Acceptance requires this installation without a first-class handler operand. The scoped name-only form is `effect proc @p;`.
+- **D-21r30, entry installation.** [D-10-HANDLER-INSTALL](DesignAuthorityRegistry.md#d-10-handler-install) governs the source forms for effectful procedures. [H-EFFECTFUL-PROC-INSTALL-20261118](../CHANGELOG.md#h-effectful-proc-install-20261118) excludes assignment installation. H-379 at that revision required the entry to establish the handler for its extended family. Acceptance requires this installation without a first-class handler operand. The scoped name-only form is `effect proc @p;`.
 
 - **Full-scope dependency continuity:** [K-FULL-SCOPE-IMPLEMENTATION-20261118](../CHANGELOG.md#k-full-scope-implementation-20261118) updates only the referenced r92 qualification. This document’s semantic revision, own qualification, acceptance and exclusions are unchanged.
 
@@ -297,13 +299,38 @@ TLS slots, explicit machine arguments, registers and elimination are physical ch
 
 ## Definition, publication and installation
 
-Selecting a symbol or publishing its method family has no runtime installation effect. An effect with a local method or a [grouped installation](SymbolicDynamicScope.md#installing-a-local-family-with-several-methods) activates its own anonymous family. Check the reachable methods’ lexical dependencies and full coverage of the symbol’s callable contract. Assignment-installing a separate definition, lexical callable or active handler rejects. The symbol remains available for static family selection and type checking. An entry can execute `effect proc @p;` to activate its composed definitions. A direct lexical `@p(...)` leaves the entry’s installation obligation intact. [Definition-installed effectful procedures](SymbolicDynamicScope.md#definition-installed-effectful-procedures)
+Selecting a symbol identity or publishing a family registers module-world information. The selected application entry also determines which families qualify for [startup activation](#entry-procedure-family-defaults). An effect with a local method or a [grouped installation](SymbolicDynamicScope.md#installing-a-local-family-with-several-methods) activates its own anonymous family. Check the reachable methods’ lexical dependencies and full coverage of the symbol’s callable contract. Assignment-installing a separate definition, lexical callable or active handler rejects. The symbol remains available for static family selection and type checking. An entry can execute `effect proc @p;` to activate its composed definitions. A direct lexical `@p(...)` calls that family under the current bindings. [Definition-installed effectful procedures](SymbolicDynamicScope.md#definition-installed-effectful-procedures)
 
 Export publishes the whole method set. A skipped branch installs nothing. Repeated execution creates distinct activations without registering methods again. Selecting a dependency retains its required once-only initialization.
 
+### Entry procedure family defaults
+
+The selected command entry’s `using` and `import` selections of symbolic **procedure families** also nominate the application’s default handlers. Apply ordinary module selection first, including published defaults, renames, and permitted extensions in the entry’s final interpretation. Selecting only a symbol identity with `symbol from` gives a caller access to the symbol. A dependency’s private selection belongs to its own module world.
+
+At startup, before any module initializer or entry `postpon` block runs, consider each selected family against the **default TLS** for this execution. A family that implements the symbol’s declared procedure contract and can capture all its required bindings from that initial environment is automatically installed under the canonical symbol. An empty capture qualifies. Take the [whole visible family’s incoming requirements](SymbolicDynamicScope.md#family-wide-effect-requirements-before-20), including requirements of unselected overloads, after accounting for definite local supplies. The existing access, owner and lifetime rules apply.
+
+An empty family or a family whose capture needs an unavailable binding contributes no installation. The `using` or `import` remains valid with its usual identity, methods and extension permissions. A skipped default leaves any existing binding in place. A later installation of a missing input does not trigger a retry. To capture at that later point, execute `effect proc @p` where the inputs are ready. A direct lexical call follows its ordinary rules. A dynamic call needs a compatible active handler at its actual site.
+
+For example, let the tariff family’s only method return the current `@rate`, which has no default TLS binding. The entry can select the tariff, prepare a rate, and choose its capture point:
+
+```cod
+using "./tariff.cod" proc @quote
+symbol from "./pricing.cod" @rate
+
+effect @rate <- 10:UInt64
+effect proc @quote
+effect @rate <- 20:UInt64
+val quoted <- perform @quote()
+val current <- behave @quote()
+```
+
+Here `quoted` is 10 and `current` is 20. Removing the explicit activation leaves the selection and both rate installations legal. With no other handler for `@quote`, the dynamic calls then fail the availability check. Conversely, if the selected tariff returns a fixed fee and has no incoming requirements, a dependency initializer can already call it. Adding an overload requiring an initially missing `@audit` makes that entire family ineligible for the default.
+
+Each [fresh go process](SymbolicDynamicScope.md#go-process-launch) uses the same entry family choices and establishes eligible defaults from its own initial TLS. The launcher’s active overrides and saved captures stay in the launcher. Ordinary scoped overrides restore their predecessors. Eligibility uses bindings supplied by default TLS. Selection order, another candidate’s mere presence, and future initialization writes cannot supply a missing capture. A failure while actually preparing an eligible installation follows ordinary failure and cleanup rules.
+
 ### Entry installation and unused dependency code
 
-An entry module extending a dependency’s callable must explicitly install the extended family with `effect proc @p;`. A local body at the same symbol supplies a different family and cannot discharge that obligation. With the required entry installation, suppress only affected dependency-module-initialization TLS writes. Retain operand evaluation, callable construction, effects, failures and temporary cleanup in their normal order. Suppressed writes create no installation/restoration event. Procedure-local definition installations and permitted dependency calls remain usable.
+For a symbolic procedure family extended by the entry, a successful default activation establishes the composed handler. If its capture is unavailable, the extension remains legal and the entry can install it explicitly later. Apply the existing cancellation rule to the affected dependency-module-initialization TLS writes when the entry installation qualifies. Skipping an automatic installation does not itself cancel a write or supply a handler to an earlier consumer. Retain operand evaluation, callable construction, effects, failures and temporary cleanup in their normal order. Suppressed writes create no installation/restoration event. Procedure-local installations and source-preserving lexical calls keep their ordinary behavior.
 
 CoD must expose correct roots to LLVM so genuinely unused dependency-world code can be excluded from the final image. Removing a write alone does not prove code elimination. Operand effects or retained source views can keep code reachable. Native reachability/linkage and final-image verification remain production work; the fixture checks the installation boundary, not a complete module composer/linker implementation.
 
