@@ -1,8 +1,10 @@
 # Scalar units, strict brands and array index domains
 
-Discussion revision: 47 · Recorded: 2026-11-30 · Status: alternatives under discussion.
+Discussion revision: 48 · Recorded: 2026-11-30 · Status: alternatives under discussion.
 
 ## Design authority
+
+At r48 the fraction example uses the [D-16 type separator](FixedWidthFractions.md#purpose-and-type-model). The r47 brand, unit and conversion contracts continue.
 
 At r47 [D-11](DesignAuthorityRegistry.md#d-11) specifies [explicit numeric brand conversions and inherited arithmetic](#numeric-and-opaque-brands) under P-116. Going through a builtin numeric type makes a change of index domain visible. The r46 literal, widening and scalar conversion rules continue. Verify a swapped domain, arithmetic at the backing width, comparison with a wider count, and an out-of-range explicit conversion. [User decision](../CHANGELOG.md#h-numeric-brand-boundaries-20261130)
 
@@ -51,7 +53,7 @@ The immediate choices are recorded in [the language increment review](DomainLang
 
 ## Representation-independent units and planned fractions
 
-[FixedWidthFractions](FixedWidthFractions.md), D-16, records H-254/H-255's planned separation of unit identity, numerical representation and admissibility. Unit definitions do not fix a storage width/layout; conversion input/output types constrain their accepted and produced representations. Intrinsic fractions such as `i64/i32` are numerical bits representations that may carry applicable UoMs. A denominator is not itself a unit. Conversion routes must remain valid across their typed representation endpoints, without silently introducing return-type dispatch or a promotion rule.
+[FixedWidthFractions](FixedWidthFractions.md), D-16, records H-254/H-255's planned separation of unit identity, numerical representation and admissibility. Unit definitions do not fix a storage width/layout; conversion input/output types constrain their accepted and produced representations. Intrinsic fractions such as `Int64//Int32` are numerical bits representations that may carry applicable UoMs. A denominator is not itself a unit. Conversion routes must remain valid across their typed representation endpoints, without silently introducing return-type dispatch or a promotion rule.
 
 The fraction plan requires unreduced ordinary arithmetic, explicit same-type canonicalization and fixed storage without special regional allocation/ownership. Its planned constructor/output separator is `//`; line comments use `#`. K-401/K-402 implement the H-256 comment reservation and quantity refactor; fraction implementation remains deferred. Future changes to numeric representations, conversion routing, dispatch, compound units or related language features must check D-16. Conflicts with its accepted requirements must be discussed before implementing the affected choice; unrelated qualified work may proceed. D-16's open promotion, layout, grammar and signature choices remain open.
 

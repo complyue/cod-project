@@ -89,8 +89,8 @@ Boolean answer. In this fixture the three valid warehouse IDs are positive, and 
 backorder in the result. A domain package could give that result its own sum type.
 
 ```cod
-data RouteNode =
-    TryWarehouse { warehouse:u64, ref on_decline:RouteNode }
+data RouteNode
+  = TryWarehouse { warehouse:u64, ref on_decline:RouteNode }
   | Backorder {}
 
 region Routing { ref retail:RouteNode, ref urgent:RouteNode }
