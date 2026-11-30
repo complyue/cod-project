@@ -51,7 +51,7 @@ own region inventory:Stock <- accept_stock(incoming)
 val available <- remaining_stock(inventory)
 
 
-# 03 — Enums, Data Alternatives, and Default Exports
+# 03 — Enums, Sum Types, and Default Exports
 
 export enum Priority:UInt8 { Standard, Urgent }
 
