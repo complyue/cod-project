@@ -58,6 +58,12 @@
   . (comment)*
   . [(block) (keyword "export")])
 
+; Only the module-level field policy head uses `reuse` as a keyword.
+(source_file
+  (identifier "reuse") @keyword.declaration.cod
+  . (comment)* . (identifier) @type.cod
+  . (comment)* . (block))
+
 ; In a declaration head, `<:` names an abstract parent or conformance type.
 (source_file
   (keyword ["data" "type"])
@@ -106,21 +112,28 @@
   . (comment)* . [(identifier) @function (symbol) @function (parenthesized)]
   . (comment)* . (parenthesized))
 
-; A `:` target ends at its written type: a following infix token is separate.
-; `q[i]` remains an ordinary indexed expression.
+; A `:` target consumes one type argument list, even across comments.
+; `q[i]` and `(x:T)[i]` remain ordinary indexed expressions.
 ((delimiter ":")
   . (comment)*
   . (keyword "const")?
   . (comment)*
   . (identifier) @type.cod
-  . (bracketed [(identifier) @type.cod (bracketed (identifier) @type.cod)])?)
+  . ((comment)* . (bracketed [(identifier) @type.cod (bracketed (identifier) @type.cod)]))?)
 
 (source_file
   (keyword ["data" "array"])
   . (comment)*
   . (identifier)
   . (comment)*
-  . (bracketed (identifier) @type.cod))
+  . (bracketed [(identifier) @type.cod (bracketed (identifier) @type.cod)]))
+
+; With two bracket groups, the second names the index domain.
+(source_file
+  (keyword "array")
+  . (comment)* . (identifier)
+  . (comment)* . (bracketed)
+  . (comment)* . (bracketed [(identifier) @type.cod (bracketed (identifier) @type.cod)]))
 
 (source_file
   (keyword "type")
