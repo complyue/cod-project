@@ -973,12 +973,12 @@ func check_signature(nodes:const ExprNodes in N, names:const NameBindings in B, 
     check_signature_clauses(nodes, names, links, facts, selected, cases, report, source_only, definition,
         links[head].next, used, revision);
     if (report.diagnostic != 0u8 || facts[definition].kind != 0u8) return;
-    if (source_only && omits_callable_result(nodes, revision, used, callable.signature)) {
-        if (!callable.function_form) {
+    if (omits_callable_result(nodes, revision, used, callable.signature)) {
+        if (source_only && !callable.function_form) {
             only_void(facts, definition);
             return
         };
-        if (module_callable &&
+        if (module_callable && callable.function_form &&
             names[definition].declaration == definition && links[definition].next_method == no_node() &&
             links[definition].active == no_node()) {
             (facts[definition].omitted_result <- true):void;
@@ -2152,7 +2152,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, links:const NameWork in L,
     facts:OperandFacts in F, owners:CallOwners in O, cases:const ConstructorCaseFacts in C,
     views:const SuppliedViews in V, argument:UInt64, formal:UInt64,
-    invocation:UInt64, used:UInt64, revision:UInt64, independent_loan_result:bool,
+    invocation:UInt64, used:UInt64, revision:UInt64, permits_scoped_loan:bool,
     definition:UInt64, first:UInt64, source_only:bool, scoped_aggregate_call:bool, slot_call:bool, mixed_aggregate_loan:bool) -> UInt8
     where {const owner N, const owner B, const owner E, const owner L, owner F, owner O, const owner C, const owner V} {
     if (facts[formal].writable_text_place != 0u8) return unsupported_text_operation();
@@ -2166,7 +2166,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
                 if (consumer != invocation || parameter != formal || operand != input || input >= argument ||
                     lexical_owner != names[invocation].scope) return invalid_operand_tree();
                 return check_fresh_sum_argument(nodes, facts, owners, argument, operand, formal, invocation,
-                    lexical_owner, independent_loan_result)
+                    lexical_owner, permits_scoped_loan)
             };
             _ -> {}
         }
@@ -2178,7 +2178,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
             if (!receipt_loan_signature(nodes, links, facts, definition, first, used, revision,
                 false, false, mixed_aggregate_loan)) return unproved_owner()
         } else {
-            if (!independent_loan_result) return unproved_owner()
+            if (!permits_scoped_loan) return unproved_owner()
         };
         return check_receipt_argument(nodes, names, facts, owners, argument, operand, formal, invocation)
     };
@@ -2212,13 +2212,13 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         # their prepared formals. Check this initialized record on its own.
         if (checked_ref_argument(nodes, argument)) return unproved_owner();
         if (source_only) {
-            if (!(slot_call && independent_loan_result) &&
+            if (!(slot_call && permits_scoped_loan) &&
                 !receipt_loan_signature(nodes, links, facts, definition, first, used, revision,
                     allow_writable_array, scoped_aggregate_call, mixed_aggregate_loan))
                 return unproved_owner()
         } else {
             if (names[operand].kind != formal_binding()) {
-                if (!independent_loan_result) return unproved_owner();
+                if (!permits_scoped_loan) return unproved_owner();
                 if (facts[operand].case_receipt == no_node()) {
                     val declaration <- names[operand].declaration;
                     val constructed_local <- names[operand].kind == local_binding() && declaration < operand &&
@@ -2279,7 +2279,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (kind == source_array_loan() || kind == source_handle_loan() || kind == source_sum_target()) {
         val actual <- ordinary_argument_value(nodes, used, revision, argument);
         if (actual >= used || checked_ref_argument(nodes, argument)) return wrong_operand_type();
-        if (independent_loan_result && kind == source_handle_loan() && facts[actual].kind == 0u8) {
+        if (permits_scoped_loan && kind == source_handle_loan() && facts[actual].kind == 0u8) {
             if (!prepare_local_handle_argument(nodes, names, selected, views, facts, actual,
                 argument, invocation, used, revision)) return unproved_owner();
             (actual <- argument):void
@@ -2298,7 +2298,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
                 InlineProductField { val type <- value_type, } -> type.kind == sum_type();
                 _ -> false
             });
-        if (inline_sum && (!scoped_aggregate_call || !independent_loan_result || facts[actual].selection != actual))
+        if (inline_sum && (!scoped_aggregate_call || !permits_scoped_loan || facts[actual].selection != actual))
             return unproved_owner();
         if (facts[formal].aliases_array_slot) {
             val slot <- bound_array_slot(nodes, names, links, facts, actual, invocation, used, revision);
@@ -3214,7 +3214,9 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             _ -> {}
         }
     };
-    val independent_loan_result <-
+    # An object statement site can prepare a loan before result completion.
+    # The callable and its callers publish only after the void proof succeeds.
+    val permits_scoped_loan <- (!source_only && pending) ||
         (scalar_kind(facts[definition].kind) ||
             facts[definition].kind == void_result()) &&
         facts[definition].reception != borrowed_ref();
@@ -3277,7 +3279,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
         };
         if (can_enter && !here_operand) {
             diagnostic <- check_argument(nodes, names, selected, links, facts, owners, cases, views, argument,
-                formal, at, used, revision, independent_loan_result, definition, first_formal, source_only,
+                formal, at, used, revision, permits_scoped_loan, definition, first_formal, source_only,
                 checks_scoped_call, checks_slot_call, checked_mixed_loan);
             if (diagnostic != 0u8) return diagnostic;
             loans_local_handle <- loans_local_handle || facts[argument].loans_local_handle;
@@ -9531,7 +9533,9 @@ export func check_module_operands(source:const SourceBytes in S, nodes:const Exp
         at <- tree.used - 1u64 - offset;
         if ((source_only || intrinsic (len)(cases) != 0u64) && links[at].next < tree.used &&
             inspect_sequence_entry(nodes, tree.revision, tree.used, at, entry) == BlockSequence) {
-            if (source_only) { (facts[entry.item].statement_operand <- true):void };
+            if (source_only || links[at].next != no_node()) {
+                (facts[entry.item].statement_operand <- true):void
+            };
             if (intrinsic (len)(cases) != 0u64) {
                 discard_aggregate_statement(nodes, cases, facts, entry.item, tree.used, tree.revision)
             }
