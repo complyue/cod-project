@@ -10,6 +10,7 @@
     { "include": "#symbols" },
     { "include": "#numbers" },
     { "include": "#selector-types" },
+    { "include": "#declaration-heads" },
     { "include": "#keywords" },
     { "include": "#operators" },
     { "include": "#delimiters" }
@@ -121,6 +122,23 @@
           "captures": {
             "1": { "name": "keyword.operator.preview.cod" },
             "2": { "name": "entity.name.type.cod" }
+          }
+        }
+      ]
+    },
+    "declaration-heads": {
+      "patterns": [
+        {
+          "match": "\\b(enum)[ \\t]+([A-Za-z_][A-Za-z_0-9]*)(?=[ \\t]*:(?!:))",
+          "captures": {
+            "1": { "name": "storage.type.declaration.cod" },
+            "2": { "name": "entity.name.type.cod" }
+          }
+        },
+        {
+          "match": "(?:^|(?<=[;}]))[ \\t]*(default)\\b(?=[ \\t]*(?:\\{|export\\b))",
+          "captures": {
+            "1": { "name": "keyword.control.import.cod" }
           }
         }
       ]

@@ -17,6 +17,24 @@
   . (identifier) @type.cod
   (#any-of? @_type_declaration "array" "data" "type" "unit"))
 
+; `enum` is contextual: a declaration head names an enum and its backing type.
+(source_file
+  (identifier) @keyword.declaration.cod
+  . (comment)*
+  . (identifier) @type.cod
+  . (comment)*
+  . (delimiter) @_enum_colon
+  (#eq? @keyword.declaration.cod "enum")
+  (#eq? @_enum_colon ":"))
+
+; Both forms of a module's default export selection.
+(source_file
+  (identifier) @keyword.module.cod
+  . (comment)*
+  . [(block) (keyword) @_default_export]
+  (#eq? @keyword.module.cod "default")
+  (#eq? @_default_export "export"))
+
 ; In a declaration head, `<:` names an abstract parent or conformance type.
 (source_file
   (keyword) @_abstract_relation

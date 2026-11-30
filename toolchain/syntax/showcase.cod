@@ -45,6 +45,9 @@ func handoff(own region stock:Stock) -> own region :Stock { return stock }
 # 03 — Data alternatives, enums and cases
 
 export enum Priority:UInt8 { Standard, Urgent, }
+default { Priority { Standard } }
+default export func priority_version() -> UInt64 { 1u64 }
+
 data Receipt = Accepted { id:UInt64, ptr prior:Receipt, } | Skipped {}
 func Accepted(raw:UInt64) {
     id <- raw
