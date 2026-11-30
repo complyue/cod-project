@@ -320,9 +320,9 @@ See [independent qualifiers](../design/RegionalOwnership.md#independent-binding-
 
 ### Share a regional counter or take a snapshot
 
-When a regional product exposes a scalar field through a reference, its constructor decides
-whether to share an existing target or give the field independent storage. Given a writable region
-`r` with room for the products and their new scalar targets:
+In make by init, the caller’s field initializer determines whether a scalar reference field shares
+an existing target or receives independent storage. Suppose the writable region `r` has room for
+the counters and their new scalar targets.
 
 ```cod
 data StockCounter { ref remaining:UInt64 }
@@ -1034,23 +1034,24 @@ The example returns independent scalar bits. Replacing them with references also
 that the selected owners remain live through cleanup and delivery.
 
 When a call accepts several `here` arguments, choose the return destination for each one.
-Here a waived shipment owes nothing, while an ordinary shipment pays a base fee plus a surcharge.
+An ordinary shipment adds a surcharge to its base fee. A waiver supplies the entire agreed total.
 
 ```cod
-func select_fee(waived:bool, here normal() -> UInt64, here waiver() -> UInt64) -> UInt64 {
-    if (waived) return waiver()
+func select_fee(here normal() -> UInt64, here waiver() -> UInt64, waived:bool) -> UInt64 {
+    if (waived) return waiver();
     return normal()
 }
 
-proc shipment_fee(waived:bool) -> UInt64 {
-    return 100 + select_fee(waived, () => {{ return 7 }}, () => { return 0 })
+proc shipment_fee(waived:bool, base:UInt64, surcharge:UInt64, waived_total:UInt64) -> UInt64 {
+    return base + select_fee(() => {{ return surcharge }}, () => { return waived_total }, waived)
 }
 ```
 
-With `false`, the first callback returns 7 to `select_fee` and `shipment_fee` returns 107. With
-`true`, the second callback returns directly from `shipment_fee` with 0. Changing that callback to
-`() => {{ return 0 }}` would charge the base fee of 100 on a waived shipment. Only the selected body
-runs. To name a slot, put the label after its entire literal, as in `() => { return 0 } -> waiver`.
+Take a base fee of 100, a surcharge of 7 and a waived total of 0. With `waived` false, the
+double-brace callback returns 7 to `select_fee`, so `shipment_fee` adds the base and returns 107.
+With `waived` true, the single-brace callback returns 0 directly from `shipment_fee`, skipping
+the addition. Changing that literal to `() => {{ return waived_total }}` would charge 100.
+To name a slot, write the label after the entire literal, as in `() => { return waived_total } -> waiver`.
 The selected slot also supplies a double-brace callback’s checked-failure contract.
 [Inline here arguments](../design/SymbolicDynamicScope.md#inline-here-arguments)
 
