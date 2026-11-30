@@ -9,9 +9,11 @@ This guide is for programmers learning how to make those choices in CoD. Its sma
 and billing examples are independent unless a section explicitly reuses a definition. Statements
 shown outside a named callable run in a full lexical scope; procedural contexts and application
 dependencies are identified where needed. For a compact reference to the source forms used here, see the
-[syntax showcase](../toolchain/syntax/showcase.cod).
+[syntax showcase](../toolchain/syntax/showcase.cod). Look up language terms in the [shared CoD glossary](CoDGlossary.md#user-context).
 
 ## Design authority
+
+Guide revision 25 links the [shared glossary](CoDGlossary.md) from the r24 reader introduction. The examples and their contracts continue.
 
 Guide revision 24 applies the [canonical multiline sum style](IdiomaticsGuideline.md#canonical-code-style) to the r23 shipment example.
 
