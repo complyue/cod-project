@@ -3,10 +3,12 @@ using "./ObjectRecordLayouts.cod" c_record_layout;
 using "./ParserStorage.cod" no_node;
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./ModuleExportStorage.cod" {
-    ModuleInterfaces, find_interface, sum_type, checked_sum_constructor,
+    ModuleInterfaces, find_interface, sum_type, enum_type, checked_sum_constructor,
     InterfacePayload { ConstructorField }, AggregateStorage { NonBitsAggregate }
 };
 using "./DeclarationTypes.cod" DeclaredType;
+using "./GenericTypes.cod" TypeCategory { BitsNominal };
+using "./GenericBodyChecking.cod" { GenericBodyOperations, GenericBodyOperation { TransferGenericValue } };
 using "./NameResolution.cod" { NameWork, record_type, named_region_schema, array_type };
 using "./NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedGenericConstruction, ObjectScalarIndex },
@@ -49,6 +51,7 @@ export data ObjectAggregateOperation =
     CopyCRecord { first:UInt64, past:UInt64, size:UInt64, alignment:UInt64, data_offset:UInt64, } |
     CopyCField { offset:UInt64, width:UInt64, };
 export array ObjectAggregateSites[UInt64]:ObjectAggregateOperation;
+export array GenericBodyCopies[UInt64]:UInt64;
 
 # The syntax-indexed operations precede the recipes. Recipe offsets use the
 # original checked row positions, with a disjoint range for each interface.
@@ -439,6 +442,40 @@ func prepare_allocation(views:const SuppliedViews in V, layouts:const AggregateF
         }};
         _ -> true
     }
+}
+
+# Generic operations use the same nominal copies as ordinary CoD operands.
+# The copied value is initialized in fresh storage owned by this call's allocator.
+export func prepare_generic_copies(operations:const GenericBodyOperations in O, used:UInt64,
+    interfaces:const ModuleInterfaces in I, published:UInt64, local_types:const ModuleInterfaces in L,
+    local:UInt64, module:UInt64, syntax_sites:UInt64, plans:ObjectAggregateSites in P,
+    copies:GenericBodyCopies in C) -> UInt64
+    where {const owner O, const owner I, const owner L, owner P, owner C} {
+    if (used > intrinsic (len)(operations) || used > intrinsic (len)(copies)) return no_node();
+    const ref prefixes = make LayoutPrefixes {
+        operations <- syntax_sites; imported <- published; local <- local; module <- module
+    };
+    ref nominal = make DeclaredType { kind <- 0u8; defining_module <- 0u64; identity <- no_node() };
+    val commands <- 0u64;
+    val recipe <- no_node();
+    for (at in 0u64 .. used) {
+        commands <- add_commands(commands, 12u64);
+        case operations[at] of {
+            TransferGenericValue { val type <-, } -> {
+                if (type.category == BitsNominal && type.type_kind != enum_type()) {
+                    nominal.kind <- type.type_kind;
+                    nominal.defining_module <- type.module;
+                    nominal.identity <- type.identity;
+                    recipe <- copy_layout(nominal, interfaces, local_types, prefixes, plans);
+                    if (recipe == no_node()) return no_node();
+                    copies[at] <- recipe;
+                    (commands <- add_commands(commands, copy_command_count(plans, recipe))):void
+                }
+            };
+            _ -> {}
+        }
+    };
+    return commands
 }
 
 # Consume checked sites and defining geometry, with no body visitor.

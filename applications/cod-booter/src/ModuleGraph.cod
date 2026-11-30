@@ -103,6 +103,13 @@ using "./NativeDeclarations.cod" {
 };
 using "./NameResolution.cod" EnumAssertion { NoEnumAssertion };
 using "./GenericInterfaces.cod" { stage_generic_interfaces, stage_closed_type };
+using "./GenericBodyChecking.cod" {
+    GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
+    GenericBodyOperations, GenericBodyOperation { NoGenericOperation },
+};
+using "./GenericTypes.cod" { GenericMethodEntries, GenericMethodEntry, GenericMethodKey };
+using "./ModuleExportStorage.cod" InterfacePayload { GenericCallable };
+using "./OperandChecking.cod" GenericOperand { NoGenericOperand };
 using "./GenericTypes.cod" {
     ConcreteMembers, Products, Product, TypeKeys, TypeKey, MemberFields, MemberField, TypeCategory { UnknownType }
 };
@@ -139,7 +146,7 @@ using "./ModuleIndex.cod" {
     Visits, VisitFailure, KeyLookup, lookup_path, insert_visit, visit_has_membership, visit_rejection, mark_failed_visit, growth_capacity,
     SourceBytePool, reserve_keys, mark_checked,
     earliest_profile_stop, mark_structural_only, VariadicProfileStop, structural_visit_dependency,
-    VisitSlot { StructuralOnly }, ModuleSelectionRanges, CanonicalKeyRange, published_module_key, checked_module_selections,
+    VisitSlot { StructuralOnly }, ModuleSelectionRanges, CanonicalKeyRange, checked_module_key, published_module_key, checked_module_selections,
     VisitObject { NoVisitObject, CompletedVisitObject },
 };
 using "./ModuleLowering.cod" { native_unsupported, command_workspace_unavailable };
@@ -836,7 +843,10 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                         views:const SuppliedViews in H, imported_text_completion:bool,
                         cases:const ConstructorCaseFacts in H, aggregate:const AggregateFacts in H,
                         constructions:const ExceptionConstructionFacts in H, fields:const CaughtFieldUses in H,
-                        local_types:const ModuleInterfaces in L, type_prefix:UInt64, target:ABITypeLayouts in G,
+                        local_types:const ModuleInterfaces in L, type_prefix:UInt64,
+                        members:const ConcreteMembers in H, entries:const GenericMethodEntries in G, method_count:UInt64,
+                        ref var generic_bodies:GenericObjectBodies in W, ref var generic_operations:GenericBodyOperations in W,
+                        generic_counts:GenericObjectCounts in W, ref var generic_units:NativeUnitRows in W, target:ABITypeLayouts in G,
                         result:ModuleBindingResult in R, keys:const SourceBytes in G,
                             key_first:UInt64, key_past:UInt64, run:DiagnosticRuns in G) -> CompilerStatus
     where {const owner S, owner D, owner W, const owner H, const owner L, owner R, owner G} {
@@ -857,7 +867,8 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
     };
     val checked <- intrinsic (len)(constructions) != 0u64 || intrinsic (len)(fields) != 0u64 ||
         (analyze_bound_operands(source, nodes, selected, names, work, interfaces, interface_count,
-            progress[0u64].identity, facts, owners, views, cases, result) &&
+            progress[0u64].identity, facts, owners, views, cases, members, entries, method_count, generic_bodies, generic_operations, generic_counts,
+            progress[0u64].function_base + result.frontend.tree.used, result) &&
          analyze_bound_completion(nodes, names, work, facts, views, interfaces,
              imported_text_completion, sites, result));
     if (checked && imported_text_completion) {
@@ -901,7 +912,8 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
     };
     if (!checked || !write_bound_commands(nodes, names, work, interfaces, interface_count, facts, sites,
         constructions, fields, commands, ordinary_capacity, views, cases, aggregate, local_types, type_prefix,
-        target, storage, progress[0u64].identity, plan, result, progress[0u64].function_base, progress[0u64].entry != 0u8)) {
+        target, storage, progress[0u64].identity, generic_bodies, generic_operations, generic_counts, generic_units, plan, result,
+        progress[0u64].function_base, progress[0u64].entry != 0u8)) {
         if (result.stage != 0u8) {
             delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic, result.frontend.diagnostic_first,
                              result.frontend.diagnostic_past, result.related_first, keys, key_first, key_past, run);
@@ -949,7 +961,9 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
                                 executable:bool, imported_text_completion:bool,
                                 plans:ExceptionConstructionFacts in H, fields:CaughtFieldUses in H,
                                 facts:OperandFacts in W, owners:CallOwners in W,
-                                    sites:CompletionSites in W, result:ModuleBindingResult in R)
+                                    sites:CompletionSites in W, entries:const GenericMethodEntries in G, method_count:UInt64,
+                                    ref var generic_bodies:GenericObjectBodies in W, ref var generic_operations:GenericBodyOperations in W,
+                                    generic_counts:GenericObjectCounts in W, method_base:UInt64, result:ModuleBindingResult in R)
     -> bool where {const owner S, owner W, const owner G, const owner A, owner H, const owner M, const owner C, owner R} {
     ref operands = make OperandCheckResult { diagnostic <- 0u8; node <- no_node(); };
     val used <- result.frontend.tree.used;
@@ -982,7 +996,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
     };
     if (!check_module_operands(source, nodes, result.frontend.tree, names, work, selected, module,
         facts, interfaces, interface_count, owners, fields, views,
-        members.products, members.arguments, members.fields, cases, demand, operands)) {
+        members.products, members.arguments, members.fields, cases, demand, entries, method_count, generic_bodies, generic_operations, generic_counts, method_base, operands)) {
         binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic,
             operands.node);
         return false
@@ -1212,6 +1226,9 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
 proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in S,
                        handle diagnostic:DiagnosticDestination in D, workspace:ModuleBindingWorkspace in W,
                        ref var commands:NativeCommands in W, ordinary_capacity:UInt64,
+                       ref var generic_bodies:GenericObjectBodies in W, ref var generic_operations:GenericBodyOperations in W,
+                       generic_counts:GenericObjectCounts in W, ref var generic_units:NativeUnitRows in W,
+                       entries:const GenericMethodEntries in G, method_count:UInt64,
                        catalog_spellings:const SourceBytes in B, catalog_exports:const ModuleExports in B,
                        spellings:const SourceBytes in G, published:const ModuleExports in G, spelling_size:UInt64, export_count:UInt64,
                        visits:const Visits in G, visit_count:UInt64, units:const NativeUnitRows in G,
@@ -1337,7 +1354,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     ref member_fields = make MemberFields(member_capacity, make MemberField {
         declaration <- no_node();
         target <- make TypeKey { category <- UnknownType; type_kind <- 0u8; module <- 0u64; identity <- no_node() };
-        mode <- ValueFormal; readonly <- false; fixed <- false; next <- no_node(); ordinal <- no_node()
+        mode <- ValueFormal; readonly <- false; fixed <- false; next <- no_node(); ordinal <- no_node();
+        object_offset <- no_node(); object_words <- no_node()
     });
     ref members = make ConcreteMembers { products = member_products; arguments = member_arguments; fields = member_fields };
     val generic_prefix <- stage_generic_interfaces(source, nodes, names, selected, work, staged_interfaces, interface_report,
@@ -1485,8 +1503,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                                         published_interfaces, interface_count, aggregate_facts,
                                         views, routines, members, cases, progress[0u64].identity,
                                         constructed, caught_field, native, required != no_node(),
-                                        constructions, fields, facts, owners, sites,
-                                            result)) {
+                                        constructions, fields, facts, owners, sites, entries, method_count, generic_bodies, generic_operations, generic_counts,
+                                        if (native) { progress[0u64].function_base + used } else { no_node() }, result)) {
             delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic,
                 result.frontend.diagnostic_first,
                              result.frontend.diagnostic_past, result.related_first, keys, key_first, key_past, run);
@@ -1498,8 +1516,10 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         val checked_unit <- compile_graph_unit(source, lines, diagnostic, nodes, selected, names,
             work, published_interfaces, interface_count, progress, facts, owners, sites, commands, ordinary_capacity,
             views, required != no_node(), cases, aggregate_facts,
-            constructions, fields, staged_interfaces, native_prefix, target, result, keys, key_first, key_past, run);
+            constructions, fields, staged_interfaces, native_prefix, members, entries, method_count,
+            generic_bodies, generic_operations, generic_counts, generic_units, target, result, keys, key_first, key_past, run);
         if (checked_unit != Complete) return checked_unit;
+        if (!locate_generic_units(published_interfaces, visits, visit_count, key_used, generic_bodies, generic_counts.count, generic_units)) return ScratchFailed;
         finish_text_writer_contracts(nodes, names, work, views, facts, sites, used, revision);
         if (formatter != no_node()) {
             ref demand = make DeclarationDemands(0u64, make DeclarationDemand {
@@ -1630,11 +1650,48 @@ func write_unit_row(units:NativeUnitRows in G, at:UInt64, command_first:UInt64, 
     return;
 }
 
+func locate_generic_units(interfaces:const ModuleInterfaces in G, visits:const Visits in G,
+    visit_count:UInt64, key_used:UInt64, bodies:const GenericObjectBodies in W, count:UInt64, units:NativeUnitRows in W) -> bool where {const owner G, owner W} {
+    ref key = make CanonicalKeyRange { first <- 0u64; past <- 0u64 };
+    val header <- no_node();
+    for (at in 0u64 .. count) {
+        header <- bodies[at].method.key.interface_row;
+        if (!checked_module_key(visits, visit_count, key_used, interfaces[header].defining_module, key)) return false;
+        units[at].name_first <- key.first;
+        units[at].name_past <- key.past;
+        case interfaces[header].payload of {
+            GenericCallable { val source_bytes <-, } -> { (units[at].source_size <- source_bytes):void };
+            _ -> { return false }
+        }
+    };
+    return true
+}
+
+proc reserve_generic_entries(ref var entries:GenericMethodEntries in G, used:UInt64, needed:UInt64) -> void where {owner G} {
+    val capacity <- intrinsic (len)(entries);
+    if (capacity >= needed) return;
+    ref empty = make GenericMethodEntry {
+        key <- make GenericMethodKey {
+            interface_row <- no_node();
+            argument <- make TypeKey {
+                category <- UnknownType; type_kind <- 0u8; module <- 0u64; identity <- no_node()
+            }
+        };
+        ordinal <- no_node(); allocation <- no_node()
+    };
+    ref next = make GenericMethodEntries(growth_capacity(capacity, needed), empty) in G;
+    for (at in 0u64 .. used) { (next[at] <- entries[at]):void };
+    entries = next
+}
+
 proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgressRows in F,
                    staged:const ModuleExports in F, staged_names:const StagedExportNames in F,
                    staged_defaults:const StagedDefaultExports in F,
                    staged_interfaces:const ModuleInterfaces in F,
-                   staged_commands:const NativeCommands in F, pool:SourceBytePool in G, visits:Visits in G,
+                   staged_commands:const NativeCommands in F, generic_bodies:const GenericObjectBodies in F,
+                   generic_units:const NativeUnitRows in F, generic_count:UInt64,
+                   ref var method_entries:GenericMethodEntries in G, method_used:UInt64 in G,
+                   pool:SourceBytePool in G, visits:Visits in G,
                    keys:const SourceBytes in G, visit_count:UInt64, key_used:UInt64,
                    ref var exports:ModuleExports in G, ref var defaults:DefaultExportRefs in G,
                    ref var interfaces:ModuleInterfaces in G,
@@ -1678,15 +1735,22 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     val interface_past <- add_span(interface_first, 0u64, interface_count, no_node());
     const val literal_start <- add_span(spelling_first, 0u64, sizes[0u64].spelling_bytes, no_node());
     val spelling_past <- add_span(literal_start, 0u64, sizes[0u64].literal_bytes, no_node());
-    val command_past <- add_span(command_first, 0u64, command_count, no_node());
+    val staged_count <- command_count;
+    if (generic_count != 0u64) { (staged_count <- generic_units[generic_count - 1u64].command_past):void };
+    val ordinary_past <- add_span(command_first, 0u64, command_count, no_node());
+    val command_past <- add_span(command_first, 0u64, staged_count, no_node());
     val literal_past <- add_span(literal_first, 0u64, sizes[0u64].literals, no_node());
     val has_commands <- command_count != 0u64;
-    val unit_past <- add_span(unit_used, 0u64, if (has_commands) { 1u64 } else { 0u64 }, no_node());
+    val private_first <- add_span(unit_used, 0u64, if (has_commands) { 1u64 } else { 0u64 }, no_node());
+    val unit_past <- add_span(private_first, 0u64, generic_count, no_node());
     val function_past <- add_span(progress[0u64].function_base, 0u64, progress[0u64].functions, no_node());
+    val next_function <- add_span(function_past, 0u64, generic_count, no_node());
+    val next_method <- add_span(method_used, 0u64, generic_count, no_node());
     if (export_past == no_node() || default_past == no_node() ||
         interface_past == no_node() || spelling_past == no_node() ||
         command_past == no_node() || literal_past == no_node() || unit_past == no_node() ||
-        function_past == no_node() || module == 0u64) return ScratchFailed;
+        function_past == no_node() || next_function == no_node() || next_method == no_node() ||
+        ordinary_past == no_node() || module == 0u64) return ScratchFailed;
     reserve_exports(exports, export_first, export_past);
     reserve_defaults(defaults, default_first, default_past);
     reserve_interfaces(interfaces, interface_first, interface_past);
@@ -1694,6 +1758,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     reserve_commands(commands, command_first, command_past);
     reserve_literals(literals, literal_first, literal_past);
     reserve_units(units, unit_used, unit_past);
+    reserve_generic_entries(method_entries, method_used, next_method);
     if (!copy_module_defaults(staged_defaults, staged, module, export_first, export_past,
                               default_count, defaults, default_first, default_past))
         return ScratchFailed;
@@ -1706,8 +1771,16 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
         continue Complete;
     };
     if (has_commands) {
-        write_unit_row(units, unit_used, command_first, command_past, literal_first, literal_past, key_first, key_past,
+        write_unit_row(units, unit_used, command_first, ordinary_past, literal_first, literal_past, key_first, key_past,
                        sizes[0u64].source_bytes, progress[0u64].labels, progress[0u64].slots);
+    };
+    for (at in command_count .. staged_count) { (commands[command_first + at] <- staged_commands[at]):void };
+    for (at in 0u64 .. generic_count) {
+        write_unit_row(units, private_first + at,
+            command_first + generic_units[at].command_first, command_first + generic_units[at].command_past,
+            literal_past, literal_past, generic_units[at].name_first, generic_units[at].name_past,
+            generic_units[at].source_size, generic_units[at].labels, generic_units[at].slots);
+        (method_entries[method_used + at] <- generic_bodies[at].method):void
     };
     ref selections = make ModuleSelectionRanges {
         exports_first <- export_first; exports_past <- export_past;
@@ -1737,7 +1810,8 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     command_used <- command_past;
     unit_used <- unit_past;
     literal_used <- literal_past;
-    function_used <- function_past;
+    function_used <- next_function;
+    method_used <- next_method;
     return Complete;
 }
 
@@ -1806,6 +1880,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
                          ref var interfaces:ModuleInterfaces in G,
                          ref var spellings:SourceBytes in G, ref var commands:NativeCommands in G,
                          ref var units:NativeUnitRows in G, ref var literals:NativeLiteralRanges in G,
+                         ref var method_entries:GenericMethodEntries in G, const method_used:UInt64 in G,
                          const export_used:UInt64 in G, const default_used:UInt64 in G,
                          const interface_used:UInt64 in G,
                          const spelling_used:UInt64 in G, const command_used:UInt64 in G, const unit_used:UInt64 in G,
@@ -1890,6 +1965,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             case_exclusion_next <- no_node(); case_exit_link <- no_node(); case_exit_tail <- no_node();
             owner <- no_node(); identity <- 0u64; reservation <- no_node(); product_words <- 0u64; bits_product <- false;
             word_offset <- 0u64; last_initializer <- no_node(); writable_text_place <- 0u8; call_definition <- no_node(); object_callee <- no_node();
+            generic_operand <- NoGenericOperand;
             text_nul <- 0u8; allocation_owner <- no_node(); allocation_before_initializers <- false; here_owner <- no_node();
             owner_requirement <- NoOwnerRequirement; owner_chain <- no_node(); owner_use_next <- no_node();
             passes_owner <- 0u8; text_assertion <- 0u8; enum_assertion_check <- false; predicate_assertion_check <- false; text_intrinsic <- 0u8;
@@ -1948,7 +2024,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             return visit_child(path, entry, opened, diagnostic, purpose, builtin_spellings,
                 builtins,
                 edges, decoded, selected, edge, child_depth, dependency_pool, visits, keys, used, key_used,
-                next_revision, exports, defaults, interfaces, spellings, commands, units, literals,
+                next_revision, exports, defaults, interfaces, spellings, commands, units, literals, method_entries, method_used,
                 export_used, default_used, interface_used, spelling_used, command_used, unit_used, literal_used,
                 function_used, package_ready, package_rows, package_bytes, package_roots,
                 package_paths, key_first, key_past, dependency_target, run)
@@ -2078,6 +2154,27 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             }
         });
         allocating <- false;
+        ref generic_bodies = make GenericObjectBodies(0u64, make GenericObjectBody {
+                method <- make GenericMethodEntry {
+                    key <- make GenericMethodKey {
+                        interface_row <- no_node();
+                        argument <- make TypeKey {
+                            category <- UnknownType; type_kind <- 0u8; module <- 0u64; identity <- no_node()
+                        }
+                    };
+                    ordinal <- no_node(); allocation <- no_node()
+                };
+                body <- make GenericBodyPlan {
+                    allocation <- no_node(); first_operation <- 0u64; past_operation <- 0u64; formals <- 0u64; slots <- 0u64
+                };
+                valid <- false
+            });
+        ref generic_operations = make GenericBodyOperations(0u64, make NoGenericOperation {});
+        ref generic_units = make NativeUnitRows(0u64, make NativeUnitRow {
+            command_first <- 0u64; command_past <- 0u64; literal_first <- 0u64; literal_past <- 0u64;
+            name_first <- 0u64; name_past <- 0u64; source_size <- 0u64; labels <- 0u64; slots <- 0u64
+        });
+        const ref generic_counts = make GenericObjectCounts { count <- 0u64; used <- 0u64 };
         const val binding_finding <- run[0u64].retained;
         const val diagnostic_key_used <- key_used;
         const ref binding_workspace = make ModuleBindingWorkspace {
@@ -2087,8 +2184,11 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             progress = progress; staged_interfaces = staged_interfaces; facts = facts;
             owners = owners; sites = sites;
         };
+        const ref checked_methods = method_entries;
+        const val method_count <- method_used;
         val bound <- with_source(opened) (source, lines) => {
             continue bind_graph_module(source, lines, diagnostic, binding_workspace, staged_commands, command_allowance,
+                generic_bodies, generic_operations, generic_counts, generic_units, checked_methods, method_count,
                 builtin_spellings, builtins, spellings, exports, spelling_size, export_count,
                 visits, visit_count, units, defaults, default_count, interfaces, interface_count,
                 keys, key_first, key_past, diagnostic_key_used, dependency_target, run)
@@ -2098,7 +2198,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             return bound
         };
         return publish_visit(opened, progress, staged, export_names, staged_defaults, staged_interfaces,
-            staged_commands, pool,
+            staged_commands, generic_bodies, generic_units, generic_counts.count, method_entries, method_used, pool,
             visits, keys, visit_count, diagnostic_key_used, exports, defaults, interfaces, spellings,
             commands, units, literals, export_used,
             default_used, interface_used, spelling_used, command_used, unit_used, literal_used,
@@ -2170,10 +2270,20 @@ export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDe
         ref failure = make VisitFailure { rejection <- 0u8; finding <- no_node() };
         ref target = make ABITypeLayouts(if (purpose == (NativeObject:GraphPurpose)) { host_layout_entries() } else { 0u64 },
             make ABITypeLayout { size <- 0u64; alignment <- 0u64 }) in G;
+        ref method_entries = make GenericMethodEntries(0u64, make GenericMethodEntry {
+            key <- make GenericMethodKey {
+                interface_row <- no_node();
+                argument <- make TypeKey {
+                    category <- UnknownType; type_kind <- 0u8; module <- 0u64; identity <- no_node()
+                }
+            };
+            ordinal <- no_node(); allocation <- no_node()
+        }) in G;
+        const ref method_used = make UInt64 in G { 0u64 };
         return visit_open_revision(opened, path, canonical, diagnostic, purpose, builtin_spellings,
             builtins,
                                    pool, visits, keys, used, key_used, next_revision, exports, defaults, interfaces, spellings,
-                                   commands, units, literals, export_used, default_used, interface_used, spelling_used,
+                                   commands, units, literals, method_entries, method_used, export_used, default_used, interface_used, spelling_used,
                                    command_used, unit_used, literal_used, function_used,
                                    package_ready, package_rows, package_bytes, package_roots,
                                    package_paths, revision, root, first, key_used, 0u64, failure, target, run)
@@ -2201,6 +2311,7 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
                  ref var interfaces:ModuleInterfaces in G,
                  ref var spellings:SourceBytes in G, ref var commands:NativeCommands in G,
                  ref var units:NativeUnitRows in G, ref var literals:NativeLiteralRanges in G,
+                         ref var method_entries:GenericMethodEntries in G, const method_used:UInt64 in G,
                  export_used:UInt64 in G, default_used:UInt64 in G, interface_used:UInt64 in G, spelling_used:UInt64 in G, command_used:UInt64 in G,
                  unit_used:UInt64 in G, literal_used:UInt64 in G, function_used:UInt64 in G,
                  package_ready:bool in G, package_rows:UInt64 in G, package_bytes:UInt64 in G,
@@ -2267,7 +2378,7 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
             val compiled <- visit_open_revision(child_source, child_path, entry, diagnostic,
                                                purpose, builtin_spellings, builtins,
                                                pool, visits, keys, used, key_used, next_revision, exports, defaults, interfaces, spellings,
-                                               commands, units, literals, export_used, default_used, interface_used, spelling_used,
+                                               commands, units, literals, method_entries, method_used, export_used, default_used, interface_used, spelling_used,
                                                command_used, unit_used, literal_used, function_used,
                                                package_ready, package_rows, package_bytes,
                                                package_roots, package_paths,

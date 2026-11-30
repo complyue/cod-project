@@ -1,16 +1,23 @@
 using "./providers/ProviderRecordLayout.cod" ABIStorageRows;
 using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./AggregateObjectPlan.cod" {
-    ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
+    ObjectAggregateSites, GenericBodyCopies, prepare_generic_copies, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
         NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, BindRegion, ProjectRegionRoot,
         ConstructArrayEdgeRecord, ProjectArrayEdge, InitializeArrayEdge, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
         ProjectBitsField, ConstructArray, IndexArray, ReplaceBits, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField
     }
 };
-using "./OperandChecking.cod" { source_sum_target, independent_sum_bits, source_array_loan, source_product_loan, independent_product_bits, received_product, received_sum };
+using "./OperandChecking.cod" { generic_member_loan, source_sum_target, independent_sum_bits, source_array_loan, source_product_loan, independent_product_bits, received_product, received_sum };
 using "./OperandChecking.cod" OwnerRequirement { ManagedAllocator, LexicalAllocator };
+using "./OperandChecking.cod" GenericOperand { GenericInvocation, GenericTemporary };
+using "./NativeCommands.cod" { NativeUnitRow, NativeUnitRows };
 using "./AggregateSchemas.cod" AggregateFacts;
+using "./GenericBodyChecking.cod" {
+    GenericPlace, GenericBodyPlan, GenericObjectBodies, GenericObjectCounts, GenericBodyOperations, GenericBodyOperation {
+        AllocateGenericProduct, BindGenericPointer, TransferGenericValue, SelectGenericPointer, ReturnGenericPointer,
+    },
+};
 using "./CaseSchemas.cod" ConstructorCaseFacts;
 using "./ParserStorage.cod" ExprPayload {
     IntegerLiteral, NameReference, ArrayLength, Call, EmptyCall, ReturnValue, ReturnVoid, RangeLoop, Parenthesized, BooleanLiteral,
@@ -713,6 +720,11 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, argument:UInt64, actual:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
            owner C, owner P, owner R} {
+    if (facts[argument].generic_operand == GenericTemporary) {
+        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
+        if (state.live) { emit(code, plan, place_address(), slot(argument), slot(actual)) };
+        return
+    };
     if (facts[actual].byte_place && facts[argument].reception != independent_value()) {
         plan.node <- actual;
         plan.diagnostic <- native_unsupported();
@@ -952,7 +964,7 @@ func emit_here_call(links:const NameWork in L, facts:const OperandFacts in F, co
 }
 
 func invoke(nodes:const ExprNodes in N, links:const NameWork in L,
-             facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P, call:UInt64, first:UInt64, symbolic:bool) -> void
+             facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P, call:UInt64, first:UInt64, symbolic:bool, allocator:UInt64) -> void
     where {const owner N, const owner L, const owner F, owner C, owner P} {
     if (symbolic) {
         emit(code, plan, print_word(), slot(first), 0u64);
@@ -968,6 +980,7 @@ func invoke(nodes:const ExprNodes in N, links:const NameWork in L,
                     plan.function_base + facts[call].call_definition
                 } else { (links[call].imported_function) }
             };
+            if (allocator != no_node()) { emit(code, plan, pass_argument(), allocator, 0u64) };
             command(code, plan, invoke_function(), target, slot(call),
                     call_category(), call_site());
             return;
@@ -1226,7 +1239,13 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         lower_text_intrinsic(nodes, links, facts, code, plan, state, at, first_argument, first, intrinsic_kind);
         return;
     };
-    invoke(nodes, links, facts, code, plan, at, first_argument, symbolic);
+    val allocator <- no_node();
+    if (facts[at].generic_operand == GenericInvocation && facts[at].allocation_owner != no_node()) {
+        allocator <- new_slot(plan);
+        prepare_owner_address(nodes, facts, code, plan, facts[at].allocation_owner, allocator,
+            state.syntax_revision, state.syntax_used)
+    };
+    invoke(nodes, links, facts, code, plan, at, first_argument, symbolic, allocator);
     if (symbolic) return;
     propagate_invocation_failure(code, plan, state, slot(at), no_node());
 }
@@ -2663,6 +2682,113 @@ func lower_region_acquisition(nodes:const ExprNodes in N, names:const NameBindin
     if (complete != no_node()) { position(code, plan, state, complete) }
 }
 
+data GenericFrame { base:UInt64, allocation_role:UInt64, allocator:UInt64, }
+
+func lower_generic_place(code:NativeCommands in C, plan:NativePlan in P,
+    frame:const GenericFrame in F, place:const GenericPlace in A) -> UInt64
+    where {owner C, owner P, const owner F, const owner A} {
+    if (place.slot == no_node()) {
+        val value <- new_slot(plan);
+        emit(code, plan, word_constant(), value, 0u64);
+        return value
+    };
+    val binding <- frame.base + place.slot;
+    if (place.offset == no_node()) return binding;
+    val field <- new_slot(plan);
+    command(code, plan, offset_address(), field, binding, place.offset, 0u64);
+    if (place.indirect) { emit(code, plan, load_target(), field, field) };
+    return field
+}
+
+func lower_generic_allocation(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    frame:const GenericFrame in F, binding:UInt64, words:UInt64, role:UInt64, source_offset:UInt64)
+    -> void where {owner C, owner P, owner R, const owner F} {
+    if (frame.allocation_role != role || frame.allocator == no_node()) {
+        plan.diagnostic <- invalid_native_module();
+        return
+    };
+    val extent <- new_slot(plan);
+    emit(code, plan, word_constant(), extent, words * 8u64);
+    val target <- frame.base + binding;
+    command(code, plan, lexical_extent(), target, extent, frame.allocator, 8u64);
+    guard_word(code, plan, state, target, true, out_of_memory_identity(), source_offset)
+}
+
+func lower_generic_transfer(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    frame:const GenericFrame in F, destination:const GenericPlace in A, input:const GenericPlace in A,
+    words:UInt64, recipe:UInt64) -> void where {owner C, owner P, owner R, const owner F, const owner A} {
+    val target <- lower_generic_place(code, plan, frame, destination);
+    val operand <- lower_generic_place(code, plan, frame, input);
+    if (recipe != no_node()) {
+        copy_active_bits(code, plan, state, target, operand, recipe);
+        return
+    };
+    if (words != 1u64) { plan.diagnostic <- invalid_native_module(); return };
+    val value <- operand;
+    if (input.address) {
+        value <- new_slot(plan);
+        emit(code, plan, load_target(), value, operand)
+    };
+    emit(code, plan, store_target(), target, value)
+}
+
+func lower_generic_selection(operations:const GenericBodyOperations in O, copies:const GenericBodyCopies in B,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, frame:const GenericFrame in F,
+    subject:const GenericPlace in A, reception:UInt64, first:UInt64, present:UInt64, past:UInt64)
+    -> void where {const owner O, const owner B, owner C, owner P, owner R, const owner F, const owner A} {
+    val target <- lower_generic_place(code, plan, frame, subject);
+    val missing <- new_block(plan);
+    val found <- new_block(plan);
+    val join <- new_block(plan);
+    command(code, plan, branch_equal(), target, 0u64, missing, found);
+    position(code, plan, state, missing);
+    lower_generic_operations(operations, copies, code, plan, state, frame, first, present);
+    val missing_continues <- state.live;
+    if (state.live) { finish_block(code, plan, state, join) };
+    position(code, plan, state, found);
+    emit(code, plan, copy_word(), frame.base + reception, target);
+    lower_generic_operations(operations, copies, code, plan, state, frame, present, past);
+    val found_continues <- state.live;
+    if (state.live) { finish_block(code, plan, state, join) };
+    if (missing_continues || found_continues) { position(code, plan, state, join) }
+}
+
+func lower_generic_operations(operations:const GenericBodyOperations in O, copies:const GenericBodyCopies in B,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, frame:const GenericFrame in F,
+    first:UInt64, past:UInt64) -> void where {const owner O, const owner B, owner C, owner P, owner R, const owner F} {
+    val at <- first;
+    val next <- first;
+    val target <- no_node();
+    val operand <- no_node();
+    for (step in first .. past) {
+        if (at == past || !state.live || plan.diagnostic != 0u8) return;
+        next <- at + 1u64;
+        case operations[at] of {
+            AllocateGenericProduct { val slot <-, val words <-, val owner_role <-, val source_offset <-, } ->
+                lower_generic_allocation(code, plan, state, frame, slot, words, owner_role, source_offset);
+            BindGenericPointer { val destination <-, val input <-, } -> {
+                target <- lower_generic_place(code, plan, frame, destination);
+                operand <- lower_generic_place(code, plan, frame, input);
+                emit(code, plan, store_target(), target, operand)
+            };
+            TransferGenericValue { val destination <-, val input <-, val words <-, } ->
+                lower_generic_transfer(code, plan, state, frame, destination, input, words, copies[at]);
+            SelectGenericPointer { val subject <-, val reception <-, val present <-, val continuation <- past, } -> {
+                lower_generic_selection(operations, copies, code, plan, state, frame, subject, reception,
+                    next, present, continuation);
+                (next <- continuation):void
+            };
+            ReturnGenericPointer { val input <-, } -> {
+                operand <- lower_generic_place(code, plan, frame, input);
+                emit(code, plan, copy_word(), returned_word(), operand);
+                finish_block(code, plan, state, state.return_target)
+            };
+            _ -> { plan.diagnostic <- invalid_native_module(); return }
+        };
+        (at <- next):void
+    }
+}
+
 func lower_null_fields(code:NativeCommands in C, plan:NativePlan in P, destination:UInt64, count:UInt64)
     -> void where {owner C, owner P} {
     emit(code, plan, allocate_words(), destination, if (count == 0u64) { 1u64 } else { count });
@@ -2868,7 +2994,7 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     val kind <- facts[at].kind;
     if (!scalar_kind(kind) && kind != product_kind() && kind != source_sum_target() &&
-        kind != source_product_loan() && kind != source_array_loan() && kind != source_builder_loan() &&
+        kind != source_product_loan() && kind != generic_member_loan() && kind != source_array_loan() && kind != source_builder_loan() &&
         !immutable_text_kind(kind)) {
         plan.diagnostic <- native_unsupported();
         return
@@ -2894,7 +3020,7 @@ func lower_group(nodes:const ExprNodes in N, names:const NameBindings in B, link
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
     if (facts[at].kind == source_sum_target() || facts[at].kind == independent_sum_bits() ||
         facts[at].kind == source_product_loan() || facts[at].kind == independent_product_bits() ||
-        facts[at].kind == source_array_loan() || facts[at].kind == source_handle_loan()) {
+        facts[at].kind == generic_member_loan() || facts[at].kind == source_array_loan() || facts[at].kind == source_handle_loan()) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, inside);
         if (state.live) { emit(code, plan, copy_word(), slot(at), slot(inside)) };
         return
@@ -3793,7 +3919,7 @@ func drain_scope(nodes:const ExprNodes in N, names:const NameBindings in B, link
                             plan.diagnostic <- invalid_native_module();
                             return;
                         };
-                        invoke(nodes, links, facts, code, plan, deferred.invocation, argument, invocation_mode == EffectfulInvocation);
+                        invoke(nodes, links, facts, code, plan, deferred.invocation, argument, invocation_mode == EffectfulInvocation, no_node());
                         if (invocation_mode == OrdinaryInvocation) {
                             finish_deferred_invocation(code, plan, state, no_node(), next)
                         } else { finish_block(code, plan, state, next); };
@@ -3949,6 +4075,36 @@ func start_activation(code:NativeCommands in C, plan:NativePlan in P, state:Lowe
         clear_pending_target(code, plan);
         (state.return_identity <- new_destination(code, plan)):void;
     };
+}
+
+func lower_generic_method(operations:const GenericBodyOperations in O, copies:const GenericBodyCopies in B,
+    body:const GenericBodyPlan in V, code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    ordinal:UInt64) -> void
+    where {const owner O, const owner B, const owner V, owner C, owner P, owner R} {
+    if (ordinal < plan.function_base || body.slots < body.formals || body.slots > no_node() - plan.slots) {
+        plan.diagnostic <- invalid_native_module();
+        return
+    };
+    val base <- plan.slots;
+    plan.slots <- base + body.slots;
+    val allocates <- body.allocation != no_node();
+    val allocator <- if (allocates) { new_slot(plan) } else { no_node() };
+    const ref frame = make GenericFrame {
+        base <- base; allocation_role <- body.allocation; allocator <- allocator
+    };
+    command(code, plan, declare_function(), ordinal, body.formals + (if (allocates) { 1u64 } else { 0u64 }), 0u64, 0u64);
+    val entry <- new_block(plan);
+    val exited <- new_block(plan);
+    reset_activation(state, ordinal - plan.function_base, exited, exited, returned_word(), no_node());
+    start_activation(code, plan, state, entry);
+    for (formal in 0u64 .. body.formals) {
+        emit(code, plan, receive_parameter(), base + formal, formal)
+    };
+    if (allocates) { emit(code, plan, receive_parameter(), allocator, body.formals) };
+    lower_generic_operations(operations, copies, code, plan, state, frame, body.first_operation, body.past_operation);
+    if (state.live) { finish_block(code, plan, state, exited) };
+    position(code, plan, state, exited);
+    command(code, plan, return_outcome(), returned_word(), pending_category(), pending_site(), 0u64)
 }
 
 func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
@@ -4219,10 +4375,12 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
                                 layouts:const AggregateFacts in V, c_layouts:const ABIStorageRows in Q,
                                 constructions:const ExceptionConstructionFacts in E, fields:const CaughtFieldUses in E,
                                 published:UInt64, local_types:const ModuleInterfaces in K,
-                                type_prefix:UInt64, module:UInt64,
+                                type_prefix:UInt64, module:UInt64, bodies:const GenericObjectBodies in G,
+                                operations:const GenericBodyOperations in G, counts:const GenericObjectCounts in G,
+                                ref var units:NativeUnitRows in G,
                                 ref var code:NativeCommands in C, ordinary_capacity:UInt64, plan:NativePlan in P, base:UInt64, entry:bool) -> bool
     where {const owner N, const owner T, const owner B, const owner L, const owner EC, const owner F, const owner S,
-        const owner V, const owner E, const owner K, const owner Q, owner C, owner P} {
+        const owner V, const owner E, const owner K, const owner Q, owner G, owner C, owner P} {
     plan.used <- 0u64;
     plan.exception_names <- 0u64;
     plan.initialization_notes <- false;
@@ -4267,12 +4425,13 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         }
     };
     val object_sites <- intrinsic (len)(cases);
-    if (object_sites != 0u64 && (published > no_node() - object_sites ||
+    val aggregate_work <- object_sites != 0u64 || counts.used != 0u64;
+    if (aggregate_work && (published > no_node() - object_sites ||
         type_prefix > no_node() - object_sites - published)) {
         plan.diagnostic <- native_command_capacity();
         return false
     };
-    val ordinary_sites <- if (object_sites == 0u64) { 0u64 } else { object_sites + published + type_prefix };
+    val ordinary_sites <- if (!aggregate_work) { 0u64 } else { object_sites + published + type_prefix };
     val physical_sites <- intrinsic (len)(c_layouts);
     if (physical_sites > no_node() - ordinary_sites) {
         plan.diagnostic <- native_command_capacity();
@@ -4287,8 +4446,12 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         plan.diagnostic <- native_unsupported();
         return false
     };
+    ref copies = make GenericBodyCopies(counts.used, no_node());
+    val generic_capacity <- prepare_generic_copies(operations, counts.used, interfaces, published,
+        local_types, type_prefix, module, object_sites, aggregates, copies);
     val command_capacity <- object_command_capacity(aggregates, facts, object_sites, ordinary_capacity);
-    if (!reserve_command_stage(code, command_capacity)) {
+    val capacity_sum <- generic_command_capacity(bodies, counts.count, generic_capacity, command_capacity);
+    if (!reserve_command_stage(code, capacity_sum)) {
         plan.diagnostic <- command_workspace_unavailable();
         return false
     };
@@ -4344,8 +4507,50 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         finalizer <- no_node(); break_landing <- no_node(); break_value <- no_node();
         scan_landing <- no_node(); pending_break <- false; pending_scan <- false;
     };
-    return write_checked_activations(nodes, tree, names, links, interfaces, facts, sites, code,
-        plan, state, base, entry)
+    if (!write_checked_activations(nodes, tree, names, links, interfaces, facts, sites, code,
+        plan, state, base, entry)) return false;
+    return write_generic_activations(bodies, operations, counts.count, units, copies, code, plan, state)
+}
+
+func generic_command_capacity(bodies:const GenericObjectBodies in G, count:UInt64, body:UInt64, ordinary:UInt64)
+    -> UInt64 where {const owner G} {
+    if (body >= no_node() - ordinary) return no_node();
+    val total <- ordinary + body;
+    val formals <- 0u64;
+    for (at in 0u64 .. count) {
+        formals <- bodies[at].body.formals;
+        if (formals >= no_node() - 16u64 || formals + 16u64 >= no_node() - total) return no_node();
+        (total <- total + 16u64 + formals):void
+    };
+    return total
+}
+
+proc write_generic_activations(bodies:const GenericObjectBodies in G, operations:const GenericBodyOperations in G,
+    count:UInt64, ref var units:NativeUnitRows in G, copies:const GenericBodyCopies in B,
+    code:NativeCommands in C, ordinary:NativePlan in P, state:LoweringState in R) -> bool
+    where {owner G, const owner B, owner C, owner P, owner R} {
+    if (count == 0u64) return true;
+    units = make NativeUnitRows(count, make NativeUnitRow {
+        command_first <- 0u64; command_past <- 0u64; literal_first <- 0u64; literal_past <- 0u64;
+        name_first <- 0u64; name_past <- 0u64; source_size <- 0u64; labels <- 0u64; slots <- 0u64
+    }) in G;
+    ref plan = make NativePlan {
+        here_outcomes <- false; exception_names <- 0u64; used <- ordinary.used; functions <- 1u64; function_base <- 0u64;
+        labels <- 0u64; slots <- slot(0u64); diagnostic <- 0u8; node <- no_node();
+        initialization_notes <- false; initialization_obligations <- false
+    };
+    for (at in 0u64 .. count) {
+        units[at].command_first <- plan.used;
+        plan.function_base <- bodies[at].method.ordinal;
+        plan.labels <- 0u64;
+        plan.slots <- slot(0u64);
+        lower_generic_method(operations, copies, bodies[at].body, code, plan, state, plan.function_base);
+        if (plan.diagnostic != 0u8) { ordinary.diagnostic <- plan.diagnostic; return false };
+        units[at].command_past <- plan.used;
+        units[at].labels <- plan.labels;
+        (units[at].slots <- plan.slots):void
+    };
+    return true
 }
 
 func write_checked_activations(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B,

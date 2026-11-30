@@ -82,7 +82,7 @@ func append_field(members:ConcreteMembers in M, layouts:Layouts in W, product:UI
     val ordinal <- members.products[product].field_count;
     (members.fields[row] <- make MemberField {
         declaration <- declaration; target <- target; mode <- mode; readonly <- readonly; fixed <- fixed;
-        next <- no_node(); ordinal <- ordinal
+        next <- no_node(); ordinal <- ordinal; object_offset <- offset; object_words <- words
     }):void;
     members.products[product].field_count <- ordinal + 1u64;
     if (offset == no_node() || words == no_node() || words > 1152921504606846975u64 - offset) {

@@ -137,9 +137,12 @@ export data InterfacePayload =
     ConstructorInterface { sum_module:UInt64, sum_declaration:UInt64, } |
     ConstructorField { field_kind:UInt8, field_module:UInt64, field_identity:UInt64, mode:FormalMode, readonly:bool, } |
     GenericProduct { parameters:UInt64, constructor:UInt64, } |
-    GenericCallable { parameters:UInt64, constructor_of:UInt64, function_form:bool, null_initialization:bool, method_exit:GenericMethodExit, } |
+    GenericCallable {
+        parameters:UInt64, constructor_of:UInt64, function_form:bool, null_initialization:bool,
+        method_exit:GenericMethodExit, source_bytes:UInt64,
+    } |
     RecipeBodyOperand { binding:UInt64, field:UInt64, owner_role:UInt64, } |
-    RecipeBodyMake { binding:UInt64, owner_role:UInt64, } |
+    RecipeBodyMake { binding:UInt64, owner_role:UInt64, source_offset:UInt64, } |
     RecipeBodyInitialize { field:UInt64, transfer:bool, } |
     RecipeBodyStore { binding:UInt64, field:UInt64, } |
     RecipeBodyReturn {} |

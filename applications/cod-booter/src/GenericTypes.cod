@@ -8,6 +8,31 @@ export enum TypeCategory:UInt8 { UnknownType, ScalarType, BitsNominal, ConcreteP
 export data TypeKey { category:TypeCategory, type_kind:UInt8, module:UInt64, identity:UInt64, }
 export array TypeKeys[UInt64]:TypeKey;
 
+export data GenericMethodKey { interface_row:UInt64, argument:TypeKey, }
+export data GenericMethodEntry {
+    key:GenericMethodKey,
+    ordinal:UInt64,
+    allocation:UInt64,
+}
+export array GenericMethodEntries[UInt64]:GenericMethodEntry;
+
+func equal_generic_methods(left:const GenericMethodKey in L, right:const GenericMethodKey in R)
+    -> bool where {const owner L, const owner R} {
+    return left.interface_row == right.interface_row &&
+        left.argument.category == right.argument.category &&
+        left.argument.type_kind == right.argument.type_kind &&
+        left.argument.module == right.argument.module &&
+        left.argument.identity == right.argument.identity
+}
+
+export func find_generic_method(entries:const GenericMethodEntries in E, used:UInt64, key:const GenericMethodKey in K)
+    -> UInt64 where {const owner E, const owner K} {
+    for (row in 0u64 .. used) {
+        if (equal_generic_methods(entries[row].key, key)) return row;
+    };
+    return no_node()
+}
+
 export data Product {
     module:UInt64,
     declaration:UInt64,
@@ -29,6 +54,8 @@ export data MemberField {
     fixed:bool,
     next:UInt64,
     ordinal:UInt64,
+    object_offset:UInt64,
+    object_words:UInt64,
 }
 export array MemberFields[UInt64]:MemberField;
 export data ConcreteMembers {

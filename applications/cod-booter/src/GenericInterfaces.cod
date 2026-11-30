@@ -358,7 +358,8 @@ func append_body_make(source:const SourceBytes in S, nodes:const ExprNodes in N,
         construction.placement >= writer.used || names[construction.placement].kind != owner_binding() ||
         construction.requested >= writer.used || !product_application_binding(names[construction.requested].kind)) return false;
     if (!append_recipe(interfaces, writer, at, 0u64, 0u64, make RecipeBodyMake {
-        binding <- at; owner_role <- names[construction.placement].declaration
+        binding <- at; owner_role <- names[construction.placement].declaration;
+        source_offset <- syntax_first(nodes, writer.used, local.initializer)
     }) || !append_type_recipe(nodes, names, selected, work, interfaces, writer, construction.requested)) return false;
     ref tail = make UInt64 { no_node() };
     ref item = make UInt64 { no_node() };
@@ -489,13 +490,13 @@ func append_method_exit(nodes:const ExprNodes in N, names:const NameBindings in 
 
 func seal_callable_recipe(nodes:const ExprNodes in N, interfaces:ModuleInterfaces in I, writer:const RecipeWriter in W,
     start:UInt64, site:UInt64, name:UInt64, parameters:UInt64, constructor_of:UInt64, function_form:bool,
-    null_initialization:bool, method_exit:GenericMethodExit) -> void
+    null_initialization:bool, method_exit:GenericMethodExit, source_bytes:UInt64) -> void
     where {const owner N, owner I, const owner W} {
     write_payload_row(interfaces, start, writer.module, site, generic_callable_interface(), writer.next - start - 1u64,
         syntax_first(nodes, writer.used, name), syntax_past(nodes, writer.used, name),
         make GenericCallable {
             parameters <- parameters; constructor_of <- constructor_of; function_form <- function_form;
-            null_initialization <- null_initialization; method_exit <- method_exit;
+            null_initialization <- null_initialization; method_exit <- method_exit; source_bytes <- source_bytes
         })
 }
 
@@ -546,7 +547,7 @@ func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes 
             };
             if (writer.exhausted) return false;
             seal_callable_recipe(nodes, interfaces, writer, start, site, name, count, constructor_of,
-                callable.function_form, null_initialization, method_exit);
+                callable.function_form, null_initialization, method_exit, intrinsic (len)(source));
             return true
         };
         shape <- inspect_signature(nodes, writer.revision, site, clause, syntax);
@@ -579,23 +580,27 @@ export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const 
     ref writer = make RecipeWriter { revision <- revision; used <- used; module <- module; next <- start; exhausted <- false };
     val kind <- 0u8;
     val ready <- false;
+    val first <- no_node();
     for (site in 0u64 .. used) {
         kind <- names[site].kind;
+        first <- writer.next;
         ready <- if (kind == generic_product_binding() && names[site].declaration == site) {
             stage_product_recipe(nodes, names, selected, work, interfaces, writer, site)
         } else {
-            if ((kind == generic_constructor_binding() ||
-                (kind == generic_method_binding() && !names[site].object_body_deferred)) &&
+            if ((kind == generic_constructor_binding() || kind == generic_method_binding()) &&
                 names[site].declaration != no_node()) {
                 stage_callable_recipe(source, nodes, names, selected, work, interfaces, writer, site)
             } else { true }
         };
         if (!ready) {
-            if (!writer.exhausted) {
+            if (writer.exhausted) return no_node();
+            if (kind == generic_method_binding() && names[site].object_body_deferred) {
+                (writer.next <- first):void
+            } else {
                 report.diagnostic <- unsupported_generic_export();
-                (report.node <- site):void
+                report.node <- site;
+                return no_node()
             };
-            return no_node()
         }
     };
     return writer.next
