@@ -42,7 +42,8 @@ using "./ParserStorage.cod" {
         NamedThrowSites, inspect_named_throw,
     inspect_protected, ProtectedSites, inspect_guard_clause, GuardClauseSites, inspect_handler, HandlerSites,
     first_sequence_entry, inspect_sequence_entry, SequenceEntry, inspect_case, inspect_case_arm, CaseSites, CaseArmSites,
-    inspect_callable, CallableSites, find_signature_clause, module_tail, block_tail, is_scope_block,
+    inspect_callable, CallableSites, inspect_scoped_procedure, ScopedProcedureSites,
+    find_signature_clause, module_tail, block_tail, is_scope_block,
     inspect_conditional, ConditionalSites, inspect_defer, DeferSites, inspect_binary, BinarySites,
     IndexSites, inspect_index_selection,
     inspect_local_binding, LocalBindingSites, inspect_invocation, DirectCallSites, inspect_field_selection, FieldSelectionSites,
@@ -68,7 +69,7 @@ using "./ParserStorage.cod" GroupSyntax { ParenthesizedExpression };
 using "./ParserStorage.cod" LiteralRange { EmptyLiteralRange, NonemptyLiteralRange };
 using "./ParserInput.cod" ParseResult;
 using "./NameResolution.cod" {
-    NameBindings, NameWork, enclosing_callable, exception_binding,
+    NameBindings, NameWork, enclosing_callable, exception_binding, procedure_symbol_binding,
 };
 using "./OperandChecking.cod" {
     OperandFacts, ScopedTextOutcomes, nullable_ptr, borrowed_ref, never_result, void_result, scalar_u64, scalar_u8, declared_scalar, has_value_tail, allocated_source_array,
@@ -315,6 +316,13 @@ func prepare_context(nodes:const ExprNodes in N, facts:const OperandFacts in F, 
     if (callable_form == ModuleCallable || callable_form == LexicalCallable || callable_form == CEntry) {
         inherit_context(sites, at, callable.body, no_node(), no_node(), no_node());
         return;
+    };
+    ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
+    if (inspect_scoped_procedure(nodes, revision, used, at, handler)) {
+        # Installation does not enter the handler. Its body owns its catches,
+        # deferred actions and returns, just like a separate callable.
+        inherit_context(sites, at, handler.body, no_node(), no_node(), no_node());
+        return
     };
     ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node(); };
     if (inspect_conditional(nodes, revision, used, at, branch)) {
@@ -586,13 +594,27 @@ export func can_continue(sites:const CompletionSites in X, child:UInt64) -> bool
     return child == no_node() || sites[child].can_continue != 0u8;
 }
 
+func completion_body(nodes:const ExprNodes in N, definition:UInt64, revision:UInt64, used:UInt64)
+    -> UInt64 where {const owner N} {
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    val form <- inspect_callable(nodes, revision, used, definition, callable);
+    if (form == ModuleCallable || form == LexicalCallable) return callable.body;
+    ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
+    if (!inspect_scoped_procedure(nodes, revision, used, definition, handler)) return no_node();
+    return handler.body
+}
+
 export func can_miss_return(nodes:const ExprNodes in N, facts:const OperandFacts in F,
                             sites:const CompletionSites in X, definition:UInt64, revision:UInt64, used:UInt64) -> bool
     where {const owner N, const owner F, const owner X} {
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     val form <- inspect_callable(nodes, revision, used, definition, callable);
-    if ((form != ModuleCallable && form != LexicalCallable) || !can_continue(sites, callable.body))
-        return false;
+    if (form != ModuleCallable && form != LexicalCallable) {
+        ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
+        return inspect_scoped_procedure(nodes, revision, used, definition, handler) &&
+            facts[handler.head].kind != void_result() && can_continue(sites, handler.body)
+    };
+    if (!can_continue(sites, callable.body)) return false;
     if (!callable.function_form) {
         if (facts[definition].kind != void_result()) return true;
         ref result_clause = make UInt64 { no_node() };
@@ -1220,6 +1242,27 @@ export func invocation_reached(nodes:const ExprNodes in N, sites:const Completio
     return sites[at].event != skipped_operand() && operands_can_complete(nodes, sites, at, used, revision)
 }
 
+# Selector lookup precedes operand preparation. A failing actual prevents
+# entry without supplying a missing handler lookup.
+export func first_unresolved_handler(nodes:const ExprNodes in N, names:const NameBindings in B,
+    sites:const CompletionSites in X, demand:const DeclarationDemands in D,
+    used:UInt64, revision:UInt64) -> UInt64
+    where {const owner N, const owner B, const owner X, const owner D} {
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
+    val restricted <- false;
+    for (at in 0u64 .. used) {
+        restricted <- sites[at].registration != no_node() || sites[at].in_delayed_body != 0u8 ||
+            sites[at].supplied_body != no_node();
+        if (inspect_scoped_procedure(nodes, revision, used, at, handler) && restricted) return at;
+        if (needs_body_check(demand, at) && sites[at].event != skipped_operand() &&
+            inspect_invocation(nodes, revision, used, at, call) == EffectfulInvocation &&
+            names[call.callee].kind == procedure_symbol_binding() &&
+            (restricted || demand[at].callee >= used)) return call.callee;
+    };
+    return no_node()
+}
+
 func enqueue_slot_callees(nodes:const ExprNodes in N, facts:const OperandFacts in F,
     demand:const DeclarationDemands in D, sites:CompletionSites in X, reached:ReachedFailures in W, definition:UInt64, used:UInt64, revision:UInt64,
     pending:UInt64 in Q, report:CompletionCheckResult in R) -> bool
@@ -1311,8 +1354,7 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
     val text_bounds_summary <- !array_summary && category == index_out_of_bounds_identity();
     val count <- 0u64;
     val definition <- no_node();
-    val form <- InvalidCallable;
-    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
+    val body <- no_node();
     val event <- 0u8;
     val routed <- false;
     val imported <- false;
@@ -1323,11 +1365,12 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
     val text_bounds <- false;
     for (at in 0u64 .. used) {
         if (!array_summary || in_slot_summary(demand, sites, at, used)) {
-            form <- inspect_callable(nodes, revision, used, at, callable);
-            if (needs_body_check(demand, at) && category == missing_return_identity() &&
-                (form == ModuleCallable || form == LexicalCallable) && can_miss_return(nodes, facts, sites, at, revision, used) &&
-                !has_terminal_defer(nodes, links, facts, callable.body, revision, used)) {
-                (count <- enqueue_failure(reached, at, count)):void;
+            if (needs_body_check(demand, at) && category == missing_return_identity()) {
+                body <- completion_body(nodes, at, revision, used);
+                if (body != no_node() && can_miss_return(nodes, facts, sites, at, revision, used) &&
+                    !has_terminal_defer(nodes, links, facts, body, revision, used)) {
+                    (count <- enqueue_failure(reached, at, count)):void
+                }
             } else {};
             event <- sites[at].event;
             routed <- (array_summary || (builder_summary && ((facts[at].text_intrinsic == builder_append_export() || facts[at].text_intrinsic == text_slice_export()) || facts[at].text_method != no_node()))) &&
@@ -1335,8 +1378,7 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
             if ((routed || (!builder_summary && !slice_summary && is_failure_statement(nodes, at))) &&
                 sites[at].category_module == 0u64 && sites[at].category == category) {
                 definition <- enclosing_callable(nodes, names, names[at].scope);
-                form <- inspect_callable(nodes, revision, used, definition, callable);
-                if (sites[at].destination == definition && (form == ModuleCallable || form == LexicalCallable)) {
+                if (sites[at].destination == definition && completion_body(nodes, definition, revision, used) != no_node()) {
                     (count <- enqueue_failure(reached, definition, count)):void;
                 } else {};
             } else {};
@@ -1364,8 +1406,7 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
                 matching_handler(nodes, links, facts, sites, at, 0u64, category, 0u8, used,
                     revision) == no_node()) {
                 definition <- enclosing_callable(nodes, names, names[at].scope);
-                form <- inspect_callable(nodes, revision, used, definition, callable);
-                if (form == ModuleCallable || form == LexicalCallable) {
+                if (completion_body(nodes, definition, revision, used) != no_node()) {
                     (count <- enqueue_failure(reached, definition, count)):void;
                 };
             };
@@ -1380,8 +1421,6 @@ func collect_failure_edges(nodes:const ExprNodes in N, names:const NameBindings 
     where {const owner N, const owner B, const owner L, const owner F, const owner X, const owner D, owner E} {
     val definition <- no_node();
     val caller <- no_node();
-    val form <- InvalidCallable;
-    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     for (at in 0u64 .. used) {
         if (!array_summary || in_slot_summary(demand, sites, at, used)) {
             if (facts[at].call_definition != no_node() &&
@@ -1396,8 +1435,7 @@ func collect_failure_edges(nodes:const ExprNodes in N, names:const NameBindings 
                     (edges[definition].delayed_use <- at):void
                 } else {
                     caller <- enclosing_callable(nodes, names, names[at].scope);
-                    form <- inspect_callable(nodes, revision, used, caller, callable);
-                    if (form == ModuleCallable || form == LexicalCallable) {
+                    if (completion_body(nodes, caller, revision, used) != no_node()) {
                         edges[at].caller <- caller;
                         edges[at].next_use <- edges[definition].first_use;
                         (edges[definition].first_use <- at):void

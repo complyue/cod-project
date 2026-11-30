@@ -15,7 +15,7 @@ using "./ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause };
 using "./ParserStorage.cod" { case_pattern, CasePatternSyntax { ReferenceCaseTarget } };
 using "./NameResolution.cod" {
     NameBindings, NameWork, enclosing_callable, callable_binding, local_binding, formal_binding, record_type,
-    uninstantiated_method, procedure_symbol_binding
+    uninstantiated_method, procedure_symbol_binding, selected_scoped_handler
 };
 using "./ExceptionPayload.cod" { CaughtFieldUses, CaughtFieldUse { CaughtField } };
 using "./ExceptionTypes.cod" ExceptionType;
@@ -217,6 +217,7 @@ func require_called_contracts(nodes:const ExprNodes in N, names:const NameBindin
     ref sites = make CallableSites {
         signature <- no_node(); body <- no_node(); function_form <- false;
     };
+    ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
     val call <- demand[scope].first_call;
     val definition <- no_node();
     val form <- CEntry;
@@ -225,19 +226,24 @@ func require_called_contracts(nodes:const ExprNodes in N, names:const NameBindin
         definition <- demand[call].callee;
         if (definition >= used) return call;
         form <- inspect_callable(nodes, revision, used, definition, sites);
-        if (form != ModuleCallable && form != LexicalCallable && form != CEntry) return call;
-        demand[definition].signature <- true;
-        # Assignment and initializer policies bind the family on the use itself.
-        if (names[call].kind == callable_binding() &&
-            !require_transfer_signatures(links, demand, definition, used)) return call;
-        if (prove_loans) {
-            if (!require_receipt_body(demand, definition, count, receipt_count, used)) return call
+        if (inspect_scoped_procedure(nodes, revision, used, definition, handler)) {
+            # The installation already demands the private body.
+            if (!demand[definition].body || !demand[definition].signature) return call
         } else {
-            if ((demand[call].aggregate_body_dependency || form == LexicalCallable ||
-                (form == ModuleCallable && sites.function_form && links[definition].next_method == no_node() &&
-                    names[definition].declaration == definition && links[definition].active == no_node() &&
-                    omits_callable_result(nodes, revision, used, sites.signature))) &&
-                !require_body(demand, definition, count, used, true)) return call
+            if (form != ModuleCallable && form != LexicalCallable && form != CEntry) return call;
+            demand[definition].signature <- true;
+            # Assignment and initializer policies bind the family on the use itself.
+            if (names[call].kind == callable_binding() &&
+                !require_transfer_signatures(links, demand, definition, used)) return call;
+            if (prove_loans) {
+                if (!require_receipt_body(demand, definition, count, receipt_count, used)) return call
+            } else {
+                if ((demand[call].aggregate_body_dependency || form == LexicalCallable ||
+                    (form == ModuleCallable && sites.function_form && links[definition].next_method == no_node() &&
+                        names[definition].declaration == definition && links[definition].active == no_node() &&
+                        omits_callable_result(nodes, revision, used, sites.signature))) &&
+                    !require_body(demand, definition, count, used, true)) return call
+            }
         };
         (call <- demand[call].next_call):void
     };
@@ -340,6 +346,7 @@ func require_text_callers(nodes:const ExprNodes in N, names:const NameBindings i
         first_use <- no_node(); next_use <- no_node(); pending <- no_node(); seen <- false; family_seen <- false
     });
     ref count = make UInt64 { 0u64 };
+    ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
     val callee <- no_node();
     val scope <- no_node();
     for (at in 0u64 .. used) {
@@ -349,7 +356,7 @@ func require_text_callers(nodes:const ExprNodes in N, names:const NameBindings i
             (demand[callee].public_text_routine <- true):void
         };
         scope <- demand[at].scope;
-        callee <- demand[at].callee;
+        callee <- if (inspect_scoped_procedure(nodes, revision, used, at, handler)) { at } else { (demand[at].callee) };
         if (scope < used && !uninstantiated_method(names[scope].kind)) {
             if (callee < used) {
                 rows[at].next_use <- rows[callee].first_use;
@@ -363,24 +370,26 @@ func require_text_callers(nodes:const ExprNodes in N, names:const NameBindings i
     val head <- no_node();
     val use <- no_node();
     val item <- 0u64;
+    val scoped <- false;
     for (step in 0u64 .. used + used) {
         if (use == no_node()) {
             if (item == count) return no_node();
             body <- rows[item].pending;
             item <- item + 1u64;
-            if (body != root && !local_body(nodes, revision, used, body, callable)) return body;
+            scoped <- inspect_scoped_procedure(nodes, revision, used, body, handler);
+            if (body != root && !scoped && !local_body(nodes, revision, used, body, callable)) return body;
             if (demand[body].public_text_routine) {
                 if (!require_receipt_body(demand, body, body_count, receipt_count, used)) return body
             } else {
                 if (!require_body(demand, body, body_count, used, body != root)) return body
             };
-            head <- names[body].declaration;
+            head <- if (scoped) { body } else { (names[body].declaration) };
             if (head < used && !rows[head].family_seen) {
                 rows[head].family_seen <- true;
                 (use <- rows[head].first_use):void
             }
         } else {
-            demand[use].text_call <- true;
+            if (demand[use].callee < used) { (demand[use].text_call <- true):void };
             request_text_body(rows, demand[use].scope, count);
             (use <- rows[use].next_use):void
         }
@@ -531,6 +540,12 @@ export func discover_declaration_demand(
             };
             if (shape == EffectfulInvocation &&
                 names[invocation.callee].kind == procedure_symbol_binding()) {
+                definition <- selected_scoped_handler(nodes, names, links, invocation.callee, used, revision);
+                if (definition < used && scope < used) {
+                    demand[site].callee <- definition;
+                    demand[site].next_call <- demand[scope].first_call;
+                    (demand[scope].first_call <- site):void
+                };
                 (checked_call <- true):void
             };
             callee <- if (shape == OrdinaryInvocation) { (invocation.callee) } else { no_node() };

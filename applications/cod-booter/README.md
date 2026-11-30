@@ -644,7 +644,9 @@ Both source commands check `InitializationChecking.cod`, including its imports o
 
 The declaration and provider commands bind private fixed-arity symbolic procedure signatures with by-value builtin scalar inputs and a scalar or `void` result. They resolve each input in written order and check the result using the completed type bindings. A declaration introduces a symbol identity and generates no C interface.
 
-Both source commands bind an anonymous handler in a private lexical frame and compare its signature with the completed declaration of the selected local symbol. The operand checker checks the handler body in that frame, including explicit returns and calls that forward captured places. It checks the supplied arguments of a symbolic invocation in written order against the declared scalar inputs. An invocation's result type comes from the declaration. Availability of an installed handler, its required effects and its completion remain separate checks. The commands report a scoped procedure limit before publication while those checks are unavailable. Exporting a procedure symbol and emitting it through the object command retain their profile limits.
+Both source commands check a private singleton scalar handler and a `behave` with a definite local installation. Name resolution records the effect prefix before the call operands. Operand preparation checks the arguments in written order and records the selected body on the entered edge. The handler owns its return and failure context. An installation contributes the whole family's incoming requirements before the new binding takes effect. A reached invocation uses the current bindings and supplies only the selected edge to completion checking. The requirement pass follows imported origins and their recorded reverse edges and checks receiver-specific text requirements at entered calls.
+
+The source commands report a located limit for an unresolved installation and for unsupported deferred or supplied-body uses of scoped procedure symbols. Handler export, `perform`, and object lowering remain outside this source-checking profile.
 
 Both source commands check local workspace products with fixed references to initialized named arrays and readonly finite-bits products, and inline `UInt64`, `UInt8` and `bool` fields. Make by init checks scalar transfers and reference bindings in written order and requires every field to be initialized. A readonly field or fixed reference slot is initialized once. A writable scalar can be written again. Reading a fixed reference field preserves the selected nominal target, access and actual owner. A writable target can receive an indexed store through the field.
 
@@ -702,7 +704,7 @@ In the root graph path, the imported native procedure `prepare_root` lends the w
 
 The root call to `visit_open_revision` lends the `Path` selected by `make handle Path() in canonical` together with its actual parent owner. Ordinary argument checking reads the lexical handle's checked type, owner and access from the current visit. Failure to construct the attached path follows its declared exception route before the call. The direct call also borrows the initialized writable `VisitFailure` record alongside the prepared array slots. Each argument keeps its own type and access check and contributes its actual owner to the call's owner substitution.
 
-Both source commands complete operand checking in `ModuleGraph` on the unchanged compiler entry. They report the current scoped-procedure limit at the `effect @followDependency` installation, before checking its completion and effect availability.
+Both source commands complete operand checking in `ModuleGraph` on the unchanged compiler entry. The first completion limit is now the `measure_publication` call inside the synchronous `with_source` callback. A direct call to the same measurement function passes both source commands in the focused reduction.
 
 ### Readonly queries
 

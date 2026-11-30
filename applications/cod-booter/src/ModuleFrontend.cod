@@ -88,7 +88,7 @@ export data ModuleBindingResult {
     diagnostic:UInt8,
     related_first:UInt64,
     symbol_binder:UInt64,
-    unchecked_scoped:UInt64,
+    first_scoped:UInt64,
     requires_operand_checks:bool,
     has_closed_application:bool,
 }
@@ -370,7 +370,7 @@ export func check_parsed_module_profile(nodes:const ExprNodes in N, emit_object:
     result.diagnostic <- 0u8;
     result.related_first <- no_node();
     result.requires_operand_checks <- false;
-    result.unchecked_scoped <- no_node();
+    result.first_scoped <- no_node();
     return check_source_profile(nodes, result.frontend.tree.used, emit_object, result)
 }
 
@@ -565,7 +565,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
         symbol <- no_node(); input_tail <- no_node(); result_type <- no_node(); arrow <- no_node()
     };
     ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
-    val unchecked_scoped <- no_node();
+    val first_scoped <- no_node();
     val scoped_site <- no_node();
     val marker <- no_node();
     val text <- false;
@@ -587,9 +587,9 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
             };
             if (!check_scoped_signature(nodes, bindings, work, handler, revision, used, result)) return false;
         };
-        if (scoped_site != no_node() && (unchecked_scoped == no_node() ||
-            syntax_first(nodes, used, scoped_site) < syntax_first(nodes, used, unchecked_scoped))) {
-            (unchecked_scoped <- scoped_site):void
+        if (scoped_site != no_node() && (first_scoped == no_node() ||
+            syntax_first(nodes, used, scoped_site) < syntax_first(nodes, used, first_scoped))) {
+            (first_scoped <- scoped_site):void
         };
         if (product_application_binding(bindings[at].kind)) {
             generic_diagnostic <- generic_application_diagnostic(nodes, bindings, selected, interfaces, interface_used,
@@ -654,8 +654,8 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
             };
         };
     };
-    result.unchecked_scoped <- unchecked_scoped;
-    result.requires_operand_checks <- result.requires_operand_checks || unchecked_scoped != no_node();
+    result.first_scoped <- first_scoped;
+    result.requires_operand_checks <- result.requires_operand_checks || first_scoped != no_node();
     result.has_closed_application <- names.has_closed_application;
     if (!emit_object || first_extended_declaration(nodes, work, result.frontend.tree, false) != no_node() ||
         uses_native_boundary(nodes, result.frontend.tree.used)) {

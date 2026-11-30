@@ -170,9 +170,9 @@ export data NameWorkSlot {
     selected_aggregate_writer:UInt64,
     product_type_diagnostic:UInt8,
     product_type_site:UInt64,
-    # Reaching installation at expression entry. The syntax count denotes
-    # a join with no single proven installation.
-    native_installation:UInt64,
+    # Effect prefix at expression entry. An installation links to its
+    # preceding prefix. The syntax count marks an unresolved join.
+    effect_prefix:UInt64,
     next:UInt64,
     next_method:UInt64,
     imported_interface:UInt64,
@@ -225,7 +225,7 @@ data NameState {
     runtime_floor:UInt64,
     transfer_binding:UInt64,
     transfer_resolved:bool,
-    native_installation:UInt64,
+    effect_prefix:UInt64,
     scope_node:UInt64,
     generic_method:UInt64,
     inside_type_argument:bool,
@@ -1173,7 +1173,7 @@ func resolve_full_scope(source:const SourceBytes in S, nodes:const ExprNodes in 
     val handoff <- state.handoff;
     val case_target <- state.case_target;
     val case_arm <- state.case_arm;
-    val native_installation <- state.native_installation;
+    val effect_prefix <- state.effect_prefix;
     state.first <- first_local;
     state.scope_node <- scope;
     state.guard <- no_node();
@@ -1198,13 +1198,13 @@ func resolve_full_scope(source:const SourceBytes in S, nodes:const ExprNodes in 
     state.handoff <- handoff;
     state.case_target <- case_target;
     state.case_arm <- case_arm;
-    state.native_installation <- native_installation;
+    state.effect_prefix <- effect_prefix;
     (state.guard <- guard):void;
 }
 
-func join_native_installation(state:NameState in R, incoming:UInt64) -> void where {owner R} {
-    if (state.native_installation != incoming) {
-        (state.native_installation <- state.syntax_used):void
+func join_effect_prefix(state:NameState in R, incoming:UInt64) -> void where {owner R} {
+    if (state.effect_prefix != incoming) {
+        (state.effect_prefix <- state.syntax_used):void
     }
 }
 
@@ -1238,9 +1238,9 @@ func resolve_handler_with_installation_join(source:const SourceBytes in S, nodes
                                           bindings:NameBindings in B, work:NameWork in W,
                                           state:NameState in R, handler:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
-    val incoming <- state.native_installation;
+    val incoming <- state.effect_prefix;
     resolve_handler(source, nodes, bindings, work, state, handler);
-    join_native_installation(state, incoming)
+    join_effect_prefix(state, incoming)
 }
 
 func resolve_clauses(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
@@ -1282,11 +1282,11 @@ func resolve_try(source:const SourceBytes in S, nodes:const ExprNodes in N, bind
     if (shape == InvalidGuardClause) { reject_name(state, at, invalid_module_tree()); return; };
     val guard <- state.guard;
     val enclosing_finalizer <- state.finalizer;
-    val native_installation <- state.native_installation;
+    val effect_prefix <- state.effect_prefix;
     state.guard <- group.body;
     if (shape == CleanupClause) { (state.finalizer <- at):void; };
     resolve_expression(source, nodes, bindings, work, state, group.body);
-    join_native_installation(state, native_installation);
+    join_effect_prefix(state, effect_prefix);
     if (state.diagnostic == 0u8) {
         resolve_clauses(source, nodes, bindings, work, state, group.clauses, enclosing_finalizer);
     };
@@ -1465,15 +1465,15 @@ func resolve_defer(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     if (state.here_group) { reject_name(state, at, unsupported_here_group_storage()); return; } else {};
     val case_target <- state.case_target;
     val case_arm <- state.case_arm;
-    val native_installation <- state.native_installation;
-    state.native_installation <- state.syntax_used;
+    val effect_prefix <- state.effect_prefix;
+    state.effect_prefix <- state.syntax_used;
     if (block) {
         state.delayed <- at;
         state.case_target <- no_node();
         (state.case_arm <- no_node()):void;
     } else {};
     resolve_child_expression(source, nodes, bindings, work, state, at, action);
-    state.native_installation <- if (block) { native_installation } else { (state.syntax_used) };
+    state.effect_prefix <- if (block) { effect_prefix } else { (state.syntax_used) };
     state.delayed <- no_node();
     state.case_target <- case_target;
     state.case_arm <- case_arm;
@@ -1792,7 +1792,7 @@ func resolve_range(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     val first <- state.first;
     val enclosing_arm <- state.loop_arm;
     val repeated <- state.repeated;
-    val native_installation <- state.native_installation;
+    val effect_prefix <- state.effect_prefix;
     val handoff <- state.handoff;
     val case_target <- state.case_target;
     state.first <- used;
@@ -1807,11 +1807,11 @@ func resolve_range(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     state.used <- used;
     state.first <- first;
     state.repeated <- repeated;
-    state.native_installation <- native_installation;
+    state.effect_prefix <- effect_prefix;
     if (state.diagnostic == 0u8) {
         resolve_expression(source, nodes, bindings, work, state, loop.empty);
     } else {};
-    state.native_installation <- native_installation;
+    state.effect_prefix <- effect_prefix;
     state.handoff <- handoff;
     state.case_target <- case_target;
     (state.loop_arm <- enclosing_arm):void;
@@ -1863,8 +1863,8 @@ func resolve_here_supply(source:const SourceBytes in S, nodes:const ExprNodes in
     val target <- state.handoff;
     val case_target <- state.case_target;
     val case_arm <- state.case_arm;
-    val native_installation <- state.native_installation;
-    state.native_installation <- state.syntax_used;
+    val effect_prefix <- state.effect_prefix;
+    state.effect_prefix <- state.syntax_used;
     state.first <- used;
     resolve_here_receivers(source, nodes, bindings, work, state, sites.receivers);
     if (state.diagnostic == 0u8) {
@@ -1884,7 +1884,7 @@ func resolve_here_supply(source:const SourceBytes in S, nodes:const ExprNodes in
     state.here_group <- group;
     state.case_target <- case_target;
     state.case_arm <- case_arm;
-    state.native_installation <- native_installation;
+    state.effect_prefix <- effect_prefix;
     (state.handoff <- target):void;
 }
 
@@ -1901,7 +1901,7 @@ func resolve_here_call(source:const SourceBytes in S, nodes:const ExprNodes in N
     resolve_expression(source, nodes, bindings, work, state, sites.call);
     if (state.diagnostic != 0u8) return;
     resolve_here_supply(source, nodes, bindings, work, state, at, sites);
-    if (!sites.full_scope) { (state.native_installation <- state.syntax_used):void }
+    if (!sites.full_scope) { (state.effect_prefix <- state.syntax_used):void }
 }
 
 func resolve_inline_here(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
@@ -2015,20 +2015,20 @@ func resolve_case_arm_body(source:const SourceBytes in S, nodes:const ExprNodes 
             remember(bindings, constructor, bindings[found].declaration, constructor_type())
         }
     };
-    val incoming <- state.native_installation;
+    val incoming <- state.effect_prefix;
     resolve_expression(source, nodes, bindings, work, state, arm.guard);
     if (state.diagnostic != 0u8) return;
     val body <- arm.body;
     if (is_scope_block(nodes, body)) {
         bindings[body].scope <- state.scope_node;
         resolve_full_scope(source, nodes, bindings, work, state, body, state.used, at);
-        join_native_installation(state, incoming);
+        join_effect_prefix(state, incoming);
         return;
     } else {};
     val enclosing <- state.case_arm;
     state.case_arm <- at;
     resolve_expression(source, nodes, bindings, work, state, body);
-    join_native_installation(state, incoming);
+    join_effect_prefix(state, incoming);
     (state.case_arm <- enclosing):void;
 }
 
@@ -2167,10 +2167,10 @@ func resolve_logical(source:const SourceBytes in S, nodes:const ExprNodes in N, 
     resolve_expression(source, nodes, bindings, work, state, sites.left_operand);
     if (state.diagnostic != 0u8 || mode == LogicalNot) return;
     val enclosing_guard <- state.guard;
-    val incoming <- state.native_installation;
+    val incoming <- state.effect_prefix;
     state.guard <- sites.right_operand;
     resolve_expression(source, nodes, bindings, work, state, sites.right_operand);
-    join_native_installation(state, incoming);
+    join_effect_prefix(state, incoming);
     (state.guard <- enclosing_guard):void;
 }
 
@@ -2200,17 +2200,17 @@ func resolve_conditional(source:const SourceBytes in S, nodes:const ExprNodes in
     resolve_child_expression(source, nodes, bindings, work, state, at, condition);
     if (state.diagnostic != 0u8) return;
     val guard <- state.guard;
-    val incoming <- state.native_installation;
+    val incoming <- state.effect_prefix;
     state.guard <- consequent.index;
     resolve_child_expression(source, nodes, bindings, work, state, at, consequent);
-    val yes <- state.native_installation;
+    val yes <- state.effect_prefix;
     if (state.diagnostic == 0u8) {
         state.guard <- alternative.index;
-        state.native_installation <- incoming;
+        state.effect_prefix <- incoming;
         resolve_child_expression(source, nodes, bindings, work, state, at, alternative);
     };
-    if (state.native_installation != yes) {
-        (state.native_installation <- state.syntax_used):void
+    if (state.effect_prefix != yes) {
+        (state.effect_prefix <- state.syntax_used):void
     };
     (state.guard <- guard):void;
 }
@@ -2234,7 +2234,8 @@ func resolve_effect(source:const SourceBytes in S, nodes:const ExprNodes in N, b
     if (installs) {
         resolve_effect_initializer(source, nodes, bindings, work, state, input.index);
         if (state.diagnostic == 0u8) {
-            (state.native_installation <- at):void
+            work[at].effect_prefix <- state.effect_prefix;
+            (state.effect_prefix <- at):void
         }
     } else {
         resolve_expression(source, nodes, bindings, work, state, input.index);
@@ -2299,7 +2300,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
         (Occupied { val syntax <- node, }) -> {
             bindings[at].scope <- state.scope_node;
             bindings[at].finalizer <- state.finalizer;
-            work[at].native_installation <- state.native_installation;
+            work[at].effect_prefix <- state.effect_prefix;
             case syntax.payload of {
                 (Parenthesized { val expression <- expression, }) -> {
                     if (!published_syntax_id(nodes, state.syntax_revision, at, expression)) {
@@ -2528,7 +2529,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     };
                     bindings[target.index].scope <- state.scope_node;
                     bindings[target.index].finalizer <- state.finalizer;
-                    work[target.index].native_installation <- state.native_installation;
+                    work[target.index].effect_prefix <- state.effect_prefix;
                     resolve_value(source, nodes, bindings, work, state, target.index, true);
                     if (state.diagnostic != 0u8) return;
                     resolve_expression_links(source, nodes, bindings, work, state, arguments, at);
@@ -3679,14 +3680,14 @@ func resolve_callable(source:const SourceBytes in S, nodes:const ExprNodes in N,
                       work:NameWork in W, state:NameState in R, definition:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
     val enclosing <- state.scope_node;
-    val native_installation <- state.native_installation;
+    val effect_prefix <- state.effect_prefix;
     val generic_method <- state.generic_method;
     state.scope_node <- definition;
-    state.native_installation <- no_node();
+    state.effect_prefix <- no_node();
     state.generic_method <- no_node();
     resolve_callable_body(source, nodes, bindings, work, state, definition);
     state.scope_node <- enclosing;
-    state.native_installation <- native_installation;
+    state.effect_prefix <- effect_prefix;
     state.generic_method <- generic_method;
     (state.used <- state.module_names):void;
 }
@@ -3728,7 +3729,7 @@ func resolve_nested_callable(source:const SourceBytes in S, nodes:const ExprNode
         module_candidates <- state.module_candidates;
         source_only <- state.source_only; local_sum_input <- no_node(); inline_field_input <- no_node(); lexical_reference_initializer <- no_node();
         runtime_floor <- if (is_function(nodes, definition)) { mark } else { (state.runtime_floor) };
-        transfer_binding <- no_node(); transfer_resolved <- false; native_installation <- no_node();
+        transfer_binding <- no_node(); transfer_resolved <- false; effect_prefix <- no_node();
         delayed <- no_node(); guard <- no_node(); finalizer <- no_node(); loop_arm <- false; repeated <- false;
         here_group <- false; handoff <- no_node(); case_target <- no_node(); case_arm <- no_node();
         receiving_arm <- no_node(); diagnostic <- 0u8;
@@ -3748,7 +3749,29 @@ func resolve_nested_callable(source:const SourceBytes in S, nodes:const ExprNode
     if (body.diagnostic != 0u8) {
         reject_name(state, body.failed_node, body.diagnostic);
         (state.enclosing_defer <- body.enclosing_defer):void;
+        return
     };
+    if (scoped) { (state.effect_prefix <- definition):void }
+}
+
+export func selected_scoped_handler(nodes:const ExprNodes in N, bindings:const NameBindings in B,
+    work:const NameWork in W, callee:UInt64, used:UInt64, revision:UInt64)
+    -> UInt64 where {const owner N, const owner B, const owner W} {
+    if (callee >= used || bindings[callee].kind != procedure_symbol_binding()) return no_node();
+    val identity <- bindings[callee].declaration;
+    val installation <- work[callee].effect_prefix;
+    ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
+    ref header = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
+    };
+    for (unused in 0u64 .. used) {
+        if (installation >= used) return no_node();
+        if (inspect_scoped_procedure(nodes, revision, used, installation, handler) &&
+            inspect_signature(nodes, revision, used, handler.head, header) == ScopedProcedureHead &&
+            bindings[header.name].declaration == identity) return installation;
+        (installation <- work[installation].effect_prefix):void
+    };
+    return no_node()
 }
 
 export func find_enum_member(source:const SourceBytes in S, nodes:const ExprNodes in N,
@@ -4332,7 +4355,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         generic_method <- no_node(); inside_type_argument <- false; has_closed_application <- false;
         module_candidates <- selected_used != 0u64;
         source_only <- declarations_only; local_sum_input <- no_node(); inline_field_input <- no_node(); lexical_reference_initializer <- no_node();
-        transfer_binding <- no_node(); transfer_resolved <- false; native_installation <- no_node();
+        transfer_binding <- no_node(); transfer_resolved <- false; effect_prefix <- no_node();
         delayed <- no_node(); guard <- no_node(); finalizer <- no_node(); loop_arm <- false; repeated <- false;
         here_group <- false; handoff <- no_node(); case_target <- no_node(); case_arm <- no_node();
         receiving_arm <- no_node(); diagnostic <- 0u8;

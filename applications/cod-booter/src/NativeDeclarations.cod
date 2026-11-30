@@ -56,7 +56,7 @@ using "./ParserStorage.cod" OwnerConstraintSyntax { NotOwnerConstraint, Readonly
 using "./ParserStorage.cod" ExprPayload { HereSupply, NamedArgument };
 using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./ParserStorage.cod" ExprPayload {
-    IntegerLiteral, BooleanLiteral, BindSymbolEffect, InstallSymbolEffect, ArrayDefinition, ArrayLength, NameReference,
+    IntegerLiteral, BooleanLiteral, BindSymbolEffect, InstallSymbolEffect, ScopedProcedureDefinition, ArrayDefinition, ArrayLength, NameReference,
     ComparisonExpression, Conjunction, Disjunction, Negation, Conditional, ArithmeticExpression
 };
 using "./ParserStorage.cod" NameSyntax { OrdinaryName, SymbolicName };
@@ -1279,7 +1279,7 @@ func trace_installed_handle(nodes:const ExprNodes in N, names:const NameBindings
                             selected:const SelectedExports in E, work:const NameWork in W,
                             name:UInt64, loan:HandleLoan in L, used:UInt64, revision:UInt64)
     -> bool where {const owner N, const owner B, const owner E, const owner W, owner L} {
-    val install <- work[name].native_installation;
+    val install <- work[name].effect_prefix;
     val initializer <- no_node();
     ref acquired = make HandleConstructionSites {
         marker <- no_node(); arguments <- no_node(); actual_owner <- no_node()
@@ -1309,11 +1309,12 @@ func trace_installed_handle(nodes:const ExprNodes in N, names:const NameBindings
                             return true
                         }
                     };
+                    ScopedProcedureDefinition -> {};
                     _ -> { return false; }
                 }
             }
         };
-        install <- work[install].native_installation
+        install <- work[install].effect_prefix
     };
     return false
 }

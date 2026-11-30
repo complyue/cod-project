@@ -118,7 +118,7 @@ using "./OperandChecking.cod" {
         prepare_imported_calls, ScopedTextOutcomes, ScopedTextOutcome, collect_text_outcomes, first_declared_failure, append_callable_interfaces, mark_literal_source_bodies, append_array_slot_interfaces,
     check_module_operands, check_source_value_families,
 };
-using "./CompletionChecking.cod" { CompletionSite, CompletionSites };
+using "./CompletionChecking.cod" { CompletionSite, CompletionSites, first_unresolved_handler };
 using "./ExceptionPayload.cod" {
     CaughtFieldUses, CaughtFieldUse { NoCaughtField }, first_caught_field, prepare_caught_fields
 };
@@ -778,11 +778,6 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
     val text_capacity <- if (executable) { 0u64 } else { used };
     ref text_outcomes = make ScopedTextOutcomes(text_capacity, make ScopedTextOutcome { out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false });
     if (!executable) { collect_text_outcomes(interfaces, facts, text_outcomes, used) };
-    if (result.unchecked_scoped != no_node()) {
-        binding_diagnostic(nodes, result, module_binding_failed(), unsupported_scoped_procedure(),
-            result.unchecked_scoped);
-        return false
-    };
     val construction_count <- if (first == no_node()) { 0u64 } else { used };
     ref plans = make ExceptionConstructionFacts(construction_count, make NoExceptionConstruction {});
     if (first != no_node()) {
@@ -803,6 +798,13 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
     };
     if (!analyze_bound_declaration_completion(nodes, names, work, facts, views, demand, text_outcomes, plans, sites, result))
         return false;
+    if (result.first_scoped != no_node()) {
+        val problem <- first_unresolved_handler(nodes, names, sites, demand, used, revision);
+        if (problem != no_node()) {
+            binding_diagnostic(nodes, result, module_binding_failed(), unsupported_scoped_procedure(), problem);
+            return false
+        }
+    };
     if (!executable) {
         ref routine_exits = make ScopedRoutineExits(used, make ScopedRoutineExit {
             available <- false; out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false
@@ -1037,7 +1039,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             };
             diagnostic_first <- no_node(); diagnostic_past <- no_node();
         };
-        stage <- 0u8; diagnostic <- 0u8; related_first <- no_node(); symbol_binder <- no_node(); unchecked_scoped <- no_node();
+        stage <- 0u8; diagnostic <- 0u8; related_first <- no_node(); symbol_binder <- no_node(); first_scoped <- no_node();
         requires_operand_checks <- false; has_closed_application <- false;
     };
     val used <- result.frontend.tree.used;
@@ -1580,7 +1582,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         });
         ref work = make NameWork(capacity, make NameWorkSlot {
             receiver_import <- NoReceiverCallables;
-            native_installation <- no_node();
+            effect_prefix <- no_node();
             case_schema_prepared <- false; declaring_sum <- no_node();
             enclosing_case_arm <- no_node(); arm_case <- no_node();
             sum_loan_formals <- false; array_construction <- false; repeated_indexed_initializer <- false;
