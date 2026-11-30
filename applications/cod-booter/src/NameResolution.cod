@@ -3812,10 +3812,12 @@ func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes 
     if (state.diagnostic != 0u8) return;
     if (mode == ModuleCallable && type_parameters) {
         state.generic_method <- definition;
-        if (!state.source_only && !constructor) {
+        if (!state.source_only) {
             bindings[definition].object_body_deferred <- true;
-            # A mixed family needs all its candidates before selection.
-            (bindings[bindings[definition].declaration].object_body_deferred <- true):void
+            if (!constructor) {
+                # A mixed family needs all its candidates before selection.
+                (bindings[bindings[definition].declaration].object_body_deferred <- true):void
+            }
         }
     };
     resolve_header_types(source, nodes, bindings, work, state, head);

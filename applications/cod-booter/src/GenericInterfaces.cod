@@ -584,8 +584,8 @@ export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const 
         ready <- if (kind == generic_product_binding() && names[site].declaration == site) {
             stage_product_recipe(nodes, names, selected, work, interfaces, writer, site)
         } else {
-            if (!names[site].object_body_deferred &&
-                (kind == generic_method_binding() || kind == generic_constructor_binding()) &&
+            if ((kind == generic_constructor_binding() ||
+                (kind == generic_method_binding() && !names[site].object_body_deferred)) &&
                 names[site].declaration != no_node()) {
                 stage_callable_recipe(source, nodes, names, selected, work, interfaces, writer, site)
             } else { true }
