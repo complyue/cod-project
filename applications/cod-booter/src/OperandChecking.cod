@@ -2223,6 +2223,11 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
                 IndexedAggregateLoan { val consumer <-, } -> consumer == argument;
                 _ -> false
             });
+        val region_root <- operand < intrinsic (len)(cases) && facts[operand].selection == operand &&
+            (case cases[operand] of {
+                RegionRootField { val owner_site <-, } -> owner_site == facts[operand].owner;
+                _ -> false
+            });
         # The prepared native call may lend a completed inline field.
         # The projection has already selected its writable backing.
         val native_inline_output <- !source_only && scoped_aggregate_call &&
@@ -2260,7 +2265,8 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
                             StoredProductReference -> true;
                             _ -> false
                         });
-                    if (!checked_local && !projection && !indexed && !native_inline_output) return unproved_owner()
+                    if (!checked_local && !projection && !indexed && !region_root && !native_inline_output)
+                        return unproved_owner()
                 }
             }
         };
@@ -2281,12 +2287,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
                  })));
             val inline_output <- native_inline_output ||
                 (mixed_aggregate_loan && writable_inline_product_actual(facts, cases, operand));
-            val projected_output <- inline_output || indexed ||
-                (operand < intrinsic (len)(cases) && facts[operand].selection == operand &&
-                (case cases[operand] of {
-                    RegionRootField { val owner_site <-, } -> owner_site == facts[operand].owner;
-                    _ -> false
-                }));
+            val projected_output <- inline_output || indexed || region_root;
             # The signature has checked either the inline schema or the
             # exact flat bits layout. Both describe the same borrowed place.
             if ((facts[operand].target_readonly != 0u8 && !inline_output) ||
