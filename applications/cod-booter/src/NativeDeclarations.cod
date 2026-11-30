@@ -1528,7 +1528,7 @@ export data SuppliedView =
     PreparedNativeOperand { call_site:UInt64, revision:UInt64, position:UInt64, input:UInt64,
         kind:UInt8, owner_role:UInt64, owner_site:UInt64, type_module:UInt64, type_identity:UInt64,
         target_readonly:bool, owner_readonly:bool, } |
-    ObjectScalarArrayRead { target:UInt64, index:UInt64, } |
+    ObjectScalarIndex { target:UInt64, index:UInt64, writable:bool, } |
     ReadonlyByteRead { array_site:UInt64, index:UInt64, formal:UInt64, owner_site:UInt64,
         type_module:UInt64, type_identity:UInt64, } |
     ArraySlotFormal { owner_site:UInt64, type_module:UInt64, type_identity:UInt64, slot:bool,
@@ -5713,13 +5713,27 @@ export func prepare_object_array_operands(nodes:const ExprNodes in N, names:cons
         initializer <- no_node(); contents <- no_node()
     };
     ref indexed = make IndexSites { target <- no_node(); index <- no_node() };
+    ref transfer = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0u64 };
     for (at in 0u64 .. used) {
         if (work[at].array_construction &&
             (inspect_construction(nodes, revision, used, at, construction) != PositionalConstruction ||
              !prepare_source_array_construction(nodes, names, selected, contracts, published, aggregate,
                 work, views, at, used, revision, construction, report))) return false;
         if (inspect_index_selection(nodes, revision, used, at, indexed)) {
-            (views[at] <- make ObjectScalarArrayRead { target <- indexed.target; index <- indexed.index }):void
+            (views[at] <- make ObjectScalarIndex {
+                target <- indexed.target; index <- indexed.index; writable <- false
+            }):void
+        };
+        if (names[at].kind == 0u8 &&
+            inspect_assignment(nodes, revision, used, at, transfer) == PlaceTransfer) {
+            case views[transfer.destination] of {
+                ObjectScalarIndex { val target <-, val index <-, } -> {
+                    (views[transfer.destination] <- make ObjectScalarIndex {
+                        target <- target; index <- index; writable <- true
+                    }):void
+                };
+                _ -> {}
+            }
         };
         if (!prepare_array_slot_formal(nodes, names, work, selected, contracts, published,
             aggregate, views, at, used, revision, report)) return false

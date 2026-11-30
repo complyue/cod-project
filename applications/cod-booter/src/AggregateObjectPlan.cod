@@ -6,14 +6,14 @@ using "./ModuleExportStorage.cod" {
 };
 using "./DeclarationTypes.cod" DeclaredType;
 using "./NameResolution.cod" { NameWork, record_type };
-using "./NativeDeclarations.cod" { SuppliedViews, SuppliedView { PreparedArrayConstruction, ObjectScalarArrayRead }, ArraySlotElement { ProductArrayElement, SumArrayElement } };
+using "./NativeDeclarations.cod" { SuppliedViews, SuppliedView { PreparedArrayConstruction, ObjectScalarIndex }, ArraySlotElement { ProductArrayElement, SumArrayElement } };
 using "./OperandChecking.cod" { OperandFacts, scalar_kind, never_result };
 using "./CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
         NoConstructorCase, CaseSumFormal, InlineProductFormal, WritableLocalProductFormal, DirectCaseSubject, FieldLoanCaseSubject, CaseConstructor,
         CaseFieldReceipt, LexicalSumReference, ConstructedProductReference, LexicalBitsArray,
         FreshSumArgument, FreshSumInvocation, BitsConstruction, BitsFieldInitializer, InlineProductField,
-        IndexedAggregateLoan, IndexedAggregateDestination
+        IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation
     }
 };
 
@@ -239,7 +239,7 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
         case cases[at] of {
             NoConstructorCase -> {
                 case views[at] of {
-                    ObjectScalarArrayRead { val target <-, val index <-, } -> {
+                    ObjectScalarIndex { val target <-, val index <-, } -> {
                         if (facts[at].checks_array_bounds) {
                             (plans[at] <- make IndexWordArray { array <- target; index <- index; words <- 1u64 }):void
                         }
@@ -261,6 +261,9 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
             LexicalBitsArray -> {};
             FreshSumArgument -> {};
             FreshSumInvocation -> {};
+            AggregateLoanInvocation { val definition <-, } -> {
+                if (facts[at].kind != never_result() && facts[at].call_definition != definition) return at
+            };
             BitsFieldInitializer -> {};
             CaseSumFormal { val type <- value_type, val readonly <-, } -> {
                 if (!readonly || object_extent(type, layouts, interfaces, published) == 0u64) return at

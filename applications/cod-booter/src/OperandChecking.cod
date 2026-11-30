@@ -165,7 +165,7 @@ using "./NativeDeclarations.cod" SuppliedView {
     OrdinaryHereBody, OrdinaryHereReceiver, OrdinaryHereCall, OrdinaryHereArgument,
     OrdinaryHereArrayReceiver,
     OrdinaryHereLabel, OrdinaryHereWrapper, OrdinaryHereInvocation,
-    ObjectScalarArrayRead, ReadonlyByteRead, PreparedArrayConstruction, PreparedGenericConstruction, BoundGenericCall, ArraySlotFormal, IndexedArrayDestination,
+    ObjectScalarIndex, ReadonlyByteRead, PreparedArrayConstruction, PreparedGenericConstruction, BoundGenericCall, ArraySlotFormal, IndexedArrayDestination,
     IndexedArraySource, EmptySumArrayFill, CheckedArraySlotBody, CheckedLiteralCall, CheckedReadonlyCall,
     CheckedScalarFunctionCall, CheckedScalarPredicateCall,
     CheckedWriterCall, CheckedParserWriterCall, CheckedWorkspaceWriterCall, CheckedSumWriterCall, CheckedArrayCall, CheckedArrayReaderCall, ImportedProductWriter, CheckedImportedArraySlotCall
@@ -2180,11 +2180,16 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         val allow_writable_array <- scoped_aggregate_call && (forwarded || indexed);
         # A bound array-slot call already checks the other actuals against
         # their prepared formals. Check this initialized record on its own.
-        if (!source_only || checked_ref_argument(nodes, argument) ||
-            (!(slot_call && independent_loan_result) &&
+        if (checked_ref_argument(nodes, argument)) return unproved_owner();
+        if (source_only) {
+            if (!(slot_call && independent_loan_result) &&
                 !receipt_loan_signature(nodes, links, facts, definition, first, used, revision,
-                    allow_writable_array, scoped_aggregate_call, mixed_aggregate_loan)))
-            return unproved_owner();
+                    allow_writable_array, scoped_aggregate_call, mixed_aggregate_loan))
+                return unproved_owner()
+        } else {
+            if (kind != source_product_loan() || names[operand].kind != formal_binding())
+                return unproved_owner()
+        };
         if ((kind != source_product_loan() && kind != product_kind()) ||
             facts[formal].reception != borrowed_ref() ||
             facts[operand].identity != facts[formal].identity ||
@@ -2224,7 +2229,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
             return unproved_owner();
         copy_fact(facts, argument, operand);
         facts[argument].target_readonly <- facts[formal].target_readonly;
-        facts[argument].loans_scoped_aggregate <- true;
+        facts[argument].loans_scoped_aggregate <- source_only;
         return record_owner_argument(nodes, facts, owners, formal, facts[operand].owner, argument, invocation)
     };
     if (kind == source_array_loan() || kind == source_handle_loan() || kind == source_sum_target()) {
@@ -6606,17 +6611,16 @@ func check_numeric_expression(nodes:const ExprNodes in N, facts:OperandFacts in 
     return 0u8;
 }
 
-func check_comparison(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64, binary:const BinarySites in B,
-    source_only:bool) -> UInt8
+func check_comparison(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64, binary:const BinarySites in B) -> UInt8
     where {const owner N, owner F, const owner B} {
     val left <- binary.left_operand;
     val right <- binary.right_operand;
     val equality <- binary.relation == Equal || binary.relation == Unequal;
     val left_kind <- facts[left].kind;
     val right_kind <- facts[right].kind;
-    val byte_order <- source_only &&
-        ((left_kind == scalar_u8() && (right_kind == scalar_u8() || supplies_enum_backing(facts, right, scalar_u8()))) ||
-         (right_kind == scalar_u8() && supplies_enum_backing(facts, left, scalar_u8())));
+    val byte_order <-
+        (left_kind == scalar_u8() && (right_kind == scalar_u8() || supplies_enum_backing(facts, right, scalar_u8()))) ||
+        (right_kind == scalar_u8() && supplies_enum_backing(facts, left, scalar_u8()));
     val kind <- if (equality || byte_order) {
         if (supplies_enum_backing(facts, left, right_kind)) { right_kind } else { left_kind }
     } else { scalar_u64() };
@@ -8293,9 +8297,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     };
     if (!source_only && at < intrinsic (len)(views)) {
         case views[at] of {
-            ObjectScalarArrayRead { val target <-, val index <-, } -> {
+            ObjectScalarIndex { val target <-, val index <-, val writable <-, } -> {
                 if (facts[target].array_scalar != 0u8 || facts[target].kind == never_result())
-                    return check_slot_array_index(nodes, facts, at, target, index, false);
+                    return check_slot_array_index(nodes, facts, at, target, index, writable);
                 return unsupported_transfer_signature()
             };
             _ -> {}
@@ -8521,6 +8525,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 _ -> {}
             };
         };
+        if (!source_only && facts[destination].checks_array_bounds && facts[destination].kind == never_result()) {
+            set_result(facts, at, never_result());
+            return 0u8
+        };
         if (facts[destination].kind == product_kind())
             return check_transfer_call(nodes, names, links, facts, owners, at, destination, input, false, used, revision);
         if (!immutable_text_kind(facts[destination].kind))
@@ -8603,7 +8611,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     val operator <- inspect_binary(nodes, revision, used, at, binary);
     if (operator == InvalidBinary) return invalid_operand_tree();
     if (operator == ArithmeticBinary) return check_numeric_expression(nodes, facts, at, binary, source_only);
-    if (operator == ComparisonBinary) return check_comparison(nodes, facts, at, binary, source_only);
+    if (operator == ComparisonBinary) return check_comparison(nodes, facts, at, binary);
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
     val invocation <- inspect_invocation(nodes, revision, used, at, call);
     if (invocation == InvalidCallSyntax) return invalid_operand_tree();
