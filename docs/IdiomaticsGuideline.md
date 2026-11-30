@@ -1,8 +1,10 @@
 # Idiomatics guideline
 
-Guideline revision: 7 · Updated: 2026-11-30
+Guideline revision: 8 · Updated: 2026-11-30
 
 ## Design authority
+
+At r8 the [shared CoD glossary](CoDGlossary.md) supplies the reference for the r7 vocabulary guideline. The source contracts and example criteria continue.
 
 At r7 [D-10-FORMAT-POLICY](../design/DesignAuthorityRegistry.md#d-10-format-policy) gives wrapped sum declarations one line per alternative and aligns the leading separators. The r6 field grammar, token boundaries and 100-column limit continue. [User decision](../CHANGELOG.md#h-multiline-sum-style-20261130)
 
@@ -112,6 +114,8 @@ order, control destination or release responsibility. Assertions that a form is 
 "clearer" need a concrete explanation.
 
 ### 9. Use a consistent conceptual vocabulary
+
+Use the [shared CoD glossary](CoDGlossary.md) across guides, papers and implementation discussions. Link to a term’s governing contract when an example depends on its precise scope.
 
 Distinguish bits transfer, reference binding, target writes, declared place aliasing, runtime target
 aliasing, name/identity aliasing, ownership transfer and graph transfer. Use the

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Publish the shared CoD glossary
+
+<a id="h-shared-cod-glossary-20261130"></a>
+**H-SHARED-COD-GLOSSARY-20261130.** The project user requested a standalone shared glossary organized for general readers, designers and implementers, and CoD users. [Glossary edition 1](docs/CoDGlossary.md) collects terms from the [existing scoped contracts](https://github.com/complyue/cod-project/blob/03f9ab70d087148de002297a17b7e0a781efc032/design/DesignAuthorityRegistry.md). D-DOC-IDIOMATICS continues under P-694/P-695. Guideline r8 and guide r25 point writers and readers to the same definitions. The linked designs continue to govern semantics and compiler coverage.
+
 ## 2026-11-30 — Borrow a handle formal inside an imported here group
 
 <a id="k-booter-object-here-handle-capture-20261130"></a>

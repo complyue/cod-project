@@ -6,6 +6,7 @@ how to stop an inventory search, which state belongs to a completed fuel sale, o
 reader compare possible language and library designs on paper. The [design registry](../design/DesignAuthorityRegistry.md)
 records settled language contracts; the [design topics](../docs/DesignTopics.md) track decisions
 still open.
+For paper terminology such as DCG, DBMR and HLVM, see the [shared CoD glossary](../docs/CoDGlossary.md#regions-and-graphs).
 
 | Paper | Design question | Case that separates the alternatives |
 | --- | --- | --- |
