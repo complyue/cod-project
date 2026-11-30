@@ -18,7 +18,7 @@ using "./CaseSchemas.cod" {
         IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation,
         CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject, LexicalSumRebind,
         DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField, RegionFactory, RegionFactoryCall, RegionFactoryCallee,
-        ReferenceRecordConstruction, ReferenceFieldInitializer, ScalarFieldInitializer, StoredArrayField
+        ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ScalarFieldInitializer, StoredArrayField
     }
 };
 
@@ -467,6 +467,9 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
             WritableLocalProductFormal { val type <- value_type, } -> {
                 if (object_extent(type, layouts, interfaces, published) == 0u64) return at
             };
+            ArrayFieldRecordFormal { val type <- value_type, } -> {
+                if (object_extent(type, layouts, interfaces, published) == 0u64) return at
+            };
             DirectCaseSubject -> {};
             FieldLoanCaseSubject -> {};
             CaseConstructor -> {};
@@ -516,8 +519,7 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
             };
             ReferenceFieldInitializer -> {};
             ScalarFieldInitializer -> {};
-            StoredArrayField { val receiver <-, val owner_site <-, val record <-, val field <-, val formal_owner <-, } -> {
-                if (formal_owner) return at;
+            StoredArrayField { val receiver <-, val owner_site <-, val record <-, val field <-, } -> {
                 offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, true);
                 if (offset == no_node()) return at;
                 (plans[at] <- make ProjectArrayEdge {

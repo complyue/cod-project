@@ -118,6 +118,7 @@ using "./DeclarationTypes.cod" {
         check_declared_expressions, prepare_enum_assertions
 };
 using "./ModuleWorkspace.cod" { plan_module_source, plan_module_workspace, ExpressionScratchPlan, ModuleWorkspacePlan };
+using "./OperandChecking.cod" OwnerRequirement { NoOwnerRequirement };
 using "./OperandChecking.cod" {
     OperandFact, OperandFacts, OwnerEvidence, CallOwners, OperandCheckResult,
         prepare_imported_calls, ScopedTextOutcomes, ScopedTextOutcome, collect_text_outcomes, first_declared_failure, append_callable_interfaces, mark_literal_source_bodies, append_array_slot_interfaces,
@@ -1888,7 +1889,8 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             case_exclusion_next <- no_node(); case_exit_link <- no_node(); case_exit_tail <- no_node();
             owner <- no_node(); identity <- 0u64; reservation <- no_node(); product_words <- 0u64; bits_product <- false;
             word_offset <- 0u64; last_initializer <- no_node(); writable_text_place <- 0u8; call_definition <- no_node(); object_callee <- no_node();
-            text_nul <- 0u8; allocation_owner <- no_node(); allocation_before_initializers <- false; here_owner <- no_node(); owner_chain <- no_node(); owner_use_next <- no_node();
+            text_nul <- 0u8; allocation_owner <- no_node(); allocation_before_initializers <- false; here_owner <- no_node();
+            owner_requirement <- NoOwnerRequirement; owner_chain <- no_node(); owner_use_next <- no_node();
             passes_owner <- 0u8; text_assertion <- 0u8; enum_assertion_check <- false; predicate_assertion_check <- false; text_intrinsic <- 0u8;
             omitted_result <- false; fixed_value_signature <- false; statement_operand <- false;
             text_method <- no_node(); text_call <- false;

@@ -3080,7 +3080,8 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
         if (transfer == PlaceTransfer && indexed_aggregate_transfer(nodes, names, at, revision, assignment, construction)) {
             if (names[construction.requested].kind == constructor_type() &&
                 names[construction.requested].declaration != no_node() &&
-                !work[assignment.input].repeated_indexed_initializer) {
+                !work[assignment.input].repeated_indexed_initializer &&
+                !(case views[assignment.destination] of { ObjectScalarIndex -> true; _ -> false })) {
                 if (!prepare_slot_sum_input(nodes, names, selected, work, interfaces, published, aggregate,
                     facts, at, assignment.input, names[construction.requested].declaration,
                     used, revision, report)) return false;

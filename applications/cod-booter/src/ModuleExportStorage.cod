@@ -189,6 +189,8 @@ export data ModuleInterfaceRow {
     callable_kind:InterfaceCallableKind,
     membership:FamilyMembership,
     native_reception:UInt8,
+    # Nonzero on the formal receiving the private owner input. The value
+    # identifies the completed placement or allocator requirement.
     native_passes_owner:UInt8,
     payload:InterfacePayload,
     aggregate_storage:AggregateStorage,

@@ -176,6 +176,10 @@ using "./NativeDeclarations.cod" SuppliedView {
 using "./ParserStorage.cod" FormalMode { HandleFormal, ReferenceSlotFormal };
 using "./ParserStorage.cod" FormalSyntax { HereFormalSyntax };
 
+export enum OwnerRequirement:UInt8 {
+    NoOwnerRequirement = 0, OwnerPlacement = 1, ManagedAllocator = 2, LexicalAllocator = 3,
+}
+
 # An owner is a lexical scope or an owner parameter's declaration. Exception
 # type identity alone does not establish the incoming object's owner.
 export data OperandFact {
@@ -237,6 +241,7 @@ export data OperandFact {
     allocation_owner:UInt64,
     allocation_before_initializers:bool,
     here_owner:UInt64,
+    owner_requirement:OwnerRequirement,
     owner_chain:UInt64,
     owner_use_next:UInt64,
     passes_owner:UInt8,
@@ -781,10 +786,6 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, fac
         facts[formal].target_readonly <- if (place) { 1u8 } else { readonly };
         if (place) { (facts[formal].writable_text_place <- 1u8):void; };
         if (borrowed_kind == c_string_kind()) { (facts[formal].text_nul <- nul_absent()):void; };
-        if (owner_constraint_syntax(nodes, owner_site) == WritableOwnerConstraint && facts[owner_site].passes_owner == 0u8) {
-            facts[owner_site].passes_owner <- 1u8;
-            (facts[formal].passes_owner <- 1u8):void;
-        };
         return 0u8;
     } else {};
     if (place) return unsupported_text_operation();
@@ -821,11 +822,17 @@ func check_formals(nodes:const ExprNodes in N, names:const NameBindings in B, li
         (report.diagnostic <- invalid_operand_tree()):void;
         return;
     };
+    val owner_site <- no_node();
     for (unused in 0u64 .. used) {
         if (formal == no_node()) return;
         report.diagnostic <- check_formal(nodes, names, facts, views, selected, cases, source_only, formal,
             definition, revision, used);
         if (report.diagnostic != 0u8) { report.node <- formal; return; } else {};
+        owner_site <- facts[formal].owner;
+        if (owner_parameter(nodes, owner_site) && facts[owner_site].passes_owner == 0u8) {
+            facts[owner_site].passes_owner <- 1u8;
+            (facts[formal].passes_owner <- 1u8):void
+        };
         if (facts[definition].fixed_value_signature) { (facts[formal].fixed_value_signature <- true):void };
         formal <- links[formal].next;
     };
@@ -1295,7 +1302,7 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
     };
     facts[at].allocation_owner <- owner_site;
     # An explicit owner role carries an allocator requirement to its caller.
-    if (placement != no_node() && !local_region) { (facts[owner_site].owner_chain <- 0u64):void };
+    if (placement != no_node() && !local_region) { require_owner(facts, owner_site, (ManagedAllocator:OwnerRequirement)) };
     return 0u8
 }
 
@@ -1315,7 +1322,7 @@ func check_text_construction(nodes:const ExprNodes in N, names:const NameBinding
     if (owner_constraint_syntax(nodes, owner_site) == ReadonlyOwnerConstraint)
         return readonly_owner_argument();
     facts[at].allocation_owner <- owner_site;
-    (facts[owner_site].owner_chain <- 0u64):void;
+    require_owner(facts, owner_site, (LexicalAllocator:OwnerRequirement));
     if (facts[source].kind == never_result()) { set_result(facts, at, never_result()); return 0u8; };
     if (!immutable_text_kind(facts[source].kind) && facts[source].kind != source_builder_loan())
         return string_operand_required();
@@ -1352,7 +1359,7 @@ func check_empty_builder(names:const NameBindings in B,
         type_identity(names, selected, type), 0u8);
     facts[at].identity_module <- type_module(names, selected, type, 0u64);
     facts[at].allocation_owner <- owner_site;
-    (facts[owner_site].owner_chain <- 0u64):void;
+    require_owner(facts, owner_site, (LexicalAllocator:OwnerRequirement));
     return 0u8
 }
 
@@ -1407,6 +1414,24 @@ export func check_owner_access(nodes:const ExprNodes in N, actual_owner:UInt64, 
         region_holder_access(nodes, actual_owner) == ReadonlyRegionHolder;
     if (readonly_owner && requires_allocation) return readonly_owner_argument();
     return 0u8;
+}
+
+# Object lowering may need the placement just to read an existing edge.
+# Allocation adds a capability requirement. Text allocation still uses the
+# lexical extent chain, while managed arrays support either placement.
+func owner_requirement_code(requirement:OwnerRequirement) -> UInt8 { requirement }
+
+func imported_owner_requirement(code:UInt8) -> OwnerRequirement {
+    if (code == owner_requirement_code((LexicalAllocator:OwnerRequirement))) return (LexicalAllocator:OwnerRequirement);
+    if (code == owner_requirement_code((ManagedAllocator:OwnerRequirement))) return (ManagedAllocator:OwnerRequirement);
+    if (code == owner_requirement_code((OwnerPlacement:OwnerRequirement))) return (OwnerPlacement:OwnerRequirement);
+    return (NoOwnerRequirement:OwnerRequirement)
+}
+
+func require_owner(facts:OperandFacts in F, site:UInt64, requirement:OwnerRequirement) -> void where {owner F} {
+    if (owner_requirement_code(facts[site].owner_requirement) < owner_requirement_code(requirement)) {
+        (facts[site].owner_requirement <- requirement):void
+    }
 }
 
 func record_owner_argument(nodes:const ExprNodes in N, facts:OperandFacts in F, owners:CallOwners in O,
@@ -2157,7 +2182,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         };
         return check_receipt_argument(nodes, names, facts, owners, argument, operand, formal, invocation)
     };
-    if (source_only && (slot_call || mixed_aggregate_loan) && formal < intrinsic (len)(cases) &&
+    if ((!source_only || slot_call || mixed_aggregate_loan) && formal < intrinsic (len)(cases) &&
         (case cases[formal] of { ArrayFieldRecordFormal -> true; _ -> false })) {
         if (operand >= used || checked_ref_argument(nodes, argument) ||
             facts[operand].kind != source_product_loan() || facts[operand].reception != borrowed_ref() ||
@@ -2345,7 +2370,7 @@ func check_text_slice(nodes:const ExprNodes in N, names:const NameBindings in B,
     set_fact(facts, at, string_kind(), borrowed_ref(), owner_site, 0u64, 0u8);
     facts[at].target_readonly <- 1u8;
     facts[at].text_intrinsic <- text_slice_export();
-    (facts[owner_site].owner_chain <- 0u64):void;
+    require_owner(facts, owner_site, (LexicalAllocator:OwnerRequirement));
     return 0u8
 }
 
@@ -3365,6 +3390,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
     val loans_local_handle <- false;
     val inline_output <- false;
     val slot <- no_node();
+    val requirement <- (NoOwnerRequirement:OwnerRequirement);
     for (unused in 0u64 .. used) {
         if (argument == no_node()) {
             diagnostic <- 0u8;
@@ -3475,10 +3501,11 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
             if (diagnostic != 0u8) return diagnostic;
             if (argument != witness && facts[witness].owner != actual)
                 return owner_conflict(nodes, facts[witness].owner, actual);
-            if (links[argument].imported_passes_owner != 0u8) {
-                facts[argument].owner_chain <- 0u64;
-                (facts[actual].owner_chain <- 0u64):void;
-            } else {};
+            requirement <- imported_owner_requirement(links[argument].imported_passes_owner);
+            if (requirement != (NoOwnerRequirement:OwnerRequirement)) {
+                require_owner(facts, argument, requirement);
+                require_owner(facts, actual, requirement)
+            };
         };
         argument <- links[argument].next;
     };
@@ -3574,10 +3601,10 @@ func bind_imported_call(nodes:const ExprNodes in N, links:NameWork in L, contrac
         };
         links[argument].imported_target_readonly <- contracts[row].target_readonly;
         links[argument].imported_owner_readonly <- contracts[row].owner_readonly;
-        links[argument].imported_passes_owner <- if (slot_signature && contracts[row].source_allocates) {
-            1u8
-        } else { (contracts[row].native_passes_owner) };
         role <- contracts[row].owner_role;
+        links[argument].imported_passes_owner <- if (slot_signature && role == index && contracts[row].source_allocates) {
+            owner_requirement_code((ManagedAllocator:OwnerRequirement))
+        } else { (contracts[row].native_passes_owner) };
         if (handles || array_loan || product_loan || sum_loan || builder_loan ||
             (source_declared_signature && kind == enum_type()) ||
             (!source_handles && !source_declared_signature &&
@@ -5396,7 +5423,8 @@ func stage_array_slot_parameters(nodes:const ExprNodes in N, links:const NameWor
             contracts[row].owner_readonly <- if (owner_constraint_syntax(nodes, owner_site) == ReadonlyOwnerConstraint) {
                 1u8
             } else { 0u8 };
-            contracts[row].source_allocates <- facts[owner_site].owner_chain != no_node();
+            contracts[row].source_allocates <- owner_requirement_code(facts[owner_site].owner_requirement) >=
+                owner_requirement_code((ManagedAllocator:OwnerRequirement));
             if (contracts[row].source_allocates && contracts[row].owner_readonly != 0u8) return no_node()
         };
         next <- links[formal].next;
@@ -5598,13 +5626,14 @@ func publish_callable_parameter(nodes:const ExprNodes in N, links:const NameWork
             if (facts[formal].aliases_array_slot) { ReferenceSlotFormal } else { ReferenceFormal }
         };
         row.slot_target_invariant <- facts[formal].aliases_array_slot;
-        (row.source_allocates <- facts[binder].owner_chain != no_node()):void
+        (row.source_allocates <- owner_requirement_code(facts[binder].owner_requirement) >=
+            owner_requirement_code((ManagedAllocator:OwnerRequirement))):void
     };
     # A role is the position of the first parameter that establishes this owner.
     row.owner_role <- first_owner_parameter(links, facts, first, binder, arity);
     row.owner_readonly <- if (owner_constraint_syntax(nodes, binder) == ReadonlyOwnerConstraint) { 1u8 } else { 0u8 };
-    row.native_passes_owner <- if (facts[formal].passes_owner != 0u8 && facts[binder].owner_chain != no_node()) {
-        1u8
+    row.native_passes_owner <- if (facts[formal].passes_owner != 0u8) {
+        owner_requirement_code(facts[binder].owner_requirement)
     } else { 0u8 };
     return;
 }
@@ -8315,7 +8344,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                         facts[at].array_element_module <- element_module;
                         (facts[at].array_element_identity <- declared_element):void
                     };
-                    (facts[owner_site].owner_chain <- 0u64):void
+                    require_owner(facts, owner_site, (ManagedAllocator:OwnerRequirement))
                 };
                 return array_problem
             };
@@ -8479,7 +8508,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             };
             StoredArrayField {
                 val receiver <-, val owner_site <-, val record <-, val array_module <-, val array_identity <-,
-                val element <-, val target_readonly <-,
+                val element <-, val target_readonly <-, val formal_owner <-,
             } -> {
                 if (receiver >= at) return unsupported_product_layout();
                 if (facts[receiver].kind == never_result()) { copy_fact(facts, at, receiver); return 0u8 };
@@ -8490,6 +8519,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     (facts[at].array_scalar <- declared_scalar(element.kind)):void
                 };
                 facts[at].target_readonly <- if (target_readonly) { 1u8 } else { (facts[receiver].target_readonly) };
+                if (!source_only && formal_owner) { require_owner(facts, owner_site, (OwnerPlacement:OwnerRequirement)) };
                 return 0u8
             };
             InlineProductField {
@@ -8586,7 +8616,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                         array_problem <- check_builder_installation(nodes, names, selected, views, interfaces, published,
                             facts, at, name.index, input.index, used, revision);
                         if (!source_only && array_problem == 0u8) {
-                            (facts[facts[input.index].owner].owner_chain <- 0u64):void
+                            require_owner(facts, facts[input.index].owner, (LexicalAllocator:OwnerRequirement))
                         };
                         return array_problem
                     };
@@ -9297,18 +9327,20 @@ func prepare_text_receiver(nodes:const ExprNodes in N, names:const NameBindings 
     };
 }
 
-# Revisit a writable formal only when it reaches an allocation. Its
-# incoming argument edges retain the actual owner from each checked call.
-func demand_owner_inputs(facts:OperandFacts in F, owners:CallOwners in O, owner_site:UInt64, pending:UInt64 in P)
+# Complete each requirement over the frozen actual-to-formal substitutions.
+# Higher requirements are closed first. A role joins this queue at most
+# once for a given requirement and no operation can revisit a body.
+func demand_owner_inputs(facts:OperandFacts in F, owners:CallOwners in O, owner_site:UInt64,
+    requirement:OwnerRequirement, pending:UInt64 in P)
     -> void where {owner F, owner O, owner P} {
     val argument <- owners[owner_site].uses;
     val actual <- no_node();
     for (unused in 0u64 .. intrinsic (len)(facts)) {
         if (argument == no_node()) return;
-        facts[argument].owner_chain <- 0u64;
+        require_owner(facts, argument, requirement);
         actual <- facts[argument].owner;
-        if (facts[actual].owner_chain == no_node()) {
-            facts[actual].owner_chain <- 0u64;
+        if (owner_requirement_code(facts[actual].owner_requirement) < owner_requirement_code(requirement)) {
+            require_owner(facts, actual, requirement);
             owners[actual].call_site <- pending;
             (pending <- actual):void;
         };
@@ -9316,12 +9348,13 @@ func demand_owner_inputs(facts:OperandFacts in F, owners:CallOwners in O, owner_
     };
 }
 
-func close_allocation_owners(facts:OperandFacts in F, owners:CallOwners in O, used:UInt64) -> void
+func close_owner_requirement(facts:OperandFacts in F, owners:CallOwners in O, used:UInt64,
+    requirement:OwnerRequirement) -> void
     where {owner F, owner O} {
     # Invocation substitutions are complete. Reuse their call-site words as work links.
     val pending <- no_node();
     for (site in 0u64 .. used) {
-        if (facts[site].owner_chain != no_node()) {
+        if (facts[site].owner_requirement == requirement && owners[site].uses != no_node()) {
             owners[site].call_site <- pending;
             (pending <- site):void;
         };
@@ -9331,7 +9364,7 @@ func close_allocation_owners(facts:OperandFacts in F, owners:CallOwners in O, us
         if (pending == no_node()) return;
         site <- pending;
         pending <- owners[site].call_site;
-        demand_owner_inputs(facts, owners, site, pending);
+        demand_owner_inputs(facts, owners, site, requirement, pending);
     };
 }
 
@@ -9396,6 +9429,7 @@ export func check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].allocation_before_initializers <- false;
         facts[at].here_owner <- no_node();
         facts[at].owner_chain <- no_node();
+        facts[at].owner_requirement <- (NoOwnerRequirement:OwnerRequirement);
         facts[at].owner_use_next <- no_node();
         facts[at].passes_owner <- 0u8;
         facts[at].text_assertion <- 0u8;
@@ -9536,11 +9570,13 @@ export func check_module_operands(source:const SourceBytes in S, nodes:const Exp
             }
         };
     };
-    close_allocation_owners(facts, owners, tree.used);
-    # Number reserved allocation-chain words after the syntax-indexed words.
+    close_owner_requirement(facts, owners, tree.used, (LexicalAllocator:OwnerRequirement));
+    close_owner_requirement(facts, owners, tree.used, (ManagedAllocator:OwnerRequirement));
+    close_owner_requirement(facts, owners, tree.used, (OwnerPlacement:OwnerRequirement));
+    # Number reserved owner words after the syntax-indexed words.
     val next <- tree.used;
     for (site in 0u64 .. tree.used) {
-        if (facts[site].owner_chain != no_node()) {
+        if (facts[site].owner_requirement != (NoOwnerRequirement:OwnerRequirement)) {
             facts[site].owner_chain <- next;
             next <- next + 1u64;
         };
