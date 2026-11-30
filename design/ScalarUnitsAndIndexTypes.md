@@ -1,8 +1,10 @@
 # Scalar units, strict brands and array index domains
 
-Discussion revision: 44 · Recorded: 2026-11-27 · Status: alternatives under discussion.
+Discussion revision: 45 · Recorded: 2026-11-30 · Status: alternatives under discussion.
 
 ## Design authority
+
+At r45 [D-11](DesignAuthorityRegistry.md#d-11) distinguishes [numeric and opaque brands](#numeric-and-opaque-brands) for the AST index workload. The [human decision](../CHANGELOG.md#h-numeric-and-opaque-brands-20261130) applies the r44 literal rules and whole-type widening to the numeric form. UoM and fraction calculations retain their separate contracts.
 
 At r44 [numeric literals and module defaults](NumericLiterals.md) govern the choice of a literal’s initial scalar type. Once typed, r43’s nominal unit and whole-type lossless conversion rules continue. [User decision](../CHANGELOG.md#h-numeric-literals-and-signs-20261127)
 
@@ -117,6 +119,23 @@ The requirements have three distinct parts:
 3. **Value validity:** whether the result fits the representation and is inside this array or class.
 
 A solution to one part does not automatically solve the other two.
+
+### Numeric and opaque brands
+
+```cod
+type AstRow =: UInt64
+type ExportRow =: UInt64
+data Opaque64 =: UInt64
+type RawRow = UInt64
+```
+
+Each `=:` declaration introduces a distinct nominal type. The `type` form declares a numeric type with the specified backing representation. The `data` form declares an opaque type. Its backing grants no numeric literal matching or inherited arithmetic. An author can define operations for the opaque type explicitly. The ordinary synonym `RawRow` denotes `UInt64`.
+
+For an `AstRow` value `site` and a `UInt32` value `step`, `site + step` produces an `AstRow`. Ordinary whole-type widening admits the step to `UInt64`; the addition uses the backing type’s overflow behavior. Comparing `site` with a `UInt64` count produces `bool`. Two distinct numeric brands require an explicitly applicable operator method to participate together. Comparing the two backing representations cannot establish that method. Mixed arithmetic whose primitive result would require a wider representation than the brand remains open.
+
+For an integer numeral in range, a numeric brand participates in the ordinary [dispatch-before-typing rules](NumericLiterals.md#dispatch-before-literal-typing). Given only `f(AstRow)` and `f(Opaque64)`, `f(7)` selects the numeric formal. With `f(AstRow)` and `f(ExportRow)`, the same call is ambiguous. The module’s numeric defaults cannot break that tie. An already typed backing integer requires an explicit domain boundary when passed to an ordinary branded formal or used on a builtin branded array axis.
+
+The first compiler workload uses one declared AST-row domain for tables keyed by the same syntax node and a separate domain for published export rows. Check a valid lookup, a swapped site and export row rejected at the call, and a wrong-domain subscript. A correctly branded index still needs the source revision, published-prefix, occupancy and bounds checks required by the lookup. Keep UoM for quantity calculations. [Checked object call](https://github.com/complyue/cod-project/blob/3e8b74b929ea1b883f8540e6e010bfb13d715b7f/applications/cod-booter/src/OperandChecking.cod#L4683) · [AST publication check](https://github.com/complyue/cod-project/blob/3e8b74b929ea1b883f8540e6e010bfb13d715b7f/applications/cod-booter/src/ParserStorage.cod#L202-L209)
 
 ## Independent UoM identity
 
