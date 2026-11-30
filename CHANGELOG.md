@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Settle generic named-array declarations
+
+<a id="h-generic-named-array-heads-20261130"></a>
+**H-GENERIC-NAMED-ARRAY-HEADS-20261130.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) accepted the two-group declaration after review, writing “generic数组语法你觉得没问题的话就可以这么定。” [D-07 r239→240](design/DomainLanguageDesign.md#generic-named-arrays) specifies `array VectorCells[T][UInt64]:T`, the member type `VectorCells[UInt8]`, and ordinary length/fill construction. The [single-group index declaration and generic applications](https://github.com/complyue/cod-project/blob/6cd87528d0cc9c1a3a2543725e4705ae3d055e29/design/DomainLanguageDesign.md#brackets-in-generic-type-heads) and the [one-dimensional builtin array](https://github.com/complyue/cod-project/blob/6cd87528d0cc9c1a3a2543725e4705ae3d055e29/design/CollectionsAndBuiltinContainers.md#builtin-containers-and-related-forms) are **continued** under P-18/P-229/P-590. Registry r1406→1407.
+
 ## 2026-11-30 — Emit owned graph roots and direct regional arrays
 
 <a id="k-booter-owned-graph-root-20261130"></a>

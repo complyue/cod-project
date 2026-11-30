@@ -1,12 +1,14 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 239
+Discussion revision: 240
 
-Recorded: 2026-11-27
+Recorded: 2026-11-30
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+At r240 the [generic named-array decision](../CHANGELOG.md#h-generic-named-array-heads-20261130) extends the [bracket grammar](#generic-named-arrays) to named array families. D-07/P-18/P-229 continues the r239 family identity and ordered applications. D-30/P-590 continues the single index domain, length, fill and owner of each array.
 
 At r239 the [comma-list decision](../CHANGELOG.md#h-comma-field-and-receive-lists-20261127) qualifies [field and receiver lists](#comma-separated-fields-and-receivers) under D-07/D-10/D-22, P-515–P-517 and P-570–P-572. The r238 type identities and prior constructor, label, transfer, scope and layout rules continue.
 
@@ -432,7 +434,20 @@ ref link:Link[UInt64] in r = make Link[UInt64] in r { item <- 7; next = null }
 
 Here the field and the call site select the same concrete `Link[UInt64]`. The declaration supplies the field modes. `Link[ptr UInt64]` cannot select a different mode for `item`. The same grammar admits `deque[UInt64]`, `map[K,V]` and the [public deque constructor](CollectionsAndBuiltinContainers.md#bootstrap-linked-deque) in `make deque[UInt64]()`. A type application must resolve a generic declaration and supply its declared arity.
 
-Brackets are delimiters. Parsing these positions needs no change to symbolic operator runs. A value expression such as `q[i]` uses indexing. A named array declaration still introduces its index domain after the array name, and allocating a named array still takes its length and fill through the existing construction form. The existing `where {T, owner R}` method binders keep their meaning. The choice for an unparenthesized expression such as `x:T[i]` lies outside these declared-type and construction positions. [Value-only generic items](CollectionsAndBuiltinContainers.md#container-pointer-results) · [Operator tokens](SymbolicDynamicScope.md#symbolic-operator-tokens)
+Brackets are delimiters. A value expression such as `q[i]` uses indexing. The existing `where {T, owner R}` method binders keep their meaning. The choice for an unparenthesized expression such as `x:T[i]` lies outside these declared-type and construction positions. [Value-only generic items](CollectionsAndBuiltinContainers.md#container-pointer-results) · [Operator tokens](SymbolicDynamicScope.md#symbolic-operator-tokens)
+
+#### Generic named arrays
+
+```cod
+array SourceBytes[UInt64]:UInt8
+array VectorCells[T][UInt64]:T
+
+# In a body with writable owner r and length n.
+ref cells:VectorCells[UInt8] in r = make VectorCells[UInt8](n, 0) in r
+val first <- cells[0]
+```
+
+In a named array declaration with one bracket group, the group declares the index domain. With two successive groups, the first binds the family's ordered type parameters and the second declares its single index domain. Here `VectorCells[UInt8]` is a concrete member type with `UInt8` elements and `UInt64` indices. Its identity is determined by the defining family and its canonical type argument. The ordinary named-array construction takes a length and fill value. For positive `n`, the indexed read in the example yields zero. A multi-axis indexed read uses ordinary library dispatch. [Builtin array rank](CollectionsAndBuiltinContainers.md#builtin-containers-and-related-forms)
 
 #### Typed enums
 
