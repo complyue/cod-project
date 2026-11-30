@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Make changes of numeric brand explicit
+
+<a id="h-numeric-brand-boundaries-20261130"></a>
+**H-NUMERIC-BRAND-BOUNDARIES-20261130.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) confirmed “跨 branded type 转换需要绕内置类型才能完成” and accepted the common result type for `past - first` and `past + first` for simplicity. [D-11 r46→47](design/ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands) closes the [wider-result question](https://github.com/complyue/cod-project/blob/d1e81cf059c83c9e165c1b52ad06da414a4cdf38/design/ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands). Inherited arithmetic keeps the brand at its backing width and rejects a wider numeric result. Comparison can widen the operands and returns `bool`. Explicit conversions use the ordinary scalar destination rules. An opaque `data` brand can supply its own operators. P-116 continues the nominal index rule.
+
 ## 2026-11-30 — Bind object case patterns from a fixed imported enum result
 
 <a id="k-booter-object-case-imported-enum-result-20261130"></a>
