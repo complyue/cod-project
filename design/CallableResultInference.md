@@ -1,8 +1,10 @@
 # Callable result-type inference
 
-Design revision: 14 · Recorded: 2026-11-30 · Status: scoped result-inference contract with unique least common results.
+Design revision: 15 · Recorded: 2026-11-30 · Status: scoped result-inference contract with unique least common results.
 
 ## Design authority
+
+At r15 [D-24](DesignAuthorityRegistry.md#d-24) admits an [explicit return of a void expression](#explicit-return-of-a-void-expression). The r14 independent result rules and D-17 cleanup observations continue under P-631/P-632. [User decision](../CHANGELOG.md#h-return-void-expression-20261130)
 
 At r14 [D-24](DesignAuthorityRegistry.md#d-24) includes independent return operands from deferred arms in the [result join](#unique-least-common-results), then applies [D-17 return inspection](ExceptionControl.md#return-state-inspection-and-replacement). The r13 independent-anchor and conversion rules continue. [User decision](../CHANGELOG.md#h-impossible-concrete-type-matches-20261130)
 
@@ -66,6 +68,21 @@ Evidence belongs to the selected lexical/module context and instantiated type/ow
 An explicit bare return supplies void evidence. A normally completing func or full-scope here with no result payload also supplies void evidence. Reaching the end of an ordinary proc supplies a normal no-value path. A named or anonymous proc with no value-return obligation can infer void from that path. When an annotation, applicable declaration or independent value return establishes a non-void result, the required-value rule applies. A throw supplies no payload. An unresolved value return cannot be discarded to infer void.
 
 If a value result is established, a path that falls through without providing it retains H-361's missing-return behavior and diagnostics. If the body supplies neither a value result nor normal no-value completion evidence, as with an ordinary throw-only callable definition or an unanchored recursive cycle, require an explicit result contract. The standalone full-scope default above applies only to the throw-only case. An already declared result remains valid across exceptional/non-returning paths; those paths do not fabricate a payload. H-362 governs cleanup replacement. An explicit empty return and natural void completion are equally observable in the owning invocation’s defer.
+
+### Explicit return of a void expression
+
+`void` is a result type. Wherever an explicit return can complete the destination callable with `void`, `return e` accepts an expression `e` whose result type is `void`. Evaluate `e` once, including its cleanup. If it completes normally, prepare the same enclosing return and run the same cleanup as for a bare `return;`. If it throws, its exception follows the ordinary path.
+
+```cod
+proc flush() -> void throws IOException;
+proc finish() -> void throws IOException {
+    return flush()
+}
+```
+
+On a successful flush, `finish`’s deferred `if returning ()` observes normal completion with no payload. If `flush` propagates `IOException`, cleanup entered on that failure observes no pending return. In `return {{ return; }}`, the inner invocation runs its cleanup and completes before the outer return starts. [Return-state inspection](ExceptionControl.md#return-state-inspection-and-replacement)
+
+An independently typed, normally completing `void` operand supplies the same inference evidence as a bare return. A throw-only path supplies no normal exit, and a destination requiring `UInt64` still requires a value. To discard a value explicitly before returning `void`, write `return value():void`. [Explicit discard](SymbolicDynamicScope.md#void-inference-and-explicit-discard)
 
 ## Unique least common results
 
