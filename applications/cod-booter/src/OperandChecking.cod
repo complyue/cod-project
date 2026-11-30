@@ -149,7 +149,7 @@ using "./CaseSchemas.cod" {
         StoredArrayElementReference, BitsPlaceTransfer, SumValueResult,
         IndexedAggregateLoan, IndexedAggregateDestination, LexicalSumReference, ConstructedProductReference, LexicalSumRebind,
         FreshSumInvocation, AggregateLoanInvocation, FreshSumArgument, BitsConstruction, BitsFieldInitializer,
-        DirectRegionAcquisition, RegionLocalAcquisition, RegionFactory, RegionFactoryCall, RegionFactoryCallee, RegionRootField,
+        DirectRegionAcquisition, RegionLocalAcquisition, RegionFactory, RegionFactoryCallee, RegionRootField,
         ReferenceRecordConstruction, ReferenceFieldInitializer, ScalarFieldInitializer,
         StoredProductReference, StoredProductAlias }
 }
@@ -8915,13 +8915,6 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 return check_region_root_field(nodes, facts, at, owner_site, type, readonly)
             };
             RegionFactoryCallee -> { return 0u8 };
-            RegionFactoryCall { val definition <-, } -> {
-                if (definition >= used || facts[definition].kind != owned_region_value())
-                    return unproved_result_contract();
-                set_fact(facts, at, owned_region_value(), 0u8, no_node(), facts[definition].identity, 0u8);
-                facts[at].call_definition <- definition;
-                return 0u8
-            };
             IndexedCaseSubject {
                 val expression <- expression, val array_site <- array_site, val index <- index,
                 val owner_site <- owner_site, val array_module <-, val declared_array <- array_type, val schema <- value_type,

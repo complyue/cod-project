@@ -23,7 +23,7 @@ using "./CaseSchemas.cod" {
         IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation,
         CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject, LexicalSumRebind,
         SumValueResult, SumReturnSnapshot, ValueCaseSubject,
-        DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField, RegionFactory, RegionFactoryCall, RegionFactoryCallee,
+        DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField, RegionFactory, RegionFactoryCallee,
         ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ScalarFieldInitializer, StoredArrayField, StoredProductReference, StoredProductAlias
     }
 };
@@ -628,7 +628,6 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
             };
             StoredProductAlias -> {};
             RegionFactory -> {};
-            RegionFactoryCall -> {};
             RegionFactoryCallee -> {};
             CaseSumReceipt -> {};
             ReceiptCaseSubject -> {};

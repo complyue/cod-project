@@ -110,7 +110,6 @@ export data ConstructorCaseFact =
     RegionLocalAcquisition { input:UInt64, schema:UInt64, } |
     RegionRootField { owner_site:UInt64, field:UInt64, value_type:DeclaredType, readonly:bool, } |
     RegionFactory { schema:UInt64, name:UInt64, } |
-    RegionFactoryCall { definition:UInt64, } |
     RegionFactoryCallee {} |
     BitsFieldInitializer {
         construction:UInt64, ordinal:UInt64, field:UInt64, operand:UInt64, value_type:DeclaredType,
@@ -2089,11 +2088,10 @@ func prepare_region_local(nodes:const ExprNodes in N, names:const NameBindings i
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     if (direct_invocation(nodes, revision, at, input, call) == DirectInvocationReady) {
         val definition <- names[call.callee].declaration;
-        if (call.arguments != no_node() || names[call.callee].kind != callable_binding() || definition >= used ||
+        if (names[call.callee].kind != callable_binding() || definition >= used ||
             !(case facts[definition] of { RegionFactory { val result <- schema, } -> result == schema; _ -> false }))
             return case_problem(report, input, unsupported_owning_region_result());
-        facts[call.callee] <- make RegionFactoryCallee {};
-        (facts[input] <- make RegionFactoryCall { definition <- definition }):void
+        (facts[call.callee] <- make RegionFactoryCallee {}):void
     } else {
         if (!prepare_region_roots(nodes, names, work, aggregate, facts, input, schema, used, revision, report))
             return false

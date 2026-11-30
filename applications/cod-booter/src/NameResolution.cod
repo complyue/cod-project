@@ -1629,8 +1629,7 @@ func resolve_region_local(source:const SourceBytes in S, nodes:const ExprNodes i
         resolve_region_acquisition(source, nodes, bindings, work, state, holder.input, holder.schema, acquisition)
     } else {
         ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
-        if (direct_invocation(nodes, state.syntax_revision, state.syntax_used, holder.input, call) != DirectInvocationReady ||
-            call.arguments != no_node()) {
+        if (direct_invocation(nodes, state.syntax_revision, state.syntax_used, holder.input, call) != DirectInvocationReady) {
             reject_name(state, holder.input, unsupported_named_region());
             return
         };
@@ -3473,13 +3472,10 @@ func bind_private_region_result(source:const SourceBytes in S, nodes:const ExprN
     where {const owner S, const owner N, owner B, const owner W, owner R, const owner H} {
     val definition <- state.scope_node;
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
-    ref parameter = make UInt64 { no_node() };
     if (signature.annotation == no_node() || signature.readonly ||
         inspect_callable(nodes, state.syntax_revision, state.syntax_used, definition, callable) != ModuleCallable ||
         !callable.function_form || callable.signature != clause ||
-        bindings[definition].declaration != definition || work[definition].next_method != no_node() ||
-        !signature_formals(nodes, state.syntax_revision, state.syntax_used, clause, parameter) ||
-        parameter != no_node()) {
+        bindings[definition].declaration != definition || work[definition].next_method != no_node()) {
         reject_name(state, clause, unsupported_named_region());
         return
     };

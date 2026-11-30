@@ -151,9 +151,8 @@ proc write_providers(visits:const Visits in G, keys:const SourceBytes in G, spel
         interfaces_used, directory) (code) => { report_provider_error(diagnostic, code); continue; };
 }
 
-func fresh_graph() -> own region :GraphRoot {
-    const val graph_budget <- 64u64 * 1024u64 * 1024u64;
-    return make region GraphRoot(graph_budget -> capacity) {
+func fresh_graph(capacity:UInt64) -> own region :GraphRoot {
+    return make region GraphRoot(capacity -> capacity) {
         progress <- make GraphProgress {
             used <- 0u64; key_used <- 0u64; next_revision <- 1u64;
             export_used <- 0u64; default_used <- 0u64; interface_used <- 0u64; spelling_used <- 0u64;
@@ -234,7 +233,7 @@ proc traverse_graph(here finish(commands:const NativeCommands in G, units:const 
 proc check_graph(handle input:Path in A, handle diagnostic:DiagnosticDestination in D,
                  builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B) -> CompilerStatus
     where {const owner A, const owner B, owner D} {
-    own region graph:GraphRoot <- fresh_graph();
+    own region graph:GraphRoot <- fresh_graph(64u64 * 1024u64 * 1024u64);
     ref keys = make SourceBytes(0u64, 0u8) in graph;
     ref pool = make SourceBytePool in graph { spare = keys };
     return traverse_graph(input, diagnostic, Declarations, builtin_spellings, builtins, keys, pool, graph.progress)
@@ -261,7 +260,7 @@ export proc compile_object(handle input:Path in A, output:const String in A,
                            builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B) -> CompilerStatus
     where {const owner A, const owner B, owner D} {
     try {
-        own region graph:GraphRoot <- fresh_graph();
+        own region graph:GraphRoot <- fresh_graph(384u64 * 1024u64 * 1024u64);
         ref keys = make SourceBytes(0u64, 0u8) in graph;
         ref pool = make SourceBytePool in graph { spare = keys };
         return traverse_graph(input, diagnostic, NativeObject, builtin_spellings, builtins, keys, pool, graph.progress)
@@ -283,7 +282,7 @@ export proc compile_providers(handle input:Path in A, handle directory:Path in P
                               builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B)
     -> CompilerStatus where {const owner A, const owner P, const owner B, owner D} {
     try {
-        own region graph:GraphRoot <- fresh_graph();
+        own region graph:GraphRoot <- fresh_graph(64u64 * 1024u64 * 1024u64);
         ref keys = make SourceBytes(0u64, 0u8) in graph;
         ref pool = make SourceBytePool in graph { spare = keys };
         return traverse_graph(input, diagnostic, Declarations, builtin_spellings, builtins, keys, pool, graph.progress)
