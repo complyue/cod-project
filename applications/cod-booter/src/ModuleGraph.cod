@@ -1961,7 +1961,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             dependency_module <- 0u64; identity <- 0u64; kind <- 0u8; checked <- 0u8;
             origin_module <- 0u64; owner_module <- 0u64; owner_identity <- 0u64; shape <- 0u8;
             enum_head <- no_node(); enum_code <- 0u64;
-            sum_head <- no_node(); next_sum_selection <- no_node();
+            sum_head <- no_node();
             constructor_selection <- no_node(); constructor_row <- no_node();
         });
         ref names = make NameBindings(capacity, make NameBinding {
