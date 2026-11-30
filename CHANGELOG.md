@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Lower the imported native catalog handoff
+
+<a id="k-booter-object-native-catalog-20261130"></a>
+**K-BOOTER-OBJECT-NATIVE-CATALOG-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/28f8dc9eddc44b09339ab624799bed7794214b3b) uses the published native operation through a rename, with both readonly views under the actual catalog owner and nominal `CompilerStatus` feedback. A linked client compares the spelling count and first byte and four later export rows with the real C catalog. A bounds failure in the callback reaches the caller's catch, with one release on every invocation. A managed-array client modifies and copies the narrow fields of a later row and prints 217295113. Both source commands accept the linked controls. The default seed rebuild leaves the full generated provider pair byte-for-byte unchanged. The full diagnostic self-object run preserves its previous object at `NativeDeclarations.append_public_imports`, where a writable C-layout row reaches a word-layout product formal. [Catalog interface](applications/cod-booter/docs/LLVMInterop.md#builtin-catalog-and-rejection-reporting)
+
 ## 2026-11-30 — Borrow the provider inputs in an ordinary here body
 
 <a id="k-booter-object-local-here-borrows-20261130"></a>
