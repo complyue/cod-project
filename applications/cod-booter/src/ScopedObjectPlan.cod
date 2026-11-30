@@ -19,6 +19,7 @@ using "./NativeCommands.cod" slot;
 
 export data ScopedObjectOperation
     = NoScopedOperation {}
+    | GuardedScopedCaptureUse {}
     | ScopedHandler {
         symbol_site:UInt64, body:UInt64, first_parameter:UInt64,
         arity:UInt64, result:UInt8, installed:UInt64,
@@ -37,7 +38,7 @@ export data ScopedObjectSite {
 }
 export array ScopedObjectSites[UInt64]:ScopedObjectSite;
 
-export data ScopedCapture { word:UInt64, next:UInt64, }
+export data ScopedCapture { word:UInt64, binding:UInt64, use:UInt64, next:UInt64, }
 export array ScopedCaptures[UInt64]:ScopedCapture;
 
 func scalar_formal_count(links:const NameWork in L, facts:const OperandFacts in F,
@@ -65,9 +66,12 @@ func capturable_word(facts:const OperandFacts in F, place:UInt64) -> bool where 
 }
 
 func add_capture(rows:ScopedObjectSites in R, captures:ScopedCaptures in R,
-    count:UInt64 in C, handler:UInt64, word:UInt64) -> bool where {owner R, owner C} {
+    count:UInt64 in C, handler:UInt64, word:UInt64, binding:UInt64, use:UInt64)
+    -> bool where {owner R, owner C} {
     if (count >= intrinsic (len)(captures)) return false;
-    captures[count] <- make ScopedCapture { word <- word; next <- rows[handler].first_capture };
+    captures[count] <- make ScopedCapture {
+        word <- word; binding <- binding; use <- use; next <- rows[handler].first_capture
+    };
     rows[handler].first_capture <- count;
     rows[handler].captures <- rows[handler].captures + 1u64;
     (count <- count + 1u64):void;
@@ -76,11 +80,14 @@ func add_capture(rows:ScopedObjectSites in R, captures:ScopedCaptures in R,
 
 func capture_source_word(names:const NameBindings in B, facts:const OperandFacts in F,
     rows:ScopedObjectSites in R, captures:ScopedCaptures in R, count:UInt64 in C,
-    handler:UInt64, place:UInt64) -> bool where {const owner B, const owner F, owner R, owner C} {
+    handler:UInt64, place:UInt64, use:UInt64) -> bool where {const owner B, const owner F, owner R, owner C} {
+    val guarded <- names[place].guarded_local != 0u8;
+    if (guarded) { (rows[use].operation <- make GuardedScopedCaptureUse {}):void };
     if (rows[place].word_seen_by == handler) return true;
-    if (names[place].guarded_local != 0u8 || !capturable_word(facts, place)) return false;
+    if (!capturable_word(facts, place)) return false;
     rows[place].word_seen_by <- handler;
-    return add_capture(rows, captures, count, handler, slot(place))
+    return add_capture(rows, captures, count, handler, slot(place),
+        if (guarded) { place } else { no_node() }, if (guarded) { use } else { no_node() })
 }
 
 func capture_owner_word(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -94,7 +101,7 @@ func capture_owner_word(nodes:const ExprNodes in N, names:const NameBindings in 
     val chain <- facts[owner_site].owner_chain;
     if (chain == no_node()) return false;
     rows[owner_site].owner_seen_by <- handler;
-    return add_capture(rows, captures, count, handler, slot(chain))
+    return add_capture(rows, captures, count, handler, slot(chain), no_node(), no_node())
 }
 
 export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseResult in T,
@@ -159,7 +166,7 @@ export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseR
                 place <- names[site].declaration;
                 if (place >= used) return site;
                 if (enclosing_callable(nodes, names, names[place].scope) != scope &&
-                    !capture_source_word(names, facts, rows, captures, count, scope, place)) return site
+                    !capture_source_word(names, facts, rows, captures, count, scope, place, site)) return site
             };
             actual_owner <- if (facts[site].owner_chain != no_node()) { (facts[site].owner) } else { no_node() };
             if (!capture_owner_word(nodes, names, facts, rows, captures, count, scope, actual_owner, used) ||
