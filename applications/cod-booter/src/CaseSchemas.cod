@@ -1695,6 +1695,9 @@ func prepare_aggregate_loan_call(nodes:const ExprNodes in N, names:const NameBin
                         # The field pass binds the member and carries this access
                         # request through the enclosing projections.
                         facts[entry.item] <- make WritableFieldUse {};
+                        if (case facts[call] of { NoConstructorCase -> true; _ -> false }) {
+                            (facts[call] <- make AggregateLoanInvocation { definition <- definition }):void
+                        };
                         if (first == no_node()) { (first <- call):void }
                     } else {
                         if (describe_indexed_product_argument(nodes, names, selected, interfaces, published, facts,

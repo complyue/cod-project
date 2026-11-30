@@ -2131,6 +2131,7 @@ func writable_inline_product_actual(facts:const OperandFacts in F, cases:const C
     if (value >= intrinsic (len)(cases) || value >= intrinsic (len)(facts)) return false;
     val site <- value;
     for (unused in 0u64 .. value + 1u64) {
+        if (facts[site].c_record_storage) return false;
         case cases[site] of {
             InlineProductField { val receiver <-, val readonly <-, } -> {
                 if (readonly || receiver >= site || facts[site].selection != site) return false;
@@ -2211,6 +2212,14 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
                 IndexedAggregateLoan { val consumer <-, } -> consumer == argument;
                 _ -> false
             });
+        # The prepared native call may lend a completed inline field.
+        # The projection has already selected its writable backing.
+        val native_inline_output <- !source_only && scoped_aggregate_call &&
+            facts[formal].target_readonly == 0u8 && facts[operand].target_readonly == 0u8 &&
+            operand < intrinsic (len)(cases) && (case cases[operand] of {
+                InlineProductField { val writable <-, } -> writable;
+                _ -> false
+            }) && writable_inline_product_actual(facts, cases, operand);
         # Each writable array formal is still an ordinary target loan, checked
         # against its own actual when that argument is prepared.
         val allow_writable_array <- scoped_aggregate_call &&
@@ -2238,7 +2247,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
                             InlineProductField -> true;
                             _ -> false
                         });
-                    if (!constructed_local && !projection && !indexed) return unproved_owner()
+                    if (!constructed_local && !projection && !indexed && !native_inline_output) return unproved_owner()
                 }
             }
         };
@@ -2257,7 +2266,8 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
                         !readonly && owner_site == facts[operand].owner;
                     _ -> false
                  })));
-            val inline_output <- mixed_aggregate_loan && writable_inline_product_actual(facts, cases, operand);
+            val inline_output <- native_inline_output ||
+                (mixed_aggregate_loan && writable_inline_product_actual(facts, cases, operand));
             val projected_output <- inline_output || indexed ||
                 (operand < intrinsic (len)(cases) && facts[operand].selection == operand &&
                 (case cases[operand] of {
