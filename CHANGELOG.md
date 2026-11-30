@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Emit owned graph roots and direct regional arrays
+
+<a id="k-booter-owned-graph-root-20261130"></a>
+**K-BOOTER-OWNED-GRAPH-ROOT-20261130.** The [object implementation](https://github.com/complyue/cod-project/commit/7b627e965de2a8043f1b193bee7a353fb4c00fa8) links the unchanged `fresh_graph` body and `GraphRoot` schema in a reduced module. It projects and updates the initialized root, and constructs empty and occupied arrays in the actual owner. The control distinguishes exhaustion, invalid capacity and injected acquisition failure. A bounds fault during initialization releases the unpublished owner once. The managed array header stores a relative inline offset. The linked native path keeps the original byte pointer and count, including the empty loan, and preserves normal feedback and failure cleanup. Both full source commands pass and the C provider pair matches the default seed. The complete object command continues to reject at `ModuleIndex.cod:113:23` on `pool.spare` and preserves the previous object.
+
 ## 2026-11-30 — Link ordinary imported here calls in booter objects
 
 <a id="k-booter-imported-here-object-20261130"></a>
