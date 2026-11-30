@@ -13,13 +13,13 @@ using "./NativeDeclarations.cod" {
 };
 
 using "./GenericTypes.cod" {
-    ConcreteMembers, Product, TypeKey, TypeKeys,
+    ConcreteMembers, Product, TypeKey, TypeKeys, MemberField,
     TypeCategory { UnknownType, ScalarType, BitsNominal, ConcreteProductType },
-    matches_member_application,
+    matches_member_application, find_member_field,
 };
 
 array FieldWrites[UInt64]:bool;
-array ConstructorFields[UInt64]:UInt64;
+array ConstructorChecks[UInt64]:bool;
 array RequestMembers[UInt64]:UInt64;
 data Layouts {
     product_count:UInt64,
@@ -32,6 +32,7 @@ data RecipeRanges {
     local_count:UInt64,
     imported_count:UInt64,
     module:UInt64,
+    object_layout:bool,
 }
 
 export enum GenericConstructionForm:UInt8 { NoConstruction, ByInitializer, ByConstructor, }
@@ -70,20 +71,41 @@ func equal_arguments(operands:const TypeKeys in M, first:UInt64, second:UInt64, 
 }
 
 func append_field(members:ConcreteMembers in M, layouts:Layouts in W, product:UInt64, last:UInt64 in R,
-    declaration:UInt64, pointer:bool, fixed:bool) -> bool where {owner M, owner W, owner R} {
+    declaration:UInt64, target:const TypeKey in T, mode:FormalMode, readonly:bool, fixed:bool, words:UInt64)
+    -> bool where {owner M, owner W, owner R, const owner T} {
     val row <- layouts.field_count;
     if (row >= intrinsic (len)(members.fields)) {
         (layouts.exhausted <- true):void;
         return false
     };
-    members.fields[row].declaration <- declaration;
-    members.fields[row].pointer <- pointer;
-    members.fields[row].fixed <- fixed;
+    val offset <- members.products[product].object_words;
+    val ordinal <- members.products[product].field_count;
+    (members.fields[row] <- make MemberField {
+        declaration <- declaration; target <- target; mode <- mode; readonly <- readonly; fixed <- fixed;
+        next <- no_node(); ordinal <- ordinal
+    }):void;
+    members.products[product].field_count <- ordinal + 1u64;
+    if (offset == no_node() || words == no_node() || words > 1152921504606846975u64 - offset) {
+        (members.products[product].object_words <- no_node()):void
+    } else {
+        (members.products[product].object_words <- offset + words):void
+    };
     if (last == no_node()) { (members.products[product].first_field <- row):void }
     else { (members.fields[last].next <- row):void };
     last <- row;
     (layouts.field_count <- row + 1u64):void;
     return true
+}
+
+func field_words(imported:const ModuleInterfaces in I, published:UInt64, members:const ConcreteMembers in M,
+    target:const TypeKey in T, mode:FormalMode) -> UInt64 where {const owner I, const owner M, const owner T} {
+    if (mode == ReferenceFormal || mode == PointerFormal || target.category == ScalarType ||
+        (target.category == BitsNominal && target.type_kind == enum_type())) return 1u64;
+    if (target.category == ConcreteProductType) return members.products[target.identity].object_words;
+    if (target.category != BitsNominal) return no_node();
+    val header <- find_interface(imported, published, target.module, target.identity);
+    if (header == no_node() || imported[header].object_words == 0u64) return no_node();
+    return imported[header].object_words
 }
 
 func fill_product(rows:const ModuleInterfaces in I, published:UInt64, local:const ModuleInterfaces in L,
@@ -113,6 +135,7 @@ func fill_product(rows:const ModuleInterfaces in I, published:UInt64, local:cons
     };
     ref field_type = make TypeKey { category <- (UnknownType:TypeCategory); type_kind <- 0u8; module <- 0u64; identity <- no_node() };
     val recipe <- no_node();
+    val words <- no_node();
     ref last_field = make UInt64 { no_node() };
     for (remaining in cursor.next .. past) {
         if (cursor.next == past) {
@@ -122,7 +145,7 @@ func fill_product(rows:const ModuleInterfaces in I, published:UInt64, local:cons
         recipe <- cursor.next;
         cursor.next <- recipe + 1u64;
         case rows[recipe].payload of {
-            RecipeField { val mode <-, val fixed <-, } -> {
+            RecipeField { val mode <-, val readonly <-, val fixed <-, } -> {
                 if (!read_type(rows, local, imported, ranges, members, layouts, cursor, field_type, depth + 1u64)) return false;
                 if (mode == ValueFormal || mode == ExplicitValueFormal) {
                     if (field_type.category == (ConcreteProductType:TypeCategory) &&
@@ -131,7 +154,11 @@ func fill_product(rows:const ModuleInterfaces in I, published:UInt64, local:cons
                     if (mode != ReferenceFormal && mode != PointerFormal) return false;
                     (members.products[product].bits <- false):void
                 };
-                if (!append_field(members, layouts, product, last_field, rows[recipe].declaration, mode == PointerFormal, fixed)) return false
+                words <- if (ranges.object_layout) {
+                    field_words(imported, ranges.imported_count, members, field_type, mode)
+                } else { no_node() };
+                if (!append_field(members, layouts, product, last_field, rows[recipe].declaration,
+                    field_type, mode, readonly, fixed, words)) return false
             };
             _ -> { return false }
         }
@@ -224,21 +251,11 @@ func read_type(rows:const ModuleInterfaces in I, local:const ModuleInterfaces in
     }
 }
 
-func member_field(members:const ConcreteMembers in M, field_count:UInt64, first:UInt64, declaration:UInt64) -> UInt64
-    where {const owner M} {
-    val field <- first;
-    for (step in 0u64 .. field_count) {
-        if (field == no_node() || members.fields[field].declaration == declaration) return field;
-        (field <- members.fields[field].next):void
-    };
-    return no_node()
-}
-
 # Read the selected signature and body from the frozen interface. This
 # phase can write only its own readiness scratch, never the member layout.
-func check_null_initializer(rows:const ModuleInterfaces in I, published:UInt64, members:const ConcreteMembers in M, layouts:const Layouts in W,
-    product:UInt64, writes:FieldWrites in D, fields:UInt64 in D) -> UInt8
-    where {const owner I, const owner M, const owner W, owner D} {
+func check_null_initializer(rows:const ModuleInterfaces in I, published:UInt64, members:const ConcreteMembers in M,
+    product:UInt64, writes:FieldWrites in D) -> UInt8
+    where {const owner I, const owner M, owner D} {
     const ref member = members.products[product];
     val head <- find_interface(rows, published, member.module, member.constructor);
     if (head == no_node() || rows[head].interface_kind != generic_callable_interface()) return 159u8;
@@ -277,8 +294,8 @@ func check_null_initializer(rows:const ModuleInterfaces in I, published:UInt64, 
         case rows[site].payload of {
             RecipeNullInitializer { val destination <- field, val owner <- owner_role, } -> {
                 if (owner != no_node() && owner != owner_role) return 163u8;
-                field <- member_field(members, layouts.field_count, member.first_field, destination);
-                if (field == no_node() || !members.fields[field].pointer ||
+                field <- find_member_field(members.fields, member.first_field, destination);
+                if (field == no_node() || members.fields[field].mode != PointerFormal ||
                     (writes[field] && members.fields[field].fixed)) return 164u8;
                 (writes[field] <- true):void
             };
@@ -286,17 +303,11 @@ func check_null_initializer(rows:const ModuleInterfaces in I, published:UInt64, 
         }
     };
     field <- member.first_field;
-    for (ordinal in 0u64 .. layouts.field_count) {
-        if (field == no_node()) {
-            fields <- ordinal;
-            return 0u8
-        };
-        if (!writes[field]) return 164u8;
+    for (ordinal in 0u64 .. member.field_count) {
+        if (field == no_node() || !writes[field]) return 164u8;
         (field <- members.fields[field].next):void
     };
-    if (field != no_node()) return 164u8;
-    fields <- layouts.field_count;
-    return 0u8
+    return if (field == no_node()) { 0u8 } else { 164u8 }
 }
 
 func construction_problem(request:const GenericConstructionRequest in Q, constructor:UInt64) -> UInt8
@@ -312,10 +323,10 @@ func construction_problem(request:const GenericConstructionRequest in Q, constru
 func apply_constructor_requests(local:const ModuleInterfaces in L, local_count:UInt64,
     imported:const ModuleInterfaces in G, imported_count:UInt64, module:UInt64,
     members:const ConcreteMembers in M, layouts:const Layouts in W, requests:const GenericConstructionRequests in Q,
-    selected:const RequestMembers in V1, views:SuppliedViews in V, report:NativeDeclarationResult in R) -> bool
+    selected:const RequestMembers in V1, object_layout:bool, views:SuppliedViews in V, report:NativeDeclarationResult in R) -> bool
     where {const owner L, const owner G, const owner W, const owner Q, const owner M, const owner V1, owner V, owner R} {
     ref writes = make FieldWrites(layouts.field_count, false);
-    ref field_counts = make ConstructorFields(layouts.product_count, no_node());
+    ref checked = make ConstructorChecks(layouts.product_count, false);
     val product <- no_node();
     val site <- no_node();
     val code <- 0u8;
@@ -324,12 +335,17 @@ func apply_constructor_requests(local:const ModuleInterfaces in L, local_count:U
         if (product != no_node()) {
             site <- requests[at].site;
             code <- construction_problem(requests[at], members.products[product].constructor);
-            if (code == 0u8 && field_counts[product] == no_node()) {
+            if (code == 0u8 && !checked[product]) {
                 code <- if (members.products[product].module == module) {
-                    check_null_initializer(local, local_count, members, layouts, product, writes, field_counts[product])
+                    check_null_initializer(local, local_count, members, product, writes)
                 } else {
-                    check_null_initializer(imported, imported_count, members, layouts, product, writes, field_counts[product])
-                }
+                    check_null_initializer(imported, imported_count, members, product, writes)
+                };
+                if (code == 0u8) { (checked[product] <- true):void }
+            };
+            if (code == 0u8 && object_layout &&
+                members.products[product].field_count != members.products[product].object_words) {
+                (code <- 164u8):void
             };
             if (code != 0u8) {
                 report.diagnostic <- code;
@@ -337,7 +353,7 @@ func apply_constructor_requests(local:const ModuleInterfaces in L, local_count:U
                 return false
             };
             (views[site] <- make PreparedGenericConstruction {
-                owner_site <- requests[at].owner_site; member <- product; null_fields <- field_counts[product]
+                owner_site <- requests[at].owner_site; member <- product; null_fields <- members.products[product].field_count
             }):void
         }
     };
@@ -348,7 +364,7 @@ func apply_constructor_requests(local:const ModuleInterfaces in L, local_count:U
 # share the same identities in this visit.
 export func complete_generic_constructions(local:const ModuleInterfaces in L, local_count:UInt64, term_past:UInt64,
     imported:const ModuleInterfaces in G, imported_count:UInt64, module:UInt64,
-    requests:const GenericConstructionRequests in Q, members:ConcreteMembers in M, views:SuppliedViews in V,
+    requests:const GenericConstructionRequests in Q, members:ConcreteMembers in M, object_layout:bool, views:SuppliedViews in V,
     report:NativeDeclarationResult in R) -> bool
     where {const owner L, const owner G, const owner Q, owner M, owner V, owner R} {
     if (local_count >= term_past || term_past > intrinsic (len)(local) ||
@@ -359,7 +375,9 @@ export func complete_generic_constructions(local:const ModuleInterfaces in L, lo
     ref layouts = make Layouts {
         product_count <- 0u64; argument_count <- 0u64; field_count <- 0u64; exhausted <- false
     };
-    const ref ranges = make RecipeRanges { local_count <- local_count; imported_count <- imported_count; module <- module };
+    const ref ranges = make RecipeRanges {
+        local_count <- local_count; imported_count <- imported_count; module <- module; object_layout <- object_layout
+    };
     ref cursor = make TypeCursor { next <- no_node(); past <- no_node(); parameters <- no_node(); substitution <- no_node() };
     ref result = make TypeKey { category <- (UnknownType:TypeCategory); type_kind <- 0u8; module <- 0u64; identity <- no_node() };
     ref selected = make RequestMembers(intrinsic (len)(requests), no_node());
@@ -379,5 +397,5 @@ export func complete_generic_constructions(local:const ModuleInterfaces in L, lo
         }
     };
     return apply_constructor_requests(local, local_count, imported, imported_count, module,
-        members, layouts, requests, selected, views, report)
+        members, layouts, requests, selected, object_layout, views, report)
 }

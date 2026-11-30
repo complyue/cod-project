@@ -1,4 +1,4 @@
-using "./ParserStorage.cod" no_node;
+using "./ParserStorage.cod" { no_node, FormalMode };
 using "./ModuleExportStorage.cod" {
     ModuleInterfaces, InterfacePayload { RecipeApplication, RecipeParameter, RecipeTypeParameter },
 };
@@ -17,14 +17,36 @@ export data Product {
     bits:bool,
     constructor:UInt64,
     first_field:UInt64,
+    field_count:UInt64,
+    object_words:UInt64,
 }
 export array Products[UInt64]:Product;
-export data MemberField { declaration:UInt64, pointer:bool, fixed:bool, next:UInt64, }
+export data MemberField {
+    declaration:UInt64,
+    target:TypeKey,
+    mode:FormalMode,
+    readonly:bool,
+    fixed:bool,
+    next:UInt64,
+    ordinal:UInt64,
+}
 export array MemberFields[UInt64]:MemberField;
 export data ConcreteMembers {
     const ref products:Products,
     const ref arguments:TypeKeys,
     const ref fields:MemberFields,
+}
+
+export func find_member_field(fields:const MemberFields in M, first:UInt64, declaration:UInt64)
+    -> UInt64 where {const owner M} {
+    val capacity <- intrinsic (len)(fields);
+    val site <- first;
+    for (unused in 0u64 .. capacity) {
+        if (site >= capacity) return no_node();
+        if (fields[site].declaration == declaration) return site;
+        (site <- fields[site].next):void
+    };
+    return no_node()
 }
 
 export func matches_member_application(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64,

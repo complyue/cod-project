@@ -943,7 +943,8 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
                                 spellings:const SourceBytes in G, spelling_used:UInt64,
                                     interfaces:const ModuleInterfaces in G,
                                 interface_count:UInt64, aggregate_facts:const AggregateFacts in A,
-                                views:SuppliedViews in H, routines:ScopedRoutineContracts in H, products:const Products in M, arguments:const TypeKeys in M, cases:const ConstructorCaseFacts in C,
+                                views:SuppliedViews in H, routines:ScopedRoutineContracts in H,
+                                members:const ConcreteMembers in M, cases:const ConstructorCaseFacts in C,
                                 module:UInt64, first:UInt64, caught_field:UInt64,
                                 executable:bool, imported_text_completion:bool,
                                 plans:ExceptionConstructionFacts in H, fields:CaughtFieldUses in H,
@@ -980,7 +981,8 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         return false
     };
     if (!check_module_operands(source, nodes, result.frontend.tree, names, work, selected, module,
-        facts, interfaces, interface_count, owners, fields, views, products, arguments, cases, demand, operands)) {
+        facts, interfaces, interface_count, owners, fields, views,
+        members.products, members.arguments, members.fields, cases, demand, operands)) {
         binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic,
             operands.node);
         return false
@@ -1162,7 +1164,8 @@ data ModuleBindingWorkspace {
 func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W, staged:ModuleInterfaces in I,
     imported:const ModuleInterfaces in G, imported_count:UInt64, module:UInt64, prefix:UInt64,
-    members:ConcreteMembers in M, views:SuppliedViews in V, report:NativeDeclarationResult in R, used:UInt64, revision:UInt64) -> bool
+    members:ConcreteMembers in M, views:SuppliedViews in V, report:NativeDeclarationResult in R,
+    used:UInt64, revision:UInt64, object_layout:bool) -> bool
     where {const owner N, const owner B, const owner E, const owner W, owner I, const owner G, owner M, owner V, owner R} {
     ref requests = make GenericConstructionRequests(used, make GenericConstructionRequest {
         first <- no_node(); past <- no_node(); site <- no_node(); owner_site <- no_node();
@@ -1202,7 +1205,8 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
             (requests[at].past <- next):void
         }
     };
-    return complete_generic_constructions(staged, prefix, next, imported, imported_count, module, requests, members, views, report)
+    return complete_generic_constructions(staged, prefix, next, imported, imported_count, module,
+        requests, members, object_layout, views, report)
 }
 
 proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in S,
@@ -1325,13 +1329,15 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     ref member_products = make Products(member_capacity, make Product {
         module <- 0u64; declaration <- no_node(); arguments <- no_node(); arity <- 0u64;
-        complete <- false; bits <- true; constructor <- no_node(); first_field <- no_node()
+        complete <- false; bits <- true; constructor <- no_node(); first_field <- no_node(); field_count <- 0u64; object_words <- 0u64
     });
     ref member_arguments = make TypeKeys(member_capacity, make TypeKey {
         category <- UnknownType; type_kind <- 0u8; module <- 0u64; identity <- no_node()
     });
     ref member_fields = make MemberFields(member_capacity, make MemberField {
-        declaration <- no_node(); pointer <- false; fixed <- false; next <- no_node()
+        declaration <- no_node();
+        target <- make TypeKey { category <- UnknownType; type_kind <- 0u8; module <- 0u64; identity <- no_node() };
+        mode <- ValueFormal; readonly <- false; fixed <- false; next <- no_node(); ordinal <- no_node()
     });
     ref members = make ConcreteMembers { products = member_products; arguments = member_arguments; fields = member_fields };
     val generic_prefix <- stage_generic_interfaces(source, nodes, names, selected, work, staged_interfaces, interface_report,
@@ -1340,7 +1346,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         (result.has_closed_application &&
          !prepare_generic_constructions(nodes, names, selected, work, staged_interfaces,
              published_interfaces, interface_count, progress[0u64].identity, generic_prefix,
-             members, views, interface_report, used, revision))) {
+             members, views, interface_report, used, revision, native))) {
         if (interface_report.diagnostic == 0u8) {
             report_scratch_error(diagnostic, 1u32);
             return ScratchFailed
@@ -1477,7 +1483,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         if (!check_graph_exception_body(source, nodes, selected, names, work, spellings,
             spelling_size,
                                         published_interfaces, interface_count, aggregate_facts,
-                                            views, routines, member_products, member_arguments, cases, progress[0u64].identity,
+                                        views, routines, members, cases, progress[0u64].identity,
                                         constructed, caught_field, native, required != no_node(),
                                         constructions, fields, facts, owners, sites,
                                             result)) {
