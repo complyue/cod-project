@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Index only exits named by a completed seed test
+
+<a id="k-seed-tested-exits-20261130"></a>
+**K-SEED-TESTED-EXITS-20261130.** The [completion index](https://github.com/complyue/cod-project/commit/e5e4a74490eb94bc3c58dc089ca387fe4b9c2e72) links a guarded result only when its exact subject and exit have a test after binding receivers. Exit rule collection and the completed guard interface retain their existing form. A focused C++ control agrees with the previous implementation for a seeded recursive cycle, a disconnected cycle, a forwarded two-slot return and differing captured application and input identities. This checks the completion operation directly.
+
 ## 2026-11-30 — Build the full booter with the normal object command
 
 <a id="k-booter-default-self-object-20261130"></a>
