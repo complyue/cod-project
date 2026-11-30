@@ -1,8 +1,10 @@
 # CoD construction, bits ADTs and region acquisition
 
-Design revision: 82 · Recorded: 2026-11-30 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
+Design revision: 83 · Recorded: 2026-11-30 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
 
 ## Design authority
+
+At r83 [D-22-RESERVATION](DesignAuthorityRegistry.md#d-22-reservation) fixes the order of reservation and argument preparation for [ordinary fixed-layout make by ctor](#make-by-ctor-and-make-by-init). The r82 rules for readiness, in-place construction and surviving allocation effects continue. [Constructor reservation decision](../CHANGELOG.md#h-ctor-reservation-order-20261130)
 
 At r82 [initialization in reused storage](#initialization-in-reused-storage) applies the r81 constructor, field readiness and cleanup rules to a fitted destination under [D-14-STORAGE-REUSE](DesignAuthorityRegistry.md#d-14-storage-reuse). P-706 continues for in-place initialization. P-792 identifies the caller's obligation before ordinary typed access. [User decision](../CHANGELOG.md#h-destructive-storage-reuse-20261130)
 
@@ -781,6 +783,10 @@ The free block must finish normally with a ready region before make produces its
 | **make by init** | `make T in r { ... }` | The written initializer establishes the fields directly. For a sum, the selected alternative determines whether its payload is positional or labeled. |
 
 Here `T` names a product or a selected sum alternative. The optional placement `in r` supplies the destination owner in either form. The [booter’s deque](../applications/cod-booter/src/Deque.cod) illustrates both forms. Callers use make by ctor for the deque. Its push methods use make by init for private links. Use the two terms for the construction expression. `init a(args)` calls a ctor on an existing reserved target.
+
+For ordinary fixed-layout `make T(args)`, select the destination owner and reserve the target first. If reservation succeeds, prepare each argument once in written order, then enter the selected ctor. A failed reservation skips every argument. An argument failure skips the remaining arguments and the ctor body. The expression delivers a reference only after successful construction and cleanup. This order applies to lexical and regional placement. Intrinsic exception construction has its own [argument and capacity order](ExceptionControl.md#capacity-at-a-fresh-construction-site).
+
+For example, in `make Accepted(arg()) in r`, let `arg()` allocate a second object in `r`, publish it through an existing root, then throw. After the caller catches the exception, the root must still select that second object. The first reservation can remain occupied until `r` is released. Even when there is no intervening allocation, the caller has no guarantee of recovering the reserved capacity for a retry. If a retry needs more than the remaining capacity it can fail before `arg()` runs again. The same rule preserves published objects in a still-live lexical owner. [Initialization effects](#initialization-order-and-allowed-allocation-effects)
 
 ## Typed reservation and completed construction
 
