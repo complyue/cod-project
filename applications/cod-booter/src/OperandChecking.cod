@@ -905,7 +905,7 @@ func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBinding
                         set_fact(facts, definition, kind, independent_value(), no_node(),
                             nominal_identity(names, annotation), 0u8)
                     } else {
-                        if (source_only && definition < intrinsic (len)(cases)) {
+                        if (definition < intrinsic (len)(cases)) {
                             case cases[definition] of {
                                 SumValueResult { val type <- value_type, } -> {
                                     kind <- independent_sum_bits();
@@ -3659,12 +3659,12 @@ func remember_imported_call(links:NameWork in L, contracts:const ModuleInterface
     links[at].imported_interface <- header;
     links[at].imported_function <- contracts[header].native_function;
     val result <- contracts[header].result_kind;
-    links[at].imported_kind <- if (declared_result) {
-        if (result == builtin_void()) { void_result() } else {
-            if (result == sum_type()) { independent_sum_bits() } else { declared_scalar(result) }
-        }
-    } else { result };
-    if (!declared_result && result == scalar_enum()) {
+    links[at].imported_kind <- if (result == sum_type()) { independent_sum_bits() } else {
+        if (declared_result) {
+            if (result == builtin_void()) { void_result() } else { declared_scalar(result) }
+        } else { result }
+    };
+    if (result == sum_type() || (!declared_result && result == scalar_enum())) {
         links[at].imported_type_module <- contracts[header].type_module;
         (links[at].imported_type_identity <- contracts[header].type_identity):void
     };
@@ -5137,6 +5137,11 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         revision, selected[site].selection_site, selected[site].selection_public_row,
         selected[site].dependency_module, origin_module, selected[site].identity,
         contracts[header].native_function)) return operand_problem(report, at, unproved_call_target());
+    if (!source_only && contracts[header].result_kind == sum_type() &&
+        (contracts[header].owner_role != no_node() ||
+         checked_aggregate_storage(contracts, interface_count, contracts[header].type_module,
+            contracts[header].type_identity, sum_type()) != CoDBitsAggregate))
+        return operand_problem(report, at, unsupported_imported_call());
     if (source_only && contracts[header].has_here == 1u8) {
         if (links[at].expects_here != 1u8 || links[at].active == no_node())
             return operand_problem(report, at, unsupported_imported_call())
@@ -5271,8 +5276,9 @@ func callable_interface_arity(nodes:const ExprNodes in N, links:const NameWork i
         if (first_owner_parameter(links, facts, first,
                                   facts[definition].owner, used) == no_node()) return no_node();
     } else {
-        if (!native_scalar(kind) && kind != void_result() &&
-            (kind != scalar_enum() || facts[definition].reception != independent_value())) return no_node();
+        val nominal_value <- facts[definition].reception == independent_value() &&
+            (kind == scalar_enum() || (!source_only && kind == independent_sum_bits()));
+        if (!native_scalar(kind) && kind != void_result() && !nominal_value) return no_node()
     };
     return interface_parameter_count(nodes, links, facts, first, used, revision, source_only);
 }
@@ -5555,6 +5561,7 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
     val source_only <- base == no_node();
     val count <- start;
     val arity <- no_node();
+    val result <- 0u8;
     val formal <- no_node();
     val header <- no_node();
     val past <- no_node();
@@ -5595,9 +5602,10 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
             };
             if (arity != no_node()) {
                 if (arity >= intrinsic (len)(contracts) - count) return no_node();
-                write_interface_header(contracts[count], module_id, at, callable_binding(), facts[at].kind, arity);
+                result <- if (facts[at].kind == independent_sum_bits()) { sum_type() } else { (facts[at].kind) };
+                write_interface_header(contracts[count], module_id, at, callable_binding(), result, arity);
                 contracts[count].membership <- (FixedMethods:FamilyMembership);
-                if (facts[at].kind == scalar_enum()) {
+                if (result == scalar_enum() || result == sum_type()) {
                     publish_nominal_identity(facts, at, module_id, contracts[count])
                 };
                 if (!source_only) { (contracts[count].native_function <- base + at):void };

@@ -4,6 +4,7 @@ using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
         NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, BindRegion, ProjectRegionRoot,
+        DeliverSumResult, SnapshotSumReturn, ReceiveSumCall,
         ConstructArrayEdgeRecord, ProjectArrayEdge, InitializeArrayEdge, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
         ProjectBitsField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField
     }
@@ -68,6 +69,7 @@ using "./ParserStorage.cod" SequenceSyntax {
 };
 using "./ParserStorage.cod" CallableSyntax { ModuleCallable };
 using "./ParserStorage.cod" FormalSyntax { OrdinaryFormal, HereFormalSyntax };
+using "./ParserStorage.cod" is_here_formal;
 using "./ParserStorage.cod" FormalMode { ValueFormal, InitializingPlaceFormal };
 using "./ParserStorage.cod" AssignmentSyntax {
     PlaceTransfer, PlaceRebind, FieldTransfer, InvalidAssignment, AugmentedPlaceTransfer,
@@ -966,13 +968,35 @@ func emit_here_call(links:const NameWork in L, facts:const OperandFacts in F, co
     };
 }
 
-func invoke(nodes:const ExprNodes in N, links:const NameWork in L,
-             facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P, call:UInt64, first:UInt64, symbolic:bool, allocator:UInt64) -> void
+func sum_call_words(state:const LoweringState in R, call:UInt64) -> UInt64 where {const owner R} {
+    if (call >= intrinsic (len)(state.aggregates)) return 0u64;
+    return case state.aggregates[call] of {
+        ReceiveSumCall { val words <-, } -> words;
+        _ -> 0u64
+    }
+}
+
+func sum_result_layout(state:const LoweringState in R, definition:UInt64) -> UInt64 where {const owner R} {
+    if (definition >= intrinsic (len)(state.aggregates)) return no_node();
+    return case state.aggregates[definition] of {
+        DeliverSumResult { val layout <-, } -> layout;
+        _ -> no_node()
+    }
+}
+
+func invoke(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
+    code:NativeCommands in C, plan:NativePlan in P, call:UInt64, first:UInt64,
+    symbolic:bool, allocator:UInt64, result_words:UInt64) -> UInt64
     where {const owner N, const owner L, const owner F, owner C, owner P} {
     if (symbolic) {
         emit(code, plan, print_word(), slot(first), 0u64);
-        return;
-    } else {};
+        return no_node()
+    };
+    val destination <- no_node();
+    if (result_words != 0u64) {
+        destination <- new_slot(plan);
+        emit(code, plan, allocate_words(), destination, result_words)
+    };
     val argument <- first;
     val target <- no_node();
     for (unused in 0u64 .. syntax_len(nodes)) {
@@ -984,13 +1008,15 @@ func invoke(nodes:const ExprNodes in N, links:const NameWork in L,
                 } else { (links[call].imported_function) }
             };
             if (allocator != no_node()) { emit(code, plan, pass_argument(), allocator, 0u64) };
-            command(code, plan, invoke_function(), target, slot(call),
-                    call_category(), call_site());
-            return;
-        } else {};
+            if (destination != no_node()) { emit(code, plan, pass_argument(), destination, 0u64) };
+            command(code, plan, invoke_function(), target, slot(call), call_category(), call_site());
+            return destination
+        };
         pass_prepared_operand(code, plan, slot(argument), facts[argument].owner_chain);
         argument <- links[argument].next;
     };
+    plan.diagnostic <- invalid_native_module();
+    return no_node()
 }
 
 func pass_prepared_operand(code:NativeCommands in C, plan:NativePlan in P, word:UInt64, chain:UInt64) -> void
@@ -1264,9 +1290,11 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         prepare_owner_address(nodes, facts, code, plan, facts[at].allocation_owner, allocator,
             state.syntax_revision, state.syntax_used)
     };
-    invoke(nodes, links, facts, code, plan, at, first_argument, symbolic, allocator);
+    val result_area <- invoke(nodes, links, facts, code, plan, at, first_argument, symbolic, allocator,
+        sum_call_words(state, at));
     if (symbolic) return;
     propagate_invocation_failure(code, plan, state, slot(at), no_node());
+    if (result_area != no_node()) { emit(code, plan, copy_word(), slot(at), result_area) };
 }
 
 func propagate_invocation_failure(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -1698,7 +1726,8 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
     val mode <- facts[arm].case_match;
     val pattern <- syntax.pattern;
     val pattern_kind <- case_pattern(nodes, state.syntax_used, pattern);
-    val loads_target <- facts[arm].case_discriminator != 0u8 && facts[subject].reception != independent_value();
+    val loads_target <- facts[arm].case_discriminator != 0u8 &&
+        (facts[subject].reception != independent_value() || facts[subject].kind == independent_sum_bits());
     val test_presence <- loads_target && facts[arm].case_may_be_absent != 0u8;
     val next <- if (mode != misses_case_arm() || test_presence) { new_block(plan) } else { no_node() };
     val discriminator <- slot(subject);
@@ -2970,17 +2999,41 @@ func lower_return(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                   plan:NativePlan in P, state:LoweringState in R, at:UInt64, value:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
     if (value != no_node()) {
-        if (state.return_slot != no_node() && facts[names[at].scope].reception != borrowed_ref() &&
-            facts[names[at].scope].kind != owned_region_value()) {
-            lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, value);
-        } else {
-            if (facts[value].byte_place) { plan.diagnostic <- native_unsupported(); return };
+        val layout <- no_node();
+        val words <- 0u64;
+        if (at < intrinsic (len)(state.aggregates)) {
+            case state.aggregates[at] of {
+                SnapshotSumReturn { val copy <- layout, val size <- words, } -> {
+                    layout <- copy;
+                    (words <- size):void
+                };
+                _ -> {}
+            }
+        };
+        val prepared <- slot(value);
+        if (layout != no_node()) {
+            if (state.descriptor != no_node() || state.return_slot == no_node()) {
+                plan.diagnostic <- native_unsupported();
+                return
+            };
             lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, value);
+            if (!state.live) return;
+            prepared <- slot(at);
+            emit(code, plan, allocate_words(), prepared, words);
+            copy_active_bits(code, plan, state, prepared, slot(value), layout)
+        } else {
+            if (state.return_slot != no_node() && facts[names[at].scope].reception != borrowed_ref() &&
+                facts[names[at].scope].kind != owned_region_value()) {
+                lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, value);
+            } else {
+                if (facts[value].byte_place) { plan.diagnostic <- native_unsupported(); return };
+                lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, value)
+            }
         };
         if (!state.live) return;
         if (state.return_slot != no_node()) {
-            emit(code, plan, copy_word(), state.return_slot, slot(value));
-        };
+            emit(code, plan, copy_word(), state.return_slot, prepared)
+        }
     };
     state.local_return <- true;
     emit(code, plan, word_constant(), pending_category(), 0u64);
@@ -3778,7 +3831,8 @@ func formal_count(links:const NameWork in L, facts:const OperandFacts in F, firs
 }
 
 func receive_formals(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
-                     code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R, first:UInt64) -> void
+                     code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R,
+                     first:UInt64, result_destination:UInt64) -> void
     where {const owner N, const owner L, const owner F, owner C, owner P, const owner R} {
     val formal <- first;
     val index <- 0u64;
@@ -3786,7 +3840,12 @@ func receive_formals(nodes:const ExprNodes in N, links:const NameWork in L, fact
     ref sites = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal; };
     val form <- OrdinaryFormal;
     for (unused in 0u64 .. state.syntax_used) {
-        if (formal == no_node()) return;
+        if (formal == no_node()) {
+            if (result_destination != no_node()) {
+                emit(code, plan, receive_parameter(), result_destination, index)
+            };
+            return
+        };
         form <- inspect_formal(nodes, state.syntax_revision, state.syntax_used, formal, sites);
         if (form != OrdinaryFormal && form != HereFormalSyntax) {
             plan.diagnostic <- invalid_native_module();
@@ -3944,7 +4003,8 @@ func drain_scope(nodes:const ExprNodes in N, names:const NameBindings in B, link
                             plan.diagnostic <- invalid_native_module();
                             return;
                         };
-                        invoke(nodes, links, facts, code, plan, deferred.invocation, argument, invocation_mode == EffectfulInvocation, no_node());
+                        invoke(nodes, links, facts, code, plan, deferred.invocation, argument,
+                            invocation_mode == EffectfulInvocation, no_node(), sum_call_words(state, deferred.invocation)):void;
                         if (invocation_mode == OrdinaryInvocation) {
                             finish_deferred_invocation(code, plan, state, no_node(), next)
                         } else { finish_block(code, plan, state, next); };
@@ -4155,8 +4215,10 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
     val cleanup <- new_block(plan);
     val returned <- if (check_return) { new_block(plan) } else { cleanup };
     val return_ready <- if (check_return) { new_slot(plan) } else { no_node() };
+    val result_layout <- sum_result_layout(state, scope);
+    val result_destination <- if (result_layout == no_node()) { no_node() } else { new_slot(plan) };
     val return_slot <- if (scalar_kind(facts[scope].kind) || facts[scope].kind == owned_region_value() ||
-        facts[scope].reception == borrowed_ref()) {
+        facts[scope].reception == borrowed_ref() || result_destination != no_node()) {
         returned_word()
     } else { no_node() };
     reset_activation(state, scope, cleanup, returned, return_slot, return_ready);
@@ -4169,7 +4231,7 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
     if (program) {
         lower_list(nodes, names, links, interfaces, facts, sites, code, plan, state, scope, ModuleSequence, no_node(), false);
     } else {
-        receive_formals(nodes, links, facts, code, plan, state, first);
+        receive_formals(nodes, links, facts, code, plan, state, first, result_destination);
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, body);
     };
     if (plan.diagnostic != 0u8) return;
@@ -4204,6 +4266,21 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
         finish_block(code, plan, state, done);
         position(code, plan, state, done);
     } else {};
+    if (result_destination != no_node()) {
+        val deliver <- new_block(plan);
+        val delivery_done <- new_block(plan);
+        if (plan.here_outcomes) {
+            val delivery_unprotected <- new_block(plan);
+            command(code, plan, branch_equal(), pending_target(), 0u64, delivery_unprotected, delivery_done);
+            position(code, plan, state, delivery_unprotected)
+        };
+        command(code, plan, branch_equal(), pending_category(), 0u64, deliver, delivery_done);
+        position(code, plan, state, deliver);
+        copy_active_bits(code, plan, state, result_destination, returned_word(), result_layout);
+        emit(code, plan, word_constant(), returned_word(), 0u64);
+        finish_block(code, plan, state, delivery_done);
+        position(code, plan, state, delivery_done)
+    };
     val finish <- if (program) { finish_program() } else { return_outcome() };
     if (!program) {
         check_initialized_formals(nodes, links, code, plan, state, first);
@@ -4597,6 +4674,7 @@ func write_checked_activations(nodes:const ExprNodes in N, tree:const ParseResul
     where {const owner N, const owner T, const owner B, const owner L, const owner EC, const owner F,
         const owner S, owner C, owner P, owner R} {
     ref first = make UInt64 { no_node() };
+    val sum_result <- false;
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     for (at in 0u64 .. tree.used) {
         plan.node <- at;
@@ -4615,7 +4693,13 @@ func write_checked_activations(nodes:const ExprNodes in N, tree:const ParseResul
                 plan.diagnostic <- invalid_native_module();
                 return false;
             };
-            command(code, plan, declare_function(), base + at, formal_count(links, facts, first, tree.used), 0u64, 0u64);
+            sum_result <- sum_result_layout(state, at) != no_node();
+            if (sum_result && is_here_formal(nodes, tree.used, first)) {
+                plan.diagnostic <- native_unsupported();
+                return false
+            };
+            command(code, plan, declare_function(), base + at, formal_count(links, facts, first, tree.used) +
+                (if (sum_result) { 1u64 } else { 0u64 }), 0u64, 0u64);
             if (plan.diagnostic != 0u8) return false;
         } else {};
     };

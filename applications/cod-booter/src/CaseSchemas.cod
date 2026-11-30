@@ -75,6 +75,7 @@ export data ConstructorCaseFact =
     CaseSumReceipt { receipt:UInt64, arm:UInt64, value_type:DeclaredType, } |
     CaseSumProjection { receiver:UInt64, field:UInt64, ordinal:UInt64, receipt:UInt64, arm:UInt64, record:DeclaredType, value_type:DeclaredType, } |
     SumValueResult { value_type:DeclaredType, } |
+    SumReturnSnapshot { value_type:DeclaredType, } |
     IndexedAggregateLoan {
         consumer:UInt64, array:UInt64, index:UInt64, owner_site:UInt64, array_module:UInt64, array_type:UInt64,
         element:DeclaredType, index_binds_storage:bool, writable:bool,
@@ -1072,19 +1073,31 @@ func prepare_value_sum_case(source:const SourceBytes in S, nodes:const ExprNodes
         const owner G, const owner A, owner F, const owner C, owner R} {
     val subject <- choice.subject;
     ref invocation = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
-    if (direct_invocation(nodes, revision, used, subject, invocation) != DirectInvocationReady ||
-        names[invocation.callee].kind != ordinary_selection()) return true;
-    val site <- names[invocation.callee].declaration;
-    if (site >= used || selected[site].kind != callable_export() ||
-        selected[site].shape != ordinary_callable_shape() ||
-        selected[site].dependency_module != selected[site].origin_module) return true;
-    val header <- find_interface(interfaces, published, selected[site].origin_module, selected[site].identity);
-    # This reads the published result schema. Argument and call completion
-    # checks still have to produce that exact independent value.
-    if (header >= published || interfaces[header].result_kind != sum_type() ||
-        interfaces[header].array_read_completion == NoArrayRead) return true;
-    ref type = make DeclaredType {
-        kind <- sum_type(); defining_module <- interfaces[header].type_module; identity <- interfaces[header].type_identity
+    if (direct_invocation(nodes, revision, used, subject, invocation) != DirectInvocationReady) return true;
+    val callee <- invocation.callee;
+    val site <- names[callee].declaration;
+    if (site >= used) return true;
+    ref type = make DeclaredType { kind <- sum_type(); defining_module <- 0u64; identity <- no_node() };
+    if (names[callee].kind == callable_binding()) {
+        case facts[site] of {
+            SumValueResult { val result <- value_type, } -> {
+                type.defining_module <- result.defining_module;
+                (type.identity <- result.identity):void
+            };
+            _ -> { return true }
+        }
+    } else {
+        if (names[callee].kind != ordinary_selection() || selected[site].kind != callable_export() ||
+            selected[site].shape != ordinary_callable_shape() ||
+            selected[site].dependency_module != selected[site].origin_module) return true;
+        val header <- find_interface(interfaces, published, selected[site].origin_module, selected[site].identity);
+        # This supplies the declared result domain. The checked invocation
+        # must still produce its independent value.
+        if (header >= published || interfaces[header].result_kind != sum_type() ||
+            (interfaces[header].array_read_completion == NoArrayRead &&
+             (interfaces[header].native_function == no_node() || interfaces[header].has_here != 0u8))) return true;
+        type.defining_module <- interfaces[header].type_module;
+        (type.identity <- interfaces[header].type_identity):void
     };
     if (!case_bits_type(type, aggregate, interfaces, published))
         return case_problem(report, subject, unproved_sum_subject());
@@ -3005,7 +3018,8 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
                     SumValueResult { val type <- value_type, } -> {
                         if (aggregate_initializer_syntax(nodes, names, returned, at, revision, construction) &&
                             !prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
-                                returned, at, type, used, revision, report)) return false
+                                returned, at, type, used, revision, report)) return false;
+                        (facts[at] <- make SumReturnSnapshot { value_type <- type }):void
                     };
                     _ -> {}
                 }

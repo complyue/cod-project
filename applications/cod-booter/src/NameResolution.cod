@@ -2372,7 +2372,7 @@ func resolve_return_operand(source:const SourceBytes in S, nodes:const ExprNodes
                 return
             }
         };
-        if (state.source_only && !callable.function_form &&
+        if (!callable.function_form &&
             local_sum_value_type(nodes, bindings, callable.signature, state.syntax_revision, state.syntax_used) != no_node()) {
             (state.inline_field_input <- operand):void
         }

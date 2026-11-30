@@ -22,6 +22,7 @@ using "./CaseSchemas.cod" {
         FreshSumArgument, FreshSumInvocation, ImportedFreshSumInvocation, BitsConstruction, BitsFieldInitializer, BitsPlaceTransfer, InlineProductField,
         IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation,
         CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject, LexicalSumRebind,
+        SumValueResult, SumReturnSnapshot, ValueCaseSubject,
         DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField, RegionFactory, RegionFactoryCall, RegionFactoryCallee,
         ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ScalarFieldInitializer, StoredArrayField
     }
@@ -31,6 +32,9 @@ export data ObjectAggregateOperation =
     NoObjectAggregateOperation {} |
     ConstructNullFields { count:UInt64, } |
     ConstructBits { words:UInt64, tag:UInt64, first:UInt64, } |
+    DeliverSumResult { layout:UInt64, } |
+    SnapshotSumReturn { words:UInt64, layout:UInt64, } |
+    ReceiveSumCall { words:UInt64, } |
     AcquireRegion { capacity:UInt64, words:UInt64, first:UInt64, } |
     BindRegion { input:UInt64, } |
     ConstructArrayEdgeRecord { owner_site:UInt64, words:UInt64, first:UInt64, } |
@@ -191,6 +195,13 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
             InitializeBitsField { val layout <-, } -> {
                 (commands <- add_commands(commands, copy_command_count(plans, layout))):void
             };
+            DeliverSumResult { val layout <-, } -> {
+                (commands <- add_commands(commands, add_commands(12u64, copy_command_count(plans, layout)))):void
+            };
+            SnapshotSumReturn { val layout <-, } -> {
+                (commands <- add_commands(commands, add_commands(3u64, copy_command_count(plans, layout)))):void
+            };
+            ReceiveSumCall -> { (commands <- add_commands(commands, 3u64)):void };
             ReceiveBitsField { val layout <-, } -> {
                 if (layout != no_node()) {
                     (commands <- add_commands(commands, add_commands(1u64, copy_command_count(plans, layout)))):void
@@ -502,12 +513,21 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
     val native <- no_node();
     val physical <- no_node();
     ref root_type = make DeclaredType { kind <- named_region_schema(); defining_module <- 0u64; identity <- no_node() };
+    ref result_type = make DeclaredType { kind <- sum_type(); defining_module <- 0u64; identity <- no_node() };
     for (back in 0u64 .. used) {
         at <- used - back - 1u64;
         if (!prepare_allocation(views, layouts, interfaces, local_types, prefixes, c_layouts, plans,
             at, facts[at].c_record_storage)) return at;
         case cases[at] of {
             NoConstructorCase -> {
+                if (facts[at].kind == independent_sum_bits() &&
+                    (facts[at].call_definition != no_node() || links[at].imported_function != no_node())) {
+                    result_type.defining_module <- facts[at].identity_module;
+                    result_type.identity <- facts[at].identity;
+                    words <- object_extent(result_type, layouts, interfaces, published);
+                    if (words == 0u64) return at;
+                    (plans[at] <- make ReceiveSumCall { words <- words }):void
+                };
                 case views[at] of {
                     ObjectScalarIndex { val target <-, val index <-, } -> {
                         if (facts[at].checks_array_bounds) {
@@ -517,6 +537,18 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
                     _ -> {}
                 }
             };
+            SumValueResult { val type <- value_type, } -> {
+                recipe <- copy_layout(type, interfaces, local_types, prefixes, plans);
+                if (recipe == no_node()) return at;
+                (plans[at] <- make DeliverSumResult { layout <- recipe }):void
+            };
+            SumReturnSnapshot { val type <- value_type, } -> {
+                words <- object_extent(type, layouts, interfaces, published);
+                recipe <- copy_layout(type, interfaces, local_types, prefixes, plans);
+                if (words == 0u64 || recipe == no_node()) return at;
+                (plans[at] <- make SnapshotSumReturn { words <- words; layout <- recipe }):void
+            };
+            ValueCaseSubject -> {};
             InlineProductFormal { val type <- value_type, } -> {
                 if (object_extent(type, layouts, interfaces, published) == 0u64) return at
             };
