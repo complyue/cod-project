@@ -5,7 +5,7 @@ using "./AggregateObjectPlan.cod" {
     ObjectAggregateOperation {
         NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, BindRegion, ProjectRegionRoot,
         DeliverSumResult, SnapshotSumReturn, ReceiveSumCall,
-        ConstructArrayEdgeRecord, ProjectArrayEdge, InitializeArrayEdge, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
+        ConstructReferenceRecord, ProjectStoredReference, InitializeStoredReference, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
         ProjectBitsField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField
     }
 };
@@ -1388,13 +1388,13 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
     if (rebind && place < intrinsic (len)(state.aggregates)) {
         case state.aggregates[place] of {
-            ProjectArrayEdge { val receiver <-, val owner_site <-, val offset <-, } -> {
+            ProjectStoredReference { val receiver <-, val owner_site <-, val offset <-, val extent <-, } -> {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
                 if (!state.live || plan.diagnostic != 0u8) return;
                 command(code, plan, offset_address(), slot(place), slot(receiver), offset, 0u64);
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
                 if (!state.live || plan.diagnostic != 0u8) return;
-                access_array_field(facts, code, plan, state, slot(place), slot(input), owner_site);
+                access_reference_field(facts, code, plan, state, slot(place), slot(input), owner_site, extent);
                 emit(code, plan, copy_word(), slot(at), slot(input));
                 return
             };
@@ -2399,7 +2399,7 @@ func region_controller(state:const LoweringState in R, owner_site:UInt64) -> UIn
     }
 }
 
-func store_array_edge(code:NativeCommands in C, plan:NativePlan in P,
+func store_reference_field(code:NativeCommands in C, plan:NativePlan in P,
     place:UInt64, target:UInt64, controller:UInt64) -> void where {owner C, owner P} {
     if (controller != no_node()) {
         val offset <- new_slot(plan);
@@ -2408,24 +2408,24 @@ func store_array_edge(code:NativeCommands in C, plan:NativePlan in P,
     } else { emit(code, plan, store_target(), place, target) }
 }
 
-func decode_array_edge(code:NativeCommands in C, plan:NativePlan in P,
-    value:UInt64, controller:UInt64) -> void where {owner C, owner P} {
+func decode_reference_field(code:NativeCommands in C, plan:NativePlan in P,
+    value:UInt64, controller:UInt64, extent:UInt64) -> void where {owner C, owner P} {
     emit(code, plan, load_target(), value, value);
     if (controller != no_node()) {
-        val header <- new_slot(plan);
-        emit(code, plan, word_constant(), header, 16u64);
-        command(code, plan, region_address(), value, controller, value, header)
+        val bytes <- new_slot(plan);
+        emit(code, plan, word_constant(), bytes, extent);
+        command(code, plan, region_address(), value, controller, value, bytes)
     }
 }
 
-func access_array_field(facts:const OperandFacts in F, code:NativeCommands in C,
-    plan:NativePlan in P, state:LoweringState in R, place:UInt64, target:UInt64, owner_site:UInt64)
+func access_reference_field(facts:const OperandFacts in F, code:NativeCommands in C,
+    plan:NativePlan in P, state:LoweringState in R, place:UInt64, target:UInt64, owner_site:UInt64, extent:UInt64)
     -> void where {const owner F, owner C, owner P, owner R} {
     val controller <- region_controller(state, owner_site);
     val view <- incoming_storage_view(facts, owner_site);
     if (view == no_node()) {
-        if (target == no_node()) { decode_array_edge(code, plan, place, controller) }
-        else { store_array_edge(code, plan, place, target, controller) };
+        if (target == no_node()) { decode_reference_field(code, plan, place, controller, extent) }
+        else { store_reference_field(code, plan, place, target, controller) };
         return
     };
     controller <- descriptor_load(code, plan, view, 0u64);
@@ -2434,12 +2434,12 @@ func access_array_field(facts:const OperandFacts in F, code:NativeCommands in C,
     val ready <- new_block(plan);
     command(code, plan, branch_equal(), controller, 0u64, lexical, regional);
     position(code, plan, state, regional);
-    if (target == no_node()) { decode_array_edge(code, plan, place, controller) }
-    else { store_array_edge(code, plan, place, target, controller) };
+    if (target == no_node()) { decode_reference_field(code, plan, place, controller, extent) }
+    else { store_reference_field(code, plan, place, target, controller) };
     finish_block(code, plan, state, ready);
     position(code, plan, state, lexical);
-    if (target == no_node()) { decode_array_edge(code, plan, place, no_node()) }
-    else { store_array_edge(code, plan, place, target, no_node()) };
+    if (target == no_node()) { decode_reference_field(code, plan, place, no_node(), extent) }
+    else { store_reference_field(code, plan, place, target, no_node()) };
     finish_block(code, plan, state, ready);
     position(code, plan, state, ready)
 }
@@ -2682,12 +2682,12 @@ func initialize_aggregate_fields(nodes:const ExprNodes in N, names:const NameBin
                 };
                 (item <- next):void
             };
-            InitializeArrayEdge { val operand <-, val offset <-, val next <-, } -> {
+            InitializeStoredReference { val operand <-, val offset <-, val next <-, } -> {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
                 if (!state.live || plan.diagnostic != 0u8) return;
                 address <- new_slot(plan);
                 command(code, plan, offset_address(), address, target, offset, 0u64);
-                store_array_edge(code, plan, address, slot(operand), controller);
+                store_reference_field(code, plan, address, slot(operand), controller);
                 (item <- next):void
             };
             _ -> { plan.diagnostic <- invalid_native_module(); return }
@@ -2862,7 +2862,7 @@ func lower_null_fields(code:NativeCommands in C, plan:NativePlan in P, destinati
     }
 }
 
-func lower_array_edge_record(nodes:const ExprNodes in N, names:const NameBindings in B,
+func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
     sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P,
     state:LoweringState in R, at:UInt64, owner_site:UInt64, words:UInt64, first:UInt64) -> void
@@ -3575,16 +3575,16 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 };
                 return
             };
-            ConstructArrayEdgeRecord { val owner_site <-, val words <-, val first <-, } -> {
-                lower_array_edge_record(nodes, names, links, interfaces, facts, sites, code, plan, state,
+            ConstructReferenceRecord { val owner_site <-, val words <-, val first <-, } -> {
+                lower_reference_record(nodes, names, links, interfaces, facts, sites, code, plan, state,
                     at, owner_site, words, first);
                 return
             };
-            ProjectArrayEdge { val receiver <-, val owner_site <-, val offset <-, } -> {
+            ProjectStoredReference { val receiver <-, val owner_site <-, val offset <-, val extent <-, } -> {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
                 if (!state.live || plan.diagnostic != 0u8) return;
                 command(code, plan, offset_address(), slot(at), slot(receiver), offset, 0u64);
-                access_array_field(facts, code, plan, state, slot(at), no_node(), owner_site);
+                access_reference_field(facts, code, plan, state, slot(at), no_node(), owner_site, extent);
                 return
             };
             ProjectRegionRoot { val owner_site <-, val offset <-, val words <-, } -> {

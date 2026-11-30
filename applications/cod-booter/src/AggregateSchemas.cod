@@ -1,7 +1,7 @@
 using "./ParserStorage.cod" {
     ExprNodes, no_node, DeclarationSites, inspect_declaration, FormalSites, inspect_formal, BindingSites, inspect_binding,
     SumArmSites, inspect_sum_arm, first_sequence_entry, SequenceEntry, inspect_sequence_entry,
-    DeclarationSyntax { NominalRecord, NativeRecord, NominalSum, NamedRegion },
+    formal_binding_is_fixed, DeclarationSyntax { NominalRecord, NativeRecord, NominalSum, NamedRegion },
     SequenceSyntax { FormalSequence, SumSequence },
     FormalSyntax { OrdinaryFormal }, BindingSyntax { TypedBinding },
     FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal },
@@ -202,7 +202,14 @@ func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in
             (storage <- NonBitsAggregate):void;
         }
     };
-    if (storage != UnprovedAggregate && reference) { (storage <- NonBitsAggregate):void; };
+    if (storage != UnprovedAggregate && reference) {
+        storage <- NonBitsAggregate;
+        # A fixed readonly product edge occupies one word independently of the referent layout.
+        if (object_layout && formal.mode == ReferenceFormal && binding.readonly &&
+            (kind == record_type() || (kind == ordinary_selection() && target < intrinsic (len)(selected) &&
+                selected[target].kind == record_export())) &&
+            formal_binding_is_fixed(nodes, revision, used, field)) { (receipt.words <- 1u64):void };
+    };
     receipt.storage <- storage;
     if (object_layout && !reference) {
         if (kind == builtin_u8() || kind == builtin_u64() || kind == builtin_bool() || kind == enum_type())

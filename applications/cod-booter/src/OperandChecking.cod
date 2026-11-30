@@ -2238,17 +2238,19 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
                 if (!permits_scoped_loan) return unproved_owner();
                 if (facts[operand].case_receipt == no_node()) {
                     val declaration <- names[operand].declaration;
-                    val constructed_local <- names[operand].kind == local_binding() && declaration < operand &&
+                    val checked_local <- names[operand].kind == local_binding() && declaration < operand &&
                         declaration < intrinsic (len)(cases) && (case cases[declaration] of {
                             ConstructedProductReference { val owner_site <-, } -> owner_site == facts[operand].owner;
+                            StoredProductAlias -> facts[formal].target_readonly != 0u8;
                             _ -> false
                         });
-                    val projection <- facts[formal].target_readonly != 0u8 && facts[operand].selection == operand &&
+                    val projection <- facts[formal].target_readonly != 0u8 &&
                         operand < intrinsic (len)(cases) && (case cases[operand] of {
-                            InlineProductField -> true;
+                            InlineProductField -> facts[operand].selection == operand;
+                            StoredProductReference -> true;
                             _ -> false
                         });
-                    if (!constructed_local && !projection && !indexed && !native_inline_output) return unproved_owner()
+                    if (!checked_local && !projection && !indexed && !native_inline_output) return unproved_owner()
                 }
             }
         };
@@ -3481,7 +3483,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
                 facts[value].identity_module != links[argument].imported_type_module ||
                 facts[value].identity != links[argument].imported_type_identity)
                 return wrong_operand_type();
-            inline_output <- writes_inline_product && expected == source_product_loan() &&
+            inline_output <- (writes_inline_product || !source_only) && expected == source_product_loan() &&
                 links[argument].imported_target_readonly == 0u8 && writable_inline_product_actual(facts, cases, value);
             if (facts[value].target_readonly != 0u8 &&
                 links[argument].imported_target_readonly == 0u8 && !inline_output)
@@ -8856,7 +8858,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 return check_bits_place_transfer(facts, at, destination, input, type)
             };
             StoredProductAlias { val input <-, } -> {
-                if (!source_only || input >= at) return unsupported_product_layout();
+                if (input >= at) return unsupported_product_layout();
                 if (facts[input].kind == never_result()) { copy_fact(facts, at, input); return 0u8 };
                 if (facts[input].kind != source_product_loan() || facts[input].reception != borrowed_ref() ||
                     facts[input].target_presence != present_target() || facts[input].owner >= used)
@@ -8864,13 +8866,14 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 copy_fact(facts, at, input);
                 return 0u8
             };
-            StoredProductReference { val receiver <-, val owner_site <-, val record <-, val target <-, } -> {
-                if (!source_only || receiver >= at) return unsupported_product_layout();
+            StoredProductReference { val receiver <-, val owner_site <-, val record <-, val target <-, val formal_owner <-, } -> {
+                if (receiver >= at) return unsupported_product_layout();
                 if (facts[receiver].kind == never_result()) { copy_fact(facts, at, receiver); return 0u8 };
                 if (!checked_stored_reference(facts, receiver, owner_site, record)) return unproved_owner();
                 set_fact(facts, at, source_product_loan(), borrowed_ref(), owner_site, target.identity, 0u8);
                 facts[at].identity_module <- target.defining_module;
                 facts[at].target_readonly <- 1u8;
+                if (!source_only && formal_owner) { require_owner(facts, owner_site, (OwnerPlacement:OwnerRequirement)) };
                 return 0u8
             };
             StoredArrayField {

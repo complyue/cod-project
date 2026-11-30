@@ -12,7 +12,7 @@ using "./GenericBodyChecking.cod" { GenericBodyOperations, GenericBodyOperation 
 using "./NameResolution.cod" { NameWork, record_type, named_region_schema, array_type };
 using "./NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedGenericConstruction, ObjectScalarIndex },
-    ArraySlotElement { ProductArrayElement, SumArrayElement, ByteArrayElement },
+    ArraySlotElement { ProductArrayElement, SumArrayElement, ByteArrayElement }, declared_c_layout,
 };
 using "./OperandChecking.cod" { OperandFacts, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits };
 using "./CaseSchemas.cod" {
@@ -24,7 +24,7 @@ using "./CaseSchemas.cod" {
         CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject, LexicalSumRebind,
         SumValueResult, SumReturnSnapshot, ValueCaseSubject,
         DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField, RegionFactory, RegionFactoryCall, RegionFactoryCallee,
-        ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ScalarFieldInitializer, StoredArrayField
+        ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ScalarFieldInitializer, StoredArrayField, StoredProductReference, StoredProductAlias
     }
 };
 
@@ -37,9 +37,9 @@ export data ObjectAggregateOperation =
     ReceiveSumCall { words:UInt64, } |
     AcquireRegion { capacity:UInt64, words:UInt64, first:UInt64, } |
     BindRegion { input:UInt64, } |
-    ConstructArrayEdgeRecord { owner_site:UInt64, words:UInt64, first:UInt64, } |
-    ProjectArrayEdge { receiver:UInt64, owner_site:UInt64, offset:UInt64, } |
-    InitializeArrayEdge { operand:UInt64, offset:UInt64, next:UInt64, } |
+    ConstructReferenceRecord { owner_site:UInt64, words:UInt64, first:UInt64, } |
+    ProjectStoredReference { receiver:UInt64, owner_site:UInt64, offset:UInt64, extent:UInt64, } |
+    InitializeStoredReference { operand:UInt64, offset:UInt64, next:UInt64, } |
     ProjectRegionRoot { owner_site:UInt64, offset:UInt64, words:UInt64, } |
     InitializeBitsField { operand:UInt64, offset:UInt64, layout:UInt64, next:UInt64, } |
     ReceiveBitsFields { first:UInt64, } |
@@ -330,7 +330,7 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
     return at
 }
 
-func prepare_array_edge_record(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
+func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
     layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I, published:UInt64,
     plans:ObjectAggregateSites in P, at:UInt64, record:const DeclaredType in D, owner_site:UInt64,
     first:UInt64, last:UInt64) -> UInt64
@@ -345,13 +345,15 @@ func prepare_array_edge_record(cases:const ConstructorCaseFacts in C, links:cons
     val edge <- false;
     for (unused in 0u64 .. at + 1u64) {
         if (item == no_node()) {
-            plans[at] <- make ConstructArrayEdgeRecord { owner_site <- owner_site; words <- words; first <- first };
+            plans[at] <- make ConstructReferenceRecord { owner_site <- owner_site; words <- words; first <- first };
             return no_node()
         };
         if (item >= at) return at;
         case cases[item] of {
             ReferenceFieldInitializer { val parent <- construction, val target <-, val input <- operand, val member <- field, } -> {
-                if (parent != at || target.kind != array_type()) return item;
+                if (parent != at || (target.kind != array_type() && target.kind != record_type()) ||
+                    (target.kind == record_type() &&
+                        declared_c_layout(layouts, interfaces, published, target.defining_module, target.identity))) return item;
                 operand <- input;
                 field <- member;
                 (edge <- true):void
@@ -369,7 +371,7 @@ func prepare_array_edge_record(cases:const ConstructorCaseFacts in C, links:cons
         next <- if (item == last) { no_node() } else { (links[item].next) };
         if (offset >= words || (item != last && (next <= item || next > last))) return item;
         if (edge) {
-            (plans[item] <- make InitializeArrayEdge { operand <- operand; offset <- offset; next <- next }):void
+            (plans[item] <- make InitializeStoredReference { operand <- operand; offset <- offset; next <- next }):void
         } else {
             (plans[item] <- make InitializeBitsField { operand <- operand; offset <- offset; layout <- no_node(); next <- next }):void
         };
@@ -602,7 +604,7 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
             ReferenceRecordConstruction {
                 val record <-, val owner_site <-, val first <- first_initializer, val last <- last_initializer,
             } -> {
-                problem <- prepare_array_edge_record(cases, links, layouts, interfaces, published,
+                problem <- prepare_reference_record(cases, links, layouts, interfaces, published,
                     plans, at, record, owner_site, first, last);
                 if (problem != no_node()) return problem
             };
@@ -611,10 +613,20 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
             StoredArrayField { val receiver <-, val owner_site <-, val record <-, val field <-, } -> {
                 offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, true);
                 if (offset == no_node()) return at;
-                (plans[at] <- make ProjectArrayEdge {
-                    receiver <- receiver; owner_site <- owner_site; offset <- offset
+                (plans[at] <- make ProjectStoredReference {
+                    receiver <- receiver; owner_site <- owner_site; offset <- offset; extent <- 16u64
                 }):void
             };
+            StoredProductReference { val receiver <-, val owner_site <-, val record <-, val field <-, val target <-, } -> {
+                if (declared_c_layout(layouts, interfaces, published, target.defining_module, target.identity)) return at;
+                offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, true);
+                words <- object_extent(target, layouts, interfaces, published);
+                if (offset == no_node() || words == 0u64 || words > 1152921504606846975u64) return at;
+                (plans[at] <- make ProjectStoredReference {
+                    receiver <- receiver; owner_site <- owner_site; offset <- offset; extent <- words * 8u64
+                }):void
+            };
+            StoredProductAlias -> {};
             RegionFactory -> {};
             RegionFactoryCall -> {};
             RegionFactoryCallee -> {};
