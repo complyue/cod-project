@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Recover deferred summary findings by call site
+
+<a id="k-booter-deferred-summary-recovery-20261201"></a>
+**K-BOOTER-DEFERRED-SUMMARY-RECOVERY-20261201.** The [completion summary](https://github.com/complyue/cod-project/commit/744adc2c33fca7ca359d845b75036cd4761db348) retains all reached delayed uses of the selected callee. It combines the represented categories into one diagnostic per written site, after ordinary completion findings and under the invocation cap. The shared-callee and distinct-callee controls both report 20:11 and 27:11. Two failure categories use one slot at a single site. Two nested delayed calls sort by written position at 11:13 and 11:18. Cap controls include ordinary findings and sibling imports.
+
+An outer delayed use stays outstanding when its only apparent escape crosses an unresolved earlier drain. Moving the same operation before registration supplies an independent path. A checked harmless registration preserves later evidence, and a mutually dependent pair reports incomplete coverage. The catch and failed-preparation controls still pass. Injected failure allocating diagnostic order preserves the first written finding and the earlier provider pair. The ordinary object command retains its existing first finding and preserves prior objects on rejection. Healthy linked clients return 17/42/9. [Recovery profile](applications/cod-booter/docs/ModuleGraph.md#completing-independent-bodies-after-rejection)
+
+The default specialized seed builds the full booter. Both generations check the unchanged entry, match the earlier C provider pair and reproduce self-object SHA-256 `02c52d3faab30b702464f3dca148693cfbbd670045b889cd3f1aad17b1ef4be1`. Across three serial object-built runs, dense declarations, providers and object output peak at 72,788/73,688/97,696 KiB. The dense executable prints 42. The lexer peaks at 71,536/71,740 KiB in its two source modes.
+
 ## 2026-12-01 — Recover from standalone completion failures
 
 <a id="k-booter-standalone-completion-20261201"></a>
