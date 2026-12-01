@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01 — Route booter provider calls through their namespace
+
+<a id="k-booter-provider-namespace-20261201"></a>
+**K-BOOTER-PROVIDER-NAMESPACE-20261201.** [The provider namespace](https://github.com/complyue/cod-project/commit/702a7bbaf7c849da299d61959432faa31889db7d) exposes the rendering and layout names needed by the booter. The files inside the namespace keep their defining identities. Both source commands resolve an unchanged callable interpretation through the published selection and apply the defining contract. The object path also uses the selected executable ordinal.
+
+The specialized seed builds and links the full booter. Both generations check the complete source, emit the pre-move C provider pair byte for byte, and reproduce self-object SHA-256 `a3e863464cd03a0f3d1a478e9142c28c79321fa23200e76bc3f56cdf02540ad2`. Three serial object-built runs meet the existing dense and Lexer memory budgets. Both booters link direct and renamed scalar provider calls at 42. The focused layout calls accept a renamed re-export in both source commands. A different nominal layout and an unexposed helper reject with the prior provider pair intact. The existing standalone object profile still limits independent code that constructs `ABIRecordLayout`.
+
 ## 2026-12-01 — Keep graph backings with their published counts
 
 <a id="k-booter-graph-table-holders-20261201"></a>
