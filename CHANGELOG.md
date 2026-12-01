@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-01 — Bottom results and replaceable command exit handlers
+
+<a id="h-bottom-result-and-exit-handler-20261201"></a>
+**H-BOTTOM-RESULT-AND-EXIT-HANDLER-20261201.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the project user proposed top-level command dispatch in `__main__.cod`, `proc @exit(ec:Int32) -> ⊥`, and the glyph as its source spelling. They confirmed “我觉得也允许 replacement handler 吧，干什么都行” under the no-normal-return contract and gave delegation as the ordinary case. The [startup clarification](codex://threads/01a23126-d406-7220-b276-eb7f34f9aa9e) identifies `postpon` as the pre-entry startup block. [D-24 r15](https://github.com/complyue/cod-project/blob/ff6f7940bac1bb356264b99b41a63364a9294a9c/design/CallableResultInference.md#completion-without-a-value) already distinguished abrupt paths from normal void completion. [R16](design/CallableResultInference.md#the-bottom-result) adds the explicit contract, including after cleanup. [D-15 r105→106](design/ModuleWorlds.md#command-body-and-exit-handlers) applies it to lexical and dynamically selected exit handlers. Acceptance distinguishes standard delegation, a replacement throwing to a harness and rejection of a normally returning replacement. Registry r1441→1442 continues P-358/P-632, P-452–P-454 and the glossary’s P-694/P-695. Host shutdown policy and the startup argument interface remain open.
+
 ## 2026-12-01 — Private implementation under one namespace interface
 
 <a id="h-namespace-private-decomposition-20261201"></a>

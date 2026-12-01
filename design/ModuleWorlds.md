@@ -1,8 +1,10 @@
 # Module worlds and flat TLS bindings
 
-Design revision: 105 · Recorded: 2026-11-30 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
+Design revision: 106 · Recorded: 2026-12-01 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
 
 ## Design authority
+
+Revision 106 records the selected [command body and exit handler](#command-body-and-exit-handlers) under [D-15-ENTRY](DesignAuthorityRegistry.md#d-15-entry). The entry prefix runs in the r105 startup order. Its standard exit symbol and scoped replacements use the explicit D-24 bottom result and ordinary D-10 procedure selection. [User decision](../CHANGELOG.md#h-bottom-result-and-exit-handler-20261201)
 
 Revision 105 continues r104, P-102 and P-208. [Type-level programming](TypeLevelProgramming.md) now holds the evaluation and parameterized mixin design. The [document split](../CHANGELOG.md#k-type-level-design-document-20261130) preserves its production scope and open questions.
 
@@ -794,6 +796,27 @@ acme-tools/                         dependency package
 This is an illustrative source layout, not selected CLI argument syntax. Selecting tools/server resolves that namespace's `__main__` and its actual dependency closure. It does not run `tools/client/__main__` or initialize every module in acme-tools. A library package/namespace need not contain an entry. Selecting a namespace without an entry, or without a unique package/namespace identity, rejects; the compiler must not guess among packages, versions or entries. Concrete package qualification, path separators, source-root mapping and CLI flags remain separate surface work.
 
 An entry module is an execution root and cannot be selected or re-exported by another module. This restriction applies to using/import, symbol-from, mixin, export-from and indirect aliases/fallback; selecting its definitions by another route must not evade the restriction. Entry modules may select ordinary library modules. Put reusable definitions in ordinary modules rather than importing another `__main__`. The rule concerns source-module selection; it does not prohibit an entry from passing an otherwise valid runtime value or callback. Publishing a name inside an entry does not make that entry selectable.
+
+### Command body and exit handlers
+
+The selected `__main__.cod` runs its ordinary top-level code as the command body, after the [scheduled initialization blocks](#static-namespaces-and-the-startup-sequence), including the entry’s `postpon` blocks. A procedure an author names `main` runs only when called by application code. Module-level `defer` registers at its written execution point and runs under the existing [shutdown order](#cross-module-shutdown-order).
+
+The hosted command supplies a standard symbolic procedure with contract `proc @exit(ec:Int32) -> ⊥`. A module that selects the symbol can invoke the current handler with `behave @exit(ec)` wherever a procedure call is permitted. The standard handler receives the requested status. An application may replace it with any implementation that satisfies the signature, including its [bottom result](CallableResultInference.md#the-bottom-result), and the usual effect and owner rules. A test may record the status and throw an unchecked exception to its harness. Reaching the statement following the call by normal return is impossible.
+
+For example, suppose the enclosing module has selected the runtime’s standard `proc @exit` family and defines an ordinary `record_status` procedure. Its command body can install a local replacement:
+
+```cod
+effect @exit(ec:Int32) -> ⊥ {
+    record_status(ec)
+    effect proc @exit
+    perform @exit(ec)
+}
+behave @exit(-1)
+```
+
+The last line invokes the replacement. Inside it, the name-only installation selects the **lexical** standard family. The `perform` then invokes that installation. Without the inner installation, under this `behave` call the replacement would still be current at `perform` and would re-enter itself. A bare `@exit(ec)` inside the same replacement also suffices when the author wants a direct call to the selected lexical standard family. [Lexical and dynamic invocation](SymbolicDynamicScope.md#lexical-selection-installation-and-invocation) · [Standard logging delegation](SymbolicDynamicScope.md#runtime-logging)
+
+The target of a host exit from a child `go`, host status encoding and disposition of competing exits or failures during shutdown are separate host-contract decisions.
 
 ## Module dependency cycles and initialization
 
