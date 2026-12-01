@@ -1,10 +1,12 @@
 # Porting Julia packages to CoD with `julia.cod`
 
-Research WIP · revision 9 · 2026-11-30
+Research WIP · revision 10 · 2026-12-01
 
 An agent porting a one-sample t-test should be able to recognize the sample, compute the same statistic and ask for the same tail probability in CoD. A second agent porting a distance function should be able to reuse those array operations without learning which C library supplies a probability. These two ports test whether a small CoD package can make important Julia algorithms economical to bring over and maintain.
 
 ## Design authority
+
+At r10 `Series` is part of CoD's general container-interface design as a nominal abstract type under [H-606](../CHANGELOG.md#h-series-container-interface-20261201). Julia arrays and views can explicitly conform to that shared declaration; Matrix and Tensor remain `julia.cod` library facilities. The prior plotting integration workload continues.
 
 At r9 the project user selected the same abstract `series` for plotting columns and `julia.cod` arrays. A one-dimensional array or an explicitly selected matrix slice supplies a logical column to `ColumnarDataSource`. P-804 connects this requirement to the native plotting study. The r8 numerical and array contracts and the two original port workloads continue. The r7 schedule still governs detailed array and operator declarations. [User decision](../CHANGELOG.md#h-plot-series-and-gpu-regions-20261130) · [Registry](DesignAuthorityRegistry.md#d-julia-pkg-research)
 
@@ -56,7 +58,7 @@ For a port of an array indexing method, first identify its intended callers. A `
 
 ### Julia arrays as plotting series
 
-A Julia array used as a column implements the same nominal `series` abstraction consumed by `ColumnarDataSource`. Its operations expose typed values in logical order. A vector can participate directly. For a matrix, selecting an axis and slice identifies the series and its element order. The Julia array or view keeps its existing axes, storage layout and actual backing owner. Both packages select the same abstract declaration, so a plot can read a Julia-backed column with its ordinary column operations. [Shared series and columnar data sources](BUIAndBokehPortability.md#shared-series-and-columnar-data-sources)
+A Julia array or view used as a column explicitly conforms to the CoD `Series` abstract type consumed by `ColumnarDataSource`. Its operations expose typed values in logical order. A vector can participate directly. For a matrix, selecting an axis and slice identifies the series and its element order. The Julia array or view keeps its existing axes, storage layout and actual backing owner. Both packages select the same abstract declaration, so a plot can read a Julia-backed column with its ordinary column operations. [Shared series and columnar data sources](BUIAndBokehPortability.md#shared-series-and-columnar-data-sources)
 
 For a one-based, column-major matrix with mathematical rows `[10, 20, 30]` and `[11, 21, 31]`, a view of row two traverses the backing with stride two and yields `11, 21, 31`. Give this view and an ordinary CoD column with the same values to the same plotting call. Both should associate value 21 with the same logical source row. Two figures may materialize their own GPU arrays from either source. Releasing one figure's `own region` leaves the original Julia owner and the second figure usable. This connects the portability workloads without prescribing a new multidimensional indexing or operator spelling. [Worked two-figure case](BUIAndBokehPortability.md#a-julia-view-used-by-two-figures)
 
