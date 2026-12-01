@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01 — Keep graph backings with their published counts
+
+<a id="k-booter-graph-table-holders-20261201"></a>
+**K-BOOTER-GRAPH-TABLE-HOLDERS-20261201.** [The implementation](https://github.com/complyue/cod-project/commit/732c62c4f193b99af09a464b584264fec89dd6bc) places the visit, package, module publication and object publication tables in same-owner products rooted in `GraphRoot`. The scoped dependency handler borrows the holders. After child work, the visitor selects the current array backings and occupied counts. `VisitId` indexes the visit array and remains distinct from string IDs, counts and one-based module ordinals. Published record-field facts distinguish rebindable array fields from fixed fields, and the existing source contracts check the actual owner, target access and escaping failures.
+
+The default specialized seed builds the full compiler. Both booter generations check the full source, match the seed’s C provider pair and reproduce the full object at SHA-256 `8a63eb39c4c2d8f82e1ac8cafc8e7eb967cfb0fa26f35791ee212d224841052a`. Both link the `VisitId` and imported array-field controls at 42. Backing and sibling brands, wrong nominal arrays, foreign owners, fixed fields and readonly receivers reject with prior outputs intact. The exact-capacity, canonical alias, UTF-8 and retained diagnostic controls also pass. Three self-built runs met the dense and lexer memory budgets.
+
 ## 2026-12-01 — Ordinary host modules and direct OS exit
 
 <a id="h-ordinary-host-modules-20261201"></a>
