@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-01 — Functional acceptance and workload tuning for opt-in Reuse
+
+<a id="h-reuse-functional-acceptance-20261201"></a>
+**H-REUSE-FUNCTIONAL-ACCEPTANCE-20261201.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) confirmed that low-load owners can use ordinary allocation throughout and directed “具体专注于功能正确性验证测试”. [Plan r3](design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload) replaces [r2’s representative growth assessment](https://github.com/complyue/cod-project/blob/b9e52e6eebf00afb9e676d99f445b67fd599fadb/design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload) with linked checks of actual reuse, an ordinary allocation on a miss, initialized data and failure disposition. The same-owner metadata, independent managers and pre-publication reservation requirements are **continued**. The user also prioritized maintainable code and the ability to tune a concrete manager against an actual business workload. The plan locates those settings on the selected manager instance and leaves their selection to the implementation. Registry r1450→1451.
+
 ## 2026-12-01 — Reserve bookkeeping before publishing vector growth
 
 <a id="h-reuse-vector-handoff-20261201"></a>
