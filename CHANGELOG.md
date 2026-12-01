@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-01 — Nested exit handlers delegate one level outward
+
+<a id="h-exit-predecessor-20261201"></a>
+**H-EXIT-PREDECESSOR-20261201.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the project user confirmed “是这个意思。 合入发布吧” for delegation one level outward. [D-15 r107](https://github.com/complyue/cod-project/blob/56560098bac88988469f892597b29039d591f581/design/ModuleWorlds.md#command-body-and-exit-handlers) left the nested target open. [R108](design/ModuleWorlds.md#command-body-and-exit-handlers) extends the single-replacement example: `behave @exit(-1)` enters the inner handler, its `perform @exit(ec)` enters the displaced audit handler, and the audit handler delegates to the host. Each receives the status once. [D-10 r298→299](design/SymbolicDynamicScope.md#captured-values-and-call-behavior) records the selection for the standard exit symbol within its replacement. Registry r1443→1444 continues P-452–P-454 and P-613/P-614.
+
 ## 2026-12-01 — Exit delegation from a replacement handler
 
 <a id="h-exit-delegation-spelling-20261201"></a>
