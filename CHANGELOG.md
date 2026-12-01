@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Give type-level programming its own design document
+
+<a id="k-type-level-design-document-20261130"></a>
+**K-TYPE-LEVEL-DESIGN-DOCUMENT-20261130.** At the [project user’s request](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), [Type-level programming in CoD](design/TypeLevelProgramming.md) r1 collects the D-15 r104 design at `0e0f05d7e8bd4b20c0e22a97c8375947b0999f97:design/ModuleWorlds.md`. D-15 r105 and registry r1435 continue P-102/P-208 and the bootstrap scope. The engine’s DCG environment, receiving-module identity, agreed projection example and open equation rules retain their previous status.
+
 ## 2026-11-30 — Use the ordinary module graph as the type evaluation environment
 
 <a id="h-type-eval-module-worlds-20261130"></a>

@@ -1,14 +1,16 @@
 # Module worlds and flat TLS bindings
 
-Design revision: 104 · Recorded: 2026-11-30 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
+Design revision: 105 · Recorded: 2026-11-30 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
 
 ## Design authority
 
-Revision 104 records the [project user’s clarification](../CHANGELOG.md#h-type-eval-module-worlds-20261130) of the [type evaluation environment](#type-evaluation-engine). Ordinary module checking and analysis establish the graph on which evaluation begins. D-15/P-102/P-208 continue the r103 receiving context and identity rules as type-level programs contribute to the fused world.
+Revision 105 continues r104, P-102 and P-208. [Type-level programming](TypeLevelProgramming.md) now holds the evaluation and parameterized mixin design. The [document split](../CHANGELOG.md#k-type-level-design-document-20261130) preserves its production scope and open questions.
 
-Revision 103 [clarifies the relationship between parsed forms and callables](../CHANGELOG.md#h-type-evaluation-callable-granularity-20261130). The [example](#type-evaluation-engine) specifies the result for each supplied argument. Callable generation and invocation granularity remain open. D-15/P-102/P-208 continue for receiving interpretation and nominal identity.
+Revision 104 records the [project user’s clarification](../CHANGELOG.md#h-type-eval-module-worlds-20261130) of the [type evaluation environment](TypeLevelProgramming.md#type-evaluation-engine). Ordinary module checking and analysis establish the graph on which evaluation begins. D-15/P-102/P-208 continue the r103 receiving context and identity rules as type-level programs contribute to the fused world.
 
-Revision 102 records the [project user’s type evaluation engine decision](../CHANGELOG.md#h-domain-composition-type-evaluation-20261130) for production `mixin`. D-15/P-102/P-208 continue the r101 receiving-context and type identity rules. The [engine](#type-evaluation-engine) executes type-level programs using here callables or functor values. Charter §5.4 governs acceptance of the result.
+Revision 103 [clarifies the relationship between parsed forms and callables](../CHANGELOG.md#h-type-evaluation-callable-granularity-20261130). The [example](TypeLevelProgramming.md#type-evaluation-engine) specifies the result for each supplied argument. Callable generation and invocation granularity remain open. D-15/P-102/P-208 continue for receiving interpretation and nominal identity.
+
+Revision 102 records the [project user’s type evaluation engine decision](../CHANGELOG.md#h-domain-composition-type-evaluation-20261130) for production `mixin`. D-15/P-102/P-208 continue the r101 receiving-context and type identity rules. The [engine](TypeLevelProgramming.md#type-evaluation-engine) executes type-level programs using here callables or functor values. Charter §5.4 governs acceptance of the result.
 
 Revision 101 combines the r100 namespace contract with the [grouped selection example](#public-definitions-and-grouped-selections) from the parallel [booter cleanup](../CHANGELOG.md#k-booter-pipeline-cleanup-20261130). The example selects the live `CompilerStatus` declaration.
 
@@ -30,7 +32,7 @@ At r93 the [bootstrap scope decision](../CHANGELOG.md#h-static-mixin-bootstrap-s
 
 At r92 the [identity clarification](../CHANGELOG.md#k-mixin-vocabulary-type-identity-20261127) applies the receiving-declaration and vocabulary rules (P-102/P-208) to the r91 static mixin proposal. Syntax and evaluation remain deferred.
 
-At r91 the [type family and mixin decision](../CHANGELOG.md#h-type-families-and-static-mixin-params-20261127) continues the r90 D-15/P-208 identity and re-export rules for [member types](DomainLanguageDesign.md#type-families-and-member-types). [Static module parameters](#static-module-parameters-for-mixin) record the preferred direction for extending the receiving-context template in D-10-MIXIN/P-102. Its detailed design and implementation remain deferred.
+At r91 the [type family and mixin decision](../CHANGELOG.md#h-type-families-and-static-mixin-params-20261127) continues the r90 D-15/P-208 identity and re-export rules for [member types](DomainLanguageDesign.md#type-families-and-member-types). [Static module parameters](TypeLevelProgramming.md#module-parameters-and-nominal-identity) record the preferred direction for extending the receiving-context template in D-10-MIXIN/P-102. Its detailed design and implementation remain deferred.
 
 At r88 the [call-form decision](../CHANGELOG.md#h-dispatch-by-call-form-20261127) refines when lookup reaches the visible free family. The r87 identities, publication and extension grants continue under [D-15](DesignAuthorityRegistry.md#d-15).
 
@@ -638,62 +640,15 @@ For example, a receiver may use A, define local C, and declare type disjoint A, 
 
 **Acceptance:** many local/imported types sharing a pool; using without source mutation; imports retaining upstream public records; local constraints mentioning source-preserved types; aliases preserving identity and applicable rules; n-ary publication without unrelated private leakage; reuse of endpoint ancestry without path snapshots; stable frozen dependencies and ordinary lifetime/relocation constraints. No per-runtime-value pool pointer, new public ABI, arbitrary cross-world editor or runtime mutation is selected. The full representation/value path and finite generic/cyclic proof procedures remain pending; compiler support is absent.
 
-## Static module parameters for mixin
+<a id="static-module-parameters-for-mixin"></a>
+<a id="type-evaluation-engine"></a>
+<a id="quoted-type-level-expressions-and-blocks"></a>
+<a id="product-kinds-and-prefix-projections"></a>
+<a id="type-level-functions-with-equations"></a>
 
-The preferred direction for type-level functions and broader type-level programming is to extend `mixin`. A source module would declare **static module parameters** for type- or kind-level entities. The author using the mixin would supply concrete arguments at the mixin site. The existing template model checks the selected definition as if written in the receiving context. [Body mixin contract](SymbolicDynamicScope.md#import-time-alias-translation) · [Charter §5](RegionalSemanticPlatformCharter.md#5-kindtypevalue-regions-与阶段化计算)
+## Type-level programming through mixin
 
-For example, consider static inputs `F : Type → Type` and `A : Type` and a result defined as `F[A]`. Supplying `F = deque` and `A = UInt64` denotes the existing member type `deque[UInt64]`. A different template could take a kind `K` itself and a parameter `X : K`. Supplying `K = Type → Type` would allow `X = deque`. These are examples in mathematical notation. They distinguish supplying a type constructor of known kind from supplying the kind itself.
-
-The author chooses type identity by choosing where the nominal declaration is made. Consider a template that declares a type named `Ticket`:
-
-- **Independent types.** If `orders.cod` and `billing.cod` each mix in that declaration with the same static arguments, each module defines its own `Ticket`. Passing an orders ticket to a parameter requiring the exact billing ticket type fails the nominal type check.
-- **Shared type.** Define `Ticket` once in `protocol.cod`, directly or by mixing in the declaration there once, and export it. Both clients select that published type and can exchange tickets. A local rename or a source-preserving re-export keeps the same identity. [Vocabulary modules](#vocabulary-modules-establish-shared-identities)
-
-A mixin that merely refers to a supplied type, or applies the supplied `deque` family to `UInt64`, preserves the identity of that type or member in each receiver. The same template can therefore use a shared protocol type and declare a private local type. Ordinary name and declaration rules apply as if the declarations were written at the mixin site.
-
-**Bootstrap scope.** The booter uses neither `mixin` nor type-level programs in its source. The seed has no obligation to support either. Ordinary type family applications such as `deque[UInt64]` remain available to bootstrap clients. The production compiler in `e-wrks/cod` is the target for the following design exploration. [Booter roadmap](../applications/cod-booter/README.md#trusted-source-and-the-seed)
-
-### Type evaluation engine
-
-Before the **type evaluation engine** runs, ordinary module checking and analysis have already formed a [directed graph admitting cycles (DCG)](../docs/CoDGlossary.md#regions-and-graphs). This graph includes the type definitions processed so far and supplies the environment for type-level evaluation. The engine is the HLVM that executes type-level programs using **here callables** or **functor values** generated after parsing. Type-level programs can further change the ordinary module worlds and thereby contribute to the final fused world.
-
-For example, take a receiving module whose ordinary analysis has already established the `deque` family. With `C = deque[UInt64]` and the [deque mapping](#product-kinds-and-prefix-projections) in scope, `'elem C'` evaluates to the existing type `UInt64`. If the receiving module uses that result for a field, the field has type `UInt64` in the fused world. Callable boundaries and invocation counts remain open. [Service and compilation stages](RegionalSemanticPlatformCharter.md#52-阶段不是进程的唯一全局属性) · [Trusted checking](RegionalSemanticPlatformCharter.md#54-元程序与可信检查核心)
-
-A here callable can be supplied while its defining activation is live. A functor value uses its bound receiver under the receiver’s actual owner and access. These existing rules apply to the compiler’s handoff to the engine. [Here callables](CallableViewsAndCaptures.md#forms-of-here-callable) · [Functor values](CallableStorageAndHereAccess.md#function-value-and-functor-value)
-
-### Quoted type-level expressions and blocks
-
-Single apostrophes delimit one type-level form, including the kind declaration, mapping and expression below. The proposed triple-apostrophe form groups declarations into a block. Inside either form, `t:K` relates a type-level term to its kind. In a parameter declaration it could bind `t` at kind `K`. In an expression it could check the kind of a term already in scope. For the static inputs above, the receiving module could supply `'deque : Type -> Type'` and `'UInt64 : Type'`. The template expression `'F[A] : Type'` would then denote the existing member type `deque[UInt64]`. Supplying `UInt64` for `F` would give a kind error at the argument.
-
-#### Product kinds and prefix projections
-
-```text
-'type Container [elem: Type]'
-'deque[T] : Container { T -> elem }'
-'elem deque[UInt64]'
-```
-
-The first declaration introduces a product kind with a named field. Its projection has the signature `elem : Container -> Type`. The second declaration supplies that field for each member of the selected `deque` family. Inside the braces, the expression on the left supplies the named field on the right. With `T = UInt64`, the last expression evaluates to the type `UInt64`. With `T = deque[UInt64]`, the same rule makes `'elem deque[deque[UInt64]]'` evaluate to `deque[UInt64]`.
-
-Type-level application uses prefix syntax. Bracket application forms the operand first, so `elem deque[UInt64]` reads as `elem (deque[UInt64])`. Given a static parameter `C : Container`, write `'elem C'`. Dotted OO syntax such as `'C.elem'` is outside the type-level language. Evaluation needs the selected projection, family identity and type argument. It requires no deque instance and performs no value-level method lookup.
-
-A source-preserving rename of `deque` keeps this mapping. Another module’s independently declared `deque` keeps its own identity and needs its own mapping to supply this projection. Two vocabularies can also define distinct projections spelled `elem`. The spelling alone gives neither priority. How static projections are exported and selected, who may add mappings, and how conflicting contributions are diagnosed remain open. [Type family identity](DomainLanguageDesign.md#type-families-and-member-types)
-
-#### Type-level functions with equations
-
-One possible block borrows Haskell’s separate signature and pattern equations. A widening function illustrates a computation whose result the author specifies for each case. [Haskell 2010, §4.4](https://www.haskell.org/onlinereport/haskell2010/haskellch4.html)
-
-```text
-'''
-widen : Type -> Type;
-widen UInt8 = UInt32;
-widen UInt32 = UInt64
-'''
-```
-
-Where `widen` is in scope, `'widen UInt32 : Type'` would yield `UInt64`. Applying `widen` to `UInt64` presents a different question from a wrong-kind argument. `UInt64` has kind `Type` and neither equation covers it. One option is a located error when that result is demanded.
-
-The proposed quotes delimit parsed static source. Ordinary text and doclets use double quotes. Apostrophe is outside the symbolic-operator alphabet. In the sketch, semicolons separate the signature and equations even if the entire block is written on one line. A first production use should settle which names a block exposes and how the mixin site supplies them. Adding `widen t = t` would overlap both equations and force a choice about ordering or rejection. Recursive equations would also need a rule for whether evaluation finishes. These choices and the exact equation grammar remain open. [Operator tokens](SymbolicDynamicScope.md#symbolic-operator-tokens) · [Deferred mixin design](../docs/DesignTopics.md#body-mixin-templates)
+A mixin takes effect in the receiving module’s world. In the production design, type-level programs use the graph established by ordinary module analysis and can contribute to the final fused world. The [standalone design](TypeLevelProgramming.md) describes the [evaluation engine](TypeLevelProgramming.md#type-evaluation-engine), [module parameters and nominal identity](TypeLevelProgramming.md#module-parameters-and-nominal-identity), [prefix projections](TypeLevelProgramming.md#product-kinds-and-prefix-projections), and [proposed equations](TypeLevelProgramming.md#quoted-expressions-and-proposed-equation-blocks).
 
 ## Vocabulary modules establish shared identities
 
