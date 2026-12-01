@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-30 — Brand syntax rows in the booter
+
+<a id="k-booter-ast-row-20261130"></a>
+**K-BOOTER-AST-ROW-20261130.** [Syntax storage and checked selection provenance](https://github.com/complyue/cod-project/commit/951d16b18426617aedaccefdd5724c09622163aa) use `AstRow` for `ExprNodes`, the aligned `SelectedExports` table and the directive carried by selection and callable receipts. Parser call profiles consume completed branded-array facts and retain their existing owner and completion checks. Revision, prefix and occupancy checks still govern access.
+
+The linked production parser probe fills an occupied slot, then exhausts the one-slot buffer and observes the original slot, root and published count. The callable proof probe accepts correctly typed operands and rejects swapped `AstRow` and `ExportRow` inputs. Both probes reject a raw `UInt64` in place of the branded row. The three rejection routes preserve existing objects and provider files.
+
+The default seed builds the full booter. Both linked generations run both source commands and emit the seed's provider pair byte for byte. The second generation reproduces both probe artifacts and the full self-object with SHA-256 `7069e59e431d2a7bc7aa3db92afe9903ef25c9d522aeffb8dc03730d83f7df57`.
+
 ## 2026-11-30 — Brand the booter export table index
 
 <a id="k-booter-export-row-20261130"></a>
