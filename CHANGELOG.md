@@ -7,6 +7,8 @@
 
 Both compilers use a definite direct registration of a fixed local bottom callable to prove abrupt fallthrough. The seed reuses the exact prepared call's ordinary completion at drain. Linked controls distinguish ordinary completion, failed preparation, an unchecked declared exit, nested ownership and forced refusal of the outer aggregate. An optional bottom registration gives no such proof. A declared checked obligation, even on an empty callee, and an invalid selected callee both reject with prior outputs intact. [D-17 drain and publication](design/ExceptionControl.md#when-a-defer-pass-cannot-publish-its-aggregate)
 
+The specialized seed builds [the complete change](https://github.com/complyue/cod-project/commit/60f3c79f41f280d32fe60920013fc42d8c570ceb). Both booter generations check the full source, reproduce the established C provider pair, and emit the same self-compiled object with SHA-256 `6ef56f3c59db54cba10a4b7b0f5e981b7aef6b6b169df607b48c30da84e59379`. The linked regressions pass for bodied actions, recursive deferred calls, and a terminal callee fault that still runs the older action. The existing memory checks pass, including a dense-provider peak of 73,684 KiB against 73,728 KiB.
+
 ## 2026-12-01 — Aggregate fixed deferred failures in the booter
 
 <a id="k-booter-deferred-aggregate-20261201"></a>
