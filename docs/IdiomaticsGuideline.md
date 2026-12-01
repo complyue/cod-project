@@ -1,8 +1,10 @@
 # Idiomatics guideline
 
-Guideline revision: 9 · Updated: 2026-11-30
+Guideline revision: 10 · Updated: 2026-12-01
 
 ## Design authority
+
+At r10 the [source retention decision](../CHANGELOG.md#h-graph-strings-and-formatter-source-20261201) qualifies the production formatter’s input under [D-10-FORMAT-POLICY](../design/DesignAuthorityRegistry.md#d-10-format-policy). P-696/P-697/P-723 continue for canonical style and preservation of the parsed program. The booter shares source span conventions for its own consumers.
 
 At r9, put terms that programmers and designers or implementers need in conversation in the
 glossary’s [general context](CoDGlossary.md#general-context). The formatter examples use the
@@ -168,6 +170,10 @@ that produces a common canonical form. Recommend automatic formatting in
 commit hooks and independent formatting checks as submission or integration gates. These are the
 chosen tooling direction and recommended workflow; this document does not install them or specify a
 command, configuration schema or CI provider.
+
+The planned `e-wrks/cod` formatter emits canonical source from the parse result and the complete original UTF-8 text of that same revision. Keep the exact text available while that result is used for formatting. Half-open byte spans identify occurrences in the revision, including when identical tokens occur more than once. The formatter can read comments, token spellings and intervening whitespace from the source and choose canonical layout from the parsed structure. A shared immutable source buffer suffices. The parse result need not copy the whole file or store whitespace on every AST node.
+
+For acceptance, use repeated literals with a comment between them and uneven spacing. Format from the original parse result, even if a newer revision exists at the same path. Verify canonical spacing, the comment at its intended occurrence, and the same parsed meaning and literal values when the output is parsed. The booter can use the same revision and span conventions for diagnostics and [retained spellings](../applications/cod-booter/docs/ModuleGraph.md#graph-owned-tables-and-retained-spellings) and release its source at the end of the visit. Formatter delivery belongs to `e-wrks/cod`.
 
 Preserve meaning while formatting. In particular, retain necessary separators and callback
 attachment, and preserve the distinction between grouping and a full scope. Follow the confirmed

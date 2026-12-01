@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-01 — Graph spellings and formatter source revisions
+
+<a id="h-graph-strings-and-formatter-source-20261201"></a>
+**H-GRAPH-STRINGS-AND-FORMATTER-SOURCE-20261201.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) the project user approved one graph-owned StringTable, retained quoted spellings, graph-local string and visit IDs, transient native path loans and direct unit-name borrowing. They specified that the future formatter emits canonical source from the parse result and “必然需要保留原始用户源码文本”, with parser alignment where practical and formatter support outside the booter. [Module graph r102→103](applications/cod-booter/docs/ModuleGraph.md#graph-owned-tables-and-retained-spellings) and [idiomatics r9→10](docs/IdiomaticsGuideline.md#canonical-code-style) cover the two lifetimes. Registry r1438→1439 continues P-680/P-681 and P-696/P-697/P-723. The [previous graph contract](https://github.com/complyue/cod-project/blob/ecf1fbf43fa1e299a985b7f58d07746a52be8ea7/applications/cod-booter/docs/ModuleGraph.md#module-index-and-visit-policy) used path handles and lexical backing slots. Acceptance includes canonical visit reuse, exact quoted bytes after source close, and formatting from the matching source after an edit.
+
 ## 2026-12-01 — Booter graph and StringTable limits
 
 <a id="h-booter-graph-capacity-20261201"></a>
