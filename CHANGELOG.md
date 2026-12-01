@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-01 — Rationale for coarse-grained lexical backing
+
+<a id="h-lexical-backing-rationale-20261201"></a>
+**H-LEXICAL-BACKING-RATIONALE-20261201.** Revisiting [H-434](#h-434) and [H-435](#h-435) in a side conversation, the project user identified a likely additional motivation for owner-level backing. The current linked list of individually allocated extents groups their lifetime under one owner while retaining small native allocations and individual frees. Coarse-grained backing aims to reduce allocator traffic and fragmentation and provides contiguous space within which a same-owner Reuse manager can fit allocations and combine adjacent surrendered extents. This is a rationale to investigate, with no measured benefit claimed. The user does not expect compaction or relocation of individual live objects to be in scope. [D-28's owner identity and backing growth](design/RegionalAndLexicalStorageRefactor.md#growth-transfer-and-failure) and [D-14's same-owner reuse constraints](design/RegionalOwnership.md#fitting-and-reusing-storage) continue. Backing layout and operating-system mechanism remain implementation questions.
+
 ## 2026-12-01 — Functional acceptance and workload tuning for opt-in Reuse
 
 <a id="h-reuse-functional-acceptance-20261201"></a>
