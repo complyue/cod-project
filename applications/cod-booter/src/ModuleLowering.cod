@@ -9,7 +9,7 @@ using "./AggregateObjectPlan.cod" {
         ProjectBitsField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField
     }
 };
-using "./OperandChecking.cod" unsigned_conversion_extent;
+using "./OperandChecking.cod" { unsigned_conversion_extent, scalar_representation };
 using "./OperandChecking.cod" IntegerConversion { NoIntegerCheck };
 using "./OperandChecking.cod" { generic_member_loan, source_sum_target, independent_sum_bits, source_array_loan, source_product_loan, independent_product_bits, received_product, received_sum };
 using "./OperandChecking.cod" OwnerRequirement { ManagedAllocator, LexicalAllocator };
@@ -1621,7 +1621,7 @@ func lower_binary(nodes:const ExprNodes in N, names:const NameBindings in B, lin
         return;
     } else {};
     lower_arithmetic(code, plan, state, slot(at), slot(left), slot(right),
-                     native_arithmetic(operands.arithmetic, facts[at].kind), operands.operator_at);
+                     native_arithmetic(operands.arithmetic, scalar_representation(facts, at)), operands.operator_at);
     return
 }
 
@@ -3262,13 +3262,14 @@ func lower_assertion(nodes:const ExprNodes in N, names:const NameBindings in B, 
         };
         return
     };
-    if (facts[at].kind == scalar_u8() || facts[at].kind == scalar_u32() || facts[at].kind == scalar_u64()) {
+    val representation <- scalar_representation(facts, at);
+    if (representation == scalar_u8() || representation == scalar_u32() || representation == scalar_u64()) {
         lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
         if (!state.live) return;
         if (facts[at].integer_conversion != NoIntegerCheck) {
             val limit <- new_slot(plan);
             val exact <- new_slot(plan);
-            emit(code, plan, word_constant(), limit, unsigned_conversion_extent(facts[at].kind));
+            emit(code, plan, word_constant(), limit, unsigned_conversion_extent(representation));
             command(code, plan, compare_words(), exact, slot(operand), limit, less_words());
             guard_word(code, plan, state, exact, true, inexact_identity(), colon)
         };

@@ -14,6 +14,7 @@ using "./ModuleExportStorage.cod" {
 using "./GenericTypes.cod" { Products, TypeKeys, TypeKey, MemberFields, TypeCategory { UnknownType, BitsNominal, ScalarType }, matches_member_application };
 using "./NameResolution.cod" { source_aggregate_formal, source_call_scalar, source_place_scalar };
 using "./NameResolution.cod" { named_region_schema, owned_region_binding, unsupported_named_region };
+using "./NameResolution.cod" { brand_type, numeric_brand_type, opaque_brand_type };
 using "./NativeDeclarations.cod" {
     checked_source_array_call, published_sum_array, prepared_text_writer, prepared_formatting_method, independent_formal_type,
 };
@@ -140,7 +141,8 @@ using "./DeclarationDemand.cod" { DeclarationDemands, needs_body_check, needs_si
 using "./NativeDeclarations.cod" SuppliedView { ObjectHandleSymbolRead, ObjectHandleSymbolInstallation };
 using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, ConstantEnumAssertion, ValueEnumAssertion, ConstantNumericAssertion, UnsignedValueAssertion };
 using "./AggregateSchemas.cod" AggregateFacts;
-using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, describe_type, lexical_builder_conforms };
+using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, describe_type, lexical_builder_conforms,
+    selected_brand_kind, brand_backing };
 using "./CaseSchemas.cod" {
     ConstructorCaseFacts, prepare_imported_indexed_loan,
     ConstructorCaseFact { IndexedCaseSubject, DirectCaseSubject, ValueCaseSubject, FieldLoanCaseSubject, ReceiptCaseSubject, CaseSumFormal,
@@ -205,6 +207,8 @@ export data OperandFact {
     array_scalar:UInt8,
     array_element_module:UInt64,
     array_element_identity:UInt64,
+    array_index_module:UInt64,
+    array_index_identity:UInt64,
     loans_array_slot:bool,
     array_slot:UInt64,
     aliases_array_slot:bool,
@@ -229,7 +233,7 @@ export data OperandFact {
     case_may_be_absent:UInt8,
     constant_value:UInt8,
     range_shape:LiteralRange,
-    enum_backing:UInt8,
+    scalar_backing:UInt8,
     value_bits:UInt64,
     case_excluded_at:UInt64,
     case_exclusion_member:UInt64,
@@ -320,7 +324,12 @@ func nul_absent() -> UInt8 { return 1:UInt8; }
 func nul_present() -> UInt8 { return 2:UInt8; }
 func static_text_owner() -> UInt64 { return no_node() - 1:UInt64; }
 export func scalar_kind(kind:UInt8) -> bool {
-    return kind == scalar_bool() || kind == scalar_enum() || unsigned_rank(kind) != 0:UInt8
+    return kind == scalar_bool() || kind == scalar_enum() || brand_type(kind) || unsigned_rank(kind) != 0:UInt8
+}
+
+export func scalar_representation(facts:const OperandFacts in F, at:UInt64) -> UInt8 where {const owner F} {
+    val kind <- facts[at].kind;
+    return if (brand_type(kind)) { declared_scalar(facts[at].scalar_backing) } else { kind }
 }
 
 func unsigned_rank(kind:UInt8) -> UInt8 {
@@ -417,7 +426,7 @@ func set_fact(facts:OperandFacts in F, at:UInt64, kind:UInt8, reception:UInt8,
     facts[at].reservation <- no_node();
     facts[at].checked_exception <- checked_exception;
     facts[at].identity_module <- 0:UInt64;
-    facts[at].enum_backing <- 0:UInt8;
+    facts[at].scalar_backing <- 0:UInt8;
     facts[at].loans_local_handle <- false;
     facts[at].loans_scoped_aggregate <- false;
     facts[at].case_receipt <- no_node();
@@ -427,6 +436,8 @@ func set_fact(facts:OperandFacts in F, at:UInt64, kind:UInt8, reception:UInt8,
     facts[at].array_scalar <- 0:UInt8;
     facts[at].array_element_module <- 0:UInt64;
     facts[at].array_element_identity <- no_node();
+    facts[at].array_index_module <- 0:UInt64;
+    facts[at].array_index_identity <- no_node();
     facts[at].loans_array_slot <- false;
     facts[at].array_slot <- no_node();
     facts[at].aliases_array_slot <- false;
@@ -448,11 +459,14 @@ func copy_fact(facts:OperandFacts in F, destination:UInt64, source:UInt64) -> vo
     set_fact(facts, destination, facts[source].kind, facts[source].reception, facts[source].owner,
              facts[source].identity, facts[source].checked_exception);
     facts[destination].identity_module <- facts[source].identity_module;
+    facts[destination].scalar_backing <- facts[source].scalar_backing;
     facts[destination].array_scalar <- facts[source].array_scalar;
     facts[destination].byte_place <- facts[source].byte_place;
     facts[destination].c_record_storage <- facts[source].c_record_storage;
     facts[destination].array_element_module <- facts[source].array_element_module;
     facts[destination].array_element_identity <- facts[source].array_element_identity;
+    facts[destination].array_index_module <- facts[source].array_index_module;
+    facts[destination].array_index_identity <- facts[source].array_index_identity;
     facts[destination].case_receipt <- facts[source].case_receipt;
     facts[destination].reservation <- facts[source].reservation;
     facts[destination].target_readonly <- facts[source].target_readonly;
@@ -494,7 +508,8 @@ func compatible_operand_nominal(facts:const OperandFacts in F, operand:UInt64, k
     module:UInt64) -> bool
     where {const owner F} {
     return facts[operand].kind != kind ||
-        (kind != scalar_enum() && kind != product_kind() && kind != source_builder_loan() && kind != source_array_loan()) ||
+        (kind != scalar_enum() && !brand_type(kind) && kind != product_kind() &&
+         kind != source_builder_loan() && kind != source_array_loan()) ||
         (facts[operand].identity == identity && facts[operand].identity_module == module);
 }
 
@@ -507,7 +522,7 @@ func same_operand_type(facts:const OperandFacts in F, left:UInt64, right:UInt64)
 func supplies_enum_backing(facts:const OperandFacts in F, operand:UInt64, expected:UInt8) -> bool
     where {const owner F} {
     return expected != 0:UInt8 && facts[operand].kind == scalar_enum() &&
-        declared_scalar(facts[operand].enum_backing) == expected
+        declared_scalar(facts[operand].scalar_backing) == expected
 }
 
 # Consume an independent copy of the code. The original nominal type and
@@ -544,6 +559,7 @@ export func declared_scalar(binding:UInt8) -> UInt8 {
     if (binding == builtin_u32()) return scalar_u32();
     if (binding == builtin_bool()) return scalar_bool();
     if (binding == enum_type()) return scalar_enum();
+    if (brand_type(binding)) return binding;
     return 0:UInt8;
 }
 
@@ -766,6 +782,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, fac
                     ArraySlotFormal {
                         val owner <- owner_site, val module <- type_module, val type <- type_identity,
                         val aliases_slot <- slot, val element <-, val element_module <-, val element_identity <-, val c_record <-,
+                        val index_module <-, val index_identity <-,
                     } -> {
                         if (owner != owner_site || module != facts[formal].identity_module ||
                             type != facts[formal].identity || slot != aliases_slot ||
@@ -774,6 +791,8 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, fac
                         if (c_record && (element != ProductArrayElement || element_identity == no_node() ||
                             (element_module == 0:UInt64 && element_identity >= used))) return unproved_operand();
                         facts[formal].array_scalar <- slot_scalar_kind(element);
+                        facts[formal].array_index_module <- index_module;
+                        facts[formal].array_index_identity <- index_identity;
                         facts[formal].c_record_storage <- !source_only && c_record;
                         if (!c_record || !source_only) {
                             facts[formal].array_element_module <- element_module;
@@ -809,6 +828,14 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, fac
     if (form != ValueFormal && form != ExplicitValueFormal && form != ReferenceFormal &&
         form != PointerFormal) return unproved_operand();
     val declared <- names[annotation].kind;
+    val brand <- selected_brand_kind(names, selected, annotation);
+    if (brand != 0:UInt8) {
+        if (form != ValueFormal && form != ExplicitValueFormal) return unproved_operand();
+        set_fact(facts, formal, brand, local_place(), definition, type_identity(names, selected, annotation), 0:UInt8);
+        facts[formal].identity_module <- type_module(names, selected, annotation, 0:UInt64);
+        facts[formal].target_readonly <- readonly;
+        return 0:UInt8
+    };
     if (source_only || form == ValueFormal || form == ExplicitValueFormal) {
         val choice <- imported_enum_selection(names, selected, annotation);
         if (choice != no_node()) {
@@ -889,6 +916,7 @@ func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBinding
     val annotation <- no_node();
     val kind <- 0:UInt8;
     val choice <- no_node();
+    val brand <- 0:UInt8;
     ref signature = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
     };
@@ -899,41 +927,48 @@ func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBinding
         shape <- inspect_signature(nodes, revision, used, clause, signature);
         annotation <- signature.annotation;
         if (shape == ValueResultClause) {
-            if (names[annotation].kind == builtin_void()) {
-                only_void(facts, definition);
+            brand <- selected_brand_kind(names, selected, annotation);
+            if (brand != 0:UInt8) {
+                set_fact(facts, definition, brand, independent_value(), no_node(),
+                    type_identity(names, selected, annotation), 0:UInt8);
+                (facts[definition].identity_module <- type_module(names, selected, annotation, 0:UInt64)):void
             } else {
-                if (names[annotation].kind == ordinary_selection() &&
-                    selected[names[annotation].declaration].kind == enum_export()) {
-                    kind <- scalar_enum();
-                    choice <- names[annotation].declaration;
-                    set_fact(facts, definition, kind, independent_value(), no_node(),
-                        selected[choice].identity, 0:UInt8);
-                    (facts[definition].identity_module <- selected[choice].origin_module):void
+                if (names[annotation].kind == builtin_void()) {
+                    only_void(facts, definition);
                 } else {
-                    kind <- declared_scalar(names[annotation].kind);
-                    if (kind != 0:UInt8) {
+                    if (names[annotation].kind == ordinary_selection() &&
+                        selected[names[annotation].declaration].kind == enum_export()) {
+                        kind <- scalar_enum();
+                        choice <- names[annotation].declaration;
                         set_fact(facts, definition, kind, independent_value(), no_node(),
-                            nominal_identity(names, annotation), 0:UInt8)
+                            selected[choice].identity, 0:UInt8);
+                        (facts[definition].identity_module <- selected[choice].origin_module):void
                     } else {
-                        if (definition < intrinsic (len)(cases)) {
-                            case cases[definition] of {
-                                SumValueResult { val type <- value_type, } -> {
-                                    kind <- independent_sum_bits();
-                                    set_fact(facts, definition, kind, independent_value(),
-                                        no_node(), type.identity, 0:UInt8);
-                                    (facts[definition].identity_module <- type.defining_module):void
-                                };
-                                _ -> {}
-                            }
+                        kind <- declared_scalar(names[annotation].kind);
+                        if (kind != 0:UInt8) {
+                            set_fact(facts, definition, kind, independent_value(), no_node(),
+                                nominal_identity(names, annotation), 0:UInt8)
+                        } else {
+                            if (definition < intrinsic (len)(cases)) {
+                                case cases[definition] of {
+                                    SumValueResult { val type <- value_type, } -> {
+                                        kind <- independent_sum_bits();
+                                        set_fact(facts, definition, kind, independent_value(),
+                                            no_node(), type.identity, 0:UInt8);
+                                        (facts[definition].identity_module <- type.defining_module):void
+                                    };
+                                    _ -> {}
+                                }
+                            };
                         };
-                    };
-                    if (kind == 0:UInt8) {
-                        report.node <- annotation;
-                        report.diagnostic <- unproved_result_contract();
-                        return
+                        if (kind == 0:UInt8) {
+                            report.node <- annotation;
+                            report.diagnostic <- unproved_result_contract();
+                            return
+                        }
                     }
-                }
-            };
+                };
+            }
         };
         if (shape == OwningRegionResultClause) {
             if (definition >= intrinsic (len)(cases)) {
@@ -1145,6 +1180,12 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
     val identity <- if (type_name == no_node()) { (facts[initializer].identity) } else { nominal_identity(names, type_name) };
     val module <- if (type_name == no_node()) { (facts[initializer].identity_module) } else { 0:UInt64 };
     if (type_name != no_node() && (value_binding || (source_only && local.mode == ReferenceLocal))) {
+        val brand <- selected_brand_kind(names, selected, type_name);
+        if (brand != 0:UInt8) {
+            declared_kind <- brand;
+            identity <- type_identity(names, selected, type_name);
+            (module <- type_module(names, selected, type_name, 0:UInt64)):void
+        };
         val choice <- imported_enum_selection(names, selected, type_name);
         if (choice != no_node()) {
             declared_kind <- scalar_enum();
@@ -1178,10 +1219,12 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
     } else {};
     if (value_binding) {
         val value_kind <- if (declared_kind == 0:UInt8) { (facts[initializer].kind) } else { declared_kind };
+        if (brand_type(value_kind) &&
+            !compatible_operand_nominal(facts, initializer, value_kind, identity, module)) return wrong_operand_type();
         if (reserves_storage(nodes, revision, used, initializer)) {
             if (facts[initializer].kind != value_kind) return wrong_operand_type();
             set_fact(facts, at, value_kind, local_place(), names[at].scope, identity, 0:UInt8);
-            if (value_kind == scalar_enum()) { (facts[at].identity_module <- module):void };
+            if (value_kind == scalar_enum() || brand_type(value_kind)) { (facts[at].identity_module <- module):void };
             facts[at].target_readonly <- readonly;
             facts[at].reservation <- initializer;
             return 0:UInt8;
@@ -1189,7 +1232,7 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
         val diagnostic <- require_value_bits(nodes, facts, initializer, value_kind);
         if (diagnostic != 0:UInt8) return diagnostic;
         set_fact(facts, at, value_kind, local_place(), names[at].scope, identity, 0:UInt8);
-        if (value_kind == scalar_enum()) { (facts[at].identity_module <- module):void };
+        if (value_kind == scalar_enum() || brand_type(value_kind)) { (facts[at].identity_module <- module):void };
         facts[at].target_readonly <- readonly;
         return 0:UInt8;
     } else {};
@@ -2713,6 +2756,7 @@ func fixed_value_clauses(nodes:const ExprNodes in N, signature:UInt64, used:UInt
 func admitted_value_type(names:const NameBindings in B, selected:const SelectedExports in E,
     annotation:UInt64, used:UInt64) -> bool where {const owner B, const owner E} {
     return annotation < used && (declared_scalar(names[annotation].kind) != 0:UInt8 ||
+        selected_brand_kind(names, selected, annotation) != 0:UInt8 ||
         imported_enum_selection(names, selected, annotation) != no_node())
 }
 
@@ -2907,7 +2951,7 @@ func value_applicability(nodes:const ExprNodes in N, links:const NameWork in L, 
             # could matter to selection but is outside this executable slice.
             if (!widens_unsigned(facts[actual].kind, facts[formal].kind) &&
                 facts[actual].kind != never_result() &&
-                !(facts[actual].kind == scalar_enum() && facts[actual].enum_backing == 0:UInt8 &&
+                !(facts[actual].kind == scalar_enum() && facts[actual].scalar_backing == 0:UInt8 &&
                   unsigned_rank(facts[formal].kind) != 0:UInt8))
                 return (InapplicableValue:ValueApplicability);
             (unrepresented <- true):void
@@ -5288,7 +5332,7 @@ export func prepare_imported_calls(nodes:const ExprNodes in N, names:const NameB
     return true
 }
 
-func native_scalar(kind:UInt8) -> bool { return scalar_kind(kind) && kind != scalar_enum(); }
+func native_scalar(kind:UInt8) -> bool { return scalar_kind(kind) && kind != scalar_enum() && !brand_type(kind); }
 
 func first_owner_parameter(links:const NameWork in L, facts:const OperandFacts in F,
                            first:UInt64, owner_site:UInt64, limit:UInt64) -> UInt64
@@ -5842,6 +5886,7 @@ func set_result(facts:OperandFacts in F, at:UInt64, kind:UInt8) -> void where {o
 func set_bits_result(facts:OperandFacts in F, at:UInt64, value:UInt64) -> void where {owner F} {
     set_fact(facts, at, facts[value].kind, independent_value(), no_node(), facts[value].identity, 0:UInt8);
     facts[at].identity_module <- facts[value].identity_module;
+    facts[at].scalar_backing <- facts[value].scalar_backing;
     return
 }
 
@@ -6874,6 +6919,11 @@ func check_group(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
     return 0:UInt8;
 }
 
+func numeric_rank(facts:const OperandFacts in F, at:UInt64) -> UInt8 where {const owner F} {
+    return if (facts[at].kind == opaque_brand_type()) { 0:UInt8 }
+    else { unsigned_rank(scalar_representation(facts, at)) }
+}
+
 func check_numeric_expression(
     nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64, binary:const BinarySites in B
 ) -> UInt8 where {const owner N, owner F, const owner B} {
@@ -6881,8 +6931,8 @@ func check_numeric_expression(
     val right <- binary.right_operand;
     val left_kind <- facts[left].kind;
     val right_kind <- facts[right].kind;
-    val left_rank <- unsigned_rank(left_kind);
-    val right_rank <- unsigned_rank(right_kind);
+    val left_rank <- numeric_rank(facts, left);
+    val right_rank <- numeric_rank(facts, right);
     val diagnostic <- if (left_kind == never_result()) { 0:UInt8 } else {
         require_typed_bits(nodes, facts, left, if (left_rank != 0:UInt8) { left_kind } else { scalar_u64() })
     };
@@ -6895,6 +6945,15 @@ func check_numeric_expression(
     if (left_kind == never_result() || right_kind == never_result()) {
         set_result(facts, at, never_result())
     } else {
+        val left_brand <- left_kind == numeric_brand_type();
+        val right_brand <- right_kind == numeric_brand_type();
+        if (left_brand && right_brand && !same_operand_type(facts, left, right)) return wrong_operand_type();
+        if (left_brand || right_brand) {
+            if ((left_brand && left_rank < right_rank) || (right_brand && right_rank < left_rank))
+                return wrong_operand_type();
+            set_bits_result(facts, at, if (left_brand) { left } else { right });
+            return 0:UInt8
+        };
         # The destination can widen the completed value. The operands
         # determine the width at which arithmetic must succeed.
         set_result(facts, at, if (left_rank >= right_rank) { left_kind } else { right_kind })
@@ -6909,7 +6968,9 @@ func check_comparison(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UI
     val equality <- binary.relation == Equal || binary.relation == Unequal;
     val left_kind <- facts[left].kind;
     val right_kind <- facts[right].kind;
-    if (unsigned_rank(left_kind) != 0:UInt8 && unsigned_rank(right_kind) != 0:UInt8) {
+    if (numeric_rank(facts, left) != 0:UInt8 && numeric_rank(facts, right) != 0:UInt8) {
+        if (left_kind == numeric_brand_type() && right_kind == numeric_brand_type() &&
+            !same_operand_type(facts, left, right)) return wrong_operand_type();
         val issue <- require_typed_bits(nodes, facts, left, left_kind);
         if (issue != 0:UInt8) return issue;
         issue <- require_typed_bits(nodes, facts, right, right_kind);
@@ -6917,6 +6978,7 @@ func check_comparison(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UI
         set_result(facts, at, scalar_bool());
         return 0:UInt8
     }
+    if (brand_type(left_kind) || brand_type(right_kind)) return wrong_operand_type();
     val byte_order <-
         (left_kind == scalar_u8() && (right_kind == scalar_u8() || supplies_enum_backing(facts, right, scalar_u8()))) ||
         (right_kind == scalar_u8() && supplies_enum_backing(facts, left, scalar_u8()));
@@ -7004,8 +7066,10 @@ func check_bound_assertion(nodes:const ExprNodes in N, links:const NameWork in L
     val mode <- links[at].type_selection;
     if (mode == ConstantNumericAssertion) {
         val kind <- declared_scalar(links[at].value_kind);
-        if (kind == 0:UInt8) return unsupported_narrow_execution();
-        set_result(facts, at, kind);
+        if (kind == 0:UInt8 || (brand_type(kind) && declared_scalar(links[at].scalar_backing) == 0:UInt8))
+            return unsupported_narrow_execution();
+        set_fact(facts, at, kind, independent_value(), no_node(), links[at].value_identity, 0:UInt8);
+        facts[at].identity_module <- links[at].value_module;
         facts[at].constant_value <- 1:UInt8;
         facts[at].value_bits <- links[at].enum_code;
         return 0:UInt8
@@ -7024,13 +7088,21 @@ func check_bound_assertion(nodes:const ExprNodes in N, links:const NameWork in L
             return 0:UInt8
         };
         val target <- declared_scalar(links[at].value_kind);
-        if (unsigned_rank(source) == 0:UInt8 || unsigned_rank(target) == 0:UInt8)
+        val source_backing <- scalar_representation(facts, operand);
+        val target_backing <- declared_scalar(links[at].scalar_backing);
+        if (brand_type(source) && brand_type(target) &&
+            (source != target || !compatible_operand_nominal(facts, operand, target,
+                links[at].value_identity, links[at].value_module))) return wrong_operand_type();
+        if ((source == opaque_brand_type() || target == opaque_brand_type()) && source_backing != target_backing)
+            return wrong_operand_type();
+        if (unsigned_rank(source_backing) == 0:UInt8 || unsigned_rank(target_backing) == 0:UInt8)
             return unsupported_scalar_assertion();
         val conversion_problem <- require_typed_bits(nodes, facts, operand, source);
         if (conversion_problem != 0:UInt8) return conversion_problem;
-        set_result(facts, at, target);
-        if (unsigned_rank(source) > unsigned_rank(target)) {
-            val limit <- unsigned_conversion_extent(target);
+        set_fact(facts, at, target, independent_value(), no_node(), links[at].value_identity, 0:UInt8);
+        facts[at].identity_module <- links[at].value_module;
+        if (unsigned_rank(source_backing) > unsigned_rank(target_backing)) {
+            val limit <- unsigned_conversion_extent(target_backing);
             if (facts[operand].constant_value != 0:UInt8) {
                 if (facts[operand].value_bits >= limit) {
                     (facts[at].integer_conversion <- (InexactInteger:IntegerConversion)):void
@@ -7063,11 +7135,14 @@ func check_ordinary_here_array_receiver(facts:OperandFacts in F, views:const Sup
         return unproved_owner();
     return case views[offer] of {
         ArraySlotFormal { val module <- type_module, val identity <- type_identity,
-            val element <-, val element_module <-, val element_identity <-, val c_record <-, } -> {
+            val element <-, val element_module <-, val element_identity <-, val c_record <-,
+            val index_module <-, val index_identity <-, } -> {
             set_fact(facts, at, source_array_loan(), borrowed_ref(), facts[call].here_owner, identity, 0:UInt8);
             facts[at].identity_module <- module;
             facts[at].target_readonly <- 1:UInt8;
             facts[at].array_scalar <- slot_scalar_kind(element);
+            facts[at].array_index_module <- index_module;
+            facts[at].array_index_identity <- index_identity;
             facts[at].c_record_storage <- !source_only && c_record;
             if (element == EnumArrayElement || element == SumArrayElement || facts[at].c_record_storage) {
                 facts[at].array_element_module <- element_module;
@@ -7327,9 +7402,16 @@ func check_slot_array_index(nodes:const ExprNodes in N, facts:OperandFacts in F,
         return unproved_nonnull_borrow();
     val element_identity <- facts[target].array_element_identity;
     val element_kind <- facts[target].array_scalar;
-    val diagnostic <- if (element_kind == scalar_u8()) { require_bits(nodes, facts, index) } else {
-        if (element_kind != 0:UInt8) { require_typed_bits(nodes, facts, index, scalar_u64()) }
-        else { require_widening_u64(nodes, facts, index) }
+    val domain <- facts[target].array_index_identity;
+    val diagnostic <- if (domain != no_node()) {
+        if (!compatible_operand_nominal(facts, index, numeric_brand_type(), domain, facts[target].array_index_module))
+            return wrong_operand_type();
+        require_typed_bits(nodes, facts, index, numeric_brand_type())
+    } else {
+        if (element_kind == scalar_u8()) { require_bits(nodes, facts, index) } else {
+            if (element_kind != 0:UInt8) { require_typed_bits(nodes, facts, index, scalar_u64()) }
+            else { require_widening_u64(nodes, facts, index) }
+        }
     };
     if (diagnostic != 0:UInt8) return diagnostic;
     if (destination) {
@@ -8835,6 +8917,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 val requested <-, val placement <-, val length <-, val fill <-, val owner_site <-,
                 val module <- type_module, val identity <- type_identity, val element <-,
                 val element_module <-, val declared_element <- element_identity, val c_record <-,
+                val index_module <-, val index_identity <-,
             } -> {
                 if (element == ProductArrayElement) {
                     if (declared_element == no_node() || (element_module == 0:UInt64 && declared_element >= used))
@@ -8845,6 +8928,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 };
                 array_problem <- check_prepared_array_construction(nodes, names, selected, facts, at, used, revision,
                     requested, placement, length, fill, owner_site, module, identity, element, element_module, declared_element);
+                if (array_problem == 0:UInt8 && facts[at].kind == source_array_loan()) {
+                    facts[at].array_index_module <- index_module;
+                    (facts[at].array_index_identity <- index_identity):void
+                };
                 if (!source_only && array_problem == 0:UInt8 && facts[at].allocation_owner != no_node()) {
                     facts[at].c_record_storage <- c_record;
                     if (c_record) {
@@ -9427,19 +9514,24 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     return 0:UInt8;
 }
 
-func complete_enum_backing(links:const NameWork in L, interfaces:const ModuleInterfaces in I,
+func complete_nominal_scalar_backing(links:const NameWork in L, interfaces:const ModuleInterfaces in I,
                            published:UInt64, facts:OperandFacts in F, at:UInt64, used:UInt64) -> void
     where {const owner L, const owner I, owner F} {
-    if (facts[at].kind != scalar_enum()) return;
+    val kind <- facts[at].kind;
+    if (kind != scalar_enum() && !brand_type(kind)) return;
     val identity <- facts[at].identity;
     val module <- facts[at].identity_module;
+    if (brand_type(kind)) {
+        (facts[at].scalar_backing <- brand_backing(links, interfaces, published, kind, module, identity)):void;
+        return
+    };
     if (module == 0:UInt64) {
-        if (identity < used) { (facts[at].enum_backing <- links[identity].scalar_backing):void };
+        if (identity < used) { (facts[at].scalar_backing <- links[identity].scalar_backing):void };
         return
     };
     val head <- find_interface(interfaces, published, module, identity);
     if (head != no_node() && interfaces[head].interface_kind == enum_type()) {
-        (facts[at].enum_backing <- interfaces[head].element_kind):void
+        (facts[at].scalar_backing <- interfaces[head].element_kind):void
     };
 }
 
@@ -9474,7 +9566,7 @@ func check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
                     if (at < intrinsic (len)(demand)) { demand[at].callee } else { no_node() }, at, used, revision);
                 if (diagnostic != 0:UInt8) return operand_problem(report, at, diagnostic)
             };
-            complete_enum_backing(links, interfaces, published, facts, at, used);
+            complete_nominal_scalar_backing(links, interfaces, published, facts, at, used);
         };
         enclosing_case <- facts[at].case_after_subject;
         at <- if (enclosing_case != no_node() && enclosing_case < past) { enclosing_case } else { at + 1:UInt64 };

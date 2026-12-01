@@ -1,6 +1,6 @@
 using "./NameResolution.cod" TypeAssertionSelection { ConstantNumericAssertion };
 using "./NameResolution.cod" owned_region_binding;
-using "./NameResolution.cod" brand_type;
+using "./NameResolution.cod" { brand_type, numeric_brand_type };
 using "./ParserStorage.cod" BindingSyntax { InvalidBindingSyntax };
 using "./ModuleExportStorage.cod" SourceWriter;
 using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter, ProductWriter, AggregateWriter, ParserWriter, ArrayInspector, WorkspaceWriter };
@@ -108,7 +108,9 @@ using "./ModuleExportStorage.cod" {
     InterfacePayload { NoInterfacePayload, DeferredTextReceiver, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedTextWriter }, constructor_type,
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate },
 };
-using "./DeclarationTypes.cod" { DeclaredType, describe_type, type_module, type_identity, interior_nul_in_c_string, local_sum_constructor, SumConstructorPosition };
+using "./DeclarationTypes.cod" { DeclaredType, describe_type, type_module, type_identity, interior_nul_in_c_string,
+    local_sum_constructor, SumConstructorPosition, selected_brand_kind, brand_backing };
+using "./ModuleExportStorage.cod" InterfacePayload { BrandedArrayIndex };
 using "./ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind, CheckedFunction,
     CheckedProcedure };
 using "./ExceptionTypes.cod" { ExceptionType, resolve_exception_type };
@@ -368,10 +370,10 @@ func check_nominal_parent(nodes:const ExprNodes in N, names:const NameBindings i
 }
 
 func check_type_declaration(nodes:const ExprNodes in N, names:const NameBindings in B,
-                            selected:const SelectedExports in E, interfaces:const ModuleInterfaces in I,
+                            selected:const SelectedExports in E, work:const NameWork in W, interfaces:const ModuleInterfaces in I,
                             interface_used:UInt64, facts:const AggregateFacts in F, form:UInt64, used:UInt64, revision:UInt64,
                             report:NativeDeclarationResult in R) -> DeclarationSyntax
-    where {const owner N, const owner B, const owner E, const owner I, const owner F, owner R} {
+    where {const owner N, const owner B, const owner E, const owner W, const owner I, const owner F, owner R} {
     ref declaration = make DeclarationSites {
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
@@ -396,6 +398,11 @@ func check_type_declaration(nodes:const ExprNodes in N, names:const NameBindings
     };
     if (shape == ArrayTypeDeclaration) {
         val index <- names[declaration.index_type].kind;
+        if (selected_brand_kind(names, selected, declaration.index_type) == numeric_brand_type()) {
+            (index <- brand_backing(work, interfaces, interface_used, numeric_brand_type(),
+                type_module(names, selected, declaration.index_type, 0:UInt64),
+                type_identity(names, selected, declaration.index_type))):void
+        };
         val element <- declaration.value_type;
         val element_kind <- names[element].kind;
         val integral <- index == builtin_u8() || index == builtin_u32() || index == builtin_u64() || index == builtin_i64();
@@ -1523,6 +1530,11 @@ export data ArraySlotType {
     element_identity:UInt64,
 }
 
+data ArrayIndexDomain {
+    defining_module:UInt64,
+    identity:UInt64,
+}
+
 export enum ArraySlotElement:UInt8 {
     ByteArrayElement, SumArrayElement, UInt64ArrayElement, ProductArrayElement, BoolArrayElement, EnumArrayElement,
 }
@@ -1570,14 +1582,15 @@ export data SuppliedView =
     ReadonlyByteRead { array_site:UInt64, index:UInt64, formal:UInt64, owner_site:UInt64,
         type_module:UInt64, type_identity:UInt64, } |
     ArraySlotFormal { owner_site:UInt64, type_module:UInt64, type_identity:UInt64, slot:bool,
-        element:ArraySlotElement, element_module:UInt64, element_identity:UInt64, c_record:bool, } |
+        element:ArraySlotElement, element_module:UInt64, element_identity:UInt64, c_record:bool,
+        index_module:UInt64, index_identity:UInt64, } |
     CheckedArraySlotBody { failures:ByteArrayFailures, } |
     CheckedImportedArraySlotCall { failures:ByteArrayFailures, } |
     IndexedArrayDestination { assignment:UInt64, target:UInt64, index:UInt64, } |
     IndexedArraySource { assignment:UInt64, target:UInt64, index:UInt64, } |
     PreparedArrayConstruction { requested:UInt64, placement:UInt64, length:UInt64, fill:UInt64,
         owner_site:UInt64, type_module:UInt64, type_identity:UInt64, element:ArraySlotElement,
-        element_module:UInt64, element_identity:UInt64, c_record:bool, } |
+        element_module:UInt64, element_identity:UInt64, c_record:bool, index_module:UInt64, index_identity:UInt64, } |
     EmptySumArrayFill { construction:UInt64, sum:UInt64, arm:UInt64, } |
     PreparedByteFunction { enum_result:bool, completion:ArrayReadCompletion, } |
     PreparedScalarLiteral { kind:UInt8, } |
@@ -1957,6 +1970,57 @@ func describe_slot_array(nodes:const ExprNodes in N, names:const NameBindings in
     return (element.kind)
 }
 
+func describe_branded_scalar_array(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, contracts:const ModuleInterfaces in C, published:UInt64,
+    work:const NameWork in W, marker:UInt64, used:UInt64, revision:UInt64,
+    proof:ArraySlotType in F, index:ArrayIndexDomain in F) -> UInt8
+    where {const owner N, const owner B, const owner E, const owner C, const owner W, owner F} {
+    if (marker >= used) return 0:UInt8;
+    val bound <- names[marker].declaration;
+    val module <- 0:UInt64;
+    val declaration <- bound;
+    val index_module <- 0:UInt64;
+    val index_identity <- no_node();
+    val kind <- 0:UInt8;
+    if (names[marker].kind == array_type()) {
+        ref sites = make DeclarationSites {
+            name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
+            index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
+        };
+        if (inspect_declaration(nodes, revision, used, declaration, sites) != ArrayTypeDeclaration ||
+            selected_brand_kind(names, selected, sites.index_type) != numeric_brand_type()) return 0:UInt8;
+        index_module <- type_module(names, selected, sites.index_type, 0:UInt64);
+        index_identity <- type_identity(names, selected, sites.index_type);
+        (kind <- names[sites.value_type].kind):void
+    } else {
+        if (names[marker].kind != ordinary_selection() || bound >= used ||
+            selected[bound].kind != array_export()) return 0:UInt8;
+        module <- selected[bound].origin_module;
+        declaration <- selected[bound].identity;
+        if (module == 0:UInt64) return 0:UInt8;
+        val head <- find_interface(contracts, published, module, declaration);
+        if (head == no_node() || contracts[head].interface_kind != array_type() ||
+            contracts[head].entry_count != 0:UInt64 ||
+            contracts[head].array_index_kind != numeric_brand_type()) return 0:UInt8;
+        case contracts[head].payload of {
+            BrandedArrayIndex { val origin <- defining_module, val brand <- declaration, } -> {
+                index_module <- origin;
+                (index_identity <- brand):void
+            };
+            _ -> { return 0:UInt8 }
+        };
+        (kind <- contracts[head].element_kind):void
+    };
+    val backing <- brand_backing(work, contracts, published, numeric_brand_type(), index_module, index_identity);
+    if ((backing != builtin_u8() && backing != builtin_u32() && backing != builtin_u64()) ||
+        (kind != builtin_u8() && kind != builtin_u64() && kind != builtin_bool())) return 0:UInt8;
+    proof.type_module <- module;
+    proof.type_identity <- declaration;
+    index.defining_module <- index_module;
+    index.identity <- index_identity;
+    return kind
+}
+
 func source_slot_parameter(nodes:const ExprNodes in N, work:const NameWork in W,
     definition:UInt64, member:UInt64, used:UInt64, revision:UInt64) -> bool
     where {const owner N, const owner W} {
@@ -2013,6 +2077,7 @@ func prepare_array_slot_formal(nodes:const ExprNodes in N, names:const NameBindi
     ref proof = make ArraySlotType {
         owner_site <- no_node(); type_module <- 0:UInt64; type_identity <- no_node(); element_module <- 0:UInt64; element_identity <- no_node()
     };
+    ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node() };
     if (!formal_binding_is_fixed(nodes, revision, used, at) &&
         inspect_binding(nodes, revision, used, formal.binding, binding) == TypedBinding &&
         binding.owner_name < at && names[binding.owner_name].kind == owner_binding() &&
@@ -2021,6 +2086,10 @@ func prepare_array_slot_formal(nodes:const ExprNodes in N, names:const NameBindi
         if (owner_site < used && owner_constraint_syntax(nodes, owner_site) != NotOwnerConstraint) {
             val kind <- describe_slot_array(nodes, names, selected, contracts, published, aggregate,
                 binding.target_type, used, revision, proof);
+            if (kind == 0:UInt8 && !slot) {
+                (kind <- describe_branded_scalar_array(nodes, names, selected, contracts, published, work,
+                    binding.target_type, used, revision, proof, index)):void
+            };
             val c_record <- false;
             if (kind == 0:UInt8) {
                 ref element = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
@@ -2042,7 +2111,7 @@ func prepare_array_slot_formal(nodes:const ExprNodes in N, names:const NameBindi
                     owner_site <- owner_site; type_module <- proof.type_module; type_identity <- proof.type_identity;
                     slot <- slot; element <- slot_element(kind);
                     element_module <- proof.element_module; element_identity <- proof.element_identity;
-                    c_record <- c_record
+                    c_record <- c_record; index_module <- index.defining_module; index_identity <- index.identity
                 };
                 return true
             }
@@ -2163,6 +2232,11 @@ func prepare_source_array_construction(nodes:const ExprNodes in N, names:const N
     };
     val kind <- describe_slot_array(nodes, names, selected, contracts, published, aggregate,
         requested, used, revision, proof);
+    ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node() };
+    if (kind == 0:UInt8) {
+        (kind <- describe_branded_scalar_array(nodes, names, selected, contracts, published, work,
+            requested, used, revision, proof, index)):void
+    };
     val element_identity <- proof.element_identity;
     val element_module <- proof.element_module;
     if (kind == 0:UInt8) {
@@ -2204,7 +2278,9 @@ func prepare_source_array_construction(nodes:const ExprNodes in N, names:const N
         requested <- requested; placement <- placement; length <- count.item; fill <- fill.item;
         owner_site <- owner_site; type_module <- proof.type_module; type_identity <- proof.type_identity;
         element <- slot_element(kind); element_module <- element_module; element_identity <- element_identity;
-        c_record <- kind == record_type() && declared_c_layout(aggregate, contracts, published, element_module, element_identity)
+        c_record <- kind == record_type() && declared_c_layout(aggregate, contracts, published, element_module, element_identity);
+        index_module <- index.defining_module;
+        index_identity <- index.identity
     };
     return true
 }
@@ -6398,7 +6474,7 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
     };
     val shape <- InvalidDeclaration;
     for (at in 0:UInt64 .. used) {
-        shape <- check_type_declaration(nodes, names, selected, interfaces, interface_used,
+        shape <- check_type_declaration(nodes, names, selected, work, interfaces, interface_used,
             facts, at, used, revision, report);
         if (report.diagnostic != 0:UInt8) return false;
         if (rows != no_node()) {

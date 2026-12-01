@@ -31,6 +31,7 @@ using "./AggregateSchemas.cod" AggregateFacts;
 using "./ModuleExportStorage.cod" ArrayReadCompletion { NoArrayRead };
 using "./CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { CaseFieldReceipt, CaseProductField, InlineProductFormal, ArrayFieldRecordFormal, InlineProductField, BitsConstruction, BitsPlaceTransfer, IndexedAggregateDestination, IndexedAggregateLoan, ConstructedProductReference, LexicalSumReference, FreshSumInvocation, AggregateLoanInvocation, ImportedFreshSumInvocation, SumValueResult } };
 using "./CaseSchemas.cod" ConstructorCaseFact { DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField };
+using "./DeclarationTypes.cod" uses_scalar_brand;
 
 export data DeclarationDemand {
     scope:UInt64,
@@ -641,6 +642,7 @@ export func discover_declaration_demand(
                     _ -> false
                 });
             if (links[site].case_schema_prepared || aggregate_operation || selects_caught_field(fields, site) || checked_call ||
+                uses_scalar_brand(names, selected, links, site) ||
                 native_loan_requires_body(views, site) || read_acquisition_failure(views, site, failure) ||
                 inspect_named_throw(nodes, revision, used, site, construction) ||
                 case_pattern(nodes, used, site) == ReferenceCaseTarget ||
