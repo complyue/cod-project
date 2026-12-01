@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Complete independent bodies after operand rejection
+
+<a id="k-booter-independent-completion-20261201"></a>
+**K-BOOTER-INDEPENDENT-COMPLETION-20261201.** The [source checker](https://github.com/complyue/cod-project/commit/5330d392410161c4e6109b67622bbc5dd2f61b81) uses completed operand prerequisites to select independent bodies for ordinary exception construction and completion after a rejected return. Both source commands report the bad return and unrelated checked escape at their original sites. Cap one leaves work pending and cap two is complete. The two-escape case retains both completion findings in phase order. A sibling dependency shares the cap and holds its own import note. Caught and declared exceptions keep their previous treatment. A caller can still use a rejected callee's declared bound, while a deferred use through a relay leaves its missing body proof outstanding. A constructor failure retains its own finding before the independent completion error. Standalone completion-only rejection still stops at its first completion finding. [Recovery profile](applications/cod-booter/docs/ModuleGraph.md#completing-independent-bodies-after-operand-rejection)
+
+Both linked generations preserve the first finding and earlier provider pair when recovery storage or exception-field preparation fails. Healthy clients return 17/42/9, and object rejection preserves the previous object. Non-slot escaping graphs now require a [delayed local consumer](https://github.com/complyue/cod-project/commit/7134987f6d43c214eb642d647ad34549be328af2). The known deferred writer and relay retain their completion diagnostics.
+
+The default specialized seed builds the full booter. Both generations check the unchanged entry, match the earlier C provider pair and reproduce self-object SHA-256 `bd05f78bd98b301d69f9d7ec3ac02d4af34459da4921b914ec2abe2f86606bbc`. Across three serial runs of the object-built compiler, dense declarations, providers and object output peak at 73,024/73,396/96,416 KiB. The linked dense executable prints 42. The lexer peaks at 71,024/69,908 KiB in its two source modes.
+
 ## 2026-12-01 — Recover return checks through nested conditionals
 
 <a id="k-booter-nested-return-recovery-20261201"></a>
