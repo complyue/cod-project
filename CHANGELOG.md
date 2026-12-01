@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-01 — Keep native handle disposal out of CoD replay
+
+<a id="k-seed-native-only-disposal-20261201"></a>
+**K-SEED-NATIVE-ONLY-DISPOSAL-20261201.** The seed applies [H-NATIVE-HANDLE-DISPOSAL-20261130](#h-native-handle-disposal-20261130) by dropping the replay edge for implicit handle disposal. It still records explicit native constructor and callback routes. A linked loan probe keeps the callback and release trace while eliminating the spurious capture from the inner drain. On normal return and ordinary throw, explicit deferred work runs before the earlier handle's single release. The default specialized build of the unchanged booter reproduces the previous executable and provider pair, and the linked booter checks its full source through both source commands. The seed still reports its direct-deferred-call limit at `defer init()()`.
+
 ## 2026-12-01 — Check bottom results after cleanup
 
 <a id="k-bottom-result-cleanup-20261201"></a>

@@ -4285,10 +4285,6 @@ class BodyExtraction {
       if (constructor.source->kind != Form::Kind::function)
         for (auto &input : replay_inputs(initializer.at))
           record_foreign_call(body_, constructor.source->kind, false, std::move(input));
-      // Release reentry occurs in the owning drain, not at acquisition.
-      if (initializer.kind == Kind::make_owned_handle)
-        for (const auto &path : replay_paths_)
-          body_.foreign_calls.push_back({false, {{}, {}, nullptr, true, false, {}, path.guard}});
       return op;
     }
 
