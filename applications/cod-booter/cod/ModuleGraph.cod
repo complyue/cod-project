@@ -143,7 +143,8 @@ using "./OperandChecking.cod" {
 };
 using "./CompletionChecking.cod" {
     CompletionSite, CompletionSites, CompletionCheckResult, CompletionRecovery, CompletionRecoverySite,
-    CompletionRecoverySites, recovery_body_available, check_module_completion, first_unresolved_source_handler
+    CompletionRecoverySites, recovery_body_available,
+    check_module_completion, first_unresolved_source_handler
 };
 using "./ExceptionPayload.cod" {
     CaughtFieldUses, CaughtFieldUse { NoCaughtField }, first_caught_field, prepare_caught_fields
@@ -1007,10 +1008,11 @@ func locate_variadic_profile(source:const SourceBytes in S, lines:const SourceLi
     locate_source_position(source, lines, stop.past_byte, stop.past)
 }
 
-func prepare_completion_recovery(names:const NameBindings in N, facts:const OperandFacts in F,
-    demand:const DeclarationDemands in D, recovery:CompletionRecoverySites in R,
-    state:CompletionRecovery in S, operand_past:UInt64, used:UInt64)
-    -> void where {const owner N, const owner F, const owner D, owner R, owner S} {
+# Owner roots are already bound before completion starts. On a failed
+# visit this projection also groups lexical children with their supplier.
+func prepare_completion_scopes(names:const NameBindings in N, demand:const DeclarationDemands in D,
+    recovery:CompletionRecoverySites in R, state:CompletionRecovery in S, used:UInt64)
+    -> void where {const owner N, const owner D, owner R, owner S} {
     val at <- no_node();
     val scope <- no_node();
     val body <- no_node();
@@ -1024,6 +1026,21 @@ func prepare_completion_recovery(names:const NameBindings in N, facts:const Oper
             if (body == no_node()) { (state.outstanding <- true):void }
         }
     };
+}
+
+proc reserve_completion_recovery(ref var rows:CompletionRecoverySites in H, used:UInt64)
+    -> void where {owner H} {
+    rows = make CompletionRecoverySites(used, make CompletionRecoverySite {
+        body <- no_node(); unavailable <- false; diagnostic <- 0:UInt8; construction <- false; deferred_checks <- false
+    }) in H
+}
+
+func prepare_completion_recovery(names:const NameBindings in N, facts:const OperandFacts in F,
+    demand:const DeclarationDemands in D, recovery:CompletionRecoverySites in R,
+    state:CompletionRecovery in S, operand_past:UInt64, used:UInt64)
+    -> void where {const owner N, const owner F, const owner D, owner R, owner S} {
+    prepare_completion_scopes(names, demand, recovery, state, used);
+    val body <- no_node();
     for (site in 0:UInt64 .. used) {
         if (facts[site].kind == rejected_return_result()) {
             body <- recovery[site].body;
@@ -1049,13 +1066,6 @@ func prepare_completion_recovery(names:const NameBindings in N, facts:const Oper
     }
 }
 
-proc reserve_completion_recovery(ref var rows:CompletionRecoverySites in H, used:UInt64)
-    -> void where {owner H} {
-    rows = make CompletionRecoverySites(used, make CompletionRecoverySite {
-        body <- no_node(); unavailable <- false; diagnostic <- 0:UInt8; construction <- false; deferred_checks <- false
-    }) in H
-}
-
 func retain_construction_rejection(recovery:CompletionRecoverySites in H, state:CompletionRecovery in H,
     site:UInt64, diagnostic:UInt8) -> void where {owner H} {
     val body <- recovery[site].body;
@@ -1063,15 +1073,17 @@ func retain_construction_rejection(recovery:CompletionRecoverySites in H, state:
     recovery[site].construction <- true;
     recovery[body].unavailable <- true;
     state.remaining <- state.remaining - 1:UInt64;
+    state.findings <- state.findings + 1:UInt64;
     (state.outstanding <- true):void
 }
 
 func retain_last_completion_rejection(recovery:CompletionRecoverySites in H,
-    read:const CompletionCheckResult in R, used:UInt64)
+    state:CompletionRecovery in H, read:const CompletionCheckResult in R, used:UInt64)
     -> void where {owner H, const owner R} {
     val site <- read.node;
     if (site < used && recovery_body_available(recovery, site)) {
-        (recovery[site].diagnostic <- read.diagnostic):void
+        recovery[site].diagnostic <- read.diagnostic;
+        (state.findings <- state.findings + 1:UInt64):void
     }
 }
 
@@ -1154,19 +1166,31 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         ref construction = make ExceptionConstructionResult { diagnostic <- 0:UInt8; node <- no_node(); };
         for (at in first .. used) {
             if (recovery_body_available(recovery, at) && inspect_named_throw(nodes, revision, used, at, syntax)) {
-                if (!operands_ready && state.remaining == 0:UInt64) {
+                if (intrinsic (len)(recovery) != 0:UInt64 && state.remaining == 0:UInt64) {
                     state.outstanding <- true;
                     return false
                 };
                 if (!check_exception_construction(source, nodes, names, work, selected, aggregate_facts,
                     spellings, spelling_used, interfaces, interface_count,
                     facts, plans, at, module, used, revision, construction)) {
-                    if (operands_ready) {
-                        binding_diagnostic(nodes, result, module_operands_failed(), construction.diagnostic,
-                            construction.node);
-                        return false
+                    if (intrinsic (len)(recovery) == 0:UInt64) {
+                        if (executable) {
+                            binding_diagnostic(nodes, result, module_operands_failed(), construction.diagnostic, construction.node);
+                            return false
+                        };
+                        try {
+                            reserve_completion_recovery(recovery, used)
+                        } catch (error:const OutOfMemoryError) {
+                            binding_diagnostic(nodes, result, module_operands_failed(), construction.diagnostic, construction.node);
+                            state.outstanding <- true;
+                            return false
+                        };
+                        prepare_completion_scopes(names, demand, recovery, state, used)
                     };
                     if (construction.node >= used || !recovery_body_available(recovery, construction.node)) {
+                        if (operands_ready && state.findings == 0:UInt64) {
+                            binding_diagnostic(nodes, result, module_operands_failed(), construction.diagnostic, construction.node)
+                        };
                         state.outstanding <- true;
                         return false
                     };
@@ -1175,19 +1199,44 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
             }
         }
     };
-    if (!operands_ready) {
-        ref completion = make CompletionCheckResult { diagnostic <- 0:UInt8; node <- no_node() };
-        if (!check_module_completion(nodes, result.frontend.tree, names, work, facts, views, demand,
-            text_outcomes, plans, sites, recovery, state, completion)) {
-            if (state.remaining != 0:UInt64) {
-                retain_last_completion_rejection(recovery, completion, used)
+    ref completion = make CompletionCheckResult { diagnostic <- 0:UInt8; node <- no_node() };
+    val events_ready <- check_module_completion(nodes, result.frontend.tree, names, work, facts, views, demand,
+        text_outcomes, plans, sites, recovery, state, completion);
+    if (!events_ready && state.resume_after < used) {
+        try {
+            reserve_completion_recovery(recovery, used)
+        } catch (error:const OutOfMemoryError) {
+            binding_diagnostic(nodes, result, module_completion_failed(), completion.diagnostic, completion.node);
+            state.outstanding <- true;
+            return false
+        };
+        prepare_completion_scopes(names, demand, recovery, state, used);
+        events_ready <- check_module_completion(nodes, result.frontend.tree, names, work, facts, views, demand,
+            text_outcomes, plans, sites, recovery, state, completion)
+    };
+    if (!events_ready) {
+        if (intrinsic (len)(recovery) != 0:UInt64) {
+            if (state.remaining != 0:UInt64 &&
+                completion.node < used && recovery_body_available(recovery, completion.node)) {
+                retain_last_completion_rejection(recovery, state, completion, used)
+            } else {
+                if (state.findings == 0:UInt64 && operands_ready) {
+                    binding_diagnostic(nodes, result, module_completion_failed(), completion.diagnostic, completion.node)
+                }
             };
+            (state.outstanding <- true):void
+        } else {
+            binding_diagnostic(nodes, result, module_completion_failed(), completion.diagnostic, completion.node)
+        };
+        return false
+    };
+    if (!operands_ready || state.findings != 0:UInt64) {
+        if (intrinsic (len)(routines) != 0:UInt64 ||
+            (result.first_scoped != no_node() && recovery_body_available(recovery, result.first_scoped))) {
             (state.outstanding <- true):void
         };
         return false
     };
-    if (!analyze_bound_declaration_completion(nodes, names, work, facts, views, demand, text_outcomes, plans, sites, result))
-        return false;
     if (!executable) {
         if (result.first_scoped != no_node()) {
             val problem <- first_unresolved_source_handler(nodes, names, sites, demand, used, revision);
@@ -1734,7 +1783,11 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         ref completion_rows = make CompletionRecoverySites(0:UInt64, make CompletionRecoverySite {
             body <- no_node(); unavailable <- false; diagnostic <- 0:UInt8; construction <- false; deferred_checks <- false
         });
-        ref completion = make CompletionRecovery { remaining <- 0:UInt64; outstanding <- false };
+        ref completion = make CompletionRecovery {
+            remaining <- if (native) { 0:UInt64 } else { maximum }; findings <- 0:UInt64; outstanding <- false;
+            resume_after <- no_node(); slot_bodies <- false; builder_append <- false;
+            text_slice <- false; text_bounds <- false; deferred_checks <- false; delayed_calls <- false
+        };
         val exception_checked <- false;
         try {
             (exception_checked <- check_graph_exception_body(source, nodes, selected, names, work, spellings,
@@ -1745,7 +1798,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                 if (native) { progress[0:UInt64].function_base + used } else { no_node() },
                 operands, returns, completion_rows, completion, result)):void
         } catch (error:const OutOfMemoryError) {
-            if (returns.rejected == 0:UInt64) { throw; };
+            if (returns.rejected == 0:UInt64 && completion.findings == 0:UInt64) { throw; };
             (completion.outstanding <- true):void
         };
         if (!exception_checked) {
@@ -1754,9 +1807,10 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                     returns.rejected, keys, key_first, key_past, run);
                 if (delivered != Complete) return delivered;
                 if (returns.budget_stopped) return DiagnosticsIncomplete;
-                if (returns.outstanding || completion.outstanding) { (run[0:UInt64].outstanding <- true):void }
             };
-            if (returns.rejected == 0:UInt64 || operands.diagnostic != 0:UInt8) {
+            if (returns.outstanding || completion.outstanding) { (run[0:UInt64].outstanding <- true):void };
+            if ((returns.rejected == 0:UInt64 && completion.findings == 0:UInt64) ||
+                operands.diagnostic != 0:UInt8) {
                 delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic,
                     result.frontend.diagnostic_first,
                     result.frontend.diagnostic_past, result.related_first, keys, key_first, key_past, run);
