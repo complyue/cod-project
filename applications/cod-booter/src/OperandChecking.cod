@@ -1919,6 +1919,11 @@ func check_array_rebind(nodes:const ExprNodes in N, facts:OperandFacts in F,
         facts[input].array_element_module != facts[destination].array_element_module ||
         facts[input].target_presence != present_target() || facts[input].identity != facts[destination].identity ||
         facts[input].identity_module != facts[destination].identity_module) return wrong_operand_type();
+    if (facts[destination].array_index_identity != no_node()) {
+        if (facts[input].array_index_identity != facts[destination].array_index_identity ||
+            facts[input].array_index_module != facts[destination].array_index_module) return wrong_operand_type();
+        if (facts[input].c_record_storage != facts[destination].c_record_storage) return unsupported_product_layout()
+    };
     if (facts[input].owner != facts[destination].owner)
         return owner_conflict(nodes, facts[input].owner, facts[destination].owner);
     if (facts[input].target_readonly != 0:UInt8 && !target_readonly) return expected_writable_place();

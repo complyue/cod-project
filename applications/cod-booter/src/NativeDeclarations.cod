@@ -2103,7 +2103,7 @@ func prepare_array_slot_formal(nodes:const ExprNodes in N, names:const NameBindi
         if (owner_site < used && owner_constraint_syntax(nodes, owner_site) != NotOwnerConstraint) {
             val kind <- describe_slot_array(nodes, names, selected, contracts, published, aggregate,
                 binding.target_type, used, revision, proof);
-            if (kind == 0:UInt8 && !slot) {
+            if (kind == 0:UInt8) {
                 (kind <- describe_branded_array(nodes, names, selected, contracts, published, work, aggregate,
                     binding.target_type, used, revision, proof, index)):void
             };
@@ -2148,8 +2148,8 @@ export enum SourceArrayFormals:UInt8 { NoSourceArrayFormal, EnumArrayLoanFormal,
 export func branded_aggregate_array_formal(views:const SuppliedViews in V, at:UInt64) -> bool where {const owner V} {
     if (at >= intrinsic (len)(views)) return false;
     return case views[at] of {
-        ArraySlotFormal { val slot <-, val index <- index_identity, val kind <- element, } ->
-            !slot && index != no_node() &&
+        ArraySlotFormal { val index <- index_identity, val kind <- element, } ->
+            index != no_node() &&
                 (kind == (ProductArrayElement:ArraySlotElement) || kind == (SumArrayElement:ArraySlotElement));
         _ -> false
     }

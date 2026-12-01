@@ -1316,6 +1316,18 @@ func prepare_lexical_bits_array(nodes:const ExprNodes in N, names:const NameBind
             _ -> {}
         }
     };
+    if ((names[input].kind == local_binding() || names[input].kind == formal_binding()) &&
+        names[input].declaration < input &&
+        inspect_binding(nodes, revision, used, local.binding, binding) != InvalidBindingSyntax) {
+        case facts[names[input].declaration] of {
+            BoundBitsArray { val owner_site <-, val array_module <-, val array_type <-, val element <-, val readonly <-, } -> {
+                remember_bits_array(facts, at, owner_site, array_module, array_type,
+                    element.kind, element.defining_module, element.identity, readonly || binding.readonly);
+                return true
+            };
+            _ -> {}
+        }
+    };
     val sum <- false;
     return case views[input] of {
         PreparedArrayConstruction {
@@ -1345,7 +1357,7 @@ func describe_prepared_bits_element(nodes:const ExprNodes in N, names:const Name
     case facts[indexed.target] of {
         StoredArrayField { val owner_site <-, val array_module <-, val array_identity <-,
                            val schema <- element, val target_readonly <-, val readonly_receiver <-, } -> {
-            if (schema.kind != expected_kind || names[expression].kind != 0:UInt8)
+            if ((expected_kind != 0:UInt8 && schema.kind != expected_kind) || names[expression].kind != 0:UInt8)
                 return (NoLexicalArray:LexicalArrayAccess);
             loan.expression <- expression;
             loan.array <- indexed.target;
@@ -1366,7 +1378,7 @@ func describe_prepared_bits_element(nodes:const ExprNodes in N, names:const Name
     if (origin >= indexed.target) return (NoLexicalArray:LexicalArrayAccess);
     return case facts[origin] of {
         BoundBitsArray { val owner_site <-, val array_module <-, val array_type <-, val schema <- element, val readonly <-, } -> {
-            if (schema.kind != expected_kind) return (NoLexicalArray:LexicalArrayAccess);
+            if (expected_kind != 0:UInt8 && schema.kind != expected_kind) return (NoLexicalArray:LexicalArrayAccess);
             loan.expression <- expression;
             loan.array <- indexed.target;
             loan.index <- indexed.index;
@@ -2718,10 +2730,15 @@ func prepare_indexed_aggregate_copy(nodes:const ExprNodes in N, names:const Name
     ref supplied = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     val object_copy <- case views[input] of { ObjectScalarIndex -> true; _ -> false };
     val expected <- if (object_copy) { 0:UInt8 } else { record_type() };
-    val ordinary <- describe_indexed_case_loan(nodes, names, selected, interfaces, published, input, used,
-        revision, expected, ReferenceFormal, source, supplied);
-    if (!ordinary && !describe_indexed_case_loan(nodes, names, selected, interfaces, published, input,
-        used, revision, expected, ReferenceSlotFormal, source, supplied)) return false;
+    val prepared <- describe_prepared_bits_element(nodes, names, facts, input, used, revision,
+        expected, source, supplied) != (NoLexicalArray:LexicalArrayAccess);
+    val slot_source <- false;
+    if (!prepared && !describe_indexed_case_loan(nodes, names, selected, interfaces, published, input, used,
+        revision, expected, ReferenceFormal, source, supplied)) {
+        if (!describe_indexed_case_loan(nodes, names, selected, interfaces, published, input,
+            used, revision, expected, ReferenceSlotFormal, source, supplied)) return false;
+        (slot_source <- true):void
+    };
     if (!case_bits_type(supplied, aggregate, interfaces, published)) return false;
     if (describe_prepared_bits_element(nodes, names, facts, destination, used, revision,
         supplied.kind, target, type) == (NoLexicalArray:LexicalArrayAccess) &&
@@ -2729,16 +2746,16 @@ func prepare_indexed_aggregate_copy(nodes:const ExprNodes in N, names:const Name
             revision, supplied.kind, ReferenceFormal, target, type)) return false;
     val formal <- names[source.array].declaration;
     val sum <- supplied.kind == sum_type();
-    if (formal >= intrinsic (len)(views) ||
+    if ((!prepared && (formal >= intrinsic (len)(views) ||
         (case views[formal] of {
             ArraySlotFormal {
                 val slot <-, val element <-, val owner_site <-, val type_module <-, val type_identity <-,
-            } -> slot == ordinary ||
+            } -> slot != slot_source ||
                 (if (sum) { element != SumArrayElement } else { element != ProductArrayElement }) ||
                 owner_site != source.owner_site ||
                 type_module != source.array_module || type_identity != source.array_type;
             _ -> true
-        }) || type.identity != supplied.identity || type.defining_module != supplied.defining_module) return false;
+        }))) || type.identity != supplied.identity || type.defining_module != supplied.defining_module) return false;
     remember_indexed_aggregate_destination(nodes, facts, destination, transfer, assignment.input, target, type);
     remember_indexed_aggregate_loan(nodes, facts, transfer, source, supplied, false);
     return true
@@ -3065,11 +3082,11 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
         };
         case views[at] of {
             ArraySlotFormal {
-                val slot <-, val kind <- element, val owner_site <-, val type_module <-, val type_identity <-,
+                val kind <- element, val owner_site <-, val type_module <-, val type_identity <-,
                 val module <- element_module, val identity <- element_identity, val index <- index_identity, val readonly <-,
             } -> {
                 sum <- kind == SumArrayElement;
-                if (!slot && index != no_node() && (kind == ProductArrayElement || sum)) {
+                if (index != no_node() && (kind == ProductArrayElement || sum)) {
                     remember_bits_array(facts, at, owner_site, type_module, type_identity,
                         if (sum) { sum_type() } else { record_type() }, module, identity, readonly);
                     if (first == no_node()) { (first <- at):void }
