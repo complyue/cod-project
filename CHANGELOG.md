@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-01 — Ordinary host modules and direct OS exit
+
+<a id="h-ordinary-host-modules-20261201"></a>
+**H-ORDINARY-HOST-MODULES-20261201.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) the project user chose ordinary procedures and `CString` argument data in preinitialized `os` and `runtime` modules: “只要 using 了就随时可用。” They reserved C `atexit` for native components and module `defer` for CoD, and answered the registered `flush_report()` case: “No. Explicit OS exit calls C `exit` directly.” [D-15 r109](design/ModuleWorlds.md#command-body-and-host-modules) supersedes the [r108 symbolic host exit and predecessor chain](https://github.com/complyue/cod-project/blob/9e4fdb3608d8e0cf70e8ba941712a1797454b324/design/ModuleWorlds.md#command-body-and-exit-handlers) from PRs #107–109. [D-10 r300](design/SymbolicDynamicScope.md#captured-values-and-call-behavior) restores general installed-handler selection. [D-24 r17](design/CallableResultInference.md#the-bottom-result) and glossary edition 5 retain the explicit bottom type and illustrate a direct call. Registry r1444→1445. Acceptance pairs an early dependency read of `argv` with a normal module drain and an explicit OS exit that skips a pending CoD action. Native `atexit` follows C termination rules in the latter case.
+
 ## 2026-12-01 — Nested exit handlers delegate one level outward
 
 <a id="h-exit-predecessor-20261201"></a>
