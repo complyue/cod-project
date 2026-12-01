@@ -1,7 +1,7 @@
 using "./NativeProviderLayout.cod" { ProviderLayout, ProviderLayoutException };
-using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter };
-using "./ModuleExportStorage.cod" ByteArrayFailures;
-using "./ModuleExportStorage.cod" ArrayReadCompletion { NoArrayRead };
+using "./graph/ModuleExportStorage.cod" SourceWriter { NoSourceWriter };
+using "./graph/ModuleExportStorage.cod" ByteArrayFailures;
+using "./graph/ModuleExportStorage.cod" ArrayReadCompletion { NoArrayRead };
 using "std:exceptions" { OutOfMemoryError, RegionCapacityExceededError };
 using "string" StringBuilder;
 using "./NativeSource.cod" Path;
@@ -11,24 +11,24 @@ using "./NativeDiagnostics.cod" {
 };
 using "./SourceStorage.cod" SourceBytes;
 using "./syntax/ParserStorage.cod" { no_node, FormalMode { ValueFormal } };
-using "./ModuleExportStorage.cod" FamilyMembership { UnprovedMembership };
-using "./ModuleExportStorage.cod" ExceptionSchema { OrdinarySchema };
-using "./ModuleExportStorage.cod" {
+using "./graph/ModuleExportStorage.cod" FamilyMembership { UnprovedMembership };
+using "./graph/ModuleExportStorage.cod" ExceptionSchema { OrdinarySchema };
+using "./graph/ModuleExportStorage.cod" {
     InterfaceRow,
     CallableObjectView { NoCallableObjectView },
     ModuleExport, ModuleExports, ModuleInterfaceRow, ModuleInterfaces
 };
-using "./ModuleExportStorage.cod" {
+using "./graph/ModuleExportStorage.cod" {
     InterfacePayload { NoInterfacePayload }, AggregateStorage { UnprovedAggregate }
 };
-using "./ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind };
-using "./ModuleIndex.cod" { Visits, ModuleIndex, PathVisits, no_visit };
+using "./graph/ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind };
+using "./graph/ModuleIndex.cod" { Visits, ModuleIndex, PathVisits, no_visit };
 using "./StringTable.cod" { StringTable, StringEntry, StringEntries, StringBuckets, no_string };
-using "./ModuleIndex.cod" VisitSlot { Vacant };
+using "./graph/ModuleIndex.cod" VisitSlot { Vacant };
 using "./NativeCommands.cod" {
     NativeCommand, NativeCommands, NativeUnitRow, NativeUnitRows, NativeLiteralRange, NativeLiteralRanges,
 };
-using "./ModuleGraph.cod" {
+using "./graph" {
     compile_graph, complete_graph_profile, ModulePublications, ObjectPublications, GraphPurpose { Declarations, NativeObject }
 };
 using symbol "./NativeLLVM.cod" @llvmSession;
@@ -43,7 +43,7 @@ using "./NativeProviderOutput.cod" publish_provider_pair;
 using "./CompilerStatus.cod" CompilerStatus {
     Complete, Rejected, OpenFailed, LoweringFailed, FinishFailed, ScratchFailed, DiagnosticsIncomplete
 };
-using "./ModuleExportStorage.cod" { DefaultExportRef, DefaultExportRefs, DefaultMemberRange, ExportRow };
+using "./graph/ModuleExportStorage.cod" { DefaultExportRef, DefaultExportRefs, DefaultMemberRange, ExportRow };
 using "./syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
 
 using "./packages/PackageInputs.cod" { PackageInputs, PackageSourceRoots, PackageSourceRoot }

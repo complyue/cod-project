@@ -6,7 +6,7 @@ using "./NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedNativeOperand }
 };
 using "./OperandChecking.cod" { OperandFacts, source_array_loan };
-using "./ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, find_interface, AggregateStorage { CLayoutBitsRecord } };
+using "./graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, find_interface, AggregateStorage { CLayoutBitsRecord } };
 using "./NameResolution.cod" { record_type, builtin_bool, builtin_u8, builtin_u64 };
 
 func demands_c_storage(views:const SuppliedViews in V, facts:const OperandFacts in F, at:UInt64) -> bool

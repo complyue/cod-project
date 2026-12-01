@@ -1,11 +1,11 @@
-using "./ModuleExportStorage.cod" ExportRow;
+using "./graph/ModuleExportStorage.cod" ExportRow;
 using "./NameResolution.cod" TypeAssertionSelection { ConstantNumericAssertion };
 using "./NameResolution.cod" owned_region_binding;
 using "./NameResolution.cod" { brand_type, numeric_brand_type };
 using "./syntax/ParserStorage.cod" BindingSyntax { InvalidBindingSyntax };
-using "./ModuleExportStorage.cod" SourceWriter;
-using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter, ProductWriter, AggregateWriter, ParserWriter, ArrayInspector, WorkspaceWriter };
-using "./ModuleExportStorage.cod" { InterfaceRow, ByteArrayFailures, ArrayReadCompletion { NoArrayRead } };
+using "./graph/ModuleExportStorage.cod" SourceWriter;
+using "./graph/ModuleExportStorage.cod" SourceWriter { NoSourceWriter, ProductWriter, AggregateWriter, ParserWriter, ArrayInspector, WorkspaceWriter };
+using "./graph/ModuleExportStorage.cod" { InterfaceRow, ByteArrayFailures, ArrayReadCompletion { NoArrayRead } };
 using "./SourceAccess.cod" same_bytes;
 using "./SourceStorage.cod" SourceBytes;
 using "./syntax/ParserStorage.cod" { AstRow, boolean_literal, BooleanSyntax { OtherBooleanSyntax, LiteralTrue, LiteralFalse } };
@@ -89,7 +89,7 @@ using "./NameResolution.cod" { source_call_scalar, source_place_scalar, source_a
     local_sum_value_type,
     generic_product_binding, generic_constructor_binding, generic_method_binding,
 };
-using "./ModuleExports.cod" {
+using "./graph/ModuleExports.cod" {
     SelectedExports, ModuleExports, exception_type_export, exception_root_identity, error_root_identity,
     native_handle_export, record_export, array_export, nominal_exception_export, callable_export, enum_export, sum_export, ordinary_callable_shape,
     array_slot_callable_shape,
@@ -98,11 +98,11 @@ using "./ModuleExports.cod" {
     checked_selection_site, project_public_import, same_selection_spelling,
     generic_product_export, generic_callable_export, brand_export,
 };
-using "./ModuleExportStorage.cod" FamilyMembership {
+using "./graph/ModuleExportStorage.cod" FamilyMembership {
     UnprovedMembership, PromiseOnly, FixedMethods, VariadicMethod
 };
-using "./ModuleExportStorage.cod" ExceptionSchema { OrdinarySchema };
-using "./ModuleExportStorage.cod" {
+using "./graph/ModuleExportStorage.cod" ExceptionSchema { OrdinarySchema };
+using "./graph/ModuleExportStorage.cod" {
     CallableObjectView { NoCallableObjectView },
     CallableUseProofs, checked_callable_context,
     ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, enum_type, sum_type, checked_aggregate_storage,
@@ -112,11 +112,11 @@ using "./ModuleExportStorage.cod" {
 };
 using "./DeclarationTypes.cod" { DeclaredType, describe_type, type_module, type_identity, interior_nul_in_c_string,
     local_sum_constructor, SumConstructorPosition, selected_brand_kind, brand_backing };
-using "./ModuleExportStorage.cod" InterfacePayload { BrandedArrayIndex };
-using "./ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind, CheckedFunction,
+using "./graph/ModuleExportStorage.cod" InterfacePayload { BrandedArrayIndex };
+using "./graph/ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind, CheckedFunction,
     CheckedProcedure };
 using "./ExceptionTypes.cod" { ExceptionType, resolve_exception_type };
-using "./ModuleExportStorage.cod" ExceptionSchema {
+using "./graph/ModuleExportStorage.cod" ExceptionSchema {
     CheckedExceptionSchema, UncheckedExceptionSchema
 };
 using "./AggregateSchemas.cod" {

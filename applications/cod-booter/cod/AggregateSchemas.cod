@@ -10,8 +10,8 @@ using "./NameResolution.cod" {
     NameBindings, NameWork, record_type, array_type, ordinary_selection, native_scalar, builtin_string,
     has_exception_parent, lexical_builder_record, builtin_bool, builtin_u8, builtin_u32, builtin_u64, brand_type,
 };
-using "./ModuleExports.cod" { SelectedExports, record_export, array_export, enum_export, sum_export, brand_export };
-using "./ModuleExportStorage.cod" {
+using "./graph/ModuleExports.cod" { SelectedExports, record_export, array_export, enum_export, sum_export, brand_export };
+using "./graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, find_interface, checked_aggregate_storage, enum_type, sum_type,
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate },

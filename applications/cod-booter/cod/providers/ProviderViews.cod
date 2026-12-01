@@ -2,7 +2,7 @@ using "string" { StringBuilder, emit, emitStr };
 using symbol "string" @sout;
 using "./../SourceStorage.cod" SourceBytes;
 using "./../syntax/ParserStorage.cod" no_node;
-using "./../ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, find_interface };
+using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, find_interface };
 using "./../NameResolution.cod" {
     array_type, record_type, builtin_bool, builtin_u8, builtin_u32, builtin_u64, builtin_i64, builtin_f32, builtin_f64,
 };

@@ -1,5 +1,5 @@
 using "./syntax/ParserStorage.cod" { AstRow, integer_type_first, integer_type_past };
-using "./ModuleExportStorage.cod" { InterfaceRow, ExportRow, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord }, SourceWriter { AggregateWriter } };
+using "./graph/ModuleExportStorage.cod" { InterfaceRow, ExportRow, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord }, SourceWriter { AggregateWriter } };
 using "./syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
 using "./SourceStorage.cod" SourceBytes;
 using "./SourceAccess.cod" { len, same_bytes };
@@ -97,7 +97,7 @@ using "./syntax/ParserStorage.cod" {
 };
 using "./syntax/ParserInput.cod" ParseResult;
 using "./syntax/ParserStorage.cod" PublicView { DefaultPublic };
-using "./ModuleExports.cod" {
+using "./graph/ModuleExports.cod" {
     SelectedExport, SelectedExports, record_export, enum_member_export, exception_type_export,
     builder_storage_export, lexical_builder_export, lexical_result_export, callable_export, ordinary_callable_shape,
     CheckedSelections, CheckedSelection { SelectedResource },
@@ -106,13 +106,13 @@ using "./ModuleExports.cod" {
     native_handle_export, scalar_type_export, brand_export, permits_module_family_extension,
     generic_product_export,
 };
-using "./ModuleExportStorage.cod" {
+using "./graph/ModuleExportStorage.cod" {
     enum_type, sum_type, constructor_type, ModuleInterfaces, find_interface, array_length_family_interface,
     FamilyMembership { UnprovedMembership, PromiseOnly, FixedMethods, VariadicMethod },
 };
-using "./ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind, CheckedFunction };
-using "./ModuleExportStorage.cod" ArrayReadCompletion { NoArrayRead };
-using "./ModuleExportStorage.cod" ReceiverImportCheck { NoReceiverCallables };
+using "./graph/ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind, CheckedFunction };
+using "./graph/ModuleExportStorage.cod" ArrayReadCompletion { NoArrayRead };
+using "./graph/ModuleExportStorage.cod" ReceiverImportCheck { NoReceiverCallables };
 
 export enum ModuleNameUse:UInt8 {
     LexicalName,

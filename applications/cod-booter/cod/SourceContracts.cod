@@ -20,7 +20,7 @@ using "./syntax/ParserStorage.cod" ExprPayload {
     HereInvocation, HereSupply, HereReceiver, ContinueValue, BreakVoid, Formal, BindSymbolEffect
 };
 using "./DeclarationDemand.cod" { DeclarationDemands, published_local_family };
-using "./ModuleExports.cod" { index_out_of_bounds_identity, out_of_memory_identity, builder_append_export, text_size_export, text_byte_export, text_slice_export };
+using "./graph/ModuleExports.cod" { index_out_of_bounds_identity, out_of_memory_identity, builder_append_export, text_size_export, text_byte_export, text_slice_export };
 using "./NativeDeclarations.cod" {
     prepared_product_writer, prepared_aggregate_writer, prepared_scalar_predicate, prepared_scalar_function, prepared_readonly_query,
     prepared_array_procedure, prepared_native_scalar_call, prepared_text_writer,
@@ -47,7 +47,7 @@ using "./NativeDeclarations.cod" {
 using "./OperandChecking.cod" { OperandFacts, scalar_bool, ScopedTextOutcomes };
 using "./OperandChecking.cod" { scalar_representation, IntegerConversion { NoIntegerCheck } };
 using "./CompletionChecking.cod" { CompletionSites, can_continue };
-using "./ModuleExportStorage.cod" { InterfaceRow,
+using "./graph/ModuleExportStorage.cod" { InterfaceRow,
     enum_type, ModuleInterfaces, ScopedRoutineExits, ScopedRoutineExit, ScopedRoutineContracts,
     InterfacePayload { NoInterfacePayload, CheckedObjectCallExit }, InterfaceCallableKind { CheckedProcedure },
     ArrayReadCompletion { NoArrayRead, CheckedArrayRead, ArrayReadMayFailBounds }

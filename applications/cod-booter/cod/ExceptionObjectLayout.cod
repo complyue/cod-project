@@ -1,6 +1,6 @@
 using "./NameResolution.cod" record_type;
 using "./syntax/ParserStorage.cod" { no_node, ExprNodes, CatchSites, inspect_catch_binding };
-using "./ModuleExportStorage.cod" {
+using "./graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, find_interface, AggregateStorage { CLayoutBitsRecord },
     ExceptionSchema { OrdinarySchema }, InterfacePayload { CheckedExceptionFields },

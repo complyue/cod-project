@@ -2,8 +2,8 @@ using "string" { StringBuilder, append };
 using symbol "string" @sout;
 using "./../SourceStorage.cod" SourceBytes;
 using "./../SourceAccess.cod" same_bytes;
-using "./../ModuleIndex.cod" { Visits, CanonicalKeyRange, checked_module_key };
-using "./../ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, enum_type, find_interface };
+using "./../graph/ModuleIndex.cod" { Visits, CanonicalKeyRange, checked_module_key };
+using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, enum_type, find_interface };
 using "./../NameResolution.cod" {
     c_constructor, c_entry, c_operation, c_handle_type, array_type, record_type
 };

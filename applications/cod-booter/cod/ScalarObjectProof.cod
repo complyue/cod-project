@@ -1,4 +1,4 @@
-using "./ModuleExportStorage.cod" ExportRow;
+using "./graph/ModuleExportStorage.cod" ExportRow;
 using "./syntax/ParserStorage.cod" {
     AstRow, ExprNodes, AstSlot { Occupied }, ExprPayload { NameReference, ReturnValue },
     block_tail, is_scope_block, no_node, published_syntax_id,
@@ -16,15 +16,15 @@ using "./SourceStorage.cod" SourceBytes;
 using "./syntax/Lexer.cod" operator_past;
 using "./NameResolution.cod" { NameBindings, NameWork, formal_binding, callable_binding }
 using "./OperandChecking.cod" { OperandFacts, scalar_u64, local_place, independent_value }
-using "./ModuleExportStorage.cod" {
+using "./graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleExports, ModuleInterfaces, find_interface, callable_view_interface,
     CallableUseProofs, CallableUseProof { CheckedCallableUse }, checked_callable_context,
     ReceiverImportCheck { ReceiverCallablesReady, OtherReceiverResource },
     CallableObjectView { PublishedObjectView }, InterfaceCallableKind { CheckedFunction }, write_object_view
 }
-using "./ModuleIndex.cod" { Visits, VisitId, VisitSlot { Checked }, VisitObject { CompletedVisitObject } }
-using "./ModuleExports.cod" {
+using "./graph/ModuleIndex.cod" { Visits, VisitId, VisitSlot { Checked }, VisitObject { CompletedVisitObject } }
+using "./graph/ModuleExports.cod" {
     SelectedExports, CheckedSelections, CheckedSelection { SelectedResource }, StagedExportUses,
     callable_export, ordinary_callable_shape, array_slot_callable_shape, compare_selected_bindings,
     SelectionComparison { RepeatedSelection }

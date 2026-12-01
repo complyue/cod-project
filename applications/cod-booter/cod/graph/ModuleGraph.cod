@@ -1,57 +1,57 @@
 using "./ModuleExportStorage.cod" ExportRow;
-using "./NativeProviderLayout.cod" { ProviderLayout, ProviderLayoutException };
-using "./providers" {
+using "./../NativeProviderLayout.cod" { ProviderLayout, ProviderLayoutException };
+using "./../providers" {
     ABITypeLayouts, ABITypeLayout, host_layout_entries, host_record_alignment, measure_provider_types,
 }
-using "./ObjectRecordLayouts.cod" first_c_storage_operation;
+using "./../ObjectRecordLayouts.cod" first_c_storage_operation;
 using "ASCII" ASCII { SPACE, LEFT_PAREN, RIGHT_PAREN, COLON };
-using "./FormattingProcedures.cod" { prepare_formatting_procedures, finish_formatting_procedures };
-using "./ScopedTextChecking.cod" check_scoped_text_requirements;
+using "./../FormattingProcedures.cod" { prepare_formatting_procedures, finish_formatting_procedures };
+using "./../ScopedTextChecking.cod" check_scoped_text_requirements;
 using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter };
 using "./ModuleExportStorage.cod" { InterfaceRow, ScopedRoutineContracts, ScopedRoutineExit, ScopedRoutineExits, ByteArrayFailures, ArrayReadCompletion { NoArrayRead } };
-using "./syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
+using "./../syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
 using "std:exceptions" { OutOfMemoryError, RegionCapacityExceededError };
-using "./NativeSource.cod" {
+using "./../NativeSource.cod" {
     Path, PathOwner, PathNotReadyException, PathStorageException, SourceRevision, SourceOpenException, prepare_root, prepare_child,
 };
-using "./NativeSourceUse.cod" with_source;
-using "./packages/ModulePaths.cod" {
+using "./../NativeSourceUse.cod" with_source;
+using "./../packages/ModulePaths.cod" {
     classify_module_path, module_target_length, write_module_target, entry_target, namespace_descendant,
     ModulePathKind { InvalidPath, SourceRelative },
 };
-using "./NativeDiagnostics.cod" PackageDiagnosticKind { InvalidModulePath };
-using "./packages" {
+using "./../NativeDiagnostics.cod" PackageDiagnosticKind { InvalidModulePath };
+using "./../packages" {
     PackageInputs, PackageEdge, prepare_logical_dependency, report_package_issue,
     package_issue, package_delivery_failure, dependency_diagnostics_incomplete,
 }
-using "./NativeDiagnostics.cod" {
+using "./../NativeDiagnostics.cod" {
     DiagnosticDestination, DiagnosticRuns, diagnostic_budget_full, ReportIndices, report_indexed_rejections,
         report_rejection, report_parse_rejection, report_stored_rejection, report_graph_rejection, report_dependency_note,
         report_source_open_error, report_scratch_error, report_symbol_rejection, report_provider_error,
 };
-using "./SourceStorage.cod" DelimiterLink { OrdinaryToken };
-using "./SourceStorage.cod" { SourceBytes, SourceLines, SourcePosition, Token };
-using "./SourceAccess.cod" locate_source_position;
-using "./syntax/ParserStorage.cod" {
+using "./../SourceStorage.cod" DelimiterLink { OrdinaryToken };
+using "./../SourceStorage.cod" { SourceBytes, SourceLines, SourcePosition, Token };
+using "./../SourceAccess.cod" locate_source_position;
+using "./../syntax/ParserStorage.cod" {
     AstRow, Tokens, ExprNodes, no_node, syntax_first, syntax_past, ModuleSelectionSites, inspect_module_selection,
     BulkSelectionSites, inspect_bulk_selection, PublicView { DefaultPublic },
     first_module_item, module_tail, SequenceEntry, inspect_sequence_entry, CallableSites, inspect_callable, inspect_default_set,
     DeclarationSites, inspect_declaration, module_item_publication, SourceSpan,
 };
-using "./syntax/ParserStorage.cod" ModuleSelectionMode { UseResource, ReexportResource };
-using "./syntax/ParserStorage.cod" SelectionSyntax { SelectionReady };
-using "./syntax/ParserStorage.cod" SequenceSyntax { ModuleSequence };
-using "./syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCallablePromise, CProvider, CEntry };
-using "./syntax/ParserStorage.cod" DeclarationSyntax {
+using "./../syntax/ParserStorage.cod" ModuleSelectionMode { UseResource, ReexportResource };
+using "./../syntax/ParserStorage.cod" SelectionSyntax { SelectionReady };
+using "./../syntax/ParserStorage.cod" SequenceSyntax { ModuleSequence };
+using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCallablePromise, CProvider, CEntry };
+using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, EnumTypeDeclaration, TypeSynonymDeclaration,
     NumericBrandDeclaration, OpaqueBrandDeclaration,
     AbstractTypeDeclaration, GenericProductDeclaration, LocalPublication,
     NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration, HandleTypeDeclaration, NamedRegion
 };
-using "./syntax/ParserStorage.cod" AstSlot { Vacant };
-using "./syntax/ParserStorage.cod" { name_syntax, NameSyntax { SymbolicName } };
-using "./syntax/ParserStorage.cod" { NamedThrowSites, inspect_named_throw, first_named_throw };
-using "./syntax" { ScanResult, ParseResult, FrontendResult, node_storage_exhausted, read_module };
+using "./../syntax/ParserStorage.cod" AstSlot { Vacant };
+using "./../syntax/ParserStorage.cod" { name_syntax, NameSyntax { SymbolicName } };
+using "./../syntax/ParserStorage.cod" { NamedThrowSites, inspect_named_throw, first_named_throw };
+using "./../syntax" { ScanResult, ParseResult, FrontendResult, node_storage_exhausted, read_module };
 using "./ModuleExportStorage.cod" FamilyMembership { UnprovedMembership };
 using "./ModuleExportStorage.cod" ExceptionSchema { OrdinarySchema };
 using "./ModuleExportStorage.cod" {
@@ -60,14 +60,14 @@ using "./ModuleExportStorage.cod" {
     ReceiverImportCheck { NoReceiverCallables },
     ModuleExport, ModuleExports, ModuleInterfaceRow, ModuleInterfaces, DefaultExportRef, DefaultExportRefs, DefaultMemberRange
 };
-using "./syntax/ParserStorage.cod" { integer_type_first, integer_type_past };
-using "./syntax/ParserStorage.cod" LiteralRange { InvalidRange };
-using "./syntax/ParserStorage.cod" FormalMode { ValueFormal };
+using "./../syntax/ParserStorage.cod" { integer_type_first, integer_type_past };
+using "./../syntax/ParserStorage.cod" LiteralRange { InvalidRange };
+using "./../syntax/ParserStorage.cod" FormalMode { ValueFormal };
 using "./ModuleExportStorage.cod" {
     InterfacePayload { NoInterfacePayload }, AggregateStorage { UnprovedAggregate }
 };
 using "./ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind };
-using "./AggregateSchemas.cod" { AggregateFacts, AggregateFact };
+using "./../AggregateSchemas.cod" { AggregateFacts, AggregateFact };
 using "./ModuleExports.cod" {
     SelectedExport, SelectedExports, file_dependency_path,
     prepare_module_dependencies, ExportResolutionResult,
@@ -89,75 +89,75 @@ using "./ModuleFrontend.cod" {
     module_selection_failed, module_operands_failed, module_completion_failed, binding_diagnostic, rejected_unsupported_declaration,
     analyze_bound_declaration_completion, analyze_bound_operands,
 };
-using "./DeclarationDemand.cod" {
+using "./../DeclarationDemand.cod" {
     DeclarationDemand, DeclarationDemands, needs_body_check, discover_declaration_demand, first_imported_text_use
 };
-using "./CaseSchemas.cod" {
+using "./../CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact { NoConstructorCase },
     needs_constructor_case_plan, needs_object_aggregate_plan, prepare_constructor_cases
 }
-using "./NameResolution.cod" {
+using "./../NameResolution.cod" {
     protected_symbol_name, unsupported_scoped_procedure,
     NameBinding, NameBindings, NameWorkSlot, NameWork, ProductTypeRecovery, record_type, c_entry,
     project_module_selection_candidates,
     ModuleNameUse { LexicalName }, first_module_variadic_formal
 };
-using "./NativeDeclarations.cod" { forwarded_array_reader, finish_array_reader_forward };
-using "./SourceContracts.cod" { finish_text_predicates, finish_closed_source_functions, object_exit_exports, complete_object_scoped_exits, publish_object_call_exits, finish_text_writer_contracts };
-using "./NativeDeclarations.cod" {
+using "./../NativeDeclarations.cod" { forwarded_array_reader, finish_array_reader_forward };
+using "./../SourceContracts.cod" { finish_text_predicates, finish_closed_source_functions, object_exit_exports, complete_object_scoped_exits, publish_object_call_exits, finish_text_writer_contracts };
+using "./../NativeDeclarations.cod" {
     ModulePublication, NativeDeclarationResult, prepare_module_calls, prepare_object_array_operands, check_module_interfaces,
     publish_interfaces, first_source_handle_callable, first_byte_function, finish_byte_function, first_array_slot_work,
     finish_array_slot_body, first_source_call_profile, readonly_indexed_byte_reader, prepared_formatting_method,
     publish_module_exports, publish_namespace_bindings, has_object_native_interface, stage_object_native_interfaces, prepare_object_native_calls, SuppliedViews, SuppliedView { NoSuppliedView, CheckedReadonlyReader },
 };
-using "./NativeDeclarations.cod" SuppliedView { PreparedSourceLoanProcedure, CheckedSourceLoanProcedure };
-using "./NameResolution.cod" TypeAssertionSelection { NoTypeSelection };
-using "./GenericInterfaces.cod" { stage_generic_interfaces, stage_closed_type };
-using "./GenericBodyChecking.cod" {
+using "./../NativeDeclarations.cod" SuppliedView { PreparedSourceLoanProcedure, CheckedSourceLoanProcedure };
+using "./../NameResolution.cod" TypeAssertionSelection { NoTypeSelection };
+using "./../GenericInterfaces.cod" { stage_generic_interfaces, stage_closed_type };
+using "./../GenericBodyChecking.cod" {
     GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
     GenericBodyOperations, GenericBodyOperation { NoGenericOperation },
 };
-using "./GenericTypes.cod" { GenericMethodEntries, GenericMethodEntry, GenericMethodKey };
+using "./../GenericTypes.cod" { GenericMethodEntries, GenericMethodEntry, GenericMethodKey };
 using "./ModuleExportStorage.cod" InterfacePayload { GenericCallable };
-using "./OperandChecking.cod" GenericOperand { NoGenericOperand, PendingSourceGeneric };
-using "./GenericTypes.cod" {
+using "./../OperandChecking.cod" GenericOperand { NoGenericOperand, PendingSourceGeneric };
+using "./../GenericTypes.cod" {
     ConcreteMembers, Products, Product, TypeKeys, TypeKey, MemberFields, MemberField, TypeCategory { UnknownType }
 };
-using "./GenericLayouts.cod" {
+using "./../GenericLayouts.cod" {
     complete_generic_constructions, GenericConstructionRequests, GenericConstructionRequest,
     GenericConstructionForm { NoConstruction, ByInitializer, ByConstructor },
 };
-using "./NameResolution.cod" { closed_product_binding, lexical_owner };
-using "./syntax/ParserStorage.cod" { ConstructionSites, inspect_construction,
+using "./../NameResolution.cod" { closed_product_binding, lexical_owner };
+using "./../syntax/ParserStorage.cod" { ConstructionSites, inspect_construction,
     ConstructionSyntax { PositionalConstruction, BracedConstruction } };
-using "./DeclarationTypes.cod" {
+using "./../DeclarationTypes.cod" {
     prepare_native_operand_types, publish_type_interfaces, DeclaredExpressionResult,
         check_declared_expressions, prepare_type_uses, unproved_type_assertion
 };
 using "./ModuleWorkspace.cod" { plan_module_source, plan_module_workspace, SourceScratchPlan, ModuleWorkspacePlan };
-using "./OperandChecking.cod" IntegerConversion { NoIntegerCheck };
-using "./OperandChecking.cod" OwnerRequirement { NoOwnerRequirement };
-using "./OperandChecking.cod" {
+using "./../OperandChecking.cod" IntegerConversion { NoIntegerCheck };
+using "./../OperandChecking.cod" OwnerRequirement { NoOwnerRequirement };
+using "./../OperandChecking.cod" {
     OperandFact, OperandFacts, OwnerEvidence, CallOwners, OperandCheckResult, ReturnRecovery, rejected_return_result, wrong_return_type,
         prepare_imported_calls, ScopedTextOutcomes, ScopedTextOutcome, collect_text_outcomes, first_declared_failure, append_callable_interfaces, mark_literal_source_bodies, append_array_slot_interfaces,
     check_module_operands, check_source_value_families, unproved_text_receiver,
 };
-using "./CompletionChecking.cod" {
+using "./../CompletionChecking.cod" {
     CompletionSite, CompletionSites, CompletionCheckResult, CompletionRecovery, CompletionRecoverySite,
     CompletionRecoverySites, recovery_body_available,
     check_module_completion, first_unresolved_source_handler, unproved_deferred_error
 };
-using "./ExceptionPayload.cod" {
+using "./../ExceptionPayload.cod" {
     CaughtFieldUses, CaughtFieldUse { NoCaughtField }, first_caught_field, prepare_caught_fields
 };
-using "./ExceptionConstructionFacts.cod" { ExceptionConstructionFacts, ExceptionConstructionFact { NoExceptionConstruction } };
-using "./ExceptionConstruction.cod" { ExceptionConstructionResult, check_exception_construction };
+using "./../ExceptionConstructionFacts.cod" { ExceptionConstructionFacts, ExceptionConstructionFact { NoExceptionConstruction } };
+using "./../ExceptionConstruction.cod" { ExceptionConstructionResult, check_exception_construction };
 using "./ModuleCompiler.cod" write_bound_commands;
-using "./NativeCommands.cod" {
+using "./../NativeCommands.cod" {
     NativeCommand, NativeCommands, NativePlan, NativeUnitRow, NativeUnitRows,
     NativeLiteralRange, NativeLiteralRanges, text_literal, exception_name, has_native_adapter_name,
 };
-using "./StringTable.cod" { StringTable, StringSpan, intern_string, string_span, no_string };
+using "./../StringTable.cod" { StringTable, StringSpan, intern_string, string_span, no_string };
 using "./ModuleIndex.cod" {
     Visits, VisitId, VisitFailure, ModuleIndex, KeyLookup, no_visit, lookup_path, insert_visit, visit_has_membership, visit_rejection, mark_failed_visit, growth_capacity,
     mark_checked,
@@ -165,12 +165,12 @@ using "./ModuleIndex.cod" {
     VisitSlot { StructuralOnly }, ModuleSelectionRanges, CanonicalKeyRange, checked_module_key, published_module_key, checked_module_selections,
     VisitObject { NoVisitObject, CompletedVisitObject },
 };
-using "./ModuleLowering.cod" { native_unsupported, command_workspace_unavailable };
-using "./ScalarObjectProof.cod" {
+using "./../ModuleLowering.cod" { native_unsupported, command_workspace_unavailable };
+using "./../ScalarObjectProof.cod" {
     primitive_definition_namespace, primitive_receiver_namespace, mark_scalar_bodies,
     ObjectPrefixes, prepare_callable_uses, publish_callable_views
 }
-using "./CompilerStatus.cod" CompilerStatus {
+using "./../CompilerStatus.cod" CompilerStatus {
     Complete, Rejected, FormUnsupported, LoweringFailed, ScratchFailed, SourceOpenFailed, DiagnosticsIncomplete
 };
 

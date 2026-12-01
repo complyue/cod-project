@@ -5,8 +5,8 @@ using "./syntax/ParserStorage.cod" {
     AssignmentSites, inspect_assignment, AssignmentSyntax { FieldTransfer },
 };
 using "./NameResolution.cod" { NameBindings, NameWork, record_initializer_label };
-using "./ModuleExports.cod" SelectedExports;
-using "./ModuleExportStorage.cod" ModuleInterfaces;
+using "./graph/ModuleExports.cod" SelectedExports;
+using "./graph/ModuleExportStorage.cod" ModuleInterfaces;
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./ExceptionTypes.cod" { ExceptionType, resolve_exception_type };
 using "./ExceptionConstructionFacts.cod" {

@@ -1,5 +1,5 @@
 using "./ModuleExportStorage.cod" ExportRow;
-using "./SourceStorage.cod" SourceBytes;
+using "./../SourceStorage.cod" SourceBytes;
 using "./ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleExports, ModuleInterfaces, DefaultMemberRange, DefaultExportRef, DefaultExportRefs, find_interface, enum_type
@@ -7,8 +7,8 @@ using "./ModuleExportStorage.cod" {
 using "./ModuleExports.cod" {
     symbol_export, enum_export, enum_spelling, matches_export_nature, selected_spelling_matches, StagedExportNames
 };
-using "./NameResolution.cod" definition_name;
-using "./syntax/ParserStorage.cod" {
+using "./../NameResolution.cod" definition_name;
+using "./../syntax/ParserStorage.cod" {
     ExprNodes, no_node, syntax_first, syntax_past, name_syntax, NameSyntax { SymbolicName },
     SelectionSyntax { OtherSelectionSyntax, InvalidSelection, SelectionReady },
     ResourceNature, ResourceNature { OrdinaryResource, VariableResource, ProcedureResource },

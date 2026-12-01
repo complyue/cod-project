@@ -1,5 +1,5 @@
 using "./SourceStorage.cod" SourceBytes;
-using "./ModuleExportStorage.cod" ModuleExports;
+using "./graph/ModuleExportStorage.cod" ModuleExports;
 using "./CompilerStatus.cod" CompilerStatus;
 
 export handle type IntrinsicCatalog;

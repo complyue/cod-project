@@ -79,7 +79,7 @@ using "./syntax/ParserStorage.cod" AssignmentSyntax {
 };
 using "./syntax/ParserStorage.cod" LiteralRange { EmptyLiteralRange, NonemptyLiteralRange, InvalidRange };
 using "./syntax/ParserInput.cod" ParseResult;
-using "./ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, find_interface, enum_type };
+using "./graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, find_interface, enum_type };
 using "./ExceptionConstructionFacts.cod" ExceptionConstructionFacts;
 using "./ExceptionPayload.cod" CaughtFieldUses;
 using "./ExceptionObjectLayout.cod" {
@@ -118,7 +118,7 @@ using "./ScopedObjectPlan.cod" {
     ScopedObjectOperation { NoScopedOperation, GuardedScopedCaptureUse, ScopedHandler, ScopedBehave, LexicalProcedure },
     prepare_scoped_objects,
 };
-using "./ModuleExports.cod" {
+using "./graph/ModuleExports.cod" {
     exception_root_identity, null_pointer_identity, missing_return_identity, unexpected_case_identity,
     out_of_memory_identity, region_capacity_identity, invalid_capacity_identity,
     index_out_of_bounds_identity, type_assertion_failed_identity, inexact_identity, assertion_failed_identity,

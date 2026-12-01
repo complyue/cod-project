@@ -13,13 +13,13 @@ using "./NameResolution.cod" TypeAssertionSelection { ConstantNumericAssertion }
 using "./NameResolution.cod" {
     NameBindings, NameWork, callable_binding, ordinary_selection, builtin_u64, builtin_string, builtin_void, enclosing_callable,
 };
-using "./ModuleExports.cod" { SelectedExports, text_slice_export, text_byte_export, text_size_export };
+using "./graph/ModuleExports.cod" { SelectedExports, text_slice_export, text_byte_export, text_size_export };
 using "./NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { NoSuppliedView, PreparedFormattingMethod, CompletedFormattingMethod, ObjectTextRelay, CheckedObjectTextRelay, BoundTextInvocation, BoundReferenceSymbol, CheckedTextWriterMethod },
     SourceTextMethodSites, unary_text_method, TextReceiverSite, bind_text_receiver,
     prepared_formatting_method, prepared_text_writer,
 };
-using "./ModuleExportStorage.cod" { ScopedRoutineExits, ScopedRoutineExit, InterfacePayload { CheckedTextReceiver, NoInterfacePayload } };
+using "./graph/ModuleExportStorage.cod" { ScopedRoutineExits, ScopedRoutineExit, InterfacePayload { CheckedTextReceiver, NoInterfacePayload } };
 using "./OperandChecking.cod" { OperandFacts, void_result, scalar_u64 };
 using "./CompletionChecking.cod" { CompletionSites, skipped_operand, possible_failure, invocation_reached };
 using "./DeclarationDemand.cod" DeclarationDemands;

@@ -41,10 +41,10 @@ using "./NameResolution.cod" {
     owner_binding, local_binding, callable_binding, native_scalar, record_initializer_label, enclosing_callable, local_sum_value_type,
     readonly_sum_loan_parameter
 };
-using "./ModuleExports.cod" { SelectedExports, array_export, record_export, callable_export, ordinary_callable_shape };
+using "./graph/ModuleExports.cod" { SelectedExports, array_export, record_export, callable_export, ordinary_callable_shape };
 using "./DeclarationTypes.cod" { DeclaredType, DeclaredExpressionResult, describe_type, describe_record_member, local_sum_constructor, SumConstructorPosition, remember_type, type_module, type_identity };
 using "./AggregateSchemas.cod" AggregateFacts;
-using "./ModuleExportStorage.cod" {
+using "./graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, find_interface, sum_type, enum_type, constructor_type, checked_sum_constructor, checked_aggregate_storage,
     AggregateStorage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate, UnprovedAggregate },

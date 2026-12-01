@@ -18,7 +18,7 @@ using "./DeclarationDemand.cod" { DeclarationDemands, needs_body_check, publishe
 using "./NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { ImportedSourceTextCall, ImportedTextWriterCall, BoundReferenceSymbol, PreparedTextInstallation, BoundTextInvocation },
 };
-using "./ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, ScopedRoutineExits, ScopedRoutineContracts, InterfacePayload { CheckedTextReceiver, CheckedLocalTextRoutine } };
+using "./graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, ScopedRoutineExits, ScopedRoutineContracts, InterfacePayload { CheckedTextReceiver, CheckedLocalTextRoutine } };
 using "./OperandChecking.cod" {
     OperandFacts, OperandCheckResult, scalar_kind, scalar_bool, void_result, source_builder_loan, check_owner_access, unproved_text_receiver, preserves_text_installations,
 };

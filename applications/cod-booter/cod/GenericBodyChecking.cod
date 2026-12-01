@@ -6,7 +6,7 @@ using "./GenericTypes.cod" {
     TypeCategory { UnknownType, ScalarType, BitsNominal, ConcreteProductType },
     matches_member_application, find_member_field,
 };
-using "./ModuleExportStorage.cod" {
+using "./graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces,
     RecipeResultMode { ValueRecipe, PointerRecipe },

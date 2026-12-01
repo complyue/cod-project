@@ -53,11 +53,11 @@ using "./NameResolution.cod" {
     brand_type, numeric_brand_type, opaque_brand_type,
 };
 using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, ConstantEnumAssertion, ValueEnumAssertion, ConstantNumericAssertion, UnsignedValueAssertion };
-using "./ModuleExports.cod" {
+using "./graph/ModuleExports.cod" {
     SelectedExports, callable_export, ordinary_callable_shape, record_export, array_export, enum_export, enum_spelling,
     sum_export, abstract_type_export, brand_export
 };
-using "./ModuleExportStorage.cod" {
+using "./graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, write_payload_row, enum_type, sum_type, constructor_type, checked_sum_constructor,
     ExceptionSchema { OrdinarySchema }, FamilyMembership { FixedMethods },

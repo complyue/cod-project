@@ -1,9 +1,9 @@
 using "./NameResolution.cod" { NameBindings, ordinary_selection, record_type, builtin_bool, builtin_u8, builtin_u32, builtin_u64 };
-using "./ModuleExports.cod" {
+using "./graph/ModuleExports.cod" {
     SelectedExports, exception_type_export, nominal_exception_export, exception_root_identity,
         error_root_identity,
 };
-using "./ModuleExportStorage.cod" ExceptionSchema {
+using "./graph/ModuleExportStorage.cod" ExceptionSchema {
     OrdinarySchema, CheckedExceptionSchema, UncheckedExceptionSchema
 };
 using "./syntax/ParserStorage.cod" {

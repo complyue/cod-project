@@ -1,24 +1,24 @@
 using "./ModuleExportStorage.cod" ExportRow;
-using "./syntax/ParserStorage.cod" {
+using "./../syntax/ParserStorage.cod" {
     AstRow, ResourceNature, ResourceNature { OrdinaryResource, VariableResource, ProcedureResource },
 };
-using "./SourceStorage.cod" SourceBytes;
-using "./SourceAccess.cod" same_bytes;
-using "./syntax/ParserStorage.cod" {
+using "./../SourceStorage.cod" SourceBytes;
+using "./../SourceAccess.cod" same_bytes;
+using "./../syntax/ParserStorage.cod" {
     ExprNodes, len as syntax_len, no_node, selected_resource_name,
     ModuleSelectionSites, inspect_module_selection, BulkSelectionSites, inspect_bulk_selection,
     syntax_first, syntax_past,
     NameSyntax, name_syntax, SequenceEntry, inspect_sequence_entry, inspect_member_selector, case_pattern,
 };
-using "./syntax/ParserStorage.cod" CasePatternSyntax { NamedCaseMember };
-using "./syntax/ParserStorage.cod" NameSyntax { NotAName, SymbolicName };
-using "./syntax/ParserStorage.cod" SequenceSyntax { MemberSequence };
-using "./syntax/ParserStorage.cod" MemberSelectionSyntax { InvalidMemberSelector, AllSelectedMembers };
-using "./syntax/ParserStorage.cod" SelectionSyntax { SelectionReady, InvalidSelection };
-using "./syntax/ParserStorage.cod" ModuleSelectionMode {
+using "./../syntax/ParserStorage.cod" CasePatternSyntax { NamedCaseMember };
+using "./../syntax/ParserStorage.cod" NameSyntax { NotAName, SymbolicName };
+using "./../syntax/ParserStorage.cod" SequenceSyntax { MemberSequence };
+using "./../syntax/ParserStorage.cod" MemberSelectionSyntax { InvalidMemberSelector, AllSelectedMembers };
+using "./../syntax/ParserStorage.cod" SelectionSyntax { SelectionReady, InvalidSelection };
+using "./../syntax/ParserStorage.cod" ModuleSelectionMode {
     UseResource, ImportResource, ReexportResource, MixinResource, IdentityResource
 };
-using "./syntax/ParserInput.cod" ParseResult;
+using "./../syntax/ParserInput.cod" ParseResult;
 using "./ModuleExportStorage.cod" {
     InterfaceRow,
     ExceptionSchema { CheckedExceptionSchema, UncheckedExceptionSchema },
@@ -27,7 +27,7 @@ using "./ModuleExportStorage.cod" {
     AggregateStorage { CLayoutBitsRecord, CoDBitsAggregate, NonBitsAggregate },
 };
 using "./ModuleIndex.cod" { Visits, ModuleSelectionRanges, checked_module_selections };
-using "./syntax/ParserStorage.cod" { SourceSpan, PublicView, PublicView { DefaultPublic } };
+using "./../syntax/ParserStorage.cod" { SourceSpan, PublicView, PublicView { DefaultPublic } };
 
 export data SelectionSpelling =
     SourceSpelling { span:SourceSpan, } |

@@ -1,24 +1,24 @@
-using "./GenericBodyChecking.cod" { GenericObjectBodies, GenericBodyOperations };
-using "./syntax/ParserStorage.cod" { ExprNodes, no_node };
-using "./NativeDeclarations.cod" SuppliedViews;
+using "./../GenericBodyChecking.cod" { GenericObjectBodies, GenericBodyOperations };
+using "./../syntax/ParserStorage.cod" { ExprNodes, no_node };
+using "./../NativeDeclarations.cod" SuppliedViews;
 using "./ModuleExportStorage.cod" ModuleInterfaces;
-using "./NameResolution.cod" { NameBindings, NameWork };
-using "./OperandChecking.cod" OperandFacts;
-using "./AggregateSchemas.cod" AggregateFacts;
-using "./CaseSchemas.cod" ConstructorCaseFacts;
-using "./CompletionChecking.cod" CompletionSites;
-using "./ExceptionConstructionFacts.cod" ExceptionConstructionFacts;
-using "./ExceptionPayload.cod" CaughtFieldUses;
+using "./../NameResolution.cod" { NameBindings, NameWork };
+using "./../OperandChecking.cod" OperandFacts;
+using "./../AggregateSchemas.cod" AggregateFacts;
+using "./../CaseSchemas.cod" ConstructorCaseFacts;
+using "./../CompletionChecking.cod" CompletionSites;
+using "./../ExceptionConstructionFacts.cod" ExceptionConstructionFacts;
+using "./../ExceptionPayload.cod" CaughtFieldUses;
 using "./ModuleFrontend.cod" {
     ModuleBindingResult, binding_diagnostic,
     module_completion_failed,
 };
-using "./NativeCommands.cod" { NativeCommands, NativePlan, NativeUnitRows };
-using "./ModuleLowering.cod" { lower_native_module, native_unsupported, native_command_capacity };
-using "./providers" { ABITypeLayouts, ABIStorageRows, ABIStorageRow }
-using "./ObjectRecordLayouts.cod" complete_object_c_layouts;
-using "./InitializationChecking.cod" check_native_initialization;
-using "./InitializationReadiness.cod" InitializationResult;
+using "./../NativeCommands.cod" { NativeCommands, NativePlan, NativeUnitRows };
+using "./../ModuleLowering.cod" { lower_native_module, native_unsupported, native_command_capacity };
+using "./../providers" { ABITypeLayouts, ABIStorageRows, ABIStorageRow }
+using "./../ObjectRecordLayouts.cod" complete_object_c_layouts;
+using "./../InitializationChecking.cod" check_native_initialization;
+using "./../InitializationReadiness.cod" InitializationResult;
 
 export proc write_bound_commands(nodes:const ExprNodes in N, bindings:const NameBindings in Y,
                                    work:const NameWork in W, interfaces:const ModuleInterfaces in I, interface_count:UInt64,

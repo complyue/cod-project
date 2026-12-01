@@ -24,10 +24,10 @@ using "./NameResolution.cod" {
     generic_product_binding, generic_method_binding, generic_constructor_binding, owner_binding,
     unsupported_generic_export, formal_binding, lexical_owner, local_binding, find_named_field,
 };
-using "./ModuleExports.cod" SelectedExports;
+using "./graph/ModuleExports.cod" SelectedExports;
 using "./DeclarationTypes.cod" { type_module, type_identity };
 using "./NativeDeclarations.cod" NativeDeclarationResult;
-using "./ModuleExportStorage.cod" {
+using "./graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, write_payload_row, recipe_entry, generic_product_interface, generic_callable_interface,
     RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe },

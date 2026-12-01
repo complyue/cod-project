@@ -28,10 +28,10 @@ using "./NativeDeclarations.cod" {
     branded_aggregate_array_formal
 };
 using "./NativeDeclarations.cod" SuppliedView { SourceLoanProcedureCall };
-using "./ModuleExports.cod" SelectedExports;
-using "./ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, sum_type, enum_type };
+using "./graph/ModuleExports.cod" SelectedExports;
+using "./graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, sum_type, enum_type };
 using "./AggregateSchemas.cod" AggregateFacts;
-using "./ModuleExportStorage.cod" ArrayReadCompletion { NoArrayRead };
+using "./graph/ModuleExportStorage.cod" ArrayReadCompletion { NoArrayRead };
 using "./CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
         CaseFieldReceipt, CaseProductField, InlineProductFormal, ArrayFieldRecordFormal, InlineProductField,

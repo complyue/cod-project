@@ -2,7 +2,7 @@ using "./providers" ABIStorageRows;
 using "./ObjectRecordLayouts.cod" c_record_layout;
 using "./syntax/ParserStorage.cod" no_node;
 using "./AggregateSchemas.cod" AggregateFacts;
-using "./ModuleExportStorage.cod" {
+using "./graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, find_interface, sum_type, enum_type, checked_sum_constructor,
     InterfacePayload { ConstructorField }, AggregateStorage { NonBitsAggregate }

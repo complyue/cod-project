@@ -1,4 +1,4 @@
-using "./ModuleExportStorage.cod" ExportRow;
+using "./graph/ModuleExportStorage.cod" ExportRow;
 using "std:exceptions" OutOfMemoryError;
 using "./syntax/ParserStorage.cod" HandleBindingSyntax { OwnHandleBinding, BorrowHandleBinding };
 using "./GenericBodyChecking.cod" {
@@ -6,7 +6,7 @@ using "./GenericBodyChecking.cod" {
     GenericBodyOperations, GenericBodyOperation { NoGenericOperation },
 };
 using "./GenericTypes.cod" { GenericMethodKey, GenericMethodEntry, GenericMethodEntries, find_generic_method };
-using "./ModuleExportStorage.cod" {
+using "./graph/ModuleExportStorage.cod" {
     InterfaceRow,
     generic_callable_interface, GenericMethodExit, GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
     RecipeResultMode { ValueRecipe, PointerRecipe },
@@ -23,7 +23,7 @@ using "./NativeDeclarations.cod" {
     ArrayIndexDomain, read_published_array_index,
 };
 using "./NameResolution.cod" direct_source_using;
-using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter, ProductWriter, AggregateWriter, ParserWriter, ArrayInspector, WorkspaceWriter };
+using "./graph/ModuleExportStorage.cod" SourceWriter { NoSourceWriter, ProductWriter, AggregateWriter, ParserWriter, ArrayInspector, WorkspaceWriter };
 using "./syntax/ParserStorage.cod" AssignmentSyntax { AugmentedPlaceTransfer };
 using "./syntax/ParserStorage.cod" { AstRow, region_holder_access,
     RegionHolderAccess { NotRegionHolder, ReadonlyRegionHolder, WritableRegionHolder } };
@@ -121,24 +121,24 @@ using "./NameResolution.cod" {
     generic_method_binding, uninstantiated_method, unsupported_generic_type,
     is_lexical_builder, lexical_builder_type,
 };
-using "./ModuleExports.cod" {
+using "./graph/ModuleExports.cod" {
     SelectedExports, symbol_export, print_export_identity,
     exception_root_identity, exception_type_export, text_size_export, text_byte_export, text_slice_export, builder_append_export, lexical_result_export,
         callable_export, ordinary_callable_shape, array_slot_callable_shape, enum_export, array_export,
     generic_callable_export,
 };
-using "./ModuleExportStorage.cod" {
+using "./graph/ModuleExportStorage.cod" {
     enum_type, sum_type, constructor_type, ModuleExports, ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header,
     CallableUseProofs, matches_source_call, matches_object_call, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, UnprovedAggregate },
     FamilyMembership { FixedMethods }, ScopedRoutineContracts, InterfacePayload { CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedObjectCallExit, CheckedTextWriter },
     InterfaceCallableKind { NoCallableKind, CheckedFunction, CheckedProcedure },
     ExceptionSchema { CheckedExceptionSchema, UncheckedExceptionSchema },
 };
-using "./ModuleExportStorage.cod" ArrayReadCompletion {
+using "./graph/ModuleExportStorage.cod" ArrayReadCompletion {
     NoArrayRead, CheckedArrayRead, ArrayReadMayFailBounds
 };
-using "./ModuleIndex.cod" { Visits, contains_checked_interface, contains_checked_object_function };
-using "./ModuleExportStorage.cod" { array_length_family_interface, source_text_family_interface, text_writer_family_interface };
+using "./graph/ModuleIndex.cod" { Visits, contains_checked_interface, contains_checked_object_function };
+using "./graph/ModuleExportStorage.cod" { array_length_family_interface, source_text_family_interface, text_writer_family_interface };
 using "./syntax/ParserStorage.cod" { completion_syntax, CompletionSyntax { ReturnCompletion, ContinueCompletion } };
 using "./ExceptionTypes.cod" { ExceptionType, resolve_exception_type };
 using "./DeclarationDemand.cod" { DeclarationDemands, needs_body_check, needs_signature_check };

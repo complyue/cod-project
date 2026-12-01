@@ -1,5 +1,5 @@
 using "./syntax/ParserStorage.cod" { no_node, FormalMode };
-using "./ModuleExportStorage.cod" {
+using "./graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, InterfacePayload { RecipeApplication, RecipeParameter, RecipeTypeParameter },
 };

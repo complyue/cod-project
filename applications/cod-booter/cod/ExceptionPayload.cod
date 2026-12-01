@@ -13,8 +13,8 @@ using "./syntax/ParserStorage.cod" {
 using "./NameResolution.cod" {
     NameBindings, NameWork, record_type, exception_binding
 };
-using "./ModuleExports.cod" SelectedExports;
-using "./ModuleExportStorage.cod" {
+using "./graph/ModuleExports.cod" SelectedExports;
+using "./graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, find_interface, AggregateStorage { CLayoutBitsRecord }
 };

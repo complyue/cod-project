@@ -186,6 +186,8 @@ The [export kind review](../../../CHANGELOG.md#k-booter-export-kinds-20261122) c
 
 CoD selects the root, recurses into each child, interprets source escapes, assigns a diagnostic to the requesting edge and marks the module checked on success. The same division applies to declaration checking, provider generation and object construction. The [standalone build](#standalone-build-cutover) links the three CoD routes and the native services they call.
 
+The [graph namespace](../cod/graph/__modu__.cod) provides the entry and completion checks used by all three commands. The visit driver, workspace planning, selection and publication live under that namespace. Later passes that read the checked tables select the [visit index](../cod/graph/ModuleIndex.cod) and [publication storage](../cod/graph/ModuleExportStorage.cod) directly.
+
 ## Owners across a visit
 
 | Lifetime | Contents and use |
@@ -638,7 +640,7 @@ Verify the unedited scalar leaf through both source commands and exercise direct
 
 ### Checking growth of the module visit array
 
-In [ModuleIndex](../cod/ModuleIndex.cod), `reserve_visits` grows the nominal array `Visits[VisitId]:VisitSlot` by replacing the writable field in its actual graph owner. The checked element type and index domain travel with the array identity. For whole-value transfer, prove that every alternative of the defining sum consists entirely of bits, following nested sums and products through their defining declarations. This includes `Checked.object:VisitObject` and the source positions inside `StructuralOnly.stop`. Reuse completed schema facts within their valid revision. [Storage eligibility and payload transfer](../../../design/ConstructionAndAcquisition.md#storage-eligibility-and-payload-transfer)
+In [ModuleIndex](../cod/graph/ModuleIndex.cod), `reserve_visits` grows the nominal array `Visits[VisitId]:VisitSlot` by replacing the writable field in its actual graph owner. The checked element type and index domain travel with the array identity. For whole-value transfer, prove that every alternative of the defining sum consists entirely of bits, following nested sums and products through their defining declarations. This includes `Checked.object:VisitObject` and the source positions inside `StructuralOnly.stop`. Reuse completed schema facts within their valid revision. [Storage eligibility and payload transfer](../../../design/ConstructionAndAcquisition.md#storage-eligibility-and-payload-transfer)
 
 On the growth path, `make Visits(growth_capacity(current, required), make Vacant {}) in G` evaluates the length and fill once in written order. Check the fill at its own expression. The selected fieldless constructor must belong to the array’s exact element type and have zero visible initializer overloads in the selected world. The actual G must permit allocation. Each new element starts as `Vacant`. A direct zero-length construction still evaluates both operands.
 
@@ -724,7 +726,7 @@ Exercise builtin and file imports in the same root, same-spelled functions from 
 
 ### Builtin and source export kinds
 
-The immutable builtin catalog and the compilation graph both supply rows to the same selector. `kind` must identify one meaning after a row has been selected, including after a permitted re-export through a file module. Preserve the canonical builtin kind numbers and any intentional shared meanings. Zero denotes an unused selection. Reserve 1–127 for catalog meanings and 128–255 for private source-only export kinds, assigning 128 to a nominal sum. Give every private kind in this row its own high code, including the file-declared enum and its members, records, callables and lexical builders. Keep the numeric domains for syntax, interface shapes and nominal identities independent. [Canonical catalog](../../../cod/lang_intrinsic_catalog.h) · [Selection and publication](../cod/ModuleExports.cod)
+The immutable builtin catalog and the compilation graph both supply rows to the same selector. `kind` must identify one meaning after a row has been selected, including after a permitted re-export through a file module. Preserve the canonical builtin kind numbers and any intentional shared meanings. Zero denotes an unused selection. Reserve 1–127 for catalog meanings and 128–255 for private source-only export kinds, assigning 128 to a nominal sum. Give every private kind in this row its own high code, including the file-declared enum and its members, records, callables and lexical builders. Keep the numeric domains for syntax, interface shapes and nominal identities independent. [Canonical catalog](../../../cod/lang_intrinsic_catalog.h) · [Selection and publication](../cod/graph/ModuleExports.cod)
 
 Check the builtin range at its existing catalog boundary before a malformed kind can be selected or published. Enforce the range before narrowing a newly declared numeric code to the byte field. Keep the existing C layout and catalog/graph owner checks. A graph row can carry an original builtin meaning after re-export. Only a genuine source sum can demand a graph sum interface or constructors. A written member selector on a builtin operation still rejects.
 
@@ -1237,7 +1239,7 @@ A linked client exercises the real path and source providers with two live path 
 
 ### Standalone build cutover
 
-The tracked [booter Makefile](../Makefile) builds the generated `compile_cli`, `check_cli` and `providers_cli` entries. [ModuleGraph.cod](../cod/ModuleGraph.cod) owns visits and typed workspace. [ProviderRenderer.cod](../cod/providers/ProviderRenderer.cod) renders the generated C pair. The application links native path, source, catalog, file publication, target layout, diagnostic and LLVM adapters. The launcher reads the private diagnostic values in [compile_diagnostic.h](../native/compile_diagnostic.h).
+The tracked [booter Makefile](../Makefile) builds the generated `compile_cli`, `check_cli` and `providers_cli` entries. [ModuleGraph.cod](../cod/graph/ModuleGraph.cod) owns visits and typed workspace. [ProviderRenderer.cod](../cod/providers/ProviderRenderer.cod) renders the generated C pair. The application links native path, source, catalog, file publication, target layout, diagnostic and LLVM adapters. The launcher reads the private diagnostic values in [compile_diagnostic.h](../native/compile_diagnostic.h).
 
 The Makefile records the CoD and C source sets in its input stamps and links the objects for the current C sources. When comparing seed modes, use separate output directories with the same prepared inputs. Repeating a build with identical inputs preserves the generated files, compiled objects and executable timestamps.
 
