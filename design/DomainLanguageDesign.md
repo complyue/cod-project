@@ -8,7 +8,7 @@ Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
 
-At r246 [D-07](DesignAuthorityRegistry.md#d-07) records the confirmed permission for abstract types to have multiple nominal abstract parents. Concrete data's explicit multiple conformance remains distinct. The [Series container decision](../CHANGELOG.md#h-series-container-interface-20261201) places Series in the CoD container-interface plan. [Abstract inheritance decision](../CHANGELOG.md#h-multiple-abstract-parents-20261201)
+At r246 [D-07](DesignAuthorityRegistry.md#d-07) records the confirmed permission for abstract types to have multiple nominal abstract parents. Concrete data's explicit multiple conformance remains distinct. The [`series` container decision](../CHANGELOG.md#h-series-container-interface-20261201) places Series in the CoD container-interface plan. [Abstract inheritance decision](../CHANGELOG.md#h-multiple-abstract-parents-20261201)
 
 At r245 the entry-composition summary follows [entry procedure family defaults](AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults) and P-339. All other r244 language decisions continue. [Entry default decision](../CHANGELOG.md#h-entry-procedure-defaults-20261130)
 
