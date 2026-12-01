@@ -23,7 +23,7 @@ using "./NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { OrdinaryHereCall, OrdinaryHereInvocation, NativeHereForward, ImportedSourceTextCall, ImportedTextWriterCall, PreparedGenericConstruction, BoundGenericCall, ImportedProductWriter, CheckedImportedArraySlotCall, CheckedArrayCall, CheckedReadonlyCall, CheckedSumWriterCall, CheckedWorkspaceWriterCall, CheckedScalarFunctionCall }, read_acquisition_failure,
     source_text_routine_signature, native_loan_requires_body, prepared_array_procedure,
     SourceArrayFormals { NoSourceArrayFormal, ArrayReferenceSlotFormal },
-    prepared_byte_function, prepared_array_construction, prepared_array_signature, readonly_reader_needs_body, prepared_product_writer, prepared_scalar_predicate, prepared_scalar_function, prepared_aggregate_writer, prepared_readonly_query, prepared_parser_writer, prepared_workspace_writer, prepared_array_inspector,
+    prepared_byte_function, prepared_array_construction, prepared_array_signature, prepared_product_writer, prepared_scalar_predicate, prepared_scalar_function, prepared_aggregate_writer, prepared_readonly_query, prepared_parser_writer, prepared_workspace_writer, prepared_array_inspector,
     branded_aggregate_array_formal
 };
 using "./NativeDeclarations.cod" SuppliedView { SourceLoanProcedureCall };
@@ -310,7 +310,7 @@ func text_call_profile(views:const SuppliedViews in V, at:UInt64) -> bool where 
     })
 }
 
-func first_text_use(views:const SuppliedViews in V, used:UInt64) -> UInt64 where {const owner V} {
+export func first_imported_text_use(views:const SuppliedViews in V, used:UInt64) -> UInt64 where {const owner V} {
     for (at in 0:UInt64 .. used) {
         if (text_call_profile(views, at)) return at
     };
@@ -349,11 +349,10 @@ export func published_local_family(nodes:const ExprNodes in N, names:const NameB
 func require_text_callers(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, links:const NameWork in L, views:const SuppliedViews in V,
     interfaces:const ModuleInterfaces in I, published:UInt64, aggregate:const AggregateFacts in A,
-    demand:DeclarationDemands in D, root:UInt64, used:UInt64, revision:UInt64,
+    demand:DeclarationDemands in D, root:UInt64, first:UInt64, used:UInt64, revision:UInt64,
     body_count:UInt64 in Q, receipt_count:UInt64 in R) -> UInt64
     where {const owner N, const owner B, const owner E, const owner L, const owner V, const owner I, const owner A,
         owner D, owner Q, owner R} {
-    val first <- first_text_use(views, used);
     if (first == no_node()) return no_node();
     if (used > 9223372036854775807:UInt64) return first;
     ref rows = make TextBodyDemands(used, make TextBodyDemand {
@@ -417,7 +416,7 @@ export func discover_declaration_demand(
     fields:const CaughtFieldUses in F, views:const SuppliedViews in V,
     interfaces:const ModuleInterfaces in I, published:UInt64, aggregate:const AggregateFacts in A,
     cases:const ConstructorCaseFacts in C, demand:DeclarationDemands in D,
-    root:UInt64, used:UInt64, revision:UInt64, problem:UInt64 in P) -> bool
+    root:UInt64, first_imported_text:UInt64, used:UInt64, revision:UInt64, problem:UInt64 in P) -> bool
     where {const owner N, const owner B, const owner W, const owner E, const owner F, const owner V,
            const owner I, const owner A, const owner C, owner D, owner P} {
     if (used > intrinsic (len)(nodes) || used > intrinsic (len)(names) ||
@@ -658,7 +657,7 @@ export func discover_declaration_demand(
         };
     };
     val text_problem <- require_text_callers(nodes, names, selected, links, views, interfaces, published, aggregate,
-        demand, root, used, revision, count, receipt_count);
+        demand, root, first_imported_text, used, revision, count, receipt_count);
     if (text_problem != no_node()) { problem <- text_problem; return false };
     # Reached bodies can forward a loan or determine allocation operands.
     # Check them before accepting the receiving body's contract.

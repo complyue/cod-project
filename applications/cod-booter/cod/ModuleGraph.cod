@@ -89,7 +89,7 @@ using "./ModuleFrontend.cod" {
     analyze_bound_declaration_completion, analyze_bound_operands,
 };
 using "./DeclarationDemand.cod" {
-    DeclarationDemand, DeclarationDemands, discover_declaration_demand
+    DeclarationDemand, DeclarationDemands, discover_declaration_demand, first_imported_text_use
 };
 using "./CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact { NoConstructorCase },
@@ -1014,7 +1014,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
                                     text_outcomes:ScopedTextOutcomes in H,
                                 members:const ConcreteMembers in M, cases:const ConstructorCaseFacts in C,
                                 module:UInt64, first:UInt64, caught_field:UInt64,
-                                executable:bool,
+                                first_imported_text:UInt64, executable:bool,
                                 plans:ExceptionConstructionFacts in H, fields:CaughtFieldUses in H,
                                 facts:OperandFacts in W, owners:CallOwners in W,
                                     sites:CompletionSites in W, entries:const GenericMethodEntries in G, method_count:UInt64,
@@ -1046,7 +1046,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
     if (!executable && !discover_declaration_demand(
         nodes, names, work, selected, fields, views, interfaces, interface_count, aggregate_facts,
         cases, demand, result.frontend.tree.root,
-        used, revision, operands.node)) {
+        first_imported_text, used, revision, operands.node)) {
         binding_diagnostic(nodes, result, module_operands_failed(), 1:UInt8, operands.node);
         return false
     };
@@ -1086,15 +1086,16 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
                 return false
             }
         };
-        ref routine_exits = make ScopedRoutineExits(used, make ScopedRoutineExit {
+        ref routine_exits = make ScopedRoutineExits(intrinsic (len)(routines), make ScopedRoutineExit {
             available <- false; out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false
         });
         finish_text_predicates(nodes, names, work, views, facts, sites, used, revision);
         finish_closed_source_functions(nodes, names, work, views, facts, demand, sites, cases, text_outcomes, interfaces, routine_exits, used, revision);
         finish_text_writer_contracts(nodes, names, work, views, facts, sites, used, revision);
         finish_formatting_procedures(nodes, names, work, views, facts, sites, demand, routine_exits, module, used, revision);
-        if (!check_scoped_text_requirements(nodes, names, work, views, interfaces, facts, demand,
-            sites, routine_exits, routines, module, result.frontend.tree.root, used, revision, interface_count, operands)) {
+        if (intrinsic (len)(routines) != 0:UInt64 &&
+            !check_scoped_text_requirements(nodes, names, work, views, interfaces, facts, demand,
+                sites, routine_exits, routines, module, result.frontend.tree.root, used, revision, interface_count, operands)) {
             binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node);
             return false
         }
@@ -1539,10 +1540,6 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             }
         }
     };
-    val needs_routine_contracts <- !native || required != no_node() ||
-        object_exit_exports(nodes, names, work, used, revision);
-    ref routines = make ScopedRoutineContracts(if (needs_routine_contracts) { used } else { 0:UInt64 },
-        make NoInterfacePayload {});
     val native_body_evidence <- no_node();
     if (!native) {
         prepare_native_operand_types(source, nodes, names, selected, work, spellings,
@@ -1568,18 +1565,27 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         if (delivered != Complete) return delivered;
         return Rejected
     };
+    val first_imported_text <- if (native) { no_node() } else { first_imported_text_use(views, used) };
+    val needs_routine_contracts <- if (native) {
+        required != no_node() || object_exit_exports(nodes, names, work, used, revision)
+    } else {
+        first_imported_text != no_node() || formatter != no_node()
+    };
+    ref routines = make ScopedRoutineContracts(if (needs_routine_contracts) { used } else { 0:UInt64 },
+        make NoInterfacePayload {});
     val needs_exception_path <- constructed != no_node() || caught_field != no_node() ||
         (!native && (required_site != no_node() || declared != no_node() || required != no_node() || source_helper != no_node() ||
-                     native_body_evidence != no_node() || formatter != no_node() || byte_function != no_node() || array_slot_work != no_node() ||
+                     native_body_evidence != no_node() || needs_routine_contracts || byte_function != no_node() || array_slot_work != no_node() ||
                      result.requires_operand_checks));
-    ref text = make ScopedTextOutcomes(if (required != no_node() || (!native && needs_exception_path)) { used } else { 0:UInt64 },
+    val needs_text_outcomes <- if (native) { required != no_node() } else { first_imported_text != no_node() };
+    ref text = make ScopedTextOutcomes(if (needs_text_outcomes) { used } else { 0:UInt64 },
         make ScopedTextOutcome { out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false });
     if (needs_exception_path || result.has_source_bodies) {
         if (!check_graph_exception_body(source, nodes, selected, names, work, spellings,
             spelling_size,
                                         published_interfaces, interface_count, aggregate_facts,
                                         views, routines, text, members, cases, progress[0:UInt64].identity,
-                                        constructed, caught_field, native,
+                                        constructed, caught_field, first_imported_text, native,
                                         constructions, fields, facts, owners, sites, entries, method_count, generic_bodies, generic_operations, generic_counts,
                                         if (native) { progress[0:UInt64].function_base + used } else { no_node() }, result)) {
             delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic,

@@ -5,7 +5,7 @@ using "./ParserStorage.cod" {
 };
 using "./ParserStorage.cod" AstSlot { Occupied };
 using "./ParserStorage.cod" ExprPayload {
-    NameReference, IntegerLiteral, BooleanLiteral, TextLiteral, ArgumentItem, Call,
+    NameReference, IntegerLiteral, BooleanLiteral, TextLiteral, ArgumentItem,
     Parenthesized, ArithmeticExpression, ComparisonExpression, Conditional, BlockSyntax, BlockItem, ReturnVoid,
     LocalBinding, Transfer, DiscardedExpression, RangeHeader, RangeLoop, Conjunction, Disjunction,
 };
