@@ -56,7 +56,7 @@ export array DeclarationDemands[UInt64]:DeclarationDemand;
 export func needs_body_check(demand:const DeclarationDemands in D, at:UInt64) -> bool
     where {const owner D} {
     val extent <- intrinsic (len)(demand);
-    if (extent == 0u64) return true;
+    if (extent == 0:UInt64) return true;
     if (at >= extent) return false;
     if (demand[at].body) return true;
     val scope <- demand[at].scope;
@@ -66,7 +66,7 @@ export func needs_body_check(demand:const DeclarationDemands in D, at:UInt64) ->
 export func needs_signature_check(demand:const DeclarationDemands in D, at:UInt64) -> bool
     where {const owner D} {
     val extent <- intrinsic (len)(demand);
-    return extent == 0u64 || (at < extent && demand[at].signature)
+    return extent == 0:UInt64 || (at < extent && demand[at].signature)
 }
 
 func selects_caught_field(fields:const CaughtFieldUses in F, at:UInt64) -> bool where {const owner F} {
@@ -86,7 +86,7 @@ func require_body(demand:DeclarationDemands in D, definition:UInt64, count:UInt6
     demand[definition].signature <- signature;
     demand[definition].body <- true;
     demand[count].pending <- definition;
-    count <- count + 1u64;
+    count <- count + 1:UInt64;
     return true
 }
 
@@ -94,7 +94,7 @@ func require_capture_context(nodes:const ExprNodes in N, names:const NameBinding
     demand:DeclarationDemands in D, first:UInt64, root:UInt64, used:UInt64, count:UInt64 in Q)
     -> bool where {const owner N, const owner B, owner D, owner Q} {
     val scope <- first;
-    for (unused in 0u64 .. used) {
+    for (unused in 0:UInt64 .. used) {
         if (scope == no_node()) return true;
         if (!require_body(demand, scope, count, used, scope != root)) return false;
         if (scope == root) return true;
@@ -110,7 +110,7 @@ func require_receipt_body(demand:DeclarationDemands in D, definition:UInt64, bod
     if (receipt_count >= used || !require_body(demand, definition, body_count, used, true)) return false;
     demand[definition].receipt_body <- true;
     demand[receipt_count].receipt_pending <- definition;
-    receipt_count <- receipt_count + 1u64;
+    receipt_count <- receipt_count + 1:UInt64;
     return true
 }
 
@@ -123,7 +123,7 @@ func local_body(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, defini
 func family_needs_checked_operands(links:const NameWork in W, demand:const DeclarationDemands in D,
                                     head:UInt64, used:UInt64) -> bool where {const owner W, const owner D} {
     val definition <- head;
-    for (unused in 0u64 .. used) {
+    for (unused in 0:UInt64 .. used) {
         if (definition == no_node()) return false;
         if (definition >= used || demand[definition].declared_failure != no_node() ||
             links[definition].sum_loan_formals || demand[definition].slot_body || demand[definition].fixed_borrow) return true;
@@ -137,13 +137,13 @@ func collect_aggregate_loan_demand(nodes:const ExprNodes in N, names:const NameB
     revision:UInt64, mixed_aggregate:bool in P) -> bool
     where {const owner N, const owner B, const owner W, const owner C, owner P} {
     mixed_aggregate <- false;
-    if (intrinsic (len)(cases) == 0u64) return false;
+    if (intrinsic (len)(cases) == 0:UInt64) return false;
     ref argument = make UInt64 { no_node() };
     if (!first_sequence_entry(nodes, revision, used, tail, ArgumentSequence, argument)) return false;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     val receipt <- no_node();
     val needs_receipt <- false;
-    for (unused in 0u64 .. used) {
+    for (unused in 0:UInt64 .. used) {
         if (argument >= used || inspect_sequence_entry(nodes, revision, used, argument, entry) != ArgumentSequence)
             return false;
         if (entry.item < intrinsic (len)(cases)) {
@@ -151,7 +151,7 @@ func collect_aggregate_loan_demand(nodes:const ExprNodes in N, names:const NameB
                 # Check the body for writable indexed loans, including when
                 # the array schema came from a published dependency.
                 IndexedAggregateLoan { val consumer <-, val array_module <-, val writable <-, } -> {
-                    if (consumer == argument && (array_module == 0u64 || writable)) { (needs_receipt <- true):void }
+                    if (consumer == argument && (array_module == 0:UInt64 || writable)) { (needs_receipt <- true):void }
                 };
                 InlineProductField { val type <- value_type, } -> {
                     if (type.kind == record_type()) { (mixed_aggregate <- true):void }
@@ -204,7 +204,7 @@ func collect_aggregate_loan_demand(nodes:const ExprNodes in N, names:const NameB
 func require_transfer_signatures(links:const NameWork in W, demand:DeclarationDemands in D,
                                  head:UInt64, used:UInt64) -> bool where {const owner W, owner D} {
     val definition <- head;
-    for (unused in 0u64 .. used) {
+    for (unused in 0:UInt64 .. used) {
         if (definition == no_node()) return true;
         if (definition >= used) return false;
         demand[definition].signature <- true;
@@ -225,7 +225,7 @@ func require_called_contracts(nodes:const ExprNodes in N, names:const NameBindin
     val call <- demand[scope].first_call;
     val definition <- no_node();
     val form <- CEntry;
-    for (unused in 0u64 .. used) {
+    for (unused in 0:UInt64 .. used) {
         if (call == no_node()) return no_node();
         definition <- demand[call].callee;
         if (definition >= used) return call;
@@ -259,7 +259,7 @@ func require_called_contracts(nodes:const ExprNodes in N, names:const NameBindin
 func require_byte_completions(views:const SuppliedViews in V, demand:DeclarationDemands in D,
     used:UInt64, count:UInt64 in Q) -> UInt64 where {const owner V, owner D, owner Q} {
     ref pending = make deque[UInt64]();
-    for (definition in 0u64 .. used) {
+    for (definition in 0:UInt64 .. used) {
         if (prepared_byte_function(views, definition, true)) {
             demand[definition].requires_byte_completion <- true;
             push_back(pending, definition)
@@ -268,7 +268,7 @@ func require_byte_completions(views:const SuppliedViews in V, demand:Declaration
     val call <- no_node();
     val definition <- no_node();
     # One step takes a pending definition or advances a bound call edge.
-    for (step in 0u64 .. used + used) {
+    for (step in 0:UInt64 .. used + used) {
         if (call == no_node()) {
             case pop_back(pending) of {
                 (null) -> { return no_node(); };
@@ -301,7 +301,7 @@ func text_call_profile(views:const SuppliedViews in V, at:UInt64) -> bool where 
 }
 
 func first_text_use(views:const SuppliedViews in V, used:UInt64) -> UInt64 where {const owner V} {
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         if (text_call_profile(views, at)) return at
     };
     return no_node()
@@ -312,7 +312,7 @@ func request_text_body(rows:TextBodyDemands in X, definition:UInt64, count:UInt6
     if (!rows[definition].seen) {
         rows[definition].seen <- true;
         rows[count].pending <- definition;
-        (count <- count + 1u64):void
+        (count <- count + 1:UInt64):void
     };
     return
 }
@@ -345,15 +345,15 @@ func require_text_callers(nodes:const ExprNodes in N, names:const NameBindings i
         owner D, owner Q, owner R} {
     val first <- first_text_use(views, used);
     if (first == no_node()) return no_node();
-    if (used > 9223372036854775807u64) return first;
+    if (used > 9223372036854775807:UInt64) return first;
     ref rows = make TextBodyDemands(used, make TextBodyDemand {
         first_use <- no_node(); next_use <- no_node(); pending <- no_node(); seen <- false; family_seen <- false
     });
-    ref count = make UInt64 { 0u64 };
+    ref count = make UInt64 { 0:UInt64 };
     ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
     val callee <- no_node();
     val scope <- no_node();
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         callee <- published_local_family(nodes, names, at, used, revision);
         if (callee < used && source_text_routine_signature(nodes, names, selected, links,
             interfaces, published, aggregate, callee, used, revision)) {
@@ -373,13 +373,13 @@ func require_text_callers(nodes:const ExprNodes in N, names:const NameBindings i
     val body <- no_node();
     val head <- no_node();
     val use <- no_node();
-    val item <- 0u64;
+    val item <- 0:UInt64;
     val scoped <- false;
-    for (step in 0u64 .. used + used) {
+    for (step in 0:UInt64 .. used + used) {
         if (use == no_node()) {
             if (item == count) return no_node();
             body <- rows[item].pending;
-            item <- item + 1u64;
+            item <- item + 1:UInt64;
             scoped <- inspect_scoped_procedure(nodes, revision, used, body, handler);
             if (body != root && !scoped && !local_body(nodes, revision, used, body, callable)) return body;
             if (demand[body].public_text_routine) {
@@ -413,7 +413,7 @@ export func discover_declaration_demand(
     if (used > intrinsic (len)(nodes) || used > intrinsic (len)(names) ||
         used > intrinsic (len)(links) || used > intrinsic (len)(demand)) return false;
     ref tail = make UInt64 { no_node() };
-    if (used == 0u64 || root != used - 1u64 || !module_tail(nodes, revision, used, root, tail)) {
+    if (used == 0:UInt64 || root != used - 1:UInt64 || !module_tail(nodes, revision, used, root, tail)) {
         problem <- root;
         return false
     };
@@ -421,12 +421,12 @@ export func discover_declaration_demand(
         signature <- no_node(); body <- no_node(); function_form <- false;
     };
     ref clause = make UInt64 { no_node() };
-    ref count = make UInt64 { 0u64 };
-    ref receipt_count = make UInt64 { 0u64 };
+    ref count = make UInt64 { 0:UInt64 };
+    ref receipt_count = make UInt64 { 0:UInt64 };
     ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ExplicitValueFormal };
     val array_formals <- (NoSourceArrayFormal:SourceArrayFormals);
     val scope <- no_node();
-    for (site in 0u64 .. used) {
+    for (site in 0:UInt64 .. used) {
         # Record fixed reference formals before binding any caller demand.
         # The selected target's access still belongs to ordinary operand checking.
         scope <- names[site].scope;
@@ -492,7 +492,7 @@ export func discover_declaration_demand(
         requested <- no_node(); fields <- no_node(); cause <- no_node();
     };
     ref failure = make ExceptionType {
-        defining_module <- 0u64; declaration <- no_node(); checked <- false;
+        defining_module <- 0:UInt64; declaration <- no_node(); checked <- false;
     };
     ref local = make LocalBindingSites {
         binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
@@ -505,7 +505,7 @@ export func discover_declaration_demand(
     val aggregate_operation <- false;
     val needs_receipt <- false;
     ref mixed_aggregate = make bool { false };
-    for (site in 0u64 .. used) {
+    for (site in 0:UInt64 .. used) {
         scope <- enclosing_callable(nodes, names, names[site].scope);
         demand[site].scope <- scope;
         if (inspect_scoped_procedure(nodes, revision, used, site, handler) &&
@@ -522,7 +522,7 @@ export func discover_declaration_demand(
                 return false
             };
             checked_call <- links[site].imported_interface != no_node() &&
-                (links[site].imported_failure_checked != 0u8 || links[site].expects_here != 0u8 ||
+                (links[site].imported_failure_checked != 0:UInt8 || links[site].expects_here != 0:UInt8 ||
                  (links[site].imported_array_read_completion != NoArrayRead && links[site].imported_kind == enum_type()) ||
                  (site < intrinsic (len)(views) && (case views[site] of {
                      CheckedScalarFunctionCall -> true;
@@ -625,7 +625,7 @@ export func discover_declaration_demand(
             aggregate_operation <- site < intrinsic (len)(cases) &&
                 (case cases[site] of {
                     BitsConstruction { val consumer <- transfer, val type <- value_type, } ->
-                        type.defining_module == 0u64 && type.kind == sum_type() && consumer > site &&
+                        type.defining_module == 0:UInt64 && type.kind == sum_type() && consumer > site &&
                         consumer < used && inspect_assignment(nodes, revision, used, consumer, assignment) == PlaceTransfer &&
                         assignment.input == site;
                     IndexedAggregateDestination -> true;
@@ -667,7 +667,7 @@ export func discover_declaration_demand(
     # Check them before accepting the receiving body's contract.
     val failed <- require_byte_completions(views, demand, used, count);
     if (failed != no_node()) { problem <- failed; return false; };
-    for (item in 0u64 .. used) {
+    for (item in 0:UInt64 .. used) {
         if (item < receipt_count) {
             failed <- require_called_contracts(nodes, names, links, demand, demand[item].receipt_pending, revision,
                 used, count, receipt_count, true);
@@ -677,7 +677,7 @@ export func discover_declaration_demand(
             }
         }
     };
-    for (item in 0u64 .. used) {
+    for (item in 0:UInt64 .. used) {
         if (item >= count) return true;
         failed <- require_called_contracts(nodes, names, links, demand, demand[item].pending, revision, used,
             count, receipt_count, false);

@@ -97,13 +97,13 @@ export proc emitStr(value:const String in S) -> void
 }
 
 proc emit_digit(digit:UInt64) -> void {
-    emit(utf8_slice("0123456789ABCDEF", digit, digit + 1u64));
+    emit(utf8_slice("0123456789ABCDEF", digit, digit + 1:UInt64));
     return;
 }
 
 proc emitStr(number:UInt64) -> void {
-    if (number >= 10u64) { emitStr(number / 10u64); };
-    emit_digit(number % 10u64);
+    if (number >= 10:UInt64) { emitStr(number / 10:UInt64); };
+    emit_digit(number % 10:UInt64);
     return;
 }
 
@@ -113,15 +113,15 @@ export proc emitRepr(number:UInt64) -> void {
 }
 
 proc emit_escape(codepoint:UInt64) -> void {
-    if (codepoint == 0u64) { emit("\\0"); return; };
-    if (codepoint == 9u64) { emit("\\t"); return; };
-    if (codepoint == 10u64) { emit("\\n"); return; };
-    if (codepoint == 13u64) { emit("\\r"); return; };
-    if (codepoint == 34u64) { emit("\\\""); return; };
-    if (codepoint == 92u64) { emit("\\\\"); return; };
+    if (codepoint == 0:UInt64) { emit("\\0"); return; };
+    if (codepoint == 9:UInt64) { emit("\\t"); return; };
+    if (codepoint == 10:UInt64) { emit("\\n"); return; };
+    if (codepoint == 13:UInt64) { emit("\\r"); return; };
+    if (codepoint == 34:UInt64) { emit("\\\""); return; };
+    if (codepoint == 92:UInt64) { emit("\\\\"); return; };
     emit("\\u{");
-    if (codepoint >= 16u64) { emit_digit(codepoint / 16u64); };
-    emit_digit(codepoint % 16u64);
+    if (codepoint >= 16:UInt64) { emit_digit(codepoint / 16:UInt64); };
+    emit_digit(codepoint % 16:UInt64);
     emit("}");
     return;
 }
@@ -135,31 +135,31 @@ proc emit_text_span(value:const String in S, first:UInt64, past:UInt64) -> void
 proc emitRepr(value:const String in S) -> void
     where {const owner S} {
     emit("\"");
-    val first <- 0u64;
-    val byte <- 0u8;
-    val codepoint <- 0u64;
-    val width <- 1u64;
+    val first <- 0:UInt64;
+    val byte <- 0:UInt8;
+    val codepoint <- 0:UInt64;
+    val width <- 1:UInt64;
     val escaped <- false;
     val size <- utf8_size(value);
-    for (at in 0u64 .. size) {
+    for (at in 0:UInt64 .. size) {
         if (at >= first) {
             byte <- utf8_byte(value, at);
-            if (byte < 128u8 || byte >= 192u8) {
+            if (byte < 128:UInt8 || byte >= 192:UInt8) {
                 # Flush at a scalar boundary and release each piece after its write.
-                if (at - first >= 4096u64) {
+                if (at - first >= 4096:UInt64) {
                     emit_text_span(value, first, at);
                     (first <- at):void;
                 };
-                escaped <- byte < 32u8 || byte == 34u8 || byte == 92u8 || byte == 127u8;
+                escaped <- byte < 32:UInt8 || byte == 34:UInt8 || byte == 92:UInt8 || byte == 127:UInt8;
                 codepoint <- byte;
-                width <- 1u64;
+                width <- 1:UInt64;
                 # The two-byte form for U+0080 through U+009F begins with C2.
-                if (byte == 194u8) {
-                    byte <- utf8_byte(value, at + 1u64);
-                    if (byte < 160u8) {
+                if (byte == 194:UInt8) {
+                    byte <- utf8_byte(value, at + 1:UInt64);
+                    if (byte < 160:UInt8) {
                         escaped <- true;
                         codepoint <- byte;
-                        (width <- 2u64):void;
+                        (width <- 2:UInt64):void;
                     };
                 };
                 if (escaped) {

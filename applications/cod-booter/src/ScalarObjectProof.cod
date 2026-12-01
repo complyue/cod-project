@@ -1,5 +1,5 @@
 using "./ParserStorage.cod" {
-    ExprNodes, AstSlot { Occupied }, ExprPayload { IntegerLiteral, NameReference, ReturnValue },
+    ExprNodes, AstSlot { Occupied }, ExprPayload { NameReference, ReturnValue },
     block_tail, is_scope_block, no_node, published_syntax_id,
     SequenceEntry, inspect_sequence_entry, SequenceSyntax { BlockSequence },
     CallableSites, inspect_callable, CallableSyntax { ModuleCallable, ModuleCallablePromise, InvalidCallable },
@@ -32,9 +32,9 @@ using "./NativeCommands.cod" { NativeCommands, NativeUnitRows, declare_function,
 export func primitive_names(source:const SourceBytes in S, nodes:const ExprNodes in N, used:UInt64)
     -> bool where {const owner S, const owner N} {
     if (used > intrinsic (len)(nodes)) return false;
-    val first <- 0u64;
-    val past <- 0u64;
-    for (at in 0u64 .. used) {
+    val first <- 0:UInt64;
+    val past <- 0:UInt64;
+    for (at in 0:UInt64 .. used) {
         if (named_operator_at(nodes, at) != no_node()) return false;
         if (name_syntax(nodes, used, at) == OrdinaryName) {
             first <- syntax_first(nodes, used, at);
@@ -58,7 +58,7 @@ export func primitive_definition_namespace(source:const SourceBytes in S,
         symbolic <- false; mode <- UseResource; nature <- OrdinaryResource
     };
     ref expanded = make BulkSelectionSites { path <- no_node(); mode <- UseResource; view <- DefaultPublic };
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         if (inspect_module_selection(nodes, revision, used, at, named) != OtherSelectionSyntax ||
             inspect_bulk_selection(nodes, revision, used, at, expanded) != OtherSelectionSyntax)
             return false
@@ -68,8 +68,8 @@ export func primitive_definition_namespace(source:const SourceBytes in S,
 
 func completed_primitive_namespace(visits:const Visits in G, used:UInt64, module:UInt64) -> bool
     where {const owner G} {
-    if (module == 0u64 || module > used || used > intrinsic (len)(visits)) return false;
-    return case visits[module - 1u64] of {
+    if (module == 0:UInt64 || module > used || used > intrinsic (len)(visits)) return false;
+    return case visits[module - 1:UInt64] of {
         Checked { val primitive <- primitive_namespace, } -> primitive;
         _ -> false
     }
@@ -91,7 +91,7 @@ export func primitive_receiver_namespace(source:const SourceBytes in S, nodes:co
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     val selection <- OtherSelectionSyntax;
     val form <- InvalidCallable;
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         selection <- inspect_module_selection(nodes, revision, used, at, named);
         if (selection == InvalidSelection) return false;
         if (selection == SelectionReady) {
@@ -118,12 +118,13 @@ func scalar_expression(nodes:const ExprNodes in N, names:const NameBindings in B
     operands:const OperandFacts in F, definition:UInt64, at:UInt64, used:UInt64, revision:UInt64)
     -> bool where {const owner N, const owner B, const owner F} {
     if (at >= used || operands[at].kind != scalar_u64()) return false;
+    if (operands[at].constant_value != 0:UInt8) return true;
     ref inner = make UInt64 { no_node() };
     if (inspect_group(nodes, revision, used, at, inner) == ParenthesizedExpression) {
         return inner < at && scalar_expression(nodes, names, operands, definition, inner, used, revision)
     };
     ref operation = make BinarySites {
-        left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0u64;
+        left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0:UInt64;
         arithmetic <- Addition; relation <- Equal
     };
     if (inspect_binary(nodes, revision, used, at, operation) == ArithmeticBinary) {
@@ -135,8 +136,6 @@ func scalar_expression(nodes:const ExprNodes in N, names:const NameBindings in B
     return case nodes[at] of {
         Occupied { val syntax <- node, } -> {
             case syntax.payload of {
-                IntegerLiteral { val width <- width, } ->
-                    width == 64u64 && operands[at].reception == independent_value();
                 NameReference ->
                     names[at].kind == formal_binding() && names[at].declaration < at &&
                     operands[names[at].declaration].kind == scalar_u64() &&
@@ -186,13 +185,13 @@ export func scalar_body_signature(interfaces:const ModuleInterfaces in I, head:U
     -> bool where {const owner I} {
     if (head >= past || past > intrinsic (len)(interfaces) ||
         interfaces[head].interface_kind != callable_binding() ||
-        interfaces[head].value_kind != 0u8 || interfaces[head].result_kind != scalar_u64() ||
-        interfaces[head].callable_kind != CheckedFunction || interfaces[head].owner_count != 0u64 ||
-        interfaces[head].owner_role != no_node() || interfaces[head].has_here != 0u8 ||
-        interfaces[head].failure_identity != no_node() || interfaces[head].failure_module != 0u64 ||
-        interfaces[head].failure_checked != 0u8 || interfaces[head].entry_count >= past - head)
+        interfaces[head].value_kind != 0:UInt8 || interfaces[head].result_kind != scalar_u64() ||
+        interfaces[head].callable_kind != CheckedFunction || interfaces[head].owner_count != 0:UInt64 ||
+        interfaces[head].owner_role != no_node() || interfaces[head].has_here != 0:UInt8 ||
+        interfaces[head].failure_identity != no_node() || interfaces[head].failure_module != 0:UInt64 ||
+        interfaces[head].failure_checked != 0:UInt8 || interfaces[head].entry_count >= past - head)
         return false;
-    for (at in head + 1u64 .. head + 1u64 + interfaces[head].entry_count) {
+    for (at in head + 1:UInt64 .. head + 1:UInt64 + interfaces[head].entry_count) {
         if (interfaces[at].value_kind != scalar_u64() ||
             interfaces[at].native_reception != local_place() || interfaces[at].owner_role != no_node())
             return false
@@ -205,10 +204,10 @@ func declares_scalar_body(commands:const NativeCommands in C, count:UInt64, ordi
     if (ordinal == no_node() || count > intrinsic (len)(commands)) return false;
     val declared <- false;
     val defined <- false;
-    for (at in 0u64 .. count) {
+    for (at in 0:UInt64 .. count) {
         if (commands[at].a == ordinal) {
             if (commands[at].opcode == declare_function()) {
-                if (declared || commands[at].b != arity || commands[at].c != 0u64) return false;
+                if (declared || commands[at].b != arity || commands[at].c != 0:UInt64) return false;
                 (declared <- true):void
             };
             if (commands[at].opcode == begin_function()) {
@@ -225,8 +224,8 @@ export func mark_scalar_bodies(nodes:const ExprNodes in N, names:const NameBindi
     interfaces:ModuleInterfaces in I, count:UInt64, commands:const NativeCommands in C, command_count:UInt64) -> bool
     where {const owner N, const owner B, const owner L, const owner F, owner I, const owner C} {
     if (count > intrinsic (len)(interfaces)) return false;
-    val header <- 0u64;
-    for (unused in 0u64 .. count) {
+    val header <- 0:UInt64;
+    for (unused in 0:UInt64 .. count) {
         if (header == count) return true;
         if (interfaces[header].entry_count >= count - header) return false;
         if (scalar_body_signature(interfaces, header, count) &&
@@ -234,7 +233,7 @@ export func mark_scalar_bodies(nodes:const ExprNodes in N, names:const NameBindi
                 interfaces[header].entry_count) &&
             checked_scalar_body(nodes, names, links, operands, interfaces[header].declaration, used, revision))
             { (interfaces[header].scalar_object_body <- true):void };
-        (header <- header + 1u64 + interfaces[header].entry_count):void
+        (header <- header + 1:UInt64 + interfaces[header].entry_count):void
     };
     return header == count
 }
@@ -256,7 +255,7 @@ export data ObjectExportSite {
 }
 
 func completed_callable_context(visits:const Visits in G, module:UInt64) -> bool where {const owner G} {
-    return case visits[module - 1u64] of {
+    return case visits[module - 1:UInt64] of {
         Checked { val structural <- inherited_structural, } -> !structural;
         _ -> false
     }
@@ -270,10 +269,10 @@ func published_callable_context(visits:const Visits in G, interfaces:const Modul
     val found <- no_node();
     for (unused in first .. past) {
         if (header == past) return found;
-        if (interfaces[header].interface_kind == 0u8 || interfaces[header].value_kind != 0u8 ||
+        if (interfaces[header].interface_kind == 0:UInt8 || interfaces[header].value_kind != 0:UInt8 ||
             interfaces[header].entry_count >= past - header) return no_node();
         if (interfaces[header].interface_kind == callable_view_interface()) {
-            if (interfaces[header].entry_count != 0u64 || interfaces[header].defining_module != site.publisher)
+            if (interfaces[header].entry_count != 0:UInt64 || interfaces[header].defining_module != site.publisher)
                 return no_node();
             case interfaces[header].object_view of {
                 PublishedObjectView {
@@ -284,8 +283,8 @@ func published_callable_context(visits:const Visits in G, interfaces:const Modul
                     if (publisher != site.publisher) return no_node();
                     if (row == site.row) {
                         if (found != no_node() || defining_module != site.defining_module ||
-                            declaration != site.declaration || incoming == 0u64 || incoming > visit_used ||
-                            selected == 0u64 || selected > visit_used ||
+                            declaration != site.declaration || incoming == 0:UInt64 || incoming > visit_used ||
+                            selected == 0:UInt64 || selected > visit_used ||
                             !completed_callable_context(visits, incoming) ||
                             !completed_callable_context(visits, selected)) return no_node();
                         (found <- selected):void
@@ -294,7 +293,7 @@ func published_callable_context(visits:const Visits in G, interfaces:const Modul
                 _ -> { return no_node() }
             }
         };
-        (header <- header + interfaces[header].entry_count + 1u64):void
+        (header <- header + interfaces[header].entry_count + 1:UInt64):void
     };
     return if (header == past) { (found) } else { no_node() }
 }
@@ -303,15 +302,15 @@ export func incoming_callable_context(visits:const Visits in G, exports:const Mo
     interfaces:const ModuleInterfaces in G, limits:const ObjectPrefixes in L,
     site:const ObjectExportSite in E) -> UInt64
     where {const owner G, const owner L, const owner E} {
-    if (site.publisher == 0u64 || site.publisher > limits.visits ||
+    if (site.publisher == 0:UInt64 || site.publisher > limits.visits ||
         limits.visits > intrinsic (len)(visits) || site.row >= limits.exports ||
-        limits.exports > intrinsic (len)(exports) || site.defining_module == 0u64 ||
+        limits.exports > intrinsic (len)(exports) || site.defining_module == 0:UInt64 ||
         site.defining_module > limits.visits || site.declaration == no_node()) return no_node();
     if (exports[site.row].publishing_module != site.publisher ||
         exports[site.row].origin_module != site.defining_module ||
         exports[site.row].identity != site.declaration || exports[site.row].kind != callable_export() ||
         exports[site.row].shape != ordinary_callable_shape()) return no_node();
-    return case visits[site.publisher - 1u64] of {
+    return case visits[site.publisher - 1:UInt64] of {
         Checked {
             val export_first <- exports_first, val export_past <- exports_past,
             val first <- interfaces_first, val past <- interfaces_past,
@@ -345,11 +344,11 @@ func verified_scalar_ordinal(interfaces:const ModuleInterfaces in G, units:const
 export func completed_scalar_ordinal(visits:const Visits in G, interfaces:const ModuleInterfaces in G,
     units:const NativeUnitRows in G, limits:const ObjectPrefixes in P, module:UInt64, definition:UInt64)
     -> UInt64 where {const owner G, const owner P} {
-    if (module == 0u64 || module > limits.visits || limits.visits > intrinsic (len)(visits) ||
+    if (module == 0:UInt64 || module > limits.visits || limits.visits > intrinsic (len)(visits) ||
         limits.units > intrinsic (len)(units) || definition == no_node()) return no_node();
     val header <- find_interface(interfaces, limits.interfaces, module, definition);
     if (header == no_node()) return no_node();
-    return case visits[module - 1u64] of {
+    return case visits[module - 1:UInt64] of {
         Checked { val first <- key_first, val past <- key_past, val primitive <- primitive_namespace,
                   val interfaces_first <- interfaces_first, val interfaces_past <- interfaces_past,
                   val object <- object, } -> {
@@ -415,11 +414,11 @@ export func prepare_object_callables(source:const SourceBytes in S, catalog:cons
                    owner P, owner W, owner R} {
     problem <- no_node();
     if (selected_used > intrinsic (len)(selections) || selected_used > intrinsic (len)(proof) ||
-        module == 0u64 || module > limits.visits || used > intrinsic (len)(work)) return false;
+        module == 0:UInt64 || module > limits.visits || used > intrinsic (len)(work)) return false;
     ref view = make ObjectExportSite {
-        row <- no_node(); publisher <- 0u64; defining_module <- 0u64; declaration <- no_node()
+        row <- no_node(); publisher <- 0:UInt64; defining_module <- 0:UInt64; declaration <- no_node()
     };
-    for (row in 0u64 .. selected_used) {
+    for (row in 0:UInt64 .. selected_used) {
         case selections[row] of {
             SelectedResource {
                 val site <- site, val selected_revision <- revision, val mode <- mode,
@@ -439,7 +438,7 @@ export func prepare_object_callables(source:const SourceBytes in S, catalog:cons
                     };
                     # A repeated local spelling can name several rows of one
                     # publisher. Preserve the selected interpretation of each.
-                    for (earlier in 0u64 .. row) {
+                    for (earlier in 0:UInt64 .. row) {
                         if (compare_selected_bindings(selections, selected_used, revision, earlier, row,
                             source, catalog, spellings, spelling_used) == RepeatedSelection &&
                             !same_callable_contexts(proof, earlier, row)) {
@@ -486,13 +485,13 @@ export func publish_callable_views(exports:const ModuleExports in E, uses:const 
     if (export_count > intrinsic (len)(exports) || export_count > intrinsic (len)(uses) ||
         export_count > no_node() - export_base || first > intrinsic (len)(interfaces)) return no_node();
     val next <- first;
-    for (at in 0u64 .. export_count) {
+    for (at in 0:UInt64 .. export_count) {
         if (exports[at].kind == callable_export() && exports[at].shape == ordinary_callable_shape() &&
             exports[at].origin_module != publisher) {
             if (next >= intrinsic (len)(interfaces) ||
                 !publish_callable_view(proof, uses[at], revision, interfaces, next, export_base + at, publisher,
                     exports[at].origin_module, exports[at].identity)) return no_node();
-            (next <- next + 1u64):void
+            (next <- next + 1:UInt64):void
         }
     };
     return next

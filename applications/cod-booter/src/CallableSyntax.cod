@@ -29,25 +29,25 @@ using "./ParserStorage.cod" FormalMode {
 using "./ParserStorage.cod" BindingSyntax { TypedBinding };
 using "./SourceStorage.cod" SourceBytes;
 
-func expected_parameter_list() -> UInt8 { return 23u8; }
-export func expected_owner_clause() -> UInt8 { return 24u8; }
-func invalid_exception_owner() -> UInt8 { return 35u8; }
-func invalid_value_parameter_owner() -> UInt8 { return 41u8; }
-func invalid_value_result_owner() -> UInt8 { return 53u8; }
-func expected_identity_reference() -> UInt8 { return 50u8; }
+func expected_parameter_list() -> UInt8 { return 23:UInt8; }
+export func expected_owner_clause() -> UInt8 { return 24:UInt8; }
+func invalid_exception_owner() -> UInt8 { return 35:UInt8; }
+func invalid_value_parameter_owner() -> UInt8 { return 41:UInt8; }
+func invalid_value_result_owner() -> UInt8 { return 53:UInt8; }
+func expected_identity_reference() -> UInt8 { return 50:UInt8; }
 
 func direct_place_head(source:const SourceBytes in S, tokens:const Tokens in T, at:UInt64, past:UInt64) -> bool
     where {const owner S, const owner T} {
-    return at + 2u64 < past && val_word(source, tokens[at]) && var_word(source, tokens[at + 1u64]) &&
-        punct_at(source, tokens, at + 2u64, past) != COLON;
+    return at + 2:UInt64 < past && val_word(source, tokens[at]) && var_word(source, tokens[at + 1:UInt64]) &&
+        punct_at(source, tokens, at + 2:UInt64, past) != COLON;
 }
 
 func ellipsis_at(source:const SourceBytes in S, tokens:const Tokens in T, at:UInt64, past:UInt64)
     -> bool where {const owner S, const owner T} {
     if (at >= past || tokens[at].kind != punctuation()) return false;
     val first <- tokens[at].first;
-    return tokens[at].past - first == 3u64 && source[first] == PERIOD &&
-        source[first + 1u64] == PERIOD && source[first + 2u64] == PERIOD
+    return tokens[at].past - first == 3:UInt64 && source[first] == PERIOD &&
+        source[first + 1:UInt64] == PERIOD && source[first + 2:UInt64] == PERIOD
 }
 
 # Formal parameters link to their preceding parameter and retain the typed name.
@@ -58,53 +58,53 @@ export func parse_parameter(source:const SourceBytes in S, tokens:const Tokens i
     val at <- result.next;
     if (at >= past) { result.diagnostic <- expected_name(); return false; } else {};
     val kind <- ValueFormal;
-    val identity_only <- !field && at + 1u64 < past && not_word(source, tokens[at]) &&
-        init_word(source, tokens[at + 1u64]);
+    val identity_only <- !field && at + 1:UInt64 < past && not_word(source, tokens[at]) &&
+        init_word(source, tokens[at + 1:UInt64]);
     val width <- exception_binder_width(source, tokens, at, past);
-    val reference_slot <- !field && at + 1u64 < past && ref_word(source, tokens[at]) && var_word(source, tokens[at + 1u64]);
-    val const_prefix <- at + 1u64 < past && const_word(source, tokens[at]);
+    val reference_slot <- !field && at + 1:UInt64 < past && ref_word(source, tokens[at]) && var_word(source, tokens[at + 1:UInt64]);
+    val const_prefix <- at + 1:UInt64 < past && const_word(source, tokens[at]);
     val fixed_field <- field && const_prefix &&
-        (ref_word(source, tokens[at + 1u64]) || ptr_word(source, tokens[at + 1u64]));
-    val fixed_value <- !field && const_prefix && val_word(source, tokens[at + 1u64]);
-    val fixed_reference <- !field && const_prefix && !fixed_value && punct_at(source, tokens, at + 2u64, past) == COLON;
+        (ref_word(source, tokens[at + 1:UInt64]) || ptr_word(source, tokens[at + 1:UInt64]));
+    val fixed_value <- !field && const_prefix && val_word(source, tokens[at + 1:UInt64]);
+    val fixed_reference <- !field && const_prefix && !fixed_value && punct_at(source, tokens, at + 2:UInt64, past) == COLON;
     val binding_const <- fixed_value || fixed_reference || fixed_field;
     if (identity_only || reference_slot || binding_const) {
         if (identity_only) {
-            result.next <- at + 2u64;
+            result.next <- at + 2:UInt64;
             if (result.next >= past || !ref_word(source, tokens[result.next])) {
                 result.diagnostic <- expected_identity_reference();
                 return false
             };
             kind <- IdentityOnlyRefFormal;
-            (result.next <- at + 3u64):void
+            (result.next <- at + 3:UInt64):void
         } else {
             kind <- if (reference_slot) { ReferenceSlotFormal } else {
                 if (fixed_value) { ExplicitValueFormal } else {
-                    if (fixed_field && ptr_word(source, tokens[at + 1u64])) { PointerFormal } else { ReferenceFormal }
+                    if (fixed_field && ptr_word(source, tokens[at + 1:UInt64])) { PointerFormal } else { ReferenceFormal }
                 }
             };
-            (result.next <- at + (if (fixed_reference) { 1u64 } else { 2u64 })):void
+            (result.next <- at + (if (fixed_reference) { 1:UInt64 } else { 2:UInt64 })):void
         }
     } else {
-        if (width != 0u64) {
+        if (width != 0:UInt64) {
             kind <- ExceptionFormal;
             (result.next <- at + width):void;
         } else {
-            if (!field && init_word(source, tokens[at]) && direct_place_head(source, tokens, at + 1u64, past)) {
+            if (!field && init_word(source, tokens[at]) && direct_place_head(source, tokens, at + 1:UInt64, past)) {
                 kind <- InitializingPlaceFormal;
-                (result.next <- at + 3u64):void;
+                (result.next <- at + 3:UInt64):void;
             } else {
                 if (!field && direct_place_head(source, tokens, at, past)) {
                     kind <- PlaceFormal;
-                    (result.next <- at + 2u64):void;
+                    (result.next <- at + 2:UInt64):void;
                 } else {
                     if (ref_word(source, tokens[at])) { (kind <- ReferenceFormal):void; } else {};
                     if (ptr_word(source, tokens[at])) { (kind <- PointerFormal):void; } else {};
                     if (val_word(source, tokens[at])) { (kind <- ExplicitValueFormal):void; } else {};
-                    if (handle_word(source, tokens[at]) && punct_at(source, tokens, at + 1u64, past) != COLON) {
+                    if (handle_word(source, tokens[at]) && punct_at(source, tokens, at + 1:UInt64, past) != COLON) {
                         (kind <- HandleFormal):void;
                     } else {};
-                    if (kind != ValueFormal) { (result.next <- at + 1u64):void; } else {};
+                    if (kind != ValueFormal) { (result.next <- at + 1:UInt64):void; } else {};
                 };
             };
         };
@@ -134,7 +134,7 @@ export func parse_parameter(source:const SourceBytes in S, tokens:const Tokens i
     } else {};
     if (!field && kind == ValueFormal && qualified) { (kind <- ReferenceFormal):void; } else {};
     val first <- tokens[at].first;
-    if (kind == HandleFormal && !qualified && within_word(source, tokens[at + 1u64])) {
+    if (kind == HandleFormal && !qualified && within_word(source, tokens[at + 1:UInt64])) {
         (kind <- RetainedHandleFormal):void;
     };
     ref preceding = make NoLink {};
@@ -147,7 +147,7 @@ export func parse_parameter(source:const SourceBytes in S, tokens:const Tokens i
     if (!field && ellipsis_at(source, tokens, result.next, past)) {
         suffix <- tokens[result.next].first;
         end <- tokens[result.next].past;
-        (result.next <- result.next + 1u64):void
+        (result.next <- result.next + 1:UInt64):void
     };
     append_syntax_node(nodes, result, first, end, make Formal {
         previous <- preceding;
@@ -157,7 +157,7 @@ export func parse_parameter(source:const SourceBytes in S, tokens:const Tokens i
         field <- field;
         variadic_at <- suffix;
     });
-    return result.diagnostic == 0u8;
+    return result.diagnostic == 0:UInt8;
 }
 
 func parameter_delimiter(source:const SourceBytes in S, tokens:const Tokens in T, nodes:const ExprNodes in A,
@@ -168,9 +168,9 @@ func parameter_delimiter(source:const SourceBytes in S, tokens:const Tokens in T
          (!allow_variadic || delimiter != RIGHT_PAREN)) ||
         (delimiter != RIGHT_PAREN && delimiter != COMMA)) {
         result.diagnostic <- expected_parameter_list();
-        return 0u8
+        return 0:UInt8
     };
-    if (delimiter == COMMA) { (result.next <- result.next + 1u64):void };
+    if (delimiter == COMMA) { (result.next <- result.next + 1:UInt64):void };
     return delimiter
 }
 
@@ -179,7 +179,7 @@ func parse_ordinary_parameters(source:const SourceBytes in S, tokens:const Token
     -> UInt64 where {const owner S, const owner T, owner A, owner R} {
     val last <- preceding;
     if (last == no_node() && punct_at(source, tokens, result.next, past) == RIGHT_PAREN) return last;
-    val delimiter <- 0u8;
+    val delimiter <- 0:UInt8;
     for (unused in result.next .. past) {
         if (!parse_parameter(source, tokens, nodes, result, past, last, false)) return no_node();
         last <- result.root;
@@ -196,16 +196,16 @@ func parse_parameters(source:const SourceBytes in S, tokens:const Tokens in T,
     -> UInt64 where {const owner S, const owner T, owner A, owner R} {
     val last <- no_node();
     val at <- result.next;
-    val delimiter <- 0u8;
+    val delimiter <- 0:UInt8;
     # Only the leading run can contain here formals. Their nested lists are
     # ordinary parameters and enter that parser directly.
     for (unused in result.next .. past) {
         at <- result.next;
         if (at >= past || !here_word(source, tokens[at]) ||
-            punct_at(source, tokens, at + 1u64, past) == COLON)
+            punct_at(source, tokens, at + 1:UInt64, past) == COLON)
             return parse_ordinary_parameters(source, tokens, nodes, result, past, last, allow_variadic);
         parse_here_parameter(source, tokens, nodes, result, past, last);
-        if (result.diagnostic != 0u8) return no_node();
+        if (result.diagnostic != 0:UInt8) return no_node();
         last <- result.root;
         delimiter <- parameter_delimiter(source, tokens, nodes, result, past, last, allow_variadic);
         if (delimiter == RIGHT_PAREN) return last;
@@ -235,7 +235,7 @@ func start_parameter_list(source:const SourceBytes in S, tokens:const Tokens in 
         result.diagnostic <- expected_parameter_list();
         return no_node();
     } else {};
-    result.next <- open + 1u64;
+    result.next <- open + 1:UInt64;
     return name;
 }
 
@@ -253,22 +253,22 @@ func finish_callable_head(tokens:const Tokens in T, nodes:ExprNodes in A, result
         parameters <- entries;
         opening <- open;
     });
-    if (result.diagnostic == 0u8) { (result.next <- close + 1u64):void; } else {};
+    if (result.diagnostic == 0:UInt8) { (result.next <- close + 1:UInt64):void; } else {};
 }
 
 # Each header clause links to the preceding header node and its own operand.
 func parse_owning_region_result(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
                                 result:ParseResult in R, previous:UInt64, first:UInt64, past:UInt64) -> bool
     where {const owner S, const owner T, owner A, owner R} {
-    val end <- tokens[result.next + 1u64].past;
-    result.next <- result.next + 2u64;
+    val end <- tokens[result.next + 1:UInt64].past;
+    result.next <- result.next + 2:UInt64;
     val readonly <- false;
     ref schema = make NoLink {};
     if (punct_at(source, tokens, result.next, past) == COLON) {
-        result.next <- result.next + 1u64;
+        result.next <- result.next + 1:UInt64;
         if (result.next < past && const_word(source, tokens[result.next])) {
             readonly <- true;
-            (result.next <- result.next + 1u64):void;
+            (result.next <- result.next + 1:UInt64):void;
         };
         if (!parse_identifier(source, tokens, nodes, result, past, expected_type())) return false;
         schema = make LinkTo { node <- make NodeId { revision <- result.revision; index <- result.root; }; };
@@ -283,7 +283,7 @@ func parse_owning_region_result(source:const SourceBytes in S, tokens:const Toke
         previous <- make NodeId { revision <- result.revision; index <- previous; };
         schema <- schema; readonly <- readonly;
     });
-    return result.diagnostic == 0u8;
+    return result.diagnostic == 0:UInt8;
 }
 
 func parse_type_clause(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
@@ -291,37 +291,37 @@ func parse_type_clause(source:const SourceBytes in S, tokens:const Tokens in T, 
     where {const owner S, const owner T, owner A, owner R} {
     val previous <- result.root;
     val first <- tokens[result.next].first;
-    result.next <- result.next + 1u64;
+    result.next <- result.next + 1:UInt64;
     val clause_kind <- kind;
     val explicit_value <- false;
     if (kind == result_clause_node() && result.next < past) {
         val at <- result.next;
-        if (at + 1u64 < past && own_word(source, tokens[at]) && region_word(source, tokens[at + 1u64]))
+        if (at + 1:UInt64 < past && own_word(source, tokens[at]) && region_word(source, tokens[at + 1:UInt64]))
             return parse_owning_region_result(source, tokens, nodes, result, previous, first, past);
-        val width <- 0u64;
-        if (exception_word(source, tokens[at]) && punct_at(source, tokens, at + 1u64, past) == COLON) {
-            (width <- 1u64):void;
+        val width <- 0:UInt64;
+        if (exception_word(source, tokens[at]) && punct_at(source, tokens, at + 1:UInt64, past) == COLON) {
+            (width <- 1:UInt64):void;
         } else {
-            if (own_word(source, tokens[at]) && at + 1u64 < past && exception_word(source, tokens[at + 1u64])) {
-                (width <- 2u64):void;
+            if (own_word(source, tokens[at]) && at + 1:UInt64 < past && exception_word(source, tokens[at + 1:UInt64])) {
+                (width <- 2:UInt64):void;
             } else {};
         };
-        if (width != 0u64) {
+        if (width != 0:UInt64) {
             result.next <- at + width;
             if (punct_at(source, tokens, result.next, past) != COLON) { result.diagnostic <- expected_type(); return false; } else {};
-            result.next <- result.next + 1u64;
+            result.next <- result.next + 1:UInt64;
             (clause_kind <- exception_result_node()):void;
         } else {
             if (val_word(source, tokens[at])) {
-                result.next <- at + 1u64;
+                result.next <- at + 1:UInt64;
                 (explicit_value <- true):void;
             } else {
                 if (ref_word(source, tokens[at])) {
-                    result.next <- at + 1u64;
+                    result.next <- at + 1:UInt64;
                     (clause_kind <- ref_result_node()):void;
                 } else {
                     if (ptr_word(source, tokens[at])) {
-                        result.next <- at + 1u64;
+                        result.next <- at + 1:UInt64;
                         (clause_kind <- pointer_result_node()):void
                     }
                 };
@@ -329,7 +329,7 @@ func parse_type_clause(source:const SourceBytes in S, tokens:const Tokens in T, 
         };
     } else {};
     val readonly <- kind == result_clause_node() && result.next < past && const_word(source, tokens[result.next]);
-    if (readonly) { (result.next <- result.next + 1u64):void; } else {};
+    if (readonly) { (result.next <- result.next + 1:UInt64):void; } else {};
     if (clause_kind == throws_clause_node() || clause_kind == exception_result_node()) {
         if (!parse_identifier(source, tokens, nodes, result, past, expected_type())) return false
     } else {
@@ -349,11 +349,11 @@ func parse_type_clause(source:const SourceBytes in S, tokens:const Tokens in T, 
             return false;
         } else {};
         val site <- tokens[result.next].first;
-        result.next <- result.next + 1u64;
+        result.next <- result.next + 1:UInt64;
         if (!parse_identifier(source, tokens, nodes, result, past, expected_name())) return false;
         val owner_name <- result.root;
         append_qualified_type(nodes, result, annotation, owner_name, site);
-        if (result.diagnostic != 0u8) return false;
+        if (result.diagnostic != 0:UInt8) return false;
         (annotation <- result.root):void;
     } else {};
     val end <- syntax_past(nodes, result.used, annotation);
@@ -363,7 +363,7 @@ func parse_type_clause(source:const SourceBytes in S, tokens:const Tokens in T, 
         append_syntax_node(nodes, result, first, end, make PointerResult {
             previous <- previous_item; owner_qualified_type <- selected_type; readonly <- readonly;
         });
-        return result.diagnostic == 0u8
+        return result.diagnostic == 0:UInt8
     };
     if (clause_kind == throws_clause_node()) {
         append_syntax_node(nodes, result, first, end, make ThrowsClause {
@@ -387,21 +387,21 @@ func parse_type_clause(source:const SourceBytes in S, tokens:const Tokens in T, 
             };
         };
     };
-    return result.diagnostic == 0u8;
+    return result.diagnostic == 0:UInt8;
 }
 
 func parse_here_parameter(source:const SourceBytes in S, tokens:const Tokens in T,
                           nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, previous:UInt64) -> void
     where {const owner S, const owner T, owner A, owner R} {
     val first <- tokens[result.next].first;
-    result.next <- result.next + 1u64;
+    result.next <- result.next + 1:UInt64;
     val name <- start_parameter_list(source, tokens, nodes, result, past, true, false);
     if (name == no_node()) return;
-    val open <- tokens[result.next - 1u64].first;
+    val open <- tokens[result.next - 1:UInt64].first;
     val parameters <- parse_ordinary_parameters(source, tokens, nodes, result, past, no_node(), false);
-    if (result.diagnostic != 0u8) return;
+    if (result.diagnostic != 0:UInt8) return;
     finish_callable_head(tokens, nodes, result, name, parameters, open);
-    if (result.diagnostic != 0u8) return;
+    if (result.diagnostic != 0:UInt8) return;
     if (!punct_pair_at(source, tokens, result.next, past, MINUS, GREATER_THAN)) {
         result.diagnostic <- expected_type();
         return;
@@ -427,9 +427,9 @@ func parse_callable_head(source:const SourceBytes in S, tokens:const Tokens in T
     where {const owner S, const owner T, owner A, owner R} {
     val name <- start_parameter_list(source, tokens, nodes, result, past, false, operators);
     if (name == no_node()) return;
-    val open <- tokens[result.next - 1u64].first;
+    val open <- tokens[result.next - 1:UInt64].first;
     val parameters <- parse_parameters(source, tokens, nodes, result, past, !native, !native);
-    if (result.diagnostic != 0u8) return;
+    if (result.diagnostic != 0:UInt8) return;
     finish_callable_head(tokens, nodes, result, name, parameters, open);
 }
 
@@ -438,13 +438,13 @@ func parse_owner_clause(source:const SourceBytes in S, tokens:const Tokens in T,
     where {const owner S, const owner T, owner A, owner R} {
     val at <- result.next;
     val readonly <- at < past && const_word(source, tokens[at]);
-    val owner_at <- if (readonly) { at + 1u64 } else { at };
+    val owner_at <- if (readonly) { at + 1:UInt64 } else { at };
     if (owner_at >= past || !owner_word(source, tokens[owner_at])) {
         result.diagnostic <- expected_owner_clause();
         return false;
     } else {};
     val previous <- result.root;
-    result.next <- owner_at + 1u64;
+    result.next <- owner_at + 1:UInt64;
     if (!parse_identifier(source, tokens, nodes, result, past, expected_name())) return false;
     val owner_name <- result.root;
     val first <- tokens[at].first;
@@ -458,7 +458,7 @@ func parse_owner_clause(source:const SourceBytes in S, tokens:const Tokens in T,
         declared_owner <- make NodeId { revision <- result.revision; index <- owner_name; };
         readonly <- readonly;
     });
-    return result.diagnostic == 0u8;
+    return result.diagnostic == 0:UInt8;
 }
 
 func parse_constraint(source:const SourceBytes in S, tokens:const Tokens in T,
@@ -475,26 +475,26 @@ func parse_constraint(source:const SourceBytes in S, tokens:const Tokens in T,
         previous <- make NodeId { revision <- result.revision; index <- previous; };
         type_name <- make NodeId { revision <- result.revision; index <- name; };
     });
-    return result.diagnostic == 0u8;
+    return result.diagnostic == 0:UInt8;
 }
 
 export func parse_constraints(source:const SourceBytes in S, tokens:const Tokens in T,
                        nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, ordinary:bool) -> void
     where {const owner S, const owner T, owner A, owner R} {
-    result.next <- result.next + 1u64;
+    result.next <- result.next + 1:UInt64;
     if (punct_at(source, tokens, result.next, past) != LEFT_BRACE) { # '{'
         if (ordinary) { parse_constraint(source, tokens, nodes, result, past, ordinary):void; return; };
         result.diagnostic <- expected_owner_clause();
         return;
     } else {};
-    result.next <- result.next + 1u64;
-    val delimiter <- 0u8;
+    result.next <- result.next + 1:UInt64;
+    val delimiter <- 0:UInt8;
     for (unused in result.next .. past) {
         if (!parse_constraint(source, tokens, nodes, result, past, ordinary)) return;
         delimiter <- punct_at(source, tokens, result.next, past);
-        if (delimiter == RIGHT_BRACE) { result.next <- result.next + 1u64; return; } else {}; # '}'
+        if (delimiter == RIGHT_BRACE) { result.next <- result.next + 1:UInt64; return; } else {}; # '}'
         if (delimiter != COMMA) { result.diagnostic <- expected_owner_clause(); return; } else {}; # ','
-        result.next <- result.next + 1u64;
+        result.next <- result.next + 1:UInt64;
     };
     (result.diagnostic <- expected_owner_clause()):void;
 }
@@ -511,7 +511,7 @@ func parse_signature_clauses(source:const SourceBytes in S, tokens:const Tokens 
     } else {};
     if (result.next < past && where_word(source, tokens[result.next])) {
         parse_constraints(source, tokens, nodes, result, past, !native);
-        if (result.diagnostic != 0u8) return;
+        if (result.diagnostic != 0:UInt8) return;
     } else {};
     if (!leading_throws && result.next < past && throws_word(source, tokens[result.next])) {
         if (!parse_type_clause(source, tokens, nodes, result, past, throws_clause_node())) return;
@@ -523,10 +523,10 @@ export func parse_callable_signature(source:const SourceBytes in S, tokens:const
                                      operators:bool) -> void
     where {const owner S, const owner T, owner A, owner R} {
     parse_callable_head(source, tokens, nodes, result, past, native, operators);
-    if (result.diagnostic != 0u8) return;
+    if (result.diagnostic != 0:UInt8) return;
     val has_result <- punct_pair_at(source, tokens, result.next, past, MINUS, GREATER_THAN);
     parse_signature_clauses(source, tokens, nodes, result, past, native);
-    if (result.diagnostic == 0u8 && !native && !has_result &&
+    if (result.diagnostic == 0:UInt8 && !native && !has_result &&
         punct_at(source, tokens, result.next, past) == SEMICOLON) {
         (result.diagnostic <- expected_type()):void
     };
@@ -536,9 +536,9 @@ export func parse_scoped_procedure_signature(source:const SourceBytes in S, toke
                                              nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, name:UInt64) -> void
     where {const owner S, const owner T, owner A, owner R} {
     val open <- result.next;
-    result.next <- open + 1u64;
+    result.next <- open + 1:UInt64;
     val parameters <- parse_parameters(source, tokens, nodes, result, past, true, true);
-    if (result.diagnostic != 0u8) return;
+    if (result.diagnostic != 0:UInt8) return;
     val close <- result.next;
     ref entries = make NoLink {};
     if (parameters != no_node()) {
@@ -550,8 +550,8 @@ export func parse_scoped_procedure_signature(source:const SourceBytes in S, toke
         parameters <- entries;
         opening <- tokens[open].first;
     });
-    if (result.diagnostic != 0u8) return;
-    result.next <- close + 1u64;
+    if (result.diagnostic != 0:UInt8) return;
+    result.next <- close + 1:UInt64;
     parse_signature_clauses(source, tokens, nodes, result, past, false);
 }
 
@@ -566,9 +566,9 @@ func parse_procedure_type(source:const SourceBytes in S, tokens:const Tokens in 
             if (val_word(source, tokens[at])) { (mode <- ExplicitValueFormal):void; } else {};
         };
     };
-    if (mode != ValueFormal) { (result.next <- at + 1u64):void; } else {};
+    if (mode != ValueFormal) { (result.next <- at + 1:UInt64):void; } else {};
     val readonly <- result.next < past && const_word(source, tokens[result.next]);
-    if (readonly) { (result.next <- result.next + 1u64):void; } else {};
+    if (readonly) { (result.next <- result.next + 1:UInt64):void; } else {};
     if (result.next < past && region_word(source, tokens[result.next])) {
         result.diagnostic <- expected_type();
         return false;
@@ -580,7 +580,7 @@ func parse_procedure_type(source:const SourceBytes in S, tokens:const Tokens in 
         mode <- mode;
         readonly <- readonly;
     });
-    return result.diagnostic == 0u8;
+    return result.diagnostic == 0:UInt8;
 }
 
 func append_procedure_input(nodes:ExprNodes in A, result:ParseResult in R, previous:UInt64) -> void
@@ -603,16 +603,16 @@ func parse_procedure_inputs(source:const SourceBytes in S, tokens:const Tokens i
     where {const owner S, const owner T, owner A, owner R} {
     val tail <- no_node();
     if (punct_at(source, tokens, result.next, past) == RIGHT_PAREN) return tail; # ')'
-    val delimiter <- 0u8;
+    val delimiter <- 0:UInt8;
     for (unused in result.next .. past) {
         if (!parse_procedure_type(source, tokens, nodes, result, past)) return no_node();
         append_procedure_input(nodes, result, tail);
-        if (result.diagnostic != 0u8) return no_node();
+        if (result.diagnostic != 0:UInt8) return no_node();
         tail <- result.root;
         delimiter <- punct_at(source, tokens, result.next, past);
         if (delimiter == RIGHT_PAREN) return tail;
         if (delimiter != COMMA) { result.diagnostic <- expected_parameter_list(); return no_node(); };
-        result.next <- result.next + 1u64;
+        result.next <- result.next + 1:UInt64;
     };
     result.diagnostic <- expected_parameter_list();
     return no_node();
@@ -621,14 +621,14 @@ func parse_procedure_inputs(source:const SourceBytes in S, tokens:const Tokens i
 export func parse_procedure_symbol_type(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
                                         result:ParseResult in R, past:UInt64, first:UInt64, name:UInt64) -> void
     where {const owner S, const owner T, owner A, owner R} {
-    result.next <- result.next + 2u64; # 'proc('
+    result.next <- result.next + 2:UInt64; # 'proc('
     val tail <- parse_procedure_inputs(source, tokens, nodes, result, past);
-    if (result.diagnostic != 0u8) return;
-    val arrow <- result.next + 1u64;
+    if (result.diagnostic != 0:UInt8) return;
+    val arrow <- result.next + 1:UInt64;
     result.next <- arrow;
     if (!punct_pair_at(source, tokens, arrow, past, MINUS, GREATER_THAN)) { result.diagnostic <- expected_type(); return; };
     val arrow_first <- tokens[arrow].first;
-    result.next <- arrow + 1u64;
+    result.next <- arrow + 1:UInt64;
     if (!parse_procedure_type(source, tokens, nodes, result, past)) return;
     val output <- result.root;
     ref inputs = make NoLink {};

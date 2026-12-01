@@ -4,7 +4,7 @@ using "./ParserStorage.cod" NodeLink { NoLink };
 using "./NameResolution.cod" { unsupported_reference_slot_formal, unsupported_fixed_formal, unsupported_named_region };
 using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./ParserStorage.cod" ExprPayload {
-    NameReference, IntegerLiteral, BooleanLiteral, NamedThrow, LocalBinding, Formal, ExceptionResult,
+    NameReference, IntegerLiteral, TypedIntegerLiteral, CheckedTypeAssertion, BooleanLiteral, NamedThrow, LocalBinding, Formal, ExceptionResult,
     DeferredClauses, LocalCallableSlot, CallableDefinition, RaiseWithCause,
     RethrowWithCause, NamedArgument, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction,
     BorrowHandleConstruction, HereFormal, HereInvocation, HereSupply, RegionDefinition, OwningRegionBinding, RegionConstruction, OwningRegionResult,
@@ -39,7 +39,7 @@ using "./ParserStorage.cod" FormalMode {
 };
 using "./CaseSchemas.cod" ConstructorCaseFacts;
 using "./ParserStorage.cod" {
-    ExprNodes, no_node, ConstructionSites, inspect_construction, syntax_first, syntax_past,
+    ExprNodes, no_node, integer_type_first, integer_type_past, ConstructionSites, inspect_construction, syntax_first, syntax_past,
     first_module_item, first_sequence_entry, SequenceEntry, inspect_sequence_entry, module_item_publication,
     DeclarationSites, inspect_declaration, CallableSites, inspect_callable, ModuleSelectionSites, inspect_module_selection,
     SignatureSites, inspect_signature, BindingSites, inspect_binding, inspect_type_annotation, CatchSites, inspect_catch_binding,
@@ -98,27 +98,27 @@ export data ModuleBindingResult {
     source_interface_rows:UInt64,
 }
 
-export func module_read_failed() -> UInt8 { return 1u8; }
-export func module_selection_failed() -> UInt8 { return 2u8; }
-export func module_binding_failed() -> UInt8 { return 3u8; }
-export func module_operands_failed() -> UInt8 { return 4u8; }
-export func module_completion_failed() -> UInt8 { return 5u8; }
-func invalid_catch_annotation() -> UInt8 { return 77u8; }
-func unsupported_const_local() -> UInt8 { return 117u8; }
-func unsupported_reference_group() -> UInt8 { return 134u8; }
-func unsupported_identity_reference() -> UInt8 { return 135u8; }
-func unsupported_reserved_initializer() -> UInt8 { return 136u8; }
-func unsupported_assertion_message() -> UInt8 { return 137u8; }
-func unsupported_reference_identity() -> UInt8 { return 138u8; }
-func unsupported_returning_condition() -> UInt8 { return 143u8 }
+export func module_read_failed() -> UInt8 { return 1:UInt8; }
+export func module_selection_failed() -> UInt8 { return 2:UInt8; }
+export func module_binding_failed() -> UInt8 { return 3:UInt8; }
+export func module_operands_failed() -> UInt8 { return 4:UInt8; }
+export func module_completion_failed() -> UInt8 { return 5:UInt8; }
+func invalid_catch_annotation() -> UInt8 { return 77:UInt8; }
+func unsupported_const_local() -> UInt8 { return 117:UInt8; }
+func unsupported_reference_group() -> UInt8 { return 134:UInt8; }
+func unsupported_identity_reference() -> UInt8 { return 135:UInt8; }
+func unsupported_reserved_initializer() -> UInt8 { return 136:UInt8; }
+func unsupported_assertion_message() -> UInt8 { return 137:UInt8; }
+func unsupported_reference_identity() -> UInt8 { return 138:UInt8; }
+func unsupported_returning_condition() -> UInt8 { return 143:UInt8 }
 
 func constructing_throw_profile(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
     at:UInt64) -> UInt8 where {const owner N} {
     ref syntax = make NamedThrowSites { requested <- no_node(); fields <- no_node(); cause <-
         no_node(); };
     if (!inspect_named_throw(nodes, revision, used, at,
-        syntax) || syntax.cause != no_node()) return 43u8;
-    return 0u8;
+        syntax) || syntax.cause != no_node()) return 43:UInt8;
+    return 0:UInt8;
 }
 
 export func rejected_unsupported_declaration(result:const ModuleBindingResult in R) -> bool where {const owner R} {
@@ -139,7 +139,7 @@ export func rejected_unsupported_declaration(result:const ModuleBindingResult in
          result.diagnostic == unsupported_reference_identity() || result.diagnostic == unsupported_returning_condition() ||
          result.diagnostic == unsupported_generic_type() || result.diagnostic == unsupported_pointer_result() ||
          result.diagnostic == unsupported_generic_constructor() || result.diagnostic == unsupported_generic_export() ||
-         (result.diagnostic >= 28u8 && result.diagnostic <= 40u8));
+         (result.diagnostic >= 28:UInt8 && result.diagnostic <= 40:UInt8));
 }
 
 export func binding_diagnostic(nodes:const ExprNodes in N, result:ModuleBindingResult in R,
@@ -159,7 +159,7 @@ func first_extended_declaration(nodes:const ExprNodes in N, work:const NameWork 
     ref item = make UInt64 { no_node() };
     if (!first_module_item(nodes, tree.revision, tree.used, tree.root, item)) return tree.root;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
-    for (unused in 0u64 .. tree.used) {
+    for (unused in 0:UInt64 .. tree.used) {
         if (item == no_node()) return no_node();
         if (inspect_sequence_entry(nodes, tree.revision, tree.used, item, entry) != ModuleSequence) return item;
         if (!(emit_object && work[entry.item].receiver_import == ReceiverCallablesReady) &&
@@ -196,7 +196,7 @@ func extended_declaration(nodes:const ExprNodes in N, revision:UInt64, used:UInt
 }
 
 func uses_native_boundary(nodes:const ExprNodes in N, used:UInt64) -> bool where {const owner N} {
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         if (native_boundary_form(nodes, at)) return true;
     };
     return false;
@@ -222,14 +222,24 @@ func native_boundary_form(nodes:const ExprNodes in N, at:UInt64) -> bool where {
     };
 }
 
-func construction_query_supported(nodes:const ExprNodes in N, operand:UInt64) -> bool where {const owner N} {
+func construction_query_supported(nodes:const ExprNodes in N, revision:UInt64, operand:UInt64) -> bool where {const owner N} {
     if (operand == no_node()) return true;
     return case nodes[operand] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
                 (NameReference) -> { true };
-                (IntegerLiteral { val width <- width, }) -> { width == 64u64 };
+                TypedIntegerLiteral -> true;
+                CheckedTypeAssertion { val input <- operand, } -> {
+                    if (!published_syntax_id(nodes, revision, operand, input)) return false;
+                    case nodes[input.index] of {
+                        Occupied { val literal <- node, } -> case literal.payload of {
+                            IntegerLiteral -> true;
+                            _ -> false
+                        };
+                        Vacant -> false
+                    }
+                };
                 (BooleanLiteral) -> { true };
                 (_) -> { false };
             }
@@ -248,13 +258,13 @@ func fixed_reference_profile(nodes:const ExprNodes in N, revision:UInt64, used:U
         return unsupported_fixed_formal();
     if (site.owner_name == no_node()) {
         # A stored field inherits its containing object's owner.
-        if (field && mode == ReferenceFormal) return 0u8;
-        if (!emit_object && (mode == ReferenceFormal || mode == PointerFormal)) return 0u8;
+        if (field && mode == ReferenceFormal) return 0:UInt8;
+        if (!emit_object && (mode == ReferenceFormal || mode == PointerFormal)) return 0:UInt8;
         return unsupported_fixed_formal()
     };
     if (mode != ReferenceFormal) return unsupported_fixed_formal();
     requires_operand_checks <- true;
-    return 0u8
+    return 0:UInt8
 }
 
 # Declaration checking can resolve projection operands without emitting an address.
@@ -266,46 +276,46 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
         initializer <- no_node(); contents <- no_node();
     };
     val shape <- inspect_construction(nodes, revision, used, at, construction);
-    if (shape == ExceptionConstructionSyntax) return 33u8;
+    if (shape == ExceptionConstructionSyntax) return 33:UInt8;
     if (shape == InvalidConstruction) return unsupported_ordinary_construction();
     if (shape != OtherConstruction) {
-        return if (shape == PositionalConstruction || construction_query_supported(nodes, construction.queried_operand)) {
-            0u8
+        return if (shape == PositionalConstruction || construction_query_supported(nodes, revision, construction.queried_operand)) {
+            0:UInt8
         } else { unsupported_ordinary_construction() };
     };
     ref caught = make CatchSites { name <- no_node(); annotation <- no_node(); readonly <- false; };
     if (emit_object && inspect_catch_binding(nodes, revision, used, at, caught) && !caught.readonly &&
-        caught.annotation != no_node()) return 36u8;
+        caught.annotation != no_node()) return 36:UInt8;
     return case nodes[at] of {
         (Vacant) -> { unsupported_module_declaration() };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
                 (Publication { val nature <- nature, }) -> {
                     if (nature != OrdinaryResource) { unsupported_module_declaration() }
-                        else { 0u8 }
+                        else { 0:UInt8 }
                 };
                 (LocalBinding { val mode <- mode, val declaration_const <- declaration_const, }) -> {
                     if (declaration_const) {
                         if (mode != ReferenceLocal && mode != ValueLocal) return unsupported_const_local();
                         (requires_operand_checks <- true):void
                     };
-                    if (mode == ExceptionLocal) return 28u8;
-                    0u8
+                    if (mode == ExceptionLocal) return 28:UInt8;
+                    0:UInt8
                 };
-                ProcedureSymbol -> 0u8;
+                ProcedureSymbol -> 0:UInt8;
                 ValueSymbol -> unsupported_module_declaration();
-                ScopedProcedureDefinition -> 0u8;
+                ScopedProcedureDefinition -> 0:UInt8;
                 (ProcedureActivation) -> { unsupported_scoped_procedure() };
-                RegionDefinition -> 0u8;
-                RegionConstruction -> 0u8;
-                OwningRegionBinding -> { (requires_operand_checks <- true):void; 0u8 };
-                OwningRegionResult -> { (requires_operand_checks <- true):void; 0u8 };
+                RegionDefinition -> 0:UInt8;
+                RegionConstruction -> 0:UInt8;
+                OwningRegionBinding -> { (requires_operand_checks <- true):void; 0:UInt8 };
+                OwningRegionResult -> { (requires_operand_checks <- true):void; 0:UInt8 };
                 BareReferenceBinding -> unsupported_reference_group();
                 ReferenceBindingGroup -> unsupported_reference_group();
                 InitializeReservation -> unsupported_reserved_initializer();
                 (PredicateAssertion { val message <-, }) -> {
                     case message of {
-                        NoLink -> { (requires_operand_checks <- true):void; 0u8 };
+                        NoLink -> { (requires_operand_checks <- true):void; 0:UInt8 };
                         (_) -> { unsupported_assertion_message() };
                     }
                 };
@@ -319,15 +329,15 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                                 requires_operand_checks);
                         (requires_operand_checks <- true):void
                     };
-                    if (mode == ExceptionFormal) { 29u8 } else { 0u8 }
+                    if (mode == ExceptionFormal) { 29:UInt8 } else { 0:UInt8 }
                 };
-                (ExceptionResult) -> { 30u8 };
-                (DeferredClauses) -> { 40u8 };
-                (LocalCallableSlot) -> { 41u8 };
-                (RaiseWithCause) -> { 42u8 };
+                (ExceptionResult) -> { 30:UInt8 };
+                (DeferredClauses) -> { 40:UInt8 };
+                (LocalCallableSlot) -> { 41:UInt8 };
+                (RaiseWithCause) -> { 42:UInt8 };
                 (NamedThrow) -> { constructing_throw_profile(nodes, revision, used, at) };
-                (RethrowWithCause) -> { 44u8 };
-                (_) -> { 0u8 };
+                (RethrowWithCause) -> { 44:UInt8 };
+                (_) -> { 0:UInt8 };
             }
         };
     };
@@ -340,12 +350,12 @@ func check_source_profile(nodes:const ExprNodes in N, used:UInt64, emit_object:b
     where {const owner N, owner R} {
     if (used > intrinsic (len)(nodes)) return true;
     val first <- no_node();
-    val cause <- 0u8;
-    val next <- 0u8;
-    for (at in 0u64 .. used) {
+    val cause <- 0:UInt8;
+    val next <- 0:UInt8;
+    for (at in 0:UInt64 .. used) {
         next <- unsupported_source_form(nodes, result.frontend.tree.revision, used, at, emit_object,
             result.requires_operand_checks);
-        if (next != 0u8 && (first == no_node() || syntax_first(nodes, used, at) < syntax_first(nodes, used, first))) {
+        if (next != 0:UInt8 && (first == no_node() || syntax_first(nodes, used, at) < syntax_first(nodes, used, first))) {
             cause <- next;
             (first <- at):void;
         } else {};
@@ -359,8 +369,8 @@ func check_source_profile(nodes:const ExprNodes in N, used:UInt64, emit_object:b
 
 export func check_parsed_module_profile(nodes:const ExprNodes in N, emit_object:bool,
     result:ModuleBindingResult in R) -> bool where {const owner N, owner R} {
-    result.stage <- 0u8;
-    result.diagnostic <- 0u8;
+    result.stage <- 0:UInt8;
+    result.diagnostic <- 0:UInt8;
     result.related_first <- no_node();
     result.requires_operand_checks <- false;
     result.first_scoped <- no_node();
@@ -374,14 +384,14 @@ func generic_application_diagnostic(nodes:const ExprNodes in N, bindings:const N
     where {const owner N, const owner B, const owner E, const owner I} {
     ref sites = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
     if (!inspect_type_application(nodes, revision, used, at, sites)) return invalid_module_tree();
-    if (bindings[sites.name].kind == generic_product_binding()) return 0u8;
+    if (bindings[sites.name].kind == generic_product_binding()) return 0:UInt8;
     val chosen <- bindings[sites.name].declaration;
     if (bindings[sites.name].kind != ordinary_selection() || chosen >= used ||
         selected[chosen].kind != generic_product_export()) return invalid_module_tree();
     val arity <- generic_product_arity(interfaces, published, selected[chosen].origin_module,
         selected[chosen].identity);
     if (arity == no_node()) return unsupported_generic_export();
-    return if (arity == type_list_count(nodes, sites.arguments)) { 0u8 } else { wrong_type_argument_count() }
+    return if (arity == type_list_count(nodes, sites.arguments)) { 0:UInt8 } else { wrong_type_argument_count() }
 }
 
 func check_procedure_type(nodes:const ExprNodes in N, bindings:const NameBindings in B,
@@ -414,7 +424,7 @@ func check_procedure_symbol_signature(nodes:const ExprNodes in N, bindings:const
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     if (first_sequence_entry(nodes, revision, used, contract.input_tail, ProcedureTypeSequence, first)) {
         val parameter <- first;
-        for (unused in 0u64 .. used) {
+        for (unused in 0:UInt64 .. used) {
             if (parameter == no_node())
                 return check_procedure_type(nodes, bindings, revision, used, contract.result_type, true, result);
             if (inspect_sequence_entry(nodes, revision, used, parameter, entry) != ProcedureTypeSequence) {
@@ -429,7 +439,7 @@ func check_procedure_symbol_signature(nodes:const ExprNodes in N, bindings:const
     return false
 }
 
-func scoped_signature_mismatch() -> UInt8 { return 169u8 }
+func scoped_signature_mismatch() -> UInt8 { return 169:UInt8 }
 
 func check_scoped_result(nodes:const ExprNodes in N, bindings:const NameBindings in B,
     handler:const ScopedProcedureSites in H, contract:const ProcedureSymbolSites in P,
@@ -482,7 +492,7 @@ func check_scoped_signature(nodes:const ExprNodes in N, bindings:const NameBindi
     ref type = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
-    for (unused in 0u64 .. used) {
+    for (unused in 0:UInt64 .. used) {
         if (parameter == no_node() && source == no_node())
             return check_scoped_result(nodes, bindings, handler, contract, revision, used, result);
         if (parameter == no_node() || source == no_node()) {
@@ -534,7 +544,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
     where {const owner S, const owner N, const owner C, owner X, owner Y, owner W, const owner I, owner F,
         owner H, owner R, owner P} {
     ref names = make NameResolutionResult {
-        diagnostic <- 0u8; node <- no_node(); enclosing_defer <- no_node(); has_closed_application <- false
+        diagnostic <- 0:UInt8; node <- no_node(); enclosing_defer <- no_node(); has_closed_application <- false
     };
     if (!resolve_module_names_recovering(source, nodes, result.frontend.tree, selected, bindings, work,
         interfaces, interface_used,
@@ -542,6 +552,11 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
         !apply_module_name_uses(selections, selected_used, result.frontend.tree, work, bindings,
             selected, interfaces, interface_used, names)) {
         binding_diagnostic(nodes, result, module_binding_failed(), names.diagnostic, names.node);
+        val written_type <- integer_type_first(nodes, names.node);
+        if (written_type != no_node()) {
+            result.frontend.diagnostic_first <- written_type;
+            (result.frontend.diagnostic_past <- integer_type_past(nodes, names.node)):void
+        };
         if (names.diagnostic == protected_symbol_name()) { (result.symbol_binder <- names.node):void };
         if (names.enclosing_defer != no_node()) { result.related_first <- syntax_first(nodes, result.frontend.tree.used, names.enclosing_defer); {}; } else {};
         return false;
@@ -568,9 +583,9 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
     val annotation <- no_node();
     val selection <- no_node();
     val shape <- OtherSignatureSyntax;
-    val generic_diagnostic <- 0u8;
+    val generic_diagnostic <- 0:UInt8;
     val scope <- no_node();
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         if (inspect_procedure_symbol(nodes, revision, used, at, procedure_contract) &&
             !check_procedure_symbol_signature(nodes, bindings, work, procedure_contract, revision, used, result))
             return false;
@@ -593,7 +608,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
         if (product_application_binding(bindings[at].kind)) {
             generic_diagnostic <- generic_application_diagnostic(nodes, bindings, selected, interfaces, interface_used,
                 revision, used, at);
-            if (generic_diagnostic != 0u8) {
+            if (generic_diagnostic != 0:UInt8) {
                 binding_diagnostic(nodes, result, module_binding_failed(), generic_diagnostic, at);
                 return false
             }
@@ -620,7 +635,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
         };
         if (shape == BorrowedResultClause) {
             if (!inspect_type_annotation(nodes, revision, used, signature.annotation, target) || target.owner_name == no_node()) {
-                binding_diagnostic(nodes, result, module_binding_failed(), 101u8, at);
+                binding_diagnostic(nodes, result, module_binding_failed(), 101:UInt8, at);
                 return false;
             };
             marker <- target.target_type;
@@ -630,12 +645,12 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
                 ((!text && !product && (emit_object || bindings[at].declaration == no_node() ||
                   !is_lexical_builder(nodes, bindings, marker, revision, used))) ||
                  (emit_object && bindings[at].declaration != no_node()))) {
-                binding_diagnostic(nodes, result, module_binding_failed(), 35u8, at);
+                binding_diagnostic(nodes, result, module_binding_failed(), 35:UInt8, at);
                 return false;
             } else {};
             if ((text && !signature.readonly) ||
                 bindings[target.owner_name].kind != owner_binding()) {
-                binding_diagnostic(nodes, result, module_binding_failed(), 101u8, at);
+                binding_diagnostic(nodes, result, module_binding_failed(), 101:UInt8, at);
                 return false;
             } else {};
         } else {};
@@ -659,7 +674,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
     result.has_closed_application <- names.has_closed_application;
     if (!emit_object || first_extended_declaration(nodes, work, result.frontend.tree, false) != no_node() ||
         uses_native_boundary(nodes, result.frontend.tree.used)) {
-        ref declarations = make NativeDeclarationResult { diagnostic <- 0u8; node <- no_node(); source_interface_rows <- no_node() };
+        ref declarations = make NativeDeclarationResult { diagnostic <- 0:UInt8; node <- no_node(); source_interface_rows <- no_node() };
         if (!check_native_declarations(source, nodes, bindings, work, selected, interfaces, interface_used,
             facts, views,
                                         used, revision, emit_object, declarations)) {
@@ -690,9 +705,9 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
         binding_diagnostic(nodes, result, module_binding_failed(), unsupported_module_declaration(), declaration);
         return false;
     } else {};
-    ref operands = make OperandCheckResult { diagnostic <- 0u8; node <- no_node(); };
-    ref fields = make CaughtFieldUses(0u64, make NoCaughtField {});
-    ref executable = make DeclarationDemands(0u64, make DeclarationDemand {
+    ref operands = make OperandCheckResult { diagnostic <- 0:UInt8; node <- no_node(); };
+    ref fields = make CaughtFieldUses(0:UInt64, make NoCaughtField {});
+    ref executable = make DeclarationDemands(0:UInt64, make DeclarationDemand {
         scope <- no_node(); first_call <- no_node(); next_call <- no_node(); callee <- no_node();
         pending <- no_node(); receipt_pending <- no_node(); declared_failure <- no_node();
         receipt_body <- false; aggregate_body_dependency <- false; mixed_aggregate_loan <- false;
@@ -720,7 +735,7 @@ export func analyze_bound_declaration_completion(nodes:const ExprNodes in N,
                                                  result:ModuleBindingResult in R) -> bool
     where {const owner N, const owner Y, const owner W, const owner F, const owner H, const owner D,
            const owner E, const owner Q, owner C, owner R} {
-    ref completion = make CompletionCheckResult { diagnostic <- 0u8; node <- no_node(); };
+    ref completion = make CompletionCheckResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!check_module_completion(
         nodes, result.frontend.tree, bindings, work, facts, views, demand, text, constructions, sites, completion)) {
         binding_diagnostic(nodes, result, module_completion_failed(), completion.diagnostic, completion.node);

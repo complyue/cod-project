@@ -191,6 +191,8 @@ struct CheckedOperation {
   // The result may retain a ptr carrier even if the current target is present.
   bool nullable_view = false;
   std::uint64_t integer = 0;
+  bool scalar_literal = false;
+  bool numeric_conversion = false;
   bool enum_literal = false;
   bool enum_assertion = false;
   bool enum_decode = false;
@@ -220,7 +222,6 @@ struct CheckedOperation {
   bool case_reaches_end = false;
   bool case_scope_resumes = false;
   bool case_arm_completes = false;
-  bool minimum_literal = false;
   bool mixed_view = false;
   bool scalar_value_join = false;
   bool borrowed_result = false;

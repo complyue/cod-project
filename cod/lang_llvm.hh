@@ -682,6 +682,56 @@ class LLVMEmission {
     if (floating(to)) return from == Type::integer ? b_.CreateSIToFP(value, native_type(to)) : b_.CreateUIToFP(value, native_type(to));
     return b_.CreateZExt(value, native_type(to));
   }
+  llvm::Value *explicit_numeric_conversion(const Expression &expr, const CheckedOperation &fact) {
+    auto *value = emit_expression(*expr.children.front());
+    if (!reachable()) return nullptr;
+    const auto &from = fact.operand_type, &to = fact.type;
+    if (transfers_value(from, to)) return pack(convert(value, from, to), to);
+    value = unpack(value, from);
+    auto *target = native_type(to);
+    if (floating(to)) {
+      if (floating(from)) return pack(b_.CreateFPTrunc(value, target), to);
+      return pack(from == Type::integer ? b_.CreateSIToFP(value, target) : b_.CreateUIToFP(value, target), to);
+    }
+    const auto require_exact = [&](llvm::Value *test) {
+      auto *exact = block("conversion.exact"), *inexact = block("conversion.inexact");
+      b_.CreateCondBr(test, exact, inexact);
+      b_.SetInsertPoint(inexact);
+      fail_path(ExceptionCategory::inexact, expr.at);
+      b_.SetInsertPoint(exact);
+    };
+    const bool signed_target = to == Type::integer;
+    const auto limit_bits = llvm::cast<llvm::IntegerType>(target)->getBitWidth() - signed_target;
+    if (floating(from)) {
+      auto *source = native_type(from);
+      const auto power = "0x1p+" + std::to_string(limit_bits);
+      auto *minimum = llvm::ConstantFP::get(source, signed_target ? "-" + power : "0.0");
+      auto *upper = llvm::ConstantFP::get(source, power);
+      // Conversion is defined only on the half-open integer range. An
+      // ordered test also excludes NaNs and infinities before FPToInt.
+      require_exact(b_.CreateAnd(b_.CreateFCmpOGE(value, minimum), b_.CreateFCmpOLT(value, upper)));
+      auto *result = signed_target ? b_.CreateFPToSI(value, target) : b_.CreateFPToUI(value, target);
+      auto *round_trip = signed_target ? b_.CreateSIToFP(result, source) : b_.CreateUIToFP(result, source);
+      require_exact(b_.CreateFCmpOEQ(value, round_trip));
+      return pack(result, to);
+    }
+    auto *wide = b_.getInt128Ty();
+    const auto magnitude = llvm::APInt::getOneBitSet(128, limit_bits);
+    auto *minimum = llvm::ConstantInt::get(wide, signed_target ? -magnitude : llvm::APInt(128, 0));
+    auto *upper = llvm::ConstantInt::get(wide, magnitude);
+    auto *extended = b_.CreateIntCast(value, wide, from == Type::integer);
+    require_exact(b_.CreateAnd(b_.CreateICmpSGE(extended, minimum), b_.CreateICmpSLT(extended, upper)));
+    return pack(b_.CreateIntCast(extended, target, signed_target), to);
+  }
+  llvm::Value *emit_scalar_literal(const CheckedOperation &fact) {
+    auto *type = native_type(fact.type);
+    if (floating(fact.type)) {
+      const auto &semantics = fact.type == Type::float32 ? llvm::APFloat::IEEEsingle() : llvm::APFloat::IEEEdouble();
+      const auto width = fact.type == Type::float32 ? 32 : 64;
+      return pack(llvm::ConstantFP::get(context_, llvm::APFloat(semantics, llvm::APInt(width, fact.integer))), fact.type);
+    }
+    return pack(llvm::ConstantInt::get(llvm::cast<llvm::IntegerType>(type), fact.integer), fact.type);
+  }
   llvm::FunctionCallee runtime(const std::string &name, llvm::Type *result, std::vector<llvm::Type *> arguments) {
     return module_.getOrInsertFunction(name, llvm::FunctionType::get(result, arguments, false));
   }
@@ -4624,6 +4674,8 @@ class LLVMEmission {
       return discard ? empty_scalar() : pack(code, fact.type);
     }
     if (fact.enum_assertion) return emit_expression(*expr.children.front(), projection, discard);
+    if (fact.scalar_literal) return discard ? empty_scalar() : emit_scalar_literal(fact);
+    if (fact.numeric_conversion) return explicit_numeric_conversion(expr, fact);
     if (fact.native_call)
       return program_->native_operations.at(*fact.native_call).has_here() ? emit_native_here(expr) : emit_native_call(expr);
     if (fact.builtin == BuiltinOperation::unary || fact.builtin == BuiltinOperation::binary) {
@@ -4696,7 +4748,7 @@ class LLVMEmission {
       return finish_effect(fact, complete_effect_value(fact, value));
     }
     case K::effect_group: return emit_effect_group(expr);
-    case K::integer: case K::boolean:
+    case K::boolean:
       return pack(llvm::ConstantInt::get(llvm::cast<llvm::IntegerType>(native_type(fact.type)), fact.integer), fact.type);
     case K::string_literal: {
       if (discard) return empty_scalar();
@@ -4719,12 +4771,6 @@ class LLVMEmission {
         return empty_scalar();
       }
     }
-    case K::real: {
-      auto text = expr.text;
-      if (text.ends_with("f32") || text.ends_with("f64")) text.resize(text.size() - 3);
-      if (text.find_first_of(".eE") == std::string::npos) text += ".0";
-      return pack(llvm::ConstantFP::get(native_type(fact.type), text), fact.type);
-    }
     case K::name: {
       if (fact.region_holder) {
         // Moving custody leaves the backing address used by earlier loans intact.
@@ -4741,10 +4787,7 @@ class LLVMEmission {
       if (fact.reborrows_native_owner) address = native_reborrow(b_.CreateLoad(b_.getInt64Ty(), address));
       return read ? load_place(checked_address(address, expr, expr.at), expr) : address;
     }
-    case K::unary:
-      if (fact.minimum_literal) return pack(integer(std::uint64_t{1} << 63), Type::integer);
-      [[fallthrough]];
-    case K::binary: {
+    case K::unary: case K::binary: {
       if (fact.builtin == BuiltinOperation::identity) return emit_reference_identity(expr, discard);
       if (expr.text == "&&" || expr.text == "||") {
         auto *left = emit_expression(*expr.children[0]);

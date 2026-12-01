@@ -22,7 +22,7 @@ export proc reserve_command_stage(ref var rows:NativeCommands in C, capacity:UIn
     try {
         # Array allocation checks the exact native extent before reserving it.
         ref replacement = make NativeCommands(capacity, make NativeCommand {
-            opcode <- 0u8; a <- 0u64; b <- 0u64; c <- 0u64; d <- 0u64;
+            opcode <- 0:UInt8; a <- 0:UInt64; b <- 0:UInt64; c <- 0:UInt64; d <- 0:UInt64;
         }) in C;
         rows = replacement;
         return true
@@ -64,107 +64,107 @@ export data NativePlan {
     initialization_obligations:bool,
 }
 
-export func declare_function() -> UInt8 { return 1u8; }
-export func begin_function() -> UInt8 { return 2u8; }
-export func position_block() -> UInt8 { return 3u8; }
-export func jump() -> UInt8 { return 4u8; }
-export func branch_equal() -> UInt8 { return 5u8; }
-export func word_constant() -> UInt8 { return 6u8; }
-export func copy_word() -> UInt8 { return 7u8; }
-export func place_address() -> UInt8 { return 8u8; }
-export func load_target() -> UInt8 { return 9u8; }
-export func store_target() -> UInt8 { return 10u8; }
-export func checked_add() -> UInt8 { return 11u8; }
-export func checked_multiply() -> UInt8 { return 12u8; }
-export func receive_parameter() -> UInt8 { return 13u8; }
-export func pass_argument() -> UInt8 { return 14u8; }
-export func invoke_function() -> UInt8 { return 15u8; }
-export func print_word() -> UInt8 { return 16u8; }
-export func return_outcome() -> UInt8 { return 17u8; }
-export func finish_program() -> UInt8 { return 18u8; }
-export func compare_words() -> UInt8 { return 19u8; }
-export func checked_subtract() -> UInt8 { return 20u8; }
-export func checked_divide() -> UInt8 { return 21u8; }
-export func checked_remainder() -> UInt8 { return 22u8; }
+export func declare_function() -> UInt8 { return 1:UInt8; }
+export func begin_function() -> UInt8 { return 2:UInt8; }
+export func position_block() -> UInt8 { return 3:UInt8; }
+export func jump() -> UInt8 { return 4:UInt8; }
+export func branch_equal() -> UInt8 { return 5:UInt8; }
+export func word_constant() -> UInt8 { return 6:UInt8; }
+export func copy_word() -> UInt8 { return 7:UInt8; }
+export func place_address() -> UInt8 { return 8:UInt8; }
+export func load_target() -> UInt8 { return 9:UInt8; }
+export func store_target() -> UInt8 { return 10:UInt8; }
+export func checked_add() -> UInt8 { return 11:UInt8; }
+export func checked_multiply() -> UInt8 { return 12:UInt8; }
+export func receive_parameter() -> UInt8 { return 13:UInt8; }
+export func pass_argument() -> UInt8 { return 14:UInt8; }
+export func invoke_function() -> UInt8 { return 15:UInt8; }
+export func print_word() -> UInt8 { return 16:UInt8; }
+export func return_outcome() -> UInt8 { return 17:UInt8; }
+export func finish_program() -> UInt8 { return 18:UInt8; }
+export func compare_words() -> UInt8 { return 19:UInt8; }
+export func checked_subtract() -> UInt8 { return 20:UInt8; }
+export func checked_divide() -> UInt8 { return 21:UInt8; }
+export func checked_remainder() -> UInt8 { return 22:UInt8; }
 # Operands are the category slot, the handler search block, and the bypass block.
-export func branch_catchable() -> UInt8 { return 23u8; }
+export func branch_catchable() -> UInt8 { return 23:UInt8; }
 
 # These private flag operations let initialization checking correlate
 # a control decision across cleanup. They become word operations for LLVM.
-export func write_flow_flag() -> UInt8 { return 24u8; }
-export func branch_on_flow_flag() -> UInt8 { return 25u8; }
+export func write_flow_flag() -> UInt8 { return 24:UInt8; }
+export func branch_on_flow_flag() -> UInt8 { return 25:UInt8; }
 
 # Compile-time facts about a local's storage binding. They share the
 # initialization checker with reservation operations and have no native form.
-export func unbind_local() -> UInt8 { return 26u8; }
-export func bind_local() -> UInt8 { return 27u8; }
-export func use_local() -> UInt8 { return 28u8; }
+export func unbind_local() -> UInt8 { return 26:UInt8; }
+export func bind_local() -> UInt8 { return 27:UInt8; }
+export func use_local() -> UInt8 { return 28:UInt8; }
 export func local_binding_fact(opcode:UInt8) -> bool { return opcode >= unbind_local() && opcode <= use_local(); }
 
 # A lexical product reserves contiguous backing in its activation. Projection
 # uses the layout's word offset relative to an already selected address.
-export func allocate_words() -> UInt8 { return 29u8; }
-export func offset_address() -> UInt8 { return 30u8; }
-export func text_literal() -> UInt8 { return 31u8; }
-export func text_size() -> UInt8 { return 32u8; }
-export func text_byte() -> UInt8 { return 33u8; }
-export func text_contains_nul() -> UInt8 { return 34u8; }
-export func text_allocate() -> UInt8 { return 35u8; }
-export func text_release() -> UInt8 { return 36u8; }
+export func allocate_words() -> UInt8 { return 29:UInt8; }
+export func offset_address() -> UInt8 { return 30:UInt8; }
+export func text_literal() -> UInt8 { return 31:UInt8; }
+export func text_size() -> UInt8 { return 32:UInt8; }
+export func text_byte() -> UInt8 { return 33:UInt8; }
+export func text_contains_nul() -> UInt8 { return 34:UInt8; }
+export func text_allocate() -> UInt8 { return 35:UInt8; }
+export func text_release() -> UInt8 { return 36:UInt8; }
 
 # The proof consumes this demand and publishes a category copy as a word copy.
-export func require_initialized_place() -> UInt8 { return 37u8; }
-export func copy_completion() -> UInt8 { return 38u8; }
+export func require_initialized_place() -> UInt8 { return 37:UInt8; }
+export func copy_completion() -> UInt8 { return 38:UInt8; }
 
 # Store this unit's byte offset as an artifact-wide failure site.
-export func source_site() -> UInt8 { return 39u8; }
-export func here_entry() -> UInt8 { return 40u8; }
-export func invoke_here() -> UInt8 { return 41u8; }
-export func lexical_extent() -> UInt8 { return 42u8; }
+export func source_site() -> UInt8 { return 39:UInt8; }
+export func here_entry() -> UInt8 { return 40:UInt8; }
+export func invoke_here() -> UInt8 { return 41:UInt8; }
+export func lexical_extent() -> UInt8 { return 42:UInt8; }
 # Dynamic projection uses a checked index and the completed word stride.
-export func advance_words() -> UInt8 { return 43u8; }
-export func acquire_exception() -> UInt8 { return 44u8; }
-export func exception_root() -> UInt8 { return 45u8; }
-export func store_exception_field() -> UInt8 { return 46u8; }
-export func load_exception_field() -> UInt8 { return 47u8; }
-export func move_exception() -> UInt8 { return 48u8; }
-export func release_exception() -> UInt8 { return 49u8; }
-export func exception_name() -> UInt8 { return 50u8; }
-export func native_argument() -> UInt8 { return 51u8; }
-export func native_call() -> UInt8 { return 52u8; }
-export func native_construct() -> UInt8 { return 53u8; }
-export func native_destroy() -> UInt8 { return 54u8; }
-export func native_failure_payload() -> UInt8 { return 55u8; }
-export func advance_bytes() -> UInt8 { return 56u8; }
-export func load_byte() -> UInt8 { return 57u8; }
-export func store_byte() -> UInt8 { return 58u8; }
-export func native_here_call() -> UInt8 { return 59u8; }
+export func advance_words() -> UInt8 { return 43:UInt8; }
+export func acquire_exception() -> UInt8 { return 44:UInt8; }
+export func exception_root() -> UInt8 { return 45:UInt8; }
+export func store_exception_field() -> UInt8 { return 46:UInt8; }
+export func load_exception_field() -> UInt8 { return 47:UInt8; }
+export func move_exception() -> UInt8 { return 48:UInt8; }
+export func release_exception() -> UInt8 { return 49:UInt8; }
+export func exception_name() -> UInt8 { return 50:UInt8; }
+export func native_argument() -> UInt8 { return 51:UInt8; }
+export func native_call() -> UInt8 { return 52:UInt8; }
+export func native_construct() -> UInt8 { return 53:UInt8; }
+export func native_destroy() -> UInt8 { return 54:UInt8; }
+export func native_failure_payload() -> UInt8 { return 55:UInt8; }
+export func advance_bytes() -> UInt8 { return 56:UInt8; }
+export func load_byte() -> UInt8 { return 57:UInt8; }
+export func store_byte() -> UInt8 { return 58:UInt8; }
+export func native_here_call() -> UInt8 { return 59:UInt8; }
 
 # Narrow arithmetic uses normalized word slots and checks at the selected
 # UInt8 or UInt32 width.
-export func checked_byte_add() -> UInt8 { return 60u8; }
-export func checked_byte_subtract() -> UInt8 { return 61u8; }
-export func checked_byte_multiply() -> UInt8 { return 62u8; }
-export func checked_byte_divide() -> UInt8 { return 63u8; }
-export func checked_byte_remainder() -> UInt8 { return 64u8; }
-export func checked_u32_add() -> UInt8 { return 65u8 }
-export func checked_u32_subtract() -> UInt8 { return 66u8 }
-export func checked_u32_multiply() -> UInt8 { return 67u8 }
-export func checked_u32_divide() -> UInt8 { return 68u8 }
-export func checked_u32_remainder() -> UInt8 { return 69u8 }
-export func create_builder() -> UInt8 { return 70u8 }
-export func append_builder_piece() -> UInt8 { return 71u8 }
-export func text_slice() -> UInt8 { return 72u8 }
-export func reference_symbol_address() -> UInt8 { return 73u8 }
-export func array_data() -> UInt8 { return 74u8 }
-export func region_acquire() -> UInt8 { return 75u8 }
-export func region_reserve() -> UInt8 { return 76u8 }
-export func region_address() -> UInt8 { return 77u8 }
-export func region_release() -> UInt8 { return 78u8 }
-export func region_locator() -> UInt8 { return 79u8 }
-export func borrow_word_slot() -> UInt8 { return 80u8 }
-export func native_entry() -> UInt8 { return 81u8 }
-export func native_entry_parameter() -> UInt8 { return 82u8 }
+export func checked_byte_add() -> UInt8 { return 60:UInt8; }
+export func checked_byte_subtract() -> UInt8 { return 61:UInt8; }
+export func checked_byte_multiply() -> UInt8 { return 62:UInt8; }
+export func checked_byte_divide() -> UInt8 { return 63:UInt8; }
+export func checked_byte_remainder() -> UInt8 { return 64:UInt8; }
+export func checked_u32_add() -> UInt8 { return 65:UInt8 }
+export func checked_u32_subtract() -> UInt8 { return 66:UInt8 }
+export func checked_u32_multiply() -> UInt8 { return 67:UInt8 }
+export func checked_u32_divide() -> UInt8 { return 68:UInt8 }
+export func checked_u32_remainder() -> UInt8 { return 69:UInt8 }
+export func create_builder() -> UInt8 { return 70:UInt8 }
+export func append_builder_piece() -> UInt8 { return 71:UInt8 }
+export func text_slice() -> UInt8 { return 72:UInt8 }
+export func reference_symbol_address() -> UInt8 { return 73:UInt8 }
+export func array_data() -> UInt8 { return 74:UInt8 }
+export func region_acquire() -> UInt8 { return 75:UInt8 }
+export func region_reserve() -> UInt8 { return 76:UInt8 }
+export func region_address() -> UInt8 { return 77:UInt8 }
+export func region_release() -> UInt8 { return 78:UInt8 }
+export func region_locator() -> UInt8 { return 79:UInt8 }
+export func borrow_word_slot() -> UInt8 { return 80:UInt8 }
+export func native_entry() -> UInt8 { return 81:UInt8 }
+export func native_entry_parameter() -> UInt8 { return 82:UInt8 }
 
 export func has_native_adapter_name(opcode:UInt8) -> bool {
     return opcode == native_call() || opcode == native_construct() || opcode == native_destroy() ||
@@ -172,28 +172,28 @@ export func has_native_adapter_name(opcode:UInt8) -> bool {
 }
 
 # Private failure category shared with COD_LLVM_INVALID_NATIVE_CATEGORY.
-export func invalid_native_category() -> UInt64 { return 18446744073709551611u64; }
+export func invalid_native_category() -> UInt64 { return 18446744073709551611:UInt64; }
 
 # Invocations publish three consecutive completion words at their category
 # operand: category, source site, live transfer target. A zero target denotes
 # ordinary completion. Fatal numeric categories bypass catches.
-export func returned_word() -> UInt64 { return 0u64; }
-export func pending_category() -> UInt64 { return 1u64; }
-export func pending_site() -> UInt64 { return 2u64; }
-export func call_category() -> UInt64 { return 3u64; }
-export func call_site() -> UInt64 { return 4u64; }
-export func call_target() -> UInt64 { return 5u64; }
-export func arithmetic_fault() -> UInt64 { return 6u64; }
-export func pending_target() -> UInt64 { return 7u64; }
-export func pending_exception_owner() -> UInt64 { return 8u64; }
-export func call_exception_owner() -> UInt64 { return 9u64; }
-export func slot(node:UInt64) -> UInt64 { return node + 10u64; }
+export func returned_word() -> UInt64 { return 0:UInt64; }
+export func pending_category() -> UInt64 { return 1:UInt64; }
+export func pending_site() -> UInt64 { return 2:UInt64; }
+export func call_category() -> UInt64 { return 3:UInt64; }
+export func call_site() -> UInt64 { return 4:UInt64; }
+export func call_target() -> UInt64 { return 5:UInt64; }
+export func arithmetic_fault() -> UInt64 { return 6:UInt64; }
+export func pending_target() -> UInt64 { return 7:UInt64; }
+export func pending_exception_owner() -> UInt64 { return 8:UInt64; }
+export func call_exception_owner() -> UInt64 { return 9:UInt64; }
+export func slot(node:UInt64) -> UInt64 { return node + 10:UInt64; }
 
 # Before native verification, storage operations and binding facts can carry
 # the relevant construction or declaration index plus one in c and source node in d.
 # Initialization checking consumes those fields before the provider sees them.
 export func reservation_tag(reservation:UInt64) -> UInt64 {
-    return if (reservation == no_node()) { 0u64 } else { reservation + 1u64 };
+    return if (reservation == no_node()) { 0:UInt64 } else { reservation + 1:UInt64 };
 }
 
 export func initialization_access(opcode:UInt8) -> bool {

@@ -26,7 +26,7 @@ export data InitializationControlResult {
 
 func flag_value(flags:const InitializationFlags in F, history:UInt64, slot:UInt64) -> UInt64 where {const owner F} {
     val update <- history;
-    for (unused in 0u64 .. intrinsic (len)(flags)) {
+    for (unused in 0:UInt64 .. intrinsic (len)(flags)) {
         if (update == no_node()) return no_node();
         if (flags[update].slot == slot) return flags[update].value;
         update <- flags[update].previous;
@@ -37,7 +37,7 @@ func flag_value(flags:const InitializationFlags in F, history:UInt64, slot:UInt6
 func matching_flags(flags:const InitializationFlags in F, first:UInt64, second:UInt64) -> bool where {const owner F} {
     val update <- first;
     val slot <- no_node();
-    for (unused in 0u64 .. intrinsic (len)(flags)) {
+    for (unused in 0:UInt64 .. intrinsic (len)(flags)) {
         if (update == no_node() || update == second) return true;
         slot <- flags[update].slot;
         if (flag_value(flags, first, slot) != flag_value(flags, second, slot)) return false;
@@ -51,7 +51,7 @@ func same_flags(flags:const InitializationFlags in F, first:UInt64, second:UInt6
         (matching_flags(flags, first, second) && matching_flags(flags, second, first))
 }
 
-func unknown_failure_category() -> UInt64 { return no_node() - 1u64; }
+func unknown_failure_category() -> UInt64 { return no_node() - 1:UInt64; }
 
 func append_flag(flags:InitializationFlags in F, result:InitializationControlResult in F, history:UInt64,
                  slot:UInt64, value:UInt64) -> UInt64 where {owner F} {
@@ -64,14 +64,14 @@ func append_flag(flags:InitializationFlags in F, result:InitializationControlRes
     flags[next].previous <- history;
     flags[next].slot <- slot;
     flags[next].value <- value;
-    result.flags <- next + 1u64;
+    result.flags <- next + 1:UInt64;
     return next
 }
 
 func existing_state(states:const InitializationStates in F, flags:const InitializationFlags in H,
                     head:UInt64, used:UInt64, history:UInt64) -> UInt64 where {const owner F, const owner H} {
     val state <- head;
-    for (unused in 0u64 .. used) {
+    for (unused in 0:UInt64 .. used) {
         if (state == no_node()) return no_node();
         if (same_flags(flags, states[state].history, history)) return state;
         state <- states[state].previous;
@@ -93,7 +93,7 @@ func state_for(states:InitializationStates in F, flags:const InitializationFlags
     states[next].history <- history;
     states[next].previous <- heads[operation];
     heads[operation] <- next;
-    result.states <- next + 1u64;
+    result.states <- next + 1:UInt64;
     return next
 }
 
@@ -107,7 +107,7 @@ export func complete_initialization_control(
     val used <- intrinsic (len)(operations);
     if (used != intrinsic (len)(entries) || used != intrinsic (len)(heads) || used != intrinsic (len)(roots)) return false;
     val root <- no_node();
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         root <- entries[at];
         if (root != no_node()) {
             if (root >= used) return false;
@@ -121,7 +121,7 @@ export func complete_initialization_control(
     val first <- no_node();
     val second <- no_node();
     val write_input <- no_node();
-    for (state in 0u64 .. intrinsic (len)(states)) {
+    for (state in 0:UInt64 .. intrinsic (len)(states)) {
         if (state == result.states) return true;
         at <- states[state].operation;
         history <- states[state].history;
@@ -138,7 +138,7 @@ export func complete_initialization_control(
         if (known == no_node() && operations[at].guard_slot != no_node()) {
             known <- flag_value(flags, history, operations[at].guard_slot);
             if (known == unknown_failure_category() && operations[at].pending_guard &&
-                operations[at].guard_expected != 0u64)
+                operations[at].guard_expected != 0:UInt64)
                 { (known <- no_node()):void }
         };
         if (second != no_node() && known != no_node()) {

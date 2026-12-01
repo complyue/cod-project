@@ -11,9 +11,9 @@ export data ABIRecordLayout {
 }
 
 func aligned_offset(value:UInt64, alignment:UInt64) -> UInt64 {
-    if (alignment == 0u64 || value == no_node()) return no_node();
+    if (alignment == 0:UInt64 || value == no_node()) return no_node();
     val used <- value % alignment;
-    val padding <- if (used == 0u64) { 0u64 } else { alignment - used };
+    val padding <- if (used == 0:UInt64) { 0:UInt64 } else { alignment - used };
     if (padding >= no_node() - value) return no_node();
     return value + padding;
 }
@@ -39,11 +39,11 @@ export data ABIStorageRow {
 export array ABIStorageRows[UInt64]:ABIStorageRow;
 
 func scalar_abi_index(kind:UInt8) -> UInt64 {
-    if (kind == builtin_u8() || kind == builtin_bool()) return 0u64;
-    if (kind == builtin_u32()) return 1u64;
-    if (kind == builtin_u64() || kind == builtin_i64()) return 2u64;
-    if (kind == builtin_f32()) return 3u64;
-    if (kind == builtin_f64()) return 4u64;
+    if (kind == builtin_u8() || kind == builtin_bool()) return 0:UInt64;
+    if (kind == builtin_u32()) return 1:UInt64;
+    if (kind == builtin_u64() || kind == builtin_i64()) return 2:UInt64;
+    if (kind == builtin_f32()) return 3:UInt64;
+    if (kind == builtin_f64()) return 4:UInt64;
     return no_node()
 }
 
@@ -52,17 +52,17 @@ func scalar_abi_index(kind:UInt8) -> UInt64 {
 export func describe_abi_fields(target_layouts:const ABITypeLayouts in L, interfaces:const ModuleInterfaces in G,
     head:UInt64, layout:ABIRecordLayout in R, fields:ABIStorageRows in F, first:UInt64) -> bool
     where {const owner L, const owner G, owner R, owner F} {
-    val index <- 0u64;
+    val index <- 0:UInt64;
     val offset <- no_node();
-    val width <- 0u64;
-    val alignment <- 0u64;
-    for (i in 0u64 .. interfaces[head].entry_count) {
-        index <- scalar_abi_index(interfaces[head + 1u64 + i].value_kind);
+    val width <- 0:UInt64;
+    val alignment <- 0:UInt64;
+    for (i in 0:UInt64 .. interfaces[head].entry_count) {
+        index <- scalar_abi_index(interfaces[head + 1:UInt64 + i].value_kind);
         if (index == no_node()) return false;
         width <- target_layouts[index].size;
         alignment <- target_layouts[index].alignment;
         offset <- append_layout_field(layout, width, alignment);
-        if (offset == no_node() || width == 0u64) return false;
+        if (offset == no_node() || width == 0:UInt64) return false;
         fields[first + i] <- make ABIStorageRow { offset <- offset; size <- width; alignment <- alignment }
     };
     return true

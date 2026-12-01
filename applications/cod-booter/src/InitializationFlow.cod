@@ -77,7 +77,7 @@ func read_flag_write(opcode:UInt8, a:UInt64, b:UInt64, c:UInt64, op:Initializati
         return
     };
     if (opcode == copy_completion()) {
-        op.writes <- if (c == 0u64) { (CopyFlag:FlowFlagWrite) } else { (UnknownFailure:FlowFlagWrite) };
+        op.writes <- if (c == 0:UInt64) { (CopyFlag:FlowFlagWrite) } else { (UnknownFailure:FlowFlagWrite) };
         op.write_slot <- a;
         (op.write_input <- b):void
     }
@@ -106,13 +106,13 @@ export func extract_initialization_flow(
     val activation <- no_node();
     val constant_slot <- no_node();
     val constant_value <- no_node();
-    val opcode <- 0u8;
-    val a <- 0u64;
-    val b <- 0u64;
-    val c <- 0u64;
-    val d <- 0u64;
+    val opcode <- 0:UInt8;
+    val a <- 0:UInt64;
+    val b <- 0:UInt64;
+    val c <- 0:UInt64;
+    val d <- 0:UInt64;
     val access <- (NoAccess:InitializationAccess);
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         opcode <- code[at].opcode;
         a <- code[at].a;
         b <- code[at].b;
@@ -135,9 +135,9 @@ export func extract_initialization_flow(
                     (operations[at].first == no_node() || (opcode != jump() && operations[at].second == no_node())))
                     return false;
                 if (!operations[at].labels && opcode != return_outcome() && opcode != finish_program())
-                    { (operations[at].first <- at + 1u64):void };
+                    { (operations[at].first <- at + 1:UInt64):void };
                 read_flag_write(opcode, a, b, c, operations[at]);
-                if (initialization_access(opcode) && c != 0u64) {
+                if (initialization_access(opcode) && c != 0:UInt64) {
                     if (c >= intrinsic (len)(demanded)) return false;
                     access <- access_kind(opcode);
                     operations[at].access <- access;
@@ -160,7 +160,7 @@ export func extract_initialization_flow(
     val frame <- no_node();
     val resolved_first <- no_node();
     val resolved_second <- no_node();
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         if (entries[at] != no_node()) {
             root <- resolve_edge(labels, operations, entries[at], true, at);
             if (root == no_node()) return false;
@@ -177,7 +177,7 @@ export func extract_initialization_flow(
         operations[at].first <- resolved_first;
         (operations[at].second <- resolved_second):void
     };
-    for (tag in 1u64 .. intrinsic (len)(demanded)) {
+    for (tag in 1:UInt64 .. intrinsic (len)(demanded)) {
         if (demanded[tag] && !reset_seen[tag]) return false
     };
     return true

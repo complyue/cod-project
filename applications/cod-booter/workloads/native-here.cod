@@ -17,10 +17,10 @@ proc scan() -> void {
         continue inspect(bytes, starts);
     });
     observe(source_use(revision) (ref bytes:const SourceBytes, starts) => {{
-        return 0u8;
+        return 0:UInt8;
     }});
     observe(source_use(revision) (bytes, starts) => {
-        break 127u8;
+        break 127:UInt8;
     });
     return;
 }
@@ -28,9 +28,9 @@ proc scan() -> void {
 proc early_exit() -> UInt64 {
     own handle revision:Revision <- make own handle Revision();
     source_use(revision) (bytes, starts) => {
-        return 41u64;
+        return 41:UInt64;
     };
-    return 99u64;
+    return 99:UInt64;
 }
 
 scan();

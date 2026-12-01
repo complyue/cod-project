@@ -14,10 +14,10 @@ proc emit_backing(kind:UInt8) -> void {
 }
 
 proc emit_code(kind:UInt8, code:UInt64) -> void {
-    if (kind == builtin_i64() && code > 9223372036854775807u64) {
-        if (code == 9223372036854775808u64) { emit("INT64_MIN"); return; };
+    if (kind == builtin_i64() && code > 9223372036854775807:UInt64) {
+        if (code == 9223372036854775808:UInt64) { emit("INT64_MIN"); return; };
         emit("(-INT64_C(");
-        emitStr(18446744073709551615u64 - code + 1u64);
+        emitStr(18446744073709551615:UInt64 - code + 1:UInt64);
         emit("))");
         return;
     };
@@ -86,7 +86,7 @@ export proc write_provider_enum(header:StringBuilder in H, stubs:StringBuilder i
     if (key_used > intrinsic (len)(keys) || entry_past > key_used || module_past > key_used ||
         spelling_used > intrinsic (len)(spellings) || published > intrinsic (len)(rows) ||
         head >= published || rows[head].interface_kind != enum_type() || rows[head].name_past > spelling_used ||
-        rows[head].value_kind != 0u8 || rows[head].entry_count == 0u64 || rows[head].entry_count >= published - head)
+        rows[head].value_kind != 0:UInt8 || rows[head].entry_count == 0:UInt64 || rows[head].entry_count >= published - head)
         return false;
     val kind <- rows[head].element_kind;
     if (kind != builtin_u8() && kind != builtin_u32() && kind != builtin_u64() && kind != builtin_i64()) return false;
@@ -99,7 +99,7 @@ export proc write_provider_enum(header:StringBuilder in H, stubs:StringBuilder i
     }};
     if (!ready) return false;
     ref name = make String(spelling);
-    val first <- head + 1u64;
+    val first <- head + 1:UInt64;
     val past <- first + rows[head].entry_count;
     {{
         effect @sout = header;

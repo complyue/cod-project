@@ -10,7 +10,7 @@ proc observe(text:const String in O) -> void where {const owner O} {
 
 proc prepare(count:const UInt64 in D, target:Destination in D, input:const String in S) -> ref const String in D
     where {owner D, const owner S} {
-    target.writes <- count + 1u64;
+    target.writes <- count + 1:UInt64;
     return make String(input) in D;
 }
 
@@ -34,11 +34,11 @@ func keep_path(path:const CString in O) -> ref const CString in O where {const o
     return path;
 }
 
-ref destination = make Destination { writes <- 0u64; };
+ref destination = make Destination { writes <- 0:UInt64; };
 ref selected_text = forward(destination, "é\0x");
-if (utf8_byte(selected_text, 2u64) == 0u8) { observe(selected_text); };
+if (utf8_byte(selected_text, 2:UInt64) == 0:UInt8) { observe(selected_text); };
 {{
-    ref inner = make Destination { writes <- 0u64; };
+    ref inner = make Destination { writes <- 0:UInt64; };
     ref chosen = forward(inner, "🚀");
     observe(chosen);
     observe(selected_text);

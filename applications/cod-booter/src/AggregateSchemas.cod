@@ -46,7 +46,7 @@ array SchemaCursors[UInt64]:SchemaCursor;
 export data SchemaCheck { diagnostic:UInt8, node:UInt64, }
 
 func reject_schema(check:SchemaCheck in R, at:UInt64, cycle:bool) -> bool where {owner R} {
-    check.diagnostic <- if (cycle) { 18u8 } else { 17u8 };
+    check.diagnostic <- if (cycle) { 18:UInt8 } else { 17:UInt8 };
     check.node <- at;
     return false;
 }
@@ -57,10 +57,10 @@ func imported_storage(interfaces:const ModuleInterfaces in I, interface_used:UIn
     if (selection >= intrinsic (len)(selected)) return UnprovedAggregate;
     val kind <- selected[selection].kind;
     if (kind == enum_export()) return CoDBitsAggregate;
-    val type_kind <- 0u8;
+    val type_kind <- 0:UInt8;
     if (kind == record_export()) { (type_kind <- record_type()):void; };
     if (kind == sum_export()) { (type_kind <- sum_type()):void; };
-    if (type_kind == 0u8 || selected[selection].origin_module == 0u64) return UnprovedAggregate;
+    if (type_kind == 0:UInt8 || selected[selection].origin_module == 0:UInt64) return UnprovedAggregate;
     return checked_aggregate_storage(interfaces, interface_used, selected[selection].origin_module,
                                      selected[selection].identity, type_kind);
 }
@@ -69,23 +69,23 @@ func imported_array_referent(interfaces:const ModuleInterfaces in I, interface_u
                              selected:const SelectedExports in E, selection:UInt64) -> bool
     where {const owner I, const owner E} {
     if (selection >= intrinsic (len)(selected) || selected[selection].kind != array_export() ||
-        selected[selection].origin_module == 0u64) return false;
+        selected[selection].origin_module == 0:UInt64) return false;
     val head <- find_interface(interfaces, interface_used, selected[selection].origin_module,
         selected[selection].identity);
     return head < interface_used && interfaces[head].interface_kind == array_type() &&
-        interfaces[head].entry_count == 0u64;
+        interfaces[head].entry_count == 0:UInt64;
 }
 
 func imported_word_extent(interfaces:const ModuleInterfaces in I, used:UInt64,
     selected:const SelectedExports in E, selection:UInt64) -> UInt64 where {const owner I, const owner E} {
-    if (selection >= intrinsic (len)(selected)) return 0u64;
+    if (selection >= intrinsic (len)(selected)) return 0:UInt64;
     val kind <- selected[selection].kind;
-    if (kind == enum_export()) return 1u64;
-    if (kind != sum_export() && kind != record_export()) return 0u64;
+    if (kind == enum_export()) return 1:UInt64;
+    if (kind != sum_export() && kind != record_export()) return 0:UInt64;
     val header <- find_interface(interfaces, used, selected[selection].origin_module, selected[selection].identity);
-    if (header == no_node()) return 0u64;
+    if (header == no_node()) return 0:UInt64;
     if (interfaces[header].interface_kind != (if (kind == sum_export()) { sum_type() } else { record_type() }))
-        return 0u64;
+        return 0:UInt64;
     return interfaces[header].object_words
 }
 
@@ -115,7 +115,7 @@ func next_field(nodes:const ExprNodes in N, work:const NameWork in W, revision:U
     if (following != no_node()) {
         ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
         if (following <= field || following > tail ||
-            inspect_sequence_entry(nodes, revision, tail + 1u64, following, entry) != FormalSequence ||
+            inspect_sequence_entry(nodes, revision, tail + 1:UInt64, following, entry) != FormalSequence ||
             entry.previous != field) return false;
     };
     result <- following;
@@ -130,7 +130,7 @@ func collect_schema_declarations(nodes:const ExprNodes in N, names:const NameBin
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
     };
     val shape <- NominalRecord;
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         shape <- inspect_declaration(nodes, revision, used, at, sites);
         if (shape == NominalSum || shape == NamedRegion) {
             declarations[at] <- make SchemaDeclaration {
@@ -169,7 +169,7 @@ func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in
     receipt.site <- field;
     receipt.storage <- UnprovedAggregate;
     receipt.dependency <- no_node();
-    receipt.words <- 0u64;
+    receipt.words <- 0:UInt64;
     if (inspect_formal(nodes, revision, used, field, formal) != OrdinaryFormal ||
         inspect_binding(nodes, revision, field, formal.binding, binding) != TypedBinding) return;
     val at <- binding.target_type;
@@ -184,7 +184,7 @@ func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in
     if (reference && ((kind == array_type() && target < used) ||
         (kind == ordinary_selection() && imported_array_referent(interfaces, interface_used, selected, target)))) {
         receipt.storage <- NonBitsAggregate;
-        if (object_layout && formal.mode == ReferenceFormal) { (receipt.words <- 1u64):void };
+        if (object_layout && formal.mode == ReferenceFormal) { (receipt.words <- 1:UInt64):void };
         return;
     };
     val storage <- UnprovedAggregate;
@@ -208,12 +208,12 @@ func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in
         if (object_layout && formal.mode == ReferenceFormal && binding.readonly &&
             (kind == record_type() || (kind == ordinary_selection() && target < intrinsic (len)(selected) &&
                 selected[target].kind == record_export())) &&
-            formal_binding_is_fixed(nodes, revision, used, field)) { (receipt.words <- 1u64):void };
+            formal_binding_is_fixed(nodes, revision, used, field)) { (receipt.words <- 1:UInt64):void };
     };
     receipt.storage <- storage;
     if (object_layout && !reference) {
         if (kind == builtin_u8() || kind == builtin_u64() || kind == builtin_bool() || kind == enum_type())
-            { (receipt.words <- 1u64):void };
+            { (receipt.words <- 1:UInt64):void };
         if (kind == ordinary_selection())
             { (receipt.words <- imported_word_extent(interfaces, interface_used, selected, target)):void }
     };
@@ -226,10 +226,10 @@ func collect_fields(nodes:const ExprNodes in N, names:const NameBindings in B, w
     first_field:UInt64, tail:UInt64, used:UInt64, revision:UInt64, object_layout:bool) -> void
     where {const owner N, const owner B, const owner W, const owner E, const owner I, const owner D, owner T} {
     ref receipt = make SchemaFieldReceipt {
-        site <- no_node(); next <- no_node(); next_valid <- false; storage <- UnprovedAggregate; dependency <- no_node(); words <- 0u64;
+        site <- no_node(); next <- no_node(); next_valid <- false; storage <- UnprovedAggregate; dependency <- no_node(); words <- 0:UInt64;
     };
     val field <- first_field;
-    for (unused in 0u64 .. used) {
+    for (unused in 0:UInt64 .. used) {
         if (field == no_node()) return;
         collect_field_input(nodes, names, selected, interfaces, interface_used,
             declarations, field, schema, used, revision, object_layout, receipt);
@@ -276,7 +276,7 @@ func collect_schema_steps(nodes:const ExprNodes in N, names:const NameBindings i
         object_layout <- object_layout
     };
     val next <- no_node();
-    for (unused in 0u64 .. used) {
+    for (unused in 0:UInt64 .. used) {
         collect_fields(nodes, names, work, selected, interfaces, interface_used,
             declarations, steps, schema, first, sites.fields, used, revision, object_layout);
         if (arm == no_node()) return;
@@ -302,8 +302,8 @@ func begin_schema(steps:const SchemaSteps in T, cursors:SchemaCursors in C, sche
             cursors[schema] <- make SchemaCursor {
                 progress <- (Active:SchemaProgress); parent <- parent; arm <- arm; field <- field; storage <- storage; native <- native;
                 object_layout <- object_layout;
-                extent <- if (object_layout && arm != no_node()) { 1u64 } else { 0u64 };
-                widest <- 0u64
+                extent <- if (object_layout && arm != no_node()) { 1:UInt64 } else { 0:UInt64 };
+                widest <- 0:UInt64
             };
             true
         };
@@ -316,7 +316,7 @@ func advance_schema_field(steps:const SchemaSteps in T, cursors:SchemaCursors in
     where {const owner T, owner C, const owner F, owner A, owner R} {
     val field <- cursors[schema].field;
     val resolved <- UnprovedAggregate;
-    val width <- 0u64;
+    val width <- 0:UInt64;
     val offset <- cursors[schema].extent;
     return case steps[field] of {
         FieldInput { val site <-, val next <-, val next_valid <-, val storage <-, val dependency <-, val words <-, } -> {
@@ -342,7 +342,7 @@ func advance_schema_field(steps:const SchemaSteps in T, cursors:SchemaCursors in
             cursors[schema].storage <- combined_storage(cursors[schema].storage, resolved);
             if (cursors[schema].object_layout) {
                 # The backend allocates words in a signed pointer-difference extent.
-                if (width == 0u64 || width > 1152921504606846975u64 - offset) {
+                if (width == 0:UInt64 || width > 1152921504606846975:UInt64 - offset) {
                     (cursors[schema].object_layout <- false):void
                 } else {
                     facts[field].words <- width;
@@ -365,7 +365,7 @@ func advance_schema_arm(steps:const SchemaSteps in T, cursors:SchemaCursors in C
                 if (cursors[schema].extent > cursors[schema].widest) {
                     (cursors[schema].widest <- cursors[schema].extent):void
                 };
-                (cursors[schema].extent <- if (arm == no_node()) { (cursors[schema].widest) } else { 1u64 }):void
+                (cursors[schema].extent <- if (arm == no_node()) { (cursors[schema].widest) } else { 1:UInt64 }):void
             };
             cursors[schema].arm <- arm;
             cursors[schema].field <- field;
@@ -380,7 +380,7 @@ func complete_schema(steps:const SchemaSteps in T, cursors:SchemaCursors in C, f
     where {const owner T, owner C, owner F, owner R} {
     if (!begin_schema(steps, cursors, root, no_node())) return reject_schema(check, root, false);
     val schema <- root;
-    for (step in 0u64 .. 3u64 * used + 1u64) {
+    for (step in 0:UInt64 .. 3:UInt64 * used + 1:UInt64) {
         if (schema == no_node()) return true;
         if (cursors[schema].field == no_node()) {
             if (cursors[schema].arm != no_node() && !advance_schema_arm(steps, cursors, schema))
@@ -406,9 +406,9 @@ func complete_aggregate_schemas(steps:const SchemaSteps in T, facts:AggregateFac
     ref cursors = make SchemaCursors(used, make SchemaCursor {
         progress <- (Unvisited:SchemaProgress); parent <- no_node(); arm <- no_node(); field <- no_node();
         storage <- UnprovedAggregate; native <- false;
-        object_layout <- false; extent <- 0u64; widest <- 0u64
+        object_layout <- false; extent <- 0:UInt64; widest <- 0:UInt64
     });
-    for (root in 0u64 .. used) {
+    for (root in 0:UInt64 .. used) {
         if ((case steps[root] of { SchemaStart -> true; InvalidSchemaStart -> true; _ -> false }) &&
             cursors[root].progress != (Complete:SchemaProgress) &&
             !complete_schema(steps, cursors, facts, root, used, check)) return false;
@@ -420,7 +420,7 @@ export func check_aggregate_schemas(nodes:const ExprNodes in N, names:const Name
     selected:const SelectedExports in E, interfaces:const ModuleInterfaces in I, interface_used:UInt64,
     facts:AggregateFacts in F, used:UInt64, revision:UInt64, object_output:bool, check:SchemaCheck in R)
     -> bool where {const owner N, const owner B, const owner W, const owner E, const owner I, owner F, owner R} {
-    if (used > intrinsic (len)(facts) || used > intrinsic (len)(nodes) || used > 6148914691236517204u64)
+    if (used > intrinsic (len)(facts) || used > intrinsic (len)(nodes) || used > 6148914691236517204:UInt64)
         return reject_schema(check, no_node(), false);
     ref steps = make SchemaSteps(used, make NoSchemaStep {});
     {
@@ -428,7 +428,7 @@ export func check_aggregate_schemas(nodes:const ExprNodes in N, names:const Name
             kind <- (NoSchema:SchemaKind); referent <- false; entries <- no_node(); private_words <- false
         });
         collect_schema_declarations(nodes, names, declarations, used, revision);
-        for (schema in 0u64 .. used) {
+        for (schema in 0:UInt64 .. used) {
             if (declarations[schema].kind != (NoSchema:SchemaKind)) {
                 collect_schema_steps(nodes, names, work, selected, interfaces, interface_used, declarations,
                     steps, schema, used, revision, object_output)

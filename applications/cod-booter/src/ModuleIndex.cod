@@ -62,7 +62,7 @@ func same_key(bytes:const SourceBytes in G, first:UInt64, past:UInt64, canonical
     -> bool where {const owner G, const owner P} {
     if (first > past || past > intrinsic (len)(bytes)) return false;
     if (past - first != intrinsic (len)(canonical)) return false;
-    for (i in 0u64 .. past - first) {
+    for (i in 0:UInt64 .. past - first) {
         if (bytes[first + i] != canonical[i]) return false;
     };
     return true;
@@ -70,7 +70,7 @@ func same_key(bytes:const SourceBytes in G, first:UInt64, past:UInt64, canonical
 
 export func find_visit(visits:const Visits in G, bytes:const SourceBytes in G, used:UInt64,
                        canonical:const SourceBytes in P) -> UInt64 where {const owner G, const owner P} {
-    for (id in 0u64 .. used) {
+    for (id in 0:UInt64 .. used) {
         case visits[id] of {
             (Vacant) -> {};
             (Visiting { val first <- key_first, val past <- key_past, }) -> {
@@ -91,7 +91,7 @@ export func find_visit(visits:const Visits in G, bytes:const SourceBytes in G, u
 }
 
 export func growth_capacity(current:UInt64, required:UInt64) -> UInt64 {
-    if (current <= 9223372036854775807u64 && current * 2u64 >= required) return current * 2u64;
+    if (current <= 9223372036854775807:UInt64 && current * 2:UInt64 >= required) return current * 2:UInt64;
     return required;
 }
 
@@ -99,7 +99,7 @@ export proc reserve_visits(ref var visits:Visits in G, used:UInt64, required:UIn
     val current <- intrinsic (len)(visits);
     if (required <= current) return;
     ref replacement = make Visits(growth_capacity(current, required), make Vacant) in G;
-    for (id in 0u64 .. used) { replacement[id] <- visits[id]; };
+    for (id in 0:UInt64 .. used) { replacement[id] <- visits[id]; };
     visits = replacement;
     return;
 }
@@ -114,11 +114,11 @@ export proc reserve_keys(pool:SourceBytePool in G, ref var keys:SourceBytes in G
     # A zero-length spare is never selected for growth.
     const val reused <- intrinsic (len)(replacement) == capacity;
     if (!reused) {
-        (replacement = make SourceBytes(capacity, 0u8) in G):void;
+        (replacement = make SourceBytes(capacity, 0:UInt8) in G):void;
     };
-    for (i in 0u64 .. used) { replacement[i] <- previous[i]; };
+    for (i in 0:UInt64 .. used) { replacement[i] <- previous[i]; };
     if (reused) {
-        for (i in used .. capacity) { replacement[i] <- 0u8; };
+        for (i in used .. capacity) { replacement[i] <- 0:UInt8; };
     };
     keys = replacement;
     (pool.spare = previous):void;
@@ -129,7 +129,7 @@ export proc fill_key(bytes:SourceBytes in G, first:UInt64, canonical:const Sourc
     val limit <- intrinsic (len)(bytes);
     val count <- intrinsic (len)(canonical);
     if (first > limit || count > limit - first) return false;
-    for (i in 0u64 .. count) { bytes[first + i] <- canonical[i]; };
+    for (i in 0:UInt64 .. count) { bytes[first + i] <- canonical[i]; };
     return true;
 }
 
@@ -137,7 +137,7 @@ export proc lookup_path(handle path:PathOwner in P, visits:const Visits in G, ke
                         const val used:UInt64, result:KeyLookup in R)
     -> void throws PathNotReadyException where {const owner P, const owner G, owner R} {
     val id <- used;
-    val length <- 0u64;
+    val length <- 0:UInt64;
     path_key(path) (key) => {
         id <- find_visit(visits, keys, used, key);
         length <- intrinsic (len)(key);
@@ -160,20 +160,20 @@ export proc insert_visit(handle path:PathOwner in P, length:UInt64,
                          pool:SourceBytePool in G, ref var visits:Visits in G, ref var keys:SourceBytes in G, used:UInt64 in G,
                          key_used:UInt64 in G, next_revision:UInt64 in G)
     -> CompilerStatus throws PathNotReadyException where {const owner P, owner G} {
-    val limit <- 18446744073709551615u64;
-    if (used >= limit - 1u64 || next_revision == limit || length == 0u64 || length >= limit - key_used)
+    val limit <- 18446744073709551615:UInt64;
+    if (used >= limit - 1:UInt64 || next_revision == limit || length == 0:UInt64 || length >= limit - key_used)
         return ScratchFailed;
     val id <- used;
     val first <- key_used;
     val past <- first + length;
-    reserve_visits(visits, id, id + 1u64);
+    reserve_visits(visits, id, id + 1:UInt64);
     reserve_keys(pool, keys, first, past);
     val filled <- fill_path(path, keys, first, length);
     if (filled != Complete) return filled;
     mark_visiting(visits, id, first, past, next_revision);
     key_used <- past;
-    next_revision <- next_revision + 1u64;
-    used <- id + 1u64;
+    next_revision <- next_revision + 1:UInt64;
+    used <- id + 1:UInt64;
     return Complete;
 }
 
@@ -200,7 +200,7 @@ export func visit_rejection(visits:const Visits in G, id:UInt64, result:VisitFai
 
 export proc mark_failed_visit(visits:Visits in G, id:UInt64, failure:const VisitFailure in F)
     -> bool where {owner G, const owner F} {
-    if (id >= intrinsic (len)(visits) || failure.rejection == 0u8) return false;
+    if (id >= intrinsic (len)(visits) || failure.rejection == 0:UInt8) return false;
     case visits[id] of {
         Visiting { val first <- key_first, val past <- key_past, val opening <- revision, } -> {
             visits[id] <- make FailedVisit {
@@ -229,14 +229,14 @@ export func earliest_profile_stop(visits:const Visits in G, used:UInt64, key_use
     if (used > intrinsic (len)(visits)) return false;
     val order <- no_node();
     selected <- no_node();
-    for (id in 0u64 .. used) {
+    for (id in 0:UInt64 .. used) {
         case visits[id] of {
             (StructuralOnly {
                 val first <- key_first, val past <- key_past, val interfaces <- interfaces_first,
                 val end <- interfaces_past, val pending <- stop,
             }) -> {
                 if (first >= past || past > key_used || interfaces >= end || end > interface_used ||
-                    pending.first_byte >= pending.past_byte || pending.first.line == 0u64)
+                    pending.first_byte >= pending.past_byte || pending.first.line == 0:UInt64)
                         return false;
                 # The absolute nonempty interface range advances in completion order.
                 if (interfaces < order) {
@@ -252,8 +252,8 @@ export func earliest_profile_stop(visits:const Visits in G, used:UInt64, key_use
 
 export func checked_module_key(visits:const Visits in G, used:UInt64, key_used:UInt64, module:UInt64,
                                key:CanonicalKeyRange in K) -> bool where {const owner G, owner K} {
-    if (module == 0u64 || module > used || used > intrinsic (len)(visits)) return false;
-    return case visits[module - 1u64] of {
+    if (module == 0:UInt64 || module > used || used > intrinsic (len)(visits)) return false;
+    return case visits[module - 1:UInt64] of {
         (Checked { val first <- key_first, val past <- key_past, }) -> {
             if (first >= past || past > key_used) return false;
             key.first <- first;
@@ -266,8 +266,8 @@ export func checked_module_key(visits:const Visits in G, used:UInt64, key_used:U
 
 export func published_module_key(visits:const Visits in G, used:UInt64, key_used:UInt64, module:UInt64,
     key:CanonicalKeyRange in K) -> bool where {const owner G, owner K} {
-    if (module == 0u64 || module > used || used > intrinsic (len)(visits)) return false;
-    return case visits[module - 1u64] of {
+    if (module == 0:UInt64 || module > used || used > intrinsic (len)(visits)) return false;
+    return case visits[module - 1:UInt64] of {
         StructuralOnly { val first <- key_first, val past <- key_past, } -> {
             if (first >= past || past > key_used) return false;
             key.first <- first;
@@ -293,8 +293,8 @@ func record_selection_ranges(ranges:ModuleSelectionRanges in R, export_used:UInt
 export func checked_module_selections(
     visits:const Visits in G, used:UInt64, module:UInt64, export_used:UInt64, default_used:UInt64,
     ranges:ModuleSelectionRanges in R) -> bool where {const owner G, owner R} {
-    if (module == 0u64 || module > used || used > intrinsic (len)(visits)) return false;
-    return case visits[module - 1u64] of {
+    if (module == 0:UInt64 || module > used || used > intrinsic (len)(visits)) return false;
+    return case visits[module - 1:UInt64] of {
         (Checked {
             val first_export <- exports_first,
             val past_export <- exports_past,
@@ -315,8 +315,8 @@ export func checked_module_selections(
 
 export func contains_checked_interface(visits:const Visits in G, used:UInt64,
     module:UInt64, row:UInt64, published:UInt64) -> bool where {const owner G} {
-    if (module == 0u64 || module > used || used > intrinsic (len)(visits)) return false;
-    return case visits[module - 1u64] of {
+    if (module == 0:UInt64 || module > used || used > intrinsic (len)(visits)) return false;
+    return case visits[module - 1:UInt64] of {
         Checked { val first <- interfaces_first, val past <- interfaces_past, } ->
             first <= row && row < past && past <= published;
         _ -> false
@@ -325,8 +325,8 @@ export func contains_checked_interface(visits:const Visits in G, used:UInt64,
 
 export func contains_checked_object_function(visits:const Visits in G, used:UInt64,
     module:UInt64, definition:UInt64, ordinal:UInt64) -> bool where {const owner G} {
-    if (module == 0u64 || module > used || used > intrinsic (len)(visits)) return false;
-    return case visits[module - 1u64] of {
+    if (module == 0:UInt64 || module > used || used > intrinsic (len)(visits)) return false;
+    return case visits[module - 1:UInt64] of {
         Checked { val linked <- object, } -> case linked of {
             CompletedVisitObject { val first <- functions_first, val past <- functions_past, } ->
                 first <= ordinal && ordinal < past && ordinal - first == definition;
@@ -378,7 +378,7 @@ export proc mark_structural_only(visits:Visits in G, id:UInt64, ranges:const Mod
     if (id >= intrinsic (len)(visits) || ranges.exports_first > ranges.exports_past ||
         ranges.defaults_first > ranges.defaults_past ||
         interfaces_first >= interfaces_past ||
-        stop.first_byte >= stop.past_byte || stop.first.line == 0u64) return false;
+        stop.first_byte >= stop.past_byte || stop.first.line == 0:UInt64) return false;
     case visits[id] of {
         (Visiting { val first <- key_first, val past <- key_past, val opening <- revision, }) -> {
             visits[id] <- make StructuralOnly {

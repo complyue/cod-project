@@ -147,15 +147,21 @@ inline std::vector<Token> tokenize(const std::shared_ptr<const IndexedSource> &r
         }
         while (cursor < source.size() && std::isdigit(static_cast<unsigned char>(source[cursor]))) ++cursor;
       }
-      if (source.compare(cursor, 3, "f32") == 0 || source.compare(cursor, 3, "f64") == 0) {
-        real = true;
-        cursor += 3;
+      const auto numeral = source.substr(offset, cursor - offset);
+      const auto suffix_start = cursor;
+      std::string_view annotation;
+      if (source.compare(cursor, 3, "f32") == 0) annotation = "Float32";
+      else if (source.compare(cursor, 3, "f64") == 0) annotation = "Float64";
+      else if (!real && source.compare(cursor, 2, "u8") == 0) annotation = "UInt8";
+      else if (!real && source.compare(cursor, 3, "u32") == 0) annotation = "UInt32";
+      else if (!real && source.compare(cursor, 3, "u64") == 0) annotation = "UInt64";
+      if (!annotation.empty()) {
+        cursor = suffix_start + (annotation == "UInt8" ? 2 : 3);
+        emit_error(offset, "numeric type suffix was removed. Write '" + std::string(numeral) +
+            ":" + std::string(annotation) + "'");
+        continue;
       }
-      if (!real && source.compare(cursor, 2, "u8") == 0) cursor += 2;
-      else if (!real && (source.compare(cursor, 3, "u32") == 0 || source.compare(cursor, 3, "u64") == 0)) {
-        cursor += 3;
-      }
-      emit(real ? TokenKind::real : TokenKind::integer, std::string(source.substr(offset, cursor - offset)), offset);
+      emit(real ? TokenKind::real : TokenKind::integer, std::string(numeral), offset);
       continue;
     }
     if (c == '"') {
@@ -876,11 +882,11 @@ class Parser {
   }
 
   Expr initializer_operand(HereAttachment attachment = HereAttachment::immediate,
-                           bool owner_projection = true, bool type_suffix = true) {
+                           bool owner_projection = true) {
     const auto first = cursor_;
     const auto saved = controls_;
     try {
-      return expression(0, attachment, owner_projection, type_suffix);
+      return expression(0, attachment, owner_projection);
     } catch (const LocatedFailure &failure) {
       controls_ = saved;
       return recover_operand(first, failure.diagnostic, SyntaxRole::initializer);
@@ -1160,10 +1166,10 @@ class Parser {
     expect("}");
     return members;
   }
-  Type parse_type(Parameter *parameter = nullptr, bool nominal_arguments = true) {
+  Type parse_type(Parameter *parameter = nullptr) {
     const auto at = peek().at;
     const ParseEntry entry(recursion_, at, "a type");
-    auto type = parse_type_impl(parameter, nominal_arguments);
+    auto type = parse_type_impl(parameter);
     type_depth(type, at);
     return type;
   }
@@ -1174,9 +1180,9 @@ class Parser {
     do { type.parameters.push_back(parse_type()); } while (take(","));
     expect("]");
   }
-  Type parse_type_impl(Parameter *parameter, bool nominal_arguments) {
+  Type parse_type_impl(Parameter *parameter) {
     if (take("(")) {
-      auto type = parse_type(parameter, nominal_arguments);
+      auto type = parse_type(parameter);
       expect(")");
       return type;
     }
@@ -1231,7 +1237,7 @@ class Parser {
     if (token.text == "ref" || token.text == "ptr" || token.text == "val")
       fail(token.at, "ref/ptr/val are declaration modifiers, not type constructors; name the target type directly");
     auto type = simple_type(token);
-    if (nominal_arguments) parse_nominal_arguments(type);
+    parse_nominal_arguments(type);
     if (take("(")) {
       auto unit = name(TokenKind::identifier);
       if (parameter) {
@@ -2409,13 +2415,27 @@ class Parser {
       expect(")");
       return expr;
     }
-    // Signed-literal contract for the full grammar: group before attaching a sign.
-    // With Julia precedence and e = 2, -2^e negates 2^e (-4); (-2)^e squares -2 (4).
-    // Only adjacent -1 is a signed literal; - 1 is unary. This bootstrap path emits unary.
+    // Group before attaching a sign. With Julia precedence and e = 2,
+    // -2^e negates 2^e (-4), while (-2)^e squares -2 (4).
     if (take("-") || take("!") || take("not")) {
+      auto operand = expression(unary_precedence, attachment, owner_projection);
+      if (token.text == "-") {
+        auto *literal = operand.get();
+        while (literal->kind == Expression::Kind::typed_expression)
+          literal = literal->children.front().get();
+        if ((literal->kind == Expression::Kind::integer || literal->kind == Expression::Kind::real) &&
+            token.at.span.past == literal->span.first) {
+          literal->text.insert(literal->text.begin(), '-');
+          literal->at.span.first = token.at.span.first;
+          literal->span.first = token.at.span.first;
+          for (auto *typed = operand.get(); typed != literal; typed = typed->children.front().get())
+            typed->span.first = token.at.span.first;
+          return operand;
+        }
+      }
       auto expr = make(Expression::Kind::unary, token);
       if (expr->text == "not") expr->text = "!";
-      expr->children.push_back(expression(unary_precedence, attachment, owner_projection));
+      expr->children.push_back(std::move(operand));
       return expr;
     }
     if (token.kind == TokenKind::integer) {
@@ -2454,16 +2474,9 @@ class Parser {
     fail(token.at, "expected an expression; symbolic writes require 'effect'");
   }
   Expr expression(int minimum = 0, HereAttachment attachment = HereAttachment::immediate,
-                  bool owner_projection = true, bool type_suffix = true, Expr prefix = {}) {
+                  bool owner_projection = true, Expr prefix = {}) {
     const ParseEntry entry(recursion_, peek().at, "an expression");
-    auto operand = expression_impl(minimum, attachment, owner_projection, std::move(prefix));
-    if (minimum != 0 || !type_suffix || !is(":")) return finish(std::move(operand));
-    operand = finish(std::move(operand));
-    auto typed = make(Expression::Kind::typed_expression, expect(":"));
-    typed->children.push_back(std::move(operand));
-    // Bracket applications are qualified in declared types and make heads.
-    typed->annotation = parse_type(nullptr, false);
-    return finish(std::move(typed));
+    return finish(expression_impl(minimum, attachment, owner_projection, std::move(prefix)));
   }
   Expr compose_processors(Expr first, bool owner_projection, bool reversed) {
     using K = Expression::Kind;
@@ -2542,6 +2555,11 @@ class Parser {
         auto owner = make(Expression::Kind::capture_owner, ordinary_name());
         owner->children.push_back(std::move(left));
         left = finish(std::move(owner));
+      } else if (is(":")) {
+        auto typed = make(Expression::Kind::typed_expression, expect(":"));
+        typed->children.push_back(finish(std::move(left)));
+        typed->annotation = parse_type();
+        left = finish(std::move(typed));
       } else if (is("[")) {
         auto index = make(Expression::Kind::index, expect("["));
         index->children.push_back(std::move(left));
@@ -2590,28 +2608,28 @@ class Parser {
     if (minimum == 0 && peek().kind == TokenKind::punctuation && augmented_transfer_token(peek().text)) {
       auto transfer = make(Expression::Kind::augmented_transfer, tokens_[cursor_++]);
       transfer->children.push_back(std::move(left));
-      transfer->children.push_back(expression(0, attachment, owner_projection, false));
+      transfer->children.push_back(expression(0, attachment, owner_projection));
       return transfer;
     }
     if (minimum == 0 && left->kind == Expression::Kind::index && (is("=") || is("<-"))) {
       auto assignment = make(Expression::Kind::call, tokens_[cursor_++]);
       assignment->text = "[]" + assignment->text;
       assignment->children = std::move(left->children);
-      assignment->children.push_back(expression(0, attachment, owner_projection, false));
+      assignment->children.push_back(expression(0, attachment, owner_projection));
       return assignment;
     }
     if (minimum == 0 && is("<-")) {
       auto transfer = make(Expression::Kind::transfer, expect("<-"));
       transfer->children.push_back(std::move(left));
-      transfer->children.push_back(field_initializer ? initializer_operand(attachment, owner_projection, false)
-                                                     : expression(0, attachment, owner_projection, false));
+      transfer->children.push_back(field_initializer ? initializer_operand(attachment, owner_projection)
+                                                     : expression(0, attachment, owner_projection));
       return transfer;
     }
     if (minimum == 0 && is("=")) {
       auto rebind = make(Expression::Kind::rebind, expect("="));
       rebind->children.push_back(std::move(left));
-      rebind->children.push_back(field_initializer ? initializer_operand(attachment, owner_projection, false)
-                                                   : expression(0, attachment, owner_projection, false));
+      rebind->children.push_back(field_initializer ? initializer_operand(attachment, owner_projection)
+                                                   : expression(0, attachment, owner_projection));
       return rebind;
     }
     return left;
@@ -2647,7 +2665,7 @@ class Parser {
       try {
         auto label = initializer && starts_field_initializer() ? construction_label() : Expr{};
         result->children.push_back(!initializer && is("assert") ? predicate_assertion() :
-            expression(0, HereAttachment::immediate, true, true, std::move(label)));
+            expression(0, HereAttachment::immediate, true, std::move(label)));
       } catch (const LocatedFailure &failure) {
         controls_ = saved;
         result->children.push_back(recover_operand(first, failure.diagnostic, SyntaxRole::block_item));
@@ -3296,7 +3314,8 @@ public:
         expect("=");
         form->body = expression();
         const auto *root = form->body.get();
-        while (root->kind == Expression::Kind::grouped) root = root->children.front().get();
+        while (root->kind == Expression::Kind::grouped || root->kind == Expression::Kind::typed_expression)
+          root = root->children.front().get();
         const auto kind = root->kind;
         const bool negative_literal = kind == Expression::Kind::unary && root->text == "-" &&
                                       (root->children.front()->kind == Expression::Kind::integer ||

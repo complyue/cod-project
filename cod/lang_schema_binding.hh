@@ -89,28 +89,22 @@ inline CheckedOperation checked_enum_literal(const CheckedProgram &program, cons
   return op;
 }
 
-inline std::optional<EnumValue> enum_literal_from_integer(const CheckedProgram &program, const Type &type,
-    const Expression &operand, const Expression &literal, bool negative, bool signed_minimum) {
+inline std::string enum_display_name(const CheckedProgram &program, const Type &type,
+                                     const std::string &written) {
+  if (written == type.name) return "'" + written + "'";
+  const auto &definition = *program.enums.at(type.identity).source;
+  return "'" + written + "' (canonical " + definition.at.filename() + "::" + type.name + ")";
+}
+
+inline EnumValue enum_literal_from_code(const CheckedProgram &program, const Type &type,
+                                       std::optional<std::uint64_t> code, const Location &at,
+                                       const std::string &written) {
   const auto &domain = program.enums.at(type.identity);
-  std::uint64_t code;
-  bool in_range;
-  if (signed_minimum) {
-    code = std::uint64_t{1} << 63;
-    in_range = domain.backing == Type::integer;
-  } else if (negative) {
-    const auto magnitude = numeric_literal(*literal.children.front());
-    if (magnitude.type != Type::integer) return {};
-    code = std::uint64_t{0} - magnitude.integer;
-    in_range = magnitude.integer == 0 || domain.backing == Type::integer;
-  } else {
-    code = numeric_literal(literal).integer;
-    in_range = domain.backing != Type::integer || code <= std::uint64_t{INT64_MAX};
-  }
-  if (in_range) {
-    const auto member = std::ranges::find(domain.members, code, &CheckedEnum::Member::code);
+  if (code) {
+    const auto member = std::ranges::find(domain.members, *code, &CheckedEnum::Member::code);
     if (member != domain.members.end()) return EnumValue{type, member->canonical};
   }
-  fail(operand.at, "integer code is not a member of enum '" + type.name + "'");
+  fail(at, "integer code is not a member of enum " + enum_display_name(program, type, written));
 }
 
 inline CasePattern bind_case_pattern(const CheckedProgram &program, const Type &subject, const Expression &arm,

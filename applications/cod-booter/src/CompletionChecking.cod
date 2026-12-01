@@ -39,7 +39,7 @@ using "./ParserStorage.cod" {
     ExprNodes, len as syntax_len, no_node,
     is_function,
     checked_ref_argument,
-    RangeSites, RangeBounds, inspect_range_loop, inspect_range_header, classify_literal_range, LogicalSites, inspect_logical,
+    RangeSites, RangeBounds, inspect_range_loop, inspect_range_header, LogicalSites, inspect_logical,
     inspect_assignment, AssignmentSites, inspect_group, ConstructionSites, inspect_construction,
         NamedThrowSites, inspect_named_throw,
     inspect_protected, ProtectedSites, inspect_guard_clause, GuardClauseSites, inspect_handler, HandlerSites,
@@ -71,11 +71,12 @@ using "./ParserStorage.cod" AssignmentSyntax {
     PlaceTransfer, PlaceRebind, FieldTransfer, FieldRebind
 };
 using "./ParserStorage.cod" GroupSyntax { ParenthesizedExpression };
-using "./ParserStorage.cod" LiteralRange { EmptyLiteralRange, NonemptyLiteralRange };
+using "./ParserStorage.cod" LiteralRange { EmptyLiteralRange, NonemptyLiteralRange, DynamicRange };
 using "./ParserInput.cod" ParseResult;
 using "./NameResolution.cod" {
     NameBindings, NameWork, enclosing_callable, exception_binding, procedure_symbol_binding,
 };
+using "./OperandChecking.cod" IntegerConversion { NoIntegerCheck, InexactInteger };
 using "./OperandChecking.cod" {
     OperandFacts, ScopedTextOutcomes, source_handle_loan, nullable_ptr, borrowed_ref, never_result, void_result, scalar_u64, scalar_u8, declared_scalar, has_value_tail, allocated_source_array,
     unreachable_case_item, misses_case_arm, has_terminal_defer_before, present_target, absent_target, selected_target_presence,
@@ -83,7 +84,7 @@ using "./OperandChecking.cod" {
 using "./ModuleExports.cod" {
     exception_root_identity, null_pointer_identity, missing_return_identity, unexpected_case_identity,
     out_of_memory_identity, region_capacity_identity, invalid_capacity_identity, index_out_of_bounds_identity,
-    type_assertion_failed_identity, assertion_failed_identity, text_byte_export, text_size_export, text_slice_export, builder_append_export,
+    type_assertion_failed_identity, inexact_identity, assertion_failed_identity, text_byte_export, text_size_export, text_slice_export, builder_append_export,
 };
 using "./ExceptionTypes.cod" exception_type_covers;
 using "./ModuleExportStorage.cod" ByteArrayFailures;
@@ -127,36 +128,36 @@ export data CompletionCheckResult {
     node:UInt64,
 }
 
-export func possible_failure() -> UInt8 { return 1u8; }
-export func definite_failure() -> UInt8 { return 2u8; }
-export func callable_return() -> UInt8 { return 3u8; }
-export func skipped_operand() -> UInt8 { return 4u8; }
-func case_scan_resume() -> UInt8 { return 5u8; }
+export func possible_failure() -> UInt8 { return 1:UInt8; }
+export func definite_failure() -> UInt8 { return 2:UInt8; }
+export func callable_return() -> UInt8 { return 3:UInt8; }
+export func skipped_operand() -> UInt8 { return 4:UInt8; }
+func case_scan_resume() -> UInt8 { return 5:UInt8; }
 
-export func uncovered_checked_failure() -> UInt8 { return 1u8; }
-export func uncovered_deferred_failure() -> UInt8 { return 2u8; }
-export func unproved_deferred_error() -> UInt8 { return 3u8; }
-export func missing_rethrow_context() -> UInt8 { return 4u8; }
-export func unproved_rethrow_capture() -> UInt8 { return 5u8; }
-export func completion_storage_exhausted() -> UInt8 { return 7u8; }
-export func invalid_completion_tree() -> UInt8 { return 8u8; }
-export func unproved_incoming_exception() -> UInt8 { return 9u8; }
-export func unproved_throw_operand() -> UInt8 { return 10u8; }
-export func unproved_caught_handoff() -> UInt8 { return 11u8; }
-func unproved_nonnull_argument() -> UInt8 { return 12u8; }
-func unproved_nonnull_binding() -> UInt8 { return 16u8; }
-export func unsupported_case_transfer() -> UInt8 { return 18u8; }
-func unproved_byte_completion() -> UInt8 { return 20u8; }
-func unproved_numeric_fault_route() -> UInt8 { return 21u8; }
+export func uncovered_checked_failure() -> UInt8 { return 1:UInt8; }
+export func uncovered_deferred_failure() -> UInt8 { return 2:UInt8; }
+export func unproved_deferred_error() -> UInt8 { return 3:UInt8; }
+export func missing_rethrow_context() -> UInt8 { return 4:UInt8; }
+export func unproved_rethrow_capture() -> UInt8 { return 5:UInt8; }
+export func completion_storage_exhausted() -> UInt8 { return 7:UInt8; }
+export func invalid_completion_tree() -> UInt8 { return 8:UInt8; }
+export func unproved_incoming_exception() -> UInt8 { return 9:UInt8; }
+export func unproved_throw_operand() -> UInt8 { return 10:UInt8; }
+export func unproved_caught_handoff() -> UInt8 { return 11:UInt8; }
+func unproved_nonnull_argument() -> UInt8 { return 12:UInt8; }
+func unproved_nonnull_binding() -> UInt8 { return 16:UInt8; }
+export func unsupported_case_transfer() -> UInt8 { return 18:UInt8; }
+func unproved_byte_completion() -> UInt8 { return 20:UInt8; }
+func unproved_numeric_fault_route() -> UInt8 { return 21:UInt8; }
 
 func initialize_site(sites:CompletionSites in X, at:UInt64) -> void where {owner X} {
-    sites[at].event <- 0u8;
-    sites[at].presence <- 0u8;
-    sites[at].can_continue <- 1u8;
-    sites[at].local_return <- 0u8;
-    sites[at].retains_caught <- 0u8;
-    sites[at].forwarded_operand <- 0u8;
-    sites[at].in_delayed_body <- 0u8;
+    sites[at].event <- 0:UInt8;
+    sites[at].presence <- 0:UInt8;
+    sites[at].can_continue <- 1:UInt8;
+    sites[at].local_return <- 0:UInt8;
+    sites[at].retains_caught <- 0:UInt8;
+    sites[at].forwarded_operand <- 0:UInt8;
+    sites[at].in_delayed_body <- 0:UInt8;
     sites[at].supplied_body <- no_node();
     sites[at].array_read_completion <- NoArrayRead;
     sites[at].numeric_fault <- false;
@@ -166,13 +167,13 @@ func initialize_site(sites:CompletionSites in X, at:UInt64) -> void where {owner
     sites[at].array_failures.region_capacity <- false;
     sites[at].array_failures.invalid_capacity <- false;
 
-    sites[at].case_break <- 0u8;
-    sites[at].case_scan <- 0u8;
+    sites[at].case_break <- 0:UInt8;
+    sites[at].case_scan <- 0:UInt8;
     sites[at].guarded_by <- no_node();
     sites[at].incoming_handler <- no_node();
     sites[at].throws_clause <- no_node();
     sites[at].category <- no_node();
-    sites[at].category_module <- 0u64;
+    sites[at].category_module <- 0:UInt64;
     sites[at].destination <- no_node();
     sites[at].registration <- no_node();
     sites[at].previous_defer <- no_node();
@@ -208,7 +209,7 @@ func prepare_context(nodes:const ExprNodes in N, facts:const OperandFacts in F, 
         inherit_context(sites, at, loop.body, guard, incoming, replacing);
         inherit_context(sites, at, loop.empty, guard, incoming, replacing);
         val bounds_stop <- facts[bounds.lower].kind == never_result() || facts[bounds.upper].kind == never_result();
-        val shape <- classify_literal_range(nodes, revision, used, loop.header);
+        val shape <- facts[at].range_shape;
         if (bounds_stop || shape == EmptyLiteralRange) { (sites[loop.body].event <- skipped_operand()):void; };
         if (loop.empty != no_node() && (bounds_stop || shape == NonemptyLiteralRange)) {
             (sites[loop.empty].event <- skipped_operand()):void;
@@ -221,7 +222,7 @@ func prepare_context(nodes:const ExprNodes in N, facts:const OperandFacts in F, 
         if (facts[bounds.lower].kind == never_result()) { (sites[bounds.upper].event <- skipped_operand()):void; };
         return;
     };
-    ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0u64; };
+    ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64; };
     val mode <- inspect_assignment(nodes, revision, used, at, assignment);
     if (mode == PlaceTransfer || mode == PlaceRebind || mode == FieldTransfer ||
         mode == FieldRebind || mode == AugmentedPlaceTransfer) {
@@ -283,7 +284,7 @@ func prepare_context(nodes:const ExprNodes in N, facts:const OperandFacts in F, 
     val defer_shape <- inspect_defer(nodes, revision, used, at, deferred);
     if (defer_shape == DeferBody) {
         inherit_context(sites, at, deferred.operand, no_node(), no_node(), no_node());
-        (sites[deferred.operand].in_delayed_body <- 1u8):void;
+        (sites[deferred.operand].in_delayed_body <- 1:UInt8):void;
         return;
     };
     if (defer_shape == DeferCall) {
@@ -338,14 +339,14 @@ func prepare_context(nodes:const ExprNodes in N, facts:const OperandFacts in F, 
         inherit_context(sites, at, choice.items, guard, incoming, replacing);
         return;
     };
-    ref arm = make CaseArmSites { pattern <- no_node(); guard <- no_node(); body <- no_node(); arrow <- 0u64; };
+    ref arm = make CaseArmSites { pattern <- no_node(); guard <- no_node(); body <- no_node(); arrow <- 0:UInt64; };
     if (inspect_case_arm(nodes, revision, used, at, arm)) {
         inherit_context(sites, at, arm.guard, guard, incoming, replacing);
         inherit_context(sites, at, arm.body, guard, incoming, replacing);
         if (arm.guard != no_node() && facts[at].case_match == misses_case_arm()) {
             (sites[arm.guard].event <- skipped_operand()):void;
         };
-        if (facts[at].case_body == 0u8) { (sites[arm.body].event <- skipped_operand()):void; };
+        if (facts[at].case_body == 0:UInt8) { (sites[arm.body].event <- skipped_operand()):void; };
         return;
     };
     ref sequence = make SequenceEntry { previous <- no_node(); item <- no_node(); };
@@ -359,7 +360,7 @@ func prepare_context(nodes:const ExprNodes in N, facts:const OperandFacts in F, 
         return;
     };
     ref binary = make BinarySites {
-        left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0u64; arithmetic <- Addition; relation <- Equal;
+        left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0:UInt64; arithmetic <- Addition; relation <- Equal;
     };
     val binary_shape <- inspect_binary(nodes, revision, used, at, binary);
     if (binary_shape == ArithmeticBinary || binary_shape == ComparisonBinary) {
@@ -389,7 +390,7 @@ func prepare_context(nodes:const ExprNodes in N, facts:const OperandFacts in F, 
                     };
                     # The body is an invoked scope even when it is supplied inside another call.
                     sites[supplied.body].supplied_body <- at;
-                    (sites[supplied.body].in_delayed_body <- 0u8):void
+                    (sites[supplied.body].in_delayed_body <- 0:UInt8):void
                 };
                 return
             };
@@ -454,7 +455,7 @@ func prepare_context(nodes:const ExprNodes in N, facts:const OperandFacts in F, 
     ref child = make UInt64 { no_node() };
     if (module_tail(nodes, revision, used, at, child) || block_tail(nodes, revision, used, at, child) ||
         completion_operand(nodes, revision, used, at, child) ||
-        direct_operand(nodes, revision, used, at, facts[at].enum_constant == 0u8, child)) {
+        direct_operand(nodes, revision, used, at, facts[at].constant_value == 0:UInt8, child)) {
         inherit_context(sites, at, child, guard, incoming, replacing);
     };
 }
@@ -507,7 +508,7 @@ func direct_operand(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at
 func covers(facts:const OperandFacts in F, expected:UInt64, module:UInt64, category:UInt64,
     checked:UInt8) -> bool where {const owner F} {
     return exception_type_covers(facts[expected].identity_module, facts[expected].identity, module,
-        category, checked != 0u8);
+        category, checked != 0:UInt8);
 }
 
 func first_guard_clause(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
@@ -526,7 +527,7 @@ func matching_handler(nodes:const ExprNodes in N, links:const NameWork in L, fac
     ref clause = make UInt64 { no_node() };
     ref selected = make GuardClauseSites { target <- no_node(); previous <- no_node(); };
     ref handler = make HandlerSites { binding <- no_node(); body <- no_node(); };
-    for (unused in 0u64 .. used) {
+    for (unused in 0:UInt64 .. used) {
         # An enclosing guard follows the intervening finalizer's try in postorder.
         if (guard == no_node() || guard > replacing) return no_node();
         if (clause == no_node() && !first_guard_clause(nodes, revision, used, guard, clause)) return no_node();
@@ -561,27 +562,27 @@ func route_exception(nodes:const ExprNodes in N, names:const NameBindings in B,
         revision);
     if (handler != no_node()) {
         record_exit(sites, at, event, category, handler);
-        return 0u8;
+        return 0:UInt8;
     } else {};
     val replacing <- sites[at].replacing_try;
     if (replacing != no_node()) {
         ref protected = make ProtectedSites { body <- no_node(); clauses <- no_node(); discarded <- false; };
         if (!inspect_protected(nodes, revision, used, replacing, protected)) return invalid_completion_tree();
         record_exit(sites, at, event, category, protected.clauses);
-        return 0u8;
+        return 0:UInt8;
     } else {};
-    if (sites[at].in_delayed_body != 0u8)
-        return if (checked != 0u8 || (module == 0u64 && category == exception_root_identity())) {
+    if (sites[at].in_delayed_body != 0:UInt8)
+        return if (checked != 0:UInt8 || (module == 0:UInt64 && category == exception_root_identity())) {
             uncovered_deferred_failure()
         } else { unproved_deferred_error() };
     val boundary <- enclosing_callable(nodes, names, scope);
-    if (checked != 0u8 || (module == 0u64 && category == exception_root_identity())) {
+    if (checked != 0:UInt8 || (module == 0:UInt64 && category == exception_root_identity())) {
         val contract <- sites[boundary].throws_clause;
         if (contract == no_node() || !covers(facts, contract, module, category, checked))
             return uncovered_checked_failure();
     } else {};
     record_exit(sites, at, event, category, boundary);
-    return 0u8;
+    return 0:UInt8;
 }
 
 func route_failure(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -590,7 +591,7 @@ func route_failure(nodes:const ExprNodes in N, names:const NameBindings in B,
                        revision:UInt64,
                    category:UInt64, checked:UInt8, event:UInt8) -> UInt8
     where {const owner N, const owner B, const owner L, const owner F, owner X} {
-    return route_exception(nodes, names, links, facts, sites, at, used, revision, 0u64, category,
+    return route_exception(nodes, names, links, facts, sites, at, used, revision, 0:UInt64, category,
         checked, event);
 }
 
@@ -602,7 +603,7 @@ func record_registration(sites:CompletionSites in X, scope:UInt64, at:UInt64) ->
 }
 
 export func can_continue(sites:const CompletionSites in X, child:UInt64) -> bool where {const owner X} {
-    return child == no_node() || sites[child].can_continue != 0u8;
+    return child == no_node() || sites[child].can_continue != 0:UInt8;
 }
 
 func completion_body(nodes:const ExprNodes in N, definition:UInt64, revision:UInt64, used:UInt64)
@@ -635,7 +636,8 @@ export func can_miss_return(nodes:const ExprNodes in N, facts:const OperandFacts
     return facts[definition].kind != void_result() && !has_value_tail(facts, callable.body, callable.function_form);
 }
 
-func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSites in X, at:UInt64, used:UInt64, revision:UInt64) -> bool
+func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSites in X,
+    at:UInt64, used:UInt64, revision:UInt64, range:LiteralRange) -> bool
     where {const owner N, const owner X} {
     ref loop = make RangeSites { header <- no_node(); body <- no_node(); empty <- no_node(); };
     if (inspect_range_loop(nodes, revision, used, at, loop)) {
@@ -644,13 +646,13 @@ func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSit
             !can_continue(sites, bounds.lower) || !can_continue(sites, bounds.upper)) return false;
         val body_continues <- can_continue(sites, loop.body);
         val empty_continues <- can_continue(sites, loop.empty);
-        return case classify_literal_range(nodes, revision, used, loop.header) of {
+        return case range of {
             (NonemptyLiteralRange) -> { body_continues };
             (EmptyLiteralRange) -> { empty_continues };
             (_) -> { body_continues || empty_continues };
         };
     };
-    ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0u64; };
+    ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64; };
     val mode <- inspect_assignment(nodes, revision, used, at, assignment);
     if (mode == PlaceTransfer || mode == PlaceRebind || mode == FieldTransfer ||
         mode == FieldRebind || mode == AugmentedPlaceTransfer)
@@ -703,7 +705,7 @@ func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSit
     if (role == BlockSequence || role == ArgumentSequence)
         return can_continue(sites, sequence.previous) && can_continue(sites, sequence.item);
     ref binary = make BinarySites {
-        left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0u64; arithmetic <- Addition; relation <- Equal;
+        left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0:UInt64; arithmetic <- Addition; relation <- Equal;
     };
     val binary_shape <- inspect_binary(nodes, revision, used, at, binary);
     if (binary_shape == ArithmeticBinary || binary_shape == ComparisonBinary)
@@ -720,7 +722,7 @@ func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSit
     if (inspect_defer(nodes, revision, used, at, defer_sites) == DeferCall) return can_continue(sites, defer_sites.operand);
     ref child = make UInt64 { no_node() };
     if (block_tail(nodes, revision, used, at, child))
-        return (is_scope_block(nodes, at) && sites[at].local_return != 0u8) || can_continue(sites, child);
+        return (is_scope_block(nodes, at) && sites[at].local_return != 0:UInt8) || can_continue(sites, child);
     if (completion_operand(nodes, revision, used, at, child) || direct_operand(nodes, revision, used, at, true, child))
         return can_continue(sites, child);
     ref binding = make LocalBindingSites { binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false; };
@@ -734,9 +736,9 @@ func check_call_completion(nodes:const ExprNodes in N, names:const NameBindings 
                            sites:CompletionSites in X, at:UInt64, module:UInt64, category:UInt64, checked:UInt8,
                                used:UInt64, revision:UInt64) -> UInt8
     where {const owner N, const owner B, const owner L, const owner F, owner X} {
-    if (category == no_node()) return 0u8;
+    if (category == no_node()) return 0:UInt8;
     if (sites[at].registration != no_node()) {
-        if (checked != 0u8 || (module == 0u64 && category == exception_root_identity()))
+        if (checked != 0:UInt8 || (module == 0:UInt64 && category == exception_root_identity()))
             return uncovered_deferred_failure();
         # Unchecked deferred failures need the separate residual-error pass.
         return unproved_deferred_error();
@@ -776,11 +778,11 @@ func handoff_leaves_handler(nodes:const ExprNodes in N, links:const NameWork in 
     # A guard contained in the handler precedes it in postorder. Declared
     # root evidence may reach any local catch. A local finally can replace
     # the outgoing failure or use the holder while propagation owns it.
-    for (unused in 0u64 .. used) {
+    for (unused in 0:UInt64 .. used) {
         if (guard >= handler) return true;
         if (clause == no_node() && !first_guard_clause(nodes, revision, used, guard, clause)) return false;
         if (inspect_guard_clause(nodes, revision, used, clause, selected) != HandlerClause || category == no_node() ||
-            (module == 0u64 && category == exception_root_identity()) || !inspect_handler(nodes,
+            (module == 0:UInt64 && category == exception_root_identity()) || !inspect_handler(nodes,
                 revision, used, selected.target, nested)) return false;
         if (covers(facts, nested.binding, module, category,
             facts[binding].checked_exception)) return false;
@@ -809,8 +811,8 @@ func check_throw_completion(nodes:const ExprNodes in N, names:const NameBindings
     val category <- facts[binding].identity;
     if (!handoff_leaves_handler(nodes, links, facts, sites, at, incoming, binding, used, revision))
         return unproved_caught_handoff();
-    sites[incoming].retains_caught <- 1u8;
-    if (name != no_node()) { sites[name].forwarded_operand <- 1u8; {}; } else {};
+    sites[incoming].retains_caught <- 1:UInt8;
+    if (name != no_node()) { sites[name].forwarded_operand <- 1:UInt8; {}; } else {};
     if (category != no_node())
         return route_exception(nodes, names, links, facts, sites, at, used, revision,
             facts[binding].identity_module, category,
@@ -818,7 +820,7 @@ func check_throw_completion(nodes:const ExprNodes in N, names:const NameBindings
     # A catch without a type annotation can have narrower incoming failures.
     # Accept a route covering the root, or report the missing incoming proof.
     val diagnostic <- route_failure(nodes, names, links, facts, sites, at, used, revision,
-                                    exception_root_identity(), 1u8, definite_failure());
+                                    exception_root_identity(), 1:UInt8, definite_failure());
     if (diagnostic == uncovered_checked_failure()) return unproved_incoming_exception();
     return diagnostic;
 }
@@ -828,15 +830,15 @@ func case_can_complete(nodes:const ExprNodes in N, links:const NameWork in L, fa
                        choice:const CaseSites in I) -> bool
     where {const owner N, const owner L, const owner F, const owner X, const owner I} {
     if (!can_continue(sites, choice.subject)) return false;
-    if (facts[at].case_end != 0u8 || sites[at].case_break != 0u8) return true;
+    if (facts[at].case_end != 0:UInt8 || sites[at].case_break != 0:UInt8) return true;
     ref item = make UInt64 { no_node() };
     if (!first_sequence_entry(nodes, revision, used, choice.items, BlockSequence, item)) return false;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
-    ref arm = make CaseArmSites { pattern <- no_node(); guard <- no_node(); body <- no_node(); arrow <- 0u64; };
-    for (unused in 0u64 .. used) {
+    ref arm = make CaseArmSites { pattern <- no_node(); guard <- no_node(); body <- no_node(); arrow <- 0:UInt64; };
+    for (unused in 0:UInt64 .. used) {
         if (item == no_node()) return false;
         if (inspect_sequence_entry(nodes, revision, used, item, entry) != BlockSequence) return false;
-        if (inspect_case_arm(nodes, revision, used, entry.item, arm) && facts[entry.item].case_body != 0u8 &&
+        if (inspect_case_arm(nodes, revision, used, entry.item, arm) && facts[entry.item].case_body != 0:UInt8 &&
             can_continue(sites, arm.guard) && can_continue(sites, arm.body)) return true;
         item <- links[item].next;
     };
@@ -850,28 +852,28 @@ func check_case_transfer(nodes:const ExprNodes in N, names:const NameBindings in
     val scope <- names[at].scope;
     val stop <- names[target].scope;
     if (scope != stop) {
-        ref arm = make CaseArmSites { pattern <- no_node(); guard <- no_node(); body <- no_node(); arrow <- 0u64; };
+        ref arm = make CaseArmSites { pattern <- no_node(); guard <- no_node(); body <- no_node(); arrow <- 0:UInt64; };
         if (breaking || !inspect_case_arm(nodes, revision, used, target, arm) ||
             arm.body != scope || !is_scope_block(nodes, scope)) return unsupported_case_transfer();
         record_exit(sites, at, case_scan_resume(), no_node(), target);
     } else {};
-    sites[at].can_continue <- 0u8;
+    sites[at].can_continue <- 0:UInt8;
     val cleanup <- names[at].finalizer;
     val boundary <- names[target].finalizer;
     ref protected = make ProtectedSites { body <- no_node(); clauses <- no_node(); discarded <- false; };
     ref clause = make GuardClauseSites { target <- no_node(); previous <- no_node(); };
-    for (unused in 0u64 .. syntax_len(nodes)) {
+    for (unused in 0:UInt64 .. syntax_len(nodes)) {
         if (cleanup == boundary) {
-            if (breaking) { (sites[target].case_break <- 1u8):void; } else {};
-            return 0u8;
+            if (breaking) { (sites[target].case_break <- 1:UInt8):void; } else {};
+            return 0:UInt8;
         } else {};
         if (cleanup == no_node()) return invalid_completion_tree();
-        if (breaking) { (sites[cleanup].case_break <- 1u8):void; }
-        else { (sites[cleanup].case_scan <- 1u8):void; };
+        if (breaking) { (sites[cleanup].case_break <- 1:UInt8):void; }
+        else { (sites[cleanup].case_scan <- 1:UInt8):void; };
         if (!inspect_protected(nodes, revision, used, cleanup, protected) ||
             inspect_guard_clause(nodes, revision, used, protected.clauses, clause) != CleanupClause)
             return invalid_completion_tree();
-        if (facts[clause.target].kind == never_result()) return 0u8;
+        if (facts[clause.target].kind == never_result()) return 0:UInt8;
         cleanup <- names[cleanup].finalizer;
     };
     return invalid_completion_tree();
@@ -881,7 +883,7 @@ func check_case_transfer(nodes:const ExprNodes in N, names:const NameBindings in
 func forwards_numeric_exit(views:const SuppliedViews in V, sites:const CompletionSites in X,
     first:UInt64, used:UInt64) -> bool where {const owner V, const owner X} {
     val supplier <- first;
-    for (unused in 0u64 .. used) {
+    for (unused in 0:UInt64 .. used) {
         if (supplier == no_node()) return true;
         if (supplier >= used || !prepared_synchronous_group(views, supplier)) return false;
         (supplier <- sites[supplier].supplied_body):void
@@ -894,11 +896,11 @@ func forwards_numeric_exit(views:const SuppliedViews in V, sites:const Completio
 func supports_immediate_numeric_exit(nodes:const ExprNodes in N, names:const NameBindings in B,
     views:const SuppliedViews in V, sites:const CompletionSites in X, at:UInt64, used:UInt64) -> bool
     where {const owner N, const owner B, const owner V, const owner X} {
-    if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0u8) return false;
+    if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8) return false;
     val supplier <- sites[at].supplied_body;
     if (supplier != no_node() && !forwards_numeric_exit(views, sites, supplier, used)) return false;
     val scope <- names[at].scope;
-    for (unused in 0u64 .. used) {
+    for (unused in 0:UInt64 .. used) {
         if (scope == no_node()) return true;
         if (scope >= used || sites[scope].last_defer != no_node()) return false;
         if (!is_scope_block(nodes, scope)) return true;
@@ -909,7 +911,7 @@ func supports_immediate_numeric_exit(nodes:const ExprNodes in N, names:const Nam
 
 func requires_byte_completion(views:const SuppliedViews in V, demand:const DeclarationDemands in D,
     definition:UInt64) -> bool where {const owner V, const owner D} {
-    return if (intrinsic (len)(demand) == 0u64) { prepared_byte_function(views, definition, false) }
+    return if (intrinsic (len)(demand) == 0:UInt64) { prepared_byte_function(views, definition, false) }
         else { definition < intrinsic (len)(demand) && demand[definition].requires_byte_completion }
 }
 
@@ -919,7 +921,7 @@ func exception_initialization(constructions:const ExceptionConstructionFacts in 
     sites:const CompletionSites in X, construction:UInt64, first:UInt64) -> ExceptionInitialization
     where {const owner E, const owner X} {
     val item <- first;
-    for (unused in 0u64 .. construction + 1u64) {
+    for (unused in 0:UInt64 .. construction + 1:UInt64) {
         if (item == no_node()) return InitializedException:ExceptionInitialization;
         if (item >= construction) return InvalidExceptionInitializers:ExceptionInitialization;
         case constructions[item] of {
@@ -941,30 +943,30 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
                  sites:CompletionSites in X, at:UInt64, used:UInt64, revision:UInt64, text:const ScopedTextOutcomes in Q) -> UInt8
     where {const owner N, const owner B, const owner L, const owner F, const owner H, const owner D, const owner E, owner X, const owner Q} {
     if (sites[at].event == skipped_operand()) {
-        sites[at].can_continue <- 0u8;
-        return 0u8;
+        sites[at].can_continue <- 0:UInt8;
+        return 0:UInt8;
     } else {};
     sites[at].presence <- selected_target_presence(facts, at);
-    val delayed <- sites[at].registration != no_node() || sites[at].in_delayed_body != 0u8 ||
+    val delayed <- sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8 ||
         sites[at].supplied_body != no_node();
     if (facts[at].allocation_before_initializers && delayed) return unproved_deferred_error();
-    if (!operands_can_complete(nodes, sites, at, used, revision)) {
-        sites[at].can_continue <- 0u8;
+    if (!operands_can_complete(nodes, sites, at, used, revision, facts[at].range_shape)) {
+        sites[at].can_continue <- 0:UInt8;
         if (facts[at].allocation_before_initializers)
             return route_failure(nodes, names, links, facts, sites, at, used, revision,
-                region_capacity_identity(), 0u8, possible_failure());
-        return 0u8
+                region_capacity_identity(), 0:UInt8, possible_failure());
+        return 0:UInt8
     };
     if (region_holder_access(nodes, at) != NotRegionHolder) {
         if (delayed || names[at].scope == no_node()) return unproved_deferred_error();
         record_registration(sites, names[at].scope, at);
-        return 0u8
+        return 0:UInt8
     };
     val initializer_read <- at < intrinsic (len)(constructions) && (case constructions[at] of {
         ExceptionInitializerTargetRead -> true;
         _ -> false
     });
-    val target <- if (facts[at].needs_target != 0u8 || initializer_read) { at } else { no_node() };
+    val target <- if (facts[at].needs_target != 0:UInt8 || initializer_read) { at } else { no_node() };
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
     if (inspect_sequence_entry(nodes, revision, used, at, entry) == ArgumentSequence && facts[at].reception == borrowed_ref()) {
         val actual <- entry.item;
@@ -976,10 +978,10 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     if (target != no_node() && sites[target].presence != present_target()) {
         val event <- if (sites[target].presence == absent_target()) { definite_failure() } else { possible_failure() };
         if (event == definite_failure()) {
-            sites[at].can_continue <- 0u8;
+            sites[at].can_continue <- 0:UInt8;
             {};
         } else {};
-        return route_failure(nodes, names, links, facts, sites, at, used, revision, null_pointer_identity(), 1u8, event);
+        return route_failure(nodes, names, links, facts, sites, at, used, revision, null_pointer_identity(), 1:UInt8, event);
     } else {};
     ref binding = make LocalBindingSites { binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false; };
     if (inspect_local_binding(nodes, revision, used, at, binding) && binding.mode == ReferenceLocal &&
@@ -987,22 +989,28 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         sites[binding.initializer].presence != present_target()) return unproved_nonnull_binding();
     if (facts[at].predicate_assertion_check)
         return route_failure(nodes, names, links, facts, sites, at, used, revision,
-            assertion_failed_identity(), 0u8, possible_failure());
-    if (facts[at].text_assertion != 0u8 || facts[at].enum_assertion_check)
-        return route_failure(nodes, names, links, facts, sites, at, used, revision, type_assertion_failed_identity(), 0u8, possible_failure());
+            assertion_failed_identity(), 0:UInt8, possible_failure());
+    if (facts[at].integer_conversion != NoIntegerCheck) {
+        val conversion_event <- if (facts[at].integer_conversion == InexactInteger) { definite_failure() } else { possible_failure() };
+        if (conversion_event == definite_failure()) { (sites[at].can_continue <- 0:UInt8):void };
+        return route_failure(nodes, names, links, facts, sites, at, used, revision,
+            inexact_identity(), 0:UInt8, conversion_event)
+    };
+    if (facts[at].text_assertion != 0:UInt8 || facts[at].enum_assertion_check)
+        return route_failure(nodes, names, links, facts, sites, at, used, revision, type_assertion_failed_identity(), 0:UInt8, possible_failure());
     if (facts[at].checks_array_bounds)
         return route_failure(nodes, names, links, facts, sites, at, used, revision,
-            index_out_of_bounds_identity(), 0u8, possible_failure());
+            index_out_of_bounds_identity(), 0:UInt8, possible_failure());
     if (facts[at].allocation_owner != no_node()) {
         val generic <- at < intrinsic (len)(views) && (case views[at] of { BoundGenericCall -> true; _ -> false });
         if ((allocated_source_array(facts, at) || generic) && delayed) return unproved_deferred_error();
         val category <- if (region_holder_access(nodes, facts[at].allocation_owner) != NotRegionHolder) {
             region_capacity_identity()
         } else { out_of_memory_identity() };
-        return route_failure(nodes, names, links, facts, sites, at, used, revision, category, 0u8, possible_failure())
+        return route_failure(nodes, names, links, facts, sites, at, used, revision, category, 0:UInt8, possible_failure())
     };
     ref failure = make ExceptionType {
-        defining_module <- 0u64; declaration <- no_node(); checked <- false;
+        defining_module <- 0:UInt64; declaration <- no_node(); checked <- false;
     };
     if (at < intrinsic (len)(views) && (case views[at] of {
         BoundHandleLoan { val owner_site <-, } -> owner_site == at && facts[at].kind == source_handle_loan();
@@ -1011,7 +1019,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     })) {
         if (delayed || names[at].scope == no_node()) return unproved_deferred_error();
         record_registration(sites, names[at].scope, at);
-        return 0u8
+        return 0:UInt8
     };
     if (delayed && at < intrinsic (len)(views) && (case views[at] of {
         PreparedObjectAcquisition -> true;
@@ -1020,32 +1028,32 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     if (read_acquisition_failure(views, at, failure)) {
         return check_call_completion(
             nodes, names, links, facts, sites, at, failure.defining_module, failure.declaration,
-            if (failure.checked) { 1u8 } else { 0u8 }, used, revision)
+            if (failure.checked) { 1:UInt8 } else { 0:UInt8 }, used, revision)
     };
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
     if (inspect_invocation(nodes, revision, used, at, call) == OrdinaryInvocation) {
         if (has_object_native_call(views, at)) {
-            if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0u8 ||
+            if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8 ||
                 (sites[at].supplied_body != no_node() && facts[at].loans_local_handle))
                 return unproved_deferred_error();
-            return 0u8
+            return 0:UInt8
         };
         if (facts[at].loans_scoped_aggregate && has_prepared_native_loans(views, at) &&
-            (sites[at].registration != no_node() || sites[at].in_delayed_body != 0u8 ||
+            (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8 ||
              sites[at].supplied_body != no_node())) return unproved_deferred_error();
         if (prepared_array_length_call(views, at)) {
-            if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0u8)
+            if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8)
                 return unproved_deferred_error();
-            return 0u8
+            return 0:UInt8
         };
         if (links[at].imported_interface != no_node() && facts[at].text_method == no_node()) {
             val diagnostic <- check_call_completion(nodes, names, links, facts, sites, at,
                 links[at].imported_failure_module, links[at].imported_failure,
                                                     links[at].imported_failure_checked, used, revision);
-            if (diagnostic != 0u8) return diagnostic;
+            if (diagnostic != 0:UInt8) return diagnostic;
             # The declaration alone cannot prove coverage of residual
             # failures raised while draining an imported deferred call.
-            if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0u8 ||
+            if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8 ||
                 ((facts[at].loans_local_handle || facts[at].loans_scoped_aggregate || facts[at].loans_array_slot) &&
                     sites[at].supplied_body != no_node()))
                 return unproved_deferred_error();
@@ -1056,8 +1064,8 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
                 return unproved_numeric_fault_route();
             if (links[at].imported_array_read_completion == ArrayReadMayFailBounds)
                 return route_failure(nodes, names, links, facts, sites, at, used, revision,
-                    index_out_of_bounds_identity(), 0u8, possible_failure());
-            return 0u8;
+                    index_out_of_bounds_identity(), 0:UInt8, possible_failure());
+            return 0:UInt8;
         };
         val slice <- facts[at].text_intrinsic == text_slice_export();
         val text_oom <- at < intrinsic (len)(text) && text[at].out_of_memory;
@@ -1065,19 +1073,19 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         if (at < intrinsic (len)(text) && text[at].numeric_fault &&
             !supports_immediate_numeric_exit(nodes, names, views, sites, at, used)) return unproved_numeric_fault_route();
         if ((text_oom || slice || text_bounds || (at < intrinsic (len)(text) && text[at].invalid_slice)) &&
-            (sites[at].registration != no_node() || sites[at].in_delayed_body != 0u8))
+            (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8))
             return unproved_deferred_error();
         if (slice && sites[at].supplied_body != no_node()) return unproved_deferred_error();
         if (facts[at].text_intrinsic == builder_append_export() || text_oom || slice)
-            return route_failure(nodes, names, links, facts, sites, at, used, revision, out_of_memory_identity(), 0u8, possible_failure());
+            return route_failure(nodes, names, links, facts, sites, at, used, revision, out_of_memory_identity(), 0:UInt8, possible_failure());
         if (facts[at].text_intrinsic == text_byte_export() || text_bounds)
-            return route_failure(nodes, names, links, facts, sites, at, used, revision, index_out_of_bounds_identity(), 0u8, possible_failure());
-        if (facts[at].text_intrinsic != 0u8) return 0u8;
+            return route_failure(nodes, names, links, facts, sites, at, used, revision, index_out_of_bounds_identity(), 0:UInt8, possible_failure());
+        if (facts[at].text_intrinsic != 0:UInt8) return 0:UInt8;
     };
     if (facts[at].call_definition != no_node()) {
         val handle_or_slot <- facts[at].loans_local_handle || facts[at].loans_array_slot;
         if (handle_or_slot || facts[at].loans_scoped_aggregate) {
-            if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0u8)
+            if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8)
                 return unproved_deferred_error();
             val supplier <- sites[at].supplied_body;
             # A synchronous body borrows the supplying activation's live places.
@@ -1092,14 +1100,14 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
              prepared_byte_function(views, definition, true))) {
             if (definition >= at || declaration != no_node() ||
                 sites[definition].array_read_completion == NoArrayRead) return unproved_byte_completion();
-            if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0u8)
+            if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8)
                 return unproved_deferred_error();
             if (sites[definition].array_read_completion == ArrayReadMayFailBounds)
                 return route_failure(nodes, names, links, facts, sites, at, used, revision,
-                    index_out_of_bounds_identity(), 0u8, possible_failure());
-            return 0u8
+                    index_out_of_bounds_identity(), 0:UInt8, possible_failure());
+            return 0:UInt8
         };
-        if (declaration == no_node()) return 0u8;
+        if (declaration == no_node()) return 0:UInt8;
         return check_call_completion(nodes, names, links, facts, sites, at,
             facts[declaration].identity_module, facts[declaration].identity,
                                      facts[declaration].checked_exception, used, revision);
@@ -1108,14 +1116,14 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     val defer_shape <- inspect_defer(nodes, revision, used, at, deferred);
     if (defer_shape == DeferCall || defer_shape == DeferBody) {
         record_registration(sites, names[at].scope, at);
-        return 0u8;
+        return 0:UInt8;
     };
     ref choice = make CaseSites { subject <- no_node(); items <- no_node(); };
     if (inspect_case(nodes, revision, used, at, choice)) {
         sites[at].can_continue <- if (case_can_complete(nodes, links, facts, sites, at, used, revision, choice)) {
-            1u8
-        } else { 0u8 };
-        return 0u8;
+            1:UInt8
+        } else { 0:UInt8 };
+        return 0:UInt8;
     };
     val completion <- completion_syntax(nodes, at);
     if (completion == BreakCompletion) {
@@ -1125,8 +1133,8 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             OrdinaryHereWrapper -> true;
             _ -> false
         })) {
-            sites[at].can_continue <- 0u8;
-            return 0u8
+            sites[at].can_continue <- 0:UInt8;
+            return 0:UInt8
         };
         return check_case_transfer(nodes, names, facts, sites, at, used, revision, true)
     };
@@ -1136,20 +1144,20 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             case syntax.payload of {
                 (CaseFallthrough) -> { return check_case_transfer(nodes, names, facts, sites, at, used, revision, false); };
                 (CaseFailure) -> {
-                    sites[at].can_continue <- 0u8;
+                    sites[at].can_continue <- 0:UInt8;
                     return route_failure(nodes, names, links, facts, sites, at, used, revision,
-                                         unexpected_case_identity(), 0u8, definite_failure());
+                                         unexpected_case_identity(), 0:UInt8, definite_failure());
                 };
                 (RaisePending) -> {
-                    sites[at].can_continue <- 0u8;
+                    sites[at].can_continue <- 0:UInt8;
                     return check_throw_completion(nodes, names, links, facts, sites, at, used, revision);
                 };
                 (RaiseValue) -> {
-                    sites[at].can_continue <- 0u8;
+                    sites[at].can_continue <- 0:UInt8;
                     return check_throw_completion(nodes, names, links, facts, sites, at, used, revision);
                 };
                 (NamedThrow) -> {
-                    sites[at].can_continue <- 0u8;
+                    sites[at].can_continue <- 0:UInt8;
                     if (at >= intrinsic (len)(constructions)) return unproved_throw_operand();
                     return case constructions[at] of {
                         (ConstructedException { val failure <- nominal, val first <- first_initializer, }) -> {
@@ -1157,8 +1165,8 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
                                 InitializedException ->
                                     route_exception(nodes, names, links, facts, sites, at, used, revision,
                                         failure.defining_module, failure.declaration,
-                                        if (failure.checked) { 1u8 } else { 0u8 }, definite_failure());
-                                AbruptExceptionInitializer -> 0u8;
+                                        if (failure.checked) { 1:UInt8 } else { 0:UInt8 }, definite_failure());
+                                AbruptExceptionInitializer -> 0:UInt8;
                                 InvalidExceptionInitializers -> invalid_completion_tree()
                             }
                         };
@@ -1170,13 +1178,13 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         };
     };
     if (completion == ReturnCompletion) {
-        sites[at].can_continue <- 0u8;
+        sites[at].can_continue <- 0:UInt8;
         val scope <- names[at].scope;
-        sites[scope].local_return <- 1u8;
+        sites[scope].local_return <- 1:UInt8;
         record_exit(sites, at, callable_return(), no_node(), scope);
     };
-    if (facts[at].kind == never_result()) { sites[at].can_continue <- 0u8; {}; } else {};
-    return 0u8;
+    if (facts[at].kind == never_result()) { sites[at].can_continue <- 0:UInt8; {}; } else {};
+    return 0:UInt8;
 }
 
 func record_array_read_completion(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -1188,15 +1196,15 @@ func record_array_read_completion(nodes:const ExprNodes in N, names:const NameBi
         if (sites[at].array_read_completion == NoArrayRead) {
             (sites[at].array_read_completion <- CheckedArrayRead):void
         };
-        return 0u8
+        return 0:UInt8
     };
     val event <- sites[at].event;
-    if (event == skipped_operand() || names[at].scope == no_node()) return 0u8;
+    if (event == skipped_operand() || names[at].scope == no_node()) return 0:UInt8;
     val definition <- enclosing_callable(nodes, names, names[at].scope);
-    if (!requires_byte_completion(views, demand, definition)) return 0u8;
+    if (!requires_byte_completion(views, demand, definition)) return 0:UInt8;
     if (allocated_source_array(facts, at)) return unproved_byte_completion();
     val failed <- event == possible_failure() || event == definite_failure();
-    if (!failed && !can_continue(sites, at)) return 0u8;
+    if (!failed && !can_continue(sites, at)) return 0:UInt8;
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     val invokes <- inspect_invocation(nodes, revision, used, at, call) == OrdinaryInvocation;
     ref index = make IndexSites { target <- no_node(); index <- no_node() };
@@ -1208,11 +1216,11 @@ func record_array_read_completion(nodes:const ExprNodes in N, names:const NameBi
         return unproved_byte_completion();
     if (failed && sites[at].replacing_try != no_node()) return unproved_byte_completion();
     if (failed && sites[at].destination == definition) {
-        if (sites[at].category_module != 0u64 || sites[at].category != index_out_of_bounds_identity())
+        if (sites[at].category_module != 0:UInt64 || sites[at].category != index_out_of_bounds_identity())
             return unproved_byte_completion();
         (sites[definition].array_read_completion <- ArrayReadMayFailBounds):void
     };
-    return 0u8
+    return 0:UInt8
 }
 
 # These leaf summaries only cover known primitive operations and exact literal
@@ -1220,6 +1228,7 @@ func record_array_read_completion(nodes:const ExprNodes in N, names:const NameBi
 func array_reader_operation(nodes:const ExprNodes in N, facts:const OperandFacts in F,
     views:const SuppliedViews in H, at:UInt64, result:UInt8) -> bool
     where {const owner N, const owner F, const owner H} {
+    if (facts[at].constant_value != 0:UInt8) return true;
     val target <- facts[at].call_definition;
     val numeric_reader <- result == builtin_u8() || result == builtin_bool();
     val literal_kind <- if (numeric_reader) { builtin_u8() } else { builtin_u64() };
@@ -1273,14 +1282,14 @@ func record_array_reader_completion(nodes:const ExprNodes in N, facts:const Oper
     };
     if ((result == builtin_u8() || result == builtin_bool()) && can_continue(sites, at)) {
         ref binary = make BinarySites {
-            left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0u64; arithmetic <- Addition; relation <- Equal
+            left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0:UInt64; arithmetic <- Addition; relation <- Equal
         };
         if (inspect_binary(nodes, revision, used, at, binary) == ArithmeticBinary) {
             (sites[definition].numeric_fault <- true):void
         };
     };
     if (sites[at].event == possible_failure() || sites[at].event == definite_failure()) {
-        if (sites[at].category_module == 0u64 && sites[at].category == index_out_of_bounds_identity() &&
+        if (sites[at].category_module == 0:UInt64 && sites[at].category == index_out_of_bounds_identity() &&
             sites[at].destination == definition && sites[at].replacing_try == no_node()) {
             (sites[definition].array_read_completion <- ArrayReadMayFailBounds):void
         } else {
@@ -1334,7 +1343,7 @@ func enqueue_failure(reached:ReachedFailures in W, definition:UInt64, count:UInt
     if (reached[definition].seen) return count;
     reached[definition].seen <- true;
     reached[count].order <- definition;
-    return count + 1u64
+    return count + 1:UInt64
 }
 
 func record_array_failure(failures:ByteArrayFailures in F, category:UInt64) -> bool where {owner F} {
@@ -1347,7 +1356,7 @@ func record_array_failure(failures:ByteArrayFailures in F, category:UInt64) -> b
 
 export func invocation_reached(nodes:const ExprNodes in N, sites:const CompletionSites in X,
     at:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner X} {
-    return sites[at].event != skipped_operand() && operands_can_complete(nodes, sites, at, used, revision)
+    return sites[at].event != skipped_operand() && operands_can_complete(nodes, sites, at, used, revision, (DynamicRange:LiteralRange))
 }
 
 # Selector lookup precedes operand preparation. A failing actual prevents
@@ -1359,8 +1368,8 @@ export func first_unresolved_source_handler(nodes:const ExprNodes in N, names:co
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
     val restricted <- false;
-    for (at in 0u64 .. used) {
-        restricted <- sites[at].registration != no_node() || sites[at].in_delayed_body != 0u8 ||
+    for (at in 0:UInt64 .. used) {
+        restricted <- sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8 ||
             sites[at].supplied_body != no_node();
         if (inspect_scoped_procedure(nodes, revision, used, at, handler) && restricted) return at;
         if (needs_body_check(demand, at) && sites[at].event != skipped_operand() &&
@@ -1378,7 +1387,7 @@ func enqueue_slot_callees(nodes:const ExprNodes in N, facts:const OperandFacts i
     val call <- demand[definition].first_call;
     val callee <- no_node();
     val next <- no_node();
-    for (unused in 0u64 .. used) {
+    for (unused in 0:UInt64 .. used) {
         if (call == no_node()) return true;
         if (call >= used) {
             report.node <- definition;
@@ -1415,14 +1424,14 @@ func mark_slot_summary_dependencies(nodes:const ExprNodes in N, facts:const Oper
     report:CompletionCheckResult in R) -> bool
     where {const owner N, const owner F, const owner D, owner X, owner R} {
     ref reached = make ReachedFailures(used, make ReachedFailure { seen <- false; order <- no_node() });
-    val pending <- 0u64;
-    for (definition in 0u64 .. used) {
+    val pending <- 0:UInt64;
+    for (definition in 0:UInt64 .. used) {
         if (demand[definition].slot_body) {
             sites[definition].slot_summary <- true;
             (pending <- enqueue_failure(reached, definition, pending)):void
         }
     };
-    for (item in 0u64 .. used) {
+    for (item in 0:UInt64 .. used) {
         if (item == pending) return true;
         if (!enqueue_slot_callees(nodes, facts, demand, sites, reached, reached[item].order,
             used, revision, pending, report)) return false
@@ -1460,10 +1469,10 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
     val builder_summary <- !array_summary && category == out_of_memory_identity();
     val slice_summary <- !array_summary && category == type_assertion_failed_identity();
     val text_bounds_summary <- !array_summary && category == index_out_of_bounds_identity();
-    val count <- 0u64;
+    val count <- 0:UInt64;
     val definition <- no_node();
     val body <- no_node();
-    val event <- 0u8;
+    val event <- 0:UInt8;
     val routed <- false;
     val imported <- false;
     val allocation <- false;
@@ -1474,7 +1483,7 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
     val replacement <- false;
     val invalid_slice <- false;
     val text_bounds <- false;
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         if (!array_summary || in_slot_summary(demand, sites, at, used)) {
             if (needs_body_check(demand, at) && category == missing_return_identity()) {
                 body <- completion_body(nodes, at, revision, used);
@@ -1487,7 +1496,7 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
             routed <- (array_summary || (builder_summary && ((facts[at].text_intrinsic == builder_append_export() || facts[at].text_intrinsic == text_slice_export()) || facts[at].text_method != no_node()))) &&
                 (event == possible_failure() || event == definite_failure());
             if ((routed || (!builder_summary && !slice_summary && is_failure_statement(nodes, at))) &&
-                sites[at].category_module == 0u64 && sites[at].category == category) {
+                sites[at].category_module == 0:UInt64 && sites[at].category == category) {
                 definition <- enclosing_callable(nodes, names, names[at].scope);
                 if (sites[at].destination == definition && completion_body(nodes, definition, revision, used) != no_node()) {
                     (count <- enqueue_failure(reached, definition, count)):void;
@@ -1505,8 +1514,8 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
                  (event != skipped_operand() && inspect_region_construction(nodes, revision, used, at, region_site) &&
                     can_continue(sites, region_site.capacity)));
             broad_rethrow <- routed && is_failure_statement(nodes, at) &&
-                sites[at].category_module == 0u64 && sites[at].category == exception_root_identity();
-            replacement <- routed && sites[at].category_module == 0u64 && sites[at].category == category &&
+                sites[at].category_module == 0:UInt64 && sites[at].category == exception_root_identity();
+            replacement <- routed && sites[at].category_module == 0:UInt64 && sites[at].category == category &&
                 sites[at].replacing_try != no_node();
             # The completed slice also has an invalid-range/UTF-8 exit.
             # Its catch test is independent of the recorded allocation exit.
@@ -1516,7 +1525,7 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
                 invocation_reached(nodes, sites, at, used, revision);
             if (needs_body_check(demand, at) && (imported || allocation || broad_rethrow || replacement || invalid_slice || text_bounds) &&
                 (array_summary || sites[at].replacing_try == no_node()) &&
-                matching_handler(nodes, links, facts, sites, at, 0u64, category, 0u8, used,
+                matching_handler(nodes, links, facts, sites, at, 0:UInt64, category, 0:UInt8, used,
                     revision) == no_node()) {
                 definition <- enclosing_callable(nodes, names, names[at].scope);
                 if (completion_body(nodes, definition, revision, used) != no_node()) {
@@ -1534,16 +1543,16 @@ func collect_failure_edges(nodes:const ExprNodes in N, names:const NameBindings 
     where {const owner N, const owner B, const owner L, const owner F, const owner X, const owner D, owner E} {
     val definition <- no_node();
     val caller <- no_node();
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         if (!array_summary || in_slot_summary(demand, sites, at, used)) {
             if (facts[at].call_definition != no_node() &&
                 (if (array_summary) { invocation_reached(nodes, sites, at, used, revision) }
                     else { can_continue(sites, at) }) &&
                 (sites[at].registration != no_node() || ((array_summary || sites[at].replacing_try == no_node()) &&
-                 matching_handler(nodes, links, facts, sites, at, 0u64, category, 0u8, used,
+                 matching_handler(nodes, links, facts, sites, at, 0:UInt64, category, 0:UInt8, used,
                      revision) == no_node()))) {
                 definition <- facts[at].call_definition;
-                if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0u8) {
+                if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8) {
                     # The old reverse-use traversal considered the last recorded use first.
                     (edges[definition].delayed_use <- at):void
                 } else {
@@ -1563,7 +1572,7 @@ func add_failure_callers(edges:const EscapingFailureEdges in E, reached:ReachedF
                          definition:UInt64, pending:UInt64) -> UInt64 where {const owner E, owner W} {
     val count <- pending;
     val use <- edges[definition].first_use;
-    for (unused in 0u64 .. intrinsic (len)(edges)) {
+    for (unused in 0:UInt64 .. intrinsic (len)(edges)) {
         if (use == no_node()) return count;
         count <- enqueue_failure(reached, edges[use].caller, count);
         use <- edges[use].next_use;
@@ -1575,7 +1584,7 @@ func add_failure_callers(edges:const EscapingFailureEdges in E, reached:ReachedF
 func complete_escaping_failures(edges:const EscapingFailureEdges in E, reached:ReachedFailures in W,
                                 initial:UInt64) -> UInt64 where {const owner E, owner W} {
     val count <- initial;
-    for (item in 0u64 .. intrinsic (len)(reached)) {
+    for (item in 0:UInt64 .. intrinsic (len)(reached)) {
         if (item == count) return count;
         (count <- add_failure_callers(edges, reached, reached[item].order, count)):void;
     };
@@ -1587,7 +1596,7 @@ func check_delayed_failures(edges:const EscapingFailureEdges in E, reached:const
                             count:UInt64, report:CompletionCheckResult in R) -> bool
     where {const owner E, const owner W, owner R} {
     val use <- no_node();
-    for (item in 0u64 .. count) {
+    for (item in 0:UInt64 .. count) {
         use <- edges[reached[item].order].delayed_use;
         if (use != no_node()) {
             report.node <- use;
@@ -1605,7 +1614,7 @@ func check_escaping_failure_paths(nodes:const ExprNodes in N, names:const NameBi
     where {const owner N, const owner B, const owner L, const owner F, owner X, const owner H, const owner D, const owner Q, owner R} {
     ref reached = make ReachedFailures(used, make ReachedFailure { seen <- false; order <- no_node() });
     val roots <- collect_failure_roots(nodes, names, links, facts, sites, views, demand, text, reached, used, revision, category, array_summary);
-    if (roots == 0u64) return true;
+    if (roots == 0:UInt64) return true;
     ref edges = make EscapingFailureEdges(used, make EscapingFailureEdge {
         first_use <- no_node(); next_use <- no_node(); caller <- no_node(); delayed_use <- no_node()
     });
@@ -1614,7 +1623,7 @@ func check_escaping_failure_paths(nodes:const ExprNodes in N, names:const NameBi
     if (!check_delayed_failures(edges, reached, count, report)) return false;
     if (array_summary) {
         val definition <- no_node();
-        for (item in 0u64 .. count) {
+        for (item in 0:UInt64 .. count) {
             definition <- reached[item].order;
             if (demand[definition].slot_body && !record_array_failure(sites[definition].array_failures, category)) {
                 report.node <- definition;
@@ -1641,10 +1650,10 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
     report.node <- no_node();
     report.diagnostic <- invalid_completion_tree();
     ref tail = make UInt64 { no_node() };
-    if (tree.diagnostic != 0u8 || tree.used == 0u64 || tree.used > syntax_len(nodes) || tree.root != tree.used - 1u64 ||
+    if (tree.diagnostic != 0:UInt8 || tree.used == 0:UInt64 || tree.used > syntax_len(nodes) || tree.root != tree.used - 1:UInt64 ||
         !module_tail(nodes, tree.revision, tree.used, tree.root, tail)) return false;
     val construction_count <- intrinsic (len)(constructions);
-    if ((construction_count != 0u64 && construction_count < tree.used) ||
+    if ((construction_count != 0:UInt64 && construction_count < tree.used) ||
         intrinsic (len)(names) < tree.used || intrinsic (len)(links) < tree.used ||
         intrinsic (len)(facts) < tree.used || intrinsic (len)(sites) < tree.used) {
         report.diagnostic <- completion_storage_exhausted();
@@ -1653,13 +1662,13 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     ref failure = make UInt64 { no_node() };
     val form <- InvalidCallable;
-    for (at in 0u64 .. tree.used) {
+    for (at in 0:UInt64 .. tree.used) {
         initialize_site(sites, at);
         if (names[at].object_body_deferred) {
             (sites[at].event <- skipped_operand()):void
         };
         if (!names[at].object_body_deferred && needs_body_check(demand, at) &&
-            array_reader_result_kind(views, at) != 0u8) {
+            array_reader_result_kind(views, at) != 0:UInt8) {
             (sites[at].array_read_completion <- CheckedArrayRead):void
         };
         form <- inspect_callable(nodes, tree.revision, tree.used, at, callable);
@@ -1674,7 +1683,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
     val site <- tree.root;
     # Syntax is postorder, so a reverse visit supplies each child's context
     # before the child is visited. Ordinary brace groups keep that context.
-    for (offset in 0u64 .. tree.used) {
+    for (offset in 0:UInt64 .. tree.used) {
         site <- tree.root - offset;
         prepare_context(nodes, facts, views, sites, site, tree.used, tree.revision);
     };
@@ -1683,17 +1692,17 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
     val text_slice <- false;
     val text_bounds <- false;
     val definition <- no_node();
-    val reader_result <- 0u8;
-    for (at in 0u64 .. tree.used) {
+    val reader_result <- 0:UInt8;
+    for (at in 0:UInt64 .. tree.used) {
         if (!names[at].object_body_deferred && needs_body_check(demand, at)) {
             if (at < intrinsic (len)(demand) && demand[at].slot_body) { (slot_bodies <- true):void };
             report.diagnostic <- check_event(
                 nodes, names, links, facts, views, demand, constructions, sites, at, tree.used, tree.revision, text);
-            if (report.diagnostic == 0u8) {
+            if (report.diagnostic == 0:UInt8) {
                 report.diagnostic <- record_array_read_completion(nodes, names, links, facts, views,
                     demand, sites, at, tree.used, tree.revision)
             };
-            if (report.diagnostic != 0u8) { report.node <- at; return false; };
+            if (report.diagnostic != 0:UInt8) { report.node <- at; return false; };
             text_bounds <- text_bounds || (at < intrinsic (len)(text) && text[at].bounds);
             text_slice <- text_slice || (facts[at].text_intrinsic == text_slice_export() &&
                 sites[at].event == possible_failure()) || (at < intrinsic (len)(text) && text[at].invalid_slice);
@@ -1703,13 +1712,13 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
             if (definition < tree.used && definition != at &&
                 sites[definition].array_read_completion != NoArrayRead) {
                 reader_result <- array_reader_result_kind(views, definition);
-                if (reader_result != 0u8) {
+                if (reader_result != 0:UInt8) {
                     record_array_reader_completion(nodes, facts, views, sites, definition, at,
                         reader_result, tree.used, tree.revision)
                 }
             };
             reader_result <- array_reader_result_kind(views, at);
-            if (reader_result != 0u8) {
+            if (reader_result != 0:UInt8) {
                 if (facts[at].kind != declared_scalar(reader_result) ||
                     can_miss_return(nodes, facts, sites, at, tree.revision, tree.used)) {
                     (sites[at].array_read_completion <- NoArrayRead):void

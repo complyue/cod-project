@@ -15,10 +15,10 @@ using "./ParserStorage.cod" {
 export data ExceptionType { defining_module:UInt64, declaration:UInt64, checked:bool, }
 
 export func exception_payload_width(kind:UInt8) -> UInt64 {
-    if (kind == builtin_u64()) return 8u64;
-    if (kind == builtin_u32()) return 4u64;
-    if (kind == builtin_u8() || kind == builtin_bool()) return 1u64;
-    return 0u64
+    if (kind == builtin_u64()) return 8:UInt64;
+    if (kind == builtin_u32()) return 4:UInt64;
+    if (kind == builtin_u8() || kind == builtin_bool()) return 1:UInt64;
+    return 0:UInt64
 }
 
 export func exception_schema(type:const ExceptionType in T) -> ExceptionSchema where {const owner T}
@@ -34,7 +34,7 @@ export func selected_exception_parent(names:const NameBindings in B, selected:co
         return OrdinarySchema;
     val parent <- names[parent_site].declaration;
     if (parent >= intrinsic (len)(selected) || selected[parent].kind != exception_type_export() ||
-        selected[parent].origin_module != 0u64) return OrdinarySchema;
+        selected[parent].origin_module != 0:UInt64) return OrdinarySchema;
     val root <- selected[parent].identity;
     if (root == exception_root_identity()) return CheckedExceptionSchema;
     if (root == error_root_identity()) return UncheckedExceptionSchema;
@@ -45,7 +45,7 @@ func inspect_local_exception(nodes:const ExprNodes in N, names:const NameBinding
                              selected:const SelectedExports in E, record:UInt64, defining_module:UInt64,
                              used:UInt64, revision:UInt64, result:ExceptionType in R) -> bool
     where {const owner N, const owner B, const owner E, owner R} {
-    if (defining_module == 0u64 || defining_module == no_node() || record >= used) return false;
+    if (defining_module == 0:UInt64 || defining_module == no_node() || record >= used) return false;
     ref schema = make DeclarationSites {
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
@@ -75,18 +75,18 @@ export func resolve_exception_type(nodes:const ExprNodes in N, names:const NameB
     val origin <- selected[identity].origin_module;
     if (origin == no_node() || selected[identity].identity == no_node() ||
         (row != exception_type_export() && row != nominal_exception_export()) ||
-        ((row == exception_type_export()) != (origin == 0u64))) return false;
+        ((row == exception_type_export()) != (origin == 0:UInt64))) return false;
     result.defining_module <- origin;
     result.declaration <- selected[identity].identity;
-    result.checked <- selected[identity].checked != 0u8;
+    result.checked <- selected[identity].checked != 0:UInt8;
     return true;
 }
 
 export func exception_type_covers(expected_module:UInt64, expected:UInt64, module:UInt64, category:UInt64,
     checked:bool) -> bool {
-    if (expected_module == 0u64) {
+    if (expected_module == 0:UInt64) {
         if (expected == no_node() || expected == exception_root_identity()) return true;
-        if (expected == error_root_identity() && module != 0u64) return !checked;
+        if (expected == error_root_identity() && module != 0:UInt64) return !checked;
     };
     return expected_module == module && expected == category;
 }

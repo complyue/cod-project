@@ -22,8 +22,8 @@ proc emit_failure_type(name:const String in N, spellings:const SourceBytes in G,
     emit(" exception. */\ntypedef struct cod_native_");
     emit(name);
     emit("_failure {\n");
-    if (interfaces[failure].entry_count == 0u64) { emit("    uint8_t reserved;\n"); };
-    for (field in failure + 1u64 .. failure + 1u64 + interfaces[failure].entry_count) {
+    if (interfaces[failure].entry_count == 0:UInt64) { emit("    uint8_t reserved;\n"); };
+    for (field in failure + 1:UInt64 .. failure + 1:UInt64 + interfaces[failure].entry_count) {
         emit("    ");
         if (!emit_provider_scalar_type(interfaces[field].value_kind)) return false;
         emit(" ");
@@ -66,10 +66,10 @@ proc emit_constructor_signature(name:const String in N, visits:const Visits in G
         if (!emit_handle_input(spellings, prefix.spellings, rows, parent, implementation)) return false;
         emit("owner, ");
     };
-    val input <- 0u64;
+    val input <- 0:UInt64;
     val handle_head <- no_node();
-    for (offset in 0u64 .. rows[head].entry_count) {
-        input <- head + 1u64 + offset;
+    for (offset in 0:UInt64 .. rows[head].entry_count) {
+        input <- head + 1:UInt64 + offset;
         if (rows[input].value_kind == c_handle_type()) {
             handle_head <- find_provider_handle(rows, prefix.interfaces, rows[input].type_module, rows[input].type_identity);
             if (handle_head == no_node() ||
@@ -98,9 +98,9 @@ proc emit_constructor_checks(visits:const Visits in G, keys:const SourceBytes in
     emit(" {\n    if (!resource");
     if (parent != no_node()) { emit(" || !owner"); };
     if (failure != no_node()) { emit(" || !error"); };
-    val input <- 0u64;
-    for (offset in 0u64 .. rows[head].entry_count) {
-        input <- head + 1u64 + offset;
+    val input <- 0:UInt64;
+    for (offset in 0:UInt64 .. rows[head].entry_count) {
+        input <- head + 1:UInt64 + offset;
         if (rows[input].value_kind == c_handle_type()) { emit(" || !arg"); emitStr(offset); };
         if (rows[input].value_kind == builtin_bool()) { emit(" || arg"); emitStr(offset); emit(" > 1"); };
         if (rows[input].value_kind == enum_type()) {
@@ -114,13 +114,13 @@ proc emit_constructor_checks(visits:const Visits in G, keys:const SourceBytes in
     };
     emit(") return COD_NATIVE_BOUNDARY_ERROR;\n");
     val prior <- no_node();
-    for (offset in 0u64 .. rows[head].entry_count) {
-        input <- head + 1u64 + offset;
+    for (offset in 0:UInt64 .. rows[head].entry_count) {
+        input <- head + 1:UInt64 + offset;
         if (rows[input].value_kind == c_handle_type()) {
-            prior <- first_prior_handle_with_role(rows, head + 1u64, input);
+            prior <- first_prior_handle_with_role(rows, head + 1:UInt64, input);
             if (prior != no_node()) {
                 emit("    if (arg");
-                emitStr(prior - head - 1u64);
+                emitStr(prior - head - 1:UInt64);
                 emit("->owner != arg");
                 emitStr(offset);
                 emit("->owner) return COD_NATIVE_BOUNDARY_ERROR;\n");
@@ -141,8 +141,8 @@ proc emit_constructor_call(name:const String in N, spellings:const SourceBytes i
     emit("    const cod_native_status status = ");
     emit_constructor_name(name, "_construct_impl(");
     if (parent != no_node()) { emit("*owner, "); };
-    for (offset in 0u64 .. rows[head].entry_count) {
-        if (rows[head + 1u64 + offset].value_kind == c_handle_type()) { emit("*"); };
+    for (offset in 0:UInt64 .. rows[head].entry_count) {
+        if (rows[head + 1:UInt64 + offset].value_kind == c_handle_type()) { emit("*"); };
         emit("arg");
         emitStr(offset);
         emit(", ");
@@ -152,7 +152,7 @@ proc emit_constructor_call(name:const String in N, spellings:const SourceBytes i
     emit(");\n    if (status == COD_NATIVE_OK) {\n        *resource = acquired;\n        return status;\n    }\n");
     if (failure != no_node()) {
         emit("    if (status == COD_NATIVE_FAILURE) {\n");
-        for (field in failure + 1u64 .. failure + 1u64 + rows[failure].entry_count) {
+        for (field in failure + 1:UInt64 .. failure + 1:UInt64 + rows[failure].entry_count) {
             if (rows[field].value_kind == builtin_bool()) {
                 emit("        if (reported.");
                 if (!emit_provider_member(spellings, spelling_used, rows[field].name_first, rows[field].name_past))
@@ -192,15 +192,15 @@ export proc write_provider_constructor(header:StringBuilder in H, stubs:StringBu
                                        prefix:const ProviderPrefixes in R, head:UInt64)
     -> bool where {owner H, owner S, const owner G, const owner R} {
     if (prefix.interfaces > intrinsic (len)(rows) || head >= prefix.interfaces ||
-        rows[head].interface_kind != c_constructor() || rows[head].value_kind != 0u8 ||
+        rows[head].interface_kind != c_constructor() || rows[head].value_kind != 0:UInt8 ||
         rows[head].entry_count >= prefix.interfaces - head) return false;
     val parent <- no_node();
-    if (rows[head].type_module != 0u64) {
+    if (rows[head].type_module != 0:UInt64) {
         parent <- find_provider_handle(rows, prefix.interfaces, rows[head].type_module, rows[head].type_identity);
         if (parent == no_node()) return false;
     };
     val failure <- no_node();
-    if (rows[head].failure_module != 0u64) {
+    if (rows[head].failure_module != 0:UInt64) {
         failure <- find_interface(rows, prefix.interfaces, rows[head].failure_module, rows[head].failure_identity);
         if (failure == no_node() || rows[failure].interface_kind != record_type()) return false;
     };

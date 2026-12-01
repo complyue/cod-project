@@ -10,23 +10,23 @@ using "./SourceStorage.cod" { SourceBytes, Token };
 using "./SourceAccess.cod" len;
 using "std:text-storage" { utf8_size, utf8_byte }
 
-export func end_of_source() -> UInt8 { return 0u8; }
-export func identifier() -> UInt8 { return 1u8; }
-export func symbol_name() -> UInt8 { return 2u8; }
-export func integer_literal() -> UInt8 { return 3u8; }
-export func real_literal() -> UInt8 { return 4u8; }
-export func quoted_text() -> UInt8 { return 5u8; }
-export func punctuation() -> UInt8 { return 6u8; }
+export func end_of_source() -> UInt8 { return 0:UInt8; }
+export func identifier() -> UInt8 { return 1:UInt8; }
+export func symbol_name() -> UInt8 { return 2:UInt8; }
+export func integer_literal() -> UInt8 { return 3:UInt8; }
+export func real_literal() -> UInt8 { return 4:UInt8; }
+export func quoted_text() -> UInt8 { return 5:UInt8; }
+export func punctuation() -> UInt8 { return 6:UInt8; }
 
-export func unsupported_byte() -> UInt8 { return 7u8; }
-export func missing_symbol_name() -> UInt8 { return 8u8; }
-export func missing_exponent_digits() -> UInt8 { return 9u8; }
-export func unterminated_module_path() -> UInt8 { return 10u8; }
-export func newline_in_module_path() -> UInt8 { return 11u8; }
-export func invalid_module_path_escape() -> UInt8 { return 12u8; }
-export func reserved_fraction_operator() -> UInt8 { return 13u8; }
-func invalid_double_colon() -> UInt8 { return 14u8; }
-export func multiline_text() -> UInt8 { return 15u8 }
+export func unsupported_byte() -> UInt8 { return 7:UInt8; }
+export func missing_symbol_name() -> UInt8 { return 8:UInt8; }
+export func missing_exponent_digits() -> UInt8 { return 9:UInt8; }
+export func unterminated_module_path() -> UInt8 { return 10:UInt8; }
+export func newline_in_module_path() -> UInt8 { return 11:UInt8; }
+export func invalid_module_path_escape() -> UInt8 { return 12:UInt8; }
+export func reserved_fraction_operator() -> UInt8 { return 13:UInt8; }
+func invalid_double_colon() -> UInt8 { return 14:UInt8; }
+export func multiline_text() -> UInt8 { return 15:UInt8 }
 
 export func lexical_error(kind:UInt8) -> bool {
     return kind >= unsupported_byte() && kind != multiline_text()
@@ -37,7 +37,7 @@ func word_is(source:const SourceBytes in S, token:const Token in T, spelling:con
     if (token.kind != identifier() || token.first > token.past) return false;
     val width <- token.past - token.first;
     if (width != utf8_size(spelling) || token.past > len(source)) return false;
-    for (offset in 0u64 .. width) {
+    for (offset in 0:UInt64 .. width) {
         if (source[token.first + offset] != utf8_byte(spelling, offset)) return false
     };
     return true
@@ -267,14 +267,14 @@ export func here_word(source:const SourceBytes in S, token:const Token in T) -> 
 
 export func c_linkage(source:const SourceBytes in S, token:const Token in T) -> bool
     where {const owner S, const owner T} {
-    return token.kind == quoted_text() && token.past - token.first == 3u64 && source[token.first + 1u64] == UPPER_C; # "C"
+    return token.kind == quoted_text() && token.past - token.first == 3:UInt64 && source[token.first + 1:UInt64] == UPPER_C; # "C"
 }
 
 export func valid_module_path(source:const SourceBytes in S, token:const Token in T) -> bool
     where {const owner S, const owner T} {
     val escaped <- false;
-    val byte <- 0u8;
-    for (at in token.first + 1u64 .. token.past - 1u64) {
+    val byte <- 0:UInt8;
+    for (at in token.first + 1:UInt64 .. token.past - 1:UInt64) {
         byte <- source[at];
         if (escaped && byte != DOUBLE_QUOTE && byte != BACKSLASH) return false;
         escaped <- !escaped && byte == BACKSLASH;
@@ -444,7 +444,7 @@ func whitespace(byte:UInt8) -> bool {
 
 func skip_trivia(source:const SourceBytes in S, first:UInt64, past:UInt64) -> UInt64 where {const owner S} {
     val comment <- false;
-    val byte <- 0u8;
+    val byte <- 0:UInt8;
     for (at in first .. past) {
         byte <- source[at];
         # A newline ends a comment. '#' starts one anywhere outside a path.
@@ -455,7 +455,7 @@ func skip_trivia(source:const SourceBytes in S, first:UInt64, past:UInt64) -> UI
 }
 
 func name_end(source:const SourceBytes in S, first:UInt64, past:UInt64) -> UInt64 where {const owner S} {
-    val byte <- 0u8;
+    val byte <- 0:UInt8;
     for (at in first .. past) {
         byte <- source[at];
         if (!(name_start(byte) || digit(byte))) return at;
@@ -473,26 +473,26 @@ func digits_end(source:const SourceBytes in S, first:UInt64, past:UInt64) -> UIn
 # Zero is a sentinel for lookahead only. scan_token still diagnoses a zero
 # byte when it is present in the input itself.
 func lookahead(source:const SourceBytes in S, at:UInt64, past:UInt64) -> UInt8 where {const owner S} {
-    if (at >= past) return 0u8;
+    if (at >= past) return 0:UInt8;
     return source[at];
 }
 
 func numeral_end(source:const SourceBytes in S, first:UInt64, past:UInt64,
                   token:Token in T) -> void where {const owner S, owner T} {
-    val at <- digits_end(source, first + 1u64, past);
+    val at <- digits_end(source, first + 1:UInt64, past);
     val real <- false;
     val byte <- lookahead(source, at, past);
-    if (byte == PERIOD && digit(lookahead(source, at + 1u64, past))) { # '.'
-        at <- digits_end(source, at + 2u64, past);
+    if (byte == PERIOD && digit(lookahead(source, at + 1:UInt64, past))) { # '.'
+        at <- digits_end(source, at + 2:UInt64, past);
         real <- true;
         (byte <- lookahead(source, at, past)):void;
     } else {};
     if (byte == LOWER_E || byte == UPPER_E) { # 'e' or 'E'
         real <- true;
-        at <- at + 1u64;
+        at <- at + 1:UInt64;
         byte <- lookahead(source, at, past);
         if (byte == PLUS || byte == MINUS) { # '+' or '-'
-            at <- at + 1u64;
+            at <- at + 1:UInt64;
             (byte <- lookahead(source, at, past)):void;
         } else {};
         if (!digit(byte)) {
@@ -500,39 +500,46 @@ func numeral_end(source:const SourceBytes in S, first:UInt64, past:UInt64,
             token.past <- at;
             return;
         } else {};
-        at <- digits_end(source, at + 1u64, past);
+        at <- digits_end(source, at + 1:UInt64, past);
         (byte <- lookahead(source, at, past)):void;
     } else {};
 
-    if (byte == LOWER_F || (!real && byte == LOWER_U)) { # 'f' or 'u'
-        val width <- lookahead(source, at + 1u64, past);
-        if (byte == LOWER_U && width == DIGIT_8) { # 'u8'
-            (at <- at + 2u64):void;
-        } else {};
-        if (width == DIGIT_3 || width == DIGIT_6) { # '3' or '6'
-            val tail <- lookahead(source, at + 2u64, past);
+    if (byte == LOWER_F || (!real && byte == LOWER_U)) {
+        val width <- lookahead(source, at + 1:UInt64, past);
+        if (byte == LOWER_U && width == DIGIT_8) {
+            token.kind <- 151:UInt8;
+            token.past <- at + 2:UInt64;
+            return
+        };
+        if (width == DIGIT_3 || width == DIGIT_6) {
+            val tail <- lookahead(source, at + 2:UInt64, past);
             if ((width == DIGIT_3 && tail == DIGIT_2) || (width == DIGIT_6 && tail == DIGIT_4)) {
-                real <- real || byte == LOWER_F;
-                (at <- at + 3u64):void;
-            } else {};
-        } else {};
-    } else {};
+                token.kind <- if (byte == LOWER_U) {
+                    if (width == DIGIT_3) { 152:UInt8 } else { 153:UInt8 }
+                } else {
+                    if (width == DIGIT_3) { 154:UInt8 } else { 155:UInt8 }
+                };
+                token.past <- at + 3:UInt64;
+                return
+            }
+        }
+    };
     token.kind <- if (real) { real_literal() } else { integer_literal() };
     token.past <- at;
     return;
 }
 
 func triple_quote(source:const SourceBytes in S, at:UInt64, past:UInt64) -> bool where {const owner S} {
-    return at <= past && past - at >= 3u64 &&
-        source[at] == DOUBLE_QUOTE && source[at + 1u64] == DOUBLE_QUOTE && source[at + 2u64] == DOUBLE_QUOTE
+    return at <= past && past - at >= 3:UInt64 &&
+        source[at] == DOUBLE_QUOTE && source[at + 1:UInt64] == DOUBLE_QUOTE && source[at + 2:UInt64] == DOUBLE_QUOTE
 }
 
 func quoted_text_end(source:const SourceBytes in S, first:UInt64, past:UInt64,
                       token:Token in T) -> void where {const owner S, owner T} {
     val multiline <- triple_quote(source, first, past);
-    val width <- if (multiline) { 3u64 } else { 1u64 };
+    val width <- if (multiline) { 3:UInt64 } else { 1:UInt64 };
     val escaped <- false;
-    val byte <- 0u8;
+    val byte <- 0:UInt8;
     for (at in first + width .. past) {
         byte <- source[at];
         if (!multiline && byte == LF) {
@@ -563,7 +570,7 @@ export func operator_past(source:const SourceBytes in S, first:UInt64, past:UInt
     where {const owner S} {
     if (first >= past || past > intrinsic (len)(source) || !symbolic_source_byte(source[first]))
         return first;
-    for (at in first + 1u64 .. past) {
+    for (at in first + 1:UInt64 .. past) {
         if (!symbolic_source_byte(source[at])) return at
     };
     return past
@@ -584,16 +591,16 @@ export func scan_token(source:const SourceBytes in S, first:UInt64,
     val byte <- source[start];
     if (name_start(byte)) {
         token.kind <- identifier();
-        token.past <- name_end(source, start + 1u64, past);
+        token.past <- name_end(source, start + 1:UInt64, past);
         return;
     } else {};
     if (byte == AT) { # '@'
-        if (name_start(lookahead(source, start + 1u64, past))) {
+        if (name_start(lookahead(source, start + 1:UInt64, past))) {
             token.kind <- symbol_name();
-            token.past <- name_end(source, start + 2u64, past);
+            token.past <- name_end(source, start + 2:UInt64, past);
         } else {
             token.kind <- missing_symbol_name();
-            token.past <- start + 1u64;
+            token.past <- start + 1:UInt64;
         };
         return;
     } else {};
@@ -609,7 +616,7 @@ export func scan_token(source:const SourceBytes in S, first:UInt64,
         val end <- operator_past(source, start, past);
         token.past <- end;
         token.kind <- punctuation();
-        if (end - start == 2u64 && source[start + 1u64] == byte) {
+        if (end - start == 2:UInt64 && source[start + 1:UInt64] == byte) {
             if (byte == SLASH) { (token.kind <- reserved_fraction_operator()):void };
             if (byte == COLON) { (token.kind <- invalid_double_colon()):void };
         };
@@ -619,7 +626,7 @@ export func scan_token(source:const SourceBytes in S, first:UInt64,
         byte == LEFT_BRACE || byte == RIGHT_BRACE || byte == COMMA || byte == SEMICOLON) {
         punctuation()
     } else { unsupported_byte() };
-    token.past <- start + 1u64;
+    token.past <- start + 1:UInt64;
     return;
 }
 

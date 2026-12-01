@@ -9,7 +9,7 @@ export data PackageResolution =
     AmbiguousModule { first_root:UInt64, second_root:UInt64, } |
     PackageModule { root:UInt64, };
 
-export func absent_module() -> UInt64 { return 18446744073709551615u64 }
+export func absent_module() -> UInt64 { return 18446744073709551615:UInt64 }
 
 export proc probe_package_roots(
     rows:const PackageSourceRoots in G, paths:const SourceBytes in G, row_count:UInt64, path_used:UInt64,
@@ -17,16 +17,16 @@ export proc probe_package_roots(
     -> val PackageResolution where {const owner G, const owner M} {
     if (row_count > intrinsic (len)(rows) || path_used > intrinsic (len)(paths) ||
         classify_module_path(module, first, past) != PackagePath) {
-        return make SearchFailed { os_error <- 0u64 }
+        return make SearchFailed { os_error <- 0:UInt64 }
     };
     val selected <- row_count;
     val competing <- row_count;
     val failed <- false;
-    val error <- 0u64;
-    val start <- 0u64;
-    val end <- 0u64;
+    val error <- 0:UInt64;
+    val start <- 0:UInt64;
+    val end <- 0:UInt64;
     val status <- absent_module();
-    for (row in 0u64 .. row_count) {
+    for (row in 0:UInt64 .. row_count) {
         if (!failed && competing == row_count) {
             start <- rows[row].path_first;
             end <- rows[row].path_past;
@@ -35,7 +35,7 @@ export proc probe_package_roots(
             } else {
                 status <- probe_package_module(paths, start, end, module, first, past);
                 if (status != absent_module()) {
-                    if (status != 0u64) {
+                    if (status != 0:UInt64) {
                         error <- status;
                         failed <- true
                     } else {

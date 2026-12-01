@@ -121,7 +121,7 @@ func collect_predicate_operations(nodes:const ExprNodes in N, names:const NameBi
     work:const NameWork in W, views:const SuppliedViews in V, facts:const OperandFacts in F,
     sites:const CompletionSites in X, operations:ContractOperations in P, used:UInt64, revision:UInt64)
     -> void where {const owner N, const owner B, const owner W, const owner V, const owner F, const owner X, owner P} {
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         case views[at] of {
             ReadonlyTextPredicate -> {
                 if (sites[at].array_read_completion != NoArrayRead) {
@@ -146,8 +146,8 @@ func collect_predicate_operations(nodes:const ExprNodes in N, names:const NameBi
         }
     };
     val at <- no_node();
-    for (offset in 0u64 .. used) {
-        at <- used - 1u64 - offset;
+    for (offset in 0:UInt64 .. used) {
+        at <- used - 1:UInt64 - offset;
         if (operations[at].kind == (PendingExpression:ContractOperationKind)) {
             collect_predicate_expression(nodes, names, work, facts, sites, operations, at, used, revision)
         }
@@ -165,7 +165,7 @@ array ContractTraversals[UInt64]:ContractTraversal;
 
 func advance_contract_order(operations:const ContractOperations in P, scratch:ContractTraversals in S,
     depth:UInt64 in D, count:UInt64 in D, used:UInt64) -> void where {const owner P, owner S, owner D} {
-    val at <- scratch[depth - 1u64].stack_site;
+    val at <- scratch[depth - 1:UInt64].stack_site;
     val child <- no_node();
     if (scratch[at].visit == (VisitingFirst:ContractVisit)) {
         child <- operations[at].first;
@@ -177,8 +177,8 @@ func advance_contract_order(operations:const ContractOperations in P, scratch:Co
         } else {
             scratch[at].visit <- (Finished:ContractVisit);
             scratch[count].ordered_site <- at;
-            count <- count + 1u64;
-            (depth <- depth - 1u64):void;
+            count <- count + 1:UInt64;
+            (depth <- depth - 1:UInt64):void;
             return
         }
     };
@@ -186,14 +186,14 @@ func advance_contract_order(operations:const ContractOperations in P, scratch:Co
     if (scratch[child].visit == (Unvisited:ContractVisit)) {
         scratch[child].visit <- (VisitingFirst:ContractVisit);
         scratch[depth].stack_site <- child;
-        (depth <- depth + 1u64):void;
+        (depth <- depth + 1:UInt64):void;
         return
     };
     if (scratch[child].visit != (Finished:ContractVisit)) {
-        for (item in 0u64 .. depth) {
+        for (item in 0:UInt64 .. depth) {
             (scratch[scratch[item].stack_site].visit <- (Cyclic:ContractVisit)):void
         };
-        (depth <- 0u64):void
+        (depth <- 0:UInt64):void
     };
 }
 
@@ -202,20 +202,20 @@ func advance_contract_order(operations:const ContractOperations in P, scratch:Co
 # all later users too, independently of source declaration order.
 func order_contract_operations(operations:const ContractOperations in P, scratch:ContractTraversals in S,
     used:UInt64) -> UInt64 where {const owner P, owner S} {
-    ref count = make UInt64 { 0u64 };
-    ref depth = make UInt64 { 0u64 };
-    val root <- 0u64;
+    ref count = make UInt64 { 0:UInt64 };
+    ref depth = make UInt64 { 0:UInt64 };
+    val root <- 0:UInt64;
     # One root examination and at most three stack steps per operation.
-    for (step in 0u64 .. used * 4u64) {
-        if (depth == 0u64) {
+    for (step in 0:UInt64 .. used * 4:UInt64) {
+        if (depth == 0:UInt64) {
             if (root == used) return count;
             if (operations[root].kind != (NoContractOperation:ContractOperationKind) &&
                 scratch[root].visit == (Unvisited:ContractVisit)) {
-                scratch[0u64].stack_site <- root;
+                scratch[0:UInt64].stack_site <- root;
                 scratch[root].visit <- (VisitingFirst:ContractVisit);
-                (depth <- 1u64):void
+                (depth <- 1:UInt64):void
             };
-            (root <- root + 1u64):void
+            (root <- root + 1:UInt64):void
         } else {
             advance_contract_order(operations, scratch, depth, count, used)
         };
@@ -288,7 +288,7 @@ func apply_predicate_operation(operation:const ContractOperation in P, sites:con
 }
 
 func has_predicate_body(views:const SuppliedViews in V, used:UInt64) -> bool where {const owner V} {
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         if (case views[at] of { ReadonlyTextPredicateBody -> true; _ -> false }) return true
     };
     return false
@@ -298,7 +298,7 @@ export func finish_text_predicates(nodes:const ExprNodes in N, names:const NameB
     work:const NameWork in W, views:SuppliedViews in V, facts:const OperandFacts in F,
     sites:const CompletionSites in X, used:UInt64, revision:UInt64)
     -> void where {const owner N, const owner B, const owner W, owner V, const owner F, const owner X} {
-    if (used > 4611686018427387903u64 || !has_predicate_body(views, used)) return;
+    if (used > 4611686018427387903:UInt64 || !has_predicate_body(views, used)) return;
     ref operations = make ContractOperations(used, make ContractOperation {
         kind <- (NoContractOperation:ContractOperationKind); first <- no_node(); second <- no_node()
     });
@@ -311,11 +311,11 @@ export func finish_text_predicates(nodes:const ExprNodes in N, names:const NameB
         can_true <- false; can_false <- false; bounds <- false; numeric <- false
     });
     val site <- no_node();
-    for (item in 0u64 .. count) {
+    for (item in 0:UInt64 .. count) {
         site <- traversal[item].ordered_site;
         apply_predicate_operation(operations[site], sites, outcomes, site)
     };
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         if ((outcomes[at].can_true || outcomes[at].can_false) &&
             (case views[at] of { ReadonlyTextPredicateBody -> true; _ -> false })) {
             (views[at] <- make CheckedReadonlyReader {
@@ -373,7 +373,7 @@ func collect_text_writer_operations(nodes:const ExprNodes in N, names:const Name
     ref operation = make UInt64 { no_node() };
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     val callee <- no_node();
-    for (method in 0u64 .. used) {
+    for (method in 0:UInt64 .. used) {
         if (prepared_text_writer(views, method) && facts[method].kind == void_result() &&
             inspect_callable(nodes, revision, used, method, callable) == ModuleCallable &&
             text_writer_formals(nodes, work, used, revision, callable.signature, operations[method]) &&
@@ -385,7 +385,7 @@ func collect_text_writer_operations(nodes:const ExprNodes in N, names:const Name
                     inspect_invocation(nodes, revision, used, operation, call) == OrdinaryInvocation &&
                     forwards_text_writer_formals(nodes, names, call.arguments, operations[method], used, revision)) {
                     if (facts[operation].text_intrinsic == builder_append_export() &&
-                        sites[operation].event == possible_failure() && sites[operation].category_module == 0u64 &&
+                        sites[operation].event == possible_failure() && sites[operation].category_module == 0:UInt64 &&
                         sites[operation].category == out_of_memory_identity() && sites[operation].destination == method) {
                         (operations[method].leaf <- (TextMayRaiseOutOfMemory:TextWriterExit)):void
                     } else {
@@ -406,7 +406,7 @@ func collect_text_writer_operations(nodes:const ExprNodes in N, names:const Name
 func complete_text_writer_exits(operations:const TextWriterOperations in P, exits:TextWriterExits in E, used:UInt64)
     -> void where {const owner P, owner E} {
     ref pending = make deque[UInt64]();
-    for (method in 0u64 .. used) {
+    for (method in 0:UInt64 .. used) {
         if (operations[method].leaf != (UnknownTextExit:TextWriterExit)) {
             exits[method] <- operations[method].leaf;
             push_back(pending, method)
@@ -414,7 +414,7 @@ func complete_text_writer_exits(operations:const TextWriterOperations in P, exit
     };
     val source <- no_node();
     val caller <- no_node();
-    for (step in 0u64 .. used + used) {
+    for (step in 0:UInt64 .. used + used) {
         if (caller == no_node()) {
             case pop_back(pending) of {
                 (null) -> { return };
@@ -430,7 +430,7 @@ func complete_text_writer_exits(operations:const TextWriterOperations in P, exit
 }
 
 func has_text_writer(views:const SuppliedViews in V, used:UInt64) -> bool where {const owner V} {
-    for (method in 0u64 .. used) {
+    for (method in 0:UInt64 .. used) {
         if (prepared_text_writer(views, method)) return true
     };
     return false
@@ -440,7 +440,7 @@ export func finish_text_writer_contracts(nodes:const ExprNodes in N, names:const
     work:const NameWork in W, views:SuppliedViews in V, facts:const OperandFacts in F,
     sites:const CompletionSites in X, used:UInt64, revision:UInt64)
     -> void where {const owner N, const owner B, const owner W, owner V, const owner F, const owner X} {
-    if (used > 9223372036854775807u64 || !has_text_writer(views, used)) return;
+    if (used > 9223372036854775807:UInt64 || !has_text_writer(views, used)) return;
     ref operations = make TextWriterOperations(used, make TextWriterOperation {
         target <- no_node(); piece <- no_node(); leaf <- (UnknownTextExit:TextWriterExit); first_caller <- no_node(); next_caller <- no_node()
     });
@@ -450,7 +450,7 @@ export func finish_text_writer_contracts(nodes:const ExprNodes in N, names:const
     val target <- no_node();
     val piece <- no_node();
     val first_relay <- no_node();
-    for (method in 0u64 .. used) {
+    for (method in 0:UInt64 .. used) {
         if (exits[method] != (UnknownTextExit:TextWriterExit)) {
             target <- operations[method].target;
             piece <- operations[method].piece;
@@ -561,7 +561,7 @@ func lexical_text_acquisition(nodes:const ExprNodes in N, facts:const OperandFac
         facts[at].reception != borrowed_ref() || facts[at].target_presence != present_target()) return false;
     val kind <- facts[at].kind;
     if (kind != source_builder_loan() &&
-        (!immutable_text_kind(kind) || facts[at].target_readonly == 0u8)) return false;
+        (!immutable_text_kind(kind) || facts[at].target_readonly == 0:UInt8)) return false;
     return case nodes[at] of {
         Occupied { val syntax <- node, } -> case syntax.payload of { NamedConstruction -> true; _ -> false };
         _ -> false
@@ -573,7 +573,7 @@ func completed_local_case_break(names:const NameBindings in B, sites:const Compl
     val target <- names[at].declaration;
     return target < intrinsic (len)(sites) && names[at].scope == names[target].scope &&
         names[at].finalizer == names[target].finalizer &&
-        !can_continue(sites, at) && sites[target].case_break != 0u8
+        !can_continue(sites, at) && sites[target].case_break != 0:UInt8
 }
 
 func checked_function_operation(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -581,6 +581,7 @@ func checked_function_operation(nodes:const ExprNodes in N, names:const NameBind
     cases:const ConstructorCaseFacts in C,
     at:UInt64, callee:UInt64, stops_before_entry:bool, checked_call:bool, text_acquisition:bool) -> bool
     where {const owner N, const owner B, const owner F, const owner V, const owner X, const owner C} {
+    if (facts[at].constant_value != 0:UInt8) return true;
     if (at < intrinsic (len)(cases) &&
         (case cases[at] of {
             ConstructedProductReference -> true;
@@ -603,8 +604,8 @@ func checked_function_operation(nodes:const ExprNodes in N, names:const NameBind
             Conjunction -> true;
             Disjunction -> true;
             Parenthesized -> true;
-            Transfer -> names[at].kind == 0u8;
-            AugmentedTransfer -> names[at].kind == 0u8 &&
+            Transfer -> names[at].kind == 0:UInt8;
+            AugmentedTransfer -> names[at].kind == 0:UInt8 &&
                 (facts[at].kind == scalar_u64() || facts[at].kind == never_result());
             ComparisonExpression -> true;
             ArithmeticExpression -> checked_unsigned_arithmetic_kind(facts[at].kind) || facts[at].kind == never_result();
@@ -619,10 +620,10 @@ func checked_function_operation(nodes:const ExprNodes in N, names:const NameBind
                 (facts[at].allocation_owner == no_node() &&
                 ((at < intrinsic (len)(cases) && (case cases[at] of { BitsConstruction -> true; _ -> false })) ||
                  completed_lexical_bits_target(facts, at, names[at].scope)));
-            CheckedTypeAssertion -> facts[at].kind == declared_scalar(enum_type());
+            CheckedTypeAssertion -> facts[at].constant_value != 0:UInt8 || facts[at].kind == declared_scalar(enum_type());
             BracedInitializer -> true;
             ReserveStorage -> true;
-            InitializerTransfer -> names[at].kind == 0u8;
+            InitializerTransfer -> names[at].kind == 0:UInt8;
             # The enclosing construction accounts for the checked field.
             # Its RHS is still collected at its own sites.
             InitializerRebind { val operands <-, } ->
@@ -702,9 +703,9 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
     where {const owner N, const owner B, const owner W, const owner V, const owner F,
         const owner D, const owner X, const owner C, const owner T, const owner I, owner P, owner E} {
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
-    val executable <- intrinsic (len)(demand) == 0u64;
-    val result <- 0u8;
-    for (definition in 0u64 .. used) {
+    val executable <- intrinsic (len)(demand) == 0:UInt64;
+    val result <- 0:UInt8;
+    for (definition in 0:UInt64 .. used) {
         if ((executable || demand[definition].receipt_body) && names[definition].kind == callable_binding() &&
             (!executable || !names[definition].object_body_deferred) && names[definition].declaration == definition &&
             work[definition].next_method == no_node() &&
@@ -733,20 +734,20 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     val definition <- no_node();
     val callee <- no_node();
-    val event <- 0u8;
+    val event <- 0:UInt8;
     val ordinary <- false;
     val stops_before_entry <- false;
     val checked_call <- false;
     val imported_effects <- false;
     val imported_text <- false;
-    val intrinsic_kind <- 0u8;
+    val intrinsic_kind <- 0:UInt8;
     val text_operation <- false;
     val text_acquisition <- false;
     val entered <- false;
     val generic_call <- false;
     val native_call <- false;
     val completed_object_exit <- false;
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         definition <- if (executable) { enclosing_callable(nodes, names, names[at].scope) }
             else { (demand[at].scope) };
         if (definition < used && at != definition && local[definition].available &&
@@ -763,7 +764,7 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
                 intrinsic_kind == text_byte_export() || intrinsic_kind == text_slice_export();
             text_acquisition <- lexical_text_acquisition(nodes, facts, at, names[at].scope);
             entered <- ordinary && invocation_reached(nodes, sites, at, used, revision);
-            generic_call <- facts[at].kind != 0u8 && (case views[at] of { BoundGenericCall -> true; _ -> false });
+            generic_call <- facts[at].kind != 0:UInt8 && (case views[at] of { BoundGenericCall -> true; _ -> false });
             native_call <- ordinary && prepared_native_scalar_call(views, at, revision, !is_function(nodes, definition));
             completed_object_exit <- executable && ordinary && entered &&
                 completed_object_call(interfaces, published, work[at].imported_interface, work[at].imported_function,
@@ -811,15 +812,15 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
                     }))) { (local[definition].open_scoped_exit <- true):void };
                 event <- sites[at].event;
                 if (event == possible_failure() || event == definite_failure()) {
-                    if (sites[at].category_module == 0u64 && sites[at].category == index_out_of_bounds_identity() &&
+                    if (sites[at].category_module == 0:UInt64 && sites[at].category == index_out_of_bounds_identity() &&
                         sites[at].destination == definition) {
                         (local[definition].bounds <- true):void
                     } else {
-                        if (((entered && text_operation) || text_acquisition) && sites[at].category_module == 0u64 &&
+                        if (((entered && text_operation) || text_acquisition) && sites[at].category_module == 0:UInt64 &&
                             sites[at].category == out_of_memory_identity()) {
                             (local[definition].text_allocation <- true):void
                         } else {
-                            if (sites[at].category_module == 0u64 && sites[at].category == out_of_memory_identity() &&
+                            if (sites[at].category_module == 0:UInt64 && sites[at].category == out_of_memory_identity() &&
                                 (lexical_array_allocation(names, facts, views, at) ||
                                  (entered && generic_call && facts[at].allocation_owner != no_node() &&
                                   facts[at].allocation_owner == names[at].scope))) {
@@ -892,7 +893,7 @@ func propagate_function_effect(calls:const FunctionCallGraph in P, local:const F
     outcomes:FunctionEffectRows in O, used:UInt64, category:FunctionEffect)
     -> void where {const owner P, const owner L, owner O} {
     ref stack = make deque[UInt64]();
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         if (has_function_effect(local[at], category)) {
             remember_function_effect(outcomes[at], category);
             if (calls[at].first_caller != no_node()) {
@@ -903,7 +904,7 @@ func propagate_function_effect(calls:const FunctionCallGraph in P, local:const F
     val edge <- no_node();
     val caller <- no_node();
     # Each step takes a stack entry or visits a call site.
-    for (step in 0u64 .. used + used) {
+    for (step in 0:UInt64 .. used + used) {
         if (edge == no_node()) {
             case pop_back(stack) of {
                 (null) -> { return; };
@@ -924,7 +925,7 @@ func propagate_function_effect(calls:const FunctionCallGraph in P, local:const F
 
 func has_closed_function_candidate(views:const SuppliedViews in V, demand:const DeclarationDemands in D,
     used:UInt64) -> bool where {const owner V, const owner D} {
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         if ((demand[at].public_text_routine && demand[at].receipt_body) || prepared_product_writer(views, at) || prepared_scalar_predicate(views, at) ||
             prepared_scalar_function(views, at) || prepared_aggregate_writer(views, at) || prepared_readonly_query(views, at) ||
             prepared_array_procedure(views, at) ||
@@ -950,7 +951,7 @@ func complete_function_effects(nodes:const ExprNodes in N, names:const NameBindi
     propagate_function_effect(calls, local, outcomes, used, EscapingBounds:FunctionEffect);
     propagate_function_effect(calls, local, outcomes, used, FatalArithmetic:FunctionEffect);
     propagate_function_effect(calls, local, outcomes, used, LexicalAllocation:FunctionEffect);
-    if (intrinsic (len)(demand) != 0u64) {
+    if (intrinsic (len)(demand) != 0:UInt64) {
         propagate_function_effect(calls, local, outcomes, used, TextStorage:FunctionEffect)
     };
     propagate_function_effect(calls, local, outcomes, used, TextAllocation:FunctionEffect);
@@ -977,11 +978,11 @@ export func complete_object_scoped_exits(nodes:const ExprNodes in N, names:const
     exits:ScopedRoutineExits in R, used:UInt64, revision:UInt64)
     -> void where {const owner N, const owner B, const owner W, const owner V, const owner F,
         const owner D, const owner X, const owner C, const owner T, const owner I, owner R} {
-    if (used > 9223372036854775807u64) return;
+    if (used > 9223372036854775807:UInt64) return;
     ref outcomes = make FunctionEffectRows(used, make FunctionEffects { available <- true; bounds <- false; numeric <- false;
         allocates <- false; text_storage <- false; text_allocation <- false; invalid_slice <- false; open_scoped_exit <- false });
     complete_function_effects(nodes, names, work, views, facts, executable, sites, cases, text, interfaces, published, outcomes, used, revision);
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         if (outcomes[at].available && (is_function(nodes, at) ||
             facts[at].kind == void_result() || facts[at].kind == scalar_bool())) {
             publish_scoped_exit(outcomes[at], exits, at)
@@ -993,7 +994,7 @@ export func object_exit_exports(nodes:const ExprNodes in N, names:const NameBind
     work:const NameWork in W, used:UInt64, revision:UInt64) -> bool
     where {const owner N, const owner B, const owner W} {
     val definition <- no_node();
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         definition <- published_local_family(nodes, names, at, used, revision);
         if (definition < used && work[definition].next_method == no_node() &&
             is_function(nodes, definition)) return true
@@ -1005,7 +1006,7 @@ export func publish_object_call_exits(nodes:const ExprNodes in N, names:const Na
     exits:const ScopedRoutineExits in E, contracts:ScopedRoutineContracts in R, used:UInt64, revision:UInt64)
     -> void where {const owner N, const owner B, const owner E, owner R} {
     val definition <- no_node();
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         definition <- published_local_family(nodes, names, at, used, revision);
         if (definition < used && exits[definition].available && is_function(nodes, definition) &&
             (case contracts[definition] of { NoInterfacePayload -> true; _ -> false })) {
@@ -1026,13 +1027,13 @@ export func finish_closed_source_functions(nodes:const ExprNodes in N, names:con
     routine_exits:ScopedRoutineExits in R, used:UInt64, revision:UInt64) -> void
     where {const owner N, const owner B, const owner W, owner V, const owner F, const owner D, const owner X,
         const owner C, const owner T, const owner I, owner R} {
-    if (used > 9223372036854775807u64 || !has_closed_function_candidate(views, demand, used)) return;
+    if (used > 9223372036854775807:UInt64 || !has_closed_function_candidate(views, demand, used)) return;
     ref outcomes = make FunctionEffectRows(used, make FunctionEffects { available <- true; bounds <- false; numeric <- false; allocates <- false;
         text_storage <- false; text_allocation <- false; invalid_slice <- false; open_scoped_exit <- false });
-    complete_function_effects(nodes, names, work, views, facts, demand, sites, cases, text, interfaces, 0u64, outcomes, used, revision);
+    complete_function_effects(nodes, names, work, views, facts, demand, sites, cases, text, interfaces, 0:UInt64, outcomes, used, revision);
     val available <- false;
     val nonallocating <- false;
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         available <- outcomes[at].available && !outcomes[at].text_storage;
         nonallocating <- available && !outcomes[at].allocates;
         if (demand[at].public_text_routine && demand[at].receipt_body) {

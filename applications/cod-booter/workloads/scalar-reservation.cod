@@ -10,18 +10,18 @@ proc decode(val alternate:bool) -> void {
     ptr first:UInt64 = length;
     ptr second:UInt64 = first;
     if (alternate) {
-        (first <- 3u64):void;
+        (first <- 3:UInt64):void;
     } else {
-        (second <- 4u64):void;
+        (second <- 4:UInt64):void;
     };
     defer print_word(second);
 
     ptr status:UInt64 = make typeof(length);
     defer {
-        (status <- length + 10u64):void;
+        (status <- length + 10:UInt64):void;
         behave @print(status);
     };
-    (length <- 5u64):void;
+    (length <- 5:UInt64):void;
     return;
 }
 

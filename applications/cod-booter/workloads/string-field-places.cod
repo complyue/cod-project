@@ -12,9 +12,9 @@ proc reject() -> void throws NullPointerException {
 
 proc (<-)(init val var out:String in D, input:const String in S) -> void
     throws NullPointerException where {owner D, const owner S} {
-    if (utf8_size(input) == 0u64) { reject(); };
+    if (utf8_size(input) == 0:UInt64) { reject(); };
     out = make String(input) in D;
-    if (utf8_size(input) == 2u64) { reject(); };
+    if (utf8_size(input) == 2:UInt64) { reject(); };
     return;
 }
 
@@ -27,13 +27,13 @@ proc exercise() -> UInt64 {
         ref rejected_before_write = make Entry { name <- ""; };
         behave @print(inspect(rejected_before_write));
     } catch (error:const NullPointerException) {
-        behave @print(10u64);
+        behave @print(10:UInt64);
     };
     try {
         ref rejected_after_write = make Entry { name <- "ok"; };
         behave @print(inspect(rejected_after_write));
     } catch (error:const NullPointerException) {
-        behave @print(20u64);
+        behave @print(20:UInt64);
     };
 
     try {
@@ -44,22 +44,22 @@ proc exercise() -> UInt64 {
             ref replacement = make String("x\0y");
             entry.name <- replacement;
         }};
-        if (utf8_size(previous) != 5u64 || utf8_byte(previous, 0u64) != 102u8) return 1u64;
-        if (utf8_byte(entry.name, 1u64) != 0u8) return 2u64;
+        if (utf8_size(previous) != 5:UInt64 || utf8_byte(previous, 0:UInt64) != 102:UInt8) return 1:UInt64;
+        if (utf8_byte(entry.name, 1:UInt64) != 0:UInt8) return 2:UInt64;
 
         try {
             entry.name <- "";
         } catch (error:const NullPointerException) {};
-        if (inspect(entry) != 3u64) return 3u64;
+        if (inspect(entry) != 3:UInt64) return 3:UInt64;
         try {
             entry.name <- "ok";
         } catch (error:const NullPointerException) {};
-        if (inspect(entry) != 2u64 || utf8_byte(entry.name, 0u64) != 111u8) return 4u64;
-        if (utf8_byte(previous, 4u64) != 116u8) return 5u64;
+        if (inspect(entry) != 2:UInt64 || utf8_byte(entry.name, 0:UInt64) != 111:UInt8) return 4:UInt64;
+        if (utf8_byte(previous, 4:UInt64) != 116:UInt8) return 5:UInt64;
     } catch (error:const NullPointerException) {
-        return 6u64;
+        return 6:UInt64;
     };
-    return 73u64;
+    return 73:UInt64;
 }
 
 behave @print(exercise());

@@ -19,7 +19,7 @@ func opener_for(mark:UInt8) -> UInt8 {
     if (mark == RIGHT_PAREN) return LEFT_PAREN;
     if (mark == RIGHT_BRACKET) return LEFT_BRACKET;
     if (mark == RIGHT_BRACE) return LEFT_BRACE;
-    return 0u8
+    return 0:UInt8
 }
 
 func mark_delimiter(tokens:Tokens in T, at:UInt64, link:const DelimiterLink in L) -> void
@@ -37,7 +37,7 @@ func close_delimiter(source:const SourceBytes in S, tokens:Tokens in T, open:UIn
                      closing:UInt64, expected:UInt8) -> void where {const owner S, owner T, owner O} {
     val previous <- no_node();
     val crossed <- false;
-    for (step in 0u64 .. closing) {
+    for (step in 0:UInt64 .. closing) {
         if (open == no_node() || open >= closing) return;
         case tokens[open].delimiter of {
             (UnmatchedDelimiter { val before <- previous, }) -> { (previous <- before):void };
@@ -58,16 +58,16 @@ func close_delimiter(source:const SourceBytes in S, tokens:Tokens in T, open:UIn
 func index_delimiters(source:const SourceBytes in S, tokens:Tokens in T, eof:UInt64) -> void
     where {const owner S, owner T} {
     val open <- no_node();
-    val mark <- 0u8;
-    val expected <- 0u8;
-    for (at in 0u64 .. eof) {
+    val mark <- 0:UInt8;
+    val expected <- 0:UInt8;
+    for (at in 0:UInt64 .. eof) {
         mark <- punct_at(source, tokens, at, eof);
         if (mark == LEFT_PAREN || mark == LEFT_BRACKET || mark == LEFT_BRACE) {
             {{ mark_delimiter(tokens, at, make UnmatchedDelimiter { previous <- open }) }};
             (open <- at):void
         } else {
             expected <- opener_for(mark);
-            if (expected != 0u8) { close_delimiter(source, tokens, open, at, expected); }
+            if (expected != 0:UInt8) { close_delimiter(source, tokens, open, at, expected); }
         }
     }
 }
@@ -76,14 +76,14 @@ func index_delimiters(source:const SourceBytes in S, tokens:Tokens in T, eof:UIn
 # retains invalid tokens alongside valid tokens through EOF.
 export func scan_tokens(source:const SourceBytes in S, tokens:Tokens in T,
                         result:ScanResult in R) -> void where {const owner S, owner T, owner R} {
-    result.used <- 0u64;
-    result.next <- 0u64;
+    result.used <- 0:UInt64;
+    result.next <- 0:UInt64;
     result.complete <- false;
     result.invalid_source <- false;
-    for (index in 0u64 .. len(tokens)) {
+    for (index in 0:UInt64 .. len(tokens)) {
         scan_token(source, result.next, tokens[index]);
         {{ mark_delimiter(tokens, index, make OrdinaryToken {}) }};
-        result.used <- index + 1u64;
+        result.used <- index + 1:UInt64;
         result.next <- tokens[index].past;
         if (tokens[index].kind == end_of_source()) {
             index_delimiters(source, tokens, index);

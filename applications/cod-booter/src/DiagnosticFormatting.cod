@@ -4,7 +4,7 @@ using "./SourceStorage.cod" SourcePosition;
 
 proc emitStr(position:const SourcePosition in P) -> void
     where {const owner P} {
-    if (position.line == 0u64 && position.column == 0u64) {
+    if (position.line == 0:UInt64 && position.column == 0:UInt64) {
         emit("<unknown>");
         return;
     };

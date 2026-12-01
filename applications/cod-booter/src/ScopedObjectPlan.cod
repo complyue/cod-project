@@ -46,7 +46,7 @@ export array ScopedCaptures[UInt64]:ScopedCapture;
 func scalar_formal_count(links:const NameWork in L, facts:const OperandFacts in F,
     first:UInt64, used:UInt64) -> UInt64 where {const owner L, const owner F} {
     val formal <- first;
-    for (count in 0u64 .. used) {
+    for (count in 0:UInt64 .. used) {
         if (formal == no_node()) return count;
         if (formal >= used || !scalar_kind(facts[formal].kind) ||
             facts[formal].reception != local_place()) return no_node();
@@ -75,15 +75,15 @@ func add_capture(rows:ScopedObjectSites in R, captures:ScopedCaptures in R,
         word <- word; binding <- binding; use <- use; next <- rows[handler].first_capture
     };
     rows[handler].first_capture <- count;
-    rows[handler].captures <- rows[handler].captures + 1u64;
-    (count <- count + 1u64):void;
+    rows[handler].captures <- rows[handler].captures + 1:UInt64;
+    (count <- count + 1:UInt64):void;
     return true
 }
 
 func capture_source_word(names:const NameBindings in B, facts:const OperandFacts in F,
     rows:ScopedObjectSites in R, captures:ScopedCaptures in R, count:UInt64 in C,
     handler:UInt64, place:UInt64, use:UInt64) -> bool where {const owner B, const owner F, owner R, owner C} {
-    val guarded <- names[place].guarded_local != 0u8;
+    val guarded <- names[place].guarded_local != 0:UInt8;
     if (guarded) { (rows[use].operation <- make GuardedScopedCaptureUse {}):void };
     if (rows[place].word_seen_by == handler) return true;
     if (!capturable_word(facts, place)) return false;
@@ -110,7 +110,7 @@ func capture_lexical_handle(rows:ScopedObjectSites in R, captures:ScopedCaptures
     count:UInt64 in C, scope:UInt64, place:UInt64) -> bool where {owner R, owner C} {
     val word <- slot(place);
     val capture <- rows[scope].first_capture;
-    for (unused in 0u64 .. rows[scope].captures) {
+    for (unused in 0:UInt64 .. rows[scope].captures) {
         if (captures[capture].word == word) return true;
         (capture <- captures[capture].next):void
     };
@@ -132,9 +132,9 @@ export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseR
     ref parent_procedure = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     val identity <- no_node();
     val scope <- no_node();
-    val arity <- 0u64;
-    val result <- 0u8;
-    for (site in 0u64 .. used) {
+    val arity <- 0:UInt64;
+    val result <- 0:UInt8;
+    for (site in 0:UInt64 .. used) {
         if (inspect_callable(nodes, revision, used, site, local_callable) == LexicalCallable) {
             scope <- enclosing_callable(nodes, names, names[site].scope);
             if (scope >= used || local_callable.function_form || facts[site].omitted_result ||
@@ -147,7 +147,7 @@ export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseR
             (rows[site].operation <- make LexicalProcedure { parent <- scope; arity <- arity }):void
         };
         if (inspect_scoped_procedure(nodes, revision, used, site, handler)) {
-            if (sites[site].registration != no_node() || sites[site].in_delayed_body != 0u8 ||
+            if (sites[site].registration != no_node() || sites[site].in_delayed_body != 0:UInt8 ||
                 sites[site].supplied_body != no_node() ||
                 inspect_signature(nodes, revision, used, handler.head, head) != ScopedProcedureHead ||
                 !first_sequence_entry(nodes, revision, used, head.parameter_tail, FormalSequence, first)) return site;
@@ -167,19 +167,19 @@ export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseR
         }
     };
     ref invocation = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
-    ref count = make UInt64 { 0u64 };
+    ref count = make UInt64 { 0:UInt64 };
     val selected <- no_node();
     val place <- no_node();
-    val kind <- 0u8;
+    val kind <- 0:UInt8;
     val actual_owner <- no_node();
-    for (site in 0u64 .. used) {
+    for (site in 0:UInt64 .. used) {
         if (sites[site].event != skipped_operand() &&
             inspect_invocation(nodes, revision, used, site, invocation) == EffectfulInvocation &&
             names[invocation.callee].kind == procedure_symbol_binding()) {
             identity <- names[invocation.callee].declaration;
             selected <- facts[site].call_definition;
             if (identity >= used || selected >= used || rows[identity].installation != selected ||
-                sites[site].registration != no_node() || sites[site].in_delayed_body != 0u8 ||
+                sites[site].registration != no_node() || sites[site].in_delayed_body != 0:UInt8 ||
                 sites[site].supplied_body != no_node() ||
                 !first_sequence_entry(nodes, revision, used, invocation.arguments, ArgumentSequence, first)) return site;
             (rows[site].operation <- make ScopedBehave { handler <- selected; first_argument <- first }):void
@@ -190,7 +190,7 @@ export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseR
             case rows[selected].operation of {
                 LexicalProcedure { val parent <-, } -> {
                     if ((scope != parent && scope != selected) || sites[site].registration != no_node() ||
-                        sites[site].in_delayed_body != 0u8 || sites[site].supplied_body != no_node()) return site
+                        sites[site].in_delayed_body != 0:UInt8 || sites[site].supplied_body != no_node()) return site
                 };
                 _ -> {}
             }

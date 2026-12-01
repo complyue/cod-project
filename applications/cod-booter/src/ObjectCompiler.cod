@@ -81,11 +81,11 @@ proc write_object(commands:const NativeCommands in G, units:const NativeUnitRows
         effect @llvmSession <- make own handle LLVMSession();
         val constructed <- llvm_construct_units(@llvmSession, commands, units, literals, spellings, names,
                                                  command_count, unit_count, literal_count, spelling_size, name_size, functions);
-        if (constructed != 0u8) return report_failure(constructed, LoweringFailed);
+        if (constructed != 0:UInt8) return report_failure(constructed, LoweringFailed);
         val verified <- llvm_verify(@llvmSession);
-        if (verified != 0u8) return report_failure(verified, FinishFailed);
+        if (verified != 0:UInt8) return report_failure(verified, FinishFailed);
         val emitted <- llvm_emit_object(@llvmSession, output:CString);
-        if (emitted != 0u8) return report_failure(emitted, FinishFailed);
+        if (emitted != 0:UInt8) return report_failure(emitted, FinishFailed);
         return Complete;
     } catch (error:const LLVMOpenException) {
         return report_failure(error.status, OpenFailed);
@@ -94,8 +94,8 @@ proc write_object(commands:const NativeCommands in G, units:const NativeUnitRows
 
 proc finish_provider_pair(here publish() -> UInt64, here report(code:UInt32) -> void) -> CompilerStatus {
     val published <- publish();
-    if (published == 0u64) return Complete;
-    report(if (published == 4u64) { 4u32 } else { 3u32 });
+    if (published == 0:UInt64) return Complete;
+    report(if (published == 4:UInt64) { 4:UInt32 } else { 3:UInt32 });
     return Rejected
 }
 
@@ -117,27 +117,27 @@ proc render_providers(here report(code:UInt32) -> void,
             modules <- visits_used; keys <- keys_used; spellings <- spellings_used; interfaces <- interfaces_used;
         };
         val malformed <- provider_boundary_error(interfaces, spellings, prefix);
-        if (malformed != 0u32) { report(malformed); return Rejected; };
-        ref target_layouts = make ABITypeLayouts(host_layout_entries(), make ABITypeLayout { size <- 0u64; alignment <- 0u64 });
+        if (malformed != 0:UInt32) { report(malformed); return Rejected; };
+        ref target_layouts = make ABITypeLayouts(host_layout_entries(), make ABITypeLayout { size <- 0:UInt64; alignment <- 0:UInt64 });
         if (provider_record_layout_needed(interfaces, interfaces_used)) {
             own handle layout:ProviderLayout <- make own handle ProviderLayout();
-            if (measure_provider_types(layout, target_layouts) == 0u64) {
-                report(2u32);
+            if (measure_provider_types(layout, target_layouts) == 0:UInt64) {
+                report(2:UInt32);
                 return Rejected
             }
         };
         ref header = make StringBuilder();
         ref stubs = make StringBuilder();
         if (!render_provider_pair(header, stubs, target_layouts, visits, keys, spellings, interfaces, prefix)) {
-            report(2u32);
+            report(2:UInt32);
             return Rejected;
         };
         return publish_rendered_providers(report, directory, make String(header), make String(stubs));
     } catch (error:const ProviderLayoutException) {
-        report(if (error.status == 4u8) { 4u32 } else { 2u32 });
+        report(if (error.status == 4:UInt8) { 4:UInt32 } else { 2:UInt32 });
         return Rejected;
     } catch (error:const OutOfMemoryError) {
-        report(4u32);
+        report(4:UInt32);
         return Rejected;
     }
 }
@@ -154,10 +154,10 @@ proc write_providers(visits:const Visits in G, keys:const SourceBytes in G, spel
 func fresh_graph(capacity:UInt64) -> own region :GraphRoot {
     return make region GraphRoot(capacity -> capacity) {
         progress <- make GraphProgress {
-            used <- 0u64; key_used <- 0u64; next_revision <- 1u64;
-            export_used <- 0u64; default_used <- 0u64; interface_used <- 0u64; spelling_used <- 0u64;
-            command_used <- 0u64; unit_used <- 0u64; literal_used <- 0u64; function_used <- 0u64;
-            package_ready <- false; package_rows <- 0u64; package_bytes <- 0u64;
+            used <- 0:UInt64; key_used <- 0:UInt64; next_revision <- 1:UInt64;
+            export_used <- 0:UInt64; default_used <- 0:UInt64; interface_used <- 0:UInt64; spelling_used <- 0:UInt64;
+            command_used <- 0:UInt64; unit_used <- 0:UInt64; literal_used <- 0:UInt64; function_used <- 0:UInt64;
+            package_ready <- false; package_rows <- 0:UInt64; package_bytes <- 0:UInt64;
         };
     };
 }
@@ -171,30 +171,30 @@ proc traverse_graph(here finish(commands:const NativeCommands in G, units:const 
                     builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B,
                     initial_keys:SourceBytes in G, pool:SourceBytePool in G, progress:GraphProgress in G)
     -> CompilerStatus where {const owner A, owner D, const owner B, owner G} {
-    ref visits = make Visits(0u64, make Vacant {}) in G;
+    ref visits = make Visits(0:UInt64, make Vacant {}) in G;
     ref keys = initial_keys;
-    ref spellings = make SourceBytes(0u64, 0u8) in G;
-    ref exports = make ModuleExports(0u64, make ModuleExport {
-        module_first <- 0u64; module_past <- 0u64; name_first <- 0u64; name_past <- 0u64;
-        identity <- 0u64; kind <- 0u8; checked <- 0u8; publishing_module <- 0u64; origin_module <- 0u64;
-        owner_module <- 0u64; owner_identity <- 0u64; shape <- 0u8;
+    ref spellings = make SourceBytes(0:UInt64, 0:UInt8) in G;
+    ref exports = make ModuleExports(0:UInt64, make ModuleExport {
+        module_first <- 0:UInt64; module_past <- 0:UInt64; name_first <- 0:UInt64; name_past <- 0:UInt64;
+        identity <- 0:UInt64; kind <- 0:UInt8; checked <- 0:UInt8; publishing_module <- 0:UInt64; origin_module <- 0:UInt64;
+        owner_module <- 0:UInt64; owner_identity <- 0:UInt64; shape <- 0:UInt8;
     }) in G;
-    ref defaults = make DefaultExportRefs(0u64, make DefaultExportRef {
+    ref defaults = make DefaultExportRefs(0:UInt64, make DefaultExportRef {
         public_row <- no_node(); nature <- OrdinaryResource;
         members <- make DefaultMemberRange {
-            first_ordinal <- 0u64; past_ordinal <- 0u64; first_byte <- 0u64; past_byte <- 0u64
+            first_ordinal <- 0:UInt64; past_ordinal <- 0:UInt64; first_byte <- 0:UInt64; past_byte <- 0:UInt64
         }
     }) in G;
-    ref interfaces = make ModuleInterfaces(0u64, make ModuleInterfaceRow {
-        object_words <- 0u64; object_offset <- 0u64; declared_c <- false;
-        defining_module <- 0u64; declaration <- 0u64; entry_count <- 0u64; owner_count <- 0u64;
-        interface_kind <- 0u8; result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8; value_kind <- 0u8;
-        type_module <- 0u64; type_identity <- 0u64; owner_role <- no_node();
-        target_readonly <- 0u8; owner_readonly <- 0u8; has_here <- 0u8; failure_checked <- 0u8;
-        failure_module <- 0u64; failure_identity <- 0u64; name_first <- 0u64; name_past <- 0u64;
-        enum_code <- 0u64; native_function <- no_node(); callable_kind <- NoCallableKind;
-        native_reception <- 0u8;
-        native_passes_owner <- 0u8;
+    ref interfaces = make ModuleInterfaces(0:UInt64, make ModuleInterfaceRow {
+        object_words <- 0:UInt64; object_offset <- 0:UInt64; declared_c <- false;
+        defining_module <- 0:UInt64; declaration <- 0:UInt64; entry_count <- 0:UInt64; owner_count <- 0:UInt64;
+        interface_kind <- 0:UInt8; result_kind <- 0:UInt8; element_kind <- 0:UInt8; array_index_kind <- 0:UInt8; value_kind <- 0:UInt8;
+        type_module <- 0:UInt64; type_identity <- 0:UInt64; owner_role <- no_node();
+        target_readonly <- 0:UInt8; owner_readonly <- 0:UInt8; has_here <- 0:UInt8; failure_checked <- 0:UInt8;
+        failure_module <- 0:UInt64; failure_identity <- 0:UInt64; name_first <- 0:UInt64; name_past <- 0:UInt64;
+        enum_code <- 0:UInt64; native_function <- no_node(); callable_kind <- NoCallableKind;
+        native_reception <- 0:UInt8;
+        native_passes_owner <- 0:UInt8;
         membership <- UnprovedMembership;
         payload <- make NoInterfacePayload {}; aggregate_storage <- UnprovedAggregate;
         exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
@@ -204,16 +204,16 @@ proc traverse_graph(here finish(commands:const NativeCommands in G, units:const 
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
     }) in G;
-    ref commands = make NativeCommands(0u64,
-        make NativeCommand { opcode <- 0u8; a <- 0u64; b <- 0u64; c <- 0u64; d <- 0u64; }) in G;
-    ref units = make NativeUnitRows(0u64, make NativeUnitRow {
-        command_first <- 0u64; command_past <- 0u64; literal_first <- 0u64; literal_past <- 0u64;
-        name_first <- 0u64; name_past <- 0u64; source_size <- 0u64; labels <- 0u64; slots <- 0u64;
+    ref commands = make NativeCommands(0:UInt64,
+        make NativeCommand { opcode <- 0:UInt8; a <- 0:UInt64; b <- 0:UInt64; c <- 0:UInt64; d <- 0:UInt64; }) in G;
+    ref units = make NativeUnitRows(0:UInt64, make NativeUnitRow {
+        command_first <- 0:UInt64; command_past <- 0:UInt64; literal_first <- 0:UInt64; literal_past <- 0:UInt64;
+        name_first <- 0:UInt64; name_past <- 0:UInt64; source_size <- 0:UInt64; labels <- 0:UInt64; slots <- 0:UInt64;
     }) in G;
-    ref literals = make NativeLiteralRanges(0u64, make NativeLiteralRange { first <- 0u64; past <- 0u64; }) in G;
+    ref literals = make NativeLiteralRanges(0:UInt64, make NativeLiteralRange { first <- 0:UInt64; past <- 0:UInt64; }) in G;
     val limit <- diagnostic_limit(diagnostic);
-    ref run = make DiagnosticRuns(1u64, make DiagnosticRun {
-        limit <- limit; retained <- 0u64; package_input_failure <- no_node()
+    ref run = make DiagnosticRuns(1:UInt64, make DiagnosticRun {
+        limit <- limit; retained <- 0:UInt64; package_input_failure <- no_node()
     }) in G;
     val compiled <- compile_graph(input, diagnostic, purpose, builtin_spellings, builtins, pool, visits, keys,
                                   progress.used, progress.key_used, progress.next_revision,
@@ -233,8 +233,8 @@ proc traverse_graph(here finish(commands:const NativeCommands in G, units:const 
 proc check_graph(handle input:Path in A, handle diagnostic:DiagnosticDestination in D,
                  builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B) -> CompilerStatus
     where {const owner A, const owner B, owner D} {
-    own region graph:GraphRoot <- fresh_graph(64u64 * 1024u64 * 1024u64);
-    ref keys = make SourceBytes(0u64, 0u8) in graph;
+    own region graph:GraphRoot <- fresh_graph(64:UInt64 * 1024:UInt64 * 1024:UInt64);
+    ref keys = make SourceBytes(0:UInt64, 0:UInt8) in graph;
     ref pool = make SourceBytePool in graph { spare = keys };
     return traverse_graph(input, diagnostic, Declarations, builtin_spellings, builtins, keys, pool, graph.progress)
         (commands, units, literals, spellings, names, visits, interfaces, command_count, unit_count, literal_count,
@@ -247,10 +247,10 @@ export proc check_declarations(handle input:Path in A, handle diagnostic:Diagnos
     try {
         return check_graph(input, diagnostic, builtin_spellings, builtins);
     } catch (error:const RegionCapacityExceededError) {
-        report_scratch_error(diagnostic, 3u32);
+        report_scratch_error(diagnostic, 3:UInt32);
         return ScratchFailed;
     } catch (error:const OutOfMemoryError) {
-        report_scratch_error(diagnostic, 3u32);
+        report_scratch_error(diagnostic, 3:UInt32);
         return ScratchFailed;
     }
 }
@@ -260,8 +260,8 @@ export proc compile_object(handle input:Path in A, output:const String in A,
                            builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B) -> CompilerStatus
     where {const owner A, const owner B, owner D} {
     try {
-        own region graph:GraphRoot <- fresh_graph(384u64 * 1024u64 * 1024u64);
-        ref keys = make SourceBytes(0u64, 0u8) in graph;
+        own region graph:GraphRoot <- fresh_graph(384:UInt64 * 1024:UInt64 * 1024:UInt64);
+        ref keys = make SourceBytes(0:UInt64, 0:UInt8) in graph;
         ref pool = make SourceBytePool in graph { spare = keys };
         return traverse_graph(input, diagnostic, NativeObject, builtin_spellings, builtins, keys, pool, graph.progress)
             (commands, units, literals, spellings, names, visits, interfaces, command_count, unit_count, literal_count,
@@ -270,10 +270,10 @@ export proc compile_object(handle input:Path in A, output:const String in A,
                                       spelling_size, name_size, functions, output, diagnostic);
             };
     } catch (error:const RegionCapacityExceededError) {
-        report_scratch_error(diagnostic, 3u32);
+        report_scratch_error(diagnostic, 3:UInt32);
         return ScratchFailed;
     } catch (error:const OutOfMemoryError) {
-        report_scratch_error(diagnostic, 3u32);
+        report_scratch_error(diagnostic, 3:UInt32);
         return ScratchFailed;
     }
 }
@@ -282,8 +282,8 @@ export proc compile_providers(handle input:Path in A, handle directory:Path in P
                               builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B)
     -> CompilerStatus where {const owner A, const owner P, const owner B, owner D} {
     try {
-        own region graph:GraphRoot <- fresh_graph(64u64 * 1024u64 * 1024u64);
-        ref keys = make SourceBytes(0u64, 0u8) in graph;
+        own region graph:GraphRoot <- fresh_graph(64:UInt64 * 1024:UInt64 * 1024:UInt64);
+        ref keys = make SourceBytes(0:UInt64, 0:UInt8) in graph;
         ref pool = make SourceBytePool in graph { spare = keys };
         return traverse_graph(input, diagnostic, Declarations, builtin_spellings, builtins, keys, pool, graph.progress)
             (commands, units, literals, spellings, names, visits, interfaces, command_count, unit_count, literal_count,
@@ -292,10 +292,10 @@ export proc compile_providers(handle input:Path in A, handle directory:Path in P
                                          interface_count, directory, diagnostic);
             };
     } catch (error:const RegionCapacityExceededError) {
-        report_scratch_error(diagnostic, 3u32);
+        report_scratch_error(diagnostic, 3:UInt32);
         return ScratchFailed;
     } catch (error:const OutOfMemoryError) {
-        report_scratch_error(diagnostic, 3u32);
+        report_scratch_error(diagnostic, 3:UInt32);
         return ScratchFailed;
     }
 }

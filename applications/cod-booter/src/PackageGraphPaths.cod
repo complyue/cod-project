@@ -47,7 +47,7 @@ export proc report_package_issue(
     kind:PackageDiagnosticKind, os_error:UInt64, keys:const SourceBytes in G,
     spelling:const SourceBytes in F, edge:const PackageEdge in E, run:DiagnosticRuns in G)
     -> UInt8 where {const owner S, owner D, owner G, const owner F, const owner E} {
-    ref empty = make SourceBytes(0u64, 0u8);
+    ref empty = make SourceBytes(0:UInt64, 0:UInt8);
     val result <- report_package_path(opened, diagnostic, kind, os_error, edge.first, edge.past,
         keys, edge.importer_first, edge.importer_past,
         spelling, edge.spelling_first, edge.spelling_past, empty, empty, run);
@@ -59,11 +59,11 @@ proc remember_package_input_failure(
     kind:PackageDiagnosticKind, os_error:UInt64, keys:const SourceBytes in G,
     spelling:const SourceBytes in F, edge:const PackageEdge in E, run:DiagnosticRuns in G)
     -> UInt8 where {const owner S, owner D, owner G, const owner F, const owner E} {
-    const val finding <- run[0u64].retained;
+    const val finding <- run[0:UInt64].retained;
     val reported <- report_package_issue(opened, diagnostic, kind, os_error, keys, spelling, edge, run);
     if (reported == package_issue()) {
-        if (run[0u64].retained != finding + 1u64) return package_delivery_failure();
-        (run[0u64].package_input_failure <- finding):void
+        if (run[0:UInt64].retained != finding + 1:UInt64) return package_delivery_failure();
+        (run[0:UInt64].package_input_failure <- finding):void
     };
     return reported
 }
@@ -75,17 +75,17 @@ proc load_for_edge(
     ready:bool in G, ref var rows:PackageSourceRoots in G, ref var paths:SourceBytes in G,
     row_count:UInt64 in G, path_used:UInt64 in G, run:DiagnosticRuns in G)
     -> UInt8 where {const owner A, const owner S, owner D, owner G, const owner F, const owner E} {
-    if (ready) return 0u8;
-    if (run[0u64].package_input_failure != no_node()) return package_issue();
-    ref os_error = make UInt64 { 0u64 };
+    if (ready) return 0:UInt8;
+    if (run[0:UInt64].package_input_failure != no_node()) return package_issue();
+    ref os_error = make UInt64 { 0:UInt64 };
     try {
         val result <- load_package_inputs(entry, rows, paths, row_count, path_used, os_error);
         if (result == OpenFailed) return remember_package_input_failure(
             opened, diagnostic, PackageInputFailure, os_error, keys, spelling, edge, run);
         if (result != Complete) return remember_package_input_failure(
-            opened, diagnostic, PackageInputFailure, 0u64, keys, spelling, edge, run);
+            opened, diagnostic, PackageInputFailure, 0:UInt64, keys, spelling, edge, run);
         ready <- true;
-        return 0u8
+        return 0:UInt8
     } catch (error:const DirectoryStorageException) {
         return remember_package_input_failure(
             opened, diagnostic, PackageInputFailure, error.os_error, keys, spelling, edge, run)
@@ -96,16 +96,16 @@ func claim_length(
     root:const SourceBytes in R, first:UInt64, past:UInt64,
     spelling:const SourceBytes in F, start:UInt64, end:UInt64)
     -> UInt64 where {const owner R, const owner F} {
-    if (first >= past || past > intrinsic (len)(root) || root[first] != 47u8 ||
-        start >= end || end > intrinsic (len)(spelling) || spelling[start] == 47u8)
-        return 0u64;
-    for (at in first .. past) { if (root[at] == 0u8) return 0u64 };
-    for (at in start .. end) { if (spelling[at] == 0u8) return 0u64 };
-    val separator <- if (root[past - 1u64] == 47u8) { 0u64 } else { 1u64 };
+    if (first >= past || past > intrinsic (len)(root) || root[first] != 47:UInt8 ||
+        start >= end || end > intrinsic (len)(spelling) || spelling[start] == 47:UInt8)
+        return 0:UInt64;
+    for (at in first .. past) { if (root[at] == 0:UInt8) return 0:UInt64 };
+    for (at in start .. end) { if (spelling[at] == 0:UInt8) return 0:UInt64 };
+    val separator <- if (root[past - 1:UInt64] == 47:UInt8) { 0:UInt64 } else { 1:UInt64 };
     val prefix <- past - first;
     val name <- end - start;
-    val limit <- 18446744073709551615u64 - separator;
-    if (name > limit || prefix > limit - name) return 0u64;
+    val limit <- 18446744073709551615:UInt64 - separator;
+    if (name > limit || prefix > limit - name) return 0:UInt64;
     return prefix + separator + name
 }
 
@@ -115,9 +115,9 @@ func write_claim(
     -> void where {owner T, const owner R, const owner F} {
     for (at in first .. past) { (target[at - first] <- root[at]):void };
     val next <- past - first;
-    if (root[past - 1u64] != 47u8) {
-        target[next] <- 47u8;
-        (next <- next + 1u64):void
+    if (root[past - 1:UInt64] != 47:UInt8) {
+        target[next] <- 47:UInt8;
+        (next <- next + 1:UInt64):void
     };
     for (at in start .. end) { (target[next + (at - start)] <- spelling[at]):void };
     return
@@ -135,13 +135,13 @@ proc report_claims(
     val end <- edge.spelling_past;
     val left_length <- claim_length(left, left_first, left_past, spelling, start, end);
     val right_length <- claim_length(right, right_first, right_past, spelling, start, end);
-    if (left_length == 0u64 || right_length == 0u64) return ScratchFailed;
+    if (left_length == 0:UInt64 || right_length == 0:UInt64) return ScratchFailed;
     try {
-        ref candidate = make SourceBytes(left_length, 0u8);
-        ref other = make SourceBytes(right_length, 0u8);
+        ref candidate = make SourceBytes(left_length, 0:UInt8);
+        ref other = make SourceBytes(right_length, 0:UInt8);
         write_claim(candidate, left, left_first, left_past, spelling, start, end);
         write_claim(other, right, right_first, right_past, spelling, start, end);
-        return report_package_path(opened, diagnostic, kind, 0u64, edge.first, edge.past,
+        return report_package_path(opened, diagnostic, kind, 0:UInt64, edge.first, edge.past,
             keys, edge.importer_first, edge.importer_past, spelling, start, end, candidate, other, run)
     } catch (error:const OutOfMemoryError) {
         return ScratchFailed
@@ -165,17 +165,17 @@ proc finish_package_lookup(
     val start <- edge.spelling_first;
     val end <- edge.spelling_past;
     val length <- intrinsic (len)(bundle);
-    val probe <- probe_package_module(bundle, 0u64, length, spelling, start, end);
-    if (probe != 0u64 && probe != absent_module())
+    val probe <- probe_package_module(bundle, 0:UInt64, length, spelling, start, end);
+    if (probe != 0:UInt64 && probe != absent_module())
         return lookup_failure(report_package_issue(
             opened, diagnostic, PackageLookupFailure, probe, keys, spelling, edge, run));
-    val error <- 0u64;
+    val error <- 0:UInt64;
     if (root < row_count) {
         val first <- rows[root].path_first;
         val past <- rows[root].path_past;
-        if (probe == 0u64) {
+        if (probe == 0:UInt64) {
             val shadow <- report_claims(opened, diagnostic, PackageShadow, keys, spelling, edge,
-                paths, first, past, bundle, 0u64, length, run);
+                paths, first, past, bundle, 0:UInt64, length, run);
             if (shadow != Complete) return shadow;
             if (diagnostic_budget_full(run)) return DiagnosticsIncomplete
         };
@@ -183,10 +183,10 @@ proc finish_package_lookup(
     } else {
         if (probe == absent_module())
             return lookup_failure(report_package_issue(
-                opened, diagnostic, PackageMissing, 0u64, keys, spelling, edge, run));
-        error <- prepare_package_module(destination, bundle, 0u64, length, spelling, start, end)
+                opened, diagnostic, PackageMissing, 0:UInt64, keys, spelling, edge, run));
+        error <- prepare_package_module(destination, bundle, 0:UInt64, length, spelling, start, end)
     };
-    if (error != 0u64) return lookup_failure(report_package_issue(
+    if (error != 0:UInt64) return lookup_failure(report_package_issue(
         opened, diagnostic, PackageLookupFailure, error, keys, spelling, edge, run));
     return Complete
 }
@@ -218,7 +218,7 @@ proc prepare_resolved_module(
             continue finish_package_lookup(opened, diagnostic, destination, rows, paths, keys,
                 spelling, edge, selected, row_count, bundle, run)
         };
-        if (status == Complete) return 0u8;
+        if (status == Complete) return 0:UInt8;
         if (status == ScratchFailed) return package_delivery_failure();
         if (status == DiagnosticsIncomplete) return dependency_diagnostics_incomplete();
         return package_issue()
@@ -238,7 +238,7 @@ export proc prepare_logical_dependency(
     where {const owner A, const owner S, owner D, owner P, owner G, const owner F, const owner E} {
     val loaded <- load_for_edge(entry, opened, diagnostic, keys, spelling, edge, ready,
         rows, paths, row_count, path_used, run);
-    if (loaded != 0u8) return loaded;
+    if (loaded != 0:UInt8) return loaded;
     return prepare_resolved_module(opened, diagnostic, destination, rows, paths, keys, spelling,
         edge, row_count, path_used, run)
 }

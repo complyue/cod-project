@@ -54,6 +54,8 @@ using "./ModuleExportStorage.cod" {
     ReceiverImportCheck { NoReceiverCallables },
     ModuleExport, ModuleExports, ModuleInterfaceRow, ModuleInterfaces, DefaultExportRefs, DefaultMemberRange
 };
+using "./ParserStorage.cod" { integer_type_first, integer_type_past };
+using "./ParserStorage.cod" LiteralRange { InvalidRange };
 using "./ParserStorage.cod" FormalMode { ValueFormal };
 using "./ModuleExportStorage.cod" {
     InterfacePayload { NoInterfacePayload }, AggregateStorage { UnprovedAggregate }
@@ -102,7 +104,7 @@ using "./NativeDeclarations.cod" {
     finish_array_slot_body, first_source_call_profile, readonly_indexed_byte_reader, prepared_formatting_method,
     publish_module_exports, has_object_native_interface, stage_object_native_interfaces, prepare_object_native_calls, SuppliedViews, SuppliedView { NoSuppliedView, CheckedReadonlyReader },
 };
-using "./NameResolution.cod" EnumAssertion { NoEnumAssertion };
+using "./NameResolution.cod" TypeAssertionSelection { NoTypeSelection };
 using "./GenericInterfaces.cod" { stage_generic_interfaces, stage_closed_type };
 using "./GenericBodyChecking.cod" {
     GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
@@ -123,9 +125,10 @@ using "./ParserStorage.cod" { ConstructionSites, inspect_construction,
     ConstructionSyntax { PositionalConstruction, BracedConstruction } };
 using "./DeclarationTypes.cod" {
     prepare_native_operand_types, publish_type_interfaces, DeclaredExpressionResult,
-        check_declared_expressions, prepare_enum_uses
+        check_declared_expressions, prepare_type_uses, unproved_type_assertion
 };
 using "./ModuleWorkspace.cod" { plan_module_source, plan_module_workspace, SourceScratchPlan, ModuleWorkspacePlan };
+using "./OperandChecking.cod" IntegerConversion { NoIntegerCheck };
 using "./OperandChecking.cod" OwnerRequirement { NoOwnerRequirement };
 using "./OperandChecking.cod" {
     OperandFact, OperandFacts, OwnerEvidence, CallOwners, OperandCheckResult,
@@ -178,9 +181,9 @@ export func collect_dependency_edges(source:const SourceBytes in S, nodes:const 
                                      used:UInt64, revision:UInt64, edges:DependencyEdges in E)
     -> UInt64 where {const owner S, const owner F, owner E} {
     ref item = make UInt64 { no_node() };
-    if (used == 0u64 || !module_tail(nodes, revision, used, used - 1u64, item)) return no_node();
+    if (used == 0:UInt64 || !module_tail(nodes, revision, used, used - 1:UInt64, item)) return no_node();
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
-    val count <- 0u64;
+    val count <- 0:UInt64;
     ref selection = make ModuleSelectionSites {
         path <- no_node(); resource <- no_node(); local <- no_node(); members <- no_node();
         symbolic <- false; mode <- UseResource;
@@ -188,7 +191,7 @@ export func collect_dependency_edges(source:const SourceBytes in S, nodes:const 
     };
     ref bulk = make BulkSelectionSites { path <- no_node(); mode <- UseResource; view <- DefaultPublic };
     val path <- no_node();
-    for (scan in 0u64 .. used) {
+    for (scan in 0:UInt64 .. used) {
         if (item != no_node()) {
             if (inspect_sequence_entry(nodes, revision, used, item, entry) != ModuleSequence) return no_node();
             selection.path <- no_node();
@@ -200,7 +203,7 @@ export func collect_dependency_edges(source:const SourceBytes in S, nodes:const 
                 edges[count].mode <- if (selection.path == path) { (selection.mode) } else { (bulk.mode) };
                 edges[count].first <- syntax_first(nodes, used, path);
                 edges[count].past <- syntax_past(nodes, used, path);
-                (count <- count + 1u64):void
+                (count <- count + 1:UInt64):void
             };
             item <- entry.previous
         }
@@ -210,10 +213,10 @@ export func collect_dependency_edges(source:const SourceBytes in S, nodes:const 
     val right <- count;
     val site <- no_node();
     val mode <- UseResource;
-    val first <- 0u64;
-    val past <- 0u64;
-    for (left in 0u64 .. count / 2u64) {
-        right <- right - 1u64;
+    val first <- 0:UInt64;
+    val past <- 0:UInt64;
+    for (left in 0:UInt64 .. count / 2:UInt64) {
+        right <- right - 1:UInt64;
         site <- edges[left].site;
         path <- edges[left].path;
         mode <- edges[left].mode;
@@ -235,33 +238,33 @@ export func collect_dependency_edges(source:const SourceBytes in S, nodes:const 
 
 func same_dependency_occurrence(edges:const DependencyEdges in E, edge:UInt64) -> bool
     where {const owner E} {
-    if (edge == 0u64 || edges[edge].path == no_node()) return false;
-    return edges[edge].path == edges[edge - 1u64].path &&
-        edges[edge].mode == edges[edge - 1u64].mode
+    if (edge == 0:UInt64 || edges[edge].path == no_node()) return false;
+    return edges[edge].path == edges[edge - 1:UInt64].path &&
+        edges[edge].mode == edges[edge - 1:UInt64].mode
 }
 
 export func decode_dependency_path(source:const SourceBytes in S, first:UInt64, past:UInt64,
                                    decoded:SourceBytes in F, start:UInt64)
     -> UInt64 where {const owner S, owner F} {
-    if (first >= past || past > intrinsic (len)(source) || past - first < 3u64) return no_node();
-    if (source[first] != 34u8 || source[past - 1u64] != 34u8) return no_node();
-    if (start > intrinsic (len)(decoded) || past - first - 2u64 > intrinsic (len)(decoded) - start)
+    if (first >= past || past > intrinsic (len)(source) || past - first < 3:UInt64) return no_node();
+    if (source[first] != 34:UInt8 || source[past - 1:UInt64] != 34:UInt8) return no_node();
+    if (start > intrinsic (len)(decoded) || past - first - 2:UInt64 > intrinsic (len)(decoded) - start)
         return no_node();
     val count <- start;
     val escaped <- false;
-    for (at in first + 1u64 .. past - 1u64) {
+    for (at in first + 1:UInt64 .. past - 1:UInt64) {
         if (escaped) {
-            if (source[at] != 34u8 && source[at] != 92u8) return no_node();
+            if (source[at] != 34:UInt8 && source[at] != 92:UInt8) return no_node();
             decoded[count] <- source[at];
-            count <- count + 1u64;
+            count <- count + 1:UInt64;
             escaped <- false;
         } else {
-            if (source[at] == 92u8) {
+            if (source[at] == 92:UInt8) {
                 escaped <- true;
             } else {
-                if (source[at] == 0u8 || source[at] == 34u8) return no_node();
+                if (source[at] == 0:UInt8 || source[at] == 34:UInt8) return no_node();
                 decoded[count] <- source[at];
-                count <- count + 1u64;
+                count <- count + 1:UInt64;
             };
         };
     };
@@ -281,11 +284,11 @@ proc reserve_exports(ref var rows:ModuleExports in G, used:UInt64, required:UInt
     val capacity <- intrinsic (len)(rows);
     if (required <= capacity) return;
     ref next = make ModuleExports(growth_capacity(capacity, required), make ModuleExport {
-        module_first <- 0u64; module_past <- 0u64; name_first <- 0u64; name_past <- 0u64;
-        identity <- 0u64; kind <- 0u8; checked <- 0u8; publishing_module <- 0u64; origin_module <- 0u64;
-        owner_module <- 0u64; owner_identity <- 0u64; shape <- 0u8;
+        module_first <- 0:UInt64; module_past <- 0:UInt64; name_first <- 0:UInt64; name_past <- 0:UInt64;
+        identity <- 0:UInt64; kind <- 0:UInt8; checked <- 0:UInt8; publishing_module <- 0:UInt64; origin_module <- 0:UInt64;
+        owner_module <- 0:UInt64; owner_identity <- 0:UInt64; shape <- 0:UInt8;
     }) in G;
-    for (i in 0u64 .. used) { next[i] <- rows[i]; };
+    for (i in 0:UInt64 .. used) { next[i] <- rows[i]; };
     rows = next;
     return;
 }
@@ -293,15 +296,15 @@ proc reserve_exports(ref var rows:ModuleExports in G, used:UInt64, required:UInt
 proc reserve_interfaces(ref var rows:ModuleInterfaces in G, used:UInt64, capacity:UInt64) -> void where {owner G} {
     if (capacity <= intrinsic (len)(rows)) return;
     ref next = make ModuleInterfaces(capacity, make ModuleInterfaceRow {
-        object_words <- 0u64; object_offset <- 0u64; declared_c <- false;
-        defining_module <- 0u64; declaration <- 0u64; entry_count <- 0u64; owner_count <- 0u64;
-        interface_kind <- 0u8; result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8; value_kind <- 0u8;
-        type_module <- 0u64; type_identity <- 0u64; owner_role <- no_node();
-        target_readonly <- 0u8; owner_readonly <- 0u8; has_here <- 0u8; failure_checked <- 0u8;
-        failure_module <- 0u64; failure_identity <- 0u64; name_first <- 0u64; name_past <- 0u64;
-        enum_code <- 0u64; native_function <- no_node(); callable_kind <- NoCallableKind;
-        native_reception <- 0u8;
-        native_passes_owner <- 0u8;
+        object_words <- 0:UInt64; object_offset <- 0:UInt64; declared_c <- false;
+        defining_module <- 0:UInt64; declaration <- 0:UInt64; entry_count <- 0:UInt64; owner_count <- 0:UInt64;
+        interface_kind <- 0:UInt8; result_kind <- 0:UInt8; element_kind <- 0:UInt8; array_index_kind <- 0:UInt8; value_kind <- 0:UInt8;
+        type_module <- 0:UInt64; type_identity <- 0:UInt64; owner_role <- no_node();
+        target_readonly <- 0:UInt8; owner_readonly <- 0:UInt8; has_here <- 0:UInt8; failure_checked <- 0:UInt8;
+        failure_module <- 0:UInt64; failure_identity <- 0:UInt64; name_first <- 0:UInt64; name_past <- 0:UInt64;
+        enum_code <- 0:UInt64; native_function <- no_node(); callable_kind <- NoCallableKind;
+        native_reception <- 0:UInt8;
+        native_passes_owner <- 0:UInt8;
         membership <- UnprovedMembership;
         payload <- make NoInterfacePayload {}; aggregate_storage <- UnprovedAggregate;
         exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
@@ -311,7 +314,7 @@ proc reserve_interfaces(ref var rows:ModuleInterfaces in G, used:UInt64, capacit
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
     }) in G;
-    for (i in 0u64 .. used) { next[i] <- rows[i]; };
+    for (i in 0:UInt64 .. used) { next[i] <- rows[i]; };
     rows = next;
     return;
 }
@@ -320,8 +323,8 @@ proc reserve_commands(ref var rows:NativeCommands in G, used:UInt64, required:UI
     val capacity <- intrinsic (len)(rows);
     if (required <= capacity) return;
     ref next = make NativeCommands(growth_capacity(capacity, required),
-        make NativeCommand { opcode <- 0u8; a <- 0u64; b <- 0u64; c <- 0u64; d <- 0u64; }) in G;
-    for (i in 0u64 .. used) { next[i] <- rows[i]; };
+        make NativeCommand { opcode <- 0:UInt8; a <- 0:UInt64; b <- 0:UInt64; c <- 0:UInt64; d <- 0:UInt64; }) in G;
+    for (i in 0:UInt64 .. used) { next[i] <- rows[i]; };
     rows = next;
     return;
 }
@@ -330,10 +333,10 @@ proc reserve_units(ref var rows:NativeUnitRows in G, used:UInt64, required:UInt6
     val capacity <- intrinsic (len)(rows);
     if (required <= capacity) return;
     ref next = make NativeUnitRows(growth_capacity(capacity, required), make NativeUnitRow {
-        command_first <- 0u64; command_past <- 0u64; literal_first <- 0u64; literal_past <- 0u64;
-        name_first <- 0u64; name_past <- 0u64; source_size <- 0u64; labels <- 0u64; slots <- 0u64;
+        command_first <- 0:UInt64; command_past <- 0:UInt64; literal_first <- 0:UInt64; literal_past <- 0:UInt64;
+        name_first <- 0:UInt64; name_past <- 0:UInt64; source_size <- 0:UInt64; labels <- 0:UInt64; slots <- 0:UInt64;
     }) in G;
-    for (i in 0u64 .. used) { next[i] <- rows[i]; };
+    for (i in 0:UInt64 .. used) { next[i] <- rows[i]; };
     rows = next;
     return;
 }
@@ -342,8 +345,8 @@ proc reserve_literals(ref var rows:NativeLiteralRanges in G, used:UInt64, requir
     val capacity <- intrinsic (len)(rows);
     if (required <= capacity) return;
     ref next = make NativeLiteralRanges(growth_capacity(capacity, required),
-        make NativeLiteralRange { first <- 0u64; past <- 0u64; }) in G;
-    for (i in 0u64 .. used) { next[i] <- rows[i]; };
+        make NativeLiteralRange { first <- 0:UInt64; past <- 0:UInt64; }) in G;
+    for (i in 0:UInt64 .. used) { next[i] <- rows[i]; };
     rows = next;
     return;
 }
@@ -365,18 +368,18 @@ func measure_written_publications(nodes:const ExprNodes in N, revision:UInt64, u
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
     };
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
-    val count <- 0u64;
-    for (at in 0u64 .. used) {
+    val count <- 0:UInt64;
+    for (at in 0:UInt64 .. used) {
         if ((inspect_module_selection(nodes, revision, used, at, resource) == SelectionReady &&
                 resource.mode == ReexportResource) ||
             inspect_declaration(nodes, revision, used, at, declaration) == LocalPublication) {
-            (count <- count + 1u64):void
+            (count <- count + 1:UInt64):void
         } else {
             if (module_item_publication(nodes, used, at)) {
                 if (inspect_sequence_entry(nodes, revision, used, at, entry) != ModuleSequence)
                     return no_node();
                 if (inspect_bulk_selection(nodes, revision, used, entry.item, bulk) != SelectionReady)
-                    { (count <- count + 1u64):void }
+                    { (count <- count + 1:UInt64):void }
             }
         }
     };
@@ -392,9 +395,9 @@ func measure_publication(source:const SourceBytes in S, exports:const ModuleExpo
     if (export_count > intrinsic (len)(exports) || export_count > intrinsic (len)(names) ||
         interface_count > intrinsic (len)(interfaces)) return false;
     val limit <- intrinsic (len)(source);
-    val spelling_bytes <- 0u64;
-    val remaining_members <- 0u64;
-    for (i in 0u64 .. export_count) {
+    val spelling_bytes <- 0:UInt64;
+    val remaining_members <- 0:UInt64;
+    for (i in 0:UInt64 .. export_count) {
         if (exports[i].publishing_module != module) return false;
         case names[i] of {
             SourceSpelling { val range <- span, } -> {
@@ -410,13 +413,13 @@ func measure_publication(source:const SourceBytes in S, exports:const ModuleExpo
             _ -> { return false }
         }
     };
-    for (i in 0u64 .. interface_count) {
-        if (remaining_members == 0u64) {
-            if (interfaces[i].defining_module != module || interfaces[i].interface_kind == 0u8 ||
-                interfaces[i].value_kind != 0u8 || interfaces[i].entry_count >= interface_count - i) return false;
+    for (i in 0:UInt64 .. interface_count) {
+        if (remaining_members == 0:UInt64) {
+            if (interfaces[i].defining_module != module || interfaces[i].interface_kind == 0:UInt8 ||
+                interfaces[i].value_kind != 0:UInt8 || interfaces[i].entry_count >= interface_count - i) return false;
             remaining_members <- interfaces[i].entry_count;
         } else {
-            remaining_members <- remaining_members - 1u64;
+            remaining_members <- remaining_members - 1:UInt64;
         };
         spelling_bytes <- add_span(spelling_bytes, interfaces[i].name_first, interfaces[i].name_past, limit);
         if (spelling_bytes == no_node()) return false;
@@ -450,14 +453,14 @@ func measure_exception_name(command:const NativeCommand in C, keys:const SourceB
     staged:const ModuleInterfaces in L, local_count:UInt64, local_key_first:UInt64, local_key_past:UInt64,
     source_size:UInt64, plan:ExceptionNamePlan in P) -> bool
     where {const owner C, const owner G, const owner L, owner P} {
-    if (command.a < 256u64 || command.b >= source_size || (command.c >= command.d && (command.c != 0u64 || command.d != 0u64)) ||
+    if (command.a < 256:UInt64 || command.b >= source_size || (command.c >= command.d && (command.c != 0:UInt64 || command.d != 0:UInt64)) ||
         command.d > source_size || local_key_first >= local_key_past ||
         local_key_past > key_used || key_used > intrinsic (len)(keys) ||
         prefix > intrinsic (len)(published) || local_count > intrinsic (len)(staged)) return false;
-    val head <- command.a - 256u64;
+    val head <- command.a - 256:UInt64;
     plan.imported <- head < prefix;
     if (plan.imported) {
-        ref key = make CanonicalKeyRange { first <- 0u64; past <- 0u64 };
+        ref key = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
         if (!valid_exception_header(published, head) ||
             !published_module_key(visits, visit_count, key_used, published[head].defining_module, key) ||
             published[head].name_past > spelling_used) return false;
@@ -476,12 +479,12 @@ func measure_exception_name(command:const NativeCommand in C, keys:const SourceB
     };
     val module_bytes <- plan.key_past - plan.key_first;
     val name_bytes <- plan.name_past - plan.name_first;
-    if (module_bytes >= no_node() - 2u64 || name_bytes >= no_node() - (module_bytes + 2u64)) return false;
-    plan.bytes <- module_bytes + 2u64 + name_bytes;
+    if (module_bytes >= no_node() - 2:UInt64 || name_bytes >= no_node() - (module_bytes + 2:UInt64)) return false;
+    plan.bytes <- module_bytes + 2:UInt64 + name_bytes;
     if (plan.imported && command.c < command.d) {
         val alias_bytes <- command.d - command.c;
-        if (alias_bytes >= no_node() - 3u64 || plan.bytes >= no_node() - (alias_bytes + 3u64)) return false;
-        (plan.bytes <- plan.bytes + alias_bytes + 3u64):void
+        if (alias_bytes >= no_node() - 3:UInt64 || plan.bytes >= no_node() - (alias_bytes + 3:UInt64)) return false;
+        (plan.bytes <- plan.bytes + alias_bytes + 3:UInt64):void
     };
     return true
 }
@@ -494,18 +497,18 @@ func copy_exception_name(source:const SourceBytes in S, keys:const SourceBytes i
     if (alias_written) {
         destination <- copy_span(source, written_first, written_past, spelling, destination);
         spelling[destination] <- SPACE;
-        spelling[destination + 1u64] <- LEFT_PAREN;
-        (destination <- destination + 2u64):void
+        spelling[destination + 1:UInt64] <- LEFT_PAREN;
+        (destination <- destination + 2:UInt64):void
     };
     destination <- copy_span(keys, plans[name_index].key_first, plans[name_index].key_past, spelling, destination);
     spelling[destination] <- COLON;
-    spelling[destination + 1u64] <- COLON;
-    destination <- destination + 2u64;
+    spelling[destination + 1:UInt64] <- COLON;
+    destination <- destination + 2:UInt64;
     if (plans[name_index].imported) {
         destination <- copy_span(spelling, plans[name_index].name_first, plans[name_index].name_past, spelling, destination);
         if (alias_written) {
             spelling[destination] <- RIGHT_PAREN;
-            return destination + 1u64
+            return destination + 1:UInt64
         };
         return destination
     };
@@ -520,25 +523,25 @@ func measure_unit_material(commands:const NativeCommands in F, command_count:UIn
     where {const owner F, const owner G, owner M} {
     if (command_count > intrinsic (len)(commands)) return false;
     val limit <- size.source_bytes;
-    val bytes <- 0u64;
-    val literals <- 0u64;
-    val name_index <- 0u64;
+    val bytes <- 0:UInt64;
+    val literals <- 0:UInt64;
+    val name_index <- 0:UInt64;
     val header <- no_node();
-    for (i in 0u64 .. command_count) {
+    for (i in 0:UInt64 .. command_count) {
         if (commands[i].opcode == text_literal()) {
             bytes <- add_span(bytes, commands[i].b, commands[i].c, limit);
-            if (bytes == no_node() || commands[i].c - commands[i].b < 2u64) return false;
-            (literals <- literals + 1u64):void
+            if (bytes == no_node() || commands[i].c - commands[i].b < 2:UInt64) return false;
+            (literals <- literals + 1:UInt64):void
         } else {
             if (commands[i].opcode == exception_name()) {
                 if (name_index >= intrinsic (len)(plans) ||
                     !measure_exception_name(commands[i], keys, visits, visit_count, key_used,
                         interfaces, prefix, spelling_used, staged, local_count,
                         key_first, key_past, limit, plans[name_index])) return false;
-                bytes <- add_span(bytes, 0u64, plans[name_index].bytes, no_node());
+                bytes <- add_span(bytes, 0:UInt64, plans[name_index].bytes, no_node());
                 if (bytes == no_node()) return false;
-                literals <- literals + 1u64;
-                (name_index <- name_index + 1u64):void
+                literals <- literals + 1:UInt64;
+                (name_index <- name_index + 1:UInt64):void
             } else {
                 if (has_native_adapter_name(commands[i].opcode)) {
                     header <- commands[i].a;
@@ -550,7 +553,7 @@ func measure_unit_material(commands:const NativeCommands in F, command_count:UIn
                         if (header >= local_count || staged[header].name_first >= staged[header].name_past ||
                             staged[header].name_past > limit) return false
                     };
-                    (literals <- literals + 1u64):void
+                    (literals <- literals + 1:UInt64):void
                 }
             }
         }
@@ -563,7 +566,7 @@ func measure_unit_material(commands:const NativeCommands in F, command_count:UIn
 
 func copy_span(source:const SourceBytes in S, first:UInt64, past:UInt64,
                destination:SourceBytes in G, start:UInt64) -> UInt64 where {const owner S, owner G} {
-    for (i in 0u64 .. past - first) { destination[start + i] <- source[first + i]; };
+    for (i in 0:UInt64 .. past - first) { destination[start + i] <- source[first + i]; };
     return start + (past - first);
 }
 
@@ -574,7 +577,7 @@ func copy_publication(source:const SourceBytes in S, exports:const ModuleExports
     -> void where {const owner S, const owner F, owner G} {
     val start <- spelling_first;
     val past <- spelling_first;
-    for (i in 0u64 .. export_count) {
+    for (i in 0:UInt64 .. export_count) {
         published[export_first + i] <- exports[i];
         case names[i] of {
             SourceSpelling { val range <- span, } -> {
@@ -586,7 +589,7 @@ func copy_publication(source:const SourceBytes in S, exports:const ModuleExports
             _ -> {}
         }
     };
-    for (i in 0u64 .. interface_count) {
+    for (i in 0:UInt64 .. interface_count) {
         past <- copy_span(source, interfaces[i].name_first, interfaces[i].name_past, spellings, start);
         published_interfaces[interface_first + i] <- interfaces[i];
         published_interfaces[interface_first + i].name_first <- start;
@@ -600,18 +603,18 @@ func copy_unit_material(source:const SourceBytes in S, staged:const NativeComman
                         commands:NativeCommands in G, literals:NativeLiteralRanges in G, spellings:SourceBytes in G,
                         interfaces:const ModuleInterfaces in G, count:UInt64, staged_count:UInt64, command_first:UInt64, literal_first:UInt64, spelling_first:UInt64)
     -> void where {const owner S, const owner F, const owner M, owner G} {
-    val name_index <- 0u64;
+    val name_index <- 0:UInt64;
     val header <- no_node();
     val literal_index <- literal_first;
     val start <- spelling_first;
     val past <- spelling_first;
-    for (i in 0u64 .. count) {
+    for (i in 0:UInt64 .. count) {
         commands[command_first + i] <- staged[i];
         if (staged[i].opcode == text_literal()) {
             past <- copy_span(source, staged[i].b, staged[i].c, spellings, start);
             literals[literal_index].first <- start;
             literals[literal_index].past <- past;
-            literal_index <- literal_index + 1u64;
+            literal_index <- literal_index + 1:UInt64;
             commands[command_first + i].d <- literal_index - literal_first;
             (start <- past):void
         } else {
@@ -619,17 +622,17 @@ func copy_unit_material(source:const SourceBytes in S, staged:const NativeComman
                 past <- copy_exception_name(source, keys, spellings, staged[i].c, staged[i].d, plans, name_index, start);
                 literals[literal_index].first <- start;
                 literals[literal_index].past <- past;
-                literal_index <- literal_index + 1u64;
+                literal_index <- literal_index + 1:UInt64;
                 commands[command_first + i].c <- literal_index - literal_first;
-                commands[command_first + i].d <- 0u64;
-                name_index <- name_index + 1u64;
+                commands[command_first + i].d <- 0:UInt64;
+                name_index <- name_index + 1:UInt64;
                 (start <- past):void
             } else {
                 if (has_native_adapter_name(staged[i].opcode)) {
                     header <- staged[i].a;
                     literals[literal_index].first <- interfaces[header].name_first;
                     literals[literal_index].past <- interfaces[header].name_past;
-                    literal_index <- literal_index + 1u64;
+                    literal_index <- literal_index + 1:UInt64;
                     (commands[command_first + i].a <- literal_index - literal_first):void
                 }
             }
@@ -669,18 +672,18 @@ proc read_visit_frame(source:const SourceBytes in S, lines:const SourceLines in 
                       run:DiagnosticRuns in Q)
     -> CompilerStatus where {const owner S, owner D, owner F, const owner K, owner Q} {
     ref result = make FrontendResult {
-        scan <- make ScanResult { used <- 0u64; next <- 0u64; complete <- false; invalid_source <- false; };
+        scan <- make ScanResult { used <- 0:UInt64; next <- 0:UInt64; complete <- false; invalid_source <- false; };
         tree <- make ParseResult {
-            revision <- progress[0u64].revision; next <- 0u64; used <- 0u64; root <- no_node(); diagnostic <- 0u8;
+            revision <- progress[0:UInt64].revision; next <- 0:UInt64; used <- 0:UInt64; root <- no_node(); diagnostic <- 0:UInt8;
             supplied_here <- false; case_control <- false;
-            reports <- 0u64; lexical_reports <- 0u64; exhausted <- false;
+            reports <- 0:UInt64; lexical_reports <- 0:UInt64; exhausted <- false;
         };
         diagnostic_first <- no_node(); diagnostic_past <- no_node();
     };
     val source_ready <- read_module(source, tokens, nodes, result);
     if (!source_ready) {
-        if (result.tree.exhausted && (result.tree.diagnostic == 0u8 || result.tree.diagnostic == node_storage_exhausted())) {
-            report_scratch_error(diagnostic, 1u32);
+        if (result.tree.exhausted && (result.tree.diagnostic == 0:UInt8 || result.tree.diagnostic == node_storage_exhausted())) {
+            report_scratch_error(diagnostic, 1:UInt32);
             return ScratchFailed
         };
         val reported <- report_parse_rejection(source, lines, diagnostic, nodes, result, keys, key_first, key_past,
@@ -689,16 +692,16 @@ proc read_visit_frame(source:const SourceBytes in S, lines:const SourceLines in 
         if (result.tree.exhausted) return ScratchFailed;
         if (result.tree.root == no_node()) return Rejected
     };
-    progress[0u64].read_rejected <- !source_ready;
+    progress[0:UInt64].read_rejected <- !source_ready;
     val count <- collect_dependency_edges(source, nodes, result.tree.used, result.tree.revision, edges);
     if (count == no_node() || !prepare_module_dependencies(selected, result.tree.used)) {
-        report_scratch_error(diagnostic, 1u32);
+        report_scratch_error(diagnostic, 1:UInt32);
         return ScratchFailed;
     };
-    val next_decoded <- 0u64;
-    val first <- 0u64;
+    val next_decoded <- 0:UInt64;
+    val first <- 0:UInt64;
     val past <- no_node();
-    for (edge in 0u64 .. count) {
+    for (edge in 0:UInt64 .. count) {
         # The parser shares a path node among the consecutive items of one directive.
         if (!same_dependency_occurrence(edges, edge)) {
             first <- next_decoded;
@@ -708,9 +711,9 @@ proc read_visit_frame(source:const SourceBytes in S, lines:const SourceLines in 
         edges[edge].decoded_first <- first;
         (edges[edge].decoded_past <- past):void
     };
-    progress[0u64].used <- result.tree.used;
-    progress[0u64].root <- result.tree.root;
-    progress[0u64].dependencies <- count;
+    progress[0:UInt64].used <- result.tree.used;
+    progress[0:UInt64].root <- result.tree.root;
+    progress[0:UInt64].dependencies <- count;
     return Complete;
 }
 
@@ -734,7 +737,7 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in W,
                       views:SuppliedViews in H,
                       result:ModuleBindingResult in R, native:bool, allow_structural:bool, recovery:ProductTypeRecovery in P) -> bool
     where {const owner S, owner W, const owner G, const owner C, owner F, owner H, owner R, owner P} {
-    ref members = make ExportResolutionResult { diagnostic <- 0u8; node <- no_node(); };
+    ref members = make ExportResolutionResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!resolve_enum_selections(source, nodes, result.frontend.tree.used, result.frontend.tree.revision,
                                  spellings, spelling_size, interfaces, interface_count, checked_selections, checked_used, selected, members)) {
         binding_diagnostic(nodes, result, module_selection_failed(), members.diagnostic, members.node);
@@ -754,13 +757,20 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in W,
     if (!bind_selected_module_recovering(source, nodes, checked_selections, checked_used, selected, names,
         work, interfaces, interface_count, facts, views, native, allow_structural, result, recovery))
         return false;
-    ref expressions = make DeclaredExpressionResult { diagnostic <- 0u8; node <- no_node(); };
-    if (!prepare_enum_uses(source, nodes, names, selected, work, spellings, interfaces, interface_count,
+    ref expressions = make DeclaredExpressionResult { diagnostic <- 0:UInt8; node <- no_node(); };
+    if (!prepare_type_uses(source, nodes, names, selected, work, spellings, interfaces, interface_count,
         used, result.frontend.tree.revision, native, expressions)) {
         binding_diagnostic(nodes, result, module_binding_failed(), expressions.diagnostic, expressions.node);
+        if (expressions.diagnostic == unproved_type_assertion()) {
+            val written_type <- integer_type_first(nodes, expressions.node);
+            if (written_type != no_node()) {
+                result.frontend.diagnostic_first <- written_type;
+                (result.frontend.diagnostic_past <- integer_type_past(nodes, expressions.node)):void
+            }
+        };
         return false
     };
-    ref checked = make NativeDeclarationResult { diagnostic <- 0u8; node <- no_node(); source_interface_rows <- no_node() };
+    ref checked = make NativeDeclarationResult { diagnostic <- 0:UInt8; node <- no_node(); source_interface_rows <- no_node() };
     val prepared <- prepare_module_calls(nodes, names, selected, interfaces, interface_count, facts, work, views,
         used, result.frontend.tree.revision, native, checked);
     if (!prepared) {
@@ -777,7 +787,7 @@ func prepare_graph_aggregate_operands(source:const SourceBytes in S, nodes:const
     first_case:UInt64 in R, result:ModuleBindingResult in R, native:bool) -> bool
     where {const owner S, owner W, const owner G, const owner F, owner C, const owner H, owner R} {
     val used <- result.frontend.tree.used;
-    ref expressions = make DeclaredExpressionResult { diagnostic <- 0u8; node <- no_node(); };
+    ref expressions = make DeclaredExpressionResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!prepare_constructor_cases(source, nodes, names, selected, work, spellings, spelling_size,
         interfaces, interface_count, facts, cases, views, used, result.frontend.tree.revision,
         native, first_case, expressions)) {
@@ -798,7 +808,7 @@ func first_library_initialization(nodes:const ExprNodes in N, work:const NameWor
     ref item = make UInt64 { no_node() };
     if (!first_module_item(nodes, tree.revision, tree.used, tree.root, item)) return tree.root;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
-    for (unused in 0u64 .. tree.used) {
+    for (unused in 0:UInt64 .. tree.used) {
         if (item == no_node()) return no_node();
         if (inspect_sequence_entry(nodes, tree.revision, tree.used, item, entry) != ModuleSequence) return item;
         if (!library_declaration(nodes, tree, entry.item)) return entry.item;
@@ -837,7 +847,7 @@ func library_declaration(nodes:const ExprNodes in N, tree:const ParseResult in T
 
 func has_native_entry(rows:const ModuleInterfaces in I, prefix:UInt64) -> bool where {const owner I} {
     if (prefix > intrinsic (len)(rows)) return false;
-    for (row in 0u64 .. prefix) {
+    for (row in 0:UInt64 .. prefix) {
         if (rows[row].interface_kind == c_entry()) return true
     };
     return false
@@ -862,24 +872,24 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
     where {const owner S, owner D, owner W, owner H, const owner L, owner R, owner G} {
     val delivered <- Complete;
     val initializer <- first_library_initialization(nodes, work, result.frontend.tree);
-    if (progress[0u64].entry == 0u8) {
+    if (progress[0:UInt64].entry == 0:UInt8) {
         if (initializer != no_node()) {
-            delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(), 111u8,
+            delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(), 111:UInt8,
                              syntax_first(nodes, result.frontend.tree.used, initializer), syntax_past(nodes, result.frontend.tree.used, initializer), no_node(), keys, key_first, key_past, run);
             if (delivered != Complete) return delivered;
             return FormUnsupported;
         };
     };
-    val program <- progress[0u64].entry != 0u8 &&
+    val program <- progress[0:UInt64].entry != 0:UInt8 &&
         (initializer != no_node() || !has_native_entry(local_types, type_prefix));
     ref plan = make NativePlan {
-        here_outcomes <- false; exception_names <- 0u64;
-        used <- 0u64; functions <- 0u64; function_base <- 0u64; labels <- 0u64; slots <- 0u64; diagnostic <- 0u8; node <- no_node();
+        here_outcomes <- false; exception_names <- 0:UInt64;
+        used <- 0:UInt64; functions <- 0:UInt64; function_base <- 0:UInt64; labels <- 0:UInt64; slots <- 0:UInt64; diagnostic <- 0:UInt8; node <- no_node();
         initialization_notes <- false; initialization_obligations <- false;
     };
     val used <- result.frontend.tree.used;
     val revision <- result.frontend.tree.revision;
-    ref demand = make DeclarationDemands(0u64, make DeclarationDemand {
+    ref demand = make DeclarationDemands(0:UInt64, make DeclarationDemand {
         scope <- no_node(); first_call <- no_node(); next_call <- no_node(); callee <- no_node();
         pending <- no_node(); receipt_pending <- no_node(); declared_failure <- no_node();
         receipt_body <- false; aggregate_body_dependency <- false; mixed_aggregate_loan <- false;
@@ -887,24 +897,24 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         signature <- false; body <- false;
     });
     val checked <- true;
-    if (intrinsic (len)(constructions) == 0u64 && intrinsic (len)(fields) == 0u64) {
+    if (intrinsic (len)(constructions) == 0:UInt64 && intrinsic (len)(fields) == 0:UInt64) {
         checked <- analyze_bound_operands(source, nodes, selected, names, work, interfaces, interface_count,
-            progress[0u64].identity, facts, owners, views, cases, members, entries, method_count,
-            generic_bodies, generic_operations, generic_counts, progress[0u64].function_base + used, result);
-        if (checked && intrinsic (len)(text) != 0u64) { collect_text_outcomes(interfaces, facts, text, used) };
+            progress[0:UInt64].identity, facts, owners, views, cases, members, entries, method_count,
+            generic_bodies, generic_operations, generic_counts, progress[0:UInt64].function_base + used, result);
+        if (checked && intrinsic (len)(text) != 0:UInt64) { collect_text_outcomes(interfaces, facts, text, used) };
         checked <- checked && analyze_bound_declaration_completion(
             nodes, names, work, facts, views, demand, text, constructions, sites, result)
     };
-    if (checked && intrinsic (len)(routines) != 0u64) {
+    if (checked && intrinsic (len)(routines) != 0:UInt64) {
         ref exits = make ScopedRoutineExits(used, make ScopedRoutineExit {
             available <- false; out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false
         });
         complete_object_scoped_exits(nodes, names, work, views, facts, demand, sites, cases, text,
             interfaces, interface_count, exits, used, revision);
-        if (intrinsic (len)(text) != 0u64) {
-            ref operands = make OperandCheckResult { diagnostic <- 0u8; node <- no_node() };
+        if (intrinsic (len)(text) != 0:UInt64) {
+            ref operands = make OperandCheckResult { diagnostic <- 0:UInt8; node <- no_node() };
             checked <- check_scoped_text_requirements(nodes, names, work, views, interfaces, facts, demand,
-                sites, exits, routines, progress[0u64].identity, result.frontend.tree.root, used, revision,
+                sites, exits, routines, progress[0:UInt64].identity, result.frontend.tree.root, used, revision,
                 interface_count, operands);
             if (!checked) {
                 binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node)
@@ -915,28 +925,28 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
     val storage <- if (checked) {
         first_c_storage_operation(views, facts, result.frontend.tree.used)
     } else { no_node() };
-    if (storage != no_node() && host_record_alignment(target) == 0u64) {
+    if (storage != no_node() && host_record_alignment(target) == 0:UInt64) {
         try {
             own handle layout:ProviderLayout <- make own handle ProviderLayout();
-            if (measure_provider_types(layout, target) == 0u64) {
-                report_provider_error(diagnostic, 6u32);
+            if (measure_provider_types(layout, target) == 0:UInt64) {
+                report_provider_error(diagnostic, 6:UInt32);
                 return Rejected
             }
         } catch (error:const ProviderLayoutException) {
-            if (error.status == 4u8) {
-                report_scratch_error(diagnostic, 3u32);
+            if (error.status == 4:UInt8) {
+                report_scratch_error(diagnostic, 3:UInt32);
                 return ScratchFailed
             };
-            report_provider_error(diagnostic, 6u32);
+            report_provider_error(diagnostic, 6:UInt32);
             return Rejected
         };
     };
     if (!checked || !write_bound_commands(nodes, names, work, interfaces, interface_count, facts, sites,
         constructions, fields, commands, ordinary_capacity, views, cases, aggregate, local_types, type_prefix,
-        target, storage, progress[0u64].identity, generic_bodies, generic_operations,
+        target, storage, progress[0:UInt64].identity, generic_bodies, generic_operations,
         generic_counts.count, generic_counts.used, generic_units, plan, result,
-        progress[0u64].function_base, program)) {
-        if (result.stage != 0u8) {
+        progress[0:UInt64].function_base, program)) {
+        if (result.stage != 0:UInt8) {
             delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic, result.frontend.diagnostic_first,
                              result.frontend.diagnostic_past, result.related_first, keys, key_first, key_past, run);
             if (delivered != Complete) return delivered;
@@ -944,28 +954,28 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
             return Rejected;
         };
         if (plan.diagnostic == command_workspace_unavailable()) {
-            report_scratch_error(diagnostic, 3u32);
+            report_scratch_error(diagnostic, 3:UInt32);
             return ScratchFailed
         };
         val first <- if (plan.node == no_node()) { no_node() } else { (syntax_first(nodes, result.frontend.tree.used, plan.node)) };
         val past <- if (plan.node == no_node()) { no_node() } else { (syntax_past(nodes, result.frontend.tree.used, plan.node)) };
-        delivered <- report_graph_rejection(source, lines, diagnostic, 0u8, plan.diagnostic, first, past, no_node(), keys, key_first, key_past, run);
+        delivered <- report_graph_rejection(source, lines, diagnostic, 0:UInt8, plan.diagnostic, first, past, no_node(), keys, key_first, key_past, run);
         if (delivered != Complete) return delivered;
         if (plan.diagnostic == native_unsupported()) return FormUnsupported;
         return LoweringFailed;
     };
-    progress[0u64].command_count <- plan.used;
-    progress[0u64].exception_names <- plan.exception_names;
-    progress[0u64].functions <- plan.functions;
-    progress[0u64].labels <- plan.labels;
-    progress[0u64].slots <- plan.slots;
+    progress[0:UInt64].command_count <- plan.used;
+    progress[0:UInt64].exception_names <- plan.exception_names;
+    progress[0:UInt64].functions <- plan.functions;
+    progress[0:UInt64].labels <- plan.labels;
+    progress[0:UInt64].slots <- plan.slots;
     return Complete;
 }
 
 func locate_variadic_profile(source:const SourceBytes in S, lines:const SourceLines in S,
                              stop:VariadicProfileStop in F, past:UInt64) -> void
     where {const owner S, owner F} {
-    stop.first_byte <- past - 3u64;
+    stop.first_byte <- past - 3:UInt64;
     stop.past_byte <- past;
     locate_source_position(source, lines, stop.first_byte, stop.first);
     locate_source_position(source, lines, stop.past_byte, stop.past)
@@ -988,10 +998,10 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
                                     ref var generic_bodies:GenericObjectBodies in W, ref var generic_operations:GenericBodyOperations in W,
                                     generic_counts:GenericObjectCounts in W, method_base:UInt64, result:ModuleBindingResult in R)
     -> bool where {const owner S, owner W, const owner G, const owner A, owner H, const owner M, const owner C, owner R} {
-    ref operands = make OperandCheckResult { diagnostic <- 0u8; node <- no_node(); };
+    ref operands = make OperandCheckResult { diagnostic <- 0:UInt8; node <- no_node(); };
     val used <- result.frontend.tree.used;
     val revision <- result.frontend.tree.revision;
-    val demands <- if (executable) { 0u64 } else { used };
+    val demands <- if (executable) { 0:UInt64 } else { used };
     ref demand = make DeclarationDemands(demands, make DeclarationDemand {
         scope <- no_node(); first_call <- no_node(); next_call <- no_node(); callee <- no_node();
         pending <- no_node(); receipt_pending <- no_node(); declared_failure <- no_node();
@@ -1004,7 +1014,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
             aggregate_facts, spellings, spelling_used,
                                                   interfaces, interface_count, fields,
                                                       operands.node, module, used, revision);
-        if (field_problem != 0u8) {
+        if (field_problem != 0:UInt8) {
             binding_diagnostic(nodes, result, module_operands_failed(), field_problem,
                 operands.node);
             return false
@@ -1014,7 +1024,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         nodes, names, work, selected, fields, views, interfaces, interface_count, aggregate_facts,
         cases, demand, result.frontend.tree.root,
         used, revision, operands.node)) {
-        binding_diagnostic(nodes, result, module_operands_failed(), 1u8, operands.node);
+        binding_diagnostic(nodes, result, module_operands_failed(), 1:UInt8, operands.node);
         return false
     };
     if (!check_module_operands(source, nodes, result.frontend.tree, names, work, selected, module,
@@ -1024,13 +1034,13 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
             operands.node);
         return false
     };
-    if (intrinsic (len)(text_outcomes) != 0u64) {
+    if (intrinsic (len)(text_outcomes) != 0:UInt64) {
         collect_text_outcomes(interfaces, facts, text_outcomes, used)
     };
     if (first != no_node()) {
         ref syntax = make NamedThrowSites { requested <- no_node(); fields <- no_node(); cause <-
             no_node(); };
-        ref construction = make ExceptionConstructionResult { diagnostic <- 0u8; node <- no_node(); };
+        ref construction = make ExceptionConstructionResult { diagnostic <- 0:UInt8; node <- no_node(); };
         for (at in first .. used) {
             if (inspect_named_throw(nodes, revision, used, at,
                 syntax) &&
@@ -1067,7 +1077,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         finish_formatting_procedures(nodes, names, selected, work, views, facts, sites, demand, module, used, revision)
     };
     val callee <- no_node();
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         callee <- forwarded_array_reader(views, at);
         if (callee < used && sites[callee].array_read_completion != NoArrayRead) {
             finish_array_reader_forward(views, at, sites[callee].array_read_completion)
@@ -1083,7 +1093,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         };
         if (!executable && demand[at].slot_body &&
             !finish_array_slot_body(views, at, sites[at].array_failures)) {
-            binding_diagnostic(nodes, result, module_operands_failed(), 1u8, at);
+            binding_diagnostic(nodes, result, module_operands_failed(), 1:UInt8, at);
             return false
         }
     };
@@ -1095,11 +1105,11 @@ proc report_product_type_failures(source:const SourceBytes in S, lines:const Sou
     recovery:const ProductTypeRecovery in R, used:UInt64,
     keys:const SourceBytes in G, key_first:UInt64, key_past:UInt64, run:DiagnosticRuns in G)
     -> CompilerStatus where {const owner S, owner D, const owner W, const owner R, owner G} {
-    val retained <- 0u64;
+    val retained <- 0:UInt64;
     val status <- Complete;
     val site <- no_node();
-    for (at in 0u64 .. used) {
-        if (work[at].product_type_diagnostic != 0u8) {
+    for (at in 0:UInt64 .. used) {
+        if (work[at].product_type_diagnostic != 0:UInt8) {
             if (retained >= recovery.count) return ScratchFailed;
             site <- work[at].product_type_site;
             if (site >= at) return ScratchFailed;
@@ -1107,7 +1117,7 @@ proc report_product_type_failures(source:const SourceBytes in S, lines:const Sou
                 work[at].product_type_diagnostic, syntax_first(nodes, used, site), syntax_past(nodes, used, site), no_node(),
                 keys, key_first, key_past, run);
             if (status != Complete) return status;
-            (retained <- retained + 1u64):void
+            (retained <- retained + 1:UInt64):void
         }
     };
     if (retained != recovery.count) return ScratchFailed;
@@ -1143,7 +1153,7 @@ proc report_symbol_binder(source:const SourceBytes in S, lines:const SourceLines
         if (definition_first >= definition_past || definition_past > intrinsic (len)(source)) return ScratchFailed;
         return report_symbol_rejection(source, lines, diagnostic, stage, code, first, past,
             keys, key_first, key_past, keys, key_first, key_past,
-            source, definition_first + 1u64, definition_past, run)
+            source, definition_first + 1:UInt64, definition_past, run)
     };
     const val selection_row <- work[binder].module_selection;
     if (work[binder].module_kind != symbol_export() ||
@@ -1151,8 +1161,8 @@ proc report_symbol_binder(source:const SourceBytes in S, lines:const SourceLines
         return ScratchFailed;
     return case selections[selection_row] of {
         SelectedResource { val origin <- defining_module, val identity <-, } -> {{
-            if (origin == 0u64) {
-                val builtin_row <- defining_symbol_row(builtins, 0u64, intrinsic (len)(builtins), origin,
+            if (origin == 0:UInt64) {
+                val builtin_row <- defining_symbol_row(builtins, 0:UInt64, intrinsic (len)(builtins), origin,
                     identity, intrinsic (len)(catalog));
                 if (builtin_row == no_node()) return ScratchFailed;
                 return report_symbol_rejection(source, lines, diagnostic, stage, code, first, past,
@@ -1160,9 +1170,9 @@ proc report_symbol_binder(source:const SourceBytes in S, lines:const SourceLines
                     catalog, builtins[builtin_row].name_first, builtins[builtin_row].name_past, run)
             };
             ref ranges = make ModuleSelectionRanges {
-                exports_first <- 0u64; exports_past <- 0u64; defaults_first <- 0u64; defaults_past <- 0u64
+                exports_first <- 0:UInt64; exports_past <- 0:UInt64; defaults_first <- 0:UInt64; defaults_past <- 0:UInt64
             };
-            ref key = make CanonicalKeyRange { first <- 0u64; past <- 0u64 };
+            ref key = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
             if (!checked_module_selections(visits, visit_count, origin, export_count, default_count, ranges) ||
                 !published_module_key(visits, visit_count, key_used, origin, key)) return ScratchFailed;
             val defining_row <- defining_symbol_row(published, ranges.exports_first, ranges.exports_past,
@@ -1214,7 +1224,7 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
     val shape <- PositionalConstruction;
     val requested <- no_node();
     val owner_site <- no_node();
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         shape <- inspect_construction(nodes, revision, used, at, construction);
         if (shape == PositionalConstruction || shape == BracedConstruction) {
             requested <- construction.requested;
@@ -1233,7 +1243,7 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
         }
     };
     val next <- prefix;
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         if (names[at].kind == closed_product_binding()) {
             requests[at].first <- next;
             next <- stage_closed_type(nodes, names, selected, work, staged, revision, used, module, next, at);
@@ -1278,21 +1288,21 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val delivered <- Complete;
     ref result = make ModuleBindingResult {
         frontend <- make FrontendResult {
-            scan <- make ScanResult { used <- 0u64; next <- 0u64; complete <- true; invalid_source <- false; };
+            scan <- make ScanResult { used <- 0:UInt64; next <- 0:UInt64; complete <- true; invalid_source <- false; };
             tree <- make ParseResult {
-                revision <- progress[0u64].revision; next <- 0u64; used <- progress[0u64].used; root <- progress[0u64].root; diagnostic <- 0u8; supplied_here <- false; case_control <- false;
-            reports <- 0u64; lexical_reports <- 0u64; exhausted <- false;
+                revision <- progress[0:UInt64].revision; next <- 0:UInt64; used <- progress[0:UInt64].used; root <- progress[0:UInt64].root; diagnostic <- 0:UInt8; supplied_here <- false; case_control <- false;
+            reports <- 0:UInt64; lexical_reports <- 0:UInt64; exhausted <- false;
             };
             diagnostic_first <- no_node(); diagnostic_past <- no_node();
         };
-        stage <- 0u8; diagnostic <- 0u8; related_first <- no_node(); symbol_binder <- no_node(); first_scoped <- no_node();
+        stage <- 0:UInt8; diagnostic <- 0:UInt8; related_first <- no_node(); symbol_binder <- no_node(); first_scoped <- no_node();
         requires_operand_checks <- false; has_closed_application <- false; source_interface_rows <- no_node();
     };
     val used <- result.frontend.tree.used;
     val revision <- result.frontend.tree.revision;
     val formal <- first_module_variadic_formal(nodes, revision, used);
-    val structural <- formal != no_node() || progress[0u64].structural_dependency;
-    val native <- !structural && progress[0u64].purpose == (NativeObject:GraphPurpose);
+    val structural <- formal != no_node() || progress[0:UInt64].structural_dependency;
+    val native <- !structural && progress[0:UInt64].purpose == (NativeObject:GraphPurpose);
     if (!check_parsed_module_profile(nodes, native, result)) {
         delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic,
             result.frontend.diagnostic_first, result.frontend.diagnostic_past, result.related_first, keys, key_first, key_past, run);
@@ -1300,8 +1310,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         if (native && rejected_unsupported_declaration(result)) return FormUnsupported;
         return Rejected
     };
-    ref selection_report = make ExportResolutionResult { diagnostic <- 0u8; node <- no_node() };
-    val checked_used <- 0u64;
+    ref selection_report = make ExportResolutionResult { diagnostic <- 0:UInt8; node <- no_node() };
+    val checked_used <- 0:UInt64;
     # Callable imports are admitted here for final receiver checking after binding.
     if (!stage_module_selections(source, nodes, result.frontend.tree, selected, catalog_spellings, catalog_exports,
         visits, visit_count, published, export_count, published_defaults, published_default_count, spellings,
@@ -1324,18 +1334,18 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         if (delivered != Complete) return delivered;
         return Rejected
     };
-    ref aggregate_facts = make AggregateFacts(used, make AggregateFact { storage <- UnprovedAggregate; words <- 0u64; offset <- 0u64; declared_c <- false });
+    ref aggregate_facts = make AggregateFacts(used, make AggregateFact { storage <- UnprovedAggregate; words <- 0:UInt64; offset <- 0:UInt64; declared_c <- false });
     ref views = make SuppliedViews(result.frontend.tree.used, make NoSuppliedView {});
-    val maximum <- if (run[0u64].limit == 0u64) { no_node() } else {
-        run[0u64].limit - run[0u64].retained
+    val maximum <- if (run[0:UInt64].limit == 0:UInt64) { no_node() } else {
+        run[0:UInt64].limit - run[0:UInt64].retained
     };
     ref recovery = make ProductTypeRecovery {
-        maximum <- maximum; count <- 0u64; incomplete <- false; first_diagnostic <- 0u8; first_site <- no_node()
+        maximum <- maximum; count <- 0:UInt64; incomplete <- false; first_diagnostic <- 0:UInt8; first_site <- no_node()
     };
     if (!bind_graph_names(source, nodes, spellings, spelling_size, checked_selections, checked_used,
                           published_interfaces, interface_count, selected, names, work,
                           aggregate_facts, views, result, native, structural, recovery)) {
-        if (recovery.count != 0u64) {
+        if (recovery.count != 0:UInt64) {
             val reported <- report_product_type_failures(source, lines, diagnostic, nodes, work,
                 recovery, used, keys, key_first, key_past, run);
             if (reported != Complete) return reported;
@@ -1359,46 +1369,46 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         return Rejected;
     } else {};
     val interface_allowance <- workspace.interface_allowance;
-    if (progress[0u64].purpose != (NativeObject:GraphPurpose)) {
+    if (progress[0:UInt64].purpose != (NativeObject:GraphPurpose)) {
         val staged_capacity <- if (result.source_interface_rows == no_node() || result.has_closed_application) {
             interface_allowance
         } else { result.source_interface_rows };
         try {
-            reserve_interfaces(staged_interfaces, 0u64, staged_capacity)
+            reserve_interfaces(staged_interfaces, 0:UInt64, staged_capacity)
         } catch (error:const OutOfMemoryError) {
-            report_scratch_error(diagnostic, 3u32);
+            report_scratch_error(diagnostic, 3:UInt32);
             return ScratchFailed
         }
     };
-    ref interface_report = make NativeDeclarationResult { diagnostic <- 0u8; node <- no_node(); source_interface_rows <- no_node() };
-    val member_capacity <- 0u64;
+    ref interface_report = make NativeDeclarationResult { diagnostic <- 0:UInt8; node <- no_node(); source_interface_rows <- no_node() };
+    val member_capacity <- 0:UInt64;
     if (result.has_closed_application) {
         if (interface_allowance > no_node() - interface_count) return ScratchFailed;
         (member_capacity <- interface_allowance + interface_count):void
     };
     ref member_products = make Products(member_capacity, make Product {
-        module <- 0u64; declaration <- no_node(); arguments <- no_node(); arity <- 0u64;
-        complete <- false; bits <- true; constructor <- no_node(); first_field <- no_node(); field_count <- 0u64; object_words <- 0u64
+        module <- 0:UInt64; declaration <- no_node(); arguments <- no_node(); arity <- 0:UInt64;
+        complete <- false; bits <- true; constructor <- no_node(); first_field <- no_node(); field_count <- 0:UInt64; object_words <- 0:UInt64
     });
     ref member_arguments = make TypeKeys(member_capacity, make TypeKey {
-        category <- UnknownType; type_kind <- 0u8; module <- 0u64; identity <- no_node()
+        category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
     });
     ref member_fields = make MemberFields(member_capacity, make MemberField {
         declaration <- no_node();
-        target <- make TypeKey { category <- UnknownType; type_kind <- 0u8; module <- 0u64; identity <- no_node() };
+        target <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
         mode <- ValueFormal; readonly <- false; fixed <- false; next <- no_node(); ordinal <- no_node();
         object_offset <- no_node(); object_words <- no_node()
     });
     ref members = make ConcreteMembers { products = member_products; arguments = member_arguments; fields = member_fields };
     val generic_prefix <- stage_generic_interfaces(source, nodes, names, selected, work, staged_interfaces, interface_report,
-        used, revision, progress[0u64].identity, 0u64);
+        used, revision, progress[0:UInt64].identity, 0:UInt64);
     if (generic_prefix == no_node() ||
         (result.has_closed_application &&
          !prepare_generic_constructions(nodes, names, selected, work, staged_interfaces,
-             published_interfaces, interface_count, progress[0u64].identity, generic_prefix,
+             published_interfaces, interface_count, progress[0:UInt64].identity, generic_prefix,
              members, views, interface_report, used, revision, native))) {
-        if (interface_report.diagnostic == 0u8) {
-            report_scratch_error(diagnostic, 1u32);
+        if (interface_report.diagnostic == 0:UInt8) {
+            report_scratch_error(diagnostic, 1:UInt32);
             return ScratchFailed
         };
         binding_diagnostic(nodes, result, module_binding_failed(), interface_report.diagnostic, interface_report.node);
@@ -1422,7 +1432,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         if (delivered != Complete) return delivered;
         return FormUnsupported
     };
-    val case_capacity <- if (object_cases || source_cases) { used } else { 0u64 };
+    val case_capacity <- if (object_cases || source_cases) { used } else { 0:UInt64 };
     ref cases = make ConstructorCaseFacts(case_capacity, make NoConstructorCase {});
     ref first_case = make UInt64 { source_call_profile };
     if ((!native || object_cases) && !prepare_graph_aggregate_operands(source, nodes, names, selected, work,
@@ -1434,7 +1444,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         return Rejected
     };
     if (formal != no_node()) {
-        locate_variadic_profile(source, lines, progress[0u64].variadic_stop, syntax_past(nodes,
+        locate_variadic_profile(source, lines, progress[0:UInt64].variadic_stop, syntax_past(nodes,
             used, formal))
     };
     if (native) {
@@ -1443,20 +1453,20 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         ref problem = make UInt64 { no_node() };
         if (!prepare_object_callables(source, catalog_spellings, spellings, spelling_size,
             checked_selections, checked_used, used, revision,
-            progress[0u64].identity, primitive, visits, published, published_interfaces, units,
+            progress[0:UInt64].identity, primitive, visits, published, published_interfaces, units,
             object_prefixes, callable_uses, work, problem)) {
             delivered <- report_graph_rejection(source, lines, diagnostic, module_selection_failed(), unproved_import_interpretation(),
                 syntax_first(nodes, used, problem), syntax_past(nodes, used, problem), no_node(), keys, key_first, key_past, run);
             if (delivered != Complete) return delivered;
             return Rejected
         };
-        (progress[0u64].primitive_namespace <- primitive):void
+        (progress[0:UInt64].primitive_namespace <- primitive):void
     };
     val constructed <- first_named_throw(nodes, revision, used);
     val caught_field <- first_caught_field(nodes, names, used, revision);
     ref constructions = make ExceptionConstructionFacts(
-        if (constructed == no_node()) { 0u64 } else { used }, make NoExceptionConstruction {});
-    ref fields = make CaughtFieldUses(if (caught_field == no_node()) { 0u64 } else { used }, make NoCaughtField {});
+        if (constructed == no_node()) { 0:UInt64 } else { used }, make NoExceptionConstruction {});
+    ref fields = make CaughtFieldUses(if (caught_field == no_node()) { 0:UInt64 } else { used }, make NoCaughtField {});
     val declared <- first_declared_failure(nodes, used, revision);
     val source_helper <- if (native) { no_node() } else {
         first_source_handle_callable(nodes, names, selected, work, used, revision)
@@ -1464,7 +1474,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val byte_function <- if (native) { no_node() } else { first_byte_function(views, used) };
     val array_slot_work <- if (native) { no_node() } else { first_array_slot_work(views, used) };
     ref required = make UInt64 { no_node() };
-    ref operands = make OperandCheckResult { diagnostic <- 0u8; node <- no_node(); };
+    ref operands = make OperandCheckResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!prepare_imported_calls(nodes, names, selected, work, published_interfaces, interface_count,
         catalog_exports, callable_uses, views, aggregate_facts, cases, visits, visit_count, used, revision, !native, required, operands)) {
         binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic,
@@ -1478,22 +1488,22 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val native_prefix <- generic_prefix;
     if (native) {
         native_prefix <- publish_type_interfaces(nodes, names, selected, work, aggregate_facts, used,
-            revision, progress[0u64].identity, generic_prefix, staged_interfaces);
+            revision, progress[0:UInt64].identity, generic_prefix, staged_interfaces);
         if (native_prefix == no_node()) {
-            report_scratch_error(diagnostic, 1u32);
+            report_scratch_error(diagnostic, 1:UInt32);
             return ScratchFailed
         };
         if (has_object_native_interface(names, selected, used)) {
             native_prefix <- stage_object_native_interfaces(nodes, names, selected, work, used, revision,
-                progress[0u64].identity, native_prefix, staged_interfaces);
+                progress[0:UInt64].identity, native_prefix, staged_interfaces);
             if (native_prefix == no_node()) {
-                report_scratch_error(diagnostic, 1u32);
+                report_scratch_error(diagnostic, 1:UInt32);
                 return ScratchFailed
             };
             if (!prepare_object_native_calls(nodes, names, selected, work, views, published_interfaces,
-                interface_count, staged_interfaces, native_prefix, progress[0u64].identity, used, revision,
+                interface_count, staged_interfaces, native_prefix, progress[0:UInt64].identity, used, revision,
                 interface_report)) {
-                if (interface_report.diagnostic == 0u8) return ScratchFailed;
+                if (interface_report.diagnostic == 0:UInt8) return ScratchFailed;
                 delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(), interface_report.diagnostic,
                     syntax_first(nodes, used, interface_report.node), syntax_past(nodes, used, interface_report.node),
                     no_node(), keys, key_first, key_past, run);
@@ -1504,16 +1514,16 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     val needs_routine_contracts <- !native || required != no_node() ||
         object_exit_exports(nodes, names, work, used, revision);
-    ref routines = make ScopedRoutineContracts(if (needs_routine_contracts) { used } else { 0u64 },
+    ref routines = make ScopedRoutineContracts(if (needs_routine_contracts) { used } else { 0:UInt64 },
         make NoInterfacePayload {});
     val native_body_evidence <- no_node();
     if (!native) {
         prepare_native_operand_types(source, nodes, names, selected, work, spellings,
                                      published_interfaces, interface_count, used, revision);
-        ref checked = make NativeDeclarationResult { diagnostic <- 0u8; node <- no_node(); source_interface_rows <- no_node() };
+        ref checked = make NativeDeclarationResult { diagnostic <- 0:UInt8; node <- no_node(); source_interface_rows <- no_node() };
         if (!check_module_interfaces(
             nodes, names, selected, published_interfaces, interface_count, work, views,
-            progress[0u64].identity, used, revision, native_body_evidence, checked)) {
+            progress[0:UInt64].identity, used, revision, native_body_evidence, checked)) {
             delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(), checked.diagnostic,
                              syntax_first(nodes, used, checked.node),
                              syntax_past(nodes, used, checked.node), no_node(), keys, key_first, key_past, run);
@@ -1535,16 +1545,16 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         (!native && (first_case != no_node() || declared != no_node() || required != no_node() || source_helper != no_node() ||
                      native_body_evidence != no_node() || formatter != no_node() || byte_function != no_node() || array_slot_work != no_node() ||
                      result.requires_operand_checks));
-    ref text = make ScopedTextOutcomes(if (required != no_node() || (!native && needs_exception_path)) { used } else { 0u64 },
+    ref text = make ScopedTextOutcomes(if (required != no_node() || (!native && needs_exception_path)) { used } else { 0:UInt64 },
         make ScopedTextOutcome { out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false });
     if (needs_exception_path) {
         if (!check_graph_exception_body(source, nodes, selected, names, work, spellings,
             spelling_size,
                                         published_interfaces, interface_count, aggregate_facts,
-                                        views, routines, text, members, cases, progress[0u64].identity,
+                                        views, routines, text, members, cases, progress[0:UInt64].identity,
                                         constructed, caught_field, native,
                                         constructions, fields, facts, owners, sites, entries, method_count, generic_bodies, generic_operations, generic_counts,
-                                        if (native) { progress[0u64].function_base + used } else { no_node() }, result)) {
+                                        if (native) { progress[0:UInt64].function_base + used } else { no_node() }, result)) {
             delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic,
                 result.frontend.diagnostic_first,
                              result.frontend.diagnostic_past, result.related_first, keys, key_first, key_past, run);
@@ -1562,7 +1572,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         if (!locate_generic_units(published_interfaces, visits, visit_count, key_used, generic_bodies, generic_counts.count, generic_units)) return ScratchFailed;
         finish_text_writer_contracts(nodes, names, work, views, facts, sites, used, revision);
         if (formatter != no_node()) {
-            ref demand = make DeclarationDemands(0u64, make DeclarationDemand {
+            ref demand = make DeclarationDemands(0:UInt64, make DeclarationDemand {
                 scope <- no_node(); first_call <- no_node(); next_call <- no_node(); callee <- no_node();
                 pending <- no_node(); receipt_pending <- no_node(); declared_failure <- no_node();
                 receipt_body <- false; aggregate_body_dependency <- false; mixed_aggregate_loan <- false;
@@ -1570,8 +1580,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                 requires_byte_completion <- false; signature <- false; body <- false
             });
             finish_formatting_procedures(nodes, names, selected, work, views, facts, sites, demand,
-                progress[0u64].identity, used, revision);
-            for (at in 0u64 .. used) {
+                progress[0:UInt64].identity, used, revision);
+            for (at in 0:UInt64 .. used) {
                 if (prepared_formatting_method(views, at)) {
                     delivered <- report_graph_rejection(source, lines, diagnostic, module_operands_failed(),
                         unproved_text_receiver(), syntax_first(nodes, used, at), syntax_past(nodes, used, at),
@@ -1583,27 +1593,27 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         }
     };
     ref publication = make ModulePublication {
-        module_identity <- progress[0u64].identity; selection_count <- checked_used;
+        module_identity <- progress[0:UInt64].identity; selection_count <- checked_used;
         graph_spelling_count <- spelling_size
     };
-    val count <- 0u64;
+    val count <- 0:UInt64;
     val conflict <- no_node();
     if (!publish_module_exports(source, nodes, names, selected, checked_selections,
         catalog_spellings, spellings, aggregate_facts, publication, used, result.frontend.tree.revision,
         staged, export_names, export_uses, callable_uses, count, conflict)) {
         if (conflict != no_node()) {
-            delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(), 75u8,
+            delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(), 75:UInt8,
                              syntax_first(nodes, result.frontend.tree.used, conflict), syntax_past(nodes, result.frontend.tree.used, conflict), no_node(), keys, key_first, key_past, run);
             if (delivered != Complete) return delivered;
             return Rejected;
         } else {};
-        report_scratch_error(diagnostic, 1u32);
+        report_scratch_error(diagnostic, 1:UInt32);
         return ScratchFailed;
     } else {};
-    val object_base <- if (native) { (progress[0u64].function_base) } else { no_node() };
+    val object_base <- if (native) { (progress[0:UInt64].function_base) } else { no_node() };
     val interfaces <- publish_interfaces(nodes, names, selected, work, views, routines, used, revision,
         publication.module_identity, native_prefix, object_base, staged_interfaces, interface_report);
-    if (interface_report.diagnostic != 0u8) {
+    if (interface_report.diagnostic != 0:UInt8) {
         delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(),
             interface_report.diagnostic,
                          syntax_first(nodes, used, interface_report.node),
@@ -1621,7 +1631,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                                                   object_base, interfaces, staged_interfaces,
                                                       operands)):void;
     };
-    if (operands.diagnostic != 0u8) {
+    if (operands.diagnostic != 0:UInt8) {
         binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node);
         delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic,
             result.frontend.diagnostic_first, result.frontend.diagnostic_past, result.related_first,
@@ -1633,7 +1643,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         staged_interfaces, interfaces, publication.module_identity, used)) return ScratchFailed;
     if (native && interfaces != no_node() && primitive_definition_namespace(source, nodes, used, revision)) {
         if (!mark_scalar_bodies(nodes, names, work, facts, used, revision,
-            staged_interfaces, interfaces, commands, progress[0u64].command_count)) return ScratchFailed;
+            staged_interfaces, interfaces, commands, progress[0:UInt64].command_count)) return ScratchFailed;
     };
     if (!native && interfaces != no_node()) {
         (interfaces <- publish_type_interfaces(nodes, names, selected, work, aggregate_facts, used,
@@ -1644,18 +1654,18 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             publication.module_identity, revision, staged_interfaces, interfaces)):void
     };
     if (interfaces == no_node()) {
-        report_scratch_error(diagnostic, 1u32);
+        report_scratch_error(diagnostic, 1:UInt32);
         return ScratchFailed;
     } else {};
-    val default_count <- 0u64;
+    val default_count <- 0:UInt64;
     val default_problem <- no_node();
     val default_result <- stage_module_defaults(
         source, nodes, used, result.frontend.tree.revision, staged, export_names,
         catalog_spellings, spellings, spelling_size, staged_interfaces, interfaces,
         published_interfaces, interface_count, publication.module_identity,
-        0u64, count, defaults, default_count, default_problem);
+        0:UInt64, count, defaults, default_count, default_problem);
     if (default_result == DefaultStorageExhausted) {
-        report_scratch_error(diagnostic, 1u32);
+        report_scratch_error(diagnostic, 1:UInt32);
         return ScratchFailed
     };
     if (default_result != DefaultsReady) {
@@ -1669,9 +1679,9 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         if (delivered != Complete) return delivered;
         return Rejected
     };
-    progress[0u64].count <- count;
-    progress[0u64].default_count <- default_count;
-    progress[0u64].interface_count <- interfaces;
+    progress[0:UInt64].count <- count;
+    progress[0:UInt64].default_count <- default_count;
+    progress[0:UInt64].interface_count <- interfaces;
     return Complete;
 }
 
@@ -1692,9 +1702,9 @@ func write_unit_row(units:NativeUnitRows in G, at:UInt64, command_first:UInt64, 
 
 func locate_generic_units(interfaces:const ModuleInterfaces in G, visits:const Visits in G,
     visit_count:UInt64, key_used:UInt64, bodies:const GenericObjectBodies in W, count:UInt64, units:NativeUnitRows in W) -> bool where {const owner G, owner W} {
-    ref key = make CanonicalKeyRange { first <- 0u64; past <- 0u64 };
+    ref key = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
     val header <- no_node();
-    for (at in 0u64 .. count) {
+    for (at in 0:UInt64 .. count) {
         header <- bodies[at].method.key.interface_row;
         if (!checked_module_key(visits, visit_count, key_used, interfaces[header].defining_module, key)) return false;
         units[at].name_first <- key.first;
@@ -1714,13 +1724,13 @@ proc reserve_generic_entries(ref var entries:GenericMethodEntries in G, used:UIn
         key <- make GenericMethodKey {
             interface_row <- no_node();
             argument <- make TypeKey {
-                category <- UnknownType; type_kind <- 0u8; module <- 0u64; identity <- no_node()
+                category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
             }
         };
         ordinal <- no_node(); allocation <- no_node()
     };
     ref next = make GenericMethodEntries(growth_capacity(capacity, needed), empty) in G;
-    for (at in 0u64 .. used) { (next[at] <- entries[at]):void };
+    for (at in 0:UInt64 .. used) { (next[at] <- entries[at]):void };
     entries = next
 }
 
@@ -1728,8 +1738,8 @@ func copy_generic_units(bodies:const GenericObjectBodies in F, staged:const Nati
     count:UInt64, command_first:UInt64, literal_past:UInt64,
     units:NativeUnitRows in G, unit_first:UInt64, methods:GenericMethodEntries in G, method_first:UInt64)
     -> void where {const owner F, owner G} {
-    val published <- 0u64;
-    for (at in 0u64 .. count) {
+    val published <- 0:UInt64;
+    for (at in 0:UInt64 .. count) {
         write_unit_row(units, unit_first + at,
             command_first + staged[at].command_first, command_first + staged[at].command_past,
             literal_past, literal_past, staged[at].name_first, staged[at].name_past,
@@ -1763,25 +1773,25 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
                    command_used:UInt64 in G, unit_used:UInt64 in G, literal_used:UInt64 in G, function_used:UInt64 in G,
                    const val key_first:UInt64, const val key_past:UInt64)
     -> CompilerStatus where {const owner S, const owner F, owner G, owner J} {
-    const val module <- progress[0u64].identity;
-    const val export_count <- progress[0u64].count;
-    val default_count <- progress[0u64].default_count;
-    const val interface_count <- progress[0u64].interface_count;
-    const val command_count <- progress[0u64].command_count;
+    const val module <- progress[0:UInt64].identity;
+    const val export_count <- progress[0:UInt64].count;
+    val default_count <- progress[0:UInt64].default_count;
+    const val interface_count <- progress[0:UInt64].interface_count;
+    const val command_count <- progress[0:UInt64].command_count;
     const val spelling_first <- spelling_used;
     const val interface_first <- interface_used;
-    ref exception_plans = make ExceptionNamePlans(progress[0u64].exception_names, make ExceptionNamePlan {
-        key_first <- 0u64; key_past <- 0u64; name_first <- 0u64; name_past <- 0u64; imported <- false; bytes <- 0u64
+    ref exception_plans = make ExceptionNamePlans(progress[0:UInt64].exception_names, make ExceptionNamePlan {
+        key_first <- 0:UInt64; key_past <- 0:UInt64; name_first <- 0:UInt64; name_past <- 0:UInt64; imported <- false; bytes <- 0:UInt64
     });
-    ref sizes = make PublicationSizes(1u64, make PublicationSize {
-        source_bytes <- 0u64; spelling_bytes <- 0u64; literal_bytes <- 0u64; literals <- 0u64;
+    ref sizes = make PublicationSizes(1:UInt64, make PublicationSize {
+        source_bytes <- 0:UInt64; spelling_bytes <- 0:UInt64; literal_bytes <- 0:UInt64; literals <- 0:UInt64;
     });
     val measured <- with_source(opened) (source, lines) => {
         if (!measure_publication(source, staged, staged_names, spelling_first, staged_interfaces,
-                                 module, export_count, interface_count, sizes[0u64]) ||
+                                 module, export_count, interface_count, sizes[0:UInt64]) ||
             !measure_unit_material(staged_commands, command_count, keys, visits, visit_count, key_used,
                 interfaces, interface_first, spelling_first, staged_interfaces, interface_count,
-                key_first, key_past, exception_plans, sizes[0u64]))
+                key_first, key_past, exception_plans, sizes[0:UInt64]))
             { continue ScratchFailed; };
         continue Complete;
     };
@@ -1791,27 +1801,27 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     val default_first <- default_used;
     const val command_first <- command_used;
     const val literal_first <- literal_used;
-    val export_past <- add_span(export_first, 0u64, export_count, no_node());
-    val default_past <- add_span(default_first, 0u64, default_count, no_node());
-    val interface_past <- add_span(interface_first, 0u64, interface_count, no_node());
-    const val literal_start <- add_span(spelling_first, 0u64, sizes[0u64].spelling_bytes, no_node());
-    val spelling_past <- add_span(literal_start, 0u64, sizes[0u64].literal_bytes, no_node());
+    val export_past <- add_span(export_first, 0:UInt64, export_count, no_node());
+    val default_past <- add_span(default_first, 0:UInt64, default_count, no_node());
+    val interface_past <- add_span(interface_first, 0:UInt64, interface_count, no_node());
+    const val literal_start <- add_span(spelling_first, 0:UInt64, sizes[0:UInt64].spelling_bytes, no_node());
+    val spelling_past <- add_span(literal_start, 0:UInt64, sizes[0:UInt64].literal_bytes, no_node());
     val staged_count <- command_count;
-    if (generic_count != 0u64) { (staged_count <- generic_units[generic_count - 1u64].command_past):void };
-    val ordinary_past <- add_span(command_first, 0u64, command_count, no_node());
-    val command_past <- add_span(command_first, 0u64, staged_count, no_node());
-    val literal_past <- add_span(literal_first, 0u64, sizes[0u64].literals, no_node());
-    val has_commands <- command_count != 0u64;
-    val private_first <- add_span(unit_used, 0u64, if (has_commands) { 1u64 } else { 0u64 }, no_node());
-    val unit_past <- add_span(private_first, 0u64, generic_count, no_node());
-    val function_past <- add_span(progress[0u64].function_base, 0u64, progress[0u64].functions, no_node());
-    val next_function <- add_span(function_past, 0u64, generic_count, no_node());
-    val next_method <- add_span(method_used, 0u64, generic_count, no_node());
+    if (generic_count != 0:UInt64) { (staged_count <- generic_units[generic_count - 1:UInt64].command_past):void };
+    val ordinary_past <- add_span(command_first, 0:UInt64, command_count, no_node());
+    val command_past <- add_span(command_first, 0:UInt64, staged_count, no_node());
+    val literal_past <- add_span(literal_first, 0:UInt64, sizes[0:UInt64].literals, no_node());
+    val has_commands <- command_count != 0:UInt64;
+    val private_first <- add_span(unit_used, 0:UInt64, if (has_commands) { 1:UInt64 } else { 0:UInt64 }, no_node());
+    val unit_past <- add_span(private_first, 0:UInt64, generic_count, no_node());
+    val function_past <- add_span(progress[0:UInt64].function_base, 0:UInt64, progress[0:UInt64].functions, no_node());
+    val next_function <- add_span(function_past, 0:UInt64, generic_count, no_node());
+    val next_method <- add_span(method_used, 0:UInt64, generic_count, no_node());
     if (export_past == no_node() || default_past == no_node() ||
         interface_past == no_node() || spelling_past == no_node() ||
         command_past == no_node() || literal_past == no_node() || unit_past == no_node() ||
         function_past == no_node() || next_function == no_node() || next_method == no_node() ||
-        ordinary_past == no_node() || module == 0u64) return ScratchFailed;
+        ordinary_past == no_node() || module == 0:UInt64) return ScratchFailed;
     reserve_exports(exports, export_first, export_past);
     reserve_defaults(defaults, default_first, default_past);
     val current_interfaces <- intrinsic (len)(interfaces);
@@ -1837,7 +1847,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     };
     if (has_commands) {
         write_unit_row(units, unit_used, command_first, ordinary_past, literal_first, literal_past, key_first, key_past,
-                       sizes[0u64].source_bytes, progress[0u64].labels, progress[0u64].slots);
+                       sizes[0:UInt64].source_bytes, progress[0:UInt64].labels, progress[0:UInt64].slots);
     };
     copy_generic_units(generic_bodies, generic_units, generic_count, command_first,
         literal_past, units, private_first, method_entries, method_used);
@@ -1845,21 +1855,21 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
         exports_first <- export_first; exports_past <- export_past;
         defaults_first <- default_first; defaults_past <- default_past
     };
-    if (progress[0u64].variadic_stop.first.line != 0u64) {
-        if (has_commands || progress[0u64].functions != 0u64 ||
-            !mark_structural_only(visits, module - 1u64, selections,
+    if (progress[0:UInt64].variadic_stop.first.line != 0:UInt64) {
+        if (has_commands || progress[0:UInt64].functions != 0:UInt64 ||
+            !mark_structural_only(visits, module - 1:UInt64, selections,
                                   interface_first, interface_past,
-                                      progress[0u64].variadic_stop)) return ScratchFailed
+                                      progress[0:UInt64].variadic_stop)) return ScratchFailed
     } else {
         ref checked_object:VisitObject = make NoVisitObject {};
         if (has_commands) {
             checked_object = make CompletedVisitObject {
-                unit_index <- unit_used; functions_first <- progress[0u64].function_base; functions_past <- function_past
+                unit_index <- unit_used; functions_first <- progress[0:UInt64].function_base; functions_past <- function_past
             };
             {}
         };
-        if (!mark_checked(visits, module - 1u64, selections, interface_first, interface_past,
-            progress[0u64].structural_dependency, progress[0u64].primitive_namespace, checked_object))
+        if (!mark_checked(visits, module - 1:UInt64, selections, interface_first, interface_past,
+            progress[0:UInt64].structural_dependency, progress[0:UInt64].primitive_namespace, checked_object))
             return ScratchFailed
     };
     export_used <- export_past;
@@ -1883,10 +1893,10 @@ array VisitWorkspacePlans[UInt64]:VisitWorkspacePlan;
 proc plan_opened_workspace(source:const SourceBytes in S,
                            handle diagnostic:DiagnosticDestination in D, workspaces:VisitWorkspacePlans in F, purpose:GraphPurpose)
     -> CompilerStatus where {const owner S, owner D, owner F} {
-    workspaces[0u64].source_size <- intrinsic (len)(source);
-    val result <- if (purpose == (NativeObject:GraphPurpose)) { (plan_module_workspace(source, workspaces[0u64].plan)) }
-        else { if (plan_module_source(source, workspaces[0u64].plan.source)) { Complete } else { ScratchFailed } };
-    if (result == ScratchFailed) { report_scratch_error(diagnostic, 2u32); };
+    workspaces[0:UInt64].source_size <- intrinsic (len)(source);
+    val result <- if (purpose == (NativeObject:GraphPurpose)) { (plan_module_workspace(source, workspaces[0:UInt64].plan)) }
+        else { if (plan_module_source(source, workspaces[0:UInt64].plan.source)) { Complete } else { ScratchFailed } };
+    if (result == ScratchFailed) { report_scratch_error(diagnostic, 2:UInt32); };
     return result;
 }
 
@@ -1900,7 +1910,7 @@ proc report_dependency_rejection(source:const SourceBytes in S, lines:const Sour
         if (!report_dependency_note(source, lines, diagnostic, finding, first, past,
             keys, key_first, key_past)) return ScratchFailed;
     } else {
-        if (code == 8u8) {
+        if (code == 8:UInt8) {
             report_rejection(source, lines, diagnostic, module_selection_failed(), code, first, past, no_node());
             return ScratchFailed
         };
@@ -1911,7 +1921,7 @@ proc report_dependency_rejection(source:const SourceBytes in S, lines:const Sour
         }
     };
     if (code == dependency_diagnostics_incomplete()) return DiagnosticsIncomplete;
-    return if (code == 16u8) { FormUnsupported } else { Rejected }
+    return if (code == 16:UInt8) { FormUnsupported } else { Rejected }
 }
 
 proc reject_dependency(handle opened:SourceRevision in S, handle diagnostic:DiagnosticDestination in D,
@@ -1952,14 +1962,14 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
                          depth:UInt64, failure:VisitFailure in R, target:ABITypeLayouts in G, run:DiagnosticRuns in G)
     -> CompilerStatus
     where {const owner S, const owner P, const owner A, owner D, const owner B, owner G, owner R, owner J} {
-    failure.rejection <- 0u8;
+    failure.rejection <- 0:UInt8;
     failure.finding <- no_node();
-    ref workspaces = make VisitWorkspacePlans(1u64, make VisitWorkspacePlan {
+    ref workspaces = make VisitWorkspacePlans(1:UInt64, make VisitWorkspacePlan {
         plan <- make ModuleWorkspacePlan {
-            source <- make SourceScratchPlan { token_count <- 0u64; node_capacity <- 0u64; syntax_capacity <- 0u64; };
-            commands <- 0u64;
+            source <- make SourceScratchPlan { token_count <- 0:UInt64; node_capacity <- 0:UInt64; syntax_capacity <- 0:UInt64; };
+            commands <- 0:UInt64;
         };
-        source_size <- 0u64;
+        source_size <- 0:UInt64;
     });
     val planned <- with_source(opened) (source, lines) => {
         continue plan_opened_workspace(source, diagnostic, workspaces, purpose);
@@ -1968,48 +1978,48 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
 
     val allocating <- true;
     try {
-        val capacity <- workspaces[0u64].plan.source.node_capacity;
-        ref tokens = make Tokens(workspaces[0u64].plan.source.token_count, make Token { kind <- 0u8; first <- 0u64; past <- 0u64; delimiter <- make OrdinaryToken {}; });
-        ref nodes = make ExprNodes(workspaces[0u64].plan.source.syntax_capacity, make Vacant {});
+        val capacity <- workspaces[0:UInt64].plan.source.node_capacity;
+        ref tokens = make Tokens(workspaces[0:UInt64].plan.source.token_count, make Token { kind <- 0:UInt8; first <- 0:UInt64; past <- 0:UInt64; delimiter <- make OrdinaryToken {}; });
+        ref nodes = make ExprNodes(workspaces[0:UInt64].plan.source.syntax_capacity, make Vacant {});
         ref selected = make SelectedExports(capacity, make SelectedExport {
             checked_resource <- no_node(); selection_site <- no_node(); selection_public_row <- no_node();
-            dependency_module <- 0u64; identity <- 0u64; kind <- 0u8; checked <- 0u8;
-            origin_module <- 0u64; owner_module <- 0u64; owner_identity <- 0u64; shape <- 0u8;
-            enum_head <- no_node(); enum_code <- 0u64;
+            dependency_module <- 0:UInt64; identity <- 0:UInt64; kind <- 0:UInt8; checked <- 0:UInt8;
+            origin_module <- 0:UInt64; owner_module <- 0:UInt64; owner_identity <- 0:UInt64; shape <- 0:UInt8;
+            enum_head <- no_node(); enum_code <- 0:UInt64;
             sum_head <- no_node();
             constructor_selection <- no_node(); constructor_row <- no_node();
         });
-        ref staged_commands = make NativeCommands(0u64, make NativeCommand {
-            opcode <- 0u8; a <- 0u64; b <- 0u64; c <- 0u64; d <- 0u64;
+        ref staged_commands = make NativeCommands(0:UInt64, make NativeCommand {
+            opcode <- 0:UInt8; a <- 0:UInt64; b <- 0:UInt64; c <- 0:UInt64; d <- 0:UInt64;
         });
-        const val command_allowance <- workspaces[0u64].plan.commands;
+        const val command_allowance <- workspaces[0:UInt64].plan.commands;
         ref edges = make DependencyEdges(capacity, make DependencyEdge {
             finding <- no_node(); owns_finding <- false;
-            site <- 0u64; path <- no_node(); mode <- UseResource;
-            first <- 0u64; past <- 0u64; decoded_first <- 0u64; decoded_past <- 0u64;
+            site <- 0:UInt64; path <- no_node(); mode <- UseResource;
+            first <- 0:UInt64; past <- 0:UInt64; decoded_first <- 0:UInt64; decoded_past <- 0:UInt64;
         });
-        ref decoded = make SourceBytes(workspaces[0u64].source_size, 0u8);
-        ref progress = make ModuleProgressRows(1u64, make ModuleProgress {
-            identity <- id + 1u64; used <- 0u64; root <- no_node(); revision <- revision; dependencies <- 0u64;
+        ref decoded = make SourceBytes(workspaces[0:UInt64].source_size, 0:UInt8);
+        ref progress = make ModuleProgressRows(1:UInt64, make ModuleProgress {
+            identity <- id + 1:UInt64; used <- 0:UInt64; root <- no_node(); revision <- revision; dependencies <- 0:UInt64;
             read_rejected <- false;
-            count <- 0u64; default_count <- 0u64; interface_count <- 0u64;
-            purpose <- purpose; entry <- if (depth == 0u64) { 1u8 } else { 0u8 };
-            function_base <- 0u64; functions <- 0u64; command_count <- 0u64; exception_names <- 0u64; primitive_namespace <- false;
-            labels <- 0u64; slots <- 0u64;
+            count <- 0:UInt64; default_count <- 0:UInt64; interface_count <- 0:UInt64;
+            purpose <- purpose; entry <- if (depth == 0:UInt64) { 1:UInt8 } else { 0:UInt8 };
+            function_base <- 0:UInt64; functions <- 0:UInt64; command_count <- 0:UInt64; exception_names <- 0:UInt64; primitive_namespace <- false;
+            labels <- 0:UInt64; slots <- 0:UInt64;
             variadic_stop <- make VariadicProfileStop {
-                first_byte <- 0u64; past_byte <- 0u64;
-                first <- make SourcePosition { line <- 0u64; column <- 0u64; };
-                past <- make SourcePosition { line <- 0u64; column <- 0u64; };
+                first_byte <- 0:UInt64; past_byte <- 0:UInt64;
+                first <- make SourcePosition { line <- 0:UInt64; column <- 0:UInt64; };
+                past <- make SourcePosition { line <- 0:UInt64; column <- 0:UInt64; };
             };
             structural_dependency <- false
         });
         allocating <- false;
-        const val parse_finding <- run[0u64].retained;
+        const val parse_finding <- run[0:UInt64].retained;
         val parsed <- read_opened_frame(opened, diagnostic, tokens, nodes, selected, edges, decoded,
                                        progress, keys, key_first, key_past, run);
-        if (run[0u64].retained > parse_finding) { (failure.finding <- parse_finding):void };
+        if (run[0:UInt64].retained > parse_finding) { (failure.finding <- parse_finding):void };
         if (parsed != Complete) return parsed;
-        const val child_depth <- depth + 1u64;
+        const val child_depth <- depth + 1:UInt64;
         const ref dependency_pool = pool;
         const ref dependency_target = target;
         effect @followDependency(edge:UInt64) -> UInt8 {
@@ -2021,32 +2031,32 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
                 function_used, package_ready, package_rows, package_bytes, package_roots,
                 package_paths, key_first, key_past, dependency_target, run)
         };
-        val edge_code <- 0u8;
-        val dependency <- 0u64;
+        val edge_code <- 0:UInt8;
+        val dependency <- 0:UInt64;
         val rejected <- Complete;
         val outcome <- Complete;
         val edge_finding <- no_node();
         val report_start <- no_node();
         val blocked <- false;
-        for (edge in 0u64 .. progress[0u64].dependencies) {
+        for (edge in 0:UInt64 .. progress[0:UInt64].dependencies) {
             # A failed path blocks the remaining items before receiver selection.
             if (!blocked || !same_dependency_occurrence(edges, edge)) {
                 blocked <- false;
                 if (diagnostic_budget_full(run)) return DiagnosticsIncomplete;
                 edge_code <- behave @followDependency(edge);
-                if (edge_code != 0u8) {
-                    report_start <- run[0u64].retained;
+                if (edge_code != 0:UInt8) {
+                    report_start <- run[0:UInt64].retained;
                     edge_finding <- edges[edge].finding;
                     outcome <- reject_dependency(opened, diagnostic, edge_code, edges[edge].first, edges[edge].past,
                         edge_finding, edges[edge].owns_finding, keys, key_first, key_past, run);
                     if (failure.finding == no_node()) {
                         if (edge_finding != no_node()) { (failure.finding <- edge_finding):void }
                         else {
-                            if (run[0u64].retained > report_start) { (failure.finding <- report_start):void }
+                            if (run[0:UInt64].retained > report_start) { (failure.finding <- report_start):void }
                         }
                     };
                     if (outcome == ScratchFailed || outcome == DiagnosticsIncomplete) return outcome;
-                    blocked <- edge_finding < run[0u64].retained || run[0u64].retained > report_start;
+                    blocked <- edge_finding < run[0:UInt64].retained || run[0:UInt64].retained > report_start;
                     if (rejected == Complete || (rejected == FormUnsupported && outcome != FormUnsupported)) {
                         failure.rejection <- edge_code;
                         (rejected <- outcome):void
@@ -2054,38 +2064,38 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
                 } else {
                     dependency <- selected[edges[edge].site].dependency_module;
                     if (dependency > used) return ScratchFailed;
-                    if (dependency != 0u64 && structural_visit_dependency(visits, dependency - 1u64)) {
-                        (progress[0u64].structural_dependency <- true):void
+                    if (dependency != 0:UInt64 && structural_visit_dependency(visits, dependency - 1:UInt64)) {
+                        (progress[0:UInt64].structural_dependency <- true):void
                     }
                 }
             };
         };
-        if (progress[0u64].read_rejected) return Rejected;
+        if (progress[0:UInt64].read_rejected) return Rejected;
         if (rejected != Complete) return rejected;
         if (diagnostic_budget_full(run)) return DiagnosticsIncomplete;
         if (purpose == (NativeObject:GraphPurpose) &&
-            (progress[0u64].used == 0u64 || progress[0u64].used >= no_node() - function_used))
+            (progress[0:UInt64].used == 0:UInt64 || progress[0:UInt64].used >= no_node() - function_used))
             return ScratchFailed;
-        progress[0u64].function_base <- function_used;
+        progress[0:UInt64].function_base <- function_used;
         const val export_count <- export_used;
         const val default_count <- default_used;
         const val visit_count <- used;
         const val interface_count <- interface_used;
         const val spelling_size <- spelling_used;
         ref parsed_tree = make ParseResult {
-            revision <- progress[0u64].revision; next <- 0u64; used <- progress[0u64].used;
-            root <- progress[0u64].root; diagnostic <- 0u8; supplied_here <- false; case_control <- false;
-            reports <- 0u64; lexical_reports <- 0u64; exhausted <- false
+            revision <- progress[0:UInt64].revision; next <- 0:UInt64; used <- progress[0:UInt64].used;
+            root <- progress[0:UInt64].root; diagnostic <- 0:UInt8; supplied_here <- false; case_control <- false;
+            reports <- 0:UInt64; lexical_reports <- 0:UInt64; exhausted <- false
         };
-        ref selection_report = make ExportResolutionResult { diagnostic <- 0u8; node <- no_node() };
-        val selection_count <- 0u64;
+        ref selection_report = make ExportResolutionResult { diagnostic <- 0:UInt8; node <- no_node() };
+        val selection_count <- 0:UInt64;
         if (!measure_module_selections(nodes, parsed_tree, selected, visits, visit_count, exports,
             export_count, defaults, default_count, spelling_size, selection_count, selection_report)) {
             const val problem <- selection_report.node;
             const val code <- selection_report.diagnostic;
             const val first <- syntax_first(nodes, parsed_tree.used, problem);
             const val past <- syntax_past(nodes, parsed_tree.used, problem);
-            const val finding <- run[0u64].retained;
+            const val finding <- run[0:UInt64].retained;
             val reported <- with_source(opened) (source, lines) => {
                 continue report_graph_rejection(source, lines, diagnostic, module_selection_failed(), code,
                     first, past, no_node(), keys, key_first, key_past, run)
@@ -2097,15 +2107,15 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         const val selection_capacity <- selection_count;
         val written <- measure_written_publications(nodes, parsed_tree.revision, parsed_tree.used);
         if (written == no_node()) return ScratchFailed;
-        val publication_capacity <- add_span(written, 0u64, selection_capacity, no_node());
+        val publication_capacity <- add_span(written, 0:UInt64, selection_capacity, no_node());
         if (publication_capacity == no_node()) return ScratchFailed;
         val extra_defaults <- measure_default_members(nodes, parsed_tree.used, parsed_tree.revision);
-        val default_capacity <- add_span(publication_capacity, 0u64, extra_defaults, no_node());
+        val default_capacity <- add_span(publication_capacity, 0:UInt64, extra_defaults, no_node());
         if (default_capacity == no_node()) return ScratchFailed;
-        val interface_extra <- if (purpose == (NativeObject:GraphPurpose)) { publication_capacity } else { 0u64 };
-        val interface_allowance <- add_span(capacity, 0u64, interface_extra, no_node());
+        val interface_extra <- if (purpose == (NativeObject:GraphPurpose)) { publication_capacity } else { 0:UInt64 };
+        val interface_allowance <- add_span(capacity, 0:UInt64, interface_extra, no_node());
         if (interface_allowance == no_node()) return ScratchFailed;
-        const val view_capacity <- if (purpose == (NativeObject:GraphPurpose)) { selection_capacity } else { 0u64 };
+        const val view_capacity <- if (purpose == (NativeObject:GraphPurpose)) { selection_capacity } else { 0:UInt64 };
         ref object_prefixes = make ObjectPrefixes {
             visits <- visit_count; exports <- export_count; interfaces <- interface_count;
             units <- unit_used; commands <- command_used; functions <- function_used
@@ -2114,7 +2124,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         # The child visits only use dependency data. Allocate the binding
         # tables now from this revision's completed syntax prefix.
         ref names = make NameBindings(parsed_tree.used, make NameBinding {
-            kind <- 0u8; imported_kind <- 0u8; guarded_local <- 0u8; object_body_deferred <- false; declaration <- no_node();
+            kind <- 0:UInt8; imported_kind <- 0:UInt8; guarded_local <- 0:UInt8; object_body_deferred <- false; declaration <- no_node();
             module_use <- LexicalName;
             scope <- no_node(); finalizer <- no_node(); guarded_local_link <- no_node(); handle_guard <- no_node();
         });
@@ -2126,57 +2136,58 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             sum_loan_formals <- false; array_construction <- false; repeated_indexed_initializer <- false;
             inline_sum_initializer <- false;
             selected_constructor <- false; selected_sum_argument_call <- no_node();
-            product_type_diagnostic <- 0u8; product_type_site <- no_node();
-            active <- no_node(); module_selection <- no_node(); module_kind <- 0u8; module_scalar <- 0u8;
+            product_type_diagnostic <- 0:UInt8; product_type_site <- no_node();
+            active <- no_node(); module_selection <- no_node(); module_kind <- 0:UInt8; module_scalar <- 0:UInt8;
             local_symbol_conflict <- no_node();
             next <- no_node(); next_method <- no_node();
-            imported_interface <- no_node(); imported_type_module <- 0u64; imported_type_identity <-
-                0u64;
-            imported_function <- no_node(); imported_owner_argument <- no_node(); imported_failure <- 0u64;
-            imported_failure_module <- 0u64;
-            imported_kind <- 0u8; imported_callable_kind <- NoCallableKind;
+            imported_interface <- no_node(); imported_type_module <- 0:UInt64; imported_type_identity <-
+                0:UInt64;
+            imported_function <- no_node(); imported_owner_argument <- no_node(); imported_failure <- 0:UInt64;
+            imported_failure_module <- 0:UInt64;
+            imported_kind <- 0:UInt8; imported_callable_kind <- NoCallableKind;
             imported_array_read_completion <- NoArrayRead; imported_numeric_fault <- false;
-            imported_reception <- 0u8;
-            imported_target_readonly <- 0u8; imported_owner_readonly <- 0u8;
-            imported_passes_owner <- 0u8; imported_failure_checked <- 0u8; imported_ref_slot <- false;
-            enum_code <- 0u64; enum_members <- no_node(); enum_assertion <- NoEnumAssertion; enum_backing <- 0u8;
-            value_module <- 0u64; value_identity <- 0u64; value_kind <- 0u8; expects_here <- 0u8;
+            imported_reception <- 0:UInt8;
+            imported_target_readonly <- 0:UInt8; imported_owner_readonly <- 0:UInt8;
+            imported_passes_owner <- 0:UInt8; imported_failure_checked <- 0:UInt8; imported_ref_slot <- false;
+            enum_code <- 0:UInt64; enum_members <- no_node(); type_selection <- NoTypeSelection; enum_backing <- 0:UInt8;
+            value_module <- 0:UInt64; value_identity <- 0:UInt64; value_kind <- 0:UInt8; expects_here <- 0:UInt8;
         });
         ref facts = make OperandFacts(parsed_tree.used, make OperandFact {
-            kind <- 0u8; reception <- 0u8; checked_exception <- 0u8; identity_module <- 0u64;
-                target_readonly <- 0u8; needs_target <- 0u8;
+            kind <- 0:UInt8; reception <- 0:UInt8; checked_exception <- 0:UInt8; identity_module <- 0:UInt64;
+                target_readonly <- 0:UInt8; needs_target <- 0:UInt8;
             loans_local_handle <- false; checks_array_bounds <- false;
-            byte_place <- false; c_record_storage <- false; array_scalar <- 0u8; array_element_module <- 0u64; array_element_identity <- no_node();
+            byte_place <- false; c_record_storage <- false; array_scalar <- 0:UInt8; array_element_module <- 0:UInt64; array_element_identity <- no_node();
             loans_array_slot <- false; array_slot <- no_node(); aliases_array_slot <- false;
             loans_scoped_aggregate <- false; case_receipt <- no_node();
-            target_presence <- 0u8; selection <- no_node(); discarded_result <- 0u8; arm_result <- 0u8;
-            case_item <- 0u8; case_match <- 0u8; case_body <- 0u8; case_guard <- 0u8; case_resume <- 0u8;
-            case_end <- 0u8; case_presence <- 0u8; case_selection <- no_node(); case_context <- no_node();
-            case_after_subject <- no_node(); case_discriminator <- 0u8; case_may_be_absent <- 0u8;
-            enum_constant <- 0u8; enum_backing <- 0u8; discriminator_code <- 0u64;
+            target_presence <- 0:UInt8; selection <- no_node(); discarded_result <- 0:UInt8; arm_result <- 0:UInt8;
+            case_item <- 0:UInt8; case_match <- 0:UInt8; case_body <- 0:UInt8; case_guard <- 0:UInt8; case_resume <- 0:UInt8;
+            case_end <- 0:UInt8; case_presence <- 0:UInt8; case_selection <- no_node(); case_context <- no_node();
+            case_after_subject <- no_node(); case_discriminator <- 0:UInt8; case_may_be_absent <- 0:UInt8;
+            constant_value <- 0:UInt8; range_shape <- InvalidRange; enum_backing <- 0:UInt8; value_bits <- 0:UInt64;
             case_excluded_at <- no_node(); case_exclusion_member <- no_node(); case_exclusion_previous <- no_node();
             case_exclusion_next <- no_node(); case_exit_link <- no_node(); case_exit_tail <- no_node();
-            owner <- no_node(); identity <- 0u64; reservation <- no_node(); product_words <- 0u64; bits_product <- false;
-            word_offset <- 0u64; last_initializer <- no_node(); writable_text_place <- 0u8; call_definition <- no_node(); object_callee <- no_node();
+            owner <- no_node(); identity <- 0:UInt64; reservation <- no_node(); product_words <- 0:UInt64; bits_product <- false;
+            word_offset <- 0:UInt64; last_initializer <- no_node(); writable_text_place <- 0:UInt8; call_definition <- no_node(); object_callee <- no_node();
             generic_operand <- NoGenericOperand;
-            text_nul <- 0u8; allocation_owner <- no_node(); allocation_before_initializers <- false; here_owner <- no_node();
+            text_nul <- 0:UInt8; allocation_owner <- no_node(); allocation_before_initializers <- false; here_owner <- no_node();
             owner_requirement <- NoOwnerRequirement; owner_chain <- no_node(); owner_use_next <- no_node();
-            passes_owner <- 0u8; text_assertion <- 0u8; enum_assertion_check <- false; predicate_assertion_check <- false; text_intrinsic <- 0u8;
+            passes_owner <- 0:UInt8; text_assertion <- 0:UInt8; enum_assertion_check <- false; integer_conversion <- NoIntegerCheck;
+            predicate_assertion_check <- false; text_intrinsic <- 0:UInt8;
             omitted_result <- false; fixed_value_signature <- false; statement_operand <- false;
             text_method <- no_node(); text_call <- false;
         });
         ref owners = make CallOwners(parsed_tree.used, make OwnerEvidence {
-            call_site <- no_node(); actual_owner <- no_node(); uses <- 0u64;
+            call_site <- no_node(); actual_owner <- no_node(); uses <- 0:UInt64;
         });
         ref sites = make CompletionSites(parsed_tree.used, make CompletionSite {
-            event <- 0u8; presence <- 0u8; can_continue <- 0u8; local_return <- 0u8; retains_caught <- 0u8;
+            event <- 0:UInt8; presence <- 0:UInt8; can_continue <- 0:UInt8; local_return <- 0:UInt8; retains_caught <- 0:UInt8;
             array_read_completion <- NoArrayRead; numeric_fault <- false; slot_summary <- false; array_failures <- make ByteArrayFailures {
                 bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
             };
-            forwarded_operand <- 0u8; in_delayed_body <- 0u8; supplied_body <- no_node();
-            case_break <- 0u8; case_scan <- 0u8;
-            guarded_by <- no_node(); incoming_handler <- no_node(); throws_clause <- no_node(); category <- 0u64;
-            category_module <- 0u64;
+            forwarded_operand <- 0:UInt8; in_delayed_body <- 0:UInt8; supplied_body <- no_node();
+            case_break <- 0:UInt8; case_scan <- 0:UInt8;
+            guarded_by <- no_node(); incoming_handler <- no_node(); throws_clause <- no_node(); category <- 0:UInt64;
+            category_module <- 0:UInt64;
             destination <- no_node(); registration <- no_node();
             previous_defer <- no_node(); last_defer <- no_node(); replacing_try <- no_node();
         });
@@ -2185,17 +2196,17 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         ref checked_selections = make CheckedSelections(selection_capacity, make UnpublishedSelection {});
         const val initial_interface_capacity <- if (purpose == (NativeObject:GraphPurpose)) {
             interface_allowance
-        } else { 0u64 };
+        } else { 0:UInt64 };
         ref staged_interfaces = make ModuleInterfaces(initial_interface_capacity, make ModuleInterfaceRow {
-            object_words <- 0u64; object_offset <- 0u64; declared_c <- false;
-            defining_module <- 0u64; declaration <- 0u64; entry_count <- 0u64; owner_count <- 0u64;
-            interface_kind <- 0u8; result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8; value_kind <- 0u8;
-            type_module <- 0u64; type_identity <- 0u64; owner_role <- no_node();
-            target_readonly <- 0u8; owner_readonly <- 0u8; has_here <- 0u8; failure_checked <- 0u8;
-            failure_module <- 0u64; failure_identity <- 0u64; name_first <- 0u64; name_past <- 0u64;
-            enum_code <- 0u64; native_function <- no_node(); callable_kind <- NoCallableKind;
-            native_reception <- 0u8;
-            native_passes_owner <- 0u8; membership <- UnprovedMembership;
+            object_words <- 0:UInt64; object_offset <- 0:UInt64; declared_c <- false;
+            defining_module <- 0:UInt64; declaration <- 0:UInt64; entry_count <- 0:UInt64; owner_count <- 0:UInt64;
+            interface_kind <- 0:UInt8; result_kind <- 0:UInt8; element_kind <- 0:UInt8; array_index_kind <- 0:UInt8; value_kind <- 0:UInt8;
+            type_module <- 0:UInt64; type_identity <- 0:UInt64; owner_role <- no_node();
+            target_readonly <- 0:UInt8; owner_readonly <- 0:UInt8; has_here <- 0:UInt8; failure_checked <- 0:UInt8;
+            failure_module <- 0:UInt64; failure_identity <- 0:UInt64; name_first <- 0:UInt64; name_past <- 0:UInt64;
+            enum_code <- 0:UInt64; native_function <- no_node(); callable_kind <- NoCallableKind;
+            native_reception <- 0:UInt8;
+            native_passes_owner <- 0:UInt8; membership <- UnprovedMembership;
             payload <- make NoInterfacePayload {}; aggregate_storage <- UnprovedAggregate;
             exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
             scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
@@ -2205,41 +2216,41 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             }
         });
         ref staged = make ModuleExports(publication_capacity, make ModuleExport {
-            module_first <- 0u64; module_past <- 0u64; name_first <- 0u64; name_past <- 0u64;
-            identity <- 0u64; kind <- 0u8; checked <- 0u8; publishing_module <- 0u64; origin_module <- 0u64;
-            owner_module <- 0u64; owner_identity <- 0u64; shape <- 0u8
+            module_first <- 0:UInt64; module_past <- 0:UInt64; name_first <- 0:UInt64; name_past <- 0:UInt64;
+            identity <- 0:UInt64; kind <- 0:UInt8; checked <- 0:UInt8; publishing_module <- 0:UInt64; origin_module <- 0:UInt64;
+            owner_module <- 0:UInt64; owner_identity <- 0:UInt64; shape <- 0:UInt8
         });
         ref export_names = make StagedExportNames(publication_capacity,
-            make SourceSpelling { span <- make SourceSpan { first <- 0u64; past <- 0u64 } });
+            make SourceSpelling { span <- make SourceSpan { first <- 0:UInt64; past <- 0:UInt64 } });
         ref staged_defaults = make StagedDefaultExports(default_capacity, make StagedDefaultExport {
             local_row <- no_node(); nature <- OrdinaryResource;
             members <- make DefaultMemberRange {
-                first_ordinal <- 0u64; past_ordinal <- 0u64; first_byte <- 0u64; past_byte <- 0u64
+                first_ordinal <- 0:UInt64; past_ordinal <- 0:UInt64; first_byte <- 0:UInt64; past_byte <- 0:UInt64
             }
         });
         allocating <- false;
-        ref generic_bodies = make GenericObjectBodies(0u64, make GenericObjectBody {
+        ref generic_bodies = make GenericObjectBodies(0:UInt64, make GenericObjectBody {
                 method <- make GenericMethodEntry {
                     key <- make GenericMethodKey {
                         interface_row <- no_node();
                         argument <- make TypeKey {
-                            category <- UnknownType; type_kind <- 0u8; module <- 0u64; identity <- no_node()
+                            category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
                         }
                     };
                     ordinal <- no_node(); allocation <- no_node()
                 };
                 body <- make GenericBodyPlan {
-                    allocation <- no_node(); first_operation <- 0u64; past_operation <- 0u64; formals <- 0u64; slots <- 0u64
+                    allocation <- no_node(); first_operation <- 0:UInt64; past_operation <- 0:UInt64; formals <- 0:UInt64; slots <- 0:UInt64
                 };
                 valid <- false
             });
-        ref generic_operations = make GenericBodyOperations(0u64, make NoGenericOperation {});
-        ref generic_units = make NativeUnitRows(0u64, make NativeUnitRow {
-            command_first <- 0u64; command_past <- 0u64; literal_first <- 0u64; literal_past <- 0u64;
-            name_first <- 0u64; name_past <- 0u64; source_size <- 0u64; labels <- 0u64; slots <- 0u64
+        ref generic_operations = make GenericBodyOperations(0:UInt64, make NoGenericOperation {});
+        ref generic_units = make NativeUnitRows(0:UInt64, make NativeUnitRow {
+            command_first <- 0:UInt64; command_past <- 0:UInt64; literal_first <- 0:UInt64; literal_past <- 0:UInt64;
+            name_first <- 0:UInt64; name_past <- 0:UInt64; source_size <- 0:UInt64; labels <- 0:UInt64; slots <- 0:UInt64
         });
-        const ref generic_counts = make GenericObjectCounts { count <- 0u64; used <- 0u64 };
-        const val binding_finding <- run[0u64].retained;
+        const ref generic_counts = make GenericObjectCounts { count <- 0:UInt64; used <- 0:UInt64 };
+        const val binding_finding <- run[0:UInt64].retained;
         const val diagnostic_key_used <- key_used;
         const ref binding_workspace = make ModuleBindingWorkspace {
             nodes = nodes; selected = selected; names = names; work = work;
@@ -2258,7 +2269,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
                 keys, key_first, key_past, diagnostic_key_used, dependency_target, run)
         };
         if (bound != Complete) {
-            if (run[0u64].retained > binding_finding) { (failure.finding <- binding_finding):void };
+            if (run[0:UInt64].retained > binding_finding) { (failure.finding <- binding_finding):void };
             return bound
         };
         return publish_visit(opened, progress, staged, export_names, staged_defaults, staged_interfaces,
@@ -2269,7 +2280,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             function_used, key_first, key_past)
     } catch (error:const OutOfMemoryError) {
         if (!allocating) { throw; };
-        report_scratch_error(diagnostic, 3u32);
+        report_scratch_error(diagnostic, 3:UInt32);
         return ScratchFailed;
     }
 }
@@ -2287,10 +2298,10 @@ export proc complete_graph_profile(handle diagnostic:DiagnosticDestination in D,
     if (!earliest_profile_stop(visits, used, key_used, interface_used,
         stopped)) return ScratchFailed;
     if (stopped == no_node()) return Complete;
-    ref unrelated = make SourcePosition { line <- 0u64; column <- 0u64 };
+    ref unrelated = make SourcePosition { line <- 0:UInt64; column <- 0:UInt64 };
     return case visits[stopped] of {
         (StructuralOnly { val first <- key_first, val past <- key_past, val pending <- stop, }) -> {
-            rejected_after(report_stored_rejection(diagnostic, module_binding_failed(), 130u8, pending.first,
+            rejected_after(report_stored_rejection(diagnostic, module_binding_failed(), 130:UInt8, pending.first,
                 pending.past, unrelated, keys, first, past, run))
         };
         _ -> ScratchFailed
@@ -2315,50 +2326,50 @@ export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDe
         own handle opened:SourceRevision <- make own handle SourceRevision(input);
         own handle canonical:PathOwner <- make own handle PathOwner();
         val prepared <- prepare_root(canonical, input);
-        if (prepared != 0u64) {
+        if (prepared != 0:UInt64) {
             report_source_open_error(diagnostic, prepared);
             return SourceOpenFailed;
         };
         handle path:Path = make handle Path() in canonical;
-        ref key = make KeyLookup { id <- 0u64; length <- 0u64; };
+        ref key = make KeyLookup { id <- 0:UInt64; length <- 0:UInt64; };
         lookup_path(canonical, visits, keys, used, key);
         val revision <- next_revision;
         val first <- key_used;
         val root <- used;
         if (key.id != root || insert_visit(canonical, key.length, pool, visits, keys, used, key_used, next_revision) != Complete)
             return ScratchFailed;
-        ref package_roots = make PackageSourceRoots(0u64, make PackageSourceRoot {
-            path_first <- 0u64; path_past <- 0u64;
+        ref package_roots = make PackageSourceRoots(0:UInt64, make PackageSourceRoot {
+            path_first <- 0:UInt64; path_past <- 0:UInt64;
         }) in G;
-        ref package_paths = make SourceBytes(0u64, 0u8) in G;
-        ref failure = make VisitFailure { rejection <- 0u8; finding <- no_node() };
-        ref target = make ABITypeLayouts(if (purpose == (NativeObject:GraphPurpose)) { host_layout_entries() } else { 0u64 },
-            make ABITypeLayout { size <- 0u64; alignment <- 0u64 }) in G;
-        ref method_entries = make GenericMethodEntries(0u64, make GenericMethodEntry {
+        ref package_paths = make SourceBytes(0:UInt64, 0:UInt8) in G;
+        ref failure = make VisitFailure { rejection <- 0:UInt8; finding <- no_node() };
+        ref target = make ABITypeLayouts(if (purpose == (NativeObject:GraphPurpose)) { host_layout_entries() } else { 0:UInt64 },
+            make ABITypeLayout { size <- 0:UInt64; alignment <- 0:UInt64 }) in G;
+        ref method_entries = make GenericMethodEntries(0:UInt64, make GenericMethodEntry {
             key <- make GenericMethodKey {
                 interface_row <- no_node();
                 argument <- make TypeKey {
-                    category <- UnknownType; type_kind <- 0u8; module <- 0u64; identity <- no_node()
+                    category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
                 }
             };
             ordinal <- no_node(); allocation <- no_node()
         }) in G;
-        val method_used <- 0u64;
+        val method_used <- 0:UInt64;
         return visit_open_revision(opened, path, canonical, diagnostic, purpose, builtin_spellings,
             builtins,
                                    pool, visits, keys, used, key_used, next_revision, exports, defaults, interfaces, spellings,
                                    commands, units, literals, method_entries, method_used, export_used, default_used, interface_used, spelling_used,
                                    command_used, unit_used, literal_used, function_used,
                                    package_ready, package_rows, package_bytes, package_roots,
-                                   package_paths, revision, root, first, key_used, 0u64, failure, target, run)
+                                   package_paths, revision, root, first, key_used, 0:UInt64, failure, target, run)
     } catch (error:const SourceOpenException) {
         report_source_open_error(diagnostic, error.os_error);
         return SourceOpenFailed;
     } catch (error:const PathStorageException) {
-        report_scratch_error(diagnostic, 3u32);
+        report_scratch_error(diagnostic, 3:UInt32);
         return ScratchFailed;
     } catch (error:const PathNotReadyException) {
-        report_scratch_error(diagnostic, 1u32);
+        report_scratch_error(diagnostic, 1:UInt32);
         return ScratchFailed;
     }
 }
@@ -2386,59 +2397,59 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
         owner G, owner J} {
     val first <- edges[edge].decoded_first;
     val past <- edges[edge].decoded_past;
-    if (past == no_node()) return 1u8;
+    if (past == no_node()) return 1:UInt8;
     try {
         own handle owner_path:PathOwner <- make own handle PathOwner();
         val kind <- classify_module_path(decoded, first, past);
         if (kind == SourceRelative) {
-            ref spelling = make SourceBytes(past - first, 0u8);
-            copy_span(decoded, first, past, spelling, 0u64);
-            if (prepare_child(owner_path, parent_path, spelling, past - first) != 0u64) return 1u8
+            ref spelling = make SourceBytes(past - first, 0:UInt8);
+            copy_span(decoded, first, past, spelling, 0:UInt64);
+            if (prepare_child(owner_path, parent_path, spelling, past - first) != 0:UInt64) return 1:UInt8
         } else {
             ref request = make PackageEdge {
                 first <- edges[edge].first; past <- edges[edge].past;
                 spelling_first <- first; spelling_past <- past;
                 importer_first <- import_first; importer_past <- import_past;
             };
-            const val previous_input_failure <- run[0u64].package_input_failure;
+            const val previous_input_failure <- run[0:UInt64].package_input_failure;
             val prepared <- if (kind == InvalidPath) {
-                report_package_issue(importing, diagnostic, InvalidModulePath, 0u64, keys, decoded, request, run)
+                report_package_issue(importing, diagnostic, InvalidModulePath, 0:UInt64, keys, decoded, request, run)
             } else {
                 prepare_logical_dependency(entry, importing, diagnostic, owner_path, keys, decoded, request,
                     package_ready, package_roots, package_paths, package_rows, package_bytes, run)
             };
-            if (prepared != 0u8) {
+            if (prepared != 0:UInt8) {
                 if (prepared == package_issue()) {
                     if (kind != InvalidPath && previous_input_failure != no_node()) {
-                        if (previous_input_failure >= run[0u64].retained) return package_delivery_failure();
+                        if (previous_input_failure >= run[0:UInt64].retained) return package_delivery_failure();
                         (edges[edge].finding <- previous_input_failure):void
                     } else {
-                        if (run[0u64].retained == 0u64) return package_delivery_failure();
-                        edges[edge].finding <- run[0u64].retained - 1u64;
+                        if (run[0:UInt64].retained == 0:UInt64) return package_delivery_failure();
+                        edges[edge].finding <- run[0:UInt64].retained - 1:UInt64;
                         (edges[edge].owns_finding <- true):void
                     }
                 };
                 return prepared
             }
         };
-        ref match_key = make KeyLookup { id <- 0u64; length <- 0u64; };
+        ref match_key = make KeyLookup { id <- 0:UInt64; length <- 0:UInt64; };
         lookup_path(owner_path, visits, keys, used, match_key);
         val child_id <- match_key.id;
-        ref child_failure = make VisitFailure { rejection <- 0u8; finding <- no_node() };
+        ref child_failure = make VisitFailure { rejection <- 0:UInt8; finding <- no_node() };
         if (child_id < used) {
             if (visit_rejection(visits, child_id, child_failure)) {
                 edges[edge].finding <- child_failure.finding;
                 return child_failure.rejection
             };
-            if (!visit_has_membership(visits, child_id)) return 6u8;
+            if (!visit_has_membership(visits, child_id)) return 6:UInt8;
         } else {
-            if (depth >= 128u64) return 9u8;
+            if (depth >= 128:UInt64) return 9:UInt8;
             handle child_path:Path = make handle Path() in owner_path;
             own handle child_source:SourceRevision <- make own handle SourceRevision(child_path);
             val revision <- next_revision;
             val key_first <- key_used;
             if (insert_visit(owner_path, match_key.length, pool, visits, keys, used, key_used, next_revision) != Complete)
-                return 8u8;
+                return 8:UInt8;
             val compiled <- visit_open_revision(child_source, child_path, entry, diagnostic,
                                                purpose, builtin_spellings, builtins,
                                                pool, visits, keys, used, key_used, next_revision, exports, defaults, interfaces, spellings,
@@ -2448,24 +2459,24 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
                                                package_roots, package_paths,
                                                revision, child_id, key_first, key_used, depth, child_failure, target, run);
             if (compiled != Complete) {
-                if (compiled == ScratchFailed) return 8u8;
+                if (compiled == ScratchFailed) return 8:UInt8;
                 edges[edge].finding <- child_failure.finding;
                 if (compiled == DiagnosticsIncomplete) return dependency_diagnostics_incomplete();
-                if (child_failure.rejection != 6u8 && child_failure.rejection != 9u8 &&
+                if (child_failure.rejection != 6:UInt8 && child_failure.rejection != 9:UInt8 &&
                     child_failure.rejection != package_issue()) {
-                    (child_failure.rejection <- if (compiled == FormUnsupported) { 16u8 } else { 7u8 }):void
+                    (child_failure.rejection <- if (compiled == FormUnsupported) { 16:UInt8 } else { 7:UInt8 }):void
                 };
-                if (!mark_failed_visit(visits, child_id, child_failure)) return 8u8;
+                if (!mark_failed_visit(visits, child_id, child_failure)) return 8:UInt8;
                 return child_failure.rejection
             };
         };
-        selected[edges[edge].site].dependency_module <- child_id + 1u64;
-        return 0u8;
+        selected[edges[edge].site].dependency_module <- child_id + 1:UInt64;
+        return 0:UInt8;
     } catch (error:const SourceOpenException) {
-        return 7u8;
+        return 7:UInt8;
     } catch (error:const PathStorageException) {
-        return 8u8;
+        return 8:UInt8;
     } catch (error:const PathNotReadyException) {
-        return 1u8;
+        return 1:UInt8;
     }
 }

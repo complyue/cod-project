@@ -27,7 +27,7 @@ export proc path_key(here work(bytes:const SourceBytes in P) -> CompilerStatus,
                      handle prepared:PathOwner in P) -> CompilerStatus
     throws PathNotReadyException where {const owner P} {
     if (!path_ready(prepared)) {
-        throw PathNotReadyException { status <- 1u64; };
+        throw PathNotReadyException { status <- 1:UInt64; };
     };
     return path_key_loan(prepared) (bytes) => { continue work(bytes); };
 }

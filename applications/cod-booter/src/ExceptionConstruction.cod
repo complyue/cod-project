@@ -23,9 +23,9 @@ export data ExceptionConstructionResult { diagnostic:UInt8, node:UInt64, }
 
 array FieldReadiness[UInt64]:bool;
 
-export func unsupported_constructed_exception() -> UInt8 { return 46u8; }
-export func incomplete_exception_initialization() -> UInt8 { return 48u8; }
-export func repeated_const_exception_initialization() -> UInt8 { return 49u8; }
+export func unsupported_constructed_exception() -> UInt8 { return 46:UInt8; }
+export func incomplete_exception_initialization() -> UInt8 { return 48:UInt8; }
+export func repeated_const_exception_initialization() -> UInt8 { return 49:UInt8; }
 
 func reject(result:ExceptionConstructionResult in R, at:UInt64,
     diagnostic:UInt8) -> bool where {owner R} {
@@ -51,15 +51,15 @@ func prepare_initializers(source:const SourceBytes in S, nodes:const ExprNodes i
     val first <- item;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
     ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node();
-        operator_at <- 0u64; };
+        operator_at <- 0:UInt64; };
     val field <- no_node();
     val field_count <- intrinsic (len)(fields);
     ref initialized = make FieldReadiness(field_count, false);
-    val ready <- 0u64;
+    val ready <- 0:UInt64;
     val abrupt <- false;
-    val diagnostic <- 0u8;
+    val diagnostic <- 0:UInt8;
     val next <- no_node();
-    for (unused in 0u64 .. site + 1u64) {
+    for (unused in 0:UInt64 .. site + 1:UInt64) {
         if (item == no_node()) {
             if (!abrupt && ready != field_count)
                 return reject(result, site, incomplete_exception_initialization());
@@ -73,7 +73,7 @@ func prepare_initializers(source:const SourceBytes in S, nodes:const ExprNodes i
         if (inspect_sequence_entry(nodes, revision, site, item, entry) != BlockSequence ||
             inspect_assignment(nodes, revision, item, entry.item, assignment) != FieldTransfer ||
             names[assignment.destination].kind != record_initializer_label() ||
-                names[entry.item].kind != 0u8)
+                names[entry.item].kind != 0:UInt8)
             return reject(result, item, unsupported_constructed_exception());
         field <- select_payload_field(source, syntax_first(nodes, site, assignment.destination),
             syntax_past(nodes, site, assignment.destination),
@@ -90,14 +90,14 @@ func prepare_initializers(source:const SourceBytes in S, nodes:const ExprNodes i
                 return reject(result, assignment.input, unproved_operand());
             diagnostic <- bits_operand_diagnostic(arguments[assignment.input].kind,
                 declared_scalar(fields[field].kind));
-            if (diagnostic != 0u8) return reject(result, assignment.input, diagnostic);
+            if (diagnostic != 0:UInt8) return reject(result, assignment.input, diagnostic);
             if (arguments[assignment.input].reception == nullable_ptr()) {
                 (plans[assignment.input] <- make ExceptionInitializerTargetRead {}):void
             };
         };
         if (!initialized[field]) {
             initialized[field] <- true;
-            (ready <- ready + 1u64):void;
+            (ready <- ready + 1:UInt64):void;
         };
         next <- if (item == tail) { no_node() } else { (work[item].next) };
         if (item != tail && (next <= item || next > tail))
@@ -126,7 +126,7 @@ export proc check_exception_construction(source:const SourceBytes in S, nodes:co
                    const owner P, const owner I, const owner A, owner C, owner R} {
     ref syntax = make NamedThrowSites { requested <- no_node(); fields <- no_node(); cause <-
         no_node(); };
-    ref type = make ExceptionType { defining_module <- 0u64; declaration <- no_node(); checked <-
+    ref type = make ExceptionType { defining_module <- 0:UInt64; declaration <- no_node(); checked <-
         false; };
     if (used > intrinsic (len)(work) || used > intrinsic (len)(arguments) ||
         used > intrinsic (len)(plans) ||
@@ -134,15 +134,15 @@ export proc check_exception_construction(source:const SourceBytes in S, nodes:co
         !inspect_named_throw(nodes, revision, used, site, syntax) || syntax.cause != no_node() ||
         !resolve_exception_type(nodes, names, selected, syntax.requested, module, used, revision,
             type) ||
-        type.defining_module == 0u64)
+        type.defining_module == 0:UInt64)
         return reject(result, site, unsupported_constructed_exception());
-    ref schema = make PayloadSchema { count <- 0u64; local_first <- no_node(); imported_header <-
+    ref schema = make PayloadSchema { count <- 0:UInt64; local_first <- no_node(); imported_header <-
         no_node(); };
     if (!find_payload_schema(nodes, work, aggregates, interfaces, published, type, module, used,
         revision, schema))
         return reject(result, site, unsupported_constructed_exception());
-    ref fields = make PayloadFields(schema.count, make PayloadField { first <- 0u64; past <- 0u64;
-        kind <- 0u8; readonly <- false; });
+    ref fields = make PayloadFields(schema.count, make PayloadField { first <- 0:UInt64; past <- 0:UInt64;
+        kind <- 0:UInt8; readonly <- false; });
     if (!read_payload_schema(nodes, names, work, interfaces, spelling_used, type, used, revision,
         schema, fields))
         return reject(result, site, unsupported_constructed_exception());

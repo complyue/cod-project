@@ -66,12 +66,12 @@ array TextReaches[UInt64]:TextReach;
 data TextClosure { pending:UInt64, entry:UInt64, unproved:UInt64, }
 
 func local_symbol_module(origin:UInt64, module:UInt64) -> UInt64 {
-    return if (origin == 0u64) { module } else { origin }
+    return if (origin == 0:UInt64) { module } else { origin }
 }
 
 func intern_text_need(needs:TextNeeds in K, count:UInt64 in C, module:UInt64, identity:UInt64,
     receiver_module:UInt64, receiver_identity:UInt64) -> UInt64 where {owner K, owner C} {
-    for (i in 0u64 .. count) {
+    for (i in 0:UInt64 .. count) {
         if (needs[i].symbol_module == module && needs[i].symbol_identity == identity &&
             needs[i].receiver_module == receiver_module && needs[i].receiver_identity == receiver_identity) return i
     };
@@ -80,7 +80,7 @@ func intern_text_need(needs:TextNeeds in K, count:UInt64 in C, module:UInt64, id
         symbol_module <- module; symbol_identity <- identity;
         receiver_module <- receiver_module; receiver_identity <- receiver_identity; imported_origin <- no_node()
     };
-    count <- key + 1u64;
+    count <- key + 1:UInt64;
     return key
 }
 
@@ -137,7 +137,7 @@ func record_text_call_prefix(nodes:const ExprNodes in N, facts:const OperandFact
     where {const owner N, const owner F, const owner X, owner U} {
     if (sites[at].event == skipped_operand() || boolean_literal(nodes, used, at) != OtherBooleanSyntax ||
         (facts[at].kind == scalar_bool() && name_syntax(nodes, used, at) == OrdinaryName)) return true;
-    if ((facts[at].call_definition == no_node() && facts[at].text_method == no_node() && facts[at].text_intrinsic == 0u8) ||
+    if ((facts[at].call_definition == no_node() && facts[at].text_method == no_node() && facts[at].text_intrinsic == 0:UInt8) ||
         !invocation_reached(nodes, sites, at, used, revision) ||
         !preserves_text_installations(nodes, facts, used, revision, at)) return false;
     uses[at].installation_prefix <- prefix;
@@ -162,7 +162,7 @@ func record_text_installation_uses(nodes:const ExprNodes in N, facts:const Opera
         return record_text_call_prefix(nodes, facts, sites, uses, at, prefix, used, revision)
     };
     ref later = make deque[UInt64]();
-    for (unused in 0u64 .. used) {
+    for (unused in 0:UInt64 .. used) {
         if (at >= used) return false;
         if (mode == LogicalAnd || mode == LogicalOr || mode == LogicalNot) {
             if (logical.right_evaluation != SkipsRhs) { push_back(later, logical.right_operand) };
@@ -242,7 +242,7 @@ func record_text_arm(nodes:const ExprNodes in N, names:const NameBindings in B, 
     if (!first_sequence_entry(nodes, revision, used, tail, BlockSequence, first)) return false;
     val at <- first;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
-    for (step in 0u64 .. used) {
+    for (step in 0:UInt64 .. used) {
         if (at == no_node()) return tail == no_node();
         if (inspect_sequence_entry(nodes, revision, used, at, entry) != BlockSequence ||
             names[entry.item].scope != scope ||
@@ -268,7 +268,7 @@ func record_text_protected(nodes:const ExprNodes in N, names:const NameBindings 
     val at <- first;
     val body <- no_node();
     val kind <- CleanupClause;
-    for (step in 0u64 .. used) {
+    for (step in 0:UInt64 .. used) {
         if (at >= used) return false;
         kind <- inspect_guard_clause(nodes, revision, used, at, clause);
         body <- clause.target;
@@ -300,7 +300,7 @@ func record_text_successors(nodes:const ExprNodes in N, names:const NameBindings
     val test <- no_node();
     val yes <- false;
     val no <- false;
-    for (step in 0u64 .. used) {
+    for (step in 0:UInt64 .. used) {
         if (at >= used || inspect_sequence_entry(nodes, revision, used, at, entry) != BlockSequence ||
             names[entry.item].scope != scope) return;
         if (sites[entry.item].event != skipped_operand()) {
@@ -346,9 +346,9 @@ func collect_text_uses(nodes:const ExprNodes in N, names:const NameBindings in B
     val scope <- no_node();
     val method <- no_node();
     val family <- no_node();
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         uses[at].scope <- names[at].scope;
-        uses[at].opaque <- sites[at].registration != no_node() || sites[at].in_delayed_body != 0u8 ||
+        uses[at].opaque <- sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8 ||
             sites[at].supplied_body != no_node();
         family <- published_local_family(nodes, names, at, used, revision);
         if (family < used) { (scopes[family].public_family <- true):void };
@@ -425,8 +425,8 @@ func collect_text_uses(nodes:const ExprNodes in N, names:const NameBindings in B
                                 installations[operation].symbol_identity <- symbol_identity;
                                 installations[at].receiver_module <- local_symbol_module(facts[input].identity_module, module);
                                 installations[at].receiver_identity <- facts[input].identity;
-                                (installations[at].writable <- facts[input].target_readonly == 0u8 &&
-                                    check_owner_access(nodes, facts[input].owner, true) == 0u8):void
+                                (installations[at].writable <- facts[input].target_readonly == 0:UInt8 &&
+                                    check_owner_access(nodes, facts[input].owner, true) == 0:UInt8):void
                             };
                             _ -> {}
                         }
@@ -451,7 +451,7 @@ func prepared_text_supply(installations:const TextInstallations in A, uses:const
     -> TextSupply where {const owner A, const owner U, const owner K} {
     val previous <- prefix;
     val operation <- no_node();
-    for (step in 0u64 .. used) {
+    for (step in 0:UInt64 .. used) {
         if (previous >= used) return (Incoming:TextSupply);
         operation <- installations[previous].operation;
         if (operation == no_node() || uses[operation].scope != scope) return (Incoming:TextSupply);
@@ -477,7 +477,7 @@ func use_text_supply(scopes:const TextScopes in S, uses:const TextUses in U, ins
     val supply <- (Incoming:TextSupply);
     # A possible rebind at an unrepresented site cannot establish a
     # definite supply or preserve the incoming receiver selection.
-    for (step in 0u64 .. used + used) {
+    for (step in 0:UInt64 .. used + used) {
         if (installation != no_node()) {
             if (installation_matches(installations[installation], required)) return (Unproved:TextSupply);
             (installation <- installations[installation].next_possible):void
@@ -503,7 +503,7 @@ func request_need(rows:TextReaches in R, definition:UInt64, origin:UInt64, epoch
         rows[definition].epoch <- epoch;
         rows[definition].origin <- origin;
         rows[state.pending].pending <- definition;
-        (state.pending <- state.pending + 1u64):void
+        (state.pending <- state.pending + 1:UInt64):void
     } else {
         (rows[definition].origin <- earlier_site(rows[definition].origin, origin)):void
     };
@@ -542,7 +542,7 @@ func apply_imported_text_contracts(scopes:const TextScopes in S, uses:const Text
     val use <- no_node();
     # Each origin has an entered use. Walk its edges without scanning the
     # ranges or the uses belonging to a different family or method.
-    for (step in 0u64 .. used + used) {
+    for (step in 0:UInt64 .. used + used) {
         if (use == no_node()) {
             if (origin == no_node()) return;
             if (receiver) {
@@ -564,21 +564,21 @@ func complete_text_contract(scopes:const TextScopes in S, uses:const TextUses in
     installations:const TextInstallations in A, imports:const ImportedTextRows in M,
     required:const TextNeed in K, rows:TextReaches in R, state:TextClosure in C, used:UInt64, epoch:UInt64) -> void
     where {const owner S, const owner U, const owner A, const owner M, const owner K, owner R, owner C} {
-    state.pending <- 0u64;
+    state.pending <- 0:UInt64;
     state.entry <- no_node();
     state.unproved <- no_node();
     apply_imported_text_contracts(scopes, uses, installations, imports, required, rows, state, used, epoch);
     val receiver <- required.receiver_identity != no_node();
-    val pending <- 0u64;
+    val pending <- 0:UInt64;
     val method <- no_node();
     val family <- no_node();
     val use <- no_node();
     # Each positive fact queues its method once, including on recursive edges.
-    for (step in 0u64 .. used + used) {
+    for (step in 0:UInt64 .. used + used) {
         if (use == no_node()) {
             if (pending == state.pending) return;
             method <- rows[pending].pending;
-            pending <- pending + 1u64;
+            pending <- pending + 1:UInt64;
             if (receiver) {
                 (use <- scopes[method].selected_uses):void
             } else {
@@ -602,7 +602,7 @@ func check_closed_text_uses(scopes:const TextScopes in S, uses:const TextUses in
     where {const owner S, const owner U, const owner A, const owner K, const owner R, const owner C} {
     val problem <- state.unproved;
     val at <- state.entry;
-    for (step in 0u64 .. used) {
+    for (step in 0:UInt64 .. used) {
         if (at == no_node()) return problem;
         if (use_text_supply(scopes, uses, installations, required, at, used) != (Supplied:TextSupply)) {
             (problem <- earlier_site(problem, at)):void
@@ -641,7 +641,7 @@ func collect_outstanding_text_need(scopes:const TextScopes in S, rows:const Text
     val receiver <- key.receiver_identity != no_node();
     val problem <- no_node();
     val at <- no_node();
-    for (item in 0u64 .. count) {
+    for (item in 0:UInt64 .. count) {
         at <- rows[item].pending;
         if (scopes[scopes[at].family].public_family && at < intrinsic (len)(exits) && exits[at].available) {
             collect_routine_need(routines[at], key, rows[at].origin)
@@ -665,7 +665,7 @@ func stage_text_contracts(scopes:const TextScopes in S, routines:const RoutineNe
     used:UInt64, source_only:bool) -> UInt64
     where {const owner S, const owner E, const owner X, owner C} {
     val problem <- no_node();
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         if (routines[at].origin != no_node()) {
             if (routines[at].conflict || routines[at].symbol_identity == no_node() || routines[at].receiver_identity == no_node() ||
                 routines[at].selected_symbol_module != routines[at].symbol_module ||
@@ -693,7 +693,7 @@ func stage_text_contracts(scopes:const TextScopes in S, routines:const RoutineNe
 
 func first_scoped_text_use(views:const SuppliedViews in V, facts:const OperandFacts in F, used:UInt64)
     -> UInt64 where {const owner V, const owner F} {
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         if (facts[at].text_method != no_node() && (case views[at] of {
             ImportedSourceTextCall -> true;
             ImportedTextWriterCall -> true;
@@ -712,7 +712,7 @@ export func check_scoped_text_requirements(nodes:const ExprNodes in N, names:con
         const owner D, const owner X, const owner E, owner C, owner R} {
     val first <- first_scoped_text_use(views, facts, used);
     if (first == no_node()) return true;
-    if (used > 9223372036854775807u64 || published > 9223372036854775807u64) {
+    if (used > 9223372036854775807:UInt64 || published > 9223372036854775807:UInt64) {
         report.node <- first;
         report.diagnostic <- unproved_text_receiver();
         return false
@@ -738,22 +738,22 @@ export func check_scoped_text_requirements(nodes:const ExprNodes in N, names:con
         symbol_module <- no_node(); symbol_identity <- no_node(); receiver_module <- no_node(); receiver_identity <- no_node();
         imported_origin <- no_node()
     });
-    ref count = make UInt64 { 0u64 };
+    ref count = make UInt64 { 0:UInt64 };
     val problem <- collect_text_uses(nodes, names, links, views, interfaces, facts, demand, sites, uses, scopes,
         installations, imports, needs, count, module, root, used, revision, published);
     if (problem == no_node()) {
-        ref state = make TextClosure { pending <- 0u64; entry <- no_node(); unproved <- no_node() };
+        ref state = make TextClosure { pending <- 0:UInt64; entry <- no_node(); unproved <- no_node() };
         ref rows = make TextReaches(used, make TextReach {
-            origin <- no_node(); epoch <- 0u64; family_epoch <- 0u64; pending <- no_node(); next_entry <- no_node(); entry_epoch <- 0u64
+            origin <- no_node(); epoch <- 0:UInt64; family_epoch <- 0:UInt64; pending <- no_node(); next_entry <- no_node(); entry_epoch <- 0:UInt64
         });
         ref routines = make RoutineNeeds(used, make RoutineNeed {
             symbol_module <- no_node(); symbol_identity <- no_node();
             selected_symbol_module <- no_node(); selected_symbol_identity <- no_node();
             receiver_module <- no_node(); receiver_identity <- no_node(); origin <- no_node(); conflict <- false
         });
-        val source_only <- intrinsic (len)(demand) != 0u64;
-        for (key in 0u64 .. count) {
-            complete_text_contract(scopes, uses, installations, imports, needs[key], rows, state, used, key + 1u64);
+        val source_only <- intrinsic (len)(demand) != 0:UInt64;
+        for (key in 0:UInt64 .. count) {
+            complete_text_contract(scopes, uses, installations, imports, needs[key], rows, state, used, key + 1:UInt64);
             problem <- earlier_site(problem, check_closed_text_uses(scopes, uses, installations, needs[key], rows, state, used));
             (problem <- earlier_site(problem, collect_outstanding_text_need(scopes, rows,
                 exits, needs[key], routines, state.pending, !source_only))):void

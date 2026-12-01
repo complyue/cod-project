@@ -57,7 +57,7 @@ proc emit_c_row(name:const String in N, index:UInt64, spellings:const SourceByte
     emit("typedef struct ");
     emit_view_name(name, index, true);
     emit(" {\n");
-    for (field in head + 1u64 .. head + 1u64 + interfaces[head].entry_count) {
+    for (field in head + 1:UInt64 .. head + 1:UInt64 + interfaces[head].entry_count) {
         if (interfaces[field].name_past > spelling_used) return false;
         emit("    ");
         emit_scalar(scalar_spelling(interfaces[field].value_kind));
@@ -83,9 +83,9 @@ proc emit_row_layout(name:const String in N, index:UInt64, spellings:const Sourc
     emit(") == ");
     emitStr(alignment);
     emit(", \"unexpected native row layout\");\n");
-    val field <- 0u64;
-    for (i in 0u64 .. interfaces[head].entry_count) {
-        field <- head + 1u64 + i;
+    val field <- 0:UInt64;
+    for (i in 0:UInt64 .. interfaces[head].entry_count) {
+        field <- head + 1:UInt64 + i;
         emit("_Static_assert(offsetof(");
         emit_view_name(name, index, true);
         emit(", ");
@@ -128,18 +128,18 @@ export proc write_provider_view(header:StringBuilder in H, stubs:StringBuilder i
     where {owner H, owner S, const owner L, const owner N, const owner G} {
     if (used > intrinsic (len)(interfaces) || spelling_used > intrinsic (len)(spellings) ||
         array_row >= used || interfaces[array_row].interface_kind != array_type() ||
-        interfaces[array_row].value_kind != 0u8 || interfaces[array_row].entry_count != 0u64) return false;
+        interfaces[array_row].value_kind != 0:UInt8 || interfaces[array_row].entry_count != 0:UInt64) return false;
     val element <- interfaces[array_row].element_kind;
     val representation <- scalar_spelling(element);
     if (element == record_type()) {
         val record <- find_interface(interfaces, used, interfaces[array_row].type_module, interfaces[array_row].type_identity);
         if (record == no_node() || interfaces[record].interface_kind != record_type() ||
-            interfaces[record].entry_count == 0u64) return false;
+            interfaces[record].entry_count == 0:UInt64) return false;
         val record_alignment <- host_record_alignment(target_layouts);
-        if (record_alignment == 0u64) return false;
-        ref layout = make ABIRecordLayout { size <- 0u64; alignment <- record_alignment; };
-        ref offsets = make ABIStorageRows(interfaces[record].entry_count, make ABIStorageRow { offset <- 0u64; size <- 0u64; alignment <- 0u64 });
-        if (!describe_abi_fields(target_layouts, interfaces, record, layout, offsets, 0u64)) return false;
+        if (record_alignment == 0:UInt64) return false;
+        ref layout = make ABIRecordLayout { size <- 0:UInt64; alignment <- record_alignment; };
+        ref offsets = make ABIStorageRows(interfaces[record].entry_count, make ABIStorageRow { offset <- 0:UInt64; size <- 0:UInt64; alignment <- 0:UInt64 });
+        if (!describe_abi_fields(target_layouts, interfaces, record, layout, offsets, 0:UInt64)) return false;
         val size <- finish_layout(layout);
         if (size == no_node()) return false;
         val rendered <- false;

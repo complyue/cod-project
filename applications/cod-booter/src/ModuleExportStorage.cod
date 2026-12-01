@@ -33,9 +33,9 @@ export data DefaultExportRef {
 }
 export array DefaultExportRefs[UInt64]:DefaultExportRef;
 
-export func enum_type() -> UInt8 { return 26u8; }
-export func sum_type() -> UInt8 { return 39u8; }
-export func constructor_type() -> UInt8 { return 40u8; }
+export func enum_type() -> UInt8 { return 26:UInt8; }
+export func sum_type() -> UInt8 { return 39:UInt8; }
+export func constructor_type() -> UInt8 { return 40:UInt8; }
 
 export enum AggregateStorage:UInt8 { UnprovedAggregate, CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate, }
 export enum InterfaceCallableKind:UInt8 { NoCallableKind, CheckedFunction, CheckedProcedure, }
@@ -66,13 +66,13 @@ export data CallableObjectView =
         selected_context:UInt64,
     };
 
-export func callable_view_interface() -> UInt8 { return 41u8 }
-export func array_length_family_interface() -> UInt8 { return 42u8 }
-export func generic_product_interface() -> UInt8 { return 43u8 }
-export func generic_callable_interface() -> UInt8 { return 44u8 }
-export func recipe_entry() -> UInt8 { return 45u8 }
-export func source_text_family_interface() -> UInt8 { return 46u8 }
-export func text_writer_family_interface() -> UInt8 { return 47u8 }
+export func callable_view_interface() -> UInt8 { return 41:UInt8 }
+export func array_length_family_interface() -> UInt8 { return 42:UInt8 }
+export func generic_product_interface() -> UInt8 { return 43:UInt8 }
+export func generic_callable_interface() -> UInt8 { return 44:UInt8 }
+export func recipe_entry() -> UInt8 { return 45:UInt8 }
+export func source_text_family_interface() -> UInt8 { return 46:UInt8 }
+export func text_writer_family_interface() -> UInt8 { return 47:UInt8 }
 
 export data CallableUseProof =
     UnselectedCallable {} |
@@ -225,33 +225,33 @@ export func write_interface_header(row:ModuleInterfaceRow in R, defining_module:
     row.defining_module <- defining_module;
     row.declaration <- declaration;
     row.entry_count <- entries;
-    row.owner_count <- 0u64;
+    row.owner_count <- 0:UInt64;
     row.interface_kind <- kind;
     row.result_kind <- result;
-    row.element_kind <- 0u8;
-    row.array_index_kind <- 0u8;
-    row.value_kind <- 0u8;
-    row.type_module <- 0u64;
-    row.type_identity <- 0u64;
+    row.element_kind <- 0:UInt8;
+    row.array_index_kind <- 0:UInt8;
+    row.value_kind <- 0:UInt8;
+    row.type_module <- 0:UInt64;
+    row.type_identity <- 0:UInt64;
     row.owner_role <- no_node();
-    row.target_readonly <- 0u8;
-    row.owner_readonly <- 0u8;
-    row.has_here <- 0u8;
-    row.failure_module <- 0u64;
-    row.failure_identity <- 0u64;
-    row.failure_checked <- 0u8;
-    row.name_first <- 0u64;
-    row.name_past <- 0u64;
-    row.enum_code <- 0u64;
+    row.target_readonly <- 0:UInt8;
+    row.owner_readonly <- 0:UInt8;
+    row.has_here <- 0:UInt8;
+    row.failure_module <- 0:UInt64;
+    row.failure_identity <- 0:UInt64;
+    row.failure_checked <- 0:UInt8;
+    row.name_first <- 0:UInt64;
+    row.name_past <- 0:UInt64;
+    row.enum_code <- 0:UInt64;
     row.native_function <- no_node();
     row.callable_kind <- (NoCallableKind:InterfaceCallableKind);
     row.membership <- (UnprovedMembership:FamilyMembership);
-    row.native_reception <- 0u8;
-    row.native_passes_owner <- 0u8;
+    row.native_reception <- 0:UInt8;
+    row.native_passes_owner <- 0:UInt8;
     row.aggregate_storage <- (UnprovedAggregate:AggregateStorage);
     row.declared_c <- false;
-    row.object_words <- 0u64;
-    row.object_offset <- 0u64;
+    row.object_words <- 0:UInt64;
+    row.object_offset <- 0:UInt64;
     row.exception_schema <- (OrdinarySchema:ExceptionSchema);
     row.field_mode <- ValueFormal;
     row.scalar_object_body <- false;
@@ -273,16 +273,16 @@ export func write_payload_row(interfaces:ModuleInterfaces in I, row:UInt64, modu
                          kind:UInt8, entries:UInt64, first:UInt64, past:UInt64, payload:const InterfacePayload in P) -> void
     where {owner I, const owner P} {
     interfaces[row] <- make ModuleInterfaceRow {
-        object_words <- 0u64; object_offset <- 0u64; declared_c <- false;
-        defining_module <- module; declaration <- declaration; entry_count <- entries; owner_count <- 0u64;
-        interface_kind <- kind; result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8;
-        value_kind <- if (kind == 0u8) { constructor_type() } else { 0u8 };
-        type_module <- 0u64; type_identity <- 0u64; owner_role <- no_node();
-        target_readonly <- 0u8; owner_readonly <- 0u8; has_here <- 0u8; failure_checked <- 0u8;
-        failure_module <- 0u64; failure_identity <- 0u64; name_first <- first; name_past <- past;
-        enum_code <- 0u64; native_function <- no_node(); callable_kind <-
-            (NoCallableKind:InterfaceCallableKind); native_reception <- 0u8;
-        native_passes_owner <- 0u8; payload <- payload;
+        object_words <- 0:UInt64; object_offset <- 0:UInt64; declared_c <- false;
+        defining_module <- module; declaration <- declaration; entry_count <- entries; owner_count <- 0:UInt64;
+        interface_kind <- kind; result_kind <- 0:UInt8; element_kind <- 0:UInt8; array_index_kind <- 0:UInt8;
+        value_kind <- if (kind == 0:UInt8) { constructor_type() } else { 0:UInt8 };
+        type_module <- 0:UInt64; type_identity <- 0:UInt64; owner_role <- no_node();
+        target_readonly <- 0:UInt8; owner_readonly <- 0:UInt8; has_here <- 0:UInt8; failure_checked <- 0:UInt8;
+        failure_module <- 0:UInt64; failure_identity <- 0:UInt64; name_first <- first; name_past <- past;
+        enum_code <- 0:UInt64; native_function <- no_node(); callable_kind <-
+            (NoCallableKind:InterfaceCallableKind); native_reception <- 0:UInt8;
+        native_passes_owner <- 0:UInt8; payload <- payload;
         membership <- (UnprovedMembership:FamilyMembership);
         aggregate_storage <- (UnprovedAggregate:AggregateStorage);
         exception_schema <- (OrdinarySchema:ExceptionSchema); field_mode <- ValueFormal;
@@ -298,14 +298,14 @@ export func write_payload_row(interfaces:ModuleInterfaces in I, row:UInt64, modu
 export func write_object_view(interfaces:ModuleInterfaces in I, at:UInt64, publisher:UInt64,
     view:const CallableObjectView in V) -> void where {owner I, const owner V} {
     interfaces[at] <- make ModuleInterfaceRow {
-        object_words <- 0u64; object_offset <- 0u64; declared_c <- false;
-        defining_module <- publisher; declaration <- no_node(); entry_count <- 0u64; owner_count <- 0u64;
-        interface_kind <- callable_view_interface(); result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8; value_kind <- 0u8;
-        type_module <- 0u64; type_identity <- 0u64; owner_role <- no_node();
-        target_readonly <- 0u8; owner_readonly <- 0u8; has_here <- 0u8; failure_checked <- 0u8;
-        failure_module <- 0u64; failure_identity <- no_node(); name_first <- 0u64; name_past <- 0u64;
-        enum_code <- 0u64; native_function <- no_node(); callable_kind <- (NoCallableKind:InterfaceCallableKind);
-        native_reception <- 0u8; native_passes_owner <- 0u8; membership <- (UnprovedMembership:FamilyMembership);
+        object_words <- 0:UInt64; object_offset <- 0:UInt64; declared_c <- false;
+        defining_module <- publisher; declaration <- no_node(); entry_count <- 0:UInt64; owner_count <- 0:UInt64;
+        interface_kind <- callable_view_interface(); result_kind <- 0:UInt8; element_kind <- 0:UInt8; array_index_kind <- 0:UInt8; value_kind <- 0:UInt8;
+        type_module <- 0:UInt64; type_identity <- 0:UInt64; owner_role <- no_node();
+        target_readonly <- 0:UInt8; owner_readonly <- 0:UInt8; has_here <- 0:UInt8; failure_checked <- 0:UInt8;
+        failure_module <- 0:UInt64; failure_identity <- no_node(); name_first <- 0:UInt64; name_past <- 0:UInt64;
+        enum_code <- 0:UInt64; native_function <- no_node(); callable_kind <- (NoCallableKind:InterfaceCallableKind);
+        native_reception <- 0:UInt8; native_passes_owner <- 0:UInt8; membership <- (UnprovedMembership:FamilyMembership);
         payload <- make NoInterfacePayload {};
         aggregate_storage <- (UnprovedAggregate:AggregateStorage);
         exception_schema <- (OrdinarySchema:ExceptionSchema); field_mode <- ValueFormal;
@@ -322,17 +322,17 @@ export func write_object_view(interfaces:ModuleInterfaces in I, at:UInt64, publi
 export func find_interface(interfaces:const ModuleInterfaces in I, published:UInt64, defining_module:UInt64, declaration:UInt64) -> UInt64
     where {const owner I} {
     if (published > intrinsic (len)(interfaces)) return no_node();
-    val row <- 0u64;
-    val width <- 0u64;
-    for (unused in 0u64 .. published) {
-        if (row >= published || interfaces[row].value_kind != 0u8 || interfaces[row].interface_kind == 0u8)
+    val row <- 0:UInt64;
+    val width <- 0:UInt64;
+    for (unused in 0:UInt64 .. published) {
+        if (row >= published || interfaces[row].value_kind != 0:UInt8 || interfaces[row].interface_kind == 0:UInt8)
             return no_node();
         width <- interfaces[row].entry_count;
         if (width >= published - row) return no_node();
         if (interfaces[row].interface_kind != callable_view_interface() &&
             interfaces[row].defining_module == defining_module && interfaces[row].declaration == declaration)
             return row;
-        row <- row + width + 1u64;
+        row <- row + width + 1:UInt64;
     };
     return no_node();
 }
@@ -342,14 +342,14 @@ export func generic_product_arity(interfaces:const ModuleInterfaces in I, publis
     val header <- find_interface(interfaces, published, module, declaration);
     if (header == no_node() || interfaces[header].interface_kind != generic_product_interface()) return no_node();
     return case interfaces[header].payload of {
-        GenericProduct { val parameters <-, } | parameters > 0u64 && parameters <= interfaces[header].entry_count -> parameters;
+        GenericProduct { val parameters <-, } | parameters > 0:UInt64 && parameters <= interfaces[header].entry_count -> parameters;
         _ -> no_node()
     }
 }
 
 func sum_field_row(row:const ModuleInterfaceRow in R) -> bool where {const owner R} {
     return case row.payload of {
-        (ConstructorField { val kind <- field_kind, }) -> { row.value_kind == constructor_type() && kind != 0u8 };
+        (ConstructorField { val kind <- field_kind, }) -> { row.value_kind == constructor_type() && kind != 0:UInt8 };
         (_) -> { false };
     };
 }
@@ -366,7 +366,7 @@ func constructor_parent(row:const ModuleInterfaceRow in R, module:UInt64, declar
 export func checked_sum_constructor(interfaces:const ModuleInterfaces in I, published:UInt64, parent:UInt64, entry:UInt64) -> UInt64
     where {const owner I} {
     if (published > intrinsic (len)(interfaces) || parent >= published ||
-        interfaces[parent].interface_kind != sum_type() || interfaces[parent].value_kind != 0u8 ||
+        interfaces[parent].interface_kind != sum_type() || interfaces[parent].value_kind != 0:UInt8 ||
         interfaces[parent].entry_count >= published - parent || entry <= parent ||
         entry - parent > interfaces[parent].entry_count || interfaces[entry].value_kind != constructor_type())
         return no_node();
@@ -385,7 +385,7 @@ export func checked_sum_constructor(interfaces:const ModuleInterfaces in I, publ
     if (constructor == no_node() || interfaces[constructor].interface_kind != constructor_type() ||
         !constructor_parent(interfaces[constructor], interfaces[parent].defining_module, interfaces[parent].declaration))
         return no_node();
-    for (field in constructor + 1u64 .. constructor + 1u64 + interfaces[constructor].entry_count) {
+    for (field in constructor + 1:UInt64 .. constructor + 1:UInt64 + interfaces[constructor].entry_count) {
         if (!sum_field_row(interfaces[field])) return no_node();
     };
     return constructor;
@@ -397,15 +397,15 @@ export func checked_aggregate_storage(interfaces:const ModuleInterfaces in I, pu
     if (head == no_node() || interfaces[head].interface_kind != kind) return (UnprovedAggregate:AggregateStorage);
     val storage <- interfaces[head].aggregate_storage;
     if (kind != sum_type()) {
-        for (field in head + 1u64 .. head + 1u64 + interfaces[head].entry_count) {
-            if (interfaces[field].interface_kind != 0u8 || interfaces[field].value_kind == 0u8 ||
-                interfaces[field].entry_count != 0u64) return (UnprovedAggregate:AggregateStorage);
+        for (field in head + 1:UInt64 .. head + 1:UInt64 + interfaces[head].entry_count) {
+            if (interfaces[field].interface_kind != 0:UInt8 || interfaces[field].value_kind == 0:UInt8 ||
+                interfaces[field].entry_count != 0:UInt64) return (UnprovedAggregate:AggregateStorage);
         };
         return storage;
     };
-    if (storage == (CLayoutBitsRecord:AggregateStorage) || interfaces[head].entry_count == 0u64)
+    if (storage == (CLayoutBitsRecord:AggregateStorage) || interfaces[head].entry_count == 0:UInt64)
         return (UnprovedAggregate:AggregateStorage);
-    for (entry in head + 1u64 .. head + 1u64 + interfaces[head].entry_count) {
+    for (entry in head + 1:UInt64 .. head + 1:UInt64 + interfaces[head].entry_count) {
         if (checked_sum_constructor(interfaces, published, head, entry) == no_node())
             return (UnprovedAggregate:AggregateStorage);
     };

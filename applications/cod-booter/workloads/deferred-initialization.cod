@@ -5,9 +5,9 @@ proc decode(val selected:bool) -> void {
     ptr pending:UInt64 = value;
     defer { behave @print(value); };
     if (selected) {
-        defer { (pending <- 3u64):void; };
+        defer { (pending <- 3:UInt64):void; };
     } else {
-        defer { (pending <- 4u64):void; };
+        defer { (pending <- 4:UInt64):void; };
     };
     return;
 }

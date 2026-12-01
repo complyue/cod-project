@@ -13,16 +13,16 @@ proc defer_delivery(state:Delivery in O) -> bool where {owner O} {
 
 proc live_priority(state:Delivery in O) -> UInt64 where {owner O} {
     return case state of {
-        (LegacyReady) | defer_delivery(state) -> { 99u64 };
-        (Pending) -> { 11u64 };
-        (Ready) -> { 22u64 };
+        (LegacyReady) | defer_delivery(state) -> { 99:UInt64 };
+        (Pending) -> { 11:UInt64 };
+        (Ready) -> { 22:UInt64 };
     };
 }
 
 func snapshot_priority(state:Delivery) -> UInt64 {
     return case state of {
-        (Pending) -> { 11u64 };
-        (LegacyReady) -> { 22u64 };
+        (Pending) -> { 11:UInt64 };
+        (LegacyReady) -> { 22:UInt64 };
     };
 }
 

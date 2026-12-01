@@ -10,9 +10,9 @@ export data InitializationResult {
     node:UInt64,
 }
 
-func unproved_initialization() -> UInt8 { return 13u8; }
-func unproved_local_binding() -> UInt8 { return 17u8; }
-func incomplete_place_initialization() -> UInt8 { return 19u8; }
+func unproved_initialization() -> UInt8 { return 13:UInt8; }
+func unproved_local_binding() -> UInt8 { return 17:UInt8; }
+func incomplete_place_initialization() -> UInt8 { return 19:UInt8; }
 
 func add_predecessor(heads:InitializationIndices in I, links:InitializationIndices in I,
                      edge:UInt64, target:UInt64) -> void where {owner I} {
@@ -29,10 +29,10 @@ func index_readiness(operations:const InitializationOperations in O, states:cons
                      tag_heads:InitializationIndices in I, uses:InitializationIndices in I, states_used:UInt64) -> void
     where {const owner O, const owner S, owner I} {
     val at <- no_node();
-    val tag <- 0u64;
-    for (state in 0u64 .. states_used) {
-        add_predecessor(pred_heads, pred_links, state * 2u64, states[state].first);
-        add_predecessor(pred_heads, pred_links, state * 2u64 + 1u64, states[state].second);
+    val tag <- 0:UInt64;
+    for (state in 0:UInt64 .. states_used) {
+        add_predecessor(pred_heads, pred_links, state * 2:UInt64, states[state].first);
+        add_predecessor(pred_heads, pred_links, state * 2:UInt64 + 1:UInt64, states[state].second);
         at <- states[state].operation;
         if (initialization_obligation(operations[at].access)) {
             tag <- operations[at].tag;
@@ -47,7 +47,7 @@ func add_influence(marks:InitializationIndices in W, work:InitializationIndices 
     if (marks[state] != tag) {
         marks[state] <- tag;
         work[count] <- state;
-        (count <- count + 1u64):void
+        (count <- count + 1:UInt64):void
     };
 }
 
@@ -55,7 +55,7 @@ func seed_influence(uses:const InitializationIndices in I, first_use:UInt64, tag
                     marks:InitializationIndices in W, work:InitializationIndices in W, count:UInt64 in W) -> void
     where {const owner I, owner W} {
     val use <- first_use;
-    for (unused in 0u64 .. intrinsic (len)(uses)) {
+    for (unused in 0:UInt64 .. intrinsic (len)(uses)) {
         if (use == no_node()) return;
         add_influence(marks, work, count, tag, use);
         (use <- uses[use]):void
@@ -70,9 +70,9 @@ func visit_predecessors(operations:const InitializationOperations in O, states:c
     val edge <- first_edge;
     val previous <- no_node();
     val from <- no_node();
-    for (unused in 0u64 .. intrinsic (len)(pred_links)) {
+    for (unused in 0:UInt64 .. intrinsic (len)(pred_links)) {
         if (edge == no_node()) return origin;
-        previous <- edge / 2u64;
+        previous <- edge / 2:UInt64;
         from <- states[previous].operation;
         if (operations[from].tag == tag && operations[from].access == ResetAccess) {
             (origin <- true):void
@@ -98,7 +98,7 @@ func collect_influence(operations:const InitializationOperations in O, states:co
     val state <- no_node();
     val at <- no_node();
     val reset <- false;
-    for (item in 0u64 .. intrinsic (len)(work)) {
+    for (item in 0:UInt64 .. intrinsic (len)(work)) {
         if (item == count) return;
         state <- work[item];
         at <- states[state].operation;
@@ -113,7 +113,7 @@ func add_unready(marks:const InitializationIndices in I, unready:InitializationT
     if (state == no_node() || marks[state] != tag || unready[state]) return count;
     unready[state] <- true;
     work[count] <- state;
-    return count + 1u64
+    return count + 1:UInt64
 }
 
 # Observe entry at each use and associate its result with the written operation.
@@ -124,14 +124,14 @@ func complete_unready(operations:const InitializationOperations in O, states:con
                       unready:InitializationTags in W, work:InitializationIndices in W,
                       rejected:InitializationTags in R) -> void
     where {const owner O, const owner S, const owner I, owner W, owner R} {
-    val count <- 0u64;
-    for (item in 0u64 .. influence_count) { (unready[influence[item]] <- false):void };
-    for (item in 0u64 .. influence_count) {
+    val count <- 0:UInt64;
+    for (item in 0:UInt64 .. influence_count) { (unready[influence[item]] <- false):void };
+    for (item in 0:UInt64 .. influence_count) {
         if (origins[item]) { (count <- add_unready(marks, unready, work, count, tag, influence[item])):void };
     };
     val state <- no_node();
     val at <- no_node();
-    for (item in 0u64 .. intrinsic (len)(work)) {
+    for (item in 0:UInt64 .. intrinsic (len)(work)) {
         if (item == count) return;
         state <- work[item];
         at <- states[state].operation;
@@ -150,22 +150,22 @@ export func complete_initialization_readiness(
     roots:const InitializationIndices in S, states_used:UInt64, tags:UInt64, rejected:InitializationTags in R) -> void
     where {const owner O, const owner S, owner R} {
     ref pred_heads = make InitializationIndices(states_used, no_node());
-    ref pred_links = make InitializationIndices(states_used * 2u64, no_node());
+    ref pred_links = make InitializationIndices(states_used * 2:UInt64, no_node());
     ref tag_heads = make InitializationIndices(tags, no_node());
     ref uses = make InitializationIndices(states_used, no_node());
     index_readiness(operations, states, pred_heads, pred_links, tag_heads, uses, states_used);
 
-    ref marks = make InitializationIndices(states_used, 0u64);
+    ref marks = make InitializationIndices(states_used, 0:UInt64);
     ref influence = make InitializationIndices(states_used, no_node());
     ref origins = make InitializationTags(states_used, false);
     ref work = make InitializationIndices(states_used, no_node());
     ref unready = make InitializationTags(states_used, false);
-    ref influence_count = make UInt64 { 0u64 };
+    ref influence_count = make UInt64 { 0:UInt64 };
     val first_use <- no_node();
-    for (tag in 1u64 .. tags) {
+    for (tag in 1:UInt64 .. tags) {
         first_use <- tag_heads[tag];
         if (first_use != no_node()) {
-            influence_count <- 0u64;
+            influence_count <- 0:UInt64;
             collect_influence(operations, states, roots, pred_heads, pred_links, uses, first_use, tag,
                               marks, influence, origins, influence_count);
             complete_unready(operations, states, marks, influence, origins, influence_count, tag,
@@ -178,7 +178,7 @@ export func complete_initialization_readiness(
 export func check_initialization(operations:const InitializationOperations in O,
                                  rejected:const InitializationTags in P, result:InitializationResult in R) -> bool
     where {const owner O, const owner P, owner R} {
-    for (at in 0u64 .. intrinsic (len)(operations)) {
+    for (at in 0:UInt64 .. intrinsic (len)(operations)) {
         if (rejected[at]) {
             result.node <- operations[at].site;
             result.diagnostic <- if (operations[at].access == PromiseWrite) { incomplete_place_initialization() }

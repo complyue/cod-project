@@ -17,8 +17,8 @@ using "./InitializationReadiness.cod" {
     InitializationResult, complete_initialization_readiness, check_initialization,
 };
 
-func initialization_storage_exhausted() -> UInt8 { return 14u8; }
-func invalid_initialization_flow() -> UInt8 { return 15u8; }
+func initialization_storage_exhausted() -> UInt8 { return 14:UInt8; }
+func invalid_initialization_flow() -> UInt8 { return 15:UInt8; }
 
 func prove_initialization(code:const NativeCommands in C, plan:const NativePlan in P, result:InitializationResult in R)
     -> bool where {const owner C, const owner P, owner R} {
@@ -32,14 +32,14 @@ func prove_initialization(code:const NativeCommands in C, plan:const NativePlan 
     val capacity <- spare - extent;
     ref operations = make InitializationOperations(used, make InitializationOperation {
         activation <- no_node(); first <- no_node(); second <- no_node(); labels <- false; pending_guard <- false;
-        access <- NoAccess; tag <- 0u64; site <- no_node();
+        access <- NoAccess; tag <- 0:UInt64; site <- no_node();
         writes <- KeepFlags; write_slot <- no_node(); write_input <- no_node();
         guard_slot <- no_node(); guard_expected <- no_node(); known_guard <- no_node()
     });
     ref labels = make InitializationIndices(plan.labels, no_node());
     ref entries = make InitializationIndices(used, no_node());
-    ref resets = make InitializationTags(extent + 1u64, false);
-    ref demanded = make InitializationTags(extent + 1u64, false);
+    ref resets = make InitializationTags(extent + 1:UInt64, false);
+    ref demanded = make InitializationTags(extent + 1:UInt64, false);
     if (!extract_initialization_flow(code, plan, operations, labels, entries, resets, demanded)) return false;
 
     ref states = make InitializationStates(capacity, make InitializationState {
@@ -51,28 +51,28 @@ func prove_initialization(code:const NativeCommands in C, plan:const NativePlan 
     });
     ref operation_heads = make InitializationIndices(used, no_node());
     ref roots = make InitializationIndices(used, no_node());
-    ref control = make InitializationControlResult { states <- 0u64; flags <- 0u64; exhausted <- false };
+    ref control = make InitializationControlResult { states <- 0:UInt64; flags <- 0:UInt64; exhausted <- false };
     if (!complete_initialization_control(operations, entries, states, flags, operation_heads, roots, control)) {
         if (control.exhausted) { (result.diagnostic <- initialization_storage_exhausted()):void };
         return false
     };
 
     ref rejected = make InitializationTags(used, false);
-    complete_initialization_readiness(operations, states, roots, control.states, extent + 1u64, rejected);
+    complete_initialization_readiness(operations, states, roots, control.states, extent + 1:UInt64, rejected);
     return check_initialization(operations, rejected, result)
 }
 
 func publish_commands(code:NativeCommands in C, plan:NativePlan in P) -> void
     where {owner C, owner P} {
-    val next <- 0u64;
-    for (at in 0u64 .. plan.used) {
+    val next <- 0:UInt64;
+    for (at in 0:UInt64 .. plan.used) {
         if (!local_binding_fact(code[at].opcode) && code[at].opcode != require_initialized_place()) {
-            if (initialization_access(code[at].opcode)) { code[at].c <- 0u64; (code[at].d <- 0u64):void; } else {};
+            if (initialization_access(code[at].opcode)) { code[at].c <- 0:UInt64; (code[at].d <- 0:UInt64):void; } else {};
             if (code[at].opcode == write_flow_flag()) { (code[at].opcode <- word_constant()):void; } else {};
             if (code[at].opcode == branch_on_flow_flag()) { (code[at].opcode <- branch_equal()):void; };
             if (code[at].opcode == copy_completion()) {
                 code[at].opcode <- copy_word();
-                (code[at].c <- 0u64):void;
+                (code[at].c <- 0:UInt64):void;
             };
             if (next != at) {
                 code[next].opcode <- code[at].opcode;
@@ -81,7 +81,7 @@ func publish_commands(code:NativeCommands in C, plan:NativePlan in P) -> void
                 code[next].c <- code[at].c;
                 (code[next].d <- code[at].d):void;
             } else {};
-            (next <- next + 1u64):void;
+            (next <- next + 1:UInt64):void;
         } else {};
     };
     plan.used <- next;
@@ -97,6 +97,6 @@ export func check_native_initialization(code:NativeCommands in C, plan:NativePla
     if (plan.initialization_obligations && (!plan.initialization_notes || !prove_initialization(code, plan, result)))
         return false;
     if (plan.initialization_notes) { publish_commands(code, plan) };
-    result.diagnostic <- 0u8;
+    result.diagnostic <- 0:UInt8;
     return true
 }

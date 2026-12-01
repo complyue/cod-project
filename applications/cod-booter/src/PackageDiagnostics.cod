@@ -9,9 +9,9 @@ using "./SourceStorage.cod" { SourceBytes, SourceLines, SourcePosition };
 using "./SourceAccess.cod" locate_source_position;
 using "./ParserStorage.cod" no_node;
 
-export func package_issue() -> UInt8 { return 19u8 }
-export func package_delivery_failure() -> UInt8 { return 20u8 }
-export func dependency_diagnostics_incomplete() -> UInt8 { return 21u8 }
+export func package_issue() -> UInt8 { return 19:UInt8 }
+export func package_delivery_failure() -> UInt8 { return 20:UInt8 }
+export func dependency_diagnostics_incomplete() -> UInt8 { return 21:UInt8 }
 
 proc report_at(
     source:const SourceBytes in S, lines:const SourceLines in S,
@@ -22,26 +22,26 @@ proc report_at(
     -> CompilerStatus
     where {const owner S, owner D, const owner I, const owner M, const owner A, const owner B, owner Q} {
     if (diagnostic_budget_full(run)) return DiagnosticsIncomplete;
-    const val finding <- run[0u64].retained;
+    const val finding <- run[0:UInt64].retained;
     if (finding == no_node()) return ScratchFailed;
-    ref start_position = make SourcePosition { line <- 0u64; column <- 0u64; };
-    ref end_position = make SourcePosition { line <- 0u64; column <- 0u64; };
+    ref start_position = make SourcePosition { line <- 0:UInt64; column <- 0:UInt64; };
+    ref end_position = make SourcePosition { line <- 0:UInt64; column <- 0:UInt64; };
     locate_source_position(source, lines, first, start_position);
     locate_source_position(source, lines, past, end_position);
     val delivered <- append_package_diagnostic(
         diagnostic, kind, os_error, start_position.line, start_position.column,
         end_position.line, end_position.column, importer, import_first, import_past,
         spelling, start, end, candidate, other, finding);
-    if (delivered != 0u8) {
-        if (finding == 0u64) {
-            report_rejection(source, lines, diagnostic, 2u8, package_delivery_failure(),
+    if (delivered != 0:UInt8) {
+        if (finding == 0:UInt64) {
+            report_rejection(source, lines, diagnostic, 2:UInt8, package_delivery_failure(),
                 first, past, no_node())
         };
         return ScratchFailed
     };
-    run[0u64].retained <- finding + 1u64;
-    if (finding == 0u64 && kind != PackageShadow) {
-        report_rejection(source, lines, diagnostic, 2u8, package_issue(), first, past, no_node())
+    run[0:UInt64].retained <- finding + 1:UInt64;
+    if (finding == 0:UInt64 && kind != PackageShadow) {
+        report_rejection(source, lines, diagnostic, 2:UInt8, package_issue(), first, past, no_node())
     };
     return Complete
 }

@@ -2,7 +2,7 @@ using symbol "std:io" @print;
 using "std:exceptions" NullPointerException;
 
 proc release(ref releases:UInt64 in R) -> void where {owner R} {
-    releases <- releases + 1u64;
+    releases <- releases + 1:UInt64;
     behave @print(releases);
     return;
 }
@@ -15,10 +15,10 @@ proc reject_after_acquisition(ref releases:UInt64 in R) -> void
     return;
 }
 
-val release_count <- 0u64;
+val release_count <- 0:UInt64;
 try {
     reject_after_acquisition(release_count);
-    behave @print(99u64);
+    behave @print(99:UInt64);
 } catch (error:const NullPointerException) {
     behave @print(release_count);
 };

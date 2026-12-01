@@ -3,8 +3,10 @@
 
 #include "lang_checked_program.hh"
 
+#include <llvm/ADT/APFloat.h>
+#include <llvm/Support/Error.h>
+
 #include <charconv>
-#include <cmath>
 #include <limits>
 
 namespace cod::language {
@@ -76,37 +78,48 @@ inline EagerTypes eager_types(std::string_view name, const std::vector<Type> &ar
   return types;
 }
 
-inline CheckedOperation numeric_literal(const Expression &expr) {
+struct IntegerNumeral {
+  std::uint64_t magnitude;
+  bool negative;
+};
+
+inline std::optional<IntegerNumeral> integer_numeral(std::string_view spelling) {
+  const bool negative = spelling.starts_with('-');
+  if (negative) spelling.remove_prefix(1);
+  std::uint64_t magnitude = 0;
+  const auto parsed = std::from_chars(spelling.data(), spelling.data() + spelling.size(), magnitude);
+  if (parsed.ec != std::errc{} || parsed.ptr != spelling.data() + spelling.size()) return {};
+  return IntegerNumeral{magnitude, negative};
+}
+
+inline std::optional<std::uint64_t> integer_literal_bits(IntegerNumeral numeral, const Type &type) {
+  const auto limit = type == Type::uint8 ? std::uint64_t{255} :
+      type == Type::uint32 ? std::uint64_t{0xffffffff} :
+      type == Type::integer ? std::uint64_t{INT64_MAX} + numeral.negative :
+      std::numeric_limits<std::uint64_t>::max();
+  if (numeral.magnitude > limit || (numeral.negative && type != Type::integer)) return {};
+  return numeral.negative ? std::uint64_t{0} - numeral.magnitude : numeral.magnitude;
+}
+
+inline CheckedOperation numeric_literal(const Expression &expr, std::optional<Type> destination = {}) {
   using K = Expression::Kind;
   CheckedOperation operation;
-  switch (expr.kind) {
-  case K::integer: {
-    auto digits = std::string_view(expr.text);
-    operation.type = Type::integer;
-    if (digits.ends_with("u8")) { operation.type = Type::uint8; digits.remove_suffix(2); }
-    else if (digits.ends_with("u32")) { operation.type = Type::uint32; digits.remove_suffix(3); }
-    else if (digits.ends_with("u64")) { operation.type = Type::uint64; digits.remove_suffix(3); }
-    const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), operation.integer);
-    const auto limit = operation.type == Type::uint8 ? std::uint64_t{255} :
-        operation.type == Type::uint32 ? std::uint64_t{0xffffffff} :
-        operation.type == Type::integer ? std::uint64_t{0x7fffffffffffffff} : std::numeric_limits<std::uint64_t>::max();
-    if (parsed.ec != std::errc{} || parsed.ptr != digits.data() + digits.size() || operation.integer > limit)
-      fail(expr.at, "integer literal is outside " + type_name(operation.type));
-    break;
-  }
-  case K::real: {
-    operation.type = expr.text.ends_with("f32") ? Type::float32 : Type::float64;
-    auto digits = std::string_view(expr.text);
-    if (digits.ends_with("f32") || digits.ends_with("f64")) digits.remove_suffix(3);
-    const auto in_range = [&](auto value) {
-      const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), value);
-      return parsed.ec == std::errc{} && parsed.ptr == digits.data() + digits.size() && std::isfinite(value);
-    };
-    if (!(operation.type == Type::float32 ? in_range(float{}) : in_range(double{})))
-      fail(expr.at, "floating literal is outside " + type_name(operation.type) + " range");
-    break;
-  }
-  default: throw std::logic_error("expected scalar literal");
+  operation.type = destination.value_or(expr.kind == K::integer ? Type::integer : Type::float64);
+  operation.scalar_literal = true;
+  if (floating(operation.type)) {
+    llvm::APFloat value(operation.type == Type::float32 ? llvm::APFloat::IEEEsingle() : llvm::APFloat::IEEEdouble());
+    auto status = value.convertFromString(expr.text, llvm::APFloat::rmNearestTiesToEven);
+    if (!status) {
+      llvm::consumeError(status.takeError());
+      fail(expr.at, "invalid floating literal");
+    }
+    if (!value.isFinite()) fail(expr.at, "floating literal is outside " + type_name(operation.type) + " range");
+    operation.integer = value.bitcastToAPInt().getZExtValue();
+  } else {
+    const auto numeral = expr.kind == K::integer ? integer_numeral(expr.text) : std::nullopt;
+    const auto bits = numeral ? integer_literal_bits(*numeral, operation.type) : std::nullopt;
+    if (!bits) fail(expr.at, "integer literal is outside " + type_name(operation.type));
+    operation.integer = *bits;
   }
   return operation;
 }

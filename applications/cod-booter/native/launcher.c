@@ -115,6 +115,13 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fprintf(stderr, ": error: %s\n", provider_error(diagnostic->code));
     else if (unsupported)
         fprintf(stderr, ": error: %s is outside the supported compiler profile\n", unsupported);
+    else if (diagnostic->stage == 1 && diagnostic->code >= 151 && diagnostic->code <= 155) {
+        static const char *const types[] = {"UInt8", "UInt32", "UInt64", "Float32", "Float64"};
+        fprintf(stderr, ": error: numeric type suffix has been retired. Write the numeral followed by :%s\n",
+                types[diagnostic->code - 151]);
+    }
+    else if (diagnostic->stage == 3 && diagnostic->code == 178)
+        fputs(": error: integer literal is outside the selected scalar type's range\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 36)
         fputs(": error: expected a range header of the form 'for (name in lower .. upper)'\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 37)

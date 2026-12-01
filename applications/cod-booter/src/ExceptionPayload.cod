@@ -29,7 +29,7 @@ export data CaughtFieldUse =
     CaughtField { binding:UInt64, receiver:UInt64, nominal:ExceptionType, ordinal:UInt64, kind:UInt8, readonly:bool, };
 export array CaughtFieldUses[UInt64]:CaughtFieldUse;
 
-export func unknown_exception_field() -> UInt8 { return 51u8 }
+export func unknown_exception_field() -> UInt8 { return 51:UInt8 }
 
 func set_field(fields:PayloadFields in F, index:UInt64, first:UInt64, past:UInt64, kind:UInt8,
     readonly:bool) -> void where {owner F} {
@@ -41,11 +41,11 @@ func set_field(fields:PayloadFields in F, index:UInt64, first:UInt64, past:UInt6
 
 func local_field_count(work:const NameWork in W, first:UInt64, tail:UInt64, limit:UInt64) -> UInt64
     where {const owner W} {
-    if (first == no_node()) return if (tail == no_node()) { 0u64 } else { no_node() };
+    if (first == no_node()) return if (tail == no_node()) { 0:UInt64 } else { no_node() };
     val field <- first;
-    for (index in 0u64 .. limit) {
+    for (index in 0:UInt64 .. limit) {
         if (field >= limit) return no_node();
-        if (field == tail) return index + 1u64;
+        if (field == tail) return index + 1:UInt64;
         field <- work[field].next;
     };
     return no_node();
@@ -62,14 +62,14 @@ func local_schema(nodes:const ExprNodes in N, names:const NameBindings in B,
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <-
             no_node(); readonly <- false;
     };
-    val kind <- 0u8;
-    for (index in 0u64 .. intrinsic (len)(fields)) {
+    val kind <- 0:UInt8;
+    for (index in 0:UInt64 .. intrinsic (len)(fields)) {
         if (inspect_formal(nodes, revision, record, at, formal) != OrdinaryFormal ||
             (formal.mode != ValueFormal && formal.mode != ExplicitValueFormal) ||
             inspect_binding(nodes, revision, at, formal.binding, binding) != TypedBinding ||
             binding.owner_name != no_node()) return false;
         kind <- names[binding.target_type].kind;
-        if (exception_payload_width(kind) == 0u64) return false;
+        if (exception_payload_width(kind) == 0:UInt64) return false;
         set_field(fields, index, syntax_first(nodes, used, binding.name), syntax_past(nodes, used,
             binding.name), kind, binding.readonly);
         (at <- work[at].next):void;
@@ -80,18 +80,18 @@ func local_schema(nodes:const ExprNodes in N, names:const NameBindings in B,
 func imported_schema(interfaces:const ModuleInterfaces in I, head:UInt64, spelling_used:UInt64,
     fields:PayloadFields in F)
     -> bool where {const owner I, owner F} {
-    val first <- head + 1u64;
-    val kind <- 0u8;
+    val first <- head + 1:UInt64;
+    val kind <- 0:UInt8;
     for (row in first .. first + intrinsic (len)(fields)) {
         if ((interfaces[row].field_mode != ValueFormal &&
             interfaces[row].field_mode != ExplicitValueFormal) ||
-            interfaces[row].interface_kind != 0u8 || interfaces[row].target_readonly > 1u8 ||
+            interfaces[row].interface_kind != 0:UInt8 || interfaces[row].target_readonly > 1:UInt8 ||
                 interfaces[row].name_first >= interfaces[row].name_past ||
             interfaces[row].name_past > spelling_used) return false;
         kind <- interfaces[row].value_kind;
-        if (exception_payload_width(kind) == 0u64) return false;
+        if (exception_payload_width(kind) == 0:UInt64) return false;
         set_field(fields, row - first, interfaces[row].name_first, interfaces[row].name_past, kind,
-            interfaces[row].target_readonly != 0u8);
+            interfaces[row].target_readonly != 0:UInt8);
     };
     return true;
 }
@@ -100,7 +100,7 @@ export func select_payload_field(source:const SourceBytes in S, first:UInt64, pa
     names:const SourceBytes in N,
                   fields:const PayloadFields in F) -> UInt64
     where {const owner S, const owner N, const owner F} {
-    for (index in 0u64 .. intrinsic (len)(fields)) {
+    for (index in 0:UInt64 .. intrinsic (len)(fields)) {
         if (same_bytes(source, first, past, names, fields[index].first,
             fields[index].past)) return index;
     };
@@ -114,7 +114,7 @@ export func find_payload_schema(nodes:const ExprNodes in N, work:const NameWork 
                                     revision:UInt64,
                                 schema:PayloadSchema in R) -> bool
     where {const owner N, const owner W, const owner F, const owner I, const owner T, owner R} {
-    if (type.defining_module == 0u64 || used > intrinsic (len)(work)) return false;
+    if (type.defining_module == 0:UInt64 || used > intrinsic (len)(work)) return false;
     if (type.defining_module == module) {
         val record <- type.declaration;
         ref declaration = make DeclarationSites {
@@ -167,9 +167,9 @@ func prepare_caught_field(source:const SourceBytes in S, nodes:const ExprNodes i
         const owner A,
                  const owner P, const owner I, owner F} {
     ref caught = make CatchSites { name <- no_node(); annotation <- no_node(); readonly <- false; };
-    ref type = make ExceptionType { defining_module <- 0u64; declaration <- no_node(); checked <-
+    ref type = make ExceptionType { defining_module <- 0:UInt64; declaration <- no_node(); checked <-
         false; };
-    ref schema = make PayloadSchema { count <- 0u64; local_first <- no_node(); imported_header <-
+    ref schema = make PayloadSchema { count <- 0:UInt64; local_first <- no_node(); imported_header <-
         no_node(); };
     if (!inspect_catch_binding(nodes, revision, used, binding, caught) ||
         !resolve_exception_type(nodes, names, selected, caught.annotation, module, used, revision,
@@ -177,8 +177,8 @@ func prepare_caught_field(source:const SourceBytes in S, nodes:const ExprNodes i
         !find_payload_schema(nodes, work, aggregates, interfaces, published, type, module, used,
             revision, schema))
         return unknown_exception_field();
-    ref fields = make PayloadFields(schema.count, make PayloadField { first <- 0u64; past <- 0u64;
-        kind <- 0u8; readonly <- false; });
+    ref fields = make PayloadFields(schema.count, make PayloadField { first <- 0:UInt64; past <- 0:UInt64;
+        kind <- 0:UInt8; readonly <- false; });
     if (!read_payload_schema(nodes, names, work, interfaces, spelling_used, type, used, revision,
         schema, fields))
         return unknown_exception_field();
@@ -192,7 +192,7 @@ func prepare_caught_field(source:const SourceBytes in S, nodes:const ExprNodes i
         binding <- binding; receiver <- receiver; nominal <- type; ordinal <- ordinal; kind <- fields[ordinal].kind;
         readonly <- caught.readonly || fields[ordinal].readonly;
     };
-    return 0u8
+    return 0:UInt8
 }
 
 func selected_catch(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -208,7 +208,7 @@ export func first_caught_field(nodes:const ExprNodes in N, names:const NameBindi
     revision:UInt64) -> UInt64
     where {const owner N, const owner B} {
     ref selection = make FieldSelectionSites { receiver <- no_node(); field <- no_node(); };
-    for (at in 0u64 .. used) {
+    for (at in 0:UInt64 .. used) {
         if (inspect_field_selection(nodes, revision, used, at, selection) &&
             selected_catch(nodes, names, selection.receiver, used, revision) != no_node()) return at
     };
@@ -231,8 +231,8 @@ export func prepare_caught_fields(source:const SourceBytes in S, nodes:const Exp
         return unknown_exception_field();
     ref selection = make FieldSelectionSites { receiver <- no_node(); field <- no_node(); };
     val binding <- no_node();
-    val diagnostic <- 0u8;
-    for (at in 0u64 .. used) {
+    val diagnostic <- 0:UInt8;
+    for (at in 0:UInt64 .. used) {
         if (inspect_field_selection(nodes, revision, used, at, selection)) {
             binding <- selected_catch(nodes, names, selection.receiver, used, revision);
             if (binding != no_node()) {
@@ -241,9 +241,9 @@ export func prepare_caught_fields(source:const SourceBytes in S, nodes:const Exp
                                                    interfaces, published, uses, at, binding,
                                                    ungrouped(nodes, revision, used, selection.receiver),
                                                    selection.field, module, used, revision);
-                if (diagnostic != 0u8) { failed <- at; return diagnostic }
+                if (diagnostic != 0:UInt8) { failed <- at; return diagnostic }
             } else {};
         } else {};
     };
-    return 0u8
+    return 0:UInt8
 }

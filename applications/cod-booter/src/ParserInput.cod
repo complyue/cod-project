@@ -34,19 +34,19 @@ export data ParseResult {
     exhausted:bool,
 }
 
-export func node_storage_exhausted() -> UInt8 { return 5u8; }
+export func node_storage_exhausted() -> UInt8 { return 5:UInt8; }
 
-export func expected_name() -> UInt8 { return 19u8; }
+export func expected_name() -> UInt8 { return 19:UInt8; }
 
-export func expected_type() -> UInt8 { return 20u8; }
+export func expected_type() -> UInt8 { return 20:UInt8; }
 
-export func expected_c_linkage() -> UInt8 { return 29u8; }
+export func expected_c_linkage() -> UInt8 { return 29:UInt8; }
 
 export func punct_at(source:const SourceBytes in S, tokens:const Tokens in T,
                      at:UInt64, past:UInt64) -> UInt8 where {const owner S, const owner T} {
-    if (at >= past || tokens[at].kind != punctuation()) return 0u8;
+    if (at >= past || tokens[at].kind != punctuation()) return 0:UInt8;
     val first <- tokens[at].first;
-    if (tokens[at].past - first != 1u64) return 0u8;
+    if (tokens[at].past - first != 1:UInt64) return 0:UInt8;
     return source[first];
 }
 
@@ -55,7 +55,7 @@ export func punct_pair_at(source:const SourceBytes in S, tokens:const Tokens in 
     where {const owner S, const owner T} {
     if (at >= past || tokens[at].kind != punctuation()) return false;
     val first <- tokens[at].first;
-    return tokens[at].past - first == 2u64 && source[first] == left && source[first + 1u64] == right;
+    return tokens[at].past - first == 2:UInt64 && source[first] == left && source[first + 1:UInt64] == right;
 }
 
 export func closing_token(tokens:const Tokens in T, opening:UInt64, past:UInt64) -> UInt64 where {const owner T} {
@@ -82,7 +82,7 @@ export func append_syntax_node(nodes:ExprNodes in A, result:ParseResult in R,
         };
     };
     result.root <- id;
-    result.used <- id + 1u64;
+    result.used <- id + 1:UInt64;
     return;
 }
 
@@ -145,7 +145,7 @@ export func append_module(nodes:ExprNodes in A, result:ParseResult in R, past:UI
         items = make LinkTo { node <- make NodeId { revision <- result.revision; index <- tail; }; };
         {};
     };
-    append_syntax_node(nodes, result, 0u64, past, make ModuleSyntax { items <- items; });
+    append_syntax_node(nodes, result, 0:UInt64, past, make ModuleSyntax { items <- items; });
 }
 
 export func parse_identifier(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
@@ -158,8 +158,8 @@ export func parse_identifier(source:const SourceBytes in S, tokens:const Tokens 
     } else {};
     val first <- tokens[at].first;
     append_syntax_node(nodes, result, first, tokens[at].past, make NameReference {});
-    if (result.diagnostic != 0u8) return false;
-    result.next <- at + 1u64;
+    if (result.diagnostic != 0:UInt8) return false;
+    result.next <- at + 1:UInt64;
     return true;
 }
 
@@ -168,19 +168,19 @@ func parse_named_type_at(source:const SourceBytes in S, tokens:const Tokens in T
     where {const owner S, const owner T, owner A, owner R} {
     if (!parse_identifier(source, tokens, nodes, result, past, expected_type())) return false;
     if (punct_at(source, tokens, result.next, past) != LEFT_BRACKET) return true;
-    if (depth == 1024u64) {
-        result.diagnostic <- 56u8;
+    if (depth == 1024:UInt64) {
+        result.diagnostic <- 56:UInt8;
         return false
     };
     val name <- result.root;
-    if (!parse_type_list(source, tokens, nodes, result, past, false, depth + 1u64)) return false;
+    if (!parse_type_list(source, tokens, nodes, result, past, false, depth + 1:UInt64)) return false;
     val arguments <- result.root;
-    append_syntax_node(nodes, result, syntax_first(nodes, result.used, name), tokens[result.next - 1u64].past,
+    append_syntax_node(nodes, result, syntax_first(nodes, result.used, name), tokens[result.next - 1:UInt64].past,
         make AppliedType {
             name <- make NodeId { revision <- result.revision; index <- name };
             arguments <- make NodeId { revision <- result.revision; index <- arguments };
         });
-    return result.diagnostic == 0u8
+    return result.diagnostic == 0:UInt8
 }
 
 func append_type_item(nodes:ExprNodes in A, result:ParseResult in R, previous:UInt64, count:UInt64) -> void
@@ -204,28 +204,28 @@ func append_type_item(nodes:ExprNodes in A, result:ParseResult in R, previous:UI
 func parse_type_list(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
                      result:ParseResult in R, past:UInt64, parameters:bool, depth:UInt64) -> bool
     where {const owner S, const owner T, owner A, owner R} {
-    result.next <- result.next + 1u64;
+    result.next <- result.next + 1:UInt64;
     val previous <- no_node();
-    val delimiter <- 0u8;
-    for (ordinal in 0u64 .. past - result.next) {
+    val delimiter <- 0:UInt8;
+    for (ordinal in 0:UInt64 .. past - result.next) {
         if (parameters) {
             if (!parse_module_name(source, tokens, nodes, result, past)) return false
         } else {
             if (!parse_named_type_at(source, tokens, nodes, result, past, depth)) return false
         };
-        append_type_item(nodes, result, previous, ordinal + 1u64);
-        if (result.diagnostic != 0u8) return false;
+        append_type_item(nodes, result, previous, ordinal + 1:UInt64);
+        if (result.diagnostic != 0:UInt8) return false;
         delimiter <- punct_at(source, tokens, result.next, past);
         if (delimiter == RIGHT_BRACKET) {
-            result.next <- result.next + 1u64;
+            result.next <- result.next + 1:UInt64;
             return true
         };
         if (delimiter != COMMA) {
-            result.diagnostic <- 54u8;
+            result.diagnostic <- 54:UInt8;
             return false
         };
         previous <- result.root;
-        result.next <- result.next + 1u64;
+        result.next <- result.next + 1:UInt64;
     };
     result.diagnostic <- expected_type();
     return false
@@ -234,22 +234,22 @@ func parse_type_list(source:const SourceBytes in S, tokens:const Tokens in T, no
 export func parse_named_type(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
                              result:ParseResult in R, past:UInt64) -> bool
     where {const owner S, const owner T, owner A, owner R} {
-    return parse_named_type_at(source, tokens, nodes, result, past, 1u64)
+    return parse_named_type_at(source, tokens, nodes, result, past, 1:UInt64)
 }
 
 export func parse_type_parameters(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
                                   result:ParseResult in R, past:UInt64) -> bool
     where {const owner S, const owner T, owner A, owner R} {
-    return parse_type_list(source, tokens, nodes, result, past, true, 0u64)
+    return parse_type_list(source, tokens, nodes, result, past, true, 0:UInt64)
 }
 
 export func exception_binder_width(source:const SourceBytes in S, tokens:const Tokens in T, at:UInt64, past:UInt64) -> UInt64
     where {const owner S, const owner T} {
-    if (at + 1u64 >= past) return 0u64;
-    if (own_word(source, tokens[at]) && exception_word(source, tokens[at + 1u64])) return 2u64;
-    if (exception_word(source, tokens[at]) && tokens[at + 1u64].kind == identifier() &&
-        punct_at(source, tokens, at + 2u64, past) == COLON) return 1u64;
-    return 0u64;
+    if (at + 1:UInt64 >= past) return 0:UInt64;
+    if (own_word(source, tokens[at]) && exception_word(source, tokens[at + 1:UInt64])) return 2:UInt64;
+    if (exception_word(source, tokens[at]) && tokens[at + 1:UInt64].kind == identifier() &&
+        punct_at(source, tokens, at + 2:UInt64, past) == COLON) return 1:UInt64;
+    return 0:UInt64;
 }
 
 func parse_binding(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
@@ -272,9 +272,9 @@ func parse_binding(source:const SourceBytes in S, tokens:const Tokens in T, node
     } else {};
     val name <- result.root;
     val colon <- tokens[result.next].first;
-    result.next <- result.next + 1u64;
+    result.next <- result.next + 1:UInt64;
     val readonly <- qualified && result.next < past && const_word(source, tokens[result.next]);
-    if (readonly) { (result.next <- result.next + 1u64):void; } else {};
+    if (readonly) { (result.next <- result.next + 1:UInt64):void; } else {};
     val type_start <- result.next;
     if (!parse_named_type(source, tokens, nodes, result, past) &&
         (!recover_local || !recover_syntax(source, tokens, nodes, result, type_start, past,
@@ -282,11 +282,11 @@ func parse_binding(source:const SourceBytes in S, tokens:const Tokens in T, node
     val annotation <- result.root;
     if (result.next < past && in_word(source, tokens[result.next])) {
         val anchor <- tokens[result.next].first;
-        result.next <- result.next + 1u64;
+        result.next <- result.next + 1:UInt64;
         if (!parse_identifier(source, tokens, nodes, result, past, expected_name())) return false;
         val owner_name <- result.root;
         append_qualified_type(nodes, result, annotation, owner_name, anchor);
-        if (result.diagnostic != 0u8) return false;
+        if (result.diagnostic != 0:UInt8) return false;
         (annotation <- result.root):void;
     } else {};
     append_syntax_node(nodes, result, syntax_first(nodes, result.used, name), syntax_past(nodes, result.used, annotation),
@@ -296,7 +296,7 @@ func parse_binding(source:const SourceBytes in S, tokens:const Tokens in T, node
         readonly <- readonly;
         colon <- colon;
     });
-    return result.diagnostic == 0u8;
+    return result.diagnostic == 0:UInt8;
 }
 
 export func parse_binding_name(source:const SourceBytes in S, tokens:const Tokens in T,
@@ -315,13 +315,13 @@ export func parse_local_binding_name(source:const SourceBytes in S, tokens:const
 
 export func reset_parse_result(first:UInt64, result:ParseResult in R) -> void where {owner R} {
     result.next <- first;
-    result.used <- 0u64;
+    result.used <- 0:UInt64;
     result.root <- no_node();
-    result.diagnostic <- 0u8;
+    result.diagnostic <- 0:UInt8;
     result.supplied_here <- false;
     result.case_control <- false;
-    result.reports <- 0u64;
-    result.lexical_reports <- 0u64;
+    result.reports <- 0:UInt64;
+    result.lexical_reports <- 0:UInt64;
     result.exhausted <- false;
     return;
 }
@@ -342,25 +342,25 @@ export func parse_resource_name(source:const SourceBytes in S, tokens:const Toke
     val at <- result.next;
     if (punct_at(source, tokens, at, past) != LEFT_PAREN)
         return parse_module_name(source, tokens, nodes, result, past);
-    val operator <- at + 1u64;
+    val operator <- at + 1:UInt64;
     val accepted <- punct_pair_at(source, tokens, operator, past, PLUS, PLUS) ||
         punct_pair_at(source, tokens, operator, past, LESS_THAN, MINUS);
-    if (!accepted || punct_at(source, tokens, at + 2u64, past) != RIGHT_PAREN) {
+    if (!accepted || punct_at(source, tokens, at + 2:UInt64, past) != RIGHT_PAREN) {
         result.diagnostic <- expected_name();
         return false;
     } else {};
-    val first <- tokens[at + 1u64].first;
-    append_syntax_node(nodes, result, first, tokens[at + 1u64].past, make NameReference {});
-    result.next <- at + 3u64;
-    return result.diagnostic == 0u8;
+    val first <- tokens[at + 1:UInt64].first;
+    append_syntax_node(nodes, result, first, tokens[at + 1:UInt64].past, make NameReference {});
+    result.next <- at + 3:UInt64;
+    return result.diagnostic == 0:UInt8;
 }
 
 func append_parse_report(nodes:ExprNodes in A, result:ParseResult in R, first:UInt64, past:UInt64, code:UInt8) -> UInt64
     where {owner A, owner R} {
-    result.diagnostic <- 0u8;
+    result.diagnostic <- 0:UInt8;
     append_syntax_node(nodes, result, first, past, make ParseReport { diagnostic <- code });
     if (result.exhausted) return no_node();
-    result.reports <- result.reports + 1u64;
+    result.reports <- result.reports + 1:UInt64;
     return result.root
 }
 
@@ -379,16 +379,16 @@ export func seed_lexical_reports(tokens:const Tokens in T, nodes:ExprNodes in A,
 
 func lexical_report_at(nodes:const ExprNodes in A, result:const ParseResult in R, first:UInt64) -> UInt64
     where {const owner A, const owner R} {
-    val lower <- 0u64;
+    val lower <- 0:UInt64;
     val upper <- result.lexical_reports;
-    val middle <- 0u64;
-    val byte <- 0u64;
-    for (step in 0u64 .. 64u64) {
+    val middle <- 0:UInt64;
+    val byte <- 0:UInt64;
+    for (step in 0:UInt64 .. 64:UInt64) {
         if (lower >= upper) return no_node();
-        middle <- lower + (upper - lower) / 2u64;
+        middle <- lower + (upper - lower) / 2:UInt64;
         byte <- syntax_first(nodes, result.used, middle);
         if (byte == first) return middle;
-        if (byte < first) { (lower <- middle + 1u64):void; } else { (upper <- middle):void; };
+        if (byte < first) { (lower <- middle + 1:UInt64):void; } else { (upper <- middle):void; };
     };
     return no_node()
 }
@@ -415,7 +415,7 @@ func recovery_boundary(source:const SourceBytes in S, tokens:const Tokens in T,
             (punct_pair_at(source, tokens, at, past, LESS_THAN, MINUS) || in_word(source,
                 tokens[at]))) return at;
         closing <- closing_token(tokens, at, past);
-        at <- if (closing == no_node()) { at + 1u64 } else { closing + 1u64 }
+        at <- if (closing == no_node()) { at + 1:UInt64 } else { closing + 1:UInt64 }
     };
     return past
 }
@@ -430,7 +430,7 @@ export func recover_block_separator(source:const SourceBytes in S, tokens:const 
     val first <- tokens[result.next].first;
     val present <- lexical_report_at(nodes, result, first) != no_node();
     for (at in first_new .. result.used) {
-        if (parse_report_code(nodes, result.used, at) != 0u8 && syntax_first(nodes, result.used, at) == first) {
+        if (parse_report_code(nodes, result.used, at) != 0:UInt8 && syntax_first(nodes, result.used, at) == first) {
             (present <- true):void
         }
     };
@@ -445,7 +445,7 @@ export func recover_block_separator(source:const SourceBytes in S, tokens:const 
 export func recover_syntax_until(tokens:const Tokens in T, nodes:ExprNodes in A, result:ParseResult in R,
                                  start:UInt64, boundary:UInt64, past:UInt64, role:SyntaxRole) -> bool
     where {const owner T, owner A, owner R} {
-    if (result.exhausted || result.diagnostic == 0u8 || start > boundary || boundary > past || past >= len(tokens))
+    if (result.exhausted || result.diagnostic == 0:UInt8 || start > boundary || boundary > past || past >= len(tokens))
         return false;
     val failure <- past;
     if (result.next < past) { (failure <- result.next):void; };
@@ -456,7 +456,7 @@ export func recover_syntax_until(tokens:const Tokens in T, nodes:ExprNodes in A,
         if (report == no_node()) return false
     };
     result.next <- boundary;
-    result.diagnostic <- 0u8;
+    result.diagnostic <- 0:UInt8;
     append_syntax_node(nodes, result, tokens[start].first, tokens[result.next].first,
                        make ErrorReport { role <- role; report <- make NodeId { revision <- result.revision; index <- report } });
     return !result.exhausted
@@ -467,6 +467,6 @@ export func recover_syntax(source:const SourceBytes in S, tokens:const Tokens in
                            nodes:ExprNodes in A, result:ParseResult in R,
                            start:UInt64, past:UInt64, role:SyntaxRole) -> bool
     where {const owner S, const owner T, owner A, owner R} {
-    if (result.exhausted || result.diagnostic == 0u8 || start > past || past >= len(tokens)) return false;
+    if (result.exhausted || result.diagnostic == 0:UInt8 || start > past || past >= len(tokens)) return false;
     return recover_syntax_until(tokens, nodes, result, start, recovery_boundary(source, tokens, start, past, role), past, role)
 }

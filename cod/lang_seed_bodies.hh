@@ -4932,6 +4932,18 @@ class BodyExtraction {
           return join_bits_arms(expr, yes, no);
         }
         case Kind::integer: case Kind::real: return numeric_literal(expr);
+        case Kind::typed_expression: {
+          const auto type = annotation(*expr.annotation, expr.at);
+          expect(numeric(type), expr.at, "seed needs a numeric annotation in this type query");
+          const auto &input = ungrouped_expression(*expr.children.front());
+          if (input.kind == Kind::integer || input.kind == Kind::real) return numeric_literal(input, type);
+          const auto source = read(input);
+          if (source.type == Type::never) return abrupt_place();
+          expect(numeric(source.type), expr.at, "numeric conversion requires a numeric operand");
+          CheckedOperation result;
+          result.type = type;
+          return result;
+        }
         case Kind::boolean: {
           CheckedOperation result;
           result.type = Type::boolean;
@@ -6908,36 +6920,35 @@ class BodyExtraction {
 
     CheckedOperation assert_enum(const Expression &expr, const Type &type) {
       const auto &written = *expr.children.front();
+      const auto &name = expr.annotation->name;
       if (written.kind == Kind::name && !visible_local(written.text) && !visible_here_formal(written.text) &&
           !names().binds_other_than_enum_member(written.text) &&
           !names().enum_members.contains(written.text)) {
         if (const auto member = enum_member(declarations(), type, written.text))
           return checked_enum_literal(declarations(), *member);
-        fail(written.at, "unknown member '" + written.text + "' of enum '" + type.name + "'");
+        fail(written.at, "unknown member '" + written.text + "' of enum " +
+             enum_display_name(declarations(), type, name));
       }
       const auto &literal = ungrouped_expression(written);
-      const bool negative = literal.kind == Kind::unary && literal.text == "-" &&
-                            literal.children.front()->kind == Kind::integer;
-      if (negative || literal.kind == Kind::integer) {
-        bool minimum = false;
-        if (negative) {
-          confirm_intrinsic(literal, "-");
-          auto magnitude = std::string_view(literal.children.front()->text);
-          while (magnitude.starts_with('0')) magnitude.remove_prefix(1);
-          minimum = magnitude == "9223372036854775808";
-        }
-        if (const auto member = enum_literal_from_integer(declarations(), type, written, literal, negative, minimum))
-          return checked_enum_literal(declarations(), *member);
+      if (literal.kind == Kind::integer) {
+        const auto &domain = declarations().enums.at(type.identity);
+        const auto numeral = integer_numeral(literal.text);
+        const auto code = numeral ? integer_literal_bits(*numeral, domain.backing) : std::nullopt;
+        return checked_enum_literal(declarations(), enum_literal_from_code(declarations(), type, code, literal.at, name));
       }
       const auto &source = operand(expr, 0);
       if (supplies_enum_code(type, source.type)) {
+        const auto &value = body_.instance.operations.at(&literal);
+        if (value.scalar_literal)
+          return checked_enum_literal(declarations(),
+              enum_literal_from_code(declarations(), type, value.integer, written.at, name));
         CheckedOperation op;
         op.type = type;
         op.enum_decode = true;
         return op;
       }
       if (source.type != type && source.type != Type::never)
-        fail(expr.at, "type assertion cannot match enum '" + type.name + "'");
+        fail(expr.at, "type assertion cannot match enum " + enum_display_name(declarations(), type, name));
       auto op = source;
       if (op.type == Type::never && op.independent_bits_result) bind_bits_result(type, op);
       op.enum_assertion = true;
@@ -6948,6 +6959,18 @@ class BodyExtraction {
     CheckedOperation typed_expression(const Expression &expr) {
       const auto type = resolve_annotation(*expr.annotation, expr.at);
       if (type.kind == Type::enumeration) return assert_enum(expr, type);
+      if (numeric(type)) {
+        const auto &input = ungrouped_expression(*expr.children.front());
+        if (input.kind == Kind::integer || input.kind == Kind::real) return numeric_literal(input, type);
+        const auto &source = operand(expr, 0);
+        if (source.type == Type::never) return abrupt_place();
+        expect(numeric(source.type), expr.at, "numeric conversion requires a numeric operand");
+        CheckedOperation op;
+        op.type = type;
+        op.operand_type = source.type;
+        op.numeric_conversion = true;
+        return op;
+      }
       if (type == Type::void_type) {
         const auto &value = ungrouped_expression(*expr.children.front());
         if (implicit_scope_call(value)) call_full_scope(value);
@@ -6956,7 +6979,7 @@ class BodyExtraction {
         return {};
       }
       expect(type == Type::c_string, expr.at,
-             "seed supports enum, void and CString result assertions");
+             "seed supports numeric, enum, void and CString result assertions");
       return finish_c_string_assertion(expr, operand(expr, 0));
     }
 
@@ -8988,11 +9011,10 @@ class BodyExtraction {
 
     std::optional<std::uint64_t> range_literal(const Expression &written) const {
       const auto &site = ungrouped_expression(written);
-      if (site.kind == Kind::integer) return body_.instance.operations.at(&site).integer;
-      if (site.kind != Kind::unary || site.text != "-") return {};
       const auto &operation = body_.instance.operations.at(&site);
+      if (operation.scalar_literal && integral(operation.type)) return operation.integer;
+      if (site.kind != Kind::unary || site.text != "-") return {};
       if (operation.builtin != BuiltinOperation::unary || operation.type != Type::integer) return {};
-      if (operation.minimum_literal) return std::uint64_t{1} << 63;
       const auto &operand = ungrouped_expression(*site.children.front());
       if (operand.kind == Kind::integer) return std::uint64_t{0} - body_.instance.operations.at(&operand).integer;
       return {};
@@ -9584,7 +9606,7 @@ class BodyExtraction {
       case Kind::binary:
         return short_circuit(expr);
       case Kind::typed_expression:
-        return expr.annotation && *expr.annotation == Type::void_type;
+        return op.scalar_literal || (expr.annotation && *expr.annotation == Type::void_type);
       case Kind::effect: case Kind::procedure_effect:
         return op.installs_handler || (op.symbol && scalar_type(*declarations().symbols.at(*op.symbol).type));
       default:
@@ -9595,6 +9617,11 @@ class BodyExtraction {
     void observe_replay_completion(const Expression &expr, const CheckedOperation &op, bool prepared_defer,
                                    OperandUse use) {
       if (!replay_departures_) return;
+      if (op.numeric_conversion) {
+        if (integral(op.type) && !transfers_value(op.operand_type, op.type))
+          record_exception_departure(ExceptionCategory::inexact);
+        return;
+      }
       if (op.native_acquisition) {
         if (op.type == Type::never) return;
         record_replay_departure({ReplayCompletion::fatal}, replay_paths_);
@@ -9674,7 +9701,7 @@ class BodyExtraction {
           })) return;
       if (op.builtin == BuiltinOperation::unary || op.builtin == BuiltinOperation::binary) {
         const auto &name = op.builtin_name;
-        if (op.type != Type::never && !floating(op.operand_type) && !op.minimum_literal &&
+        if (op.type != Type::never && !floating(op.operand_type) &&
             ((op.builtin == BuiltinOperation::unary && name == "-") ||
              (op.builtin == BuiltinOperation::binary &&
               (name == "+" || name == "-" || name == "*" || name == "/" || name == "%"))))
