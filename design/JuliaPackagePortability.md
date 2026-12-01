@@ -6,7 +6,7 @@ An agent porting a one-sample t-test should be able to recognize the sample, com
 
 ## Design authority
 
-At r10 `Series` is part of CoD's general container-interface design as a nominal abstract type under [H-606](../CHANGELOG.md#h-series-container-interface-20261201). Julia arrays and views can explicitly conform to that shared declaration; Matrix and Tensor remain `julia.cod` library facilities. The prior plotting integration workload continues.
+At r10 `series` is part of CoD's general container-interface design as a nominal abstract type under [H-606](../CHANGELOG.md#h-series-container-interface-20261201). Julia arrays and views can explicitly conform to that shared declaration; Matrix and Tensor remain `julia.cod` library facilities. The prior plotting integration workload continues.
 
 At r9 the project user selected the same abstract `series` for plotting columns and `julia.cod` arrays. A one-dimensional array or an explicitly selected matrix slice supplies a logical column to `ColumnarDataSource`. P-804 connects this requirement to the native plotting study. The r8 numerical and array contracts and the two original port workloads continue. The r7 schedule still governs detailed array and operator declarations. [User decision](../CHANGELOG.md#h-plot-series-and-gpu-regions-20261130) · [Registry](DesignAuthorityRegistry.md#d-julia-pkg-research)
 
