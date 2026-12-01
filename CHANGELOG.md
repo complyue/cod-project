@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-01 — Permit multiple abstract parents
+
+<a id="h-multiple-abstract-parents-20261201"></a>
+**H-605 — MULTIPLE ABSTRACT PARENTS.** The project user confirms that an abstract type may inherit from multiple abstract parent types through nominal `<:` relationships. Each parent contributes its inherited abstract-method obligations and applicable method families under the existing visibility, conformance and unique-best dispatch rules. This is abstract-type inheritance only: it adds no concrete storage/layout inheritance and does not alter explicit concrete-data conformance. P-187 carries the decision into the existing unique-best dispatch rule. The exact multi-parent declaration spelling and compiler implementation remain D-07 work. [Decision reviewed in PR #101](https://github.com/complyue/cod-project/pull/101)
+
+## 2026-12-01 — Make Series a CoD container abstract type
+
+<a id="h-series-container-interface-20261201"></a>
+**H-606 — SERIES CONTAINER INTERFACE.** The project user confirms `series` as a CoD abstract type in the general container-interface design, alongside the builtin collection planning. It is not a builtin collection itself. Concrete CoD collection types and `julia.cod` arrays/views may explicitly conform when they provide the Series semantics. CoD's builtin array remains one-dimensional; Matrix and Tensor remain library-level facilities, with the Julia package supplying those forms. No Tuple collection is added by this decision. The exact Series method set remains a library/interface design task; plotting’s `ColumnarDataSource` and Julia array adapters both use D-30’s shared `series` declaration. [Decision reviewed in PR #101](https://github.com/complyue/cod-project/pull/101)
+
 ## 2026-11-30 — Size booter interface staging from bound declarations
 
 <a id="k-booter-source-interface-extent-20261130"></a>
@@ -115,6 +125,16 @@ On the 512-export, 32,209-byte dense control, the seed-linked compiler peaks at 
 
 <a id="k-booter-object-lexical-handle-capture-20261130"></a>
 **K-BOOTER-OBJECT-LEXICAL-HANDLE-CAPTURE-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/0b8c592ff5258c6201b7ead16f650aba7832f113) lowers the direct lexical procedure profile used by `ObjectCompiler.write_object` for `report_failure`. Each call supplies the existing handle pair from the defining activation after written argument preparation. The linked recursive control observes 17, 29 and 17 and returns 172917. Its failing later argument never reaches the native operation. Both source commands accept the control. A capture of an unsupported local scalar keeps the preceding object intact. Full self-object emission still needs the object writer's native array and remaining call profiles. [Lexical helper](applications/cod-booter/docs/ModuleGraph.md#checking-the-object-writers-lexical-helper)
+
+## 2026-11-30 — Share plotting series with Julia arrays and own GPU data per figure
+
+<a id="h-plot-series-and-gpu-regions-20261130"></a>
+**H-PLOT-SERIES-AND-GPU-REGIONS-20261130.** In the CoD project conversation on 2026-11-30 the project user stated “BUI.cod不需要忠于原BUI渲染语义，Bokeh.js 的WebGL渲染效果是目标，也不需要忠于原始语义” and specified “定义 abstract series 接口代表column，以及相应的 ColumnarDataSource 抽象，每张图可以转换为 own region 承载的 GPU 数组，随着图的释放一起释放；julia.cod 数组实现同样的 series 接口”. The user selected CoD's DCG for the data model. [Plotting r2](design/BUIAndBokehPortability.md) and [Julia r9](design/JuliaPackagePortability.md#julia-arrays-as-plotting-series) apply this to shared columns, native rendering and per-figure disposal. The [initial study](https://github.com/complyue/cod-project/blob/f181d97bb5c9400e86d10e5e2239386891ff1ec8/design/BUIAndBokehPortability.md) had left the common Julia interface optional. The numerical workloads continue. Method signatures, package placement and graphics implementation remain open. [Registry](design/DesignAuthorityRegistry.md#d-bui-bokeh-research), P-802–P-804.
+
+## 2026-11-30 — Investigate BUI and Bokeh rendering alongside julia.cod
+
+<a id="h-bui-bokeh-research-20261130"></a>
+**H-BUI-BOKEH-RESEARCH-20261130.** In the CoD project conversation on 2026-11-30 the project user requested “将 [https://github.com/ppmpreetham/BUI](https://github.com/ppmpreetham/BUI) 移植为 BUI.cod，基于它，再移植纯CoD实现的 Bokeh.cod，其WebGL渲染能力移植到BUI上” as a feasibility study alongside the [existing Julia WIP](https://github.com/complyue/cod-project/blob/495e28619bf10e90a2bd8352ec7b99f5307b2626/design/JuliaPackagePortability.md). The [new study](design/BUIAndBokehPortability.md) records source findings, BUI-only native probes and candidate CoD workloads. The commission establishes the research goal. Implementation, a public API, GPU support per target and Bokeh compatibility remain open. [Registry scope](design/DesignAuthorityRegistry.md#d-bui-bokeh-research), P-802/P-803.
 
 ## 2026-11-30 — Activate eligible entry procedure families from default TLS
 

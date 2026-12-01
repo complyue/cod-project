@@ -244,6 +244,16 @@ Julia 兼容模块归独立的 `julia.cod` 仓库维护，使用者按需引入�
 
 用一个单样本 t 检验打通 CoD 调用 Rmath 的浮点结果，再让另一个智能体移植按列计算的距离矩阵，观察数组 API 还需要多少适配和人工纠正。对于 Julia 和 CoD 都用得上的操作，优先研究在 CoD 本身采用一致语义。首例是显式 `x : f64`：用不能精确表示的整数区分舍入结果，并单独决定精度警告。矩阵按列遍历、视图写回和底层存储的实际 owner 则决定数组包能复用到什么程度。[预研 WIP 与对照用例](../design/JuliaPackagePortability.md) · [现有数值转换契约](../design/ScalarUnitsAndIndexTypes.md#explicit-numeric-conversion-and-loss-warnings)
 
+`julia.cod` 数组实现绘图库使用的同一个抽象 `series`。一个向量或明确选取的矩阵切片都能作为类型化的一列交给绘图包。具体数组操作的拼写沿用原讨论安排。[Julia 数组作为绘图列](../design/JuliaPackagePortability.md#julia-arrays-as-plotting-series)
+
+<a id="bui-bokeh-portability"></a>
+
+## 10. 将 BUI 和 Bokeh 的 WebGL 绘制能力移植到 CoD
+
+以 BokehJS WebGL 的可见效果为绘图目标。BUI.cod 可以调整或替换原 BUI 的绘制操作，纯 CoD 的 Bokeh.cod 可按 CoD 的 DCG 组织数据与交互。`series` 是 CoD 通用 container interface 中的 abstract type，不是绘图包专属协议；`ColumnarDataSource` 则是绘图层按名提供列并描述它们对应数据行的抽象。普通 CoD collections 和 `julia.cod` 数组/视图在满足语义时显式实现同一个 `series`。CoD builtin array 仍只有一维，Matrix/Tensor 留给 `julia.cod`。[预研与接口边界](../design/BUIAndBokehPortability.md#shared-series-and-columnar-data-sources)
+
+两张图可以共享同一列，各自在自己的 `own region` 中物化所需的 GPU 数组。用步长为 2 的 Julia 行视图画两张图，选中值 21，再关闭左图。左图的 GPU 数组随图释放，右图仍能重绘，原矩阵仍能读出 21。半透明折线接头的对照用于检验视觉效果，具体混合算法由实现选择。[两图用例与资源归属](../design/BUIAndBokehPortability.md#a-julia-view-used-by-two-figures)
+
 ## 生产阶段的包管理
 
 生产包中的 C、C++ 和目标汇编（`.s`、`.S`）由 `cod` 或 `cfe` 使用 [`codup` 配套工具链](../applications/cod-booter/docs/CompilerPipeline.md#codup-toolchain-for-native-packages)构建。宿主工具随版本安装，交叉目标可另装对应的 [sysroot 和运行库](../applications/cod-booter/docs/CompilerPipeline.md#host-tools-and-target-sysroots)。包管理留给未来的 `e-wrks/cod`。重启讨论时，从一个需要获取、选择版本和复现依赖的实际项目出发。旧 `codp` 的命令和 YAML 格式仅作历史参考。当前 seed 与 booter 使用[手工准备的项目目录](../design/CodProjectStructureAndPkgMgmt.md#directory-layout)。

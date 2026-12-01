@@ -1,8 +1,10 @@
 # Collections and builtin containers
 
-Design revision 26 · 2026-11-30 · Source design draft
+Design revision 27 · 2026-12-01 · Source design draft
 
 ## Design authority
+
+At r27 [Series as a container abstraction](#series-as-a-container-abstraction) applies the user's [H-606 decision](../CHANGELOG.md#h-series-container-interface-20261201). `series` is a CoD abstract type, not a builtin collection; concrete collections conform where appropriate. The one-dimensional builtin array boundary and library-defined higher-dimensional arrays continue.
 
 At r26 the [map key decision](../CHANGELOG.md#h-interned-map-keys-20261130) specifies key storage, access and insertion order under [D-30-MAP-KEYS](DesignAuthorityRegistry.md#d-30-map-keys). The r25 item, lookup and reuse guarantees continue.
 
@@ -288,3 +290,11 @@ For a batch containing A, B and C, a body that inspects A and breaks leaves B an
 Trace releases while draining three distinct owners. After the first body continues, the producer must observe zero releases of A between handoffs. On entry to the second body, A has been released once and B is live. Check exhaustion after the last member and failure before the second overwrite. Check early exit after A by break, outward return and throwing an independent exception. In each early-exit case B and C stay in order and loop cleanup releases A once. Throwing A itself must deliver that same live owner to the handler.
 
 For an empty sequence, visit and drain make zero handoffs. For a three-element indexed sequence, taking the middle element delivers it once and leaves the first and last in order. Cover an invalid checked index, a throwing observer, and early exit after one draining handoff. In the owning instance, verify that a readonly collection supports observation, that a removed member survives disposal of the batch, and that sibling regions and the body failure remain live while the batch retains them. For members A, B and C from three distinct owners, take B, then visit A and C with the same callback body. C is now at the former index of B and the callback must read C under its own owner. On batch disposal A and C are released exactly once, and the holder of B retains responsibility for its later release. The aggregate’s internal holder array is a dedicated builtin. Ordinary regional user data remains subject to its existing element and relocatability restrictions, including the exclusion of callable views. Existing subscript read/write methods continue to have their declared result and access modes. [Logical indexed transfer](RegionalOwnership.md#logical-indexed-transfer)
+
+## Series as a container abstraction
+
+`series` is a CoD abstract type in the general container-interface vocabulary. It is not a new builtin collection and does not require every collection to conform. A concrete collection conforms explicitly when its semantics provide a typed logical sequence suitable for `series` operations. The exact method set and any specialized bulk-access operations remain to be designed against real consumers.
+
+The CoD builtin array remains one-dimensional. CoD collection implementations can conform to `series` where appropriate; `julia.cod` can make its arrays and views conform, including a strided view of a matrix row. Matrix and Tensor remain library-level abstractions supplied by `julia.cod`, not CoD builtin collection types. Tuple is not added to the container inventory by this decision.
+
+Plotting's `ColumnarDataSource` consumes the shared `series` abstraction to resolve named columns and relate their logical positions to source rows. That plotting-specific structure does not define the general container interface. [BUI/Bokeh shared series design](BUIAndBokehPortability.md#shared-series-and-columnar-data-sources) · [Julia arrays as plotting series](JuliaPackagePortability.md#julia-arrays-as-plotting-series) · [Abstract type semantics](DomainLanguageDesign.md#abstract-types-and-data-declarations)
