@@ -1,8 +1,10 @@
 # Module worlds and flat TLS bindings
 
-Design revision: 109 · Recorded: 2026-12-01 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
+Design revision: 110 · Recorded: 2026-12-01 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
 
 ## Design authority
+
+Revision 110 extends the [ordinary `os` exports](#host-environment-and-paths) under [D-15-ENTRY](DesignAuthorityRegistry.md#d-15-entry). It distinguishes the running image, the launcher and the selected source entry, and gives environmental queries ordinary text ownership and failure behavior. The r109 startup and shutdown contracts continue. [User decision](../CHANGELOG.md#h-host-environment-and-paths-20261201)
 
 Revision 109 defines [ordinary hosted module interfaces](#command-body-and-host-modules) under [D-15-ENTRY](DesignAuthorityRegistry.md#d-15-entry). It supersedes the symbolic host exit and delegation of r106–108. The top-level command body, initialization sequence for CoD modules, module shutdown and [bottom result](CallableResultInference.md#the-bottom-result) continue. [Project user’s interface and cleanup decision](../CHANGELOG.md#h-ordinary-host-modules-20261201)
 
@@ -821,7 +823,38 @@ proc require_operand() -> void {
 
 The ordinary OS procedure `exit(ec:Int32) -> ⊥` calls C `exit` directly and delivers the status according to the host C implementation. If a dependency has registered `defer { flush_report() }`, normal command completion runs it in the application-wide [reverse registration order](#cross-module-shutdown-order). An explicit `exit(64)` terminates the hosting OS process without unwinding CoD frames or draining pending CoD module defers. A worker calling that procedure exits its hosting OS process too. C native components keep their C `atexit` facility. CoD code registers application shutdown actions with module `defer { ... }`. [C exit](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3220.pdf#page=381)
 
-The separate current-`go` termination interface and the identity of the executable path during a cached launch remain open. The [bottom result](CallableResultInference.md#the-bottom-result) describes the absence of normal return for an intrinsic callable. The callable’s own contract specifies its cleanup behavior.
+The separate current-`go` termination interface remains open. The [bottom result](CallableResultInference.md#the-bottom-result) describes the absence of normal return for an intrinsic callable. The callable’s own contract specifies its cleanup behavior.
+
+### Host environment and paths
+
+A module can use `using "os" { argv, executable, launcher_executable, entry_module_path, entry_module_dir, project_root }` in a dependency initializer as well as in the command body. These readonly exports describe the launch. Each readonly path is canonical and absolute when supplied. Its recorded spelling stays available throughout the invocation. A later change of working directory, rename or unlink leaves the recorded value intact.
+
+| Readonly export | What it identifies |
+| --- | --- |
+| `executable` | The executable image of the running OS process. When `cod` starts a separately compiled cached binary, this is the path to that binary. |
+| `launcher_executable` | The CoD launcher that started this execution. The launcher can supply its own canonical path across the launch. Direct execution of an installed command has no CoD launcher. |
+| `entry_module_path` | The selected CoD entry source file, including the `__main__.cod` basename for a namespace entry. The selector supplies this location even when it is several directories below the project root. |
+| `entry_module_dir` | The directory containing that same file. It lets a source-run tool locate a file beside its entry module from any working directory. |
+| `entry_namespace` | The logical namespace selected for a command, such as `tools/report`. A compiled command can carry this name even on a host without its source tree. |
+| `launch_dir` | The working directory at application launch. This gives relative launch arguments a stable base if the program later changes its working directory. |
+| `project_root` | The resolved project source root for this invocation, as selected by the toolchain. Nested command namespaces in one project can share this root and have different entry directories. |
+
+For example, running a project’s `tools/report` command from `/tmp` can give `entry_module_path` as `/work/acme/tools/report/__main__.cod`, `entry_module_dir` as `/work/acme/tools/report`, and `project_root` as `/work/acme`. In a cached run the two executable paths identify the cached program and its `cod` launcher respectively. `argv[0]` still preserves the invocation spelling actually supplied. When a deployment supplies a recorded source location, it describes the selected input even if the source has since been removed. A source-free or embedded launch can report unavailable locations. The host reports an absent launcher or source location explicitly. Guessing from `argv[0]`, the parent process, the executable’s directory or the working directory would identify a different object.
+
+The same module provides ordinary queries for process and filesystem state.
+
+| Operation | Result |
+| --- | --- |
+| `getenv(name)` | Reads the named process environment variable. An unset name returns absence. A present empty value returns an empty string. A successful text result stays valid in its owner if native code subsequently replaces the environment value. |
+| `pwd()` | Returns the current absolute working directory at the time of the call. Reading the OS directory also works when the environment variable `PWD` is missing or stale. |
+| `realpath(path)` | Resolves an existing path to its canonical absolute spelling, including relative components and symbolic links under the host’s rules. A missing or inaccessible target reports lookup failure. |
+| `path_kind(path)` | Queries the target of a path and distinguishes a regular file, directory, other kind and missing target. A failed inspection such as denied access reports an error. |
+| `home_dir()`, `temp_dir()` | Report the current user’s home directory and the host’s selected temporary directory, respectively, when available. The result is a directory location. Creating a temporary file or checking write access is a separate operation. |
+| `getpid()` | Returns the hosting OS process ID. CoD workers in the same OS process observe the same ID. |
+
+Apply the existing [OS path contract](Utf8Strings.md#operating-system-paths) and [text borrowing rules](Utf8Strings.md#source-text). A successful text read yields immutable, owner-valid text. Use stable host backing or take a snapshot while it is valid. An environment value requested as text must satisfy the ordinary UTF-8 text boundary. Report an actual query failure separately from a successful empty value or an absent variable. These exports are available before any ordinary module initializer. Each query reads the host state when called.
+
+For acceptance, launch a command through a symlink from an unrelated working directory and compare `argv[0]`, both executable paths, the nested entry source and the project root. Repeat by starting an installed command directly. Read a missing, an empty and a nonempty environment variable, retain the last result across a subsequent native update, and change the working directory between two calls to `pwd()` while `launch_dir` retains its initial value. The booter already has distinct native consumers for [locating its toolchain](../applications/cod-booter/native/toolchain_path.h) and [canonicalizing an input path](../applications/cod-booter/native/path_provider.c).
 
 ## Module dependency cycles and initialization
 
