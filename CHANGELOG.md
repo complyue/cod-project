@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Translate fixed bottom-result calls in the seed
+
+<a id="k-seed-explicit-bottom-result-20261201"></a>
+**K-SEED-EXPLICIT-BOTTOM-RESULT-20261201.** [The seed change](https://github.com/complyue/cod-project/commit/691944c4b29c02c0e0b6ddcc0360b3f8976c07cd) reads `-> ⊥` for fixed ordinary CoD callables and fixed symbolic procedure contracts. An entered call has no normal successor and still carries failures through the ordinary cleanup and catch routes. Direct deferred calls register after successful preparation and enter at drain. The private outcome and generated C interfaces retain their existing conventions.
+
+The linked probe covers a renamed import, a recursive function, pre-entry failure, deferred invocation and handler restoration through `behave` and `perform`. Fallthrough, bare and valued returns, catch fallthrough and a return from `finally` that replaces a pending throw reject with prior LLVM and provider files intact. The booter reader, source checks and object path for `⊥`, the hosted OS integration and seed returns that are canceled by cleanup remain open.
+
+The specialized build reproduces the previous booter executable byte for byte. Both the seed-built and self-built booter check the full source tree, emit the same C provider files as the previous checkpoint and reproduce self-object SHA-256 `85800d2e86107f9739db22146affa9b1c220b23edd95e18a9b92a26f5fb520a0`.
+
 ## 2026-12-01 — Expose semantic checking and object lowering as namespaces
 
 <a id="k-booter-phase-namespaces-20261201"></a>
