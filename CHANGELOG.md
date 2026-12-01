@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Plan catch tags from checked exception headers
+
+<a id="k-booter-catch-category-20261130"></a>
+**K-BOOTER-CATCH-CATEGORY-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/9552035e70ebc7abd7c40f5f420a9fdebac88199) records exception field eligibility when staging the nominal schema. A typed catch reads its checked header and graph-relative category. Raised objects, native acquisition failures and payload reads still use the checked physical layout. Linked controls catch the renamed imported type after an independently named type, print 41 without a projection and 53 with a mixed-width payload projection, and retain the old object on a signed-field profile rejection. The real PathOwner reports 19 and one release on success. An injected native constructor failure reaches the renamed handler with 37 and no handle release. The default seed and all three full booter commands succeed, with both full C provider files identical.
+
 ## 2026-11-30 — Share scalar capture words within an ordinary here outline
 
 <a id="k-booter-here-capture-words-20261130"></a>
