@@ -996,6 +996,10 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
   if (!current || LLVMGetBasicBlockTerminator(current)) return false;
 
   switch (command.opcode) {
+    case COD_LLVM_UNREACHABLE:
+      if (a || b || c || d) return false;
+      LLVMBuildUnreachable(builder);
+      return true;
     case COD_LLVM_JUMP:
       if (!cod_llvm_local_block(state, a)) return false;
       LLVMBuildBr(builder, state->blocks[a]);

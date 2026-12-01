@@ -209,7 +209,7 @@ func retain_completion_rejection(nodes:const ExprNodes in N, recovery:Completion
     recovery[at].diagnostic <- code;
     recovery[body].unavailable <- true;
     state.outstanding <- state.outstanding || recovery[body].deferred_checks ||
-        !terminal_completion_check(nodes, at, body, used, revision);
+        (code != bottom_may_complete() && !terminal_completion_check(nodes, at, body, used, revision));
     state.remaining <- state.remaining - 1:UInt64;
     (state.findings <- state.findings + 1:UInt64):void
 }
@@ -235,6 +235,7 @@ func unproved_nonnull_binding() -> UInt8 { return 16:UInt8; }
 export func unsupported_case_transfer() -> UInt8 { return 18:UInt8; }
 func unproved_byte_completion() -> UInt8 { return 20:UInt8; }
 func unproved_numeric_fault_route() -> UInt8 { return 21:UInt8; }
+func bottom_may_complete() -> UInt8 { return 22:UInt8 }
 
 func initialize_site(sites:CompletionSites in X, at:UInt64) -> void where {owner X} {
     sites[at].event <- 0:UInt8;
@@ -708,6 +709,20 @@ func completion_body(nodes:const ExprNodes in N, definition:UInt64, revision:UIn
     return handler.body
 }
 
+func bottom_body(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    definition:UInt64, revision:UInt64, used:UInt64) -> UInt64 where {const owner N, const owner F} {
+    if (facts[definition].kind == never_result()) {
+        ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+        val form <- inspect_callable(nodes, revision, used, definition, callable);
+        if (form == ModuleCallable || form == LexicalCallable) return callable.body;
+        return no_node()
+    };
+    ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
+    if (inspect_scoped_procedure(nodes, revision, used, definition, handler) &&
+        facts[handler.head].kind == never_result()) return handler.body;
+    return no_node()
+}
+
 export func can_miss_return(nodes:const ExprNodes in N, facts:const OperandFacts in F,
                             sites:const CompletionSites in X, definition:UInt64, revision:UInt64, used:UInt64) -> bool
     where {const owner N, const owner F, const owner X} {
@@ -1134,7 +1149,11 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             if (failure.checked) { 1:UInt8 } else { 0:UInt8 }, used, revision)
     };
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
-    if (inspect_invocation(nodes, revision, used, at, call) == OrdinaryInvocation) {
+    val invocation <- inspect_invocation(nodes, revision, used, at, call);
+    if ((invocation == OrdinaryInvocation || invocation == EffectfulInvocation) && facts[at].kind == never_result()) {
+        (sites[at].can_continue <- 0:UInt8):void
+    };
+    if (invocation == OrdinaryInvocation) {
         if (has_object_native_call(views, at)) {
             if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8 ||
                 (sites[at].supplied_body != no_node() && facts[at].loans_local_handle))
@@ -2156,6 +2175,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
     val delayed_calls <- state.delayed_calls;
     val definition <- no_node();
     val reader_result <- 0:UInt8;
+    val bottom <- no_node();
     val callee <- no_node();
     for (at in first .. tree.used) {
         if (!names[at].object_body_deferred && needs_body_check(demand, at) &&
@@ -2176,6 +2196,12 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
                 if (at < intrinsic (len)(demand) && demand[at].slot_body) { (slot_bodies <- true):void };
                 report.diagnostic <- check_event(
                     nodes, names, links, facts, views, demand, constructions, sites, at, tree.used, tree.revision, text);
+                if (report.diagnostic == 0:UInt8) {
+                    bottom <- bottom_body(nodes, facts, at, tree.revision, tree.used);
+                    if (bottom != no_node() && can_continue(sites, bottom)) {
+                        (report.diagnostic <- bottom_may_complete()):void
+                    };
+                };
                 if (report.diagnostic == 0:UInt8) {
                     report.diagnostic <- record_array_read_completion(nodes, names, links, facts, views,
                         demand, sites, at, tree.used, tree.revision)

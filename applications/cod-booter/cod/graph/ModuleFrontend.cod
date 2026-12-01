@@ -58,7 +58,7 @@ using "./ModuleExports.cod" {
 };
 using "./../semantics/NameResolution.cod" {
     protected_symbol_name, unsupported_procedure_symbol, unsupported_scoped_procedure,
-    builtin_void, native_scalar, expected_type_binding, procedure_symbol_binding,
+    builtin_void, builtin_bottom, native_scalar, expected_type_binding, procedure_symbol_binding,
     NameBindings, NameWork, NameResolutionResult, unsupported_module_declaration,
     unsupported_ordinary_construction, unsupported_generic_type, unsupported_pointer_result,
     unsupported_generic_constructor, unsupported_generic_export, generic_product_binding, product_application_binding,
@@ -413,7 +413,7 @@ func check_procedure_type(nodes:const ExprNodes in N, bindings:const NameBinding
     val kind <- bindings[type.name].kind;
     if (type.mode == ValueFormal || type.mode == ExplicitValueFormal) {
         if (native_scalar(kind)) return true;
-        if (kind == builtin_void()) {
+        if (kind == builtin_void() || kind == builtin_bottom()) {
             if (output && type.mode == ValueFormal && !type.readonly) return true;
             binding_diagnostic(nodes, result, module_binding_failed(), expected_type_binding(), type.name);
             return false

@@ -104,7 +104,7 @@ using "./HereObjectPlan.cod" {
         HereWrappedLaunch, HereCaptureUse },
 };
 using "./../semantics/OperandChecking.cod" {
-    OperandFacts, scalar_kind, scalar_u8, scalar_u32, scalar_u64, void_result, product_kind,
+    OperandFacts, scalar_kind, scalar_u8, scalar_u32, scalar_u64, void_result, never_result, product_kind,
     immutable_text_kind, has_value_tail, independent_value, local_place,
     nullable_ptr, borrowed_ref, source_handle_loan, source_builder_loan, owned_region_value,
     unreachable_case_item, misses_case_arm, tests_case_arm, case_guard_passes, case_guard_declines, case_guard_tests,
@@ -142,7 +142,7 @@ using "./NativeCommands.cod" {
     acquire_exception, exception_root, store_exception_field, load_exception_field, move_exception, release_exception,
     pending_exception_owner, call_exception_owner, exception_name, native_argument, native_call, invalid_native_category,
     native_construct, native_destroy, native_failure_payload, advance_bytes, load_byte, store_byte, native_here_call,
-    native_entry, native_entry_parameter,
+    native_entry, native_entry_parameter, unreachable_block,
 };
 
 data ObjectNativeSite =
@@ -1372,7 +1372,15 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         sum_call_words(state, at));
     if (symbolic) return;
     propagate_invocation_failure(code, plan, state, slot(at), no_node());
+    if (facts[at].kind == never_result()) { close_bottom_call(code, plan, state); return };
     if (result_area != no_node()) { emit(code, plan, copy_word(), slot(at), result_area) };
+}
+
+# The private outcome still carries failures from a bottom call.
+func close_bottom_call(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R) -> void
+    where {owner C, owner P, owner R} {
+    emit(code, plan, unreachable_block(), 0:UInt64, 0:UInt64);
+    (state.live <- false):void
 }
 
 func propagate_invocation_failure(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -3598,6 +3606,7 @@ func lower_scoped_behave(nodes:const ExprNodes in N, names:const NameBindings in
         if (argument == no_node()) {
             command(code, plan, invoke_function(), plan.function_base + handler, slot(at), call_category(), call_site());
             propagate_invocation_failure(code, plan, state, slot(at), no_node());
+            if (facts[at].kind == never_result()) { close_bottom_call(code, plan, state) };
             return
         };
         emit(code, plan, pass_argument(), slot(argument), 0:UInt64);
@@ -4523,7 +4532,8 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
     };
     val body <- callable.body;
     val can_complete <- program || can_continue(sites, body);
-    val check_return <- !program && can_miss_return(nodes, facts, sites, scope, tree.revision, tree.used);
+    val check_return <- !program && result_kind != never_result() &&
+        can_miss_return(nodes, facts, sites, scope, tree.revision, tree.used);
     val entry <- new_block(plan);
     val cleanup <- new_block(plan);
     val returned <- if (check_return) { new_block(plan) } else { cleanup };

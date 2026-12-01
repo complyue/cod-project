@@ -1,7 +1,7 @@
 using "./../graph/ModuleExportStorage.cod" ExportRow;
 using "./NameResolution.cod" TypeAssertionSelection { ConstantNumericAssertion };
 using "./NameResolution.cod" owned_region_binding;
-using "./NameResolution.cod" { brand_type, numeric_brand_type };
+using "./NameResolution.cod" { brand_type, numeric_brand_type, builtin_bottom };
 using "./../syntax/ParserStorage.cod" BindingSyntax { InvalidBindingSyntax };
 using "./../graph/ModuleExportStorage.cod" SourceWriter;
 using "./../graph/ModuleExportStorage.cod" SourceWriter { NoSourceWriter, ProductWriter, AggregateWriter, ParserWriter, ArrayInspector, WorkspaceWriter };
@@ -1486,7 +1486,8 @@ func declared_call_result(nodes:const ExprNodes in N, names:const NameBindings i
     val brand <- if (binding == callable_binding()) {
         selected_brand_kind(names, selected, clause.annotation)
     } else { 0:UInt8 };
-    if (brand == 0:UInt8 && !native_scalar(kind) && kind != builtin_void() && kind != enum_type()) return 0:UInt8;
+    if (brand == 0:UInt8 && !native_scalar(kind) && kind != builtin_void() && kind != enum_type() &&
+        !(binding == callable_binding() && kind == builtin_bottom())) return 0:UInt8;
     result_marker <- clause.annotation;
     return if (brand != 0:UInt8) { brand } else { kind }
 }
@@ -7065,6 +7066,8 @@ func stage_interface(nodes:const ExprNodes in N, names:const NameBindings in B,
         result_kind <- if (inferred_void) { builtin_void() } else {
             declared_call_result(nodes, names, work, selected, form, used, revision, result_marker)
         };
+        # The completed source/object callable publisher owns bottom results.
+        if (kind == callable_binding() && result_kind == builtin_bottom()) return count;
         if (source_array_reader && shape == ModuleCallable && result_kind == 0:UInt8) {
             result_marker <- local_sum_value_type(nodes, names, callable.signature, revision, used);
             if (result_marker != no_node()) { (result_kind <- sum_type()):void }

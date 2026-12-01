@@ -12,7 +12,7 @@ using "./../semantics/NameResolution.cod" {
     local_binding, formal_binding, loop_index, here_receiver_binding,
 };
 using "./../semantics/OperandChecking.cod" {
-    OperandFacts, scalar_kind, void_result, independent_value, local_place, borrowed_ref,
+    OperandFacts, scalar_kind, void_result, never_result, independent_value, local_place, borrowed_ref,
     source_array_loan, source_handle_loan, source_product_loan, product_kind,
 };
 using "./../semantics/CompletionChecking.cod" { CompletionSites, skipped_operand };
@@ -139,7 +139,7 @@ export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseR
             scope <- enclosing_callable(nodes, names, names[site].scope);
             if (scope >= used || local_callable.function_form || facts[site].omitted_result ||
                 inspect_callable(nodes, revision, used, scope, parent_procedure) != ModuleCallable ||
-                (!scalar_kind(facts[site].kind) && facts[site].kind != void_result()) ||
+                (!scalar_kind(facts[site].kind) && facts[site].kind != void_result() && facts[site].kind != never_result()) ||
                 facts[site].reception == borrowed_ref() ||
                 !signature_formals(nodes, revision, used, local_callable.signature, first)) return site;
             arity <- scalar_formal_count(links, facts, first, used);
@@ -156,7 +156,7 @@ export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseR
             arity <- scalar_formal_count(links, facts, first, used);
             result <- facts[handler.head].kind;
             if (identity >= used || scope >= used || arity == no_node() ||
-                (!scalar_kind(result) && result != void_result()) || rows[identity].installation != no_node()) return site;
+                (!scalar_kind(result) && result != void_result() && result != never_result()) || rows[identity].installation != no_node()) return site;
             rows[identity].installation <- site;
             rows[site].next_restore <- rows[scope].first_restore;
             rows[scope].first_restore <- site;

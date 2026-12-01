@@ -27,9 +27,18 @@ export func invalid_module_path_escape() -> UInt8 { return 12:UInt8; }
 export func reserved_fraction_operator() -> UInt8 { return 13:UInt8; }
 func invalid_double_colon() -> UInt8 { return 14:UInt8; }
 export func multiline_text() -> UInt8 { return 15:UInt8 }
+export func bottom_token() -> UInt8 { return 16:UInt8 }
 
 export func lexical_error(kind:UInt8) -> bool {
-    return kind >= unsupported_byte() && kind != multiline_text()
+    return kind >= unsupported_byte() && kind != multiline_text() && kind != bottom_token()
+}
+
+# U+22A5 is a single token. Other non-ASCII bytes keep ordinary lexer recovery.
+export func bottom_spelling(source:const SourceBytes in S, first:UInt64, past:UInt64) -> bool
+    where {const owner S} {
+    return first <= past && past <= len(source) && past - first == 3:UInt64 &&
+        source[first] == 226:UInt8 && source[first + 1:UInt64] == 138:UInt8 &&
+        source[first + 2:UInt64] == 165:UInt8
 }
 
 func word_is(source:const SourceBytes in S, token:const Token in T, spelling:const String in W)
@@ -610,6 +619,11 @@ export func scan_token(source:const SourceBytes in S, first:UInt64,
     if (byte == DOUBLE_QUOTE) { # '"'
         return quoted_text_end(source, start, past, token)
     } else {};
+    if (byte == 226:UInt8 && past - start >= 3:UInt64 && bottom_spelling(source, start, start + 3:UInt64)) {
+        token.kind <- bottom_token();
+        token.past <- start + 3:UInt64;
+        return
+    };
     if (symbolic_source_byte(byte)) {
         val end <- operator_past(source, start, past);
         token.past <- end;

@@ -139,7 +139,7 @@ using "./../semantics/OperandChecking.cod" IntegerConversion { NoIntegerCheck };
 using "./../semantics/OperandChecking.cod" OwnerRequirement { NoOwnerRequirement };
 using "./../semantics/OperandChecking.cod" {
     OperandFact, OperandFacts, OwnerEvidence, CallOwners, OperandCheckResult, ReturnRecovery, rejected_return_result, wrong_return_type,
-        prepare_imported_calls, ScopedTextOutcomes, ScopedTextOutcome, collect_text_outcomes, first_declared_failure, append_callable_interfaces, mark_literal_source_bodies, append_array_slot_interfaces,
+        prepare_imported_calls, ScopedTextOutcomes, ScopedTextOutcome, collect_text_outcomes, first_explicit_completion_contract, append_callable_interfaces, mark_literal_source_bodies, append_array_slot_interfaces,
     check_source_value_families, unproved_text_receiver,
 };
 using "./../semantics/CompletionChecking.cod" {
@@ -1788,7 +1788,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     ref constructions = make ExceptionConstructionFacts(
         if (constructed == no_node()) { 0:UInt64 } else { used }, make NoExceptionConstruction {});
     ref fields = make CaughtFieldUses(if (caught_field == no_node()) { 0:UInt64 } else { used }, make NoCaughtField {});
-    val declared <- first_declared_failure(nodes, used, revision);
+    val declared <- first_explicit_completion_contract(nodes, names, used, revision);
     val source_helper <- if (native) { no_node() } else {
         first_source_handle_callable(nodes, names, selected, work, used, revision)
     };

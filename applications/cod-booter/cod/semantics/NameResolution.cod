@@ -3,7 +3,7 @@ using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ExportRow, checked_ag
 using "./../syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
 using "./../SourceStorage.cod" SourceBytes;
 using "./../SourceAccess.cod" { len, same_bytes };
-using "./../syntax/Lexer.cod" operator_past;
+using "./../syntax/Lexer.cod" { operator_past, bottom_spelling };
 using "ASCII" ASCII {
     UPPER_C, UPPER_F, UPPER_I, UPPER_S, UPPER_U, LOWER_A, LOWER_B, LOWER_D, LOWER_G, LOWER_I,
     LOWER_L, LOWER_N, LOWER_O, LOWER_R, LOWER_T, LOWER_V, DIGIT_2, DIGIT_3, DIGIT_4, DIGIT_6, DIGIT_8
@@ -302,6 +302,7 @@ export func named_region_schema() -> UInt8 { return 47:UInt8; }
 export func owned_region_binding() -> UInt8 { return 48:UInt8; }
 export func numeric_brand_type() -> UInt8 { return 49:UInt8 }
 export func opaque_brand_type() -> UInt8 { return 50:UInt8 }
+export func builtin_bottom() -> UInt8 { return 51:UInt8 }
 export func brand_type(kind:UInt8) -> bool {
     return kind == numeric_brand_type() || kind == opaque_brand_type()
 }
@@ -781,6 +782,7 @@ func builtin_type_name(source:const SourceBytes in S, nodes:const ExprNodes in N
     val past <- spelling_end(source, nodes, name);
     if (first > past || past > len(source)) return 0:UInt8;
     val width <- past - first;
+    if (width == 3:UInt64 && bottom_spelling(source, first, past)) return builtin_bottom();
 
     if (width == 6:UInt64 || (width == 7:UInt64 && source[first] == UPPER_C)) {
         val start <- past - 6:UInt64;

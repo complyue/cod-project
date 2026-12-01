@@ -36,7 +36,8 @@ using "./../syntax/ParserStorage.cod" FormalMode {
     ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal, PlaceFormal, InitializingPlaceFormal,
 };
 using "./../syntax/ParserStorage.cod" SignatureSyntax {
-    SignatureHead, ScopedProcedureHead, ValueResultClause, BorrowedResultClause, OwningRegionResultClause, ThrowsSignatureClause
+    SignatureHead, ScopedProcedureHead, ValueResultClause, BorrowedResultClause, OwningRegionResultClause, ThrowsSignatureClause,
+    InvalidSignature, OtherSignatureSyntax,
 };
 using "./../syntax/ParserStorage.cod" DeclarationSyntax { NominalRecord, EnumTypeDeclaration };
 using "./../syntax/ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary, InvalidBinary };
@@ -113,7 +114,7 @@ using "./../syntax/ParserInput.cod" ParseResult;
 using "./NameResolution.cod" { c_operation, c_handle_type, handle_binding };
 using "./NameResolution.cod" {
     NameBindings, NameWork, enclosing_callable, builtin_u64, builtin_u32, builtin_i64,
-    builtin_void, builtin_bool, ordinary_selection, symbolic_selection, callable_binding, procedure_symbol_binding,
+    builtin_void, builtin_bottom, builtin_bool, ordinary_selection, symbolic_selection, callable_binding, procedure_symbol_binding,
     selected_scoped_handler,
     formal_binding, local_binding, loop_index, exception_binding, find_enum_member,
     record_type, find_record_field, has_exception_parent, builtin_string, builtin_c_string, builtin_u8, owner_binding,
@@ -385,6 +386,7 @@ export func expected_writable_place() -> UInt8 { return 7:UInt8; }
 export func unproved_nonnull_borrow() -> UInt8 { return 8:UInt8; }
 export func wrong_argument_count() -> UInt8 { return 9:UInt8; }
 export func wrong_return_type() -> UInt8 { return 10:UInt8; }
+func bottom_return_preparation() -> UInt8 { return 183:UInt8 }
 export func unproved_call_target() -> UInt8 { return 11:UInt8; }
 export func operand_storage_exhausted() -> UInt8 { return 12:UInt8; }
 export func invalid_operand_tree() -> UInt8 { return 13:UInt8; }
@@ -574,6 +576,12 @@ func require_matching_value_bits(nodes:const ExprNodes in N, facts:OperandFacts 
 func require_bits(nodes:const ExprNodes in N, facts:OperandFacts in F, operand:UInt64) -> UInt8
     where {const owner N, owner F} {
     return require_typed_bits(nodes, facts, operand, scalar_u64());
+}
+
+func declared_result_kind(binding:UInt8) -> UInt8 {
+    if (binding == builtin_void()) return void_result();
+    if (binding == builtin_bottom()) return never_result();
+    return declared_scalar(binding)
 }
 
 export func declared_scalar(binding:UInt8) -> UInt8 {
@@ -969,8 +977,8 @@ func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBinding
                     type_identity(names, selected, annotation), 0:UInt8);
                 (facts[definition].identity_module <- type_module(names, selected, annotation, 0:UInt64)):void
             } else {
-                if (names[annotation].kind == builtin_void()) {
-                    only_void(facts, definition);
+                if (names[annotation].kind == builtin_void() || names[annotation].kind == builtin_bottom()) {
+                    set_result(facts, definition, declared_result_kind(names[annotation].kind));
                 } else {
                     if (names[annotation].kind == ordinary_selection() &&
                         selected[names[annotation].declaration:AstRow].kind == enum_export()) {
@@ -1083,7 +1091,7 @@ func procedure_operand_kind(nodes:const ExprNodes in N, names:const NameBindings
     if (!inspect_procedure_type(nodes, revision, used, annotation, type) ||
         (type.mode != ValueFormal && type.mode != ExplicitValueFormal)) return 0:UInt8;
     val binding <- names[type.name].kind;
-    return if (binding == builtin_void()) { void_result() } else { declared_scalar(binding) }
+    return declared_result_kind(binding)
 }
 
 func check_scoped_operand_signature(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -2637,6 +2645,10 @@ func check_text_intrinsic(nodes:const ExprNodes in N, names:const NameBindings i
 func remember_native_result(facts:OperandFacts in F, at:UInt64, native_kind:UInt8, module:UInt64,
     identity:UInt64) -> UInt8
     where {owner F} {
+    if (native_kind == builtin_bottom()) {
+        set_result(facts, at, never_result());
+        return 0:UInt8
+    };
     if (native_kind == builtin_void()) {
         set_result(facts, at, void_result());
         return 0:UInt8
@@ -2888,7 +2900,7 @@ func source_value_signature(nodes:const ExprNodes in N, names:const NameBindings
     };
     if (inspect_signature(nodes, revision, used, callable.signature, clause) != ValueResultClause ||
         clause.annotation >= used || (names[clause.annotation].kind != builtin_void() &&
-            !admitted_value_type(names, selected, clause.annotation, used)) ||
+            names[clause.annotation].kind != builtin_bottom() && !admitted_value_type(names, selected, clause.annotation, used)) ||
         inspect_signature(nodes, revision, used, clause.previous, clause) != SignatureHead)
         return false;
     val formal <- no_node();
@@ -2918,7 +2930,7 @@ func source_value_family(nodes:const ExprNodes in N, names:const NameBindings in
 func supported_value_method(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
                             definition:UInt64, first:UInt64, used:UInt64, revision:UInt64) -> bool
     where {const owner N, const owner L, const owner F} {
-    if (facts[definition].kind != void_result() &&
+    if (facts[definition].kind != void_result() && facts[definition].kind != never_result() &&
         (!scalar_kind(facts[definition].kind) || facts[definition].reception != independent_value())) return false;
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable ||
@@ -3500,7 +3512,8 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             if (formal >= used) return invalid_operand_tree();
             (here_operand <- inspect_here_contract(views, formal, receipt)):void
         } else { (here_operand <- false):void };
-        if (!here_operand && (ordinary_here || checks_slot_call || checks_scoped_call || pending ||
+        if (!here_operand && (facts[definition].kind == never_result() || ordinary_here ||
+            checks_slot_call || checks_scoped_call || pending ||
             facts[at].text_call || (source_only && formatting))) {
             if (!ordinary_here) { (input <- ordinary_argument_value(nodes, used, revision, argument)):void };
             if (input >= argument || argument >= at || formal >= used) return invalid_operand_tree();
@@ -3899,9 +3912,7 @@ func remember_imported_call(links:NameWork in L, contracts:const ModuleInterface
     links[at].imported_function <- contracts[header].native_function;
     val result <- contracts[header].result_kind;
     links[at].imported_kind <- if (result == sum_type()) { independent_sum_bits() } else {
-        if (declared_result) {
-            if (result == builtin_void()) { void_result() } else { declared_scalar(result) }
-        } else { result }
+        if (declared_result) { declared_result_kind(result) } else { result }
     };
     if (result == sum_type() || brand_type(result) || (!declared_result && result == scalar_enum())) {
         links[at].imported_type_module <- contracts[header].type_module;
@@ -4030,7 +4041,7 @@ func checked_source_call(contracts:const ModuleInterfaces in I, published:UInt64
     if (contracts[header:InterfaceRow].interface_kind != callable_binding() || contracts[header:InterfaceRow].value_kind != 0:UInt8 ||
         contracts[header:InterfaceRow].defining_module == 0:UInt64 || contracts[header:InterfaceRow].declaration == no_node() ||
         contracts[header:InterfaceRow].native_function != no_node() || arity >= published - header ||
-        (!native_scalar(result) && result != void_result() &&
+        (!native_scalar(result) && result != void_result() && result != never_result() &&
          (result != scalar_enum() || !has_nominal_identity(contracts[header:InterfaceRow])) &&
          (!brand_type(result) || published_brand_backing(contracts, published, header:InterfaceRow, result) == 0:UInt8)) ||
         contracts[header:InterfaceRow].owner_role != no_node() ||
@@ -5439,7 +5450,17 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         return operand_problem(report, at, unsupported_imported_call())
     };
     val source_here <- source_only && links[at].expects_here == 1:UInt8 && links[at].active != no_node();
-    if (source_only && !obligation && !handles && !array_read && !source_here) return true;
+    val bottom <- header != (no_node()):InterfaceRow && contracts[header].result_kind == never_result();
+    if (source_only && bottom) {
+        if (!defining_view || !direct_source_using(nodes, selection, used, revision) ||
+            !checked_source_call(contracts, interface_count, header_index) ||
+            contracts[header].membership != FixedMethods ||
+            !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
+            !contains_checked_interface(visits, visit_count, origin_module,
+                header_index + contracts[header].entry_count, interface_count))
+            return operand_problem(report, at, unsupported_imported_call())
+    };
+    if (source_only && !obligation && !handles && !array_read && !source_here && !bottom) return true;
     if (header == (no_node()):InterfaceRow || contracts[header].interface_kind != callable_binding()) {
         if (obligation || !source_only) return operand_problem(report, at, unsupported_imported_call());
         return true
@@ -5497,7 +5518,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         links[at].imported_type_identity <- contracts[header].type_identity;
         if (scalar_reader) { (supplied[at] <- make CheckedArrayReaderCall {}):void }
     };
-    if ((obligation || source_here || (array_read && !scalar_reader)) && required == no_node()) { (required <- at):void };
+    if ((obligation || source_here || bottom || (array_read && !scalar_reader)) && required == no_node()) { (required <- at):void };
     return true
 }
 
@@ -5611,7 +5632,7 @@ func callable_interface_arity(nodes:const ExprNodes in N, links:const NameWork i
         val nominal_value <- facts[definition].reception == independent_value() &&
             (kind == scalar_enum() || (brand_type(kind) && unsigned_rank(scalar_representation(facts, definition)) != 0:UInt8) ||
              (!source_only && kind == independent_sum_bits()));
-        if (!native_scalar(kind) && kind != void_result() && !nominal_value) return no_node()
+        if (!native_scalar(kind) && kind != void_result() && kind != never_result() && !nominal_value) return no_node()
     };
     return interface_parameter_count(nodes, links, facts, first, used, revision, source_only);
 }
@@ -5659,17 +5680,30 @@ func interface_parameter(nodes:const ExprNodes in N, facts:const OperandFacts in
     return mode == nullable_ptr() && native_scalar(kind);
 }
 
-export func first_declared_failure(nodes:const ExprNodes in N, used:UInt64,
-    revision:UInt64) -> UInt64 where {const owner N} {
-    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <-
-        false; };
-    ref failure = make UInt64 { no_node() };
+func needs_explicit_completion_check(nodes:const ExprNodes in N, names:const NameBindings in B,
+    tail:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B} {
+    ref signature = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
+    };
+    val clause <- tail;
+    val shape <- InvalidSignature;
+    for (unused in 0:UInt64 .. used) {
+        shape <- inspect_signature(nodes, revision, used, clause, signature);
+        if (shape == SignatureHead || shape == ScopedProcedureHead) return false;
+        if (shape == InvalidSignature || shape == OtherSignatureSyntax || shape == ThrowsSignatureClause)
+            return true;
+        if (shape == ValueResultClause && names[signature.annotation].kind == builtin_bottom()) return true;
+        clause <- signature.previous
+    };
+    return true
+}
+
+export func first_explicit_completion_contract(nodes:const ExprNodes in N, names:const NameBindings in B,
+    used:UInt64, revision:UInt64) -> UInt64 where {const owner N, const owner B} {
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     for (at in 0:UInt64 .. used) {
-        if (inspect_callable(nodes, revision, used, at, callable) == ModuleCallable) {
-            if (!find_signature_clause(nodes, revision, used, callable.signature,
-                ThrowsSignatureClause, failure)) return at;
-            if (failure != no_node()) return at
-        }
+        if (inspect_callable(nodes, revision, used, at, callable) == ModuleCallable &&
+            needs_explicit_completion_check(nodes, names, callable.signature, used, revision)) return at
     };
     return no_node()
 }
@@ -5957,13 +5991,14 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
     for (at in 0:UInt64 .. used) {
         if (inspect_callable(nodes, revision, used, at,
             callable) == ModuleCallable && names[at].declaration == at &&
-            (!source_only || publishes_ordinary_call(exports, export_count, module_id, at, true))) {
+            (!source_only || publishes_ordinary_call(exports, export_count, module_id, at,
+                facts[at].kind != never_result()))) {
             if (!find_signature_clause(nodes, revision, used, callable.signature,
                 ThrowsSignatureClause, failure)) {
                 operand_problem(report, at, invalid_operand_tree());
                 return no_node()
             };
-            if (source_only && failure == no_node()) {
+            if (source_only && failure == no_node() && facts[at].kind != never_result()) {
                 operand_problem(report, at, unsupported_imported_call());
                 return no_node()
             };
@@ -7091,7 +7126,8 @@ export func has_value_tail(facts:const OperandFacts in F, body:UInt64, function_
 
 func check_callable_tail(facts:const OperandFacts in F, definition:UInt64, callable:const CallableSites in C) -> UInt8
     where {const owner F, const owner C} {
-    if (!callable.function_form || facts[definition].omitted_result) return 0:UInt8;
+    if (!callable.function_form || facts[definition].omitted_result ||
+        facts[definition].kind == never_result()) return 0:UInt8;
     val kind <- facts[callable.body].kind;
     if (kind == 0:UInt8) return unproved_result_contract();
     if (scalar_kind(kind) && facts[definition].kind == void_result()) return value_tail_in_void_function();
@@ -7128,6 +7164,7 @@ func validate_return(nodes:const ExprNodes in N, names:const NameBindings in B, 
     if (facts[result_site].kind == 0:UInt8)
         return unproved_result_contract();
     if (value != no_node() && facts[value].kind == never_result()) return 0:UInt8;
+    if (facts[result_site].kind == never_result()) return bottom_return_preparation();
     if (facts[result_site].kind == void_result()) {
         if (value != no_node() && facts[value].kind != void_result()) return wrong_return_type();
         return 0:UInt8;

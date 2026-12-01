@@ -5,7 +5,7 @@ using "ASCII" ASCII {
 using "./Lexer.cod" {
     const_word, exception_word, handle_word, here_word, identifier, init_word, in_word, not_word, own_word, owner_word,
     ptr_word, ref_word, region_word, reserved_lexical_binder, reserved_module_name, throws_word, val_word, var_word,
-    where_word, within_word, punctuation,
+    where_word, within_word, punctuation, bottom_token,
 };
 using "./ParserInput.cod" {
     ParseResult, append_syntax_node, append_qualified_type, exception_binder_width,
@@ -21,6 +21,7 @@ using "./ParserStorage.cod" NodeLink { NoLink, LinkTo };
 using "./ParserStorage.cod" ExprPayload {
     CallableHeader, ValueResult, BorrowedResult, PointerResult, ExceptionResult, OwningRegionResult, ThrowsClause, Formal, HereFormal,
     OwnerConstraint, TypeConstraint, ProcedureSymbol, ProcedureTypeInput, ProcedureTypeAnnotation, ScopedProcedureHeader,
+    NameReference,
 };
 using "./ParserStorage.cod" FormalMode {
     ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal, PlaceFormal, InitializingPlaceFormal,
@@ -257,6 +258,15 @@ func finish_callable_head(tokens:const Tokens in T, nodes:ExprNodes in A, result
 }
 
 # Each header clause links to the preceding header node and its own operand.
+func parse_bottom_result(tokens:const Tokens in T, nodes:ExprNodes in A,
+                         result:ParseResult in R) -> bool where {const owner T, owner A, owner R} {
+    val at <- result.next;
+    append_syntax_node(nodes, result, tokens[at].first, tokens[at].past, make NameReference {});
+    if (result.diagnostic != 0:UInt8) return false;
+    result.next <- at + 1:UInt64;
+    return true
+}
+
 func parse_owning_region_result(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
                                 result:ParseResult in R, previous:UInt64, first:UInt64, past:UInt64) -> bool
     where {const owner S, const owner T, owner A, owner R} {
@@ -330,14 +340,23 @@ func parse_type_clause(source:const SourceBytes in S, tokens:const Tokens in T, 
     } else {};
     val readonly <- kind == result_clause_node() && result.next < past && const_word(source, tokens[result.next]);
     if (readonly) { (result.next <- result.next + 1:UInt64):void; } else {};
-    if (clause_kind == throws_clause_node() || clause_kind == exception_result_node()) {
-        if (!parse_identifier(source, tokens, nodes, result, past, expected_type())) return false
+    val bottom <- result.next < past && tokens[result.next].kind == bottom_token();
+    if (bottom) {
+        if (clause_kind != result_clause_node() || readonly || explicit_value) {
+            result.diagnostic <- expected_type();
+            return false
+        };
+        if (!parse_bottom_result(tokens, nodes, result)) return false;
     } else {
-        if (!parse_named_type(source, tokens, nodes, result, past)) return false
+        if (clause_kind == throws_clause_node() || clause_kind == exception_result_node()) {
+            if (!parse_identifier(source, tokens, nodes, result, past, expected_type())) return false
+        } else {
+            if (!parse_named_type(source, tokens, nodes, result, past)) return false
+        }
     };
     val annotation <- result.root;
     if (clause_kind == result_clause_node() && result.next < past && in_word(source, tokens[result.next])) {
-        if (explicit_value) {
+        if (explicit_value || bottom) {
             result.diagnostic <- invalid_value_result_owner();
             return false
         };
@@ -556,7 +575,7 @@ export func parse_scoped_procedure_signature(source:const SourceBytes in S, toke
 }
 
 func parse_procedure_type(source:const SourceBytes in S, tokens:const Tokens in T,
-                          nodes:ExprNodes in A, result:ParseResult in R, past:UInt64) -> bool
+                          nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, output:bool) -> bool
     where {const owner S, const owner T, owner A, owner R} {
     val at <- result.next;
     if (at >= past) { result.diagnostic <- expected_type(); return false; };
@@ -573,7 +592,12 @@ func parse_procedure_type(source:const SourceBytes in S, tokens:const Tokens in 
         result.diagnostic <- expected_type();
         return false;
     };
-    if (!parse_identifier(source, tokens, nodes, result, past, expected_type())) return false;
+    if (output && result.next < past && tokens[result.next].kind == bottom_token() &&
+        mode == ValueFormal && !readonly) {
+        if (!parse_bottom_result(tokens, nodes, result)) return false
+    } else {
+        if (!parse_identifier(source, tokens, nodes, result, past, expected_type())) return false
+    };
     val type_name <- result.root;
     append_syntax_node(nodes, result, tokens[at].first, syntax_past(nodes, result.used, type_name), make ProcedureTypeAnnotation {
         type_name <- make NodeId { revision <- result.revision; index <- type_name; };
@@ -605,7 +629,7 @@ func parse_procedure_inputs(source:const SourceBytes in S, tokens:const Tokens i
     if (punct_at(source, tokens, result.next, past) == RIGHT_PAREN) return tail; # ')'
     val delimiter <- 0:UInt8;
     for (unused in result.next .. past) {
-        if (!parse_procedure_type(source, tokens, nodes, result, past)) return no_node();
+        if (!parse_procedure_type(source, tokens, nodes, result, past, false)) return no_node();
         append_procedure_input(nodes, result, tail);
         if (result.diagnostic != 0:UInt8) return no_node();
         tail <- result.root;
@@ -629,7 +653,7 @@ export func parse_procedure_symbol_type(source:const SourceBytes in S, tokens:co
     if (!punct_pair_at(source, tokens, arrow, past, MINUS, GREATER_THAN)) { result.diagnostic <- expected_type(); return; };
     val arrow_first <- tokens[arrow].first;
     result.next <- arrow + 1:UInt64;
-    if (!parse_procedure_type(source, tokens, nodes, result, past)) return;
+    if (!parse_procedure_type(source, tokens, nodes, result, past, true)) return;
     val output <- result.root;
     ref inputs = make NoLink {};
     if (tail != no_node()) {

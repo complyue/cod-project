@@ -2,7 +2,7 @@ using "./../syntax/ParserStorage.cod" no_node;
 using "./NativeCommands.cod" {
     NativeCommands, NativePlan, initialization_access, place_address, load_target, store_target,
     copy_word, position_block, word_constant, jump, branch_equal, branch_catchable,
-    begin_function, declare_function, native_entry, native_entry_parameter, return_outcome, finish_program, write_flow_flag,
+    begin_function, declare_function, native_entry, native_entry_parameter, return_outcome, finish_program, unreachable_block, write_flow_flag,
     branch_on_flow_flag, unbind_local, bind_local, use_local, require_initialized_place,
     copy_completion, pending_category,
 };
@@ -134,7 +134,7 @@ export func extract_initialization_flow(
                 if (operations[at].labels &&
                     (operations[at].first == no_node() || (opcode != jump() && operations[at].second == no_node())))
                     return false;
-                if (!operations[at].labels && opcode != return_outcome() && opcode != finish_program())
+                if (!operations[at].labels && opcode != return_outcome() && opcode != finish_program() && opcode != unreachable_block())
                     { (operations[at].first <- at + 1:UInt64):void };
                 read_flag_write(opcode, a, b, c, operations[at]);
                 if (initialization_access(opcode) && c != 0:UInt64) {

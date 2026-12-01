@@ -124,6 +124,10 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: integer literal is outside the selected scalar type's range\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 179)
         fputs(": error: brand backing type must be a builtin numeric type\n", stderr);
+    else if (diagnostic->stage == 5 && diagnostic->code == 22)
+        fputs(": error: bottom type (`⊥`): never returns normally\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 183)
+        fputs(": error: bottom type (`⊥`): never returns normally. Preparing a return in a bottom body is outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 36)
         fputs(": error: expected a range header of the form 'for (name in lower .. upper)'\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 37)
