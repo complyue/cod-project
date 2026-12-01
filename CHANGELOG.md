@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01 — Check bottom returns canceled by the owning drain
+
+<a id="k-booter-bottom-return-drains-20261201"></a>
+**K-BOOTER-BOTTOM-RETURN-DRAINS-20261201.** A direct, definitely completed registration can now prove that a later explicit bottom return has no normal delivery. The booter shares the first proved registration across the return sites in that callable and reuses the same proof for fallthrough. The return and its cleanup use the ordinary lowering path. [D-24 bottom result](design/CallableResultInference.md#the-bottom-result)
+
+The linked controls cover a bare return, a scalar return with finally, a returned void operand, and a later return from the drain itself. They distinguish failure while preparing a return from failure while preparing registration. Late and conditional registrations, and a cleanup action that can return normally, still reject with prior outputs intact.
+
 ## 2026-12-01 — Drain checked ordinary deferred calls in the booter
 
 <a id="k-booter-direct-defer-drains-20261201"></a>

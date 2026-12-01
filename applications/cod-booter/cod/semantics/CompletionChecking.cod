@@ -121,6 +121,7 @@ export data CompletionSite {
     throws_clause:UInt64,
     category:UInt64,
     category_module:UInt64,
+    # A drain-marked callable caches its first proved direct registration here.
     destination:UInt64,
     registration:UInt64,
     previous_defer:UInt64,
@@ -1389,8 +1390,10 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     if (completion == ReturnCompletion) {
         sites[at].can_continue <- 0:UInt8;
         val scope <- names[at].scope;
-        if (bottom_body(nodes, facts, scope, revision, used) != no_node() &&
-            !finally_replaces_return(nodes, names, facts, at, scope, used, revision)) return bottom_may_complete();
+        val body <- bottom_body(nodes, facts, scope, revision, used);
+        if (body != no_node() && !finally_replaces_return(nodes, names, facts, at, scope, used, revision) &&
+            !drain_cancels_bottom_completion(nodes, links, facts, sites, scope, body, at, revision, used))
+            return bottom_may_complete();
         sites[scope].local_return <- 1:UInt8;
         record_exit(sites, at, callable_return(), no_node(), scope);
     };
@@ -1522,15 +1525,15 @@ func has_terminal_defer(nodes:const ExprNodes in N, links:const NameWork in L, f
         has_terminal_defer_before(nodes, links, facts, tail, no_node(), revision, used);
 }
 
-# A direct registration dominates fallthrough. Use either a checked bottom
-# call or one direct operation with a definite exit into this drain.
-func has_definite_deferred_arrival(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
-    sites:const CompletionSites in X, body:UInt64, revision:UInt64, used:UInt64)
-    -> bool where {const owner N, const owner L, const owner F, const owner X} {
+# Use only direct registrations completed before the pending exit in the
+# owning body's postorder. An action inside a branch cannot supply this proof.
+func first_definite_deferred_arrival(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
+    sites:const CompletionSites in X, body:UInt64, before:UInt64, revision:UInt64, used:UInt64)
+    -> UInt64 where {const owner N, const owner L, const owner F, const owner X} {
     ref tail = make UInt64 { no_node() };
     ref item = make UInt64 { no_node() };
     if (is_scope_block(nodes, body) || !block_tail(nodes, revision, used, body, tail) ||
-        !first_sequence_entry(nodes, revision, used, tail, BlockSequence, item)) return false;
+        !first_sequence_entry(nodes, revision, used, tail, BlockSequence, item)) return no_node();
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
     ref operation = make SequenceEntry { previous <- no_node(); item <- no_node() };
@@ -1538,20 +1541,33 @@ func has_definite_deferred_arrival(nodes:const ExprNodes in N, links:const NameW
     val shape <- NotADefer;
     for (unused in 0:UInt64 .. used) {
         if (item == no_node() || inspect_sequence_entry(nodes, revision, used, item, entry) != BlockSequence)
-            return false;
+            return no_node();
         action <- entry.item;
-        if (sites[action].event == collects_deferred_failure()) {
+        if (action >= before) return no_node();
+        if (sites[action].event == collects_deferred_failure() && can_continue(sites, action)) {
             shape <- inspect_defer(nodes, revision, used, action, deferred);
             if (shape == DeferCall && sites[deferred.invocation].event == enters_collecting_deferred_call() &&
-                facts[deferred.invocation].kind == never_result()) return true;
+                facts[deferred.invocation].kind == never_result()) return action;
             if (shape == DeferBody && block_tail(nodes, revision, used, deferred.operand, tail) &&
                 inspect_sequence_entry(nodes, revision, used, tail, operation) == BlockSequence &&
                 operation.previous == no_node() && sites[operation.item].event == definite_failure() &&
-                sites[operation.item].destination == action) return true
+                sites[operation.item].destination == action) return action
         };
         item <- links[item].next
     };
-    return false
+    return no_node()
+}
+
+func drain_cancels_bottom_completion(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
+    sites:CompletionSites in X, scope:UInt64, body:UInt64, before:UInt64, revision:UInt64, used:UInt64)
+    -> bool where {const owner N, const owner L, const owner F, owner X} {
+    if (sites[scope].event != publishes_deferred_failures()) return false;
+    val first <- sites[scope].destination;
+    if (first == no_node()) {
+        first <- first_definite_deferred_arrival(nodes, links, facts, sites, body, before, revision, used);
+        (sites[scope].destination <- first):void
+    };
+    return first < before
 }
 
 func is_failure_statement(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
@@ -2322,8 +2338,8 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
                 if (report.diagnostic == 0:UInt8) {
                     bottom <- bottom_body(nodes, facts, at, tree.revision, tree.used);
                     if (bottom != no_node() && can_continue(sites, bottom) &&
-                        (sites[at].event != publishes_deferred_failures() ||
-                            !has_definite_deferred_arrival(nodes, links, facts, sites, bottom, tree.revision, tree.used))) {
+                        !drain_cancels_bottom_completion(nodes, links, facts, sites, at, bottom, at,
+                            tree.revision, tree.used)) {
                         (report.diagnostic <- bottom_may_complete()):void
                     };
                 };
