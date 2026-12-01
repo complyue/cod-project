@@ -44,6 +44,7 @@ using "./ModuleExports.cod" { SelectedExports, array_export, record_export, call
 using "./DeclarationTypes.cod" { DeclaredType, DeclaredExpressionResult, describe_type, describe_record_member, local_sum_constructor, SumConstructorPosition, remember_type, type_module, type_identity };
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./ModuleExportStorage.cod" {
+    InterfaceRow,
     ModuleInterfaces, find_interface, sum_type, enum_type, constructor_type, checked_sum_constructor, checked_aggregate_storage,
     AggregateStorage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate },
     InterfacePayload { ConstructorField }, ArrayReadCompletion { NoArrayRead }
@@ -230,15 +231,15 @@ func describe_published_array_element(names:const NameBindings in B, selected:co
     val selection <- names[marker].declaration;
     if (names[marker].kind != ordinary_selection() || selection >= intrinsic (len)(selected) ||
         selected[selection:AstRow].kind != array_export()) return false;
-    val head <- find_interface(interfaces, published, selected[selection:AstRow].origin_module, selected[selection:AstRow].identity);
-    if (head == no_node() || interfaces[head].interface_kind != array_type() ||
-        interfaces[head].entry_count != 0:UInt64 ||
-        interfaces[head].array_index_kind != builtin_u64() ||
-        (expected_kind != 0:UInt8 && interfaces[head].element_kind != expected_kind))
+    val head <- (find_interface(interfaces, published, selected[selection:AstRow].origin_module, selected[selection:AstRow].identity)):UInt64;
+    if (head == no_node() || interfaces[head:InterfaceRow].interface_kind != array_type() ||
+        interfaces[head:InterfaceRow].entry_count != 0:UInt64 ||
+        interfaces[head:InterfaceRow].array_index_kind != builtin_u64() ||
+        (expected_kind != 0:UInt8 && interfaces[head:InterfaceRow].element_kind != expected_kind))
         return false;
-    element.kind <- interfaces[head].element_kind;
-    element.defining_module <- interfaces[head].type_module;
-    element.identity <- interfaces[head].type_identity;
+    element.kind <- interfaces[head:InterfaceRow].element_kind;
+    element.defining_module <- interfaces[head:InterfaceRow].type_module;
+    element.identity <- interfaces[head:InterfaceRow].type_identity;
     return true
 }
 
@@ -354,16 +355,16 @@ func remember_published_array(interfaces:const ModuleInterfaces in I, published:
     readonly:bool, array:StoredReferenceType in R) -> void
     where {const owner I, owner R} {
     array.target_kind <- array_type();
-    array.target_module <- interfaces[header].defining_module;
-    array.target_identity <- interfaces[header].declaration;
-    array.element_kind <- interfaces[header].element_kind;
-    array.element_module <- interfaces[header].type_module;
-    array.element_identity <- interfaces[header].type_identity;
+    array.target_module <- interfaces[header:InterfaceRow].defining_module;
+    array.target_identity <- interfaces[header:InterfaceRow].declaration;
+    array.element_kind <- interfaces[header:InterfaceRow].element_kind;
+    array.element_module <- interfaces[header:InterfaceRow].type_module;
+    array.element_identity <- interfaces[header:InterfaceRow].type_identity;
     val record <- if (array.element_kind == record_type()) {
-        find_interface(interfaces, published, array.element_module, array.element_identity)
+        (find_interface(interfaces, published, array.element_module, array.element_identity)):UInt64
     } else { no_node() };
-    array.c_record <- record != no_node() && interfaces[record].declared_c &&
-        interfaces[record].aggregate_storage == CLayoutBitsRecord;
+    array.c_record <- record != no_node() && interfaces[record:InterfaceRow].declared_c &&
+        interfaces[record:InterfaceRow].aggregate_storage == CLayoutBitsRecord;
     array.fixed <- true;
     (array.readonly <- readonly):void
 }
@@ -374,7 +375,7 @@ func read_published_array_field(interfaces:const ModuleInterfaces in I, publishe
     if (header == no_node()) return false;
     # Published rows expose a ready target. Slot writes need a separate
     # writable-slot contract, which this view does not supply.
-    remember_published_array(interfaces, published, header, interfaces[field].target_readonly != 0:UInt8, array);
+    remember_published_array(interfaces, published, header, interfaces[field:InterfaceRow].target_readonly != 0:UInt8, array);
     return true
 }
 
@@ -394,13 +395,13 @@ func read_local_reference_field(nodes:const ExprNodes in N, names:const NameBind
     val module <- type_module(names, selected, marker, 0:UInt64);
     val identity <- type_identity(names, selected, marker);
     if (fixed && module != 0:UInt64) {
-        val head <- find_interface(interfaces, published, module, identity);
-        if (head < published && interfaces[head].array_index_kind == numeric_brand_type() &&
+        val head <- (find_interface(interfaces, published, module, identity)):UInt64;
+        if (head < published && interfaces[head:InterfaceRow].array_index_kind == numeric_brand_type() &&
             read_published_array_index(interfaces, published, head, array.index)) {
-            val kind <- interfaces[head].element_kind;
+            val kind <- interfaces[head:InterfaceRow].element_kind;
             if (kind != builtin_u8() && kind != builtin_u64() && kind != builtin_bool()) {
-                val element_module <- interfaces[head].type_module;
-                val element_identity <- interfaces[head].type_identity;
+                val element_module <- interfaces[head:InterfaceRow].type_module;
+                val element_identity <- interfaces[head:InterfaceRow].type_identity;
                 val storage <- checked_aggregate_storage(interfaces, published, element_module, element_identity, kind);
                 if (storage != CoDBitsAggregate && !(kind == record_type() && storage == CLayoutBitsRecord))
                     return false
@@ -597,10 +598,10 @@ func sum_case_extent(nodes:const ExprNodes in N, work:const NameWork in W,
     interfaces:const ModuleInterfaces in G, published:UInt64, sum:const DeclaredType in T,
     used:UInt64, revision:UInt64) -> UInt64 where {const owner N, const owner W, const owner G, const owner T} {
     if (sum.defining_module != 0:UInt64) {
-        val head <- find_interface(interfaces, published, sum.defining_module, sum.identity);
-        if (head == no_node() || interfaces[head].interface_kind != sum_type()) return 0:UInt64;
+        val head <- (find_interface(interfaces, published, sum.defining_module, sum.identity)):UInt64;
+        if (head == no_node() || interfaces[head:InterfaceRow].interface_kind != sum_type()) return 0:UInt64;
         # The completed storage proof checked all of this header's constructor links.
-        return (interfaces[head].entry_count)
+        return (interfaces[head:InterfaceRow].entry_count)
     };
     ref shape = make DeclarationSites {
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
@@ -625,13 +626,13 @@ func published_case_constructor(selected:const SelectedExports in E,
     if (spelling >= intrinsic (len)(selected)) return no_node();
     val site <- selected[spelling:AstRow].constructor_selection;
     if (site >= intrinsic (len)(selected)) return no_node();
-    val head <- find_interface(interfaces, published, sum.defining_module, sum.identity);
+    val head <- (find_interface(interfaces, published, sum.defining_module, sum.identity)):UInt64;
     if (head == no_node() || selected[site:AstRow].sum_head != head) return no_node();
     val chosen <- selected[spelling:AstRow].constructor_row;
     if (chosen >= published) return no_node();
-    for (entry in head + 1:UInt64 .. head + 1:UInt64 + interfaces[head].entry_count) {
+    for (entry in head + 1:UInt64 .. head + 1:UInt64 + interfaces[head:InterfaceRow].entry_count) {
         if (checked_sum_constructor(interfaces, published, head, entry) == chosen) {
-            position.count <- interfaces[head].entry_count;
+            position.count <- interfaces[head:InterfaceRow].entry_count;
             position.ordinal <- entry - head - 1:UInt64;
             return chosen
         }
@@ -663,15 +664,15 @@ func published_named_field(source:const SourceBytes in S, nodes:const ExprNodes 
     published:UInt64, head:UInt64, selector:UInt64, used:UInt64)
     -> UInt64 where {const owner S, const owner N, const owner G} {
     if (published > intrinsic (len)(interfaces) || head >= published ||
-        interfaces[head].entry_count >= published - head ||
+        interfaces[head:InterfaceRow].entry_count >= published - head ||
         spelling_used > intrinsic (len)(spellings)) return no_node();
     val first <- syntax_first(nodes, used, selector);
     val past <- syntax_past(nodes, used, selector);
     if (first >= past || past > intrinsic (len)(source)) return no_node();
-    for (field in head + 1:UInt64 .. head + 1:UInt64 + interfaces[head].entry_count) {
-        if (interfaces[field].name_first >= interfaces[field].name_past ||
-            interfaces[field].name_past > spelling_used) return no_node();
-        if (same_bytes(source, first, past, spellings, interfaces[field].name_first, interfaces[field].name_past))
+    for (field in head + 1:UInt64 .. head + 1:UInt64 + interfaces[head:InterfaceRow].entry_count) {
+        if (interfaces[field:InterfaceRow].name_first >= interfaces[field:InterfaceRow].name_past ||
+            interfaces[field:InterfaceRow].name_past > spelling_used) return no_node();
+        if (same_bytes(source, first, past, spellings, interfaces[field:InterfaceRow].name_first, interfaces[field:InterfaceRow].name_past))
             return field
     };
     return no_node()
@@ -679,7 +680,7 @@ func published_named_field(source:const SourceBytes in S, nodes:const ExprNodes 
 
 func read_published_sum_field(interfaces:const ModuleInterfaces in G, field:UInt64,
     type:DeclaredType in T, readonly:bool in R) -> bool where {const owner G, owner T, owner R} {
-    return case interfaces[field].payload of {
+    return case interfaces[field:InterfaceRow].payload of {
         ConstructorField {
             val kind <- field_kind, val module <- field_module, val identity <- field_identity,
             val mode <- mode, val fixed <- readonly,
@@ -701,7 +702,7 @@ func published_case_field(source:const SourceBytes in S, nodes:const ExprNodes i
     -> UInt64 where {const owner S, const owner N, const owner G, owner T} {
     val field <- published_named_field(source, nodes, spellings, spelling_used, interfaces, published,
         constructor, selector, used);
-    if (field == no_node() || interfaces[constructor].interface_kind != constructor_type()) return no_node();
+    if (field == no_node() || interfaces[constructor:InterfaceRow].interface_kind != constructor_type()) return no_node();
     ref readonly = make bool { false };
     return if (read_published_sum_field(interfaces, field, type, readonly)) { field } else { no_node() }
 }
@@ -857,7 +858,7 @@ func prepare_case_arms(source:const SourceBytes in S, nodes:const ExprNodes in N
                     return case_problem(report, spelling, unselected_case_constructor());
                 count <- position.count;
                 definition <- if (module == 0:UInt64) { selected_constructor }
-                              else { (interfaces[selected_constructor].declaration) };
+                              else { (interfaces[selected_constructor:InterfaceRow].declaration) };
                 remember_case_constructor(facts, arm.pattern, choice, subject + 1:UInt64,
                     module, definition, position.ordinal);
                 if (!prepare_case_fields(source, nodes, names, selected, work, spellings, spelling_used,
@@ -1148,14 +1149,14 @@ func prepare_value_sum_case(source:const SourceBytes in S, nodes:const ExprNodes
         if (names[callee].kind != ordinary_selection() || selected[site:AstRow].kind != callable_export() ||
             selected[site:AstRow].shape != ordinary_callable_shape() ||
             selected[site:AstRow].dependency_module != selected[site:AstRow].origin_module) return true;
-        val header <- find_interface(interfaces, published, selected[site:AstRow].origin_module, selected[site:AstRow].identity);
+        val header <- (find_interface(interfaces, published, selected[site:AstRow].origin_module, selected[site:AstRow].identity)):UInt64;
         # This supplies the declared result domain. The checked invocation
         # must still produce its independent value.
-        if (header >= published || interfaces[header].result_kind != sum_type() ||
-            (interfaces[header].array_read_completion == NoArrayRead &&
-             (interfaces[header].native_function == no_node() || interfaces[header].has_here != 0:UInt8))) return true;
-        type.defining_module <- interfaces[header].type_module;
-        (type.identity <- interfaces[header].type_identity):void
+        if (header >= published || interfaces[header:InterfaceRow].result_kind != sum_type() ||
+            (interfaces[header:InterfaceRow].array_read_completion == NoArrayRead &&
+             (interfaces[header:InterfaceRow].native_function == no_node() || interfaces[header:InterfaceRow].has_here != 0:UInt8))) return true;
+        type.defining_module <- interfaces[header:InterfaceRow].type_module;
+        (type.identity <- interfaces[header:InterfaceRow].type_identity):void
     };
     if (!case_bits_type(type, aggregate, interfaces, published))
         return case_problem(report, subject, unproved_sum_subject());
@@ -1513,7 +1514,7 @@ func read_stored_reference_member(source:const SourceBytes in S, nodes:const Exp
         return field != no_node() && read_local_reference_field(nodes, names, selected, interfaces, published,
             aggregate, field, array, used, revision)
     };
-    val head <- find_interface(interfaces, published, record.defining_module, record.identity);
+    val head <- (find_interface(interfaces, published, record.defining_module, record.identity)):UInt64;
     field <- published_named_field(source, nodes, spellings, spelling_used,
         interfaces, published, head, name, used);
     return field != no_node() && read_published_array_field(interfaces, published, field, array)
@@ -1878,9 +1879,9 @@ func prepare_imported_sum_arguments(nodes:const ExprNodes in N, names:const Name
     val argument <- first_argument;
     val input <- no_node();
     val lexical_owner <- names[call].scope;
-    val has_record <- interfaces[header].native_function == no_node() && interfaces[header].owner_count == 3:UInt64;
+    val has_record <- interfaces[header:InterfaceRow].native_function == no_node() && interfaces[header:InterfaceRow].owner_count == 3:UInt64;
     ref expected = make DeclaredType { kind <- sum_type(); defining_module <- 0:UInt64; identity <- no_node() };
-    for (row in header + 1:UInt64 .. header + 1:UInt64 + interfaces[header].entry_count) {
+    for (row in header + 1:UInt64 .. header + 1:UInt64 + interfaces[header:InterfaceRow].entry_count) {
         if (argument >= call ||
             inspect_sequence_entry(nodes, revision, used, argument, entry) != ArgumentSequence) return true;
         input <- entry.item;
@@ -1891,8 +1892,8 @@ func prepare_imported_sum_arguments(nodes:const ExprNodes in N, names:const Name
             if (input >= argument || lexical_owner >= used || names[input].scope != lexical_owner ||
                 checked_ref_argument(nodes, argument) || !readonly_sum_loan_parameter(interfaces, published, row))
                 return case_problem(report, input, unsupported_bits_construction());
-            expected.defining_module <- interfaces[row].type_module;
-            expected.identity <- interfaces[row].type_identity;
+            expected.defining_module <- interfaces[row:InterfaceRow].type_module;
+            expected.identity <- interfaces[row:InterfaceRow].type_identity;
             if (!prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
                 input, argument, expected, used, revision, report)) return false;
             facts[call] <- make ImportedFreshSumInvocation {};
@@ -2238,8 +2239,8 @@ func published_bits_schema(names:const NameBindings in B, selected:const Selecte
     if (declaration >= intrinsic (len)(selected) || selected[declaration:AstRow].kind != record_export() ||
         selected[declaration:AstRow].origin_module != expected.defining_module ||
         selected[declaration:AstRow].identity != expected.identity) return no_node();
-    val head <- find_interface(interfaces, published, expected.defining_module, expected.identity);
-    return if (head != no_node() && interfaces[head].interface_kind == record_type()) { head } else { no_node() }
+    val head <- (find_interface(interfaces, published, expected.defining_module, expected.identity)):UInt64;
+    return if (head != no_node() && interfaces[head:InterfaceRow].interface_kind == record_type()) { head } else { no_node() }
 }
 
 # The checked constructor selection supplies its own nominal identity. The
@@ -2267,7 +2268,7 @@ func prepare_bits_construction(nodes:const ExprNodes in N, names:const NameBindi
     } else {
         schema <- published_bits_schema(names, selected, interfaces, published, expected, syntax.requested, tag);
         if (schema == no_node()) return case_problem(report, syntax.requested, wrong_construction_type());
-        (interfaces[schema].entry_count)
+        (interfaces[schema:InterfaceRow].entry_count)
     };
     ref first = make UInt64 { no_node() };
     ref last = make UInt64 { no_node() };
@@ -2313,10 +2314,10 @@ func prepare_lexical_sum_reference(nodes:const ExprNodes in N, names:const NameB
         val chosen <- selected[syntax.requested:AstRow].constructor_selection;
         if (chosen >= used) return case_problem(report, syntax.requested, unselected_case_constructor());
         val head <- selected[chosen:AstRow].sum_head;
-        if (head >= published || interfaces[head].interface_kind != sum_type())
+        if (head >= published || interfaces[head:InterfaceRow].interface_kind != sum_type())
             return case_problem(report, syntax.requested, unselected_case_constructor());
-        type.defining_module <- interfaces[head].defining_module;
-        (type.identity <- interfaces[head].declaration):void
+        type.defining_module <- interfaces[head:InterfaceRow].defining_module;
+        (type.identity <- interfaces[head:InterfaceRow].declaration):void
     };
     if (!case_bits_type(type, aggregate, interfaces, published))
         return case_problem(report, input, unsupported_bits_construction());
@@ -2378,9 +2379,9 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
     val head <- no_node();
     val count <- no_node();
     if (imported) {
-        head <- find_interface(interfaces, published, record.defining_module, record.identity);
+        head <- (find_interface(interfaces, published, record.defining_module, record.identity)):UInt64;
         if (head == no_node()) return case_problem(report, at, unsupported_bits_construction());
-        (count <- interfaces[head].entry_count):void
+        (count <- interfaces[head:InterfaceRow].entry_count):void
     } else {
         if (inspect_declaration(nodes, revision, used, record.identity, schema) != NominalRecord)
             return case_problem(report, at, unsupported_bits_construction());
@@ -2854,13 +2855,13 @@ func published_bits_field(source:const SourceBytes in S, nodes:const ExprNodes i
     if (schema_kind == sum_type()) {
         if (!read_published_sum_field(interfaces, field, type, readonly)) return no_node();
     } else {
-        val mode <- interfaces[field].field_mode;
-        if (interfaces[field].value_kind == 0:UInt8 || (mode != ValueFormal && mode != ExplicitValueFormal))
+        val mode <- interfaces[field:InterfaceRow].field_mode;
+        if (interfaces[field:InterfaceRow].value_kind == 0:UInt8 || (mode != ValueFormal && mode != ExplicitValueFormal))
             return no_node();
-        type.kind <- interfaces[field].value_kind;
-        type.defining_module <- interfaces[field].type_module;
-        type.identity <- interfaces[field].type_identity;
-        (readonly <- interfaces[field].target_readonly != 0:UInt8):void
+        type.kind <- interfaces[field:InterfaceRow].value_kind;
+        type.defining_module <- interfaces[field:InterfaceRow].type_module;
+        type.identity <- interfaces[field:InterfaceRow].type_identity;
+        (readonly <- interfaces[field:InterfaceRow].target_readonly != 0:UInt8):void
     };
     return field - schema - 1:UInt64
 }

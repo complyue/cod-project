@@ -28,6 +28,7 @@ using "./ModuleExports.cod" SelectedExports;
 using "./DeclarationTypes.cod" { type_module, type_identity };
 using "./NativeDeclarations.cod" NativeDeclarationResult;
 using "./ModuleExportStorage.cod" {
+    InterfaceRow,
     ModuleInterfaces, write_payload_row, recipe_entry, generic_product_interface, generic_callable_interface,
     RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe },
     GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
@@ -48,7 +49,7 @@ func append_recipe(interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, s
         return false
     };
     write_payload_row(interfaces, row, writer.module, site, 0:UInt8, 0:UInt64, first, past, value);
-    interfaces[row].value_kind <- recipe_entry();
+    interfaces[row:InterfaceRow].value_kind <- recipe_entry();
     writer.next <- row + 1:UInt64;
     return true
 }

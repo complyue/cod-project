@@ -27,7 +27,7 @@ using "./NativeDeclarations.cod" {
     branded_aggregate_array_formal
 };
 using "./ModuleExports.cod" SelectedExports;
-using "./ModuleExportStorage.cod" { ModuleInterfaces, sum_type, enum_type };
+using "./ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, sum_type, enum_type };
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./ModuleExportStorage.cod" ArrayReadCompletion { NoArrayRead };
 using "./CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { CaseFieldReceipt, CaseProductField, InlineProductFormal, ArrayFieldRecordFormal, InlineProductField, BitsConstruction, BitsPlaceTransfer, IndexedAggregateDestination, IndexedAggregateLoan, ConstructedProductReference, LexicalSumReference, FreshSumInvocation, AggregateLoanInvocation, ImportedFreshSumInvocation, SumValueResult } };
@@ -523,7 +523,7 @@ export func discover_declaration_demand(
                 problem <- site;
                 return false
             };
-            checked_call <- links[site].imported_interface != no_node() &&
+            checked_call <- links[site].imported_interface != (no_node()):InterfaceRow &&
                 (links[site].imported_failure_checked != 0:UInt8 || links[site].expects_here != 0:UInt8 ||
                  (links[site].imported_array_read_completion != NoArrayRead && links[site].imported_kind == enum_type()) ||
                  (site < intrinsic (len)(views) && (case views[site] of {

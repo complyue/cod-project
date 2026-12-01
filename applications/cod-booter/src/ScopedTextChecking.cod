@@ -18,7 +18,7 @@ using "./DeclarationDemand.cod" { DeclarationDemands, needs_body_check, publishe
 using "./NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { ImportedSourceTextCall, ImportedTextWriterCall, BoundReferenceSymbol, PreparedTextInstallation },
 };
-using "./ModuleExportStorage.cod" { ModuleInterfaces, ScopedRoutineExits, ScopedRoutineContracts, InterfacePayload { CheckedTextReceiver, CheckedLocalTextRoutine } };
+using "./ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, ScopedRoutineExits, ScopedRoutineContracts, InterfacePayload { CheckedTextReceiver, CheckedLocalTextRoutine } };
 using "./OperandChecking.cod" {
     OperandFacts, OperandCheckResult, scalar_kind, scalar_bool, void_result, source_builder_loan, check_owner_access, unproved_text_receiver, preserves_text_installations,
 };
@@ -95,7 +95,7 @@ func bind_imported_text_use(interfaces:const ModuleInterfaces in I, needs:TextNe
         for (member in first .. past) {
             if (imports[member].family != no_node()) return false;
             imports[member].family <- family;
-            case interfaces[member].payload of {
+            case interfaces[member:InterfaceRow].payload of {
                 CheckedTextReceiver { val symbol_module <-, val symbol_identity <-, } -> {
                     key <- intern_text_need(needs, count, symbol_module, symbol_identity, no_node(), no_node());
                     previous <- needs[key].imported_origin;
@@ -114,7 +114,7 @@ func bind_imported_text_use(interfaces:const ModuleInterfaces in I, needs:TextNe
         if (imports[family].first != first || imports[family].past != past) return false
     }
     if (imports[selected].selected_uses == no_node()) {
-        case interfaces[selected].payload of {
+        case interfaces[selected:InterfaceRow].payload of {
             CheckedTextReceiver { val symbol_module <-, val symbol_identity <-, val receiver_module <-, val receiver_identity <-, } -> {
                 key <- intern_text_need(needs, count, symbol_module, symbol_identity, receiver_module, receiver_identity);
                 imports[selected].later_selected_origin <- needs[key].imported_origin;

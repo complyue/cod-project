@@ -4,7 +4,7 @@ using "./NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedNativeOperand }
 };
 using "./OperandChecking.cod" { OperandFacts, source_array_loan };
-using "./ModuleExportStorage.cod" { ModuleInterfaces, find_interface, AggregateStorage { CLayoutBitsRecord } };
+using "./ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, find_interface, AggregateStorage { CLayoutBitsRecord } };
 using "./NameResolution.cod" { record_type, builtin_bool, builtin_u8, builtin_u64 };
 using "./providers/ProviderRecordLayout.cod" { ABIRecordLayout, ABIStorageRows, describe_abi_fields, finish_layout };
 
@@ -33,20 +33,20 @@ export func first_c_storage_operation(views:const SuppliedViews in V, facts:cons
 func complete_record(target:const ABITypeLayouts in T, table:const ModuleInterfaces in I,
     count:UInt64, module:UInt64, identity:UInt64, base:UInt64, records:ABIStorageRows in R)
     -> bool where {const owner T, const owner I, owner R} {
-    val head <- find_interface(table, count, module, identity);
-    if (head == no_node() || table[head].interface_kind != record_type() ||
-        !table[head].declared_c || table[head].aggregate_storage != CLayoutBitsRecord)
+    val head <- (find_interface(table, count, module, identity)):UInt64;
+    if (head == no_node() || table[head:InterfaceRow].interface_kind != record_type() ||
+        !table[head:InterfaceRow].declared_c || table[head:InterfaceRow].aggregate_storage != CLayoutBitsRecord)
         return false;
     if (records[base + head].size != 0:UInt64) return true;
-    val fields <- table[head].entry_count;
-    if (fields == 0:UInt64 || fields != table[head].object_words || fields >= count - head)
+    val fields <- table[head:InterfaceRow].entry_count;
+    if (fields == 0:UInt64 || fields != table[head:InterfaceRow].object_words || fields >= count - head)
         return false;
     val field_kind <- 0:UInt8;
     for (i in 0:UInt64 .. fields) {
-        field_kind <- table[head + 1:UInt64 + i].value_kind;
+        field_kind <- table[(head + 1:UInt64 + i):InterfaceRow].value_kind;
         if ((field_kind != builtin_bool() && field_kind != builtin_u8() && field_kind != builtin_u64()) ||
-            table[head + 1:UInt64 + i].object_offset != i ||
-            table[head + 1:UInt64 + i].object_words != 1:UInt64) return false
+            table[(head + 1:UInt64 + i):InterfaceRow].object_offset != i ||
+            table[(head + 1:UInt64 + i):InterfaceRow].object_words != 1:UInt64) return false
     };
     ref layout = make ABIRecordLayout { size <- 0:UInt64; alignment <- host_record_alignment(target) };
     if (!describe_abi_fields(target, table, head, layout, records, base + head + 1:UInt64))
@@ -97,8 +97,8 @@ export func c_record_layout(interfaces:const ModuleInterfaces in I, published:UI
     local_types:const ModuleInterfaces in K, local:UInt64, module:UInt64, origin:UInt64, identity:UInt64)
     -> UInt64 where {const owner I, const owner K} {
     if (origin == 0:UInt64 || origin == module) {
-        val head <- find_interface(local_types, local, module, identity);
+        val head <- (find_interface(local_types, local, module, identity)):UInt64;
         return if (head == no_node()) { no_node() } else { published + head }
     };
-    return find_interface(interfaces, published, origin, identity)
+    return (find_interface(interfaces, published, origin, identity)):UInt64
 }

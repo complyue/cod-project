@@ -124,7 +124,9 @@ The source commands check the imported `array_element_storage` call in `NativeDe
 
 Both source commands also consume the completed contract for `AggregateSchemas.check_aggregate_schemas`. It takes a writable enum array and a diagnostic record alongside readonly inputs. The defining visit accounts for lexical scratch allocation, including an array with a fieldless sum fill. The caller checks the exact nominal loans and owners and retains the distinction between failure while preparing an operand and failure after entry.
 
-In `NativeDeclarations`, a local helper can borrow `contracts[next]` as an initialized writable row of the array type published by `ModuleExportStorage`. The defining schema identifies the nominal element. The caller checks the actual array, access, owner and index, and the loan demands checking the selected helper body. Both source commands pass the `describe_parameter` call that stages a callback supplier's interface row.
+`ModuleInterfaces` uses the nominal `InterfaceRow` index. `find_interface` returns a row in the checked published prefix or the typed absent value. `OperandChecking` preserves the row in the call receipt and reads the selected row's independent executable ordinal separately. Counts and existing range cursors use `UInt64`, with an explicit conversion when a cursor selects a row.
+
+In `NativeDeclarations`, a local helper can borrow `contracts[next:InterfaceRow]` as an initialized writable row. The defining schema identifies the nominal element. The caller checks the actual array, access, owner and index, and the loan demands checking the selected helper body. Both source commands pass the `describe_parameter` call that stages a callback supplier's interface row.
 
 Both source commands also use the completed `ModuleExports.aggregate_export_shape` contract. This guarded scalar function accepts a nominal `AggregateStorage` enum and an independent Bool by value and returns `UInt8`. Publication requires checking the body and its entered dependencies. The caller checks the ordered types and exact enum domain.
 

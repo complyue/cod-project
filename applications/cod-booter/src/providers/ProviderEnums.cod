@@ -1,7 +1,7 @@
 using "string.cod" { StringBuilder, emit, emitStr };
 using symbol "string.cod" @sout;
 using "./../SourceStorage.cod" SourceBytes;
-using "./../ModuleExportStorage.cod" { ModuleInterfaces, enum_type };
+using "./../ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, enum_type };
 using "./../NameResolution.cod" { builtin_u8, builtin_u32, builtin_u64, builtin_i64 };
 using "./ProviderNames.cod" { emit_provider_identifier, emit_provider_enum_name };
 
@@ -32,7 +32,7 @@ proc emit_code(kind:UInt8, code:UInt64) -> void {
 
 func first_member_identity(rows:const ModuleInterfaces in G, first:UInt64, row:UInt64) -> bool where {const owner G} {
     for (earlier in first .. row) {
-        if (rows[earlier].declaration == rows[row].declaration) return false;
+        if (rows[earlier:InterfaceRow].declaration == rows[row:InterfaceRow].declaration) return false;
     };
     return true;
 }
@@ -45,13 +45,13 @@ proc emit_enum_header(name:const String in N, spellings:const SourceBytes in G, 
     emit(name);
     emit(";\n");
     for (i in first .. past) {
-        if (rows[i].value_kind != enum_type() || rows[i].name_past > spelling_used) return false;
+        if (rows[i:InterfaceRow].value_kind != enum_type() || rows[i:InterfaceRow].name_past > spelling_used) return false;
         emit("#define ");
         emit(name);
         emit("_member_");
-        if (!emit_provider_identifier(spellings, rows[i].name_first, rows[i].name_past)) return false;
+        if (!emit_provider_identifier(spellings, rows[i:InterfaceRow].name_first, rows[i:InterfaceRow].name_past)) return false;
         emit(" ");
-        emit_code(kind, rows[i].enum_code);
+        emit_code(kind, rows[i:InterfaceRow].enum_code);
         emit("\n");
     };
     emit("\n");
@@ -70,7 +70,7 @@ proc emit_enum_validation(name:const String in N, spellings:const SourceBytes in
             emit("    case ");
             emit(name);
             emit("_member_");
-            if (!emit_provider_identifier(spellings, rows[i].name_first, rows[i].name_past)) return false;
+            if (!emit_provider_identifier(spellings, rows[i:InterfaceRow].name_first, rows[i:InterfaceRow].name_past)) return false;
             emit(":\n");
         };
     };
@@ -85,22 +85,22 @@ export proc write_provider_enum(header:StringBuilder in H, stubs:StringBuilder i
     where {owner H, owner S, const owner G} {
     if (key_used > intrinsic (len)(keys) || entry_past > key_used || module_past > key_used ||
         spelling_used > intrinsic (len)(spellings) || published > intrinsic (len)(rows) ||
-        head >= published || rows[head].interface_kind != enum_type() || rows[head].name_past > spelling_used ||
-        rows[head].value_kind != 0:UInt8 || rows[head].entry_count == 0:UInt64 || rows[head].entry_count >= published - head)
+        head >= published || rows[head:InterfaceRow].interface_kind != enum_type() || rows[head:InterfaceRow].name_past > spelling_used ||
+        rows[head:InterfaceRow].value_kind != 0:UInt8 || rows[head:InterfaceRow].entry_count == 0:UInt64 || rows[head:InterfaceRow].entry_count >= published - head)
         return false;
-    val kind <- rows[head].element_kind;
+    val kind <- rows[head:InterfaceRow].element_kind;
     if (kind != builtin_u8() && kind != builtin_u32() && kind != builtin_u64() && kind != builtin_i64()) return false;
     ref spelling = make StringBuilder();
     val ready <- false;
     {{
         effect @sout = spelling;
         (ready <- emit_provider_enum_name(keys, entry_first, entry_past, module_first, module_past, spellings,
-                                          rows[head].name_first, rows[head].name_past)):void;
+                                          rows[head:InterfaceRow].name_first, rows[head:InterfaceRow].name_past)):void;
     }};
     if (!ready) return false;
     ref name = make String(spelling);
     val first <- head + 1:UInt64;
-    val past <- first + rows[head].entry_count;
+    val past <- first + rows[head:InterfaceRow].entry_count;
     {{
         effect @sout = header;
         (ready <- emit_enum_header(name, spellings, rows, spelling_used, kind, first, past)):void;

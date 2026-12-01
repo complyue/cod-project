@@ -57,6 +57,7 @@ using "./ModuleExports.cod" {
     sum_export, abstract_type_export, brand_export
 };
 using "./ModuleExportStorage.cod" {
+    InterfaceRow,
     ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, write_payload_row, enum_type, sum_type, constructor_type, checked_sum_constructor,
     ExceptionSchema { OrdinarySchema }, FamilyMembership { FixedMethods },
     InterfacePayload { SumInterface, BrandedArrayIndex, ConstructorReference, ConstructorInterface, ConstructorField, CheckedExceptionFields },
@@ -171,22 +172,22 @@ func imported_member_type(source:const SourceBytes in S, nodes:const ExprNodes i
                           name:UInt64, used:UInt64, inline_only:bool, result:DeclaredType in T,
                           ordinal:UInt64 in R, readonly:bool in R) -> bool
     where {const owner S, const owner N, const owner P, const owner I, owner T, owner R} {
-    val head <- find_interface(interfaces, interface_count, result.defining_module, result.identity);
-    if (head == no_node() || interfaces[head].interface_kind != record_type() ||
+    val head <- (find_interface(interfaces, interface_count, result.defining_module, result.identity)):UInt64;
+    if (head == no_node() || interfaces[head:InterfaceRow].interface_kind != record_type() ||
         spelling_used > intrinsic (len)(spellings)) return false;
     val first <- syntax_first(nodes, used, name);
     val past <- syntax_past(nodes, used, name);
-    for (row in head + 1:UInt64 .. head + 1:UInt64 + interfaces[head].entry_count) {
-        if (interfaces[row].name_first >= interfaces[row].name_past ||
-            interfaces[row].name_past > spelling_used) return false;
-        if (same_bytes(source, first, past, spellings, interfaces[row].name_first, interfaces[row].name_past)) {
-            if (inline_only && interfaces[row].field_mode != ValueFormal &&
-                interfaces[row].field_mode != ExplicitValueFormal) return false;
+    for (row in head + 1:UInt64 .. head + 1:UInt64 + interfaces[head:InterfaceRow].entry_count) {
+        if (interfaces[row:InterfaceRow].name_first >= interfaces[row:InterfaceRow].name_past ||
+            interfaces[row:InterfaceRow].name_past > spelling_used) return false;
+        if (same_bytes(source, first, past, spellings, interfaces[row:InterfaceRow].name_first, interfaces[row:InterfaceRow].name_past)) {
+            if (inline_only && interfaces[row:InterfaceRow].field_mode != ValueFormal &&
+                interfaces[row:InterfaceRow].field_mode != ExplicitValueFormal) return false;
             ordinal <- row - head - 1:UInt64;
-            readonly <- interfaces[row].target_readonly != 0:UInt8;
-            result.kind <- interfaces[row].value_kind;
-            result.defining_module <- interfaces[row].type_module;
-            result.identity <- interfaces[row].type_identity;
+            readonly <- interfaces[row:InterfaceRow].target_readonly != 0:UInt8;
+            result.kind <- interfaces[row:InterfaceRow].value_kind;
+            result.defining_module <- interfaces[row:InterfaceRow].type_module;
+            result.identity <- interfaces[row:InterfaceRow].type_identity;
             return true;
         } else {};
     };
@@ -261,15 +262,15 @@ func trace_imported_enum_result(names:const NameBindings in B, selected:const Se
     if (names[callee].kind != ordinary_selection()) return false;
     val selection <- names[callee].declaration;
     if (selected[selection:AstRow].kind != callable_export() || selected[selection:AstRow].shape != ordinary_callable_shape()) return false;
-    val header <- find_interface(interfaces, published, selected[selection:AstRow].origin_module, selected[selection:AstRow].identity);
-    if (header == no_node() || interfaces[header].interface_kind != callable_binding() ||
-        interfaces[header].membership != FixedMethods || interfaces[header].has_here != 0:UInt8 ||
-        interfaces[header].native_function == no_node() || interfaces[header].owner_role != no_node()) return false;
-    val module <- interfaces[header].type_module;
-    val identity <- interfaces[header].type_identity;
+    val header <- (find_interface(interfaces, published, selected[selection:AstRow].origin_module, selected[selection:AstRow].identity)):UInt64;
+    if (header == no_node() || interfaces[header:InterfaceRow].interface_kind != callable_binding() ||
+        interfaces[header:InterfaceRow].membership != FixedMethods || interfaces[header:InterfaceRow].has_here != 0:UInt8 ||
+        interfaces[header:InterfaceRow].native_function == no_node() || interfaces[header:InterfaceRow].owner_role != no_node()) return false;
+    val module <- interfaces[header:InterfaceRow].type_module;
+    val identity <- interfaces[header:InterfaceRow].type_identity;
     if (module == 0:UInt64 || identity == no_node()) return false;
-    val domain <- find_interface(interfaces, published, module, identity);
-    if (domain == no_node() || interfaces[domain].interface_kind != enum_type()) return false;
+    val domain <- (find_interface(interfaces, published, module, identity)):UInt64;
+    if (domain == no_node() || interfaces[domain:InterfaceRow].interface_kind != enum_type()) return false;
     result.kind <- enum_type();
     result.defining_module <- module;
     (result.identity <- identity):void;
@@ -441,13 +442,13 @@ func bind_enum_spelling(source:const SourceBytes in S, nodes:const ExprNodes in 
         work[destination].enum_code <- work[local_member].enum_code;
         return 0:UInt8;
     } else {};
-    val head <- find_interface(interfaces, interface_count, type.defining_module, type.identity);
-    if (head == no_node() || interfaces[head].interface_kind != enum_type())
+    val head <- (find_interface(interfaces, interface_count, type.defining_module, type.identity)):UInt64;
+    if (head == no_node() || interfaces[head:InterfaceRow].interface_kind != enum_type())
         return unproved_type_assertion();
     val member <- enum_spelling(source, syntax_first(nodes, used, spelling), syntax_past(nodes, used, spelling), spellings, interfaces, head);
     if (member == no_node()) return missing_enum_member();
-    names[destination].declaration <- interfaces[member].declaration;
-    work[destination].enum_code <- interfaces[member].enum_code;
+    names[destination].declaration <- interfaces[member:InterfaceRow].declaration;
+    work[destination].enum_code <- interfaces[member:InterfaceRow].enum_code;
     return 0:UInt8;
 }
 
@@ -504,15 +505,15 @@ func bind_enum_code(nodes:const ExprNodes in N, names:NameBindings in B, work:Na
         work[destination].enum_code <- code;
         return 0:UInt8
     };
-    val head <- find_interface(interfaces, interface_count, type.defining_module, type.identity);
-    if (head == no_node() || interfaces[head].interface_kind != enum_type())
+    val head <- (find_interface(interfaces, interface_count, type.defining_module, type.identity)):UInt64;
+    if (head == no_node() || interfaces[head:InterfaceRow].interface_kind != enum_type())
         return unproved_type_assertion();
-    val width <- interfaces[head].entry_count;
+    val width <- interfaces[head:InterfaceRow].entry_count;
     if (width >= interface_count - head) return unproved_type_assertion();
     for (row in head + 1:UInt64 .. head + 1:UInt64 + width) {
-        if (interfaces[row].value_kind != enum_type()) return unproved_type_assertion();
-        if (interfaces[row].enum_code == code) {
-            names[destination].declaration <- interfaces[row].declaration;
+        if (interfaces[row:InterfaceRow].value_kind != enum_type()) return unproved_type_assertion();
+        if (interfaces[row:InterfaceRow].enum_code == code) {
+            names[destination].declaration <- interfaces[row:InterfaceRow].declaration;
             work[destination].enum_code <- code;
             return 0:UInt8
         }
@@ -587,15 +588,15 @@ func prepare_enum_domain(nodes:const ExprNodes in N, names:const NameBindings in
                          wanted:const DeclaredType in T, at:UInt64, used:UInt64, revision:UInt64) -> bool
     where {const owner N, const owner B, owner W, const owner I, const owner T} {
     if (wanted.defining_module != 0:UInt64) {
-        val head <- find_interface(interfaces, interface_count, wanted.defining_module, wanted.identity);
-        if (head == no_node() || interfaces[head].interface_kind != enum_type() ||
-            interfaces[head].entry_count == 0:UInt64 || interfaces[head].entry_count >= interface_count - head)
+        val head <- (find_interface(interfaces, interface_count, wanted.defining_module, wanted.identity)):UInt64;
+        if (head == no_node() || interfaces[head:InterfaceRow].interface_kind != enum_type() ||
+            interfaces[head:InterfaceRow].entry_count == 0:UInt64 || interfaces[head:InterfaceRow].entry_count >= interface_count - head)
             return false;
-        for (member in head + 1:UInt64 .. head + 1:UInt64 + interfaces[head].entry_count) {
-            if (interfaces[member].value_kind != enum_type()) return false
+        for (member in head + 1:UInt64 .. head + 1:UInt64 + interfaces[head:InterfaceRow].entry_count) {
+            if (interfaces[member:InterfaceRow].value_kind != enum_type()) return false
         };
         work[at].enum_members <- head;
-        work[at].scalar_backing <- interfaces[head].element_kind;
+        work[at].scalar_backing <- interfaces[head:InterfaceRow].element_kind;
     } else {
         ref domain = make DeclarationSites {
             name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
@@ -628,11 +629,11 @@ func prepare_selected_enum_value(names:const NameBindings in B, selected:const S
     val selected_value <- names[at].declaration;
     if (selected_value >= intrinsic (len)(selected)) return false;
     val head <- selected[selected_value:AstRow].enum_head;
-    if (head >= interface_count || interfaces[head].interface_kind != enum_type() ||
-        interfaces[head].defining_module != selected[selected_value:AstRow].origin_module) return false;
+    if (head >= interface_count || interfaces[head:InterfaceRow].interface_kind != enum_type() ||
+        interfaces[head:InterfaceRow].defining_module != selected[selected_value:AstRow].origin_module) return false;
     work[at].value_kind <- enum_type();
-    work[at].value_module <- interfaces[head].defining_module;
-    work[at].value_identity <- interfaces[head].declaration;
+    work[at].value_module <- interfaces[head:InterfaceRow].defining_module;
+    work[at].value_identity <- interfaces[head:InterfaceRow].declaration;
     work[at].enum_code <- selected[selected_value:AstRow].enum_code;
     return true
 }
@@ -666,10 +667,10 @@ export func brand_backing(work:const NameWork in W, interfaces:const ModuleInter
     if (module == 0:UInt64) {
         return if (identity < intrinsic (len)(work)) { (work[identity].scalar_backing) } else { 0:UInt8 }
     };
-    val head <- find_interface(interfaces, published, module, identity);
-    if (head == no_node() || interfaces[head].interface_kind != kind || interfaces[head].entry_count != 0:UInt64)
+    val head <- (find_interface(interfaces, published, module, identity)):UInt64;
+    if (head == no_node() || interfaces[head:InterfaceRow].interface_kind != kind || interfaces[head:InterfaceRow].entry_count != 0:UInt64)
         return 0:UInt8;
-    return interfaces[head].element_kind
+    return interfaces[head:InterfaceRow].element_kind
 }
 
 export func numeric_literal_code() -> UInt8 { return 178:UInt8 }
@@ -1027,10 +1028,10 @@ export func lexical_builder_conforms(nodes:const ExprNodes in N, names:const Nam
     where {const owner N, const owner B, const owner E, const owner I} {
     if (module == required_module && builder == required) return true;
     if (module != 0:UInt64) {
-        val header <- find_interface(interfaces, published, module, builder);
-        return header != no_node() && interfaces[header].interface_kind == lexical_builder_type() &&
-            interfaces[header].entry_count == 0:UInt64 && interfaces[header].type_module == required_module &&
-            interfaces[header].type_identity == required
+        val header <- (find_interface(interfaces, published, module, builder)):UInt64;
+        return header != no_node() && interfaces[header:InterfaceRow].interface_kind == lexical_builder_type() &&
+            interfaces[header:InterfaceRow].entry_count == 0:UInt64 && interfaces[header:InterfaceRow].type_module == required_module &&
+            interfaces[header:InterfaceRow].type_identity == required
     };
     ref definition = make DeclarationSites {
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
@@ -1053,9 +1054,9 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
         val parent <- declaration.parent_type;
         if (!builder_abstract_parent(names, selected, parent)) return count;
         if (count >= limit) return no_node();
-        write_interface_header(interfaces[count], defining_module, record, lexical_builder_type(), 0:UInt8, 0:UInt64);
-        interfaces[count].type_module <- type_module(names, selected, parent, defining_module);
-        interfaces[count].type_identity <- type_identity(names, selected, parent);
+        write_interface_header(interfaces[count:InterfaceRow], defining_module, record, lexical_builder_type(), 0:UInt8, 0:UInt64);
+        interfaces[count:InterfaceRow].type_module <- type_module(names, selected, parent, defining_module);
+        interfaces[count:InterfaceRow].type_identity <- type_identity(names, selected, parent);
         return count + 1:UInt64
     };
     if (count >= limit || storage == UnprovedAggregate) return no_node();
@@ -1077,15 +1078,15 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
     val object_exception_fields <- classification != (OrdinarySchema:ExceptionSchema) && storage == CLayoutBitsRecord;
     for (unused in 0:UInt64 .. intrinsic (len)(nodes)) {
         if (field == no_node()) {
-            write_interface_header(interfaces[count], defining_module, record, record_type(), 0:UInt8, next - count - 1:UInt64);
-            interfaces[count].name_first <- syntax_first(nodes, used, name);
-            interfaces[count].name_past <- syntax_past(nodes, used, name);
-            interfaces[count].aggregate_storage <- storage;
-            interfaces[count].declared_c <- shape == NativeRecord;
-            interfaces[count].object_words <- words;
-            interfaces[count].exception_schema <- classification;
+            write_interface_header(interfaces[count:InterfaceRow], defining_module, record, record_type(), 0:UInt8, next - count - 1:UInt64);
+            interfaces[count:InterfaceRow].name_first <- syntax_first(nodes, used, name);
+            interfaces[count:InterfaceRow].name_past <- syntax_past(nodes, used, name);
+            interfaces[count:InterfaceRow].aggregate_storage <- storage;
+            interfaces[count:InterfaceRow].declared_c <- shape == NativeRecord;
+            interfaces[count:InterfaceRow].object_words <- words;
+            interfaces[count:InterfaceRow].exception_schema <- classification;
             if (object_exception_fields) {
-                (interfaces[count].payload <- make CheckedExceptionFields {}):void
+                (interfaces[count:InterfaceRow].payload <- make CheckedExceptionFields {}):void
             };
             return next;
         } else {};
@@ -1093,21 +1094,21 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
             inspect_binding(nodes, revision, used, formal.binding, binding) != TypedBinding ||
             !describe_schema_field(nodes, names, selected, binding, formal.mode, defining_module, revision, used, type))
             return no_node();
-        write_interface_header(interfaces[next], 0:UInt64, 0:UInt64, 0:UInt8, 0:UInt8, 0:UInt64);
-        interfaces[next].value_kind <- type.kind;
-        interfaces[next].type_module <- type.defining_module;
-        interfaces[next].type_identity <- type.identity;
-        interfaces[next].name_first <- syntax_first(nodes, used, binding.name);
-        interfaces[next].name_past <- syntax_past(nodes, used, binding.name);
-        interfaces[next].field_mode <- formal.mode;
-        interfaces[next].target_readonly <- if (binding.readonly) { 1:UInt8 } else { 0:UInt8 };
+        write_interface_header(interfaces[next:InterfaceRow], 0:UInt64, 0:UInt64, 0:UInt8, 0:UInt8, 0:UInt64);
+        interfaces[next:InterfaceRow].value_kind <- type.kind;
+        interfaces[next:InterfaceRow].type_module <- type.defining_module;
+        interfaces[next:InterfaceRow].type_identity <- type.identity;
+        interfaces[next:InterfaceRow].name_first <- syntax_first(nodes, used, binding.name);
+        interfaces[next:InterfaceRow].name_past <- syntax_past(nodes, used, binding.name);
+        interfaces[next:InterfaceRow].field_mode <- formal.mode;
+        interfaces[next:InterfaceRow].target_readonly <- if (binding.readonly) { 1:UInt8 } else { 0:UInt8 };
         if (object_exception_fields) {
             (object_exception_fields <- (formal.mode == ValueFormal || formal.mode == ExplicitValueFormal) &&
                 exception_payload_width(type.kind) != 0:UInt64):void
         };
         if (words != 0:UInt64) {
-            interfaces[next].object_words <- layouts[field].words;
-            (interfaces[next].object_offset <- layouts[field].offset):void
+            interfaces[next:InterfaceRow].object_words <- layouts[field].words;
+            (interfaces[next:InterfaceRow].object_offset <- layouts[field].offset):void
         };
         field <- work[field].next;
         next <- next + 1:UInt64;
@@ -1128,20 +1129,20 @@ func stage_enum(nodes:const ExprNodes in N, names:const NameBindings in B, work:
     val name <- domain.name;
     for (unused in 0:UInt64 .. intrinsic (len)(nodes)) {
         if (member == no_node()) {
-            write_interface_header(interfaces[start], module, declaration, enum_type(), 0:UInt8, row - start - 1:UInt64);
-            interfaces[start].element_kind <- names[domain.value_type].kind;
-            interfaces[start].enum_code <- distinct;
-            interfaces[start].name_first <- syntax_first(nodes, used, name);
-            interfaces[start].name_past <- syntax_past(nodes, used, name);
+            write_interface_header(interfaces[start:InterfaceRow], module, declaration, enum_type(), 0:UInt8, row - start - 1:UInt64);
+            interfaces[start:InterfaceRow].element_kind <- names[domain.value_type].kind;
+            interfaces[start:InterfaceRow].enum_code <- distinct;
+            interfaces[start:InterfaceRow].name_first <- syntax_first(nodes, used, name);
+            interfaces[start:InterfaceRow].name_past <- syntax_past(nodes, used, name);
             return row;
         } else {};
         if (row >= limit || !inspect_enum_member(nodes, revision, used, member, entry)) return no_node();
         if (names[member].declaration == member) { (distinct <- distinct + 1:UInt64):void };
-        write_interface_header(interfaces[row], 0:UInt64, names[member].declaration, 0:UInt8, 0:UInt8, 0:UInt64);
-        interfaces[row].value_kind <- enum_type();
-        interfaces[row].enum_code <- work[member].enum_code;
-        interfaces[row].name_first <- syntax_first(nodes, used, entry.name);
-        interfaces[row].name_past <- syntax_past(nodes, used, entry.name);
+        write_interface_header(interfaces[row:InterfaceRow], 0:UInt64, names[member].declaration, 0:UInt8, 0:UInt8, 0:UInt64);
+        interfaces[row:InterfaceRow].value_kind <- enum_type();
+        interfaces[row:InterfaceRow].enum_code <- work[member].enum_code;
+        interfaces[row:InterfaceRow].name_first <- syntax_first(nodes, used, entry.name);
+        interfaces[row:InterfaceRow].name_past <- syntax_past(nodes, used, entry.name);
         member <- work[member].next;
         row <- row + 1:UInt64;
     };
@@ -1191,8 +1192,8 @@ func stage_constructor(nodes:const ExprNodes in N, names:const NameBindings in B
         stage_constructor_field(interfaces, next, syntax_first(nodes, used, binding.name),
                                 syntax_past(nodes, used, binding.name), type, formal.mode, binding.readonly);
         if (has_layout) {
-            interfaces[next].object_words <- layouts[field].words;
-            (interfaces[next].object_offset <- layouts[field].offset):void
+            interfaces[next:InterfaceRow].object_words <- layouts[field].words;
+            (interfaces[next:InterfaceRow].object_offset <- layouts[field].offset):void
         };
         field <- work[field].next;
         next <- next + 1:UInt64;
@@ -1249,14 +1250,14 @@ func stage_sum(nodes:const ExprNodes in N, names:const NameBindings in B, select
             return no_node();
         arm <- work[arm].next;
     };
-    interfaces[start].aggregate_storage <- storage;
-    interfaces[start].object_words <- words;
+    interfaces[start:InterfaceRow].aggregate_storage <- storage;
+    interfaces[start:InterfaceRow].object_words <- words;
     return row;
 }
 
 func stage_array_interface(names:const NameBindings in B, selected:const SelectedExports in E,
                            rows:ModuleInterfaces in R, row:UInt64, defining_module:UInt64,
-                           declaration:UInt64, index:UInt64, element:UInt64, backing:UInt8)
+                           declaration:UInt64, index:UInt64, element:UInt64, backing:UInt8) -> void
     where {const owner B, const owner E, owner R} {
     if (selected_brand_kind(names, selected, index) == numeric_brand_type()) {
         write_payload_row(rows, row, defining_module, declaration, array_type(), 0:UInt64, 0:UInt64, 0:UInt64,
@@ -1265,10 +1266,10 @@ func stage_array_interface(names:const NameBindings in B, selected:const Selecte
                 declaration <- type_identity(names, selected, index);
                 backing <- backing
             });
-        (rows[row].array_index_kind <- numeric_brand_type()):void
+        (rows[row:InterfaceRow].array_index_kind <- numeric_brand_type()):void
     } else {
-        write_interface_header(rows[row], defining_module, declaration, array_type(), 0:UInt8, 0:UInt64);
-        (rows[row].array_index_kind <- names[index].kind):void
+        write_interface_header(rows[row:InterfaceRow], defining_module, declaration, array_type(), 0:UInt8, 0:UInt64);
+        (rows[row:InterfaceRow].array_index_kind <- names[index].kind):void
     };
     val kind <- names[element].kind;
     if (kind == ordinary_selection()) {
@@ -1277,10 +1278,10 @@ func stage_array_interface(names:const NameBindings in B, selected:const Selecte
         if (selection == sum_export()) { (kind <- sum_type()):void; };
         if (selection == enum_export()) { (kind <- enum_type()):void; };
     };
-    rows[row].element_kind <- kind;
+    rows[row:InterfaceRow].element_kind <- kind;
     if (kind == record_type() || kind == sum_type() || kind == enum_type()) {
-        rows[row].type_module <- type_module(names, selected, element, defining_module);
-        (rows[row].type_identity <- type_identity(names, selected, element)):void;
+        rows[row:InterfaceRow].type_module <- type_module(names, selected, element, defining_module);
+        (rows[row:InterfaceRow].type_identity <- type_identity(names, selected, element)):void;
     };
     return;
 }
@@ -1316,12 +1317,12 @@ export func publish_type_interfaces(nodes:const ExprNodes in N, names:const Name
         if (count == no_node()) return count;
         if (shape == NumericBrandDeclaration || shape == OpaqueBrandDeclaration) {
             if (count >= intrinsic (len)(interfaces) || work[at].scalar_backing == 0:UInt8) return no_node();
-            write_interface_header(interfaces[count], defining_module, at,
+            write_interface_header(interfaces[count:InterfaceRow], defining_module, at,
                 if (shape == NumericBrandDeclaration) { numeric_brand_type() } else { opaque_brand_type() },
                 0:UInt8, 0:UInt64);
-            interfaces[count].element_kind <- work[at].scalar_backing;
-            interfaces[count].name_first <- syntax_first(nodes, used, declaration.name);
-            interfaces[count].name_past <- syntax_past(nodes, used, declaration.name);
+            interfaces[count:InterfaceRow].element_kind <- work[at].scalar_backing;
+            interfaces[count:InterfaceRow].name_first <- syntax_first(nodes, used, declaration.name);
+            interfaces[count:InterfaceRow].name_past <- syntax_past(nodes, used, declaration.name);
             (count <- count + 1:UInt64):void
         };
         if (shape == ArrayTypeDeclaration) {

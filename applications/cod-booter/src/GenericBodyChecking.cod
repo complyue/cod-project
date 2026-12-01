@@ -7,6 +7,7 @@ using "./GenericTypes.cod" {
     matches_member_application, find_member_field,
 };
 using "./ModuleExportStorage.cod" {
+    InterfaceRow,
     ModuleInterfaces,
     RecipeResultMode { ValueRecipe, PointerRecipe },
     InterfacePayload { RecipeParameter, RecipeApplication, RecipeTypeParameter, RecipeBuiltin,
@@ -66,7 +67,7 @@ func read_body_type(rows:const ModuleInterfaces in I, products:const Products in
     val ordinal <- 0:UInt64;
     val slot <- no_node();
     val equal <- false;
-    case rows[term].payload of {
+    case rows[term:InterfaceRow].payload of {
         RecipeBuiltin { val kind <-, } -> {
             value.category <- ScalarType;
             value.type_kind <- kind;
@@ -76,8 +77,8 @@ func read_body_type(rows:const ModuleInterfaces in I, products:const Products in
         };
         RecipeTypeParameter { val binder <-, } -> {
             for (row in first .. past) {
-                if (case rows[row].payload of { RecipeParameter -> true; _ -> false }) {
-                    if (rows[row].declaration == binder) {
+                if (case rows[row:InterfaceRow].payload of { RecipeParameter -> true; _ -> false }) {
+                    if (rows[row:InterfaceRow].declaration == binder) {
                         if (ordinal >= products[anchor].arity) return no_node();
                         slot <- products[anchor].arguments + ordinal;
                         value.category <- arguments[slot].category;
@@ -182,7 +183,7 @@ func read_body_operand(rows:const ModuleInterfaces in I, products:const Products
     val row <- cursor.next;
     if (row >= cursor.past) return false;
     cursor.next <- row + 1:UInt64;
-    return case rows[row].payload of {
+    return case rows[row:InterfaceRow].payload of {
         RecipeBodyOperand { val binding <-, val field <-, val owner_role <-, } -> {
             if (binding != no_node())
                 return read_body_place(products, fields, values, cursor.values, binding, field, result);
@@ -274,8 +275,8 @@ func can_bind_field(destination:const BodyValue in D, input:const BodyValue in A
 func writable_body_role(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64, role:UInt64) -> bool
     where {const owner I} {
     for (row in first .. past) {
-        if (rows[row].declaration == role &&
-            (case rows[row].payload of { RecipeOwner { val readonly <-, } -> !readonly; _ -> false })) return true
+        if (rows[row:InterfaceRow].declaration == role &&
+            (case rows[row:InterfaceRow].payload of { RecipeOwner { val readonly <-, } -> !readonly; _ -> false })) return true
     };
     return false
 }
@@ -320,7 +321,7 @@ func finish_body_make(rows:const ModuleInterfaces in I, products:const Products 
         row <- cursor.next;
         if (row >= cursor.past) return false;
         cursor.next <- row + 1:UInt64;
-        case rows[row].payload of {
+        case rows[row:InterfaceRow].payload of {
             RecipeBodyEnd -> {
                 for (field in 0:UInt64 .. field_count) {
                     if (!initialized[field]) return false
@@ -394,7 +395,7 @@ func finish_body_case(rows:const ModuleInterfaces in I, products:const Products 
     if (row >= cursor.past || incoming >= intrinsic (len)(values)) return false;
     val end <- read_body_type(rows, products, arguments, cursor.first, cursor.past, cursor.anchor, row + 1:UInt64, values[incoming]);
     if (end == no_node() || !same_body_type(subject, values[incoming])) return false;
-    case rows[row].payload of {
+    case rows[row:InterfaceRow].payload of {
         RecipeBodyRefArm { val binding <-, val owner_role <-, val readonly <-, } -> {
             if (subject.role != owner_role || (subject.readonly && !readonly)) return false;
             values[incoming].binding <- binding;
@@ -450,9 +451,9 @@ func finish_body_block(rows:const ModuleInterfaces in I, products:const Products
     for (step in cursor.next .. cursor.past) {
         row <- cursor.next;
         if (row >= cursor.past || (!cursor.normal &&
-            !(case rows[row].payload of { RecipeBodyEnd -> true; _ -> false }))) return false;
+            !(case rows[row:InterfaceRow].payload of { RecipeBodyEnd -> true; _ -> false }))) return false;
         cursor.next <- row + 1:UInt64;
-        case rows[row].payload of {
+        case rows[row:InterfaceRow].payload of {
             RecipeBodyEnd -> { return true };
             RecipeBodyMake { val binding <-, val owner_role <-, val source_offset <-, } -> {
                 if (!finish_body_make(rows, products, arguments, fields, values, cursor, operations, binding, owner_role, source_offset))
@@ -520,7 +521,7 @@ export func plan_generic_field_body(rows:const ModuleInterfaces in I, published:
     };
     val slot <- 0:UInt64;
     for (row in first .. body) {
-        case rows[row].payload of {
+        case rows[row:InterfaceRow].payload of {
             RecipeResult { val mode <-, val owner_role <-, val readonly <-, } -> {
                 if (result.category != UnknownType ||
                     read_body_type(rows, products, arguments, first, body, anchor, row + 1:UInt64, result) == no_node())
@@ -538,7 +539,7 @@ export func plan_generic_field_body(rows:const ModuleInterfaces in I, published:
             RecipeFormal { val mode <-, val owner_role <-, val readonly <-, } -> {
                 if (read_body_type(rows, products, arguments, first, body, anchor, row + 1:UInt64, values[slot]) == no_node()) return false;
                 values[slot].mode <- if (mode == ValueFormal && owner_role != no_node()) { ReferenceFormal } else { mode };
-                values[slot].binding <- rows[row].declaration;
+                values[slot].binding <- rows[row:InterfaceRow].declaration;
                 values[slot].role <- owner_role;
                 values[slot].readonly <- readonly;
                 (slot <- slot + 1:UInt64):void

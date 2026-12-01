@@ -12,6 +12,7 @@ using "./NameResolution.cod" {
 };
 using "./ModuleExports.cod" { SelectedExports, record_export, array_export, enum_export, sum_export, brand_export };
 using "./ModuleExportStorage.cod" {
+    InterfaceRow,
     ModuleInterfaces, find_interface, checked_aggregate_storage, enum_type, sum_type,
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate },
 };
@@ -70,10 +71,10 @@ func imported_array_referent(interfaces:const ModuleInterfaces in I, interface_u
     where {const owner I, const owner E} {
     if (selection >= intrinsic (len)(selected) || selected[selection:AstRow].kind != array_export() ||
         selected[selection:AstRow].origin_module == 0:UInt64) return false;
-    val head <- find_interface(interfaces, interface_used, selected[selection:AstRow].origin_module,
-        selected[selection:AstRow].identity);
-    return head < interface_used && interfaces[head].interface_kind == array_type() &&
-        interfaces[head].entry_count == 0:UInt64;
+    val head <- (find_interface(interfaces, interface_used, selected[selection:AstRow].origin_module,
+        selected[selection:AstRow].identity)):UInt64;
+    return head < interface_used && interfaces[head:InterfaceRow].interface_kind == array_type() &&
+        interfaces[head:InterfaceRow].entry_count == 0:UInt64;
 }
 
 func imported_word_extent(interfaces:const ModuleInterfaces in I, used:UInt64,
@@ -82,11 +83,11 @@ func imported_word_extent(interfaces:const ModuleInterfaces in I, used:UInt64,
     val kind <- selected[selection:AstRow].kind;
     if (kind == enum_export()) return 1:UInt64;
     if (kind != sum_export() && kind != record_export()) return 0:UInt64;
-    val header <- find_interface(interfaces, used, selected[selection:AstRow].origin_module, selected[selection:AstRow].identity);
+    val header <- (find_interface(interfaces, used, selected[selection:AstRow].origin_module, selected[selection:AstRow].identity)):UInt64;
     if (header == no_node()) return 0:UInt64;
-    if (interfaces[header].interface_kind != (if (kind == sum_export()) { sum_type() } else { record_type() }))
+    if (interfaces[header:InterfaceRow].interface_kind != (if (kind == sum_export()) { sum_type() } else { record_type() }))
         return 0:UInt64;
-    return interfaces[header].object_words
+    return interfaces[header:InterfaceRow].object_words
 }
 
 export func array_element_storage(names:const NameBindings in B, selected:const SelectedExports in E,
@@ -167,11 +168,11 @@ func private_brand_field(work:const NameWork in W, interfaces:const ModuleInterf
     } else {
         if (kind != ordinary_selection() || identity >= intrinsic (len)(selected) ||
             selected[identity:AstRow].kind != brand_export() || !brand_type(selected[identity:AstRow].shape)) return false;
-        val header <- find_interface(interfaces, published, selected[identity:AstRow].origin_module,
-            selected[identity:AstRow].identity);
-        if (header == no_node() || interfaces[header].interface_kind != selected[identity:AstRow].shape ||
-            interfaces[header].entry_count != 0:UInt64) return false;
-        (backing <- interfaces[header].element_kind):void
+        val header <- (find_interface(interfaces, published, selected[identity:AstRow].origin_module,
+            selected[identity:AstRow].identity)):UInt64;
+        if (header == no_node() || interfaces[header:InterfaceRow].interface_kind != selected[identity:AstRow].shape ||
+            interfaces[header:InterfaceRow].entry_count != 0:UInt64) return false;
+        (backing <- interfaces[header:InterfaceRow].element_kind):void
     };
     return backing == builtin_u8() || backing == builtin_u32() || backing == builtin_u64()
 }

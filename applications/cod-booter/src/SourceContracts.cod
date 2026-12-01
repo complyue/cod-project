@@ -47,7 +47,7 @@ using "./NativeDeclarations.cod" {
 using "./OperandChecking.cod" { OperandFacts, scalar_bool, ScopedTextOutcomes };
 using "./OperandChecking.cod" { scalar_representation, IntegerConversion { NoIntegerCheck } };
 using "./CompletionChecking.cod" { CompletionSites, can_continue };
-using "./ModuleExportStorage.cod" {
+using "./ModuleExportStorage.cod" { InterfaceRow,
     enum_type, ModuleInterfaces, ScopedRoutineExits, ScopedRoutineExit, ScopedRoutineContracts,
     InterfacePayload { NoInterfacePayload, CheckedObjectCallExit }, InterfaceCallableKind { CheckedProcedure },
     ArrayReadCompletion { NoArrayRead, CheckedArrayRead, ArrayReadMayFailBounds }
@@ -686,7 +686,7 @@ func checked_function_operation(nodes:const ExprNodes in N, names:const NameBind
 # Read the previously published completion of an exact, ordinarily bound
 # object call. A signature with no throws clause supplies no such proof.
 func completed_object_call(interfaces:const ModuleInterfaces in I, published:UInt64,
-    header:UInt64, ordinal:UInt64, outcome:FunctionEffects in O) -> bool
+    header:InterfaceRow, ordinal:UInt64, outcome:FunctionEffects in O) -> bool
     where {const owner I, owner O} {
     if (header >= published || ordinal == no_node() || interfaces[header].native_function != ordinal) return false;
     return case interfaces[header].payload of {
@@ -718,7 +718,7 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
             (!executable || callable.signature < callable.body) && !is_scope_block(nodes, callable.body) &&
             (if (executable) { (sites[definition].throws_clause) } else { (demand[definition].declared_failure) }) == no_node() &&
             facts[definition].reception != borrowed_ref()) {
-            result <- facts[definition].kind;
+            result <- scalar_representation(facts, definition);
             if ((result == void_result() || result == scalar_bool() || result == scalar_u8() || result == scalar_u32() ||
                  result == scalar_u64() || result == declared_scalar(enum_type()) || result == independent_sum_bits()) &&
                 !can_miss_return(nodes, facts, sites, definition, revision, used)) {
@@ -776,7 +776,7 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
                     local[definition]);
             checked_call <- ordinary && (text_operation || imported_effects || generic_call || completed_object_exit ||
                 native_call ||
-                (work[at].imported_interface != no_node() &&
+                (work[at].imported_interface != (no_node()):InterfaceRow &&
                  (work[at].imported_array_read_completion != NoArrayRead ||
                   prepared_synchronous_here(views, work[at].active, at))));
             if ((callee != no_node() && (!ordinary || callee >= used || (!executable && callee != demand[at].callee))) ||
@@ -805,7 +805,7 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
                      (case views[at] of { CheckedWorkspaceWriterCall -> false; _ -> true })) ||
                     (ordinary && checked_call && !text_operation && !imported_effects &&
                         (native_call ||
-                         (work[at].imported_interface != no_node() && work[at].imported_array_read_completion == NoArrayRead))) ||
+                         (work[at].imported_interface != (no_node()):InterfaceRow && work[at].imported_array_read_completion == NoArrayRead))) ||
                     (case nodes[at:AstRow] of {
                         Occupied { val syntax <- node, } -> case syntax.payload of {
                             ProtectedBlock -> true;

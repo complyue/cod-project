@@ -1,6 +1,7 @@
 using "./ModuleExportStorage.cod" ExportRow;
 using "./SourceStorage.cod" SourceBytes;
 using "./ModuleExportStorage.cod" {
+    InterfaceRow,
     ModuleExports, ModuleInterfaces, DefaultMemberRange, DefaultExportRef, DefaultExportRefs, find_interface, enum_type
 };
 using "./ModuleExports.cod" {
@@ -114,14 +115,14 @@ func stage_enum_defaults(source:const SourceBytes in S, nodes:const ExprNodes in
     next:UInt64 in C, problem:UInt64 in P) -> DefaultPublicationStatus
     where {const owner S, const owner N, const owner B, const owner I, owner D, owner C, owner P} {
     problem <- selector;
-    if (head >= interface_count || interfaces[head].interface_kind != enum_type())
+    if (head >= interface_count || interfaces[head:InterfaceRow].interface_kind != enum_type())
         return WrongDefaultKind:DefaultPublicationStatus;
-    val count <- interfaces[head].entry_count;
+    val count <- interfaces[head:InterfaceRow].entry_count;
     if (count == 0:UInt64 || count >= interface_count - head) return InvalidDefaultTree:DefaultPublicationStatus;
     for (member in head + 1:UInt64 .. head + 1:UInt64 + count) {
-        if (interfaces[member].value_kind != enum_type() ||
-            interfaces[member].name_first >= interfaces[member].name_past ||
-            interfaces[member].name_past > name_limit) return InvalidDefaultTree:DefaultPublicationStatus
+        if (interfaces[member:InterfaceRow].value_kind != enum_type() ||
+            interfaces[member:InterfaceRow].name_first >= interfaces[member:InterfaceRow].name_past ||
+            interfaces[member:InterfaceRow].name_past > name_limit) return InvalidDefaultTree:DefaultPublicationStatus
     };
     ref tail = make UInt64 { no_node() };
     val shape <- inspect_member_selector(nodes, revision, used, selector, tail);
@@ -252,11 +253,11 @@ export func stage_module_defaults(
                         return WrongDefaultKind:DefaultPublicationStatus
                     };
                     if (exports[row:ExportRow].origin_module == module) {
-                        head <- find_interface(local_interfaces, local_count, module, exports[row:ExportRow].identity);
+                        head <- (find_interface(local_interfaces, local_count, module, exports[row:ExportRow].identity)):UInt64;
                         nested <- stage_enum_defaults(source, nodes, used, revision, mark.members, source,
                             intrinsic (len)(source), local_interfaces, local_count, head, row, defaults, count, next, problem)
                     } else {
-                        head <- find_interface(published, published_count, exports[row:ExportRow].origin_module, exports[row:ExportRow].identity);
+                        head <- (find_interface(published, published_count, exports[row:ExportRow].origin_module, exports[row:ExportRow].identity)):UInt64;
                         nested <- stage_enum_defaults(source, nodes, used, revision, mark.members, graph,
                             graph_used, published, published_count, head, row, defaults, count, next, problem)
                     };

@@ -20,6 +20,7 @@ using "./ParserStorage.cod" ModuleSelectionMode {
 };
 using "./ParserInput.cod" ParseResult;
 using "./ModuleExportStorage.cod" {
+    InterfaceRow,
     ExceptionSchema { CheckedExceptionSchema, UncheckedExceptionSchema },
     ModuleExport, ModuleExports, ModuleInterfaces, DefaultExportRefs, find_interface,
     enum_type, sum_type, checked_sum_constructor, checked_aggregate_storage,
@@ -936,8 +937,8 @@ export func project_written_selections(
 export func enum_spelling(source:const SourceBytes in S, first:UInt64, past:UInt64,
                            spellings:const SourceBytes in B, interfaces:const ModuleInterfaces in I,
                            head:UInt64) -> UInt64 where {const owner S, const owner B, const owner I} {
-    for (row in head + 1:UInt64 .. head + 1:UInt64 + interfaces[head].entry_count) {
-        if (same_bytes(source, first, past, spellings, interfaces[row].name_first, interfaces[row].name_past))
+    for (row in head + 1:UInt64 .. head + 1:UInt64 + interfaces[head:InterfaceRow].entry_count) {
+        if (same_bytes(source, first, past, spellings, interfaces[row:InterfaceRow].name_first, interfaces[row:InterfaceRow].name_past))
             return row;
     };
     return no_node();
@@ -974,7 +975,7 @@ func exposes_enum_member(source:const SourceBytes in S, nodes:const ExprNodes in
     where {const owner S, const owner N, const owner B, const owner I, const owner E} {
     if (selection.selector != no_node())
         return exposes_written_members(source, nodes, selection.selector, spellings,
-            interfaces[member].name_first, interfaces[member].name_past, used, revision);
+            interfaces[member:InterfaceRow].name_first, interfaces[member:InterfaceRow].name_past, used, revision);
     val ordinal <- member - selection.head - 1:UInt64;
     return ordinal >= selection.first_ordinal && ordinal < selection.past_ordinal
 }
@@ -1018,17 +1019,17 @@ func append_enum_selection(source:const SourceBytes in S, nodes:const ExprNodes 
     if (selector == no_node() && first == 0:UInt64 && past == 0:UInt64) return true;
     report.node <- if (selector == no_node()) { (site) } else { (selector) };
     report.diagnostic <- invalid_member_selection();
-    val head <- find_interface(interfaces, interface_count, defining_module, identity);
-    if (head == no_node() || interfaces[head].interface_kind != enum_type() ||
+    val head <- (find_interface(interfaces, interface_count, defining_module, identity)):UInt64;
+    if (head == no_node() || interfaces[head:InterfaceRow].interface_kind != enum_type() ||
         count >= intrinsic (len)(selections)) return false;
-    val width <- interfaces[head].entry_count;
+    val width <- interfaces[head:InterfaceRow].entry_count;
     if (width == 0:UInt64 || width >= interface_count - head) return false;
     if ((selector == no_node() && (first >= past || past > width)) ||
         (selector != no_node() && (first != 0:UInt64 || past != 0:UInt64))) return false;
     for (row in head + 1:UInt64 .. head + 1:UInt64 + width) {
-        if (interfaces[row].value_kind != enum_type() ||
-            interfaces[row].name_first >= interfaces[row].name_past ||
-            interfaces[row].name_past > spelling_used) return false
+        if (interfaces[row:InterfaceRow].value_kind != enum_type() ||
+            interfaces[row:InterfaceRow].name_first >= interfaces[row:InterfaceRow].name_past ||
+            interfaces[row:InterfaceRow].name_past > spelling_used) return false
     };
     ref tail = make UInt64 { no_node() };
     if (selector != no_node()) {
@@ -1048,8 +1049,8 @@ func append_enum_selection(source:const SourceBytes in S, nodes:const ExprNodes 
     val past_byte <- 0:UInt64;
     for (row in head + 1:UInt64 .. head + 1:UInt64 + width) {
         if (exposes_enum_member(source, nodes, used, revision, spellings, interfaces, row, candidate)) {
-            first_byte <- interfaces[row].name_first;
-            past_byte <- interfaces[row].name_past;
+            first_byte <- interfaces[row:InterfaceRow].name_first;
+            past_byte <- interfaces[row:InterfaceRow].name_past;
             if (first_enum_member(source, nodes, used, revision, spellings, first_byte, past_byte,
                 spellings, interfaces, selections, count, previous) != no_node() && previous != head) {
                 report.diagnostic <- conflicting_enum_members();
@@ -1065,11 +1066,11 @@ func append_enum_selection(source:const SourceBytes in S, nodes:const ExprNodes 
 export func bind_enum_member(interfaces:const ModuleInterfaces in I, head:UInt64, member:UInt64,
                              result:SelectedExport in R) -> void where {const owner I, owner R} {
     result.kind <- enum_member_export();
-    result.origin_module <- interfaces[head].defining_module;
-    result.identity <- interfaces[member].declaration;
-    result.shape <- interfaces[head].element_kind;
+    result.origin_module <- interfaces[head:InterfaceRow].defining_module;
+    result.identity <- interfaces[member:InterfaceRow].declaration;
+    result.shape <- interfaces[head:InterfaceRow].element_kind;
     result.enum_head <- head;
-    (result.enum_code <- interfaces[member].enum_code):void;
+    (result.enum_code <- interfaces[member:InterfaceRow].enum_code):void;
 }
 
 # Written selectors and published default ranges use the same member lookup and binding.
@@ -1196,13 +1197,13 @@ func bind_sum_selections(nodes:const ExprNodes in N, used:UInt64, revision:UInt6
             schema <- selected_sum_schema(schemas, counts.schemas, selected[site:AstRow].origin_module,
                 selected[site:AstRow].identity);
             if (schema == counts.schemas) {
-                head <- find_interface(interfaces, published, selected[site:AstRow].origin_module, selected[site:AstRow].identity);
+                head <- (find_interface(interfaces, published, selected[site:AstRow].origin_module, selected[site:AstRow].identity)):UInt64;
                 first <- counts.alternatives;
-                if (head == no_node() || interfaces[head].interface_kind != sum_type() ||
-                    interfaces[head].entry_count == 0:UInt64 || interfaces[head].entry_count > published - first) {
+                if (head == no_node() || interfaces[head:InterfaceRow].interface_kind != sum_type() ||
+                    interfaces[head:InterfaceRow].entry_count == 0:UInt64 || interfaces[head:InterfaceRow].entry_count > published - first) {
                     (head <- no_node()):void
                 } else {
-                    width <- interfaces[head].entry_count;
+                    width <- interfaces[head:InterfaceRow].entry_count;
                     (counts.alternatives <- first + width):void
                 };
                 schemas[schema] <- make SelectedSumSchema {
@@ -1233,8 +1234,8 @@ func resolve_constructor_rows(interfaces:const ModuleInterfaces in I, published:
             if (row != no_node()) {
                 constructors[index] <- make ResolvedConstructor {
                     row <- row;
-                    name_first <- interfaces[row].name_first;
-                    name_past <- interfaces[row].name_past
+                    name_first <- interfaces[row:InterfaceRow].name_first;
+                    name_past <- interfaces[row:InterfaceRow].name_past
                 }
             };
         };
@@ -1443,12 +1444,12 @@ export func verify_aggregate_selections(nodes:const ExprNodes in N, used:UInt64,
     for (site in 0:UInt64 .. used) {
         kind <- selected[site:AstRow].kind;
         if (kind == nominal_exception_export()) {
-            header <- find_interface(interfaces, published, selected[site:AstRow].origin_module,
-                selected[site:AstRow].identity);
-            if (header == no_node() || interfaces[header].interface_kind != record_interface_kind ||
-                (selected[site:AstRow].checked == 0:UInt8 && interfaces[header].exception_schema !=
+            header <- (find_interface(interfaces, published, selected[site:AstRow].origin_module,
+                selected[site:AstRow].identity)):UInt64;
+            if (header == no_node() || interfaces[header:InterfaceRow].interface_kind != record_interface_kind ||
+                (selected[site:AstRow].checked == 0:UInt8 && interfaces[header:InterfaceRow].exception_schema !=
                     UncheckedExceptionSchema) ||
-                (selected[site:AstRow].checked != 0:UInt8 && interfaces[header].exception_schema !=
+                (selected[site:AstRow].checked != 0:UInt8 && interfaces[header:InterfaceRow].exception_schema !=
                     CheckedExceptionSchema)) {
                 report.node <- selected_resource_name(nodes, revision, used, site);
                 report.diagnostic <- unproved_module_exports();

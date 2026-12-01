@@ -1,5 +1,6 @@
 using "./ParserStorage.cod" { no_node, FormalMode };
 using "./ModuleExportStorage.cod" {
+    InterfaceRow,
     ModuleInterfaces, InterfacePayload { RecipeApplication, RecipeParameter, RecipeTypeParameter },
 };
 
@@ -79,7 +80,7 @@ export func find_member_field(fields:const MemberFields in M, first:UInt64, decl
 export func matches_member_application(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64,
     result:UInt64, module:UInt64, declaration:UInt64, arity:UInt64) -> bool where {const owner I} {
     if (result >= past || arity >= past - result) return false;
-    if (!(case rows[result].payload of {
+    if (!(case rows[result:InterfaceRow].payload of {
         RecipeApplication { val defining_module <-, val origin <- declaration, val arguments <-, } ->
             defining_module == module && origin == declaration && arguments == arity;
         _ -> false
@@ -87,10 +88,10 @@ export func matches_member_application(rows:const ModuleInterfaces in I, first:U
     val ordinal <- 0:UInt64;
     val binder <- no_node();
     for (site in first .. past) {
-        if (case rows[site].payload of { RecipeParameter -> true; _ -> false }) {
+        if (case rows[site:InterfaceRow].payload of { RecipeParameter -> true; _ -> false }) {
             if (ordinal >= arity) return false;
-            binder <- rows[site].declaration;
-            if (!(case rows[result + 1:UInt64 + ordinal].payload of {
+            binder <- rows[site:InterfaceRow].declaration;
+            if (!(case rows[(result + 1:UInt64 + ordinal):InterfaceRow].payload of {
                 RecipeTypeParameter { val parameter <- binder, } -> parameter == binder;
                 _ -> false
             })) return false;

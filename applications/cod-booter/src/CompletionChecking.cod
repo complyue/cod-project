@@ -87,7 +87,7 @@ using "./ModuleExports.cod" {
     type_assertion_failed_identity, inexact_identity, assertion_failed_identity, text_byte_export, text_size_export, text_slice_export, builder_append_export,
 };
 using "./ExceptionTypes.cod" exception_type_covers;
-using "./ModuleExportStorage.cod" ByteArrayFailures;
+using "./ModuleExportStorage.cod" { InterfaceRow, ByteArrayFailures };
 using "./ModuleExportStorage.cod" ArrayReadCompletion {
     NoArrayRead, CheckedArrayRead, ArrayReadMayFailBounds
 };
@@ -1046,7 +1046,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
                 return unproved_deferred_error();
             return 0:UInt8
         };
-        if (links[at].imported_interface != no_node() && facts[at].text_method == no_node()) {
+        if (links[at].imported_interface != (no_node()):InterfaceRow && facts[at].text_method == no_node()) {
             val diagnostic <- check_call_completion(nodes, names, links, facts, sites, at,
                 links[at].imported_failure_module, links[at].imported_failure,
                                                     links[at].imported_failure_checked, used, revision);
@@ -1503,7 +1503,7 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
                 } else {};
             } else {};
             imported <- !builder_summary && !slice_summary && !text_bounds_summary &&
-                (array_summary || facts[at].text_method == no_node()) && links[at].imported_interface != no_node() &&
+                (array_summary || facts[at].text_method == no_node()) && links[at].imported_interface != (no_node()):InterfaceRow &&
                 (if (array_summary) {
                     invocation_reached(nodes, sites, at, used, revision) &&
                         (imported_array_escapes(views, at, category) ||

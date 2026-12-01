@@ -79,7 +79,7 @@ using "./ParserStorage.cod" AssignmentSyntax {
 };
 using "./ParserStorage.cod" LiteralRange { EmptyLiteralRange, NonemptyLiteralRange, InvalidRange };
 using "./ParserInput.cod" ParseResult;
-using "./ModuleExportStorage.cod" { ModuleInterfaces, find_interface, enum_type };
+using "./ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, find_interface, enum_type };
 using "./ExceptionConstructionFacts.cod" ExceptionConstructionFacts;
 using "./ExceptionPayload.cod" CaughtFieldUses;
 using "./ExceptionObjectLayout.cod" {
@@ -3235,11 +3235,11 @@ func lower_enum_membership(interfaces:const ModuleInterfaces in I, links:const N
     val ready <- new_block(plan);
     val next <- no_node();
     if (facts[at].identity_module != 0:UInt64) {
-        val count <- interfaces[head].entry_count;
+        val count <- interfaces[head:InterfaceRow].entry_count;
         for (row in head + 1:UInt64 .. head + 1:UInt64 + count) {
             if (plan.diagnostic != 0:UInt8) return;
             next <- new_block(plan);
-            command(code, plan, branch_equal(), slot(operand), interfaces[row].enum_code, ready, next);
+            command(code, plan, branch_equal(), slot(operand), interfaces[row:InterfaceRow].enum_code, ready, next);
             position(code, plan, state, next);
         };
     } else {
@@ -5022,9 +5022,9 @@ func lower_generic_units(bodies:const GenericObjectBodies in G, operations:const
 # Read the same nominal scalar backing that the generated C entry uses.
 func entry_enum_width(rows:const ModuleInterfaces in I, count:UInt64, module:UInt64, identity:UInt64)
     -> UInt64 where {const owner I} {
-    val head <- find_interface(rows, count, module, identity);
-    if (head == no_node() || rows[head].interface_kind != enum_type()) return no_node();
-    val backing <- rows[head].element_kind;
+    val head <- (find_interface(rows, count, module, identity)):UInt64;
+    if (head == no_node() || rows[head:InterfaceRow].interface_kind != enum_type()) return no_node();
+    val backing <- rows[head:InterfaceRow].element_kind;
     return if (backing == builtin_i64()) { 8:UInt64 } else { object_native_width(backing) }
 }
 
@@ -5045,14 +5045,14 @@ func write_entry_bridge(links:const NameWork in W, facts:const OperandFacts in F
     code:NativeCommands in C, plan:NativePlan in P) -> bool
     where {const owner W, const owner F, const owner I, const owner L, const owner R, owner C, owner P} {
     val module <- state.module;
-    val head <- find_interface(local_types, local_count, module, definition);
-    if (head == no_node() || local_types[head].interface_kind != c_entry() ||
-        local_types[head].has_here != 0:UInt8 || head >= no_node() - published) return false;
-    val count <- local_types[head].entry_count;
-    val owners <- local_types[head].owner_count;
-    val result <- local_types[head].result_kind;
+    val head <- (find_interface(local_types, local_count, module, definition)):UInt64;
+    if (head == no_node() || local_types[head:InterfaceRow].interface_kind != c_entry() ||
+        local_types[head:InterfaceRow].has_here != 0:UInt8 || head >= no_node() - published) return false;
+    val count <- local_types[head:InterfaceRow].entry_count;
+    val owners <- local_types[head:InterfaceRow].owner_count;
+    val result <- local_types[head:InterfaceRow].result_kind;
     val width <- entry_scalar_width(interfaces, published, local_types, local_count, module, result,
-        local_types[head].type_module, local_types[head].type_identity);
+        local_types[head:InterfaceRow].type_module, local_types[head:InterfaceRow].type_identity);
     if (count >= local_count - head || owners >= no_node() / 16:UInt64 ||
         width == no_node() || (width == 0:UInt64 && result != builtin_void())) return false;
     command(code, plan, native_entry(), published + head, plan.function_base + definition, count, owners * 16:UInt64 + width);
@@ -5061,13 +5061,13 @@ func write_entry_bridge(links:const NameWork in W, facts:const OperandFacts in F
     val input_width <- 0:UInt64;
     for (row in head + 1:UInt64 .. head + 1:UInt64 + count) {
         if (formal >= state.syntax_used || formal_owner_word(facts, formal) != no_node()) return false;
-        kind <- local_types[row].value_kind;
+        kind <- local_types[row:InterfaceRow].value_kind;
         if (kind == c_handle_type() || kind == builtin_string() || kind == builtin_c_string()) {
-            if (local_types[row].owner_role >= owners || facts[formal].reception != borrowed_ref()) return false;
+            if (local_types[row:InterfaceRow].owner_role >= owners || facts[formal].reception != borrowed_ref()) return false;
             (input_width <- 0:UInt64):void
         } else {
             input_width <- entry_scalar_width(interfaces, published, local_types, local_count, module, kind,
-                local_types[row].type_module, local_types[row].type_identity);
+                local_types[row:InterfaceRow].type_module, local_types[row:InterfaceRow].type_identity);
             if (input_width == no_node() || input_width == 0:UInt64 || facts[formal].reception != local_place())
                 return false
         };

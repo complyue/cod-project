@@ -15,6 +15,7 @@ using "./NameResolution.cod" {
 };
 using "./ModuleExports.cod" SelectedExports;
 using "./ModuleExportStorage.cod" {
+    InterfaceRow,
     ModuleInterfaces, find_interface, AggregateStorage { CLayoutBitsRecord }
 };
 using "./AggregateSchemas.cod" AggregateFacts;
@@ -83,15 +84,15 @@ func imported_schema(interfaces:const ModuleInterfaces in I, head:UInt64, spelli
     val first <- head + 1:UInt64;
     val kind <- 0:UInt8;
     for (row in first .. first + intrinsic (len)(fields)) {
-        if ((interfaces[row].field_mode != ValueFormal &&
-            interfaces[row].field_mode != ExplicitValueFormal) ||
-            interfaces[row].interface_kind != 0:UInt8 || interfaces[row].target_readonly > 1:UInt8 ||
-                interfaces[row].name_first >= interfaces[row].name_past ||
-            interfaces[row].name_past > spelling_used) return false;
-        kind <- interfaces[row].value_kind;
+        if ((interfaces[row:InterfaceRow].field_mode != ValueFormal &&
+            interfaces[row:InterfaceRow].field_mode != ExplicitValueFormal) ||
+            interfaces[row:InterfaceRow].interface_kind != 0:UInt8 || interfaces[row:InterfaceRow].target_readonly > 1:UInt8 ||
+                interfaces[row:InterfaceRow].name_first >= interfaces[row:InterfaceRow].name_past ||
+            interfaces[row:InterfaceRow].name_past > spelling_used) return false;
+        kind <- interfaces[row:InterfaceRow].value_kind;
         if (exception_payload_width(kind) == 0:UInt64) return false;
-        set_field(fields, row - first, interfaces[row].name_first, interfaces[row].name_past, kind,
-            interfaces[row].target_readonly != 0:UInt8);
+        set_field(fields, row - first, interfaces[row:InterfaceRow].name_first, interfaces[row:InterfaceRow].name_past, kind,
+            interfaces[row:InterfaceRow].target_readonly != 0:UInt8);
     };
     return true;
 }
@@ -131,11 +132,11 @@ export func find_payload_schema(nodes:const ExprNodes in N, work:const NameWork 
         schema.imported_header <- no_node();
         return schema.count != no_node()
     };
-    val header <- find_interface(interfaces, published, type.defining_module, type.declaration);
-    if (header == no_node() || interfaces[header].interface_kind != record_type() ||
-        interfaces[header].aggregate_storage != CLayoutBitsRecord ||
-        interfaces[header].exception_schema != exception_schema(type)) return false;
-    schema.count <- interfaces[header].entry_count;
+    val header <- (find_interface(interfaces, published, type.defining_module, type.declaration)):UInt64;
+    if (header == no_node() || interfaces[header:InterfaceRow].interface_kind != record_type() ||
+        interfaces[header:InterfaceRow].aggregate_storage != CLayoutBitsRecord ||
+        interfaces[header:InterfaceRow].exception_schema != exception_schema(type)) return false;
+    schema.count <- interfaces[header:InterfaceRow].entry_count;
     schema.imported_header <- header;
     return true
 }

@@ -17,6 +17,7 @@ using "./Lexer.cod" operator_past;
 using "./NameResolution.cod" { NameBindings, NameWork, formal_binding, callable_binding }
 using "./OperandChecking.cod" { OperandFacts, scalar_u64, local_place, independent_value }
 using "./ModuleExportStorage.cod" {
+    InterfaceRow,
     ModuleExports, ModuleInterfaces, find_interface, callable_view_interface,
     CallableUseProofs, CallableUseProof { CheckedCallableUse },
     ReceiverImportCheck { ReceiverCallablesReady, OtherReceiverResource },
@@ -185,16 +186,16 @@ export func checked_scalar_body(nodes:const ExprNodes in N, names:const NameBind
 export func scalar_body_signature(interfaces:const ModuleInterfaces in I, head:UInt64, past:UInt64)
     -> bool where {const owner I} {
     if (head >= past || past > intrinsic (len)(interfaces) ||
-        interfaces[head].interface_kind != callable_binding() ||
-        interfaces[head].value_kind != 0:UInt8 || interfaces[head].result_kind != scalar_u64() ||
-        interfaces[head].callable_kind != CheckedFunction || interfaces[head].owner_count != 0:UInt64 ||
-        interfaces[head].owner_role != no_node() || interfaces[head].has_here != 0:UInt8 ||
-        interfaces[head].failure_identity != no_node() || interfaces[head].failure_module != 0:UInt64 ||
-        interfaces[head].failure_checked != 0:UInt8 || interfaces[head].entry_count >= past - head)
+        interfaces[head:InterfaceRow].interface_kind != callable_binding() ||
+        interfaces[head:InterfaceRow].value_kind != 0:UInt8 || interfaces[head:InterfaceRow].result_kind != scalar_u64() ||
+        interfaces[head:InterfaceRow].callable_kind != CheckedFunction || interfaces[head:InterfaceRow].owner_count != 0:UInt64 ||
+        interfaces[head:InterfaceRow].owner_role != no_node() || interfaces[head:InterfaceRow].has_here != 0:UInt8 ||
+        interfaces[head:InterfaceRow].failure_identity != no_node() || interfaces[head:InterfaceRow].failure_module != 0:UInt64 ||
+        interfaces[head:InterfaceRow].failure_checked != 0:UInt8 || interfaces[head:InterfaceRow].entry_count >= past - head)
         return false;
-    for (at in head + 1:UInt64 .. head + 1:UInt64 + interfaces[head].entry_count) {
-        if (interfaces[at].value_kind != scalar_u64() ||
-            interfaces[at].native_reception != local_place() || interfaces[at].owner_role != no_node())
+    for (at in head + 1:UInt64 .. head + 1:UInt64 + interfaces[head:InterfaceRow].entry_count) {
+        if (interfaces[at:InterfaceRow].value_kind != scalar_u64() ||
+            interfaces[at:InterfaceRow].native_reception != local_place() || interfaces[at:InterfaceRow].owner_role != no_node())
             return false
     };
     return true
@@ -228,13 +229,13 @@ export func mark_scalar_bodies(nodes:const ExprNodes in N, names:const NameBindi
     val header <- 0:UInt64;
     for (unused in 0:UInt64 .. count) {
         if (header == count) return true;
-        if (interfaces[header].entry_count >= count - header) return false;
+        if (interfaces[header:InterfaceRow].entry_count >= count - header) return false;
         if (scalar_body_signature(interfaces, header, count) &&
-            declares_scalar_body(commands, command_count, interfaces[header].native_function,
-                interfaces[header].entry_count) &&
-            checked_scalar_body(nodes, names, links, operands, interfaces[header].declaration, used, revision))
-            { (interfaces[header].scalar_object_body <- true):void };
-        (header <- header + 1:UInt64 + interfaces[header].entry_count):void
+            declares_scalar_body(commands, command_count, interfaces[header:InterfaceRow].native_function,
+                interfaces[header:InterfaceRow].entry_count) &&
+            checked_scalar_body(nodes, names, links, operands, interfaces[header:InterfaceRow].declaration, used, revision))
+            { (interfaces[header:InterfaceRow].scalar_object_body <- true):void };
+        (header <- header + 1:UInt64 + interfaces[header:InterfaceRow].entry_count):void
     };
     return header == count
 }
@@ -270,12 +271,12 @@ func published_callable_context(visits:const Visits in G, interfaces:const Modul
     val found <- no_node();
     for (unused in first .. past) {
         if (header == past) return found;
-        if (interfaces[header].interface_kind == 0:UInt8 || interfaces[header].value_kind != 0:UInt8 ||
-            interfaces[header].entry_count >= past - header) return no_node();
-        if (interfaces[header].interface_kind == callable_view_interface()) {
-            if (interfaces[header].entry_count != 0:UInt64 || interfaces[header].defining_module != site.publisher)
+        if (interfaces[header:InterfaceRow].interface_kind == 0:UInt8 || interfaces[header:InterfaceRow].value_kind != 0:UInt8 ||
+            interfaces[header:InterfaceRow].entry_count >= past - header) return no_node();
+        if (interfaces[header:InterfaceRow].interface_kind == callable_view_interface()) {
+            if (interfaces[header:InterfaceRow].entry_count != 0:UInt64 || interfaces[header:InterfaceRow].defining_module != site.publisher)
                 return no_node();
-            case interfaces[header].object_view of {
+            case interfaces[header:InterfaceRow].object_view of {
                 PublishedObjectView {
                     val row <- public_row, val publisher <- publisher,
                     val defining_module <- defining_module, val declaration <- declaration,
@@ -294,7 +295,7 @@ func published_callable_context(visits:const Visits in G, interfaces:const Modul
                 _ -> { return no_node() }
             }
         };
-        (header <- header + interfaces[header].entry_count + 1:UInt64):void
+        (header <- header + interfaces[header:InterfaceRow].entry_count + 1:UInt64):void
     };
     return if (header == past) { (found) } else { no_node() }
 }
@@ -336,10 +337,10 @@ func verified_scalar_ordinal(interfaces:const ModuleInterfaces in G, units:const
         functions_first >= functions_past || functions_past > limits.functions ||
         definition >= functions_past - functions_first ||
         header < interfaces_first || header >= interfaces_past || interfaces_past > limits.interfaces ||
-        !scalar_body_signature(interfaces, header, interfaces_past) || !interfaces[header].scalar_object_body)
+        !scalar_body_signature(interfaces, header, interfaces_past) || !interfaces[header:InterfaceRow].scalar_object_body)
         return no_node();
     val expected <- functions_first + definition;
-    return if (interfaces[header].native_function == expected) { (expected) } else { no_node() }
+    return if (interfaces[header:InterfaceRow].native_function == expected) { (expected) } else { no_node() }
 }
 
 export func completed_scalar_ordinal(visits:const Visits in G, interfaces:const ModuleInterfaces in G,
@@ -347,7 +348,7 @@ export func completed_scalar_ordinal(visits:const Visits in G, interfaces:const 
     -> UInt64 where {const owner G, const owner P} {
     if (module == 0:UInt64 || module > limits.visits || limits.visits > intrinsic (len)(visits) ||
         limits.units > intrinsic (len)(units) || definition == no_node()) return no_node();
-    val header <- find_interface(interfaces, limits.interfaces, module, definition);
+    val header <- (find_interface(interfaces, limits.interfaces, module, definition)):UInt64;
     if (header == no_node()) return no_node();
     return case visits[module - 1:UInt64] of {
         Checked { val first <- key_first, val past <- key_past, val primitive <- primitive_namespace,

@@ -6,7 +6,7 @@ using "ASCII.cod" ASCII { SPACE, LEFT_PAREN, RIGHT_PAREN, COLON };
 using "./FormattingProcedures.cod" { prepare_formatting_procedures, finish_formatting_procedures };
 using "./ScopedTextChecking.cod" check_scoped_text_requirements;
 using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter };
-using "./ModuleExportStorage.cod" { ScopedRoutineContracts, ScopedRoutineExit, ScopedRoutineExits, ByteArrayFailures, ArrayReadCompletion { NoArrayRead } };
+using "./ModuleExportStorage.cod" { InterfaceRow, ScopedRoutineContracts, ScopedRoutineExit, ScopedRoutineExits, ByteArrayFailures, ArrayReadCompletion { NoArrayRead } };
 using "./ParserStorage.cod" ResourceNature { OrdinaryResource };
 using "std:exceptions" { OutOfMemoryError, RegionCapacityExceededError };
 using "./NativeSource.cod" {
@@ -316,7 +316,7 @@ proc reserve_interfaces(ref var rows:ModuleInterfaces in G, used:UInt64, capacit
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
     }) in G;
-    for (i in 0:UInt64 .. used) { next[i] <- rows[i]; };
+    for (i in 0:UInt64 .. used) { next[i:InterfaceRow] <- rows[i:InterfaceRow]; };
     rows = next;
     return;
 }
@@ -417,13 +417,13 @@ func measure_publication(source:const SourceBytes in S, exports:const ModuleExpo
     };
     for (i in 0:UInt64 .. interface_count) {
         if (remaining_members == 0:UInt64) {
-            if (interfaces[i].defining_module != module || interfaces[i].interface_kind == 0:UInt8 ||
-                interfaces[i].value_kind != 0:UInt8 || interfaces[i].entry_count >= interface_count - i) return false;
-            remaining_members <- interfaces[i].entry_count;
+            if (interfaces[i:InterfaceRow].defining_module != module || interfaces[i:InterfaceRow].interface_kind == 0:UInt8 ||
+                interfaces[i:InterfaceRow].value_kind != 0:UInt8 || interfaces[i:InterfaceRow].entry_count >= interface_count - i) return false;
+            remaining_members <- interfaces[i:InterfaceRow].entry_count;
         } else {
             remaining_members <- remaining_members - 1:UInt64;
         };
-        spelling_bytes <- add_span(spelling_bytes, interfaces[i].name_first, interfaces[i].name_past, limit);
+        spelling_bytes <- add_span(spelling_bytes, interfaces[i:InterfaceRow].name_first, interfaces[i:InterfaceRow].name_past, limit);
         if (spelling_bytes == no_node()) return false;
     };
     size.source_bytes <- limit;
@@ -442,9 +442,9 @@ data ExceptionNamePlan {
 array ExceptionNamePlans[UInt64]:ExceptionNamePlan;
 
 func valid_exception_header(rows:const ModuleInterfaces in I, head:UInt64) -> bool where {const owner I} {
-    return rows[head].interface_kind == record_type() &&
-        rows[head].exception_schema != OrdinarySchema &&
-        rows[head].name_first < rows[head].name_past
+    return rows[head:InterfaceRow].interface_kind == record_type() &&
+        rows[head:InterfaceRow].exception_schema != OrdinarySchema &&
+        rows[head:InterfaceRow].name_first < rows[head:InterfaceRow].name_past
 }
 
 # The tag already identifies this exact header. Complete source/graph spans
@@ -464,20 +464,20 @@ func measure_exception_name(command:const NativeCommand in C, keys:const SourceB
     if (plan.imported) {
         ref key = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
         if (!valid_exception_header(published, head) ||
-            !published_module_key(visits, visit_count, key_used, published[head].defining_module, key) ||
-            published[head].name_past > spelling_used) return false;
+            !published_module_key(visits, visit_count, key_used, published[head:InterfaceRow].defining_module, key) ||
+            published[head:InterfaceRow].name_past > spelling_used) return false;
         plan.key_first <- key.first;
         plan.key_past <- key.past;
-        plan.name_first <- published[head].name_first;
-        plan.name_past <- published[head].name_past;
+        plan.name_first <- published[head:InterfaceRow].name_first;
+        plan.name_past <- published[head:InterfaceRow].name_past;
     } else {
         val local <- head - prefix;
         if (local >= local_count || !valid_exception_header(staged, local) ||
-            staged[local].name_past > source_size) return false;
+            staged[local:InterfaceRow].name_past > source_size) return false;
         plan.key_first <- local_key_first;
         plan.key_past <- local_key_past;
-        plan.name_first <- staged[local].name_first;
-        plan.name_past <- staged[local].name_past;
+        plan.name_first <- staged[local:InterfaceRow].name_first;
+        plan.name_past <- staged[local:InterfaceRow].name_past;
     };
     val module_bytes <- plan.key_past - plan.key_first;
     val name_bytes <- plan.name_past - plan.name_first;
@@ -548,12 +548,12 @@ func measure_unit_material(commands:const NativeCommands in F, command_count:UIn
                 if (has_native_adapter_name(commands[i].opcode)) {
                     header <- commands[i].a;
                     if (header < prefix) {
-                        if (interfaces[header].name_first >= interfaces[header].name_past ||
-                            interfaces[header].name_past > spelling_used) return false
+                        if (interfaces[header:InterfaceRow].name_first >= interfaces[header:InterfaceRow].name_past ||
+                            interfaces[header:InterfaceRow].name_past > spelling_used) return false
                     } else {
                         header <- header - prefix;
-                        if (header >= local_count || staged[header].name_first >= staged[header].name_past ||
-                            staged[header].name_past > limit) return false
+                        if (header >= local_count || staged[header:InterfaceRow].name_first >= staged[header:InterfaceRow].name_past ||
+                            staged[header:InterfaceRow].name_past > limit) return false
                     };
                     (literals <- literals + 1:UInt64):void
                 }
@@ -592,10 +592,10 @@ func copy_publication(source:const SourceBytes in S, exports:const ModuleExports
         }
     };
     for (i in 0:UInt64 .. interface_count) {
-        past <- copy_span(source, interfaces[i].name_first, interfaces[i].name_past, spellings, start);
-        published_interfaces[interface_first + i] <- interfaces[i];
-        published_interfaces[interface_first + i].name_first <- start;
-        published_interfaces[interface_first + i].name_past <- past;
+        past <- copy_span(source, interfaces[i:InterfaceRow].name_first, interfaces[i:InterfaceRow].name_past, spellings, start);
+        published_interfaces[(interface_first + i):InterfaceRow] <- interfaces[i:InterfaceRow];
+        published_interfaces[(interface_first + i):InterfaceRow].name_first <- start;
+        published_interfaces[(interface_first + i):InterfaceRow].name_past <- past;
         start <- past;
     };
 }
@@ -632,8 +632,8 @@ func copy_unit_material(source:const SourceBytes in S, staged:const NativeComman
             } else {
                 if (has_native_adapter_name(staged[i].opcode)) {
                     header <- staged[i].a;
-                    literals[literal_index].first <- interfaces[header].name_first;
-                    literals[literal_index].past <- interfaces[header].name_past;
+                    literals[literal_index].first <- interfaces[header:InterfaceRow].name_first;
+                    literals[literal_index].past <- interfaces[header:InterfaceRow].name_past;
                     literal_index <- literal_index + 1:UInt64;
                     (commands[command_first + i].a <- literal_index - literal_first):void
                 }
@@ -851,7 +851,7 @@ func library_declaration(nodes:const ExprNodes in N, tree:const ParseResult in T
 func has_native_entry(rows:const ModuleInterfaces in I, prefix:UInt64) -> bool where {const owner I} {
     if (prefix > intrinsic (len)(rows)) return false;
     for (row in 0:UInt64 .. prefix) {
-        if (rows[row].interface_kind == c_entry()) return true
+        if (rows[row:InterfaceRow].interface_kind == c_entry()) return true
     };
     return false
 }
@@ -1709,10 +1709,10 @@ func locate_generic_units(interfaces:const ModuleInterfaces in G, visits:const V
     val header <- no_node();
     for (at in 0:UInt64 .. count) {
         header <- bodies[at].method.key.interface_row;
-        if (!checked_module_key(visits, visit_count, key_used, interfaces[header].defining_module, key)) return false;
+        if (!checked_module_key(visits, visit_count, key_used, interfaces[header:InterfaceRow].defining_module, key)) return false;
         units[at].name_first <- key.first;
         units[at].name_past <- key.past;
-        case interfaces[header].payload of {
+        case interfaces[header:InterfaceRow].payload of {
             GenericCallable { val source_bytes <-, } -> { (units[at].source_size <- source_bytes):void };
             _ -> { return false }
         }
@@ -2144,7 +2144,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             active <- no_node(); module_selection <- no_node(); module_kind <- 0:UInt8; module_scalar <- 0:UInt8;
             local_symbol_conflict <- no_node();
             next <- no_node(); next_method <- no_node();
-            imported_interface <- no_node(); imported_type_module <- 0:UInt64; imported_type_identity <-
+            imported_interface <- (no_node()):InterfaceRow; imported_type_module <- 0:UInt64; imported_type_identity <-
                 0:UInt64;
             imported_function <- no_node(); imported_owner_argument <- no_node(); imported_failure <- 0:UInt64;
             imported_failure_module <- 0:UInt64;

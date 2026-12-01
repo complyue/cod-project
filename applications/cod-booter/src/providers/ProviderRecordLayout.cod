@@ -2,7 +2,7 @@ using "./../ParserStorage.cod" no_node;
 using "./../NameResolution.cod" {
     builtin_u8, builtin_bool, builtin_u32, builtin_u64, builtin_i64, builtin_f32, builtin_f64
 };
-using "./../ModuleExportStorage.cod" ModuleInterfaces;
+using "./../ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces };
 using "./ProviderTargetLayout.cod" ABITypeLayouts;
 
 export data ABIRecordLayout {
@@ -56,8 +56,8 @@ export func describe_abi_fields(target_layouts:const ABITypeLayouts in L, interf
     val offset <- no_node();
     val width <- 0:UInt64;
     val alignment <- 0:UInt64;
-    for (i in 0:UInt64 .. interfaces[head].entry_count) {
-        index <- scalar_abi_index(interfaces[head + 1:UInt64 + i].value_kind);
+    for (i in 0:UInt64 .. interfaces[head:InterfaceRow].entry_count) {
+        index <- scalar_abi_index(interfaces[(head + 1:UInt64 + i):InterfaceRow].value_kind);
         if (index == no_node()) return false;
         width <- target_layouts[index].size;
         alignment <- target_layouts[index].alignment;

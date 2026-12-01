@@ -1,6 +1,7 @@
 using "./ParserStorage.cod" { no_node, FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal } };
 using "./NameResolution.cod" { native_scalar, record_type };
 using "./ModuleExportStorage.cod" {
+    InterfaceRow,
     ModuleInterfaces, find_interface, generic_product_interface, generic_callable_interface, enum_type, sum_type,
     InterfacePayload { GenericProduct, GenericCallable, RecipeParameter, RecipeField, RecipeBuiltin, RecipeNominal,
         RecipeTypeParameter, RecipeApplication, RecipeFormal, RecipeOwner, RecipeResult, RecipeNullInitializer },
@@ -49,12 +50,12 @@ func same_type(left:const TypeKey in L, right:const TypeKey in R) -> bool
 
 func read_nominal(imported:const ModuleInterfaces in G, published:UInt64, module:UInt64, declaration:UInt64,
     result:TypeKey in R) -> bool where {const owner G, owner R} {
-    val row <- find_interface(imported, published, module, declaration);
+    val row <- (find_interface(imported, published, module, declaration)):UInt64;
     if (row == no_node()) return false;
-    val kind <- imported[row].interface_kind;
+    val kind <- imported[row:InterfaceRow].interface_kind;
     if (kind != enum_type() && kind != sum_type() && kind != record_type()) return false;
-    if (kind != enum_type() && imported[row].aggregate_storage != CoDBitsAggregate &&
-        imported[row].aggregate_storage != CLayoutBitsRecord) return false;
+    if (kind != enum_type() && imported[row:InterfaceRow].aggregate_storage != CoDBitsAggregate &&
+        imported[row:InterfaceRow].aggregate_storage != CLayoutBitsRecord) return false;
     result.category <- (BitsNominal:TypeCategory);
     result.type_kind <- kind;
     result.module <- module;
@@ -103,9 +104,9 @@ func field_words(imported:const ModuleInterfaces in I, published:UInt64, members
         (target.category == BitsNominal && target.type_kind == enum_type())) return 1:UInt64;
     if (target.category == ConcreteProductType) return members.products[target.identity].object_words;
     if (target.category != BitsNominal) return no_node();
-    val header <- find_interface(imported, published, target.module, target.identity);
-    if (header == no_node() || imported[header].object_words == 0:UInt64) return no_node();
-    return imported[header].object_words
+    val header <- (find_interface(imported, published, target.module, target.identity)):UInt64;
+    if (header == no_node() || imported[header:InterfaceRow].object_words == 0:UInt64) return no_node();
+    return imported[header:InterfaceRow].object_words
 }
 
 func fill_product(rows:const ModuleInterfaces in I, published:UInt64, local:const ModuleInterfaces in L,
@@ -114,20 +115,20 @@ func fill_product(rows:const ModuleInterfaces in I, published:UInt64, local:cons
     where {const owner I, const owner L, const owner G, const owner C, owner M, owner W} {
     val module <- members.products[product].module;
     val declaration <- members.products[product].declaration;
-    val header <- find_interface(rows, published, module, declaration);
-    if (header == no_node() || rows[header].interface_kind != generic_product_interface()) return false;
+    val header <- (find_interface(rows, published, module, declaration)):UInt64;
+    if (header == no_node() || rows[header:InterfaceRow].interface_kind != generic_product_interface()) return false;
     val arity <- members.products[product].arity;
-    val past <- header + 1:UInt64 + rows[header].entry_count;
-    case rows[header].payload of {
+    val past <- header + 1:UInt64 + rows[header:InterfaceRow].entry_count;
+    case rows[header:InterfaceRow].payload of {
         GenericProduct { val parameters <-, val constructor <-, } -> {
-            if (parameters != arity || parameters > rows[header].entry_count) return false;
+            if (parameters != arity || parameters > rows[header:InterfaceRow].entry_count) return false;
             (members.products[product].constructor <- constructor):void
         };
         _ -> { return false }
     };
     val parameter <- header + 1:UInt64;
     for (ordinal in 0:UInt64 .. arity) {
-        if (!(case rows[parameter + ordinal].payload of { RecipeParameter -> true; _ -> false })) return false
+        if (!(case rows[(parameter + ordinal):InterfaceRow].payload of { RecipeParameter -> true; _ -> false })) return false
     };
     ref cursor = make TypeCursor {
         next <- parameter + arity; past <- past; parameters <- parameter;
@@ -144,7 +145,7 @@ func fill_product(rows:const ModuleInterfaces in I, published:UInt64, local:cons
         };
         recipe <- cursor.next;
         cursor.next <- recipe + 1:UInt64;
-        case rows[recipe].payload of {
+        case rows[recipe:InterfaceRow].payload of {
             RecipeField { val mode <-, val readonly <-, val fixed <-, } -> {
                 if (!read_type(rows, local, imported, ranges, members, layouts, cursor, field_type, depth + 1:UInt64)) return false;
                 if (mode == ValueFormal || mode == ExplicitValueFormal) {
@@ -157,7 +158,7 @@ func fill_product(rows:const ModuleInterfaces in I, published:UInt64, local:cons
                 words <- if (ranges.object_layout) {
                     field_words(imported, ranges.imported_count, members, field_type, mode)
                 } else { no_node() };
-                if (!append_field(members, layouts, product, last_field, rows[recipe].declaration,
+                if (!append_field(members, layouts, product, last_field, rows[recipe:InterfaceRow].declaration,
                     field_type, mode, readonly, fixed, words)) return false
             };
             _ -> { return false }
@@ -206,7 +207,7 @@ func read_type(rows:const ModuleInterfaces in I, local:const ModuleInterfaces in
     cursor.next <- row + 1:UInt64;
     val product <- no_node();
     val first <- no_node();
-    case rows[row].payload of {
+    case rows[row:InterfaceRow].payload of {
         RecipeBuiltin { val kind <-, } -> {
             if (!native_scalar(kind)) return false;
             result.category <- (ScalarType:TypeCategory);
@@ -222,7 +223,7 @@ func read_type(rows:const ModuleInterfaces in I, local:const ModuleInterfaces in
             product <- cursor.substitution;
             if (product >= layouts.product_count) return false;
             for (ordinal in 0:UInt64 .. members.products[product].arity) {
-                if (rows[cursor.parameters + ordinal].declaration == binder) {
+                if (rows[(cursor.parameters + ordinal):InterfaceRow].declaration == binder) {
                     (result <- members.arguments[members.products[product].arguments + ordinal]):void;
                     return true
                 }
@@ -257,10 +258,10 @@ func check_null_initializer(rows:const ModuleInterfaces in I, published:UInt64, 
     product:UInt64, writes:FieldWrites in D) -> UInt8
     where {const owner I, const owner M, owner D} {
     const ref member = members.products[product];
-    val head <- find_interface(rows, published, member.module, member.constructor);
-    if (head == no_node() || rows[head].interface_kind != generic_callable_interface()) return 159:UInt8;
+    val head <- (find_interface(rows, published, member.module, member.constructor)):UInt64;
+    if (head == no_node() || rows[head:InterfaceRow].interface_kind != generic_callable_interface()) return 159:UInt8;
     val available <- false;
-    case rows[head].payload of {
+    case rows[head:InterfaceRow].payload of {
         GenericCallable { val parameters <-, val constructor_of <-, val function_form <-, val null_initialization <-, } -> {
             if (!function_form || constructor_of != member.declaration || parameters != member.arity) return 159:UInt8;
             (available <- null_initialization):void
@@ -268,11 +269,11 @@ func check_null_initializer(rows:const ModuleInterfaces in I, published:UInt64, 
         _ -> { return 159:UInt8 }
     };
     val first <- head + 1:UInt64;
-    val past <- first + rows[head].entry_count;
+    val past <- first + rows[head:InterfaceRow].entry_count;
     val owner_role <- no_node();
     val writable_owner <- false;
     for (site in first .. past) {
-        case rows[site].payload of {
+        case rows[site:InterfaceRow].payload of {
             RecipeFormal -> { return 159:UInt8 };
             RecipeResult { val mode <-, val owner <- owner_role, val readonly <-, } -> {
                 if (owner_role != no_node() || mode != ReferenceRecipe || readonly || owner == no_node() ||
@@ -283,15 +284,15 @@ func check_null_initializer(rows:const ModuleInterfaces in I, published:UInt64, 
         }
     };
     for (site in first .. past) {
-        if (rows[site].declaration == owner_role) {
-            (writable_owner <- case rows[site].payload of { RecipeOwner { val readonly <-, } -> !readonly; _ -> false }):void
+        if (rows[site:InterfaceRow].declaration == owner_role) {
+            (writable_owner <- case rows[site:InterfaceRow].payload of { RecipeOwner { val readonly <-, } -> !readonly; _ -> false }):void
         }
     };
     if (!writable_owner) return 159:UInt8;
     if (!available) return 161:UInt8;
     val field <- no_node();
     for (site in first .. past) {
-        case rows[site].payload of {
+        case rows[site:InterfaceRow].payload of {
             RecipeNullInitializer { val destination <- field, val owner <- owner_role, } -> {
                 if (owner != no_node() && owner != owner_role) return 163:UInt8;
                 field <- find_member_field(members.fields, member.first_field, destination);

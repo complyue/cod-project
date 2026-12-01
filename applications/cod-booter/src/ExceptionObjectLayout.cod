@@ -1,6 +1,7 @@
 using "./NameResolution.cod" record_type;
 using "./ParserStorage.cod" { no_node, ExprNodes, CatchSites, inspect_catch_binding };
 using "./ModuleExportStorage.cod" {
+    InterfaceRow,
     ModuleInterfaces, find_interface, AggregateStorage { CLayoutBitsRecord },
     ExceptionSchema { OrdinarySchema }, InterfacePayload { CheckedExceptionFields },
 };
@@ -39,10 +40,10 @@ func exception_category(rows:const ModuleInterfaces in I, header:UInt64, graph_h
     where {const owner I} {
     # High categories encode fatal arithmetic and boundary failures.
     if (graph_header >= no_node() - (256:UInt64 + 4:UInt64) ||
-        rows[header].interface_kind != record_type() ||
-        rows[header].aggregate_storage != CLayoutBitsRecord ||
-        rows[header].exception_schema == (OrdinarySchema:ExceptionSchema)) return no_node();
-    return case rows[header].payload of {
+        rows[header:InterfaceRow].interface_kind != record_type() ||
+        rows[header:InterfaceRow].aggregate_storage != CLayoutBitsRecord ||
+        rows[header:InterfaceRow].exception_schema == (OrdinarySchema:ExceptionSchema)) return no_node();
+    return case rows[header:InterfaceRow].payload of {
         CheckedExceptionFields -> graph_header + 256:UInt64;
         _ -> no_node()
     }
@@ -51,7 +52,7 @@ func exception_category(rows:const ModuleInterfaces in I, header:UInt64, graph_h
 func describe_layout(rows:const ModuleInterfaces in I, header:UInt64, graph_header:UInt64,
     ordinal:UInt64, fields:ExceptionFieldLayouts in F, layout:ExceptionObjectLayout in R) -> bool
     where {const owner I, owner F, owner R} {
-    val count <- rows[header].entry_count;
+    val count <- rows[header:InterfaceRow].entry_count;
     val retain_fields <- intrinsic (len)(fields) != 0:UInt64;
     if (retain_fields && intrinsic (len)(fields) != count) return false;
     val category <- exception_category(rows, header, graph_header);
@@ -65,7 +66,7 @@ func describe_layout(rows:const ModuleInterfaces in I, header:UInt64, graph_head
     layout.width <- 0:UInt64;
     for (index in 0:UInt64 .. count) {
         field <- header + 1:UInt64 + index;
-        width <- exception_payload_width(rows[field].value_kind);
+        width <- exception_payload_width(rows[field:InterfaceRow].value_kind);
         offset <- append_layout_field(record, width, width);
         if (offset == no_node()) return false;
         if (retain_fields) {
@@ -90,8 +91,8 @@ func graph_exception_header(published:const ModuleInterfaces in I, prefix:UInt64
     defining_module:UInt64, declaration:UInt64)
     -> UInt64 where {const owner I, const owner L} {
     if (defining_module == 0:UInt64 || defining_module == no_node() || declaration == no_node()) return no_node();
-    if (defining_module != module) return find_interface(published, prefix, defining_module, declaration);
-    val local <- find_interface(staged, staged_count, defining_module, declaration);
+    if (defining_module != module) return (find_interface(published, prefix, defining_module, declaration)):UInt64;
+    val local <- (find_interface(staged, staged_count, defining_module, declaration)):UInt64;
     if (local == no_node() || prefix >= no_node() - local) return no_node();
     return prefix + local
 }
@@ -160,7 +161,7 @@ func prepare_exception_raise(rows:const ModuleInterfaces in I, header:UInt64, gr
     ref layout = make ExceptionObjectLayout {
         tag <- 0:UInt64; size <- 0:UInt64; alignment <- 0:UInt64; offset <- 0:UInt64; width <- 0:UInt64
     };
-    ref fields = make ExceptionFieldLayouts(rows[header].entry_count, make ExceptionFieldLayout {
+    ref fields = make ExceptionFieldLayouts(rows[header:InterfaceRow].entry_count, make ExceptionFieldLayout {
         offset <- 0:UInt64; width <- 0:UInt64
     });
     if (!describe_layout(rows, header, graph_header, no_node(), fields, layout)) return at;
@@ -217,12 +218,12 @@ export func prepare_object_exceptions(nodes:const ExprNodes in N, facts:const Op
             case constructions[at] of {
                 ConstructedException { val nominal <-, val first <- first_initializer, val name_first <-, val name_past <-, } -> {
                     if (nominal.defining_module == module) {
-                        header <- find_interface(staged, staged_count, module, nominal.declaration);
+                        header <- (find_interface(staged, staged_count, module, nominal.declaration)):UInt64;
                         if (header == no_node() || prefix >= no_node() - header) return at;
                         (problem <- prepare_exception_raise(staged, header, prefix + header, constructions,
                             at, first, name_first, name_past, operations)):void
                     } else {
-                        header <- find_interface(published, prefix, nominal.defining_module, nominal.declaration);
+                        header <- (find_interface(published, prefix, nominal.defining_module, nominal.declaration)):UInt64;
                         if (header == no_node()) return at;
                         (problem <- prepare_exception_raise(published, header, header, constructions,
                             at, first, name_first, name_past, operations)):void

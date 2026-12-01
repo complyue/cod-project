@@ -2,7 +2,7 @@ using "string.cod" { StringBuilder, emit, emitStr };
 using symbol "string.cod" @sout;
 using "./../SourceStorage.cod" SourceBytes;
 using "./../ModuleIndex.cod" Visits;
-using "./../ModuleExportStorage.cod" { ModuleInterfaces, enum_type, find_interface };
+using "./../ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, enum_type, find_interface };
 using "./../NameResolution.cod" {
     c_entry, c_operation, c_handle_type, array_type, record_type, builtin_void, builtin_bool, builtin_string,
     builtin_c_string, text_type,
@@ -33,20 +33,20 @@ export proc emit_indexed_name(name:const String in N, ending:const String in E, 
 }
 
 export func native_argument_array(rows:const ModuleInterfaces in G, used:UInt64, input:UInt64) -> UInt64 where {const owner G} {
-    val head <- find_interface(rows, used, rows[input].type_module, rows[input].type_identity);
-    if (head == no_node() || rows[head].interface_kind != array_type() || rows[head].entry_count != 0:UInt64) return no_node();
+    val head <- (find_interface(rows, used, rows[input:InterfaceRow].type_module, rows[input:InterfaceRow].type_identity)):UInt64;
+    if (head == no_node() || rows[head:InterfaceRow].interface_kind != array_type() || rows[head:InterfaceRow].entry_count != 0:UInt64) return no_node();
     return head;
 }
 
 proc emit_argument(name:const String in N, visits:const Visits in G, keys:const SourceBytes in G,
                    spellings:const SourceBytes in G, rows:const ModuleInterfaces in G, prefix:const ProviderPrefixes in R,
                    input:UInt64, index:UInt64, abi:ArgumentABI) -> bool where {const owner N, const owner G, const owner R} {
-    val kind <- rows[input].value_kind;
+    val kind <- rows[input:InterfaceRow].value_kind;
     val entry <- abi == (EntryInput:ArgumentABI) || abi == (EntryBodyInput:ArgumentABI);
     if (kind == c_handle_type() || kind == array_type()) {
         if (abi != (ImplementationInput:ArgumentABI)) { emit("const "); };
         if (kind == c_handle_type()) {
-            val borrowed <- find_provider_handle(rows, prefix.interfaces, rows[input].type_module, rows[input].type_identity);
+            val borrowed <- find_provider_handle(rows, prefix.interfaces, rows[input:InterfaceRow].type_module, rows[input:InterfaceRow].type_identity);
             if (borrowed == no_node() || !emit_provider_handle_type(spellings, prefix.spellings, rows, borrowed)) return false;
         } else {
             if (entry) return false;
@@ -62,7 +62,7 @@ proc emit_argument(name:const String in N, visits:const Visits in G, keys:const 
                    else { emit("const cod_native_text *"); } };
         } else {
             if (!emit_provider_bits_type(visits, keys, spellings, rows, prefix, kind,
-                                         rows[input].type_module, rows[input].type_identity)) return false;
+                                         rows[input:InterfaceRow].type_module, rows[input:InterfaceRow].type_identity)) return false;
             emit(" ");
         };
     };
@@ -74,21 +74,21 @@ proc emit_argument(name:const String in N, visits:const Visits in G, keys:const 
 export proc emit_provider_result_type(visits:const Visits in G, keys:const SourceBytes in G, spellings:const SourceBytes in G,
                  rows:const ModuleInterfaces in G, prefix:const ProviderPrefixes in R, head:UInt64)
     -> bool where {const owner G, const owner R} {
-    if (rows[head].result_kind == builtin_bool()) {
+    if (rows[head:InterfaceRow].result_kind == builtin_bool()) {
         emit("COD_BOOL");
         return true
     };
-    return emit_provider_bits_type(visits, keys, spellings, rows, prefix, rows[head].result_kind,
-                                   rows[head].type_module, rows[head].type_identity);
+    return emit_provider_bits_type(visits, keys, spellings, rows, prefix, rows[head:InterfaceRow].result_kind,
+                                   rows[head:InterfaceRow].type_module, rows[head:InterfaceRow].type_identity);
 }
 
 proc emit_signature(name:const String in N, visits:const Visits in G, keys:const SourceBytes in G,
                     spellings:const SourceBytes in G, rows:const ModuleInterfaces in G, prefix:const ProviderPrefixes in R,
                     head:UInt64, implementation:bool) -> bool where {const owner N, const owner G, const owner R} {
-    val entry <- rows[head].interface_kind == c_entry();
-    val count <- rows[head].entry_count;
-    val owners <- if (entry) { (rows[head].owner_count) } else { 0:UInt64 };
-    val has_result <- rows[head].result_kind != builtin_void();
+    val entry <- rows[head:InterfaceRow].interface_kind == c_entry();
+    val count <- rows[head:InterfaceRow].entry_count;
+    val owners <- if (entry) { (rows[head:InterfaceRow].owner_count) } else { 0:UInt64 };
+    val has_result <- rows[head:InterfaceRow].result_kind != builtin_void();
     if (entry && implementation) { emit("void "); } else { emit("cod_native_status "); };
     if (entry) {
         emit_call_name(name, if (implementation) { "_entry_body" } else { "_entry" });
@@ -111,7 +111,7 @@ proc emit_signature(name:const String in N, visits:const Visits in G, keys:const
         if (count != 0:UInt64 || owners != 0:UInt64) { emit(", "); };
         if (!emit_provider_result_type(visits, keys, spellings, rows, prefix, head)) return false;
         if (entry) { emit(" * value") } else {
-            if (implementation && rows[head].result_kind == builtin_bool()) {
+            if (implementation && rows[head:InterfaceRow].result_kind == builtin_bool()) {
                 emit(" *result") } else { emit(" *value") }
         }
     } else {
@@ -151,23 +151,23 @@ export proc emit_invalid_view(name:const String in N, index:UInt64, kind:UInt8, 
 proc emit_call_input_checks(name:const String in N, visits:const Visits in G, keys:const SourceBytes in G,
                             spellings:const SourceBytes in G, rows:const ModuleInterfaces in G, prefix:const ProviderPrefixes in R,
                             head:UInt64) -> bool where {const owner N, const owner G, const owner R} {
-    val entry <- rows[head].interface_kind == c_entry();
+    val entry <- rows[head:InterfaceRow].interface_kind == c_entry();
     val input <- 0:UInt64;
     val kind <- 0:UInt8;
     val related <- no_node();
-    for (index in 0:UInt64 .. rows[head].entry_count) {
+    for (index in 0:UInt64 .. rows[head:InterfaceRow].entry_count) {
         input <- head + 1:UInt64 + index;
-        kind <- rows[input].value_kind;
+        kind <- rows[input:InterfaceRow].value_kind;
         if (kind == c_handle_type() || kind == array_type()) {
             emit("    if (!");
             emit_arg_site(index, false, false);
             if (kind == c_handle_type()) {
                 if (entry) {
-                    if (rows[input].owner_role >= rows[head].owner_count) return false;
+                    if (rows[input:InterfaceRow].owner_role >= rows[head:InterfaceRow].owner_count) return false;
                     emit(" || ");
                     emit_arg_site(index, false, true);
                     emit("owner != loan");
-                    emitStr(rows[input].owner_role);
+                    emitStr(rows[input:InterfaceRow].owner_role);
                     emit("->owner");
                 } else {
                     related <- first_prior_handle_with_role(rows, head + 1:UInt64, input);
@@ -183,7 +183,7 @@ proc emit_call_input_checks(name:const String in N, visits:const Visits in G, ke
                 related <- native_argument_array(rows, prefix.interfaces, input);
                 if (entry || related == no_node()) return false;
                 emit(" || ");
-                if (!emit_invalid_view(name, index, rows[related].element_kind, false)) return false;
+                if (!emit_invalid_view(name, index, rows[related:InterfaceRow].element_kind, false)) return false;
             };
             emit(") return COD_NATIVE_BOUNDARY_ERROR;\n");
         };
@@ -200,7 +200,7 @@ proc emit_call_input_checks(name:const String in N, visits:const Visits in G, ke
         if (kind == enum_type()) {
             emit("    if (!");
             if (!emit_provider_bits_type(visits, keys, spellings, rows, prefix, kind,
-                                         rows[input].type_module, rows[input].type_identity)) return false;
+                                         rows[input:InterfaceRow].type_module, rows[input:InterfaceRow].type_identity)) return false;
             emit("_valid(arg");
             emitStr(index);
             emit(")) return COD_NATIVE_BOUNDARY_ERROR;\n");
@@ -224,8 +224,8 @@ proc emit_text_release(index:UInt64, entry:bool, indentation:const String in I) 
 
 proc emit_text_inputs(rows:const ModuleInterfaces in G, head:UInt64, entry:bool) -> void where {const owner G} {
     val kind <- 0:UInt8;
-    for (index in 0:UInt64 .. rows[head].entry_count) {
-        kind <- rows[head + 1:UInt64 + index].value_kind;
+    for (index in 0:UInt64 .. rows[head:InterfaceRow].entry_count) {
+        kind <- rows[(head + 1:UInt64 + index):InterfaceRow].value_kind;
         if (prepared_text(kind, entry)) {
             if (entry) {
                 emit("    void *text");
@@ -249,7 +249,7 @@ proc emit_text_inputs(rows:const ModuleInterfaces in G, head:UInt64, entry:bool)
                 emit(") {\n");
             };
             for (prior in 0:UInt64 .. index) {
-                if (prepared_text(rows[head + 1:UInt64 + prior].value_kind, entry)) {
+                if (prepared_text(rows[(head + 1:UInt64 + prior):InterfaceRow].value_kind, entry)) {
                     emit_text_release(prior, entry, "        ");
                 };
             };
@@ -262,8 +262,8 @@ proc emit_text_inputs(rows:const ModuleInterfaces in G, head:UInt64, entry:bool)
 proc emit_implementation_call(name:const String in N, rows:const ModuleInterfaces in G, head:UInt64,
                               entry:bool, stores_result:bool, enum_result:bool)
     -> void where {const owner N, const owner G} {
-    val count <- rows[head].entry_count;
-    val owners <- if (entry) { (rows[head].owner_count) } else { 0:UInt64 };
+    val count <- rows[head:InterfaceRow].entry_count;
+    val owners <- if (entry) { (rows[head:InterfaceRow].owner_count) } else { 0:UInt64 };
     if (entry) {
         emit("    ");
         emit_call_name(name, "_entry_body(");
@@ -274,7 +274,7 @@ proc emit_implementation_call(name:const String in N, rows:const ModuleInterface
     val kind <- 0:UInt8;
     for (index in 0:UInt64 .. count) {
         if (index != 0:UInt64) { emit(", "); };
-        kind <- rows[head + 1:UInt64 + index].value_kind;
+        kind <- rows[(head + 1:UInt64 + index):InterfaceRow].value_kind;
         if (prepared_text(kind, entry)) {
             emit("text");
         } else {
@@ -295,7 +295,7 @@ proc emit_implementation_call(name:const String in N, rows:const ModuleInterface
     };
     emit(");\n");
     for (index in 0:UInt64 .. count) {
-        if (prepared_text(rows[head + 1:UInt64 + index].value_kind, entry)) {
+        if (prepared_text(rows[(head + 1:UInt64 + index):InterfaceRow].value_kind, entry)) {
             emit_text_release(index, entry, "    ");
         };
     };
@@ -305,8 +305,8 @@ proc emit_implementation_call(name:const String in N, rows:const ModuleInterface
 proc emit_stub(name:const String in N, visits:const Visits in G, keys:const SourceBytes in G,
                spellings:const SourceBytes in G, rows:const ModuleInterfaces in G, prefix:const ProviderPrefixes in R,
                head:UInt64) -> bool where {const owner N, const owner G, const owner R} {
-    val entry <- rows[head].interface_kind == c_entry();
-    val result <- rows[head].result_kind;
+    val entry <- rows[head:InterfaceRow].interface_kind == c_entry();
+    val result <- rows[head:InterfaceRow].result_kind;
     val has_result <- result != builtin_void();
     val enum_result <- result == enum_type();
     if (entry) {
@@ -318,7 +318,7 @@ proc emit_stub(name:const String in N, visits:const Visits in G, keys:const Sour
     emit(" {\n");
     if (has_result) { emit("    if (!value) return COD_NATIVE_BOUNDARY_ERROR;\n"); };
     if (entry) {
-        for (index in 0:UInt64 .. rows[head].owner_count) {
+        for (index in 0:UInt64 .. rows[head:InterfaceRow].owner_count) {
             emit("    if (!loan");
             emitStr(index);
             emit(" || !loan");
@@ -353,7 +353,7 @@ proc emit_callable_header(name:const String in N, visits:const Visits in G, keys
                           head:UInt64) -> bool where {const owner N, const owner G, const owner R} {
     if (!emit_signature(name, visits, keys, spellings, rows, prefix, head, false)) return false;
     emit(";\n");
-    if (rows[head].interface_kind != c_entry()) {
+    if (rows[head:InterfaceRow].interface_kind != c_entry()) {
         if (!emit_signature(name, visits, keys, spellings, rows, prefix, head, true)) return false;
         emit(";\n");
     };
@@ -367,15 +367,15 @@ export proc write_provider_call_views(header:StringBuilder in H, stubs:StringBui
                                       prefix:const ProviderPrefixes in R, head:UInt64)
     -> bool where {owner H, owner S, const owner L, const owner N, const owner G, const owner R} {
     if (prefix.interfaces > intrinsic (len)(rows) || head >= prefix.interfaces ||
-        rows[head].interface_kind != c_operation() || rows[head].has_here != 0:UInt8 ||
-        rows[head].value_kind != 0:UInt8 || rows[head].entry_count >= prefix.interfaces - head) return false;
+        rows[head:InterfaceRow].interface_kind != c_operation() || rows[head:InterfaceRow].has_here != 0:UInt8 ||
+        rows[head:InterfaceRow].value_kind != 0:UInt8 || rows[head:InterfaceRow].entry_count >= prefix.interfaces - head) return false;
     val input <- 0:UInt64;
     val array_head <- no_node();
-    for (index in 0:UInt64 .. rows[head].entry_count) {
+    for (index in 0:UInt64 .. rows[head:InterfaceRow].entry_count) {
         input <- head + 1:UInt64 + index;
-        if (rows[input].value_kind == array_type()) {
+        if (rows[input:InterfaceRow].value_kind == array_type()) {
             array_head <- native_argument_array(rows, prefix.interfaces, input);
-            if (array_head == no_node() || rows[input].target_readonly == 0:UInt8 ||
+            if (array_head == no_node() || rows[input:InterfaceRow].target_readonly == 0:UInt8 ||
                 !write_provider_view(header, stubs, target_layouts, name, index, true, rows, prefix.interfaces,
                                      array_head, spellings, prefix.spellings)) return false;
         };
@@ -389,9 +389,9 @@ export proc write_provider_callable(header:StringBuilder in H, stubs:StringBuild
                                     prefix:const ProviderPrefixes in R, head:UInt64)
     -> bool where {owner H, owner S, const owner N, const owner G, const owner R} {
     if (prefix.interfaces > intrinsic (len)(rows) || head >= prefix.interfaces ||
-        (rows[head].interface_kind != c_entry() && rows[head].interface_kind != c_operation()) ||
-        rows[head].has_here != 0:UInt8 || rows[head].value_kind != 0:UInt8 ||
-        rows[head].entry_count >= prefix.interfaces - head)
+        (rows[head:InterfaceRow].interface_kind != c_entry() && rows[head:InterfaceRow].interface_kind != c_operation()) ||
+        rows[head:InterfaceRow].has_here != 0:UInt8 || rows[head:InterfaceRow].value_kind != 0:UInt8 ||
+        rows[head:InterfaceRow].entry_count >= prefix.interfaces - head)
         return false;
     val ready <- false;
     {{

@@ -3,6 +3,7 @@ using "./ObjectRecordLayouts.cod" c_record_layout;
 using "./ParserStorage.cod" no_node;
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./ModuleExportStorage.cod" {
+    InterfaceRow,
     ModuleInterfaces, find_interface, sum_type, enum_type, checked_sum_constructor,
     InterfacePayload { ConstructorField }, AggregateStorage { NonBitsAggregate }
 };
@@ -68,9 +69,9 @@ func object_extent(type:const DeclaredType in T, layouts:const AggregateFacts in
         if (type.identity >= intrinsic (len)(layouts)) return 0:UInt64;
         return layouts[type.identity].words
     };
-    val header <- find_interface(interfaces, published, type.defining_module, type.identity);
-    if (header == no_node() || interfaces[header].interface_kind != type.kind) return 0:UInt64;
-    return interfaces[header].object_words
+    val header <- (find_interface(interfaces, published, type.defining_module, type.identity)):UInt64;
+    if (header == no_node() || interfaces[header:InterfaceRow].interface_kind != type.kind) return 0:UInt64;
+    return interfaces[header:InterfaceRow].object_words
 }
 
 func field_word_offset(module:UInt64, field:UInt64, layouts:const AggregateFacts in L,
@@ -81,19 +82,19 @@ func field_word_offset(module:UInt64, field:UInt64, layouts:const AggregateFacts
             (single_word && layouts[field].words != 1:UInt64)) return no_node();
         return layouts[field].offset
     };
-    if (field >= published || interfaces[field].object_words == 0:UInt64 ||
-        (single_word && interfaces[field].object_words != 1:UInt64)) return no_node();
-    return interfaces[field].object_offset
+    if (field >= published || interfaces[field:InterfaceRow].object_words == 0:UInt64 ||
+        (single_word && interfaces[field:InterfaceRow].object_words != 1:UInt64)) return no_node();
+    return interfaces[field:InterfaceRow].object_offset
 }
 
 func product_field_offset(table:const ModuleInterfaces in I, prefix:UInt64, module:UInt64,
     declaration:UInt64, ordinal:UInt64) -> UInt64 where {const owner I} {
-    val header <- find_interface(table, prefix, module, declaration);
-    if (header == no_node() || table[header].interface_kind != record_type() ||
-        table[header].object_words == 0:UInt64 || ordinal >= table[header].entry_count) return no_node();
+    val header <- (find_interface(table, prefix, module, declaration)):UInt64;
+    if (header == no_node() || table[header:InterfaceRow].interface_kind != record_type() ||
+        table[header:InterfaceRow].object_words == 0:UInt64 || ordinal >= table[header:InterfaceRow].entry_count) return no_node();
     val field <- header + 1:UInt64 + ordinal;
-    if (table[field].object_words == 0:UInt64) return no_node();
-    return table[field].object_offset
+    if (table[field:InterfaceRow].object_words == 0:UInt64) return no_node();
+    return table[field:InterfaceRow].object_offset
 }
 
 func record_projection_offset(interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in K,
@@ -121,10 +122,10 @@ func collect_copy_fields(table:const ModuleInterfaces in K, first:UInt64, past:U
     ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     val nested <- no_node();
     for (field in first .. past) {
-        type.kind <- table[field].value_kind;
-        type.defining_module <- table[field].type_module;
-        type.identity <- table[field].type_identity;
-        case table[field].payload of {
+        type.kind <- table[field:InterfaceRow].value_kind;
+        type.defining_module <- table[field:InterfaceRow].type_module;
+        type.identity <- table[field:InterfaceRow].type_identity;
+        case table[field:InterfaceRow].payload of {
             ConstructorField { val kind <- field_kind, val module <- field_module, val declaration <- field_identity, } -> {
                 type.kind <- kind;
                 type.defining_module <- module;
@@ -133,14 +134,14 @@ func collect_copy_fields(table:const ModuleInterfaces in K, first:UInt64, past:U
             _ -> {}
         };
         nested <- no_node();
-        if (table[field].object_words == 0:UInt64) return false;
+        if (table[field:InterfaceRow].object_words == 0:UInt64) return false;
         if (type.kind == record_type() || type.kind == sum_type()) {
             nested <- copy_layout(type, interfaces, local_types, prefixes, plans);
             if (nested == no_node()) return false
         } else {
-            if (table[field].object_words != 1:UInt64) return false
+            if (table[field:InterfaceRow].object_words != 1:UInt64) return false
         };
-        plans[base + field] <- make CopyField { offset <- table[field].object_offset; nested <- nested }
+        plans[base + field] <- make CopyField { offset <- table[field:InterfaceRow].object_offset; nested <- nested }
     };
     return true
 }
@@ -244,14 +245,14 @@ func complete_copy_layout(kind:UInt8, module:UInt64, declaration:UInt64, table:c
     prefix:UInt64, base:UInt64, interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in L,
     prefixes:const LayoutPrefixes in B, plans:ObjectAggregateSites in P) -> UInt64
     where {const owner K, const owner I, const owner L, const owner B, owner P} {
-    val header <- find_interface(table, prefix, module, declaration);
-    if (header == no_node() || table[header].interface_kind != kind || table[header].object_words == 0:UInt64 ||
-        table[header].aggregate_storage == NonBitsAggregate)
+    val header <- (find_interface(table, prefix, module, declaration)):UInt64;
+    if (header == no_node() || table[header:InterfaceRow].interface_kind != kind || table[header:InterfaceRow].object_words == 0:UInt64 ||
+        table[header:InterfaceRow].aggregate_storage == NonBitsAggregate)
         return no_node();
     val layout <- base + header;
     if (!(case plans[layout] of { NoObjectAggregateOperation -> true; _ -> false })) return layout;
     val first <- header + 1:UInt64;
-    val past <- first + table[header].entry_count;
+    val past <- first + table[header:InterfaceRow].entry_count;
     if (kind == record_type()) {
         if (!collect_copy_fields(table, first, past, base, interfaces, local_types, prefixes, plans)) return no_node();
         val product_commands <- copy_field_commands(plans, base + first, base + past);
@@ -269,7 +270,7 @@ func complete_copy_layout(kind:UInt8, module:UInt64, declaration:UInt64, table:c
         constructor <- checked_sum_constructor(table, prefix, header, alternative);
         if (constructor == no_node()) return no_node();
         field <- constructor + 1:UInt64;
-        field_past <- field + table[constructor].entry_count;
+        field_past <- field + table[constructor:InterfaceRow].entry_count;
         if (!collect_copy_fields(table, field, field_past, base, interfaces, local_types, prefixes, plans))
             return no_node();
         plans[base + alternative] <- make CopyAlternative { first <- base + field; past <- base + field_past };

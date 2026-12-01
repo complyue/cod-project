@@ -1,5 +1,5 @@
 using "./ParserStorage.cod" { AstRow, integer_type_first, integer_type_past };
-using "./ModuleExportStorage.cod" { ExportRow, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord }, SourceWriter { AggregateWriter } };
+using "./ModuleExportStorage.cod" { InterfaceRow, ExportRow, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord }, SourceWriter { AggregateWriter } };
 using "./ParserStorage.cod" ResourceNature { OrdinaryResource };
 using "./SourceStorage.cod" SourceBytes;
 using "./SourceAccess.cod" { len, same_bytes };
@@ -185,7 +185,7 @@ export data NameWorkSlot {
     effect_prefix:UInt64,
     next:UInt64,
     next_method:UInt64,
-    imported_interface:UInt64,
+    imported_interface:InterfaceRow,
     imported_type_module:UInt64,
     imported_type_identity:UInt64,
     imported_function:UInt64,
@@ -447,9 +447,9 @@ func project_bound_name_use(selections:const CheckedSelections in F, selected_us
     if (role == (SelectedValue:ModuleNameUse) &&
         (admits_selected_type(kind) || kind == generic_product_export())) return expected_value_binding();
     if (kind == enum_export() || kind == sum_export()) {
-        val header <- find_interface(interfaces, interface_used, selected.origin_module, selected.identity);
+        val header <- (find_interface(interfaces, interface_used, selected.origin_module, selected.identity)):UInt64;
         val expected <- if (kind == enum_export()) { enum_type() } else { sum_type() };
-        if (header == no_node() || interfaces[header].interface_kind != expected)
+        if (header == no_node() || interfaces[header:InterfaceRow].interface_kind != expected)
             return unproved_module_binding();
         if (kind == enum_export()) { (selected.enum_head <- header):void }
         else { (selected.sum_head <- header):void }
@@ -1038,7 +1038,7 @@ func link_entries(nodes:const ExprNodes in N, work:NameWork in W, revision:UInt6
         work[at].array_construction <- false;
         work[at].product_type_diagnostic <- 0:UInt8;
         work[at].product_type_site <- no_node();
-        work[at].imported_interface <- no_node();
+        work[at].imported_interface <- (no_node()):InterfaceRow;
         work[at].imported_type_module <- 0:UInt64;
         work[at].imported_type_identity <- 0:UInt64;
         work[at].imported_function <- no_node();
@@ -3172,29 +3172,29 @@ export func direct_source_using(nodes:const ExprNodes in N, selection:AstRow, us
 
 export func source_aggregate_formal(interfaces:const ModuleInterfaces in I, row:UInt64,
     kind:UInt8, role:UInt64, readonly:UInt8) -> bool where {const owner I} {
-    if (interfaces[row].interface_kind != 0:UInt8 || interfaces[row].entry_count != 0:UInt64 ||
-        interfaces[row].value_kind != kind || interfaces[row].owner_role != role ||
-        interfaces[row].owner_readonly != readonly || interfaces[row].target_readonly != readonly ||
-        interfaces[row].native_reception != 0:UInt8 || interfaces[row].native_passes_owner != 0:UInt8 ||
-        interfaces[row].source_allocates) return false;
-    val mode <- interfaces[row].field_mode;
+    if (interfaces[row:InterfaceRow].interface_kind != 0:UInt8 || interfaces[row:InterfaceRow].entry_count != 0:UInt64 ||
+        interfaces[row:InterfaceRow].value_kind != kind || interfaces[row:InterfaceRow].owner_role != role ||
+        interfaces[row:InterfaceRow].owner_readonly != readonly || interfaces[row:InterfaceRow].target_readonly != readonly ||
+        interfaces[row:InterfaceRow].native_reception != 0:UInt8 || interfaces[row:InterfaceRow].native_passes_owner != 0:UInt8 ||
+        interfaces[row:InterfaceRow].source_allocates) return false;
+    val mode <- interfaces[row:InterfaceRow].field_mode;
     if (role == no_node()) {
         return (mode == ValueFormal || mode == ExplicitValueFormal) &&
-            interfaces[row].type_module == 0:UInt64 && interfaces[row].type_identity == 0:UInt64
+            interfaces[row:InterfaceRow].type_module == 0:UInt64 && interfaces[row:InterfaceRow].type_identity == 0:UInt64
     };
-    return mode == ReferenceFormal && interfaces[row].type_module != 0:UInt64 &&
-        interfaces[row].type_module != no_node() && interfaces[row].type_identity != no_node()
+    return mode == ReferenceFormal && interfaces[row:InterfaceRow].type_module != 0:UInt64 &&
+        interfaces[row:InterfaceRow].type_module != no_node() && interfaces[row:InterfaceRow].type_identity != no_node()
 }
 
 export func readonly_sum_loan_parameter(interfaces:const ModuleInterfaces in I, published:UInt64,
     row:UInt64) -> bool where {const owner I} {
-    if (interfaces[row].field_mode != ReferenceFormal ||
-        interfaces[row].target_readonly != 1:UInt8 || interfaces[row].owner_readonly != 1:UInt8 ||
-        interfaces[row].native_passes_owner != 0:UInt8 || interfaces[row].source_allocates)
+    if (interfaces[row:InterfaceRow].field_mode != ReferenceFormal ||
+        interfaces[row:InterfaceRow].target_readonly != 1:UInt8 || interfaces[row:InterfaceRow].owner_readonly != 1:UInt8 ||
+        interfaces[row:InterfaceRow].native_passes_owner != 0:UInt8 || interfaces[row:InterfaceRow].source_allocates)
         return false;
-    val type <- find_interface(interfaces, published, interfaces[row].type_module, interfaces[row].type_identity);
-    return type != no_node() && interfaces[type].interface_kind == sum_type() &&
-        interfaces[type].aggregate_storage == CoDBitsAggregate
+    val type <- (find_interface(interfaces, published, interfaces[row:InterfaceRow].type_module, interfaces[row:InterfaceRow].type_identity)):UInt64;
+    return type != no_node() && interfaces[type:InterfaceRow].interface_kind == sum_type() &&
+        interfaces[type:InterfaceRow].aggregate_storage == CoDBitsAggregate
 }
 
 # Binding records the candidate signature. The argument plan checks each
@@ -3206,60 +3206,60 @@ func selected_sum_argument_header(nodes:const ExprNodes in N, interfaces:const M
     if (selected.kind != callable_export() || selected.shape != ordinary_callable_shape() ||
         selected.checked != 0:UInt8 || module == 0:UInt64 || module != selected.dependency_module)
         return no_node();
-    val head <- find_interface(interfaces, published, module, selected.identity);
+    val head <- (find_interface(interfaces, published, module, selected.identity)):UInt64;
     if (head == no_node() || !direct_source_using(nodes, selected.selection_site, used, revision)) return no_node();
-    val count <- interfaces[head].entry_count;
-    if (count >= published - head || interfaces[head].interface_kind != callable_binding() ||
-        interfaces[head].membership != FixedMethods || interfaces[head].owner_role != no_node() ||
-        interfaces[head].has_here != 0:UInt8) return no_node();
+    val count <- interfaces[head:InterfaceRow].entry_count;
+    if (count >= published - head || interfaces[head:InterfaceRow].interface_kind != callable_binding() ||
+        interfaces[head:InterfaceRow].membership != FixedMethods || interfaces[head:InterfaceRow].owner_role != no_node() ||
+        interfaces[head:InterfaceRow].has_here != 0:UInt8) return no_node();
     if (!source_only) {
-        if (interfaces[head].native_function == no_node() || interfaces[head].callable_kind == NoCallableKind ||
-            interfaces[head].failure_identity != no_node()) return no_node();
+        if (interfaces[head:InterfaceRow].native_function == no_node() || interfaces[head:InterfaceRow].callable_kind == NoCallableKind ||
+            interfaces[head:InterfaceRow].failure_identity != no_node()) return no_node();
         for (row in head + 1:UInt64 .. head + 1:UInt64 + count) {
             if (readonly_sum_loan_parameter(interfaces, published, row)) return head;
         };
         return no_node()
     };
-    if (interfaces[head].source_writer != AggregateWriter) return no_node();
-    val owners <- interfaces[head].owner_count;
+    if (interfaces[head:InterfaceRow].source_writer != AggregateWriter) return no_node();
+    val owners <- interfaces[head:InterfaceRow].owner_count;
     if (count < 3:UInt64 || (owners != 2:UInt64 && (owners != 3:UInt64 || count != 5:UInt64)) ||
-        interfaces[head].callable_kind != CheckedFunction || interfaces[head].native_function != no_node() ||
-        interfaces[head].result_kind != builtin_void() ||
-        interfaces[head].type_module != 0:UInt64 || interfaces[head].type_identity != 0:UInt64 ||
-        interfaces[head].target_readonly != 0:UInt8 ||
-        interfaces[head].failure_identity != no_node() || interfaces[head].failure_module != 0:UInt64 ||
-        interfaces[head].failure_checked != 0:UInt8 || interfaces[head].array_read_completion == NoArrayRead) return no_node();
+        interfaces[head:InterfaceRow].callable_kind != CheckedFunction || interfaces[head:InterfaceRow].native_function != no_node() ||
+        interfaces[head:InterfaceRow].result_kind != builtin_void() ||
+        interfaces[head:InterfaceRow].type_module != 0:UInt64 || interfaces[head:InterfaceRow].type_identity != 0:UInt64 ||
+        interfaces[head:InterfaceRow].target_readonly != 0:UInt8 ||
+        interfaces[head:InterfaceRow].failure_identity != no_node() || interfaces[head:InterfaceRow].failure_module != 0:UInt64 ||
+        interfaces[head:InterfaceRow].failure_checked != 0:UInt8 || interfaces[head:InterfaceRow].array_read_completion == NoArrayRead) return no_node();
     val array <- head + 1:UInt64;
     val payload <- head + count;
     if (!source_aggregate_formal(interfaces, array, array_type(), 0:UInt64, 0:UInt8) ||
         !source_aggregate_formal(interfaces, payload, sum_type(), owners - 1:UInt64, 1:UInt8) ||
-        checked_aggregate_storage(interfaces, published, interfaces[payload].type_module,
-            interfaces[payload].type_identity, sum_type()) != CoDBitsAggregate) return no_node();
-    val array_header <- find_interface(interfaces, published, interfaces[array].type_module, interfaces[array].type_identity);
-    if (array_header == no_node() || interfaces[array_header].interface_kind != array_type() ||
-        interfaces[array_header].entry_count != 0:UInt64) return no_node();
+        checked_aggregate_storage(interfaces, published, interfaces[payload:InterfaceRow].type_module,
+            interfaces[payload:InterfaceRow].type_identity, sum_type()) != CoDBitsAggregate) return no_node();
+    val array_header <- (find_interface(interfaces, published, interfaces[array:InterfaceRow].type_module, interfaces[array:InterfaceRow].type_identity)):UInt64;
+    if (array_header == no_node() || interfaces[array_header:InterfaceRow].interface_kind != array_type() ||
+        interfaces[array_header:InterfaceRow].entry_count != 0:UInt64) return no_node();
     # Select the construction argument from the published array header.
     # The selected body uses the completed domain when it indexes its loan.
-    val index_kind <- interfaces[array_header].array_index_kind;
+    val index_kind <- interfaces[array_header:InterfaceRow].array_index_kind;
     if (index_kind != builtin_u64() && index_kind != numeric_brand_type()) return no_node();
     val second <- array + 1:UInt64;
     if (owners == 3:UInt64) {
         if (!source_aggregate_formal(interfaces, second, record_type(), 1:UInt64, 0:UInt8) ||
-            interfaces[second].type_module != module ||
+            interfaces[second:InterfaceRow].type_module != module ||
             checked_aggregate_storage(interfaces, published, module,
-                interfaces[second].type_identity, record_type()) != CLayoutBitsRecord ||
+                interfaces[second:InterfaceRow].type_identity, record_type()) != CLayoutBitsRecord ||
             !source_aggregate_formal(interfaces, head + 3:UInt64, builtin_u64(), no_node(), 0:UInt8) ||
             !source_aggregate_formal(interfaces, head + 4:UInt64, builtin_u64(), no_node(), 0:UInt8)) return no_node();
         return head
     };
-    if (interfaces[array_header].entry_count != 0:UInt64 || interfaces[array_header].element_kind != record_type() ||
+    if (interfaces[array_header:InterfaceRow].entry_count != 0:UInt64 || interfaces[array_header:InterfaceRow].element_kind != record_type() ||
         !source_aggregate_formal(interfaces, second, builtin_u64(), no_node(), 0:UInt8)) return no_node();
-    val storage <- checked_aggregate_storage(interfaces, published, interfaces[array_header].type_module,
-        interfaces[array_header].type_identity, record_type());
+    val storage <- checked_aggregate_storage(interfaces, published, interfaces[array_header:InterfaceRow].type_module,
+        interfaces[array_header:InterfaceRow].type_identity, record_type());
     if (storage != CoDBitsAggregate && storage != CLayoutBitsRecord) return no_node();
     for (row in second + 1:UInt64 .. payload) {
-        if (!source_call_scalar(interfaces[row].value_kind) ||
-            !source_aggregate_formal(interfaces, row, interfaces[row].value_kind, no_node(), 0:UInt8)) return no_node()
+        if (!source_call_scalar(interfaces[row:InterfaceRow].value_kind) ||
+            !source_aggregate_formal(interfaces, row, interfaces[row:InterfaceRow].value_kind, no_node(), 0:UInt8)) return no_node()
     };
     return head
 }
@@ -3268,14 +3268,14 @@ func published_family_membership(interfaces:const ModuleInterfaces in I, publish
     kind:UInt8, shape:UInt8, module:UInt64, declaration:UInt64) -> FamilyMembership where {const owner I} {
     if (kind != callable_export() || shape != ordinary_callable_shape() || module == 0:UInt64)
         return (UnprovedMembership:FamilyMembership);
-    val row <- find_interface(interfaces, published, module, declaration);
+    val row <- (find_interface(interfaces, published, module, declaration)):UInt64;
     if (row == no_node()) return (UnprovedMembership:FamilyMembership);
-    val interface_kind <- interfaces[row].interface_kind;
+    val interface_kind <- interfaces[row:InterfaceRow].interface_kind;
     if (interface_kind != callable_binding() && interface_kind != array_length_family_interface())
         return (UnprovedMembership:FamilyMembership);
-    if (interfaces[row].membership == (VariadicMethod:FamilyMembership) &&
-        interfaces[row].native_function != no_node()) return (UnprovedMembership:FamilyMembership);
-    return interfaces[row].membership
+    if (interfaces[row:InterfaceRow].membership == (VariadicMethod:FamilyMembership) &&
+        interfaces[row:InterfaceRow].native_function != no_node()) return (UnprovedMembership:FamilyMembership);
+    return interfaces[row:InterfaceRow].membership
 }
 
 func selected_family_membership(selected:const SelectedExports in E, site:UInt64,

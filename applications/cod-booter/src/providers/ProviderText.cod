@@ -1,5 +1,5 @@
 using "string.cod" { StringBuilder, append };
-using "./../ModuleExportStorage.cod" ModuleInterfaces;
+using "./../ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces };
 using "./../NameResolution.cod" { builtin_bool, builtin_c_string, builtin_string, c_operation, c_entry,
     text_type };
 
@@ -42,21 +42,21 @@ export func prepare_provider_preamble(interfaces:const ModuleInterfaces in G, us
     val value_kind <- 0:UInt8;
     for (unused in 0:UInt64 .. used + 1:UInt64) {
         if (head == used) return true;
-        count <- interfaces[head].entry_count;
-        if (interfaces[head].value_kind != 0:UInt8 || count >= used - head) return false;
-        kind <- interfaces[head].interface_kind;
-        if ((kind == c_operation() || kind == c_entry()) && interfaces[head].result_kind ==
+        count <- interfaces[head:InterfaceRow].entry_count;
+        if (interfaces[head:InterfaceRow].value_kind != 0:UInt8 || count >= used - head) return false;
+        kind <- interfaces[head:InterfaceRow].interface_kind;
+        if ((kind == c_operation() || kind == c_entry()) && interfaces[head:InterfaceRow].result_kind ==
             builtin_bool()) {
             (features.boolean_results <- true):void
         };
-        if (kind == c_operation() && interfaces[head].has_here != 0:UInt8) {
+        if (kind == c_operation() && interfaces[head:InterfaceRow].has_here != 0:UInt8) {
             (features.here_steps <- true):void;
         };
-        if (kind == c_entry() && interfaces[head].owner_count != 0:UInt64) {
+        if (kind == c_entry() && interfaces[head:InterfaceRow].owner_count != 0:UInt64) {
             (features.incoming_loans <- true):void;
         };
         for (row in head + 1:UInt64 .. head + 1:UInt64 + count) {
-            value_kind <- interfaces[row].value_kind;
+            value_kind <- interfaces[row:InterfaceRow].value_kind;
             if (kind == c_entry() && text_type(value_kind)) { (features.incoming_text <- true):void; };
             if (kind == c_operation() && value_kind == builtin_string()) { (features.bounded_text_output <- true):void; };
             if (kind == c_operation() && value_kind == builtin_c_string()) { (features.c_string_output <- true):void; };
