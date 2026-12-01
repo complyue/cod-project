@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-01 — UTF-8 precondition for OS paths
+
+<a id="h-os-path-utf8-20261201"></a>
+**H-OS-PATH-UTF8-20261201.** In the [booter storage discussion](codex://threads/01a230b4-4e22-71e1-9539-789e8713fb8b), the project user specified “非utf-8认为是用户os运行环境配置失责造成的UB” and explicitly applied that rule to provider directories. [UTF-8 text r6→7](design/Utf8Strings.md#operating-system-paths) and [module graph r100→101](applications/cod-booter/docs/ModuleGraph.md#generating-and-publishing-the-provider-pair) supersede the [previous package, generated-name and provider output path cases](https://github.com/complyue/cod-project/blob/0fa0633bbd66f00d5e2779c8f3315e1b473a33c1/applications/cod-booter/docs/ModuleGraph.md). Acceptance now exercises exact non-ASCII UTF-8 spellings. Registry r1436→1437 continues P-674/P-675 and P-680/P-681 for text, owner, identity and publication. Memory backing, interning and ABI changes are separate decisions.
+
 ## 2026-12-01 — Evaluate Conda-forge for CoD release dependencies
 
 <a id="h-codup-conda-forge-20261201"></a>
