@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-30 — Recover independent returns in opposite arms
+
+<a id="k-booter-conditional-return-recovery-20261130"></a>
+**K-BOOTER-CONDITIONAL-RETURN-RECOVERY-20261130.** The [operand walker](https://github.com/complyue/cod-project/commit/f7713100d88ce93275292178d8ad7d1629b74ee6) continues to the second isolated return arm of a sole conditional under its prepared Boolean guard and completed declared result. It skips the dependent join, preserves the first mismatch and checks the other arm once in source order. The saved opposite-arm fixture now reports its two returns and the independent later body's error. A cap of two is ordinary rejection for the isolated two-arm body and incomplete with a further independent body. Both source commands preserve the prior provider pair. Unbraced consequent and C entry controls report both returns. Healthy linked entries return 17 and 42 for the two guard values. Rejected object compilation preserves the previous object.
+
+Nonliteral operands can leave completion work pending. Nested conditionals and an unproved guard continue to report incomplete coverage when a mismatch cuts off independent checks in that body. [Operand recovery profile](applications/cod-booter/docs/ModuleGraph.md#recovering-from-a-fixed-result-mismatch)
+
+The default specialized seed builds the full booter. Both compiler generations check the unchanged entry and match the earlier C provider files byte for byte. Both self-objects have SHA-256 `6338f8256c8a5e781ab72094550c4e44bbe0128cb6c56425b50a20318b0f6d08`. Across three serial runs of the object-built compiler, dense declarations, providers and object output peak at 72,980/73,304/96,260 KiB. The dense executable prints 42. The real lexer peaks at 69,552/69,924 KiB in the two source modes.
+
 ## 2026-11-30 — Report independent fixed-result return errors
 
 <a id="k-booter-return-recovery-20261130"></a>
