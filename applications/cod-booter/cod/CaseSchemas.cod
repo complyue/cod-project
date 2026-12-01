@@ -1,7 +1,7 @@
 using "./NativeDeclarations.cod" {
     SuppliedViews, prepared_writable_product_formal, describe_byte_array,
     ArraySlotType, branded_aggregate_array_formal,
-    published_array_field_header, published_array_field_record, declared_c_layout,
+    published_array_field_header, published_array_field_record, published_workspace_array, declared_c_layout,
     ArrayIndexDomain, read_published_array_index,
     SuppliedView { BrandedArraySchema, PreparedArrayConstruction, ArraySlotFormal, IndexedArrayDestination, IndexedArraySource, ObjectScalarIndex,
         ImportedWorkspaceSumWriterCandidate }, ArraySlotElement { ProductArrayElement, SumArrayElement },
@@ -48,7 +48,7 @@ using "./ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, find_interface, sum_type, enum_type, constructor_type, checked_sum_constructor, checked_aggregate_storage,
     AggregateStorage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate, UnprovedAggregate },
-    InterfacePayload { ConstructorField }, ArrayReadCompletion { NoArrayRead }
+    InterfacePayload { ConstructorField, RebindableArrayField }, ArrayReadCompletion { NoArrayRead }
 };
 
 export data ConstructorCaseFact =
@@ -370,7 +370,6 @@ func remember_published_array(interfaces:const ModuleInterfaces in I, published:
     } else { no_node() };
     array.c_record <- record != no_node() && interfaces[record:InterfaceRow].declared_c &&
         interfaces[record:InterfaceRow].aggregate_storage == CLayoutBitsRecord;
-    array.fixed <- true;
     (array.readonly <- readonly):void
 }
 
@@ -378,9 +377,11 @@ func read_published_array_field(interfaces:const ModuleInterfaces in I, publishe
     field:UInt64, array:StoredReferenceType in R) -> bool where {const owner I, owner R} {
     val header <- published_array_field_header(interfaces, published, field, array.index);
     if (header == no_node()) return false;
-    # Published rows expose a ready target. Slot writes need a separate
-    # writable-slot contract, which this view does not supply.
     remember_published_array(interfaces, published, header, interfaces[field:InterfaceRow].target_readonly != 0:UInt8, array);
+    array.fixed <- case interfaces[field:InterfaceRow].payload of {
+        RebindableArrayField -> false;
+        _ -> true
+    };
     return true
 }
 
@@ -399,19 +400,11 @@ func read_local_reference_field(nodes:const ExprNodes in N, names:const NameBind
     val fixed <- formal_binding_is_fixed(nodes, revision, used, field);
     val module <- type_module(names, selected, marker, 0:UInt64);
     val identity <- type_identity(names, selected, marker);
-    if (fixed && module != 0:UInt64) {
+    if (module != 0:UInt64) {
         val head <- (find_interface(interfaces, published, module, identity)):UInt64;
-        if (head < published && interfaces[head:InterfaceRow].array_index_kind == numeric_brand_type() &&
-            read_published_array_index(interfaces, published, head, array.index)) {
-            val kind <- interfaces[head:InterfaceRow].element_kind;
-            if (kind != builtin_u8() && kind != builtin_u64() && kind != builtin_bool()) {
-                val element_module <- interfaces[head:InterfaceRow].type_module;
-                val element_identity <- interfaces[head:InterfaceRow].type_identity;
-                val storage <- checked_aggregate_storage(interfaces, published, element_module, element_identity, kind);
-                if (storage != CoDBitsAggregate && !(kind == record_type() && storage == CLayoutBitsRecord))
-                    return false
-            }
+        if (published_workspace_array(interfaces, published, head, array.index)) {
             remember_published_array(interfaces, published, head, binding.readonly, array);
+            array.fixed <- fixed;
             return true
         };
     };

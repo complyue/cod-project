@@ -3,3 +3,9 @@ export data PackageSourceRoot {
     path_past:UInt64,
 }
 export array PackageSourceRoots[UInt64]:PackageSourceRoot;
+
+export data PackageInputs {
+    ref roots:PackageSourceRoots,
+    used:UInt64,
+    ready:bool,
+}

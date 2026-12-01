@@ -15,7 +15,7 @@ using "./ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause, ValueResult
 using "./ParserStorage.cod" { case_pattern, CasePatternSyntax { ReferenceCaseTarget } };
 using "./NameResolution.cod" {
     NameBindings, NameWork, enclosing_callable, callable_binding, local_binding, formal_binding, record_type,
-    builtin_bool, numeric_brand_type,
+    builtin_bool, builtin_u8, numeric_brand_type,
     uninstantiated_method, procedure_symbol_binding, selected_scoped_handler
 };
 using "./ExceptionPayload.cod" { CaughtFieldUses, CaughtFieldUse { CaughtField } };
@@ -41,7 +41,7 @@ using "./CaseSchemas.cod" {
     }
 };
 using "./CaseSchemas.cod" ConstructorCaseFact { DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField };
-using "./DeclarationTypes.cod" { uses_scalar_brand, selected_brand_kind };
+using "./DeclarationTypes.cod" { uses_scalar_brand, selected_brand_kind, DeclaredType, describe_type };
 
 export data DeclarationDemand {
     scope:UInt64,
@@ -370,17 +370,38 @@ func array_holder_contract(nodes:const ExprNodes in N, names:const NameBindings 
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     ref first = make UInt64 { no_node() };
     if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable ||
-        !signature_formals(nodes, revision, used, callable.signature, first) || first >= intrinsic (len)(cases) ||
-        !(case cases[first] of { ArrayFieldRecordFormal -> true; _ -> false })) return false;
+        !signature_formals(nodes, revision, used, callable.signature, first)) return false;
     ref result = make UInt64 { no_node() };
     ref clause = make SignatureSites {
-        previous <- no_node(); name <- no_node(); annotation <- no_node();
-        parameter_tail <- no_node(); readonly <- false
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
     };
-    return find_signature_clause(nodes, revision, used, callable.signature, ValueResultClause, result) &&
-        result < used && inspect_signature(nodes, revision, used, result, clause) == ValueResultClause &&
-        clause.annotation < used && (names[clause.annotation].kind == builtin_bool() ||
-            selected_brand_kind(names, selected, clause.annotation) == numeric_brand_type())
+    if (!find_signature_clause(nodes, revision, used, callable.signature, ValueResultClause, result) ||
+        result >= used || inspect_signature(nodes, revision, used, result, clause) != ValueResultClause ||
+        clause.annotation >= used) return false;
+
+    if (names[clause.annotation].kind == builtin_bool() ||
+        selected_brand_kind(names, selected, clause.annotation) == numeric_brand_type()) {
+        return first < intrinsic (len)(cases) &&
+            (case cases[first] of { ArrayFieldRecordFormal -> true; _ -> false })
+    };
+    ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+    if (callable.function_form ||
+        !describe_type(nodes, names, selected, clause.annotation, 0:UInt64, revision, used, type) ||
+        (type.kind != enum_type() && type.kind != builtin_u8())) return false;
+
+    val formal <- first;
+    val next <- no_node();
+    for (unused in 0:UInt64 .. used) {
+        if (formal >= intrinsic (len)(cases)) return false;
+        if (case cases[formal] of {
+            ArrayFieldRecordFormal { val readonly <-, } -> !readonly;
+            _ -> false
+        }) return true;
+        next <- links[formal].next;
+        if (next <= formal) return false;
+        (formal <- next):void
+    };
+    return false
 }
 
 # Demand the ordinary callers of prepared text calls so published routines

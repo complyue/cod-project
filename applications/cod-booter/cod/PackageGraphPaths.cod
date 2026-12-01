@@ -20,7 +20,7 @@ using "./PackageDiagnostics.cod" {
 using "./SourceStorage.cod" SourceBytes;
 using "./ModulePaths.cod" { module_target_length, write_module_target };
 using "./ParserStorage.cod" no_node;
-using "./PackageInputs.cod" PackageSourceRoots;
+using "./PackageInputs.cod" { PackageInputs, PackageSourceRoots };
 using "./StringTable.cod" StringTable;
 using "./LoadPackageInputs.cod" load_package_inputs;
 using "./PackageModuleResolution.cod" {
@@ -74,20 +74,19 @@ proc load_for_edge(
     handle entry:PathOwner in A, handle opened:SourceRevision in S,
     handle diagnostic:DiagnosticDestination in D, keys:const SourceBytes in G,
     spelling:const SourceBytes in F, edge:const PackageEdge in E,
-    ready:bool in G, strings:StringTable in G, ref var rows:PackageSourceRoots in G,
-    row_count:UInt64 in G, run:DiagnosticRuns in G)
+    strings:StringTable in G, packages:PackageInputs in G, run:DiagnosticRuns in G)
     -> UInt8 where {const owner A, const owner S, owner D, owner G, const owner F, const owner E} {
-    if (ready) return 0:UInt8;
+    if (packages.ready) return 0:UInt8;
     if (run[0:UInt64].package_input_failure != no_node()) return package_issue();
     ref os_error = make UInt64 { 0:UInt64 };
     try {
-        val result <- load_package_inputs(entry, strings, rows, row_count, os_error);
+        val result <- load_package_inputs(entry, strings, packages, os_error);
         if (result == ScratchFailed) return package_delivery_failure();
         if (result == OpenFailed) return remember_package_input_failure(
             opened, diagnostic, PackageInputFailure, os_error, keys, spelling, edge, run);
         if (result != Complete) return remember_package_input_failure(
             opened, diagnostic, PackageInputFailure, 0:UInt64, keys, spelling, edge, run);
-        ready <- true;
+        packages.ready <- true;
         return 0:UInt8
     } catch (error:const DirectoryStorageException) {
         return remember_package_input_failure(
@@ -235,12 +234,11 @@ export proc prepare_logical_dependency(
     handle entry:PathOwner in A, handle opened:SourceRevision in S,
     handle diagnostic:DiagnosticDestination in D, handle destination:PathOwner in P,
     spelling:const SourceBytes in F, edge:const PackageEdge in E,
-    ready:bool in G, strings:StringTable in G, ref var rows:PackageSourceRoots in G,
-    row_count:UInt64 in G, run:DiagnosticRuns in G)
+    strings:StringTable in G, packages:PackageInputs in G, run:DiagnosticRuns in G)
     -> UInt8
     where {const owner A, const owner S, owner D, owner P, owner G, const owner F, const owner E} {
-    val loaded <- load_for_edge(entry, opened, diagnostic, strings.bytes, spelling, edge, ready,
-        strings, rows, row_count, run);
+    val loaded <- load_for_edge(entry, opened, diagnostic, strings.bytes, spelling, edge,
+        strings, packages, run);
     if (loaded != 0:UInt8) return loaded;
     val length <- module_target_length(spelling, edge.spelling_first, edge.spelling_past);
     ref target = make SourceBytes(length, 0:UInt8);
@@ -251,6 +249,6 @@ export proc prepare_logical_dependency(
         importer_first <- edge.importer_first; importer_past <- edge.importer_past
     };
     const ref bytes = strings.bytes;
-    return prepare_resolved_module(opened, diagnostic, destination, rows, bytes, bytes, target,
-        request, row_count, strings.used, run)
+    return prepare_resolved_module(opened, diagnostic, destination, packages.roots, bytes, bytes, target,
+        request, packages.used, strings.used, run)
 }

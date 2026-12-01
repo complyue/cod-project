@@ -23,7 +23,7 @@ using "./ModuleExportStorage.cod" {
     ReceiverImportCheck { ReceiverCallablesReady, OtherReceiverResource },
     CallableObjectView { PublishedObjectView }, InterfaceCallableKind { CheckedFunction }, write_object_view
 }
-using "./ModuleIndex.cod" { Visits, VisitSlot { Checked }, VisitObject { CompletedVisitObject } }
+using "./ModuleIndex.cod" { Visits, VisitId, VisitSlot { Checked }, VisitObject { CompletedVisitObject } }
 using "./ModuleExports.cod" {
     SelectedExports, CheckedSelections, CheckedSelection { SelectedResource }, StagedExportUses,
     callable_export, ordinary_callable_shape, compare_selected_bindings,
@@ -71,7 +71,7 @@ export func primitive_definition_namespace(source:const SourceBytes in S,
 func completed_primitive_namespace(visits:const Visits in G, used:UInt64, module:UInt64) -> bool
     where {const owner G} {
     if (module == 0:UInt64 || module > used || used > intrinsic (len)(visits)) return false;
-    return case visits[module - 1:UInt64] of {
+    return case visits[(module - 1:UInt64):VisitId] of {
         Checked { val primitive <- primitive_namespace, } -> primitive;
         _ -> false
     }
@@ -257,7 +257,7 @@ export data ObjectExportSite {
 }
 
 func completed_callable_context(visits:const Visits in G, module:UInt64) -> bool where {const owner G} {
-    return case visits[module - 1:UInt64] of {
+    return case visits[(module - 1:UInt64):VisitId] of {
         Checked { val structural <- inherited_structural, } -> !structural;
         _ -> false
     }
@@ -312,7 +312,7 @@ func incoming_callable_context(visits:const Visits in G, exports:const ModuleExp
         exports[site.row].origin_module != site.defining_module ||
         exports[site.row].identity != site.declaration || exports[site.row].kind != callable_export() ||
         exports[site.row].shape != ordinary_callable_shape()) return no_node();
-    return case visits[site.publisher - 1:UInt64] of {
+    return case visits[(site.publisher - 1:UInt64):VisitId] of {
         Checked {
             val export_first <- exports_first, val named_past <- private_past,
             val first <- interfaces_first, val past <- interfaces_past,
@@ -350,7 +350,7 @@ export func completed_scalar_ordinal(visits:const Visits in G, interfaces:const 
         limits.units > intrinsic (len)(units) || definition == no_node()) return no_node();
     val header <- (find_interface(interfaces, limits.interfaces, module, definition)):UInt64;
     if (header == no_node()) return no_node();
-    return case visits[module - 1:UInt64] of {
+    return case visits[(module - 1:UInt64):VisitId] of {
         Checked { val first <- key_first, val past <- key_past, val primitive <- primitive_namespace,
                   val interfaces_first <- interfaces_first, val interfaces_past <- interfaces_past,
                   val object <- object, } -> {

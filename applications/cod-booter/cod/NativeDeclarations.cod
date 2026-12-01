@@ -1735,27 +1735,31 @@ func published_u64_indexed_array(contracts:const ModuleInterfaces in C, publishe
     return row
 }
 
+export func published_workspace_array(interfaces:const ModuleInterfaces in I, published:UInt64,
+    header:UInt64, index:ArrayIndexDomain in D) -> bool where {const owner I, owner D} {
+    if (!read_published_array_index(interfaces, published, header, index)) return false;
+    val kind <- interfaces[header:InterfaceRow].element_kind;
+    if (kind == builtin_u8() || kind == builtin_u64() || kind == builtin_bool()) return true;
+    if (kind == numeric_brand_type()) {
+        val brand <- (find_interface(interfaces, published,
+            interfaces[header:InterfaceRow].type_module, interfaces[header:InterfaceRow].type_identity)):UInt64;
+        return brand < published && interfaces[brand:InterfaceRow].interface_kind == numeric_brand_type() &&
+            interfaces[brand:InterfaceRow].entry_count == 0:UInt64 &&
+            interfaces[brand:InterfaceRow].element_kind == builtin_u64()
+    };
+    if (kind != record_type() && kind != sum_type()) return false;
+    val storage <- checked_aggregate_storage(interfaces, published,
+        interfaces[header:InterfaceRow].type_module, interfaces[header:InterfaceRow].type_identity, kind);
+    return storage == CoDBitsAggregate || (kind == record_type() && storage == CLayoutBitsRecord)
+}
+
 export func published_array_field_header(interfaces:const ModuleInterfaces in I, published:UInt64,
     field:UInt64, index:ArrayIndexDomain in D) -> UInt64 where {const owner I, owner D} {
     if (field >= published || interfaces[field:InterfaceRow].field_mode != ReferenceFormal ||
         interfaces[field:InterfaceRow].value_kind != array_type() || interfaces[field:InterfaceRow].target_readonly > 1:UInt8) return no_node();
     val header <- (find_interface(interfaces, published,
         interfaces[field:InterfaceRow].type_module, interfaces[field:InterfaceRow].type_identity)):UInt64;
-    if (!read_published_array_index(interfaces, published, header, index)) return no_node();
-    val kind <- interfaces[header:InterfaceRow].element_kind;
-    if (kind == builtin_u8()) return header;
-    if (kind == numeric_brand_type()) {
-        val brand <- (find_interface(interfaces, published,
-            interfaces[header:InterfaceRow].type_module, interfaces[header:InterfaceRow].type_identity)):UInt64;
-        if (brand >= published || interfaces[brand:InterfaceRow].interface_kind != numeric_brand_type() ||
-            interfaces[brand:InterfaceRow].entry_count != 0:UInt64 ||
-            interfaces[brand:InterfaceRow].element_kind != builtin_u64()) return no_node();
-        return header
-    };
-    if (kind != record_type()) return no_node();
-    val storage <- checked_aggregate_storage(interfaces, published,
-        interfaces[header:InterfaceRow].type_module, interfaces[header:InterfaceRow].type_identity, kind);
-    return if (storage == CoDBitsAggregate || storage == CLayoutBitsRecord) { header } else { no_node() }
+    return if (published_workspace_array(interfaces, published, header, index)) { header } else { no_node() }
 }
 
 # A borrowed record supplies the owner for each initialized reference field.
