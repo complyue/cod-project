@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Establish release-based lineage for split repositories
+
+<a id="h-split-repository-release-lineage-20261130"></a>
+**H-SPLIT-REPOSITORY-RELEASE-LINEAGE-20261130.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the project user clarified “first release按初版发布的人类授权即可，不需要追踪沿袭” and approved the other revisions reviewed in [PR #102](https://github.com/complyue/cod-project/pull/102). [Revision 2](design/ReleaseBasedAuthorizationLineage.md) makes that first release the baseline. Later changes use the shipped commit and a fixed plan revision, with shared decisions cited across repositories and delivery recorded in each implementing repository. This qualifies the [original proposal](https://github.com/complyue/cod-project/blob/4eef740799cedb1c7f851eb863f97080c37f9435/design/ReleaseBasedAuthorizationLineage.md) for split repositories. The current project continues under D-GOV. [Authority and scope](design/DesignAuthorityRegistry.md#d-gov-release)
+
 ## 2026-11-30 — Restore archived evidence links in current references
 
 <a id="k-hygiene-link-repairs-20261130"></a>
