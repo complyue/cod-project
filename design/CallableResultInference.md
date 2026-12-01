@@ -1,8 +1,10 @@
 # Callable result-type inference
 
-Design revision: 15 · Recorded: 2026-11-30 · Status: scoped result-inference contract with unique least common results.
+Design revision: 16 · Recorded: 2026-12-01 · Status: scoped result-inference contract with unique least common results.
 
 ## Design authority
+
+At r16 [D-24](DesignAuthorityRegistry.md#d-24) admits an [explicit bottom result](#the-bottom-result) for callables, including symbolic procedure handlers. The [exit-handler decision](../CHANGELOG.md#h-bottom-result-and-exit-handler-20261201) applies P-358/P-632 to the absence of normal completion after cleanup. Independent result inference and the standalone throw-only default continue from r15.
 
 At r15 [D-24](DesignAuthorityRegistry.md#d-24) admits an [explicit return of a void expression](#explicit-return-of-a-void-expression). The r14 independent result rules and D-17 cleanup observations continue under P-631/P-632. [User decision](../CHANGELOG.md#h-return-void-expression-20261130)
 
@@ -83,6 +85,22 @@ proc finish() -> void throws IOException {
 On a successful flush, `finish`’s deferred `if returning ()` observes normal completion with no payload. If `flush` propagates `IOException`, cleanup entered on that failure observes no pending return. In `return {{ return; }}`, the inner invocation runs its cleanup and completes before the outer return starts. [Return-state inspection](ExceptionControl.md#return-state-inspection-and-replacement)
 
 An independently typed, normally completing `void` operand supplies the same inference evidence as a bare return. A throw-only path supplies no normal exit, and a destination requiring `UInt64` still requires a value. To discard a value explicitly before returning `void`, write `return value():void`. [Explicit discard](SymbolicDynamicScope.md#void-inference-and-explicit-discard)
+
+### The bottom result
+
+The builtin type token `⊥` (U+22A5) in a result contract declares that the call never returns normally. It has no values. Spell it `⊥` in source, including immediately after `->`. The ordinary identifier `bottom` remains available to authors. In diagnostics use “bottom type (`⊥`): never returns normally.”
+
+```cod
+proc require_count(n:Int32) -> Int32 {
+    if (n > 0) { return n } else { behave @exit(64) }
+}
+```
+
+Here the selected symbol has contract `proc(Int32) -> ⊥`. Only the positive arm delivers an `Int32`. The other arm has no normal successor, including when the active handler is a replacement. A call that exits abruptly still has its usual operand preparation, effects, owner and checked-failure obligations. An enclosing catch may resume at its own continuation.
+
+Check each implementation against its result contract after applying cleanup. A handler that always propagates a permitted exception, delegates to a nonreturning operation or loops forever can satisfy `-> ⊥`. A reachable fallthrough, bare return or value return that delivers normally rejects, including a return from `finally` that would turn a pending throw into success. An ordinary `-> void` handler that records the status and completes therefore cannot serve the exit symbol. The stated result guarantees no normal delivery; the invoked operation determines what else occurs.
+
+The existing rules continue for omitted results. In particular, an unconstrained standalone throw-only full scope still defaults to `void`, and an unanchored recursion still needs an independent result contract. [Command entry and exit handlers](ModuleWorlds.md#command-body-and-exit-handlers)
 
 ## Unique least common results
 

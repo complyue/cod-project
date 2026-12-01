@@ -1,6 +1,6 @@
 # CoD glossary
 
-Edition 3. Use the general context for terms a CoD programmer and a designer or implementer need when discussing the same program. Each definition links to its contract or to the example that gives the term its meaning.
+Edition 4 adds the [bottom result type](../design/CallableResultInference.md#the-bottom-result) under the [exit-handler decision](../CHANGELOG.md#h-bottom-result-and-exit-handler-20261201). Use the general context for terms a CoD programmer and a designer or implementer need when discussing the same program. Each definition links to its contract or to the example that gives the term its meaning.
 
 For worked examples, use the [user context](#user-context). For vocabulary specific to compiler internals, use the [design and implementation context](#design-and-implementation-context). [Editorial scope](../CHANGELOG.md#h-idiomatic-guide-and-shared-terms-20261130) · [Entry default terminology](../CHANGELOG.md#h-entry-procedure-defaults-20261130)
 
@@ -26,6 +26,8 @@ For worked examples, use the [user context](#user-context). For vocabulary speci
 **Vocabulary module.** A module that defines names for others to share, such as a type or an effect symbol. Importing the same identity through two paths preserves it, even under different local names. Two modules that independently define the same spelling introduce separate identities. A `mixin` takes effect in its importing module. Code intended to share an identity across mixins can obtain it from a vocabulary module. [Shared identities](../design/ModuleWorlds.md#vocabulary-modules-establish-shared-identities)
 
 ### Types and families
+
+**Bottom type (`⊥`).** A type with no values. As a callable result it means “never returns normally.” For example, each implementation of `proc @exit(ec:Int32) -> ⊥` can determine how it leaves the call, and the caller can rely on having no normal successor. A callable returning `void` can complete normally without a payload. [Result contract](../design/CallableResultInference.md#the-bottom-result)
 
 **Abstract type, concrete data type.** An abstract type names a nominal interface to which concrete types can conform. A concrete product or sum declared with `data` specifies a representation. For example, `Reuse` names the shared interface and a library’s storage manager supplies a concrete representation. [Abstract types and data declarations](../design/DomainLanguageDesign.md#abstract-types-and-data-declarations)
 
