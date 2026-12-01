@@ -166,6 +166,8 @@ export func borrow_word_slot() -> UInt8 { return 80:UInt8 }
 export func native_entry() -> UInt8 { return 81:UInt8 }
 export func native_entry_parameter() -> UInt8 { return 82:UInt8 }
 export func unreachable_block() -> UInt8 { return 83:UInt8 }
+export func acquire_deferred_aggregate() -> UInt8 { return 84:UInt8 }
+export func retain_deferred_failure() -> UInt8 { return 85:UInt8 }
 
 export func has_native_adapter_name(opcode:UInt8) -> bool {
     return opcode == native_call() || opcode == native_construct() || opcode == native_destroy() ||

@@ -83,9 +83,10 @@ using "./OperandChecking.cod" IntegerConversion { NoIntegerCheck, InexactInteger
 using "./OperandChecking.cod" {
     OperandFacts, ScopedTextOutcomes, source_handle_loan, nullable_ptr, borrowed_ref, never_result, void_result, scalar_u64, scalar_u8, declared_scalar, has_value_tail, allocated_source_array,
     unreachable_case_item, misses_case_arm, has_terminal_defer_before, present_target, absent_target, selected_target_presence,
+    owned_region_value,
 };
 using "./../graph/ModuleExports.cod" {
-    exception_root_identity, null_pointer_identity, missing_return_identity, unexpected_case_identity,
+    exception_root_identity, null_pointer_identity, missing_return_identity, unexpected_case_identity, unhandled_defer_identity,
     out_of_memory_identity, region_capacity_identity, invalid_capacity_identity, index_out_of_bounds_identity,
     type_assertion_failed_identity, inexact_identity, assertion_failed_identity, text_byte_export, text_size_export, text_slice_export, builder_append_export,
 };
@@ -104,7 +105,8 @@ export data CompletionSite {
     local_return:UInt8,
     retains_caught:UInt8,
     forwarded_operand:UInt8,
-    in_delayed_body:UInt8,
+    # The registration owning this delayed body, if any.
+    delayed_action:UInt64,
     # The innermost supplying syntax site for this invoked body.
     supplied_body:UInt64,
     array_read_completion:ArrayReadCompletion,
@@ -153,6 +155,7 @@ export data CompletionRecovery {
     resume_after:UInt64,
     slot_bodies:bool,
     builder_append:bool,
+    deferred_aggregates:bool,
     text_slice:bool,
     text_bounds:bool,
     deferred_checks:bool,
@@ -184,7 +187,7 @@ func restore_deferred_checks(sites:const CompletionSites in X, recovery:Completi
     -> void where {const owner X, owner P} {
     for (site in 0:UInt64 .. past + 1:UInt64) {
         if (recovery_body_available(recovery, site) && sites[site].event != skipped_operand() &&
-            (sites[site].registration != no_node() || sites[site].in_delayed_body != 0:UInt8)) {
+            (sites[site].registration != no_node() || sites[site].delayed_action != no_node())) {
             note_deferred_check(recovery, site)
         }
     }
@@ -219,6 +222,10 @@ export func definite_failure() -> UInt8 { return 2:UInt8; }
 export func callable_return() -> UInt8 { return 3:UInt8; }
 export func skipped_operand() -> UInt8 { return 4:UInt8; }
 func case_scan_resume() -> UInt8 { return 5:UInt8; }
+# These events describe the drain at a registration or callable, separately
+# from the original failure event in the delayed operand.
+export func collects_deferred_failure() -> UInt8 { return 6:UInt8 }
+export func publishes_deferred_failures() -> UInt8 { return 7:UInt8 }
 
 export func uncovered_checked_failure() -> UInt8 { return 1:UInt8; }
 export func uncovered_deferred_failure() -> UInt8 { return 2:UInt8; }
@@ -244,7 +251,7 @@ func initialize_site(sites:CompletionSites in X, at:UInt64) -> void where {owner
     sites[at].local_return <- 0:UInt8;
     sites[at].retains_caught <- 0:UInt8;
     sites[at].forwarded_operand <- 0:UInt8;
-    sites[at].in_delayed_body <- 0:UInt8;
+    sites[at].delayed_action <- no_node();
     sites[at].supplied_body <- no_node();
     sites[at].array_read_completion <- NoArrayRead;
     sites[at].numeric_fault <- false;
@@ -277,7 +284,7 @@ func inherit_context(sites:CompletionSites in X, parent:UInt64, child:UInt64, gu
     sites[child].guarded_by <- guarded_by;
     sites[child].incoming_handler <- incoming_handler;
     sites[child].replacing_try <- replacing_try;
-    sites[child].in_delayed_body <- sites[parent].in_delayed_body;
+    sites[child].delayed_action <- sites[parent].delayed_action;
     sites[child].supplied_body <- sites[parent].supplied_body;
     if (sites[parent].event == skipped_operand()) { (sites[child].event <- skipped_operand()):void; } else {};
     return;
@@ -372,7 +379,7 @@ func prepare_context(nodes:const ExprNodes in N, facts:const OperandFacts in F, 
     val defer_shape <- inspect_defer(nodes, revision, used, at, deferred);
     if (defer_shape == DeferBody) {
         inherit_context(sites, at, deferred.operand, no_node(), no_node(), no_node());
-        (sites[deferred.operand].in_delayed_body <- 1:UInt8):void;
+        (sites[deferred.operand].delayed_action <- at):void;
         return;
     };
     if (defer_shape == DeferCall) {
@@ -478,7 +485,7 @@ func prepare_context(nodes:const ExprNodes in N, facts:const OperandFacts in F, 
                     };
                     # The body is an invoked scope even when it is supplied inside another call.
                     sites[supplied.body].supplied_body <- at;
-                    (sites[supplied.body].in_delayed_body <- 0:UInt8):void
+                    (sites[supplied.body].delayed_action <- no_node()):void
                 };
                 return
             };
@@ -664,10 +671,21 @@ func route_exception(nodes:const ExprNodes in N, names:const NameBindings in B,
         record_exit(sites, at, event, category, protected.clauses);
         return 0:UInt8;
     } else {};
-    if (sites[at].in_delayed_body != 0:UInt8)
-        return if (checked != 0:UInt8 || (module == 0:UInt64 && category == exception_root_identity())) {
-            uncovered_deferred_failure()
-        } else { unproved_deferred_error() };
+    val action <- sites[at].delayed_action;
+    if (action != no_node()) {
+        if (checked != 0:UInt8 || (module == 0:UInt64 && category == exception_root_identity()))
+            return uncovered_deferred_failure();
+        val owner_scope <- names[action].scope;
+        ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+        val form <- inspect_callable(nodes, revision, used, owner_scope, callable);
+        if ((form != ModuleCallable && form != LexicalCallable && form != CEntry) ||
+            scope != owner_scope || sites[action].supplied_body != no_node() ||
+            facts[owner_scope].kind == owned_region_value()) return unproved_deferred_error();
+        sites[action].event <- collects_deferred_failure();
+        sites[owner_scope].event <- publishes_deferred_failures();
+        record_exit(sites, at, event, category, action);
+        return 0:UInt8
+    };
     val boundary <- enclosing_callable(nodes, names, scope);
     if (checked != 0:UInt8 || (module == 0:UInt64 && category == exception_root_identity())) {
         val contract <- sites[boundary].throws_clause;
@@ -1029,7 +1047,7 @@ func forwards_numeric_exit(views:const SuppliedViews in V, sites:const Completio
 func supports_immediate_numeric_exit(nodes:const ExprNodes in N, names:const NameBindings in B,
     views:const SuppliedViews in V, sites:const CompletionSites in X, at:UInt64, used:UInt64) -> bool
     where {const owner N, const owner B, const owner V, const owner X} {
-    if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8) return false;
+    if (sites[at].registration != no_node() || sites[at].delayed_action != no_node()) return false;
     val supplier <- sites[at].supplied_body;
     if (supplier != no_node() && !forwards_numeric_exit(views, sites, supplier, used)) return false;
     val scope <- names[at].scope;
@@ -1080,7 +1098,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         return 0:UInt8;
     } else {};
     sites[at].presence <- selected_target_presence(facts, at);
-    val delayed <- sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8 ||
+    val delayed <- sites[at].registration != no_node() || sites[at].delayed_action != no_node() ||
         sites[at].supplied_body != no_node();
     if (facts[at].allocation_before_initializers && delayed) return unproved_deferred_error();
     if (!operands_can_complete(nodes, sites, at, used, revision, facts[at].range_shape)) {
@@ -1174,16 +1192,16 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     };
     if (invocation == OrdinaryInvocation) {
         if (has_object_native_call(views, at)) {
-            if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8 ||
+            if (sites[at].registration != no_node() || sites[at].delayed_action != no_node() ||
                 (sites[at].supplied_body != no_node() && facts[at].loans_local_handle))
                 return unproved_deferred_error();
             return 0:UInt8
         };
         if (facts[at].loans_scoped_aggregate && has_prepared_native_loans(views, at) &&
-            (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8 ||
+            (sites[at].registration != no_node() || sites[at].delayed_action != no_node() ||
              sites[at].supplied_body != no_node())) return unproved_deferred_error();
         if (prepared_array_length_call(views, at)) {
-            if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8)
+            if (sites[at].registration != no_node() || sites[at].delayed_action != no_node())
                 return unproved_deferred_error();
             return 0:UInt8
         };
@@ -1194,7 +1212,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             if (diagnostic != 0:UInt8) return diagnostic;
             # The declaration alone cannot prove coverage of residual
             # failures raised while draining an imported deferred call.
-            if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8)
+            if (sites[at].registration != no_node() || sites[at].delayed_action != no_node())
                 return unproved_deferred_error();
             val native_supplier <- sites[at].supplied_body;
             if (native_supplier != no_node()) {
@@ -1225,7 +1243,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         if (at < intrinsic (len)(text) && text[at].numeric_fault &&
             !supports_immediate_numeric_exit(nodes, names, views, sites, at, used)) return unproved_numeric_fault_route();
         if ((text_oom || slice || text_bounds || (at < intrinsic (len)(text) && text[at].invalid_slice)) &&
-            (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8))
+            (sites[at].registration != no_node() || sites[at].delayed_action != no_node()))
             return unproved_deferred_error();
         if (slice && sites[at].supplied_body != no_node()) return unproved_deferred_error();
         if (facts[at].text_intrinsic == builder_append_export() || text_oom || slice)
@@ -1237,7 +1255,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     if (facts[at].call_definition != no_node()) {
         val handle_or_slot <- facts[at].loans_local_handle || facts[at].loans_array_slot;
         if (handle_or_slot || facts[at].loans_scoped_aggregate) {
-            if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8)
+            if (sites[at].registration != no_node() || sites[at].delayed_action != no_node())
                 return unproved_deferred_error();
             val supplier <- sites[at].supplied_body;
             # A synchronous body borrows the supplying activation's live places.
@@ -1252,7 +1270,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
              prepared_byte_function(views, definition, true))) {
             if (definition >= at || declaration != no_node() ||
                 sites[definition].array_read_completion == NoArrayRead) return unproved_byte_completion();
-            if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8)
+            if (sites[at].registration != no_node() || sites[at].delayed_action != no_node())
                 return unproved_deferred_error();
             if (sites[definition].array_read_completion == ArrayReadMayFailBounds)
                 return route_failure(nodes, names, links, facts, sites, at, used, revision,
@@ -1465,6 +1483,34 @@ func has_terminal_defer(nodes:const ExprNodes in N, links:const NameWork in L, f
         has_terminal_defer_before(nodes, links, facts, tail, no_node(), revision, used);
 }
 
+# A direct registration dominates fallthrough. For this proof the action
+# itself must have exactly one direct operation with a definite drain exit.
+func has_definite_deferred_arrival(nodes:const ExprNodes in N, links:const NameWork in L,
+    sites:const CompletionSites in X, body:UInt64, revision:UInt64, used:UInt64)
+    -> bool where {const owner N, const owner L, const owner X} {
+    ref tail = make UInt64 { no_node() };
+    ref item = make UInt64 { no_node() };
+    if (is_scope_block(nodes, body) || !block_tail(nodes, revision, used, body, tail) ||
+        !first_sequence_entry(nodes, revision, used, tail, BlockSequence, item)) return false;
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
+    ref operation = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    val action <- no_node();
+    for (unused in 0:UInt64 .. used) {
+        if (item == no_node() || inspect_sequence_entry(nodes, revision, used, item, entry) != BlockSequence)
+            return false;
+        action <- entry.item;
+        if (sites[action].event == collects_deferred_failure() &&
+            inspect_defer(nodes, revision, used, action, deferred) == DeferBody &&
+            block_tail(nodes, revision, used, deferred.operand, tail) &&
+            inspect_sequence_entry(nodes, revision, used, tail, operation) == BlockSequence &&
+            operation.previous == no_node() && sites[operation.item].event == definite_failure() &&
+            sites[operation.item].destination == action) return true;
+        item <- links[item].next
+    };
+    return false
+}
+
 func is_failure_statement(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
@@ -1535,7 +1581,7 @@ export func first_unresolved_source_handler(nodes:const ExprNodes in N, names:co
     ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
     val restricted <- false;
     for (at in 0:UInt64 .. used) {
-        restricted <- sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8 ||
+        restricted <- sites[at].registration != no_node() || sites[at].delayed_action != no_node() ||
             sites[at].supplied_body != no_node();
         if (inspect_scoped_procedure(nodes, revision, used, at, handler) && restricted) return at;
         if (needs_body_check(demand, at) && sites[at].event != skipped_operand() &&
@@ -1634,6 +1680,8 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
     # This non-array allocation pass follows only the checked builder
     # append origin and ordinary local calls.
     val builder_summary <- !array_summary && category == out_of_memory_identity();
+    val aggregate_summary <- category == unhandled_defer_identity() ||
+        category == out_of_memory_identity() || category == invalid_capacity_identity();
     val slice_summary <- !array_summary && category == type_assertion_failed_identity();
     val text_bounds_summary <- !array_summary && category == index_out_of_bounds_identity();
     val present <- false;
@@ -1653,6 +1701,10 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
     val text_bounds <- false;
     for (at in 0:UInt64 .. used) {
         if (recovery_body_available(recovery, at) && (!array_summary || in_slot_summary(demand, sites, at, used))) {
+            if (aggregate_summary && sites[at].event == publishes_deferred_failures()) {
+                edges[base + at].origin <- at;
+                (present <- true):void
+            };
             if (needs_body_check(demand, at) && category == missing_return_identity()) {
                 body <- completion_body(nodes, at, revision, used);
                 if (body != no_node() && can_miss_return(nodes, facts, sites, at, revision, used) &&
@@ -1732,12 +1784,14 @@ func collect_failure_edges(nodes:const ExprNodes in N, names:const NameBindings 
         if (recovery_body_available(recovery, at) && (!array_summary || in_slot_summary(demand, sites, at, used))) {
             definition <- facts[at].call_definition;
             if (definition != no_node() && recovery_body_available(recovery, definition) &&
-                (if (array_summary) { invocation_reached(nodes, sites, at, used, revision) }
+                (if (array_summary || category == unhandled_defer_identity()) {
+                    invocation_reached(nodes, sites, at, used, revision)
+                }
                     else { can_continue(sites, at) }) &&
                 (sites[at].registration != no_node() || ((array_summary || sites[at].replacing_try == no_node()) &&
                  matching_handler(nodes, links, facts, sites, at, 0:UInt64, category, 0:UInt8, used,
                      revision) == no_node()))) {
-                if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8) {
+                if (sites[at].registration != no_node() || sites[at].delayed_action != no_node()) {
                     link_delayed_use(edges, base, definition, at)
                 } else {
                     caller <- enclosing_callable(nodes, names, names[at].scope);
@@ -1874,7 +1928,7 @@ func recovery_deferred_inputs(nodes:const ExprNodes in N, facts:const OperandFac
                 if (!recovery_body_available(recovery, callee)) {
                     (roots <- enqueue_failure(reached, callee, roots)):void
                 };
-                if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8) {
+                if (sites[at].registration != no_node() || sites[at].delayed_action != no_node()) {
                     link_delayed_use(edges, 0:UInt64, callee, at)
                 } else {
                     body <- demand[at].scope;
@@ -1964,7 +2018,7 @@ func prepare_unproved_drains(nodes:const ExprNodes in N, names:const NameBinding
     val definition <- no_node();
     val action <- no_node();
     for (at in 0:UInt64 .. used) {
-        proofs[at].ordinary_site <- sites[at].in_delayed_body == 0:UInt8 &&
+        proofs[at].ordinary_site <- sites[at].delayed_action == no_node() &&
             sites[at].registration == no_node() && sites[at].supplied_body == no_node();
         if (proofs[at].candidate) {
             definition <- enclosing_callable(nodes, names, names[at].scope);
@@ -2018,17 +2072,21 @@ func collect_source_delayed_failures(nodes:const ExprNodes in N, names:const Nam
     facts:const OperandFacts in F, sites:CompletionSites in X, views:const SuppliedViews in H,
     demand:const DeclarationDemands in D, text:const ScopedTextOutcomes in Q, recovery:const CompletionRecoverySites in P,
     state:CompletionRecovery in A, report:CompletionCheckResult in R, used:UInt64, revision:UInt64,
-    slot_bodies:bool, builder_append:bool, text_slice:bool, text_bounds:bool)
+    slot_bodies:bool, builder_append:bool, text_slice:bool, text_bounds:bool, deferred_aggregates:bool)
     -> bool where {const owner N, const owner B, const owner L, const owner F, owner X, const owner H, const owner D,
         const owner Q, const owner P, owner A, owner R} {
     if (slot_bodies && !mark_slot_summary_dependencies(nodes, facts, demand, sites, used, revision, report)) return false;
-    ref categories = make FailureCategories(9:UInt64, make FailureCategory {
+    ref categories = make FailureCategories(11:UInt64, make FailureCategory {
         identity <- no_node(); slot_summary <- false
     });
     val category_count <- append_failure_category(categories, 0:UInt64, missing_return_identity(), false);
     category_count <- append_failure_category(categories, category_count, unexpected_case_identity(), false);
-    if (builder_append || text_slice) {
+    if (builder_append || text_slice || deferred_aggregates) {
         (category_count <- append_failure_category(categories, category_count, out_of_memory_identity(), false)):void
+    };
+    if (deferred_aggregates) {
+        category_count <- append_failure_category(categories, category_count, unhandled_defer_identity(), false);
+        (category_count <- append_failure_category(categories, category_count, invalid_capacity_identity(), false)):void
     };
     if (text_bounds) {
         (category_count <- append_failure_category(categories, category_count, index_out_of_bounds_identity(), false)):void
@@ -2190,6 +2248,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
     };
     val slot_bodies <- state.slot_bodies;
     val builder_append <- state.builder_append;
+    val deferred_aggregates <- state.deferred_aggregates;
     val text_slice <- state.text_slice;
     val text_bounds <- state.text_bounds;
     val deferred_checks <- state.deferred_checks;
@@ -2219,7 +2278,9 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
                     nodes, names, links, facts, views, demand, constructions, sites, at, tree.used, tree.revision, text);
                 if (report.diagnostic == 0:UInt8) {
                     bottom <- bottom_body(nodes, facts, at, tree.revision, tree.used);
-                    if (bottom != no_node() && can_continue(sites, bottom)) {
+                    if (bottom != no_node() && can_continue(sites, bottom) &&
+                        (sites[at].event != publishes_deferred_failures() ||
+                            !has_definite_deferred_arrival(nodes, links, sites, bottom, tree.revision, tree.used))) {
                         (report.diagnostic <- bottom_may_complete()):void
                     };
                 };
@@ -2228,7 +2289,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
                         demand, sites, at, tree.used, tree.revision)
                 };
                 if (can_recover && sites[at].event != skipped_operand() &&
-                    (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8)) {
+                    (sites[at].registration != no_node() || sites[at].delayed_action != no_node())) {
                     deferred_checks <- true;
                     if (recovering) { note_deferred_check(recovery, at) }
                 };
@@ -2239,6 +2300,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
                         state.resume_after <- at;
                         state.slot_bodies <- slot_bodies;
                         state.builder_append <- builder_append;
+                        state.deferred_aggregates <- deferred_aggregates;
                         state.text_slice <- text_slice;
                         state.text_bounds <- text_bounds;
                         state.deferred_checks <- deferred_checks;
@@ -2247,6 +2309,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
                     };
                     retain_completion_rejection(nodes, recovery, state, at, report.diagnostic, tree.used, tree.revision)
                 } else {
+                    deferred_aggregates <- deferred_aggregates || sites[at].event == publishes_deferred_failures();
                     text_bounds <- text_bounds || (at < intrinsic (len)(text) && text[at].bounds);
                     text_slice <- text_slice || (facts[at].text_intrinsic == text_slice_export() &&
                         sites[at].event == possible_failure()) || (at < intrinsic (len)(text) && text[at].invalid_slice);
@@ -2272,8 +2335,8 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
             }
         };
         if (!delayed_calls && facts[at].call_definition != no_node() &&
-            recovery_body_available(recovery, at) && can_continue(sites, at) &&
-            (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8)) {
+            recovery_body_available(recovery, at) && invocation_reached(nodes, sites, at, tree.used, tree.revision) &&
+            (sites[at].registration != no_node() || sites[at].delayed_action != no_node())) {
             (delayed_calls <- true):void
         }
     };
@@ -2285,7 +2348,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
     };
     if (can_recover && delayed_calls) {
         return collect_source_delayed_failures(nodes, names, links, facts, sites, views, demand, text, recovery,
-            state, report, tree.used, tree.revision, slot_bodies, builder_append, text_slice, text_bounds)
+            state, report, tree.used, tree.revision, slot_bodies, builder_append, text_slice, text_bounds, deferred_aggregates)
     };
     # Only a delayed local use consumes the non-slot escaping summaries.
     return (!delayed_calls || (check_escaping_failure_paths(
@@ -2293,8 +2356,12 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
         missing_return_identity(), false) &&
         check_escaping_failure_paths(nodes, names, links, facts, sites, views, demand, text, recovery, report,
             tree.used, tree.revision, unexpected_case_identity(), false) &&
-        (!(builder_append || text_slice) || check_escaping_failure_paths(nodes, names, links, facts, sites, views, demand,
+        (!(builder_append || text_slice || deferred_aggregates) || check_escaping_failure_paths(nodes, names, links, facts, sites, views, demand,
             text, recovery, report, tree.used, tree.revision, out_of_memory_identity(), false)) &&
+        (!deferred_aggregates || (check_escaping_failure_paths(nodes, names, links, facts, sites, views, demand,
+            text, recovery, report, tree.used, tree.revision, unhandled_defer_identity(), false) &&
+            check_escaping_failure_paths(nodes, names, links, facts, sites, views, demand, text, recovery, report,
+                tree.used, tree.revision, invalid_capacity_identity(), false))) &&
         (!text_bounds || check_escaping_failure_paths(nodes, names, links, facts, sites, views, demand, text,
             recovery, report, tree.used, tree.revision, index_out_of_bounds_identity(), false)) &&
         (!text_slice || check_escaping_failure_paths(nodes, names, links, facts, sites, views, demand, text,

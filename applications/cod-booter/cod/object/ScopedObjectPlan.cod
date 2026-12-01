@@ -147,7 +147,7 @@ export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseR
             (rows[site].operation <- make LexicalProcedure { parent <- scope; arity <- arity }):void
         };
         if (inspect_scoped_procedure(nodes, revision, used, site, handler)) {
-            if (sites[site].registration != no_node() || sites[site].in_delayed_body != 0:UInt8 ||
+            if (sites[site].registration != no_node() || sites[site].delayed_action != no_node() ||
                 sites[site].supplied_body != no_node() ||
                 inspect_signature(nodes, revision, used, handler.head, head) != ScopedProcedureHead ||
                 !first_sequence_entry(nodes, revision, used, head.parameter_tail, FormalSequence, first)) return site;
@@ -179,7 +179,7 @@ export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseR
             identity <- names[invocation.callee].declaration;
             selected <- facts[site].call_definition;
             if (identity >= used || selected >= used || rows[identity].installation != selected ||
-                sites[site].registration != no_node() || sites[site].in_delayed_body != 0:UInt8 ||
+                sites[site].registration != no_node() || sites[site].delayed_action != no_node() ||
                 sites[site].supplied_body != no_node() ||
                 !first_sequence_entry(nodes, revision, used, invocation.arguments, ArgumentSequence, first)) return site;
             (rows[site].operation <- make ScopedBehave { handler <- selected; first_argument <- first }):void
@@ -190,7 +190,7 @@ export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseR
             case rows[selected].operation of {
                 LexicalProcedure { val parent <-, } -> {
                     if ((scope != parent && scope != selected) || sites[site].registration != no_node() ||
-                        sites[site].in_delayed_body != 0:UInt8 || sites[site].supplied_body != no_node()) return site
+                        sites[site].delayed_action != no_node() || sites[site].supplied_body != no_node()) return site
                 };
                 _ -> {}
             }

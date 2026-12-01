@@ -1884,7 +1884,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         ref completion = make CompletionRecovery {
             remaining <- if (native) { 0:UInt64 } else { maximum }; findings <- 0:UInt64; summary_findings <- 0:UInt64;
             outstanding <- false;
-            resume_after <- no_node(); slot_bodies <- false; builder_append <- false;
+            resume_after <- no_node(); slot_bodies <- false; builder_append <- false; deferred_aggregates <- false;
             text_slice <- false; text_bounds <- false; deferred_checks <- false; delayed_calls <- false
         };
         val exception_checked <- false;
@@ -2584,7 +2584,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             array_read_completion <- NoArrayRead; numeric_fault <- false; slot_summary <- false; delayed_failure <- false; array_failures <- make ByteArrayFailures {
                 bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
             };
-            forwarded_operand <- 0:UInt8; in_delayed_body <- 0:UInt8; supplied_body <- no_node();
+            forwarded_operand <- 0:UInt8; delayed_action <- no_node(); supplied_body <- no_node();
             case_break <- 0:UInt8; case_scan <- 0:UInt8;
             guarded_by <- no_node(); incoming_handler <- no_node(); throws_clause <- no_node(); category <- 0:UInt64;
             category_module <- 0:UInt64;

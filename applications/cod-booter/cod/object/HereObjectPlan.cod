@@ -275,7 +275,7 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
             OrdinaryHereBody { val result <- result_kind, } -> {
                 if (completes[at].supplied_body != no_node() ||
                     !inspect_here_actual(nodes, revision, used, at, here_syntax) ||
-                    (!here_syntax.full_scope && (completes[at].in_delayed_body != 0:UInt8 ||
+                    (!here_syntax.full_scope && (completes[at].delayed_action != no_node() ||
                                                 completes[at].replacing_try != no_node())) ||
                     !first_sequence_entry(nodes, revision, used, here_syntax.receivers, HereReceiverSequence, first))
                     return at;

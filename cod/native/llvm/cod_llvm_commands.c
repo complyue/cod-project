@@ -257,6 +257,32 @@ static bool cod_llvm_construct_exception(cod_llvm_construction *state, cod_llvm_
       if (b || c || d) return false;
       if (state->owned_outcomes) cod_llvm_release_exception(state, a);
       return true;
+    case COD_LLVM_DEFER_AGGREGATE: {
+      if (!state->owned_outcomes || b >= slots || c >= slots || a == c || d) return false;
+      cod_llvm_supply_exception_site(state);
+      LLVMTypeRef types[] = {state->word, state->pointer};
+      LLVMValueRef args[] = {cod_llvm_read_word(state, b), cod_llvm_slot(state, c)};
+      LLVMValueRef owner = cod_llvm_runtime_call(state, "cod_lang_acquire_deferred_aggregate",
+          state->pointer, types, args, 2);
+      cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, owner, state->word, ""));
+      return true;
+    }
+    case COD_LLVM_DEFER_RETAIN: {
+      if (!state->owned_outcomes || b > 1 || slots < 2 || c >= slots - 1 || d >= slots || a == d)
+        return false;
+      LLVMTypeRef word = state->word, pointer = state->pointer;
+      LLVMTypeRef types[] = {pointer, word, word, word, word, word, word, pointer, word};
+      LLVMValueRef zero = cod_llvm_word(state, 0);
+      LLVMValueRef args[] = {
+        cod_llvm_read_address(state, a), cod_llvm_word(state, b),
+        cod_llvm_read_word(state, c), cod_llvm_read_word(state, c + 1),
+        zero, zero, zero, cod_llvm_read_address(state, d), zero
+      };
+      cod_llvm_runtime_call(state, "cod_lang_retain_deferred_failure",
+          LLVMVoidTypeInContext(context), types, args, 9);
+      cod_llvm_write_word(state, d, zero);
+      return true;
+    }
     default:
       return false;
   }
@@ -1045,6 +1071,8 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
     case COD_LLVM_EXCEPTION_STORE:
     case COD_LLVM_EXCEPTION_MOVE:
     case COD_LLVM_EXCEPTION_RELEASE:
+    case COD_LLVM_DEFER_AGGREGATE:
+    case COD_LLVM_DEFER_RETAIN:
       return cod_llvm_construct_exception(state, command);
     case COD_LLVM_REGION_ACQUIRE:
     case COD_LLVM_REGION_RESERVE:
@@ -1379,7 +1407,8 @@ static bool cod_llvm_measure_units(const cod_llvm_command_unit *units, size_t co
         }
         arguments = 0;
       }
-      if (command.opcode == COD_LLVM_EXCEPTION_ACQUIRE || command.opcode == COD_LLVM_EXCEPTION_ROOT)
+      if (command.opcode == COD_LLVM_EXCEPTION_ACQUIRE || command.opcode == COD_LLVM_EXCEPTION_ROOT ||
+          command.opcode == COD_LLVM_DEFER_AGGREGATE)
         limits->owned_outcomes = true;
       if (command.opcode == COD_LLVM_EXCEPTION_NAME) {
         if (++limits->exception_names > PTRDIFF_MAX / sizeof(cod_llvm_exception_name)) return false;

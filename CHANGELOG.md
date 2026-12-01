@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01 — Aggregate fixed deferred failures in the booter
+
+<a id="k-booter-deferred-aggregate-20261201"></a>
+**K-BOOTER-DEFERRED-AGGREGATE-20261201.** The booter records the owning registration for a locally escaping unchecked delayed operation. Fixed bodied registrations use activation-local arrival storage. The callable continues running older actions while it retains the ordinary body completion. The admitted direct definite registration also proves bottom fallthrough. [D-17 drain and publication](design/ExceptionControl.md#when-a-defer-pass-cannot-publish-its-aggregate)
+
+The linked object path catches one aggregate after the last action, retains the body separately from the FIFO, and preserves custody through rethrow. Ordinary failures from already admitted calls in that drain join the same FIFO. An older return can replace the body exception before publication. Allocation refusal releases every unpublished holder before the caller catches `OutOfMemoryError`. A terminal arithmetic fault still drains the pending actions and releases the discarded members. Conditional bottom, a checked residual, a delayed call with an unrepresented drain, and a bodyless handler remain located rejections.
+
 ## 2026-12-01 — Keep native handle disposal out of CoD replay
 
 <a id="k-seed-native-only-disposal-20261201"></a>
