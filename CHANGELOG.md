@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-11-30 — Switch bootstrap numeric literals to postfix types
+
+<a id="k-booter-postfix-numeric-20261130"></a>
+**K-BOOTER-POSTFIX-NUMERIC-20261130.** The [coordinated cutover](https://github.com/complyue/cod-project/commit/7d60ee3c38c4c53eac238b6e11fa3d0ed0c030b7) retires numeric suffixes in both readers and migrates the booter, bundled source and runnable examples. Postfix `:` binds before infix operators. A plain typed integer keeps its numeral and written type span in one syntax row. Ordinary binding resolves that type once for scalar typing or enum decoding. A following bracket still belongs to the type application. [D-11 postfix rules](design/NumericLiterals.md#postfix-type-annotations)
+
+The default seed translates the full migrated source. The linked compiler and its object-built successor pass both full source commands and produce identical C provider files, also byte-identical to the preceding vocabulary. Both normal self-object outputs have SHA-256 `5025392f6529e411cca56f798bb724c074c3a421a8f1b8e6fa80969401aa973d`. The final seed produces the same IR and C files used in that linked build.
+
+Linked controls check the full `UInt64` literal range, floating rounding and signed zero in the seed, and checked unsigned conversions in the booter. The booter catches an inexact narrowing before a later operand. A renamed `UInt8` synonym and a distinct nominal enum produce 210. Invalid magnitudes and enum codes reject, and retired suffixes retain whole-file recovery and prior outputs.
+
+On x86-64 Linux the 31,713-byte typed fixture contains 512 exports `value_N(n:UInt64)` returning `n + 1:U` with `type U = UInt64`. Its linked result is 42. Maximum RSS across three serial declaration, provider and object runs was 72,788/73,488/96,652 KiB under the existing 72/72/96 MiB budgets. The real lexer ran at 71,132/71,212 KiB on the two source commands.
+
 ## 2026-11-30 — Establish release-based lineage for split repositories
 
 <a id="h-split-repository-release-lineage-20261130"></a>
