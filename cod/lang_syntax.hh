@@ -46,6 +46,8 @@ struct SyntaxErrorReference {
 };
 
 enum class TokenKind { identifier, symbol, integer, real, string, multiline_string, punctuation, invalid, end };
+inline constexpr char bottom_result_token[] = "⊥";
+inline constexpr char bottom_result_description[] = "bottom type (`⊥`): never returns normally";
 struct Token {
   TokenKind kind;
   std::string text;
@@ -110,6 +112,11 @@ inline std::vector<Token> tokenize(const std::shared_ptr<const IndexedSource> &r
       continue;
     }
     const auto offset = cursor;
+    if (source.substr(cursor).starts_with(bottom_result_token)) {
+      cursor += std::string_view(bottom_result_token).size();
+      emit(TokenKind::punctuation, bottom_result_token, offset);
+      continue;
+    }
     if (c == '@' || std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
       const bool symbol = c == '@';
       if (symbol) {
@@ -1221,13 +1228,13 @@ class Parser {
       expect("->");
       bool result_const = false;
       std::string result_mode;
-      type.target = std::make_shared<Type>(signature_type(result_const, result_mode));
+      type.target = std::make_shared<Type>(result_signature_type(result_const, result_mode));
       const bool named_procedure_result = !type.pure_callable && type.target->kind == Type::named && !type.target->target;
       if (result_mode == "val" && !numeric(*type.target) && *type.target != Type::boolean && !named_procedure_result)
         fail(token.at, "seed translation limit: explicit val callable results require a concrete scalar type");
       type.value_result = result_mode != "ref" && result_mode != "ptr" &&
           (result_const || result_mode == "val" || numeric(*type.target) || *type.target == Type::boolean ||
-           *type.target == Type::void_type || type.target->kind == Type::procedure);
+           *type.target == Type::void_type || *type.target == Type::never || type.target->kind == Type::procedure);
       type.const_views.push_back(result_const);
       type.nullable_views.push_back(result_mode == "ptr");
       if (std::none_of(type.const_views.begin(), type.const_views.end(), [](bool value) { return value; })) type.const_views.clear();
@@ -1391,6 +1398,10 @@ class Parser {
       return region_annotation(owned, &read_only);
     }
     return parse_type();
+  }
+  Type result_signature_type(bool &read_only, std::string &mode, bool native_handles = false) {
+    if (take(bottom_result_token)) return Type::never;
+    return signature_type(read_only, mode, native_handles);
   }
   Parameter parameter_declaration(bool native_handles = false, bool caller_places = false, bool protocol_field = false) {
     const bool fixed_binding = take("const");
@@ -1596,8 +1607,10 @@ class Parser {
     if (preceding_where) generic_clause(form);
     if (is("yields")) generator_contract(form);
     else if (take("->")) {
-      form.result_type = signature_type(form.result_const, form.result_kind, true);
+      form.result_type = result_signature_type(form.result_const, form.result_kind, true);
       if (take("in")) form.result_owner = ordinary_name().text;
+      if (form.result_type == Type::never && !form.result_owner.empty())
+        fail(form.at, bottom_result_description);
     }
     result_kind(form.result_kind, form.result_owner, form.at);
     if (take("throws")) form.throws_types.push_back(parse_type());

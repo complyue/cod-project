@@ -2011,11 +2011,15 @@ class LLVMEmission {
     if (breaking) outcome->addIncoming(break_outcome, breaking);
     return outcome;
   }
-  llvm::Value *propagate(llvm::Value *result) {
+  llvm::Value *propagate(llvm::Value *result, bool normal_result = true) {
     auto *bad = block("call.failed"), *good = block("call.completed");
     b_.CreateCondBr(abrupt_outcome(result), bad, good);
     b_.SetInsertPoint(bad); save_abrupt(result); b_.CreateBr(control_->exit);
     b_.SetInsertPoint(good);
+    if (!normal_result) {
+      b_.CreateUnreachable();
+      return nullptr;
+    }
     return b_.CreateExtractValue(result, 0);
   }
   void collect_cleanup(const Expression &expr, Scope &scope, bool only_resource_effects = false,
@@ -3403,7 +3407,7 @@ class LLVMEmission {
       b_.SetInsertPoint(ready);
       result = outcome;
     }
-    auto *value = propagate(result);
+    auto *value = propagate(result, invocation.type != Type::never);
     return destination ? destination : value;
   }
   llvm::Value *region_address(llvm::Value *owner, llvm::Value *offset, llvm::Value *size) {
@@ -4085,7 +4089,7 @@ class LLVMEmission {
     std::vector<llvm::Value *> here_sites;
     auto *result = invoke(expr, arguments, &here_sites, owners);
     if (!here_sites.empty()) result = consume_here_transfer(result, here_sites, &checked_.at(&expr));
-    return propagate(result);
+    return propagate(result, checked_.at(&expr).type != Type::never);
   }
   llvm::Value *emit_reference_identity(const Expression &expr, bool discard) {
     const auto &fact = checked_.at(&expr);

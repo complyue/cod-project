@@ -240,7 +240,7 @@ class ModuleBinder {
       if (!result && borrowed_target && materialized_exception(type)) return;
       implementation_gap(at, "owned exception arguments and results require an owner-aware signature");
     }
-    if (bits_type(type) || binder(method, type) || (result && type == Type::void_type)) return;
+    if (bits_type(type) || binder(method, type) || (result && (type == Type::void_type || type == Type::never))) return;
     if (borrowed_target && (type.kind == Type::product || nominal_application(type) || text_type(type) ||
                             (!result && (type.kind == Type::array || type.kind == Type::sum ||
                                          type.kind == Type::abstract_type)))) return;
@@ -1831,6 +1831,9 @@ class ModuleBinder {
         if (!parameter.here) break;
         prepared.here.push_back(here_contract(prepared, parameter));
       }
+      if (form->result_type == Type::never &&
+          (form->c_linkage || here || constructor || !operation.empty() || !form->type_parameters.empty()))
+        implementation_gap(form->at, "bottom result on this callable form");
       if (pipeline && pipeline->kind == PipelineOperator::Kind::consumer && !prepared_source_contract(prepared.here.front()))
         implementation_gap(form->at, "a whole-traversal terminal requires a prepared producer parameter");
       if (pipeline && pipeline->kind == PipelineOperator::Kind::source &&
@@ -1896,7 +1899,8 @@ class ModuleBinder {
         implementation_gap(form->at, "explicit val result without an admitted value type");
       if (prepared.result.type && !prepared.result.borrowed() && !prepared.result.owns_region() &&
           !prepared.result.owns_exception() && !aggregate_value_result && !generic_value_result &&
-          *prepared.result.type != Type::void_type && prepared.result.type->kind != Type::procedure && !scalar_type(*prepared.result.type)) {
+          *prepared.result.type != Type::void_type && *prepared.result.type != Type::never &&
+          prepared.result.type->kind != Type::procedure && !scalar_type(*prepared.result.type)) {
         if (!form->result_const) implementation_gap(form->at, "default result mode for non-scalar or generic types");
       }
       if (prepared.result.type && !handle_result && !prepared.result.owns_region() &&
