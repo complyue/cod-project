@@ -7164,7 +7164,11 @@ func validate_return(nodes:const ExprNodes in N, names:const NameBindings in B, 
     if (facts[result_site].kind == 0:UInt8)
         return unproved_result_contract();
     if (value != no_node() && facts[value].kind == never_result()) return 0:UInt8;
-    if (facts[result_site].kind == never_result()) return bottom_return_preparation();
+    if (facts[result_site].kind == never_result()) {
+        if (value == no_node() || facts[value].kind == void_result()) return 0:UInt8;
+        if (!scalar_kind(facts[value].kind) || facts[value].reception == borrowed_ref()) return bottom_return_preparation();
+        return require_typed_bits(nodes, facts, value, facts[value].kind)
+    };
     if (facts[result_site].kind == void_result()) {
         if (value != no_node() && facts[value].kind != void_result()) return wrong_return_type();
         return 0:UInt8;

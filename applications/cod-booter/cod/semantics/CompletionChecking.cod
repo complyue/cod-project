@@ -209,7 +209,7 @@ func retain_completion_rejection(nodes:const ExprNodes in N, recovery:Completion
     recovery[at].diagnostic <- code;
     recovery[body].unavailable <- true;
     state.outstanding <- state.outstanding || recovery[body].deferred_checks ||
-        (code != bottom_may_complete() && !terminal_completion_check(nodes, at, body, used, revision));
+        (!(code == bottom_may_complete() && at == body) && !terminal_completion_check(nodes, at, body, used, revision));
     state.remaining <- state.remaining - 1:UInt64;
     (state.findings <- state.findings + 1:UInt64):void
 }
@@ -721,6 +721,25 @@ func bottom_body(nodes:const ExprNodes in N, facts:const OperandFacts in F,
     if (inspect_scoped_procedure(nodes, revision, used, definition, handler) &&
         facts[handler.head].kind == never_result()) return handler.body;
     return no_node()
+}
+
+# The return and its finalizers have bound operand facts. A finalizer that
+# returns to this callable contributes its own distinct return obligation.
+func finally_replaces_return(nodes:const ExprNodes in N, names:const NameBindings in B,
+    facts:const OperandFacts in F, at:UInt64, scope:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner F} {
+    val boundary <- names[scope].finalizer;
+    val cleanup <- names[at].finalizer;
+    ref group = make ProtectedSites { body <- no_node(); clauses <- no_node(); discarded <- false };
+    ref finalizer = make GuardClauseSites { target <- no_node(); previous <- no_node() };
+    for (unused in 0:UInt64 .. used) {
+        if (cleanup == boundary || cleanup == no_node() ||
+            !inspect_protected(nodes, revision, used, cleanup, group) ||
+            inspect_guard_clause(nodes, revision, used, group.clauses, finalizer) != CleanupClause) return false;
+        if (facts[finalizer.target].kind == never_result()) return true;
+        cleanup <- names[cleanup].finalizer
+    };
+    return false
 }
 
 export func can_miss_return(nodes:const ExprNodes in N, facts:const OperandFacts in F,
@@ -1313,6 +1332,8 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     if (completion == ReturnCompletion) {
         sites[at].can_continue <- 0:UInt8;
         val scope <- names[at].scope;
+        if (bottom_body(nodes, facts, scope, revision, used) != no_node() &&
+            !finally_replaces_return(nodes, names, facts, at, scope, used, revision)) return bottom_may_complete();
         sites[scope].local_return <- 1:UInt8;
         record_exit(sites, at, callable_return(), no_node(), scope);
     };

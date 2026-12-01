@@ -2487,8 +2487,8 @@ class LLVMEmission {
     const auto outer_return = observed_return_;
     if (inspected_result_ && (deferred || outer_return)) {
       auto *returned = b_.CreateICmpEQ(pending.kind, b_.getInt8(1));
-      const bool void_result = inspected_result_->type == Type::void_type;
-      auto *has_value = void_result ? b_.getFalse() : b_.CreateAnd(returned, pending.has_return);
+      const bool valueless_result = inspected_result_->type == Type::void_type || inspected_result_->type == Type::never;
+      auto *has_value = valueless_result ? b_.getFalse() : b_.CreateAnd(returned, pending.has_return);
       if (outer_return) {
         // Local cleanup can prepare a replacement. Unwinding a local failure
         // does not cancel the result suspended by an enclosing deferred entry.
@@ -2497,7 +2497,7 @@ class LLVMEmission {
             b_.CreateSelect(returned, has_value, outer_return->has_value),
             b_.CreateSelect(returned, pending.value, outer_return->value)};
       } else {
-        auto *normal = void_result ? b_.CreateOr(returned, b_.CreateIsNull(pending.kind)) : returned;
+        auto *normal = valueless_result ? b_.CreateOr(returned, b_.CreateIsNull(pending.kind)) : returned;
         observed_return_ = ReturnObservation{normal, has_value, pending.value};
       }
       if (supplier_return_) update_supplier_observation(*observed_return_);

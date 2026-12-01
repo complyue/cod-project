@@ -780,6 +780,7 @@ class BodyExtraction {
     SymbolBindings installed_selectors;
     std::optional<Outline> outline;
     const Location *unbound_replay = nullptr;
+    const Location *pending_bottom_exit = nullptr;
     const Expression *void_exit = nullptr;
     std::vector<ValueReturn> value_returns;
     std::vector<CaseReturn> case_returns;
@@ -1855,12 +1856,16 @@ class BodyExtraction {
     }
 
     bool tracks_exits() const {
-      return tracks_here_exits() || (method_ &&
+      return tracks_here_exits() || body_.instance.result.type == Type::never || (method_ &&
           (tracks_call_completions(declarations(), *method_) || tracks_receiver_exits(declarations(), *method_)));
     }
 
+    bool tracks_drain() const {
+      return method_ && (body_.instance.result.type == Type::never || tracks_receiver_exits(declarations(), *method_));
+    }
+
     bool tracks_deferred_exit() const {
-      return method_ && tracks_receiver_exits(declarations(), *method_) && (!repeated_registration_ || completes_repetition_);
+      return tracks_drain() && (!repeated_registration_ || completes_repetition_);
     }
 
     bool collecting_deferred_exits() const {
@@ -2158,12 +2163,24 @@ class BodyExtraction {
       takes_complete_value(declarations(), value, to, expr.at);
     }
 
+    static void record_bottom_return(BoundBody &body, const Type &type, const Location &at) {
+      expect(type == Type::void_type || scalar_type(type), at,
+             "seed needs a scalar or void prepared return in a bottom body");
+      // The whole callable may still abandon this prepared completion.
+      if (!body.pending_bottom_exit) body.pending_bottom_exit = &at;
+    }
+
     void prepare_return(const Expression &expr, const CheckedOperation &value, CheckedOperation &exit) {
       const auto &contract = result_contract();
       exit.operand_type = *contract.type;
       exit.borrowed_result = contract.borrowed();
       if (value.type == Type::never || (*contract.type == Type::void_type && value.type == Type::void_type)) return;
-      expect(*contract.type != Type::never, expr.at, bottom_result_description);
+      if (*contract.type == Type::never) {
+        record_bottom_return(body_, value.type, expr.at);
+        if (scalar_type(value.type)) takes_complete_value(expr, value, value.type);
+        exit.operand_type = value.type;
+        return;
+      }
       if (!contract.borrowed()) return takes_complete_value(expr, value, *contract.type);
       check_borrowed_result(contract, borrowed_result_owner(contract, expr.at), value, expr.at);
     }
@@ -6155,7 +6172,7 @@ class BodyExtraction {
         // Record acquisition can fail after operand effects but before the
         // successful prefix acquires this occurrence.
         if (op.repeated_defer) record_exception_departure(ExceptionCategory::out_of_memory);
-        if (method_ && tracks_receiver_exits(declarations(), *method_)) {
+        if (tracks_drain()) {
           const bool represented = body_.deferred_completions.contains(&site) || body_.deferred_handlers.contains(&site);
           std::map<size_t, size_t> registered;
           for (auto &path : replay_paths_) {
@@ -8490,7 +8507,11 @@ class BodyExtraction {
         auto &returns = returned.guarded ? guarded_returns : body.value_returns;
         returns.push_back({&expr, type});
       } else {
-        expect(*contract.type != Type::never, expr.at, bottom_result_description);
+        if (*contract.type == Type::never) {
+          record_bottom_return(body, type, expr.at);
+          if (expr.kind != Kind::return_tail || type != Type::void_type)
+            return add_operation(body.instance, expr, value_return(type)).type;
+        }
         if (expr.kind == Kind::return_tail && type == Type::void_type) {
           CheckedOperation operation;
           operation.type = type;
@@ -9476,11 +9497,14 @@ class BodyExtraction {
           const auto &source = *expr.children.front();
           require_region_result(source, region_source(source), *result.type);
         } else if (expr.children.empty()) {
-          expect(result.type != Type::never, expr.at, bottom_result_description);
+          if (result.type == Type::never) {
+            record_bottom_return(body_, Type::void_type, expr.at);
+            return value_return(Type::void_type);
+          }
           expect(result.type == Type::void_type, expr.at, "return needs a value");
         } else prepare_return(*expr.children.front(), result_operand(expr, result), op);
         op.type = Type::never;
-        op.operand_type = *result.type;
+        if (*result.type != Type::never) op.operand_type = *result.type;
         return op;
       }
       default:
@@ -9661,7 +9685,8 @@ class BodyExtraction {
       };
       switch (expr.kind) {
       case Kind::integer: case Kind::real: case Kind::boolean: case Kind::string_literal: case Kind::null_ref:
-      case Kind::block: case Kind::grouped: case Kind::conditional: case Kind::try_scope: case Kind::range_for:
+      case Kind::block: case Kind::grouped: case Kind::conditional: case Kind::return_test:
+      case Kind::try_scope: case Kind::range_for:
       case Kind::case_expression:
       case Kind::effect_group: case Kind::pointer_group: case Kind::index: case Kind::native_handle_binding:
         return true;
@@ -9717,6 +9742,8 @@ class BodyExtraction {
     void observe_replay_completion(const Expression &expr, const CheckedOperation &op, bool prepared_defer,
                                    OperandUse use) {
       if (!replay_departures_) return;
+      // Print has no language exit beyond preparing its scalar operand.
+      if (op.builtin == BuiltinOperation::print) return;
       if (op.numeric_conversion) {
         if (integral(brand_backing(op.type)) && !widens(brand_backing(op.operand_type), brand_backing(op.type)))
           record_exception_departure(ExceptionCategory::inexact);
@@ -10831,7 +10858,10 @@ class BodyExtraction {
              "seed needs an input for every formal owner");
       if (body_.instance.result.type) {
         const auto &result = *body_.instance.result.type;
-        expect(result != Type::never || end.type == Type::never, form_.at, bottom_result_description);
+        if (result == Type::never) {
+          if (end.type != Type::never && !body_.pending_bottom_exit) body_.pending_bottom_exit = &form_.at;
+          return;
+        }
         if (end.type != Type::never && result != Type::void_type && !body_.scope_feedback) {
           expect(form_.supplied_group, form_.at, "seed needs a reachable return for this result");
           const auto &tail = *form_.body->children.back();
@@ -11631,6 +11661,7 @@ class BodyExtraction {
     using Completion = CallCompletions;
     std::vector<Completion::Rule> rules;
     std::vector<Completion::BodyRules> body_rules;
+    std::vector<std::pair<const Location *, Completion::Guard>> bottom_checks;
     body_rules.reserve(bodies_.size());
     for (size_t id = 0; id < bodies_.size(); ++id) {
       const auto &body = bodies_[id];
@@ -11653,6 +11684,9 @@ class BodyExtraction {
       const auto captures = body.completes_captured_here() ? std::span<const size_t>(body.outline->here_sources)
                                                          : std::span<const size_t>{};
       body_rules.push_back({first, rules.size(), body.here_exit_calls, captures});
+      if (body.pending_bottom_exit)
+        bottom_checks.emplace_back(body.pending_bottom_exit,
+            completion_guards_.test({{id}, {{CallExit::normal}, {CallExit::open}}}));
 
       // Body-wide consumers use conservative formal facts. Applications
       // replace the relevant queries with the exact supplied outlines.
@@ -11667,11 +11701,18 @@ class BodyExtraction {
       }
     }
     completion_guards_.bind_receivers(here_exit_calls_, body_rules, categories, rules);
-    return completion_guards_.complete(rules);
+    auto completed = completion_guards_.complete(rules);
+    for (const auto &[at, guard] : bottom_checks)
+      expect(!completed.reached(guard), *at, bottom_result_description);
+    return completed;
   }
 
   CallCompletions::Completed collect_replay_edges(BodyDependencies &graph, size_t executable) {
-    if (installed_handlers_.empty()) return {};
+    if (installed_handlers_.empty()) {
+      if (std::ranges::any_of(bodies_, [](const BoundBody &body) { return body.pending_bottom_exit; }))
+        return complete_call_exits();
+      return {};
+    }
     const auto loans = complete_native_loans(executable);
     std::vector<size_t> pending;
     std::vector<size_t> ambient_callers;

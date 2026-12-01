@@ -3137,7 +3137,8 @@ func lower_return(nodes:const ExprNodes in N, names:const NameBindings in B, lin
             emit(code, plan, allocate_words(), prepared, words);
             copy_active_bits(code, plan, state, prepared, slot(value), layout)
         } else {
-            if (state.return_slot != no_node() && facts[names[at].scope].reception != borrowed_ref() &&
+            if ((state.return_slot != no_node() || scalar_kind(facts[value].kind)) &&
+                facts[names[at].scope].reception != borrowed_ref() &&
                 facts[names[at].scope].kind != owned_region_value()) {
                 lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, value);
             } else {
