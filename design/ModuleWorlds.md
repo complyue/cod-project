@@ -1,10 +1,12 @@
 # Module worlds and flat TLS bindings
 
-Design revision: 102 · Recorded: 2026-11-30 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
+Design revision: 103 · Recorded: 2026-11-30 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
 
 ## Design authority
 
-Revision 102 records the [project user’s type evaluation engine decision](../CHANGELOG.md#h-domain-composition-type-evaluation-20261130) for production `mixin`. D-15/P-102/P-208 continue the r101 receiving-context and type identity rules. The [engine](#type-evaluation-engine) executes the callable generated after parsing. Charter §5.4 governs acceptance of the result.
+Revision 103 [clarifies the relationship between parsed forms and callables](../CHANGELOG.md#h-type-evaluation-callable-granularity-20261130). The [example](#type-evaluation-engine) specifies the result for each supplied argument. Callable generation and invocation granularity remain open. D-15/P-102/P-208 continue for receiving interpretation and nominal identity.
+
+Revision 102 records the [project user’s type evaluation engine decision](../CHANGELOG.md#h-domain-composition-type-evaluation-20261130) for production `mixin`. D-15/P-102/P-208 continue the r101 receiving-context and type identity rules. The [engine](#type-evaluation-engine) executes type-level programs using here callables or functor values. Charter §5.4 governs acceptance of the result.
 
 Revision 101 combines the r100 namespace contract with the [grouped selection example](#public-definitions-and-grouped-selections) from the parallel [booter cleanup](../CHANGELOG.md#k-booter-pipeline-cleanup-20261130). The example selects the live `CompilerStatus` declaration.
 
@@ -651,7 +653,9 @@ A mixin that merely refers to a supplied type, or applies the supplied `deque` f
 
 ### Type evaluation engine
 
-During on-demand compilation of a domain composition, parsing produces syntax for the type-level forms. After parsing, the compiler prepares a **here callable** or a **functor value** for the type-level program in the receiving module’s context. The **type evaluation engine** is the HLVM that executes that callable. For example, parsing `'elem deque[UInt64]'` groups it as `elem (deque[UInt64])`. Executing the prepared callable with the selected `elem` mapping yields the existing type `UInt64`. The compiler checks the result for its use in the composition. After successful compilation the service can execute the resulting program image. [Service and compilation stages](RegionalSemanticPlatformCharter.md#52-阶段不是进程的唯一全局属性) · [Trusted checking](RegionalSemanticPlatformCharter.md#54-元程序与可信检查核心)
+During on-demand compilation of a domain composition, the parser supplies syntax for the type-level forms. The **type evaluation engine** is the HLVM that executes type-level programs using **here callables** or **functor values** generated after parsing. How the compiler groups work into callables, and how often the engine invokes them, are separate questions from how the parser groups the source.
+
+For example, a template with `C : Container` can contain the single expression `'elem C'`. Under the [deque mapping](#product-kinds-and-prefix-projections), supplying `C = deque[UInt64]` gives `UInt64`. Supplying `C = deque[deque[UInt64]]` gives `deque[UInt64]`. Both results depend on the selected projection, the family mapping and the actual argument. The example specifies those results and leaves callable boundaries and reuse open. The compiler checks each result where the composition uses it. After successful compilation the service can execute the resulting program image. [Service and compilation stages](RegionalSemanticPlatformCharter.md#52-阶段不是进程的唯一全局属性) · [Trusted checking](RegionalSemanticPlatformCharter.md#54-元程序与可信检查核心)
 
 A here callable can be supplied while its defining activation is live. A functor value uses its bound receiver under the receiver’s actual owner and access. These existing rules apply to the compiler’s handoff to the engine. [Here callables](CallableViewsAndCaptures.md#forms-of-here-callable) · [Functor values](CallableStorageAndHereAccess.md#function-value-and-functor-value)
 

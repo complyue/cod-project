@@ -1,9 +1,14 @@
 # Changelog
 
+## 2026-11-30 — Clarify callable granularity in type-level evaluation
+
+<a id="h-type-evaluation-callable-granularity-20261130"></a>
+**H-TYPE-EVALUATION-CALLABLE-GRANULARITY-20261130.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) clarified “here/functor 跟解析结果不是一对一关系”. [D-15 r102→103](design/ModuleWorlds.md#type-evaluation-engine) supersedes the per-expression reading of r102. One written `'elem C'` yields the appropriate element type for each supplied `C`. Callable generation, sharing and invocation counts remain open. P-102/P-208 continue for receiving context and type identity under the [service and engine decision](#h-domain-composition-type-evaluation-20261130).
+
 ## 2026-11-30 — Define the service and callable boundaries for type evaluation
 
 <a id="h-domain-composition-type-evaluation-20261130"></a>
-**H-DOMAIN-COMPOSITION-TYPE-EVALUATION-20261130.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the project user specified “按需编译将领域模型组合起来的程序，再去执行” and “parse 好以后生成 here-callables 或者 functors， 由 type eval engine 这个 hlvm 执行”. [D-00 §§1/5.2/12](design/RegionalSemanticPlatformCharter.md#52-阶段不是进程的唯一全局属性) clarifies the [prior service example](https://github.com/complyue/cod-project/blob/2bf05112845790e5350ba06f2b4688154a8e5029/design/RegionalSemanticPlatformCharter.md#52-阶段不是进程的唯一全局属性). For [D-15 r101→102](design/ModuleWorlds.md#type-evaluation-engine), parsing `'elem deque[UInt64]'` supplies syntax and executing the resulting callable obtains `UInt64` under the selected mapping. P-102/P-208 and charter §§5.1/5.4 continue for receiving interpretation, nominal identity and trusted acceptance. This qualifies the production design. The seed and booter retain their existing scope.
+**H-DOMAIN-COMPOSITION-TYPE-EVALUATION-20261130.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the project user specified “按需编译将领域模型组合起来的程序，再去执行” and “parse 好以后生成 here-callables 或者 functors， 由 type eval engine 这个 hlvm 执行”. [D-00 §§1/5.2/12](design/RegionalSemanticPlatformCharter.md#52-阶段不是进程的唯一全局属性) clarifies the [prior service example](https://github.com/complyue/cod-project/blob/2bf05112845790e5350ba06f2b4688154a8e5029/design/RegionalSemanticPlatformCharter.md#52-阶段不是进程的唯一全局属性). For [D-15 r101→102](design/ModuleWorlds.md#type-evaluation-engine), parsing `'elem deque[UInt64]'` supplies syntax and evaluation yields `UInt64` under the selected mapping. P-102/P-208 and charter §§5.1/5.4 continue for receiving interpretation, nominal identity and trusted acceptance. This qualifies the production design. The seed and booter retain their existing scope.
 
 ## 2026-11-30 — Switch bootstrap numeric literals to postfix types
 
