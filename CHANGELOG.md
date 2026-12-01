@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01 — Initialize regional reference roots
+
+<a id="k-booter-regional-reference-roots-20261201"></a>
+**K-BOOTER-REGIONAL-REFERENCE-ROOTS-20261201.** The [seed and booter](https://github.com/complyue/cod-project/commit/8877b6d024792c00db36b12964ae663886138b35) construct a required product reference root in its actual region, including nested named-array backing. Root projection resolves a relative locator and retains the target's given access. The linked split StringTable runs through the seed and both booter generations. A refused first activation skips every initializer, a refused nested activation preserves the completed marker write, and logical exhaustion requires only the first host activation. Each path releases the acquired region once. An omitted initializer and a writable loan of a readonly root reject with existing artifacts intact. The application graph still uses separate path and spelling storage.
+
+The default specialized seed builds the full booter. The self-built compiler checks the full compiler closure and reproduces the prior provider pair. The two generations emit the same self-object, SHA-256 `e6a3eba17ab57908dd30fae3c323be88accdf016a7f8d3347663171dd50638d2`. Across three serial object-built runs, dense declarations, providers and object emission peak at 72,596/73,340/95,796 KiB. The lexer peaks at 69,432/69,832 KiB in the two source modes.
+
 ## 2026-12-01 — Check imported StringTable operations
 
 <a id="k-booter-string-table-imports-20261201"></a>
