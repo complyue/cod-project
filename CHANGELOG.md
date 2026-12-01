@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Restore archived evidence links in current references
+
+<a id="k-hygiene-link-repairs-20261130"></a>
+**K-HYGIENE-LINK-REPAIRS-20261130.** D-GOV registry r1429→r1430 continues scoped, recoverable evidence under charter §§8/11. The nine fixture links resolve at their original changelog revisions. D-20-MODULE-GRAPH r100, D-ARCH-REVIEW r232, D-29 r29 and D-07-ENUM r10 retain their scopes with corrected native-result, recovery, compiler completion and status references. The long-term Julia portability index reflects the existing D-11 Float64 rounding and optional precision advice. Product contracts and relationships continue.
+
 ## 2026-12-01 — Permit multiple abstract parents
 
 <a id="h-multiple-abstract-parents-20261201"></a>
@@ -794,7 +799,7 @@ The [formatter object implementation](https://github.com/complyue/cod-project/co
 ## 2026-11-26 — Scope verification to the compiler and workload that own the result
 
 <a id="k-bootstrap-audit-acceptance-20261126"></a>
-**K-BOOTSTRAP-AUDIT-ACCEPTANCE-20261126.** Continued from the [verification scope correction](#k-bootstrap-verification-scope-20261125) and the [terminal diagnostic retirement](https://github.com/complyue/cod-project/commit/42ca800c8f212340dd687e4b871678f78db385b5). Validation reference r488→489 locates historical terminal and deferred diagnostics at the checked seed. The surviving runtime cases retain ordered failure, payload and cleanup observations. D-20-MODULE-GRAPH r96→97 sizes routine acceptance to the affected commands and imports. Broad comparisons remain available for release decisions, including the documented package cutover. P-680/P-681 and P-682/P-683 retain their earlier scope. [Validation reference](tests/cod/language/README.md) · [Module graph](applications/cod-booter/docs/ModuleGraph.md)
+**K-BOOTSTRAP-AUDIT-ACCEPTANCE-20261126.** Continued from the [verification scope correction](#k-bootstrap-verification-scope-20261125) and the [terminal diagnostic retirement](https://github.com/complyue/cod-project/commit/42ca800c8f212340dd687e4b871678f78db385b5). Validation reference r488→489 locates historical terminal and deferred diagnostics at the checked seed. The surviving runtime cases retain ordered failure, payload and cleanup observations. D-20-MODULE-GRAPH r96→97 sizes routine acceptance to the affected commands and imports. Broad comparisons remain available for release decisions, including the documented package cutover. P-680/P-681 and P-682/P-683 retain their earlier scope. [Validation reference](https://github.com/complyue/cod-project/blob/d6c086a3405677deaf4c985d345001e1e18fa836/tests/cod/language/README.md) · [Module graph](applications/cod-booter/docs/ModuleGraph.md)
 
 ## 2026-11-26 — Make pass restarts inexpressible and apply the rule to the booter
 
@@ -1157,7 +1162,7 @@ The [formatter object implementation](https://github.com/complyue/cod-project/co
 ## 2026-11-25 — Keep declaration results that supply a translation contract
 
 <a id="k-seed-declared-result-consumers-20261125"></a>
-**K-SEED-DECLARED-RESULT-CONSUMERS-20261125.** D-ARCH-REVIEW r173→174 continues P-682/P-683 under the trusted-source decision. The [review](design/ImplementationArchitecture.md#selecting-a-declared-result-for-translation) traces the comparison-only uses of `check_declared_results` at `8bab8677:cod/lang_checked.hh` and retains covering declarations that determine an omitted result or answer a type query. D-10/H-258 and D-24 retain their language contracts. The [fixture reference](tests/cod/language/README.md#current-implementation-boundary) r486→487 qualifies archived result-mismatch expectations separately from translation and declared failure transport.
+**K-SEED-DECLARED-RESULT-CONSUMERS-20261125.** D-ARCH-REVIEW r173→174 continues P-682/P-683 under the trusted-source decision. The [review](design/ImplementationArchitecture.md#selecting-a-declared-result-for-translation) traces the comparison-only uses of `check_declared_results` at `8bab8677:cod/lang_checked.hh` and retains covering declarations that determine an omitted result or answer a type query. D-10/H-258 and D-24 retain their language contracts. The [fixture reference](https://github.com/complyue/cod-project/blob/477f1f686fc15923a38c8550f859843efa5d2a5b/tests/cod/language/README.md#current-implementation-boundary) r486→487 qualifies archived result-mismatch expectations separately from translation and declared failure transport.
 
 ## 2026-11-25 — Move checked operations and prepared defer effects to their consumers
 
@@ -1167,7 +1172,7 @@ The [formatter object implementation](https://github.com/complyue/cod-project/co
 ## 2026-11-25 — Retire two seed reports about entry family installation
 
 <a id="k-seed-entry-installation-reports-20261125"></a>
-**K-SEED-ENTRY-INSTALLATION-REPORTS-20261125.** D-ARCH-REVIEW r171→172 continues P-682/P-683 under the trusted-source decision. The [review](design/ImplementationArchitecture.md#translating-an-entry-that-extends-a-dependency-family) traces the candidate walk and the end-of-entry branch proof at `b00fdc9d:cod/lang_checked.hh` to their diagnostic sinks. The entry extension identities still control cancellation, dependency lifetime and emitted installation. D-21 and H-379/H-380 retain their existing scope. The [fixture reference](tests/cod/language/README.md#current-implementation-boundary) r485→486 assigns the two missing-installation expectations to the checked archive.
+**K-SEED-ENTRY-INSTALLATION-REPORTS-20261125.** D-ARCH-REVIEW r171→172 continues P-682/P-683 under the trusted-source decision. The [review](design/ImplementationArchitecture.md#translating-an-entry-that-extends-a-dependency-family) traces the candidate walk and the end-of-entry branch proof at `b00fdc9d:cod/lang_checked.hh` to their diagnostic sinks. The entry extension identities still control cancellation, dependency lifetime and emitted installation. D-21 and H-379/H-380 retain their existing scope. The [fixture reference](https://github.com/complyue/cod-project/blob/93eaee16541f73465a77e9053324f0a8e49ffb25/tests/cod/language/README.md#current-implementation-boundary) r485→486 assigns the two missing-installation expectations to the checked archive.
 
 ## 2026-11-25 — Apply seed call and cleanup effects to their private records
 
@@ -1187,7 +1192,7 @@ The [formatter object implementation](https://github.com/complyue/cod-project/co
 ## 2026-11-25 — Retire two static predicate assertion reports from trusted translation
 
 <a id="k-seed-predicate-assertion-reports-20261125"></a>
-**K-SEED-PREDICATE-ASSERTION-REPORTS-20261125.** D-ARCH-REVIEW r167→168 continues P-682/P-683 under the [trusted-source decision](#h-trusted-seed-translation-20261125). The [review](design/ImplementationArchitecture.md#translating-a-predicate-assertion) traces the ordinary and type-query reports at `9a299525:cod/lang_checked.hh` and the runtime guard in `9a299525:cod/lang_llvm.hh`. D-10-ASSERT and H-470 retain the language rejection. The [fixture reference](tests/cod/language/README.md) r484→485 distinguishes the compile-only negative from the executable operand, failure and cleanup controls.
+**K-SEED-PREDICATE-ASSERTION-REPORTS-20261125.** D-ARCH-REVIEW r167→168 continues P-682/P-683 under the [trusted-source decision](#h-trusted-seed-translation-20261125). The [review](design/ImplementationArchitecture.md#translating-a-predicate-assertion) traces the ordinary and type-query reports at `9a299525:cod/lang_checked.hh` and the runtime guard in `9a299525:cod/lang_llvm.hh`. D-10-ASSERT and H-470 retain the language rejection. The [fixture reference](https://github.com/complyue/cod-project/blob/9f40a27f615a96bde8bbf3c0c35799c573a3aa52/tests/cod/language/README.md) r484→485 distinguishes the compile-only negative from the executable operand, failure and cleanup controls.
 
 ## 2026-11-25 — Permit a supplied here body to initialize a live scalar slot
 
@@ -1207,7 +1212,7 @@ The [formatter object implementation](https://github.com/complyue/cod-project/co
 ## 2026-11-25 — Align bootstrap verification with its current consumers
 
 <a id="k-bootstrap-verification-scope-20261125"></a>
-**K-BOOTSTRAP-VERIFICATION-SCOPE-20261125.** Two documentation findings from the [compiler-work review](#h-compiler-work-necessity-20261125) concerned expectations still written as current at `c4d07562`. The [language fixture reference](tests/cod/language/README.md#deferred-execution-and-initialization) r483→484 assigns whole-drain coverage and physical read-proof diagnostics to the archived checked seed and keeps valid FIFO and cleanup behavior observable. [D-20-MODULE-GRAPH](applications/cod-booter/docs/ModuleGraph.md) r94→95 continues P-680/P-681. Its acceptance workloads apply the existing [single full-build policy](#k-booter-one-build-20261124), including the exception for a concrete whole-application mode question. Previously observed paired results retain their scope.
+**K-BOOTSTRAP-VERIFICATION-SCOPE-20261125.** Two documentation findings from the [compiler-work review](#h-compiler-work-necessity-20261125) concerned expectations still written as current at `c4d07562`. The [language fixture reference](https://github.com/complyue/cod-project/blob/f77b038077f55b29fc04626d9b352dcca3237299/tests/cod/language/README.md#deferred-execution-and-initialization) r483→484 assigns whole-drain coverage and physical read-proof diagnostics to the archived checked seed and keeps valid FIFO and cleanup behavior observable. [D-20-MODULE-GRAPH](applications/cod-booter/docs/ModuleGraph.md) r94→95 continues P-680/P-681. Its acceptance workloads apply the existing [single full-build policy](#k-booter-one-build-20261124), including the exception for a concrete whole-application mode question. Previously observed paired results retain their scope.
 
 ## 2026-11-25 — Retire two direct String place reports from trusted translation
 
@@ -1222,7 +1227,7 @@ The [formatter object implementation](https://github.com/complyue/cod-project/co
 ## 2026-11-25 — Separate payload-read diagnostics from seed type evidence
 
 <a id="k-seed-type-evidence-payload-reads-20261125"></a>
-**K-SEED-TYPE-EVIDENCE-PAYLOAD-READS-20261125.** D-ARCH-REVIEW r161→162 continues P-682/P-683 under the [trusted-source decision](#h-trusted-seed-translation-20261125). At `79140a20:cod/lang_checked.hh`, the [review](design/ImplementationArchitecture.md#removing-payload-read-diagnostics-from-type-evidence) clears the physical-read diagnostic and its propagation through product call summaries. Structural selection, result and completion evidence still serve translation. The [fixture reference](tests/cod/language/README.md) r482→483 identifies historical checked-seed expectations for these reads.
+**K-SEED-TYPE-EVIDENCE-PAYLOAD-READS-20261125.** D-ARCH-REVIEW r161→162 continues P-682/P-683 under the [trusted-source decision](#h-trusted-seed-translation-20261125). At `79140a20:cod/lang_checked.hh`, the [review](design/ImplementationArchitecture.md#removing-payload-read-diagnostics-from-type-evidence) clears the physical-read diagnostic and its propagation through product call summaries. Structural selection, result and completion evidence still serve translation. The [fixture reference](https://github.com/complyue/cod-project/blob/c4d07562d264429a956825f2046064f2d6afa21f/tests/cod/language/README.md) r482→483 identifies historical checked-seed expectations for these reads.
 
 ## 2026-11-25 — Clarify which writes a caller must prove
 
@@ -1342,7 +1347,7 @@ The [formatter object implementation](https://github.com/complyue/cod-project/co
 ## 2026-11-25 — Declare data call operators on their OO receiver
 
 <a id="h-oo-call-operator-head-20261125"></a>
-**H-OO-CALL-OPERATOR-HEAD-20261125.** The project user confirmed “数据接收者的调用运算符 `(())` 只支持 OO 接收者声明语法” for `func` and `proc`, signatures and definitions, in the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50). [D-07 r221→222](design/DomainLanguageDesign.md#functor-receivers-and-callback-arguments) supersedes the two source heads in [H-FUNCTOR-RECEIVER-SUGAR-20261124](#h-functor-receiver-sugar-20261124) at `41f82794:design/DomainLanguageDesign.md`. The owner-preserving diagnostic and the OO-only first implementation are confirmed. P-724/P-725 and P-636/P-637 continue for the first dispatch argument, target access, ownership and type-carried family. Ordinary operator syntax continues. D-15 r81→82, D-31 r13→14 and D-10 r263→264 migrate the module and generator examples. Guide r11 and the syntax showcase adopt the confirmed form. [D-ARCH-REVIEW r138](design/ImplementationArchitecture.md#oo-call-operator-implementation-plan) records the ordered future work. [Source reference r482](tests/cod/language/README.md#data-call-operator-coverage) records the separate frontend observations.
+**H-OO-CALL-OPERATOR-HEAD-20261125.** The project user confirmed “数据接收者的调用运算符 `(())` 只支持 OO 接收者声明语法” for `func` and `proc`, signatures and definitions, in the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50). [D-07 r221→222](design/DomainLanguageDesign.md#functor-receivers-and-callback-arguments) supersedes the two source heads in [H-FUNCTOR-RECEIVER-SUGAR-20261124](#h-functor-receiver-sugar-20261124) at `41f82794:design/DomainLanguageDesign.md`. The owner-preserving diagnostic and the OO-only first implementation are confirmed. P-724/P-725 and P-636/P-637 continue for the first dispatch argument, target access, ownership and type-carried family. Ordinary operator syntax continues. D-15 r81→82, D-31 r13→14 and D-10 r263→264 migrate the module and generator examples. Guide r11 and the syntax showcase adopt the confirmed form. [D-ARCH-REVIEW r138](design/ImplementationArchitecture.md#oo-call-operator-implementation-plan) records the ordered future work. [Source reference r482](https://github.com/complyue/cod-project/blob/247bc935219e72a2dbd9bcb59535e20838be0678/tests/cod/language/README.md#data-call-operator-coverage) records the separate frontend observations.
 
 ## 2026-11-25 — Correct the future package repository name
 
@@ -1592,7 +1597,7 @@ The [formatter object implementation](https://github.com/complyue/cod-project/co
 ## 2026-11-24 — Review the bootstrap normal-completion paths
 
 <a id="k-normal-completion-review-20261124"></a>
-**K-NORMAL-COMPLETION-REVIEW-20261124.** D-ARCH-REVIEW r106→107 applies [the normal-completion decision](#h-normal-completion-20261124) to the [seed invocation exit and the booter empty-pattern reader](design/ImplementationArchitecture.md#entering-cleanup-on-natural-void-completion) under P-682/P-683. Seed inference, checking and emission share the resolved invocation boundary. The staged booter reader retains a located prepublication stop pending checked destination evidence. [Compiler coverage](tests/cod/language/README.md#normal-completion-coverage)
+**K-NORMAL-COMPLETION-REVIEW-20261124.** D-ARCH-REVIEW r106→107 applies [the normal-completion decision](#h-normal-completion-20261124) to the [seed invocation exit and the booter empty-pattern reader](design/ImplementationArchitecture.md#entering-cleanup-on-natural-void-completion) under P-682/P-683. Seed inference, checking and emission share the resolved invocation boundary. The staged booter reader retains a located prepublication stop pending checked destination evidence. [Compiler coverage](https://github.com/complyue/cod-project/blob/378b3fe384efbbd4174013a55075065583e26a0d/tests/cod/language/README.md#normal-completion-coverage)
 
 ## 2026-11-24 — Natural void completion and unbound return inspection
 
@@ -1672,7 +1677,7 @@ The [formatter object implementation](https://github.com/complyue/cod-project/co
 ## 2026-11-24 — Declare bits value symbols explicitly or by shorthand
 
 <a id="h-bits-value-symbol-spelling-20261124"></a>
-**H-BITS-VALUE-SYMBOL-SPELLING-20261124.** On 2026-11-24 (America/Los_Angeles) the project user confirmed in the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) that “当解析后的 `T` 是 bits 类型时，`symbol @x:T` 是 `val symbol @x:T` 的简写。” [D-10r257](design/SymbolicDynamicScope.md#declaring-a-bits-value-symbol) and P-715/P-160/P-248 qualify both spellings for the same independent bits storage, reads, capture and restoration. This supersedes the general exclusion at `485451164acaed56231557b17bf85e6889ef3e9a:design/SymbolicDynamicScope.md:194` and the open question in `docs/DesignTopics.md:218` at that revision. [H-482](#h-482) continues to govern its regional reference scope. [Source reference r477](tests/cod/language/README.md#bits-value-symbol-coverage) distinguishes seed and booter evidence for both spellings, a renamed bits type and a writable ref.
+**H-BITS-VALUE-SYMBOL-SPELLING-20261124.** On 2026-11-24 (America/Los_Angeles) the project user confirmed in the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) that “当解析后的 `T` 是 bits 类型时，`symbol @x:T` 是 `val symbol @x:T` 的简写。” [D-10r257](design/SymbolicDynamicScope.md#declaring-a-bits-value-symbol) and P-715/P-160/P-248 qualify both spellings for the same independent bits storage, reads, capture and restoration. This supersedes the general exclusion at `485451164acaed56231557b17bf85e6889ef3e9a:design/SymbolicDynamicScope.md:194` and the open question in `docs/DesignTopics.md:218` at that revision. [H-482](#h-482) continues to govern its regional reference scope. [Source reference r477](https://github.com/complyue/cod-project/blob/e52d13b78c68425f1195d2a22a8c067226e19a7b/tests/cod/language/README.md#bits-value-symbol-coverage) distinguishes seed and booter evidence for both spellings, a renamed bits type and a writable ref.
 
 <a id="k-bits-value-symbol-check-20261124"></a>
 **K-BITS-VALUE-SYMBOL-CHECK-20261124.** [D-ARCH-REVIEW r102](design/ImplementationArchitecture.md#checking-bits-value-symbol-declarations) clears the seed’s existing scalar/enum TLS path and the CoD booter’s paired source reader with checked profile gates. The booter parser and seed parser are at `485451164acaed56231557b17bf85e6889ef3e9a:applications/cod-booter/src/ModuleParser.cod:512` and `485451164acaed56231557b17bf85e6889ef3e9a:cod/lang_syntax.hh:2893`. Wider bits storage and linked booter execution have separate acceptance.

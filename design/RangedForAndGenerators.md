@@ -4,6 +4,8 @@ Design revision: 29 · Recorded: 2026-11-26 · Status: selected generator/feedba
 
 ## Design authority
 
+[Editorial continuity](../CHANGELOG.md#k-hygiene-link-repairs-20261130) covers D-29 r29, completion implementation evidence. The scoped contract continues.
+
 At r29 the [concrete selector examples](#concrete-types-of-range-and-slice-literals) use [D-07-SCALAR-NAMES](DesignAuthorityRegistry.md#d-07-scalar-names) for coordinates and steps. Field presence, units, literal suffixes and matching continue from r28.
 
 At r28 the [method parameter decision](DesignAuthorityRegistry.md#d-10-slice-methods) reuses the r27 slice pattern for ordinary dispatch. Case order, guards, field types and literal construction continue under P-770/P-771.
@@ -895,7 +897,7 @@ These are internal states, not CoD Exception subtypes, storable user values or a
 
 ### Existing compiler and LLVM evidence
 
-The current [native emitter](../cod/lang_llvm.hh) already uses CompletionState for local pending control, an outcome aggregate for native call values/failures, and explicit control/cleanup branches. Native call outcomes currently omit the local return kind/marker; neither that outcome nor the [checked Completion](../cod/lang_completion.hh) establishes arbitrary lexical return targets. Extending that internal protocol or composing known direct control-flow graphs is therefore a plausible smaller starting change than introducing a new public exception hierarchy. This is an engineering inference, not implemented support, an ABI selection or a performance measurement.
+The current [native emitter](../cod/lang_llvm.hh) already uses CompletionState for local pending control, an outcome aggregate for native call values/failures, and explicit control/cleanup branches. Native call outcomes currently omit the local return kind/marker; neither that outcome nor the [earlier checked completion equations](https://github.com/complyue/cod-project/blob/ee5447154d17528947da3f14bd6176aaacc3c175/cod/lang_completion.hh) establishes arbitrary lexical return targets. Extending that internal protocol or composing known direct control-flow graphs is therefore a plausible smaller starting change than introducing a new public exception hierarchy. This is an engineering inference, not implemented support, an ABI selection or a performance measurement.
 
 LLVM's ordinary ret returns to its caller, and ordinary branches target blocks within the current function. Thus separate native generator/body functions need an explicit propagation protocol or unwinding; a merged native graph can instead branch through generated cleanup. These instructions do not supply CoD's lexical return/catch-bypass policy themselves. See the [LLVM language reference](https://llvm.org/docs/LangRef.html#ret-instruction).
 

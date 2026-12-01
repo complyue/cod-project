@@ -4,6 +4,8 @@ Design revision: 10 · 2026-11-30
 
 ## Design authority
 
+[Editorial continuity](../CHANGELOG.md#k-hygiene-link-repairs-20261130) covers D-07-ENUM r10, compiler status example references. The scoped contract continues.
+
 At r10 the [booter cleanup](../CHANGELOG.md#k-booter-pipeline-cleanup-20261130) gives the illustrative enum its own module name. [D-07-ENUM](DesignAuthorityRegistry.md#d-07-enum), P-658/P-659 and the r9 member, selection, coverage and C exchange contracts continue.
 
 At r9 the [comma-list decision](../CHANGELOG.md#h-comma-field-and-receive-lists-20261127) applies the [field and receiver list grammar](DomainLanguageDesign.md#comma-separated-fields-and-receivers) to the nonempty enum body. P-658/P-659 continue member order, implicit codes, aliases, backing values and membership checks.
@@ -120,7 +122,7 @@ Use a checked CoD signature to generate a current-target C typedef of the exact 
 
 ## First workload and acceptance
 
-[CompilerStatus](../applications/cod-booter/src/CompilerStatus.cod) defines `Complete=0`, `Rejected=1`, `FormUnsupported=2`, `OpenFailed=3`, `LoweringFailed=4`, `FinishFailed=5`, `ScratchFailed=6` and `SourceOpenFailed=7`. [Compiler.cod](../applications/cod-booter/src/Compiler.cod) re-exports the type. [ObjectCompiler.cod](../applications/cod-booter/src/ObjectCompiler.cod) returns `SourceOpenFailed` for a caught source-open exception. The [CLI entry](../applications/cod-booter/src/__main__.cod) carries this type through ordinary results and normal `source_use`, `scratch_use` and `catalog_use` feedback. Preserve all eight CLI exit codes, diagnostic fields and resource cleanup. Raw LLVM operation statuses, OS errors, diagnostic subcodes, launcher-only exit codes and existing arbitrary-`u8` callbacks have separate domains.
+[CompilerStatus](../applications/cod-booter/src/CompilerStatus.cod) defines `Complete=0`, `Rejected=1`, `FormUnsupported=2`, `OpenFailed=3`, `LoweringFailed=4`, `FinishFailed=5`, `ScratchFailed=6` and `SourceOpenFailed=7`. [ObjectCompiler.cod](../applications/cod-booter/src/ObjectCompiler.cod) returns `SourceOpenFailed` for a caught source-open exception. The [CLI entry](../applications/cod-booter/src/__main__.cod) carries this type through ordinary results and normal `source_use`, `scratch_use` and `catalog_use` feedback. Preserve all eight CLI exit codes, diagnostic fields and resource cleanup. Raw LLVM operation statuses, OS errors, diagnostic subcodes, launcher-only exit codes and existing arbitrary-`u8` callbacks have separate domains.
 
 Acceptance for the seed and seed-built booter includes the following observations.
 
