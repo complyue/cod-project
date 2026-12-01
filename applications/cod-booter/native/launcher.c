@@ -633,18 +633,23 @@ static int finish_command(const char *input, cod_native_status result, compiler_
     return result == COD_NATIVE_OK ? status : 70;
 }
 
+typedef struct {
+    uint64_t graph_capacity;
+    uint64_t string_limit;
+} graph_limits;
+
 static cod_native_status check_declarations(const char *source, cod_booter_diagnostic_sink *diagnostic,
-                                            compiler_status *status) {
+                                            graph_limits limits, compiler_status *status) {
     const cod_booter_path_owner root = {source, strlen(source), COD_BOOTER_PATH_LAUNCHER};
     const cod_native_loan argument_owner = {&root, (uint64_t)(uintptr_t)&root};
     cod_native_loan destination;
     const cod_native_Path_borrow input = {(uint64_t)(uintptr_t)source, argument_owner.owner};
     const cod_native_DiagnosticDestination_borrow record = diagnostic_record(diagnostic, &destination);
-    return cod_native_check_cli_entry(&input, &record, &argument_owner, &destination, status);
+    return cod_native_check_cli_entry(&input, &record, limits.graph_capacity, limits.string_limit, &argument_owner, &destination, status);
 }
 
 static cod_native_status generate_providers(const char *source, const char *directory, cod_booter_diagnostic_sink *diagnostic,
-                                           compiler_status *status) {
+                                           graph_limits limits, compiler_status *status) {
     const cod_booter_path_owner root = {source, strlen(source), COD_BOOTER_PATH_LAUNCHER};
     const cod_booter_path_owner output = {directory, strlen(directory), COD_BOOTER_PATH_LAUNCHER};
     const cod_native_loan input_owner = {&root, (uint64_t)(uintptr_t)&root};
@@ -653,11 +658,12 @@ static cod_native_status generate_providers(const char *source, const char *dire
     const cod_native_Path_borrow input = {(uint64_t)(uintptr_t)source, input_owner.owner};
     const cod_native_Path_borrow target = {(uint64_t)(uintptr_t)directory, output_owner.owner};
     const cod_native_DiagnosticDestination_borrow record = diagnostic_record(diagnostic, &destination);
-    return cod_native_providers_cli_entry(&input, &target, &record, &input_owner, &output_owner, &destination, status);
+    return cod_native_providers_cli_entry(&input, &target, &record, limits.graph_capacity, limits.string_limit,
+                                          &input_owner, &output_owner, &destination, status);
 }
 
 static cod_native_status compile(const char *source, const char *object, cod_booter_diagnostic_sink *diagnostic,
-                                 compiler_status *status) {
+                                 graph_limits limits, compiler_status *status) {
     const cod_booter_path_owner root = {source, strlen(source), COD_BOOTER_PATH_LAUNCHER};
     const cod_native_loan argument_owner = {&root, (uint64_t)(uintptr_t)&root};
     cod_native_loan destination;
@@ -665,20 +671,39 @@ static cod_native_status compile(const char *source, const char *object, cod_boo
     const size_t output_size = strlen(object);
     const cod_native_text output = {(const uint8_t *)object, output_size, output_size + 1};
     const cod_native_DiagnosticDestination_borrow record = diagnostic_record(diagnostic, &destination);
-    return cod_native_compile_cli_entry(&input, &output, &record, &argument_owner, &destination, status);
+    return cod_native_compile_cli_entry(&input, &output, &record, limits.graph_capacity, limits.string_limit,
+                                        &argument_owner, &destination, status);
 }
 
-static bool parse_finding_limit(const char *digits, uint64_t *limit) {
+typedef enum { exact, graph_bytes, string_entries } limit_scale;
+
+static bool parse_limit(const char *digits, limit_scale scale, uint64_t ceiling, uint64_t *limit) {
     uint64_t parsed = 0;
-    if (!*digits) return false;
-    for (; *digits; ++digits) {
-        if (*digits < '0' || *digits > '9') return false;
-        const uint64_t digit = (uint64_t)(*digits - '0');
-        if (parsed > (UINT64_MAX - digit) / 10) return false;
+    while (*digits >= '0' && *digits <= '9') {
+        const uint64_t digit = (uint64_t)(*digits++ - '0');
+        if (parsed > (ceiling - digit) / 10) return false;
         parsed = parsed * 10 + digit;
     }
     if (!parsed) return false;
-    *limit = parsed;
+    uint64_t multiplier = 1;
+    if (*digits) {
+        if (scale == exact || digits[1]) return false;
+        switch (*digits) {
+        case 'k': case 'K': multiplier = scale == graph_bytes ? 1024 : 1000; break;
+        case 'm': case 'M': multiplier = scale == graph_bytes ? UINT64_C(1048576) : 1000000; break;
+        case 'g': case 'G':
+            if (scale != graph_bytes) return false;
+            multiplier = UINT64_C(1073741824);
+            break;
+        case 'b': case 'B':
+            if (scale != string_entries) return false;
+            multiplier = 1000000000;
+            break;
+        default: return false;
+        }
+    }
+    if (parsed > ceiling / multiplier) return false;
+    *limit = parsed * multiplier;
     return true;
 }
 
@@ -686,10 +711,23 @@ int main(int argc, char **argv) {
     const char *arguments[3];
     size_t count = 0;
     uint64_t limit = 0;
+    graph_limits limits = {0};
     for (int index = 1; index < argc; ++index) {
         if (strcmp(argv[index], "--max-diagnostics") == 0) {
-            if (limit || ++index >= argc || !parse_finding_limit(argv[index], &limit)) {
+            if (limit || ++index >= argc || !parse_limit(argv[index], exact, UINT64_MAX, &limit)) {
                 fputs("cod-booter: --max-diagnostics requires one positive integer\n", stderr);
+                return 64;
+            }
+        } else if (strcmp(argv[index], "--graph-capacity") == 0) {
+            if (limits.graph_capacity || ++index >= argc ||
+                !parse_limit(argv[index], graph_bytes, PTRDIFF_MAX, &limits.graph_capacity)) {
+                fputs("cod-booter: --graph-capacity requires one positive byte count with optional K, M or G\n", stderr);
+                return 64;
+            }
+        } else if (strcmp(argv[index], "--string-table-cap") == 0) {
+            if (limits.string_limit || ++index >= argc ||
+                !parse_limit(argv[index], string_entries, UINT64_MAX, &limits.string_limit)) {
+                fputs("cod-booter: --string-table-cap requires one positive entry count with optional K, M or B\n", stderr);
                 return 64;
             }
         } else {
@@ -702,11 +740,14 @@ int main(int argc, char **argv) {
     }
     const bool providers = count && strcmp(arguments[0], "--emit-c-provider") == 0;
     if (count != (providers ? 3u : 2u)) {
-        fputs("usage: cod-booter [--max-diagnostics N] SOURCE OUTPUT\n"
-              "       cod-booter [--max-diagnostics N] --check-declarations SOURCE\n"
-              "       cod-booter [--max-diagnostics N] --emit-c-provider SOURCE DIRECTORY\n", stderr);
+        fputs("usage: cod-booter [OPTIONS] SOURCE OUTPUT\n"
+              "       cod-booter [OPTIONS] --check-declarations SOURCE\n"
+              "       cod-booter [OPTIONS] --emit-c-provider SOURCE DIRECTORY\n"
+              "options: --max-diagnostics N, --graph-capacity N, --string-table-cap N\n", stderr);
         return 64;
     }
+    if (!limits.graph_capacity) limits.graph_capacity = UINT64_C(2147483648);
+    if (!limits.string_limit) limits.string_limit = UINT64_C(1000000);
     cod_booter_diagnostic_sink diagnostic = {.finding_limit = limit};
     compiler_status status = 0;
     if (providers) {
@@ -714,11 +755,11 @@ int main(int argc, char **argv) {
             fputs("cod-booter: native LLVM target unavailable\n", stderr);
             return 70;
         }
-        const cod_native_status result = generate_providers(arguments[1], arguments[2], &diagnostic, &status);
+        const cod_native_status result = generate_providers(arguments[1], arguments[2], &diagnostic, limits, &status);
         return finish_command(arguments[1], result, status, &diagnostic);
     }
     if (strcmp(arguments[0], "--check-declarations") == 0) {
-        const cod_native_status result = check_declarations(arguments[1], &diagnostic, &status);
+        const cod_native_status result = check_declarations(arguments[1], &diagnostic, limits, &status);
         return finish_command(arguments[1], result, status, &diagnostic);
     }
     if (LLVMInitializeNativeTarget() || LLVMInitializeNativeAsmPrinter()) {
@@ -726,6 +767,6 @@ int main(int argc, char **argv) {
         return 70;
     }
 
-    const cod_native_status result = compile(arguments[0], arguments[1], &diagnostic, &status);
+    const cod_native_status result = compile(arguments[0], arguments[1], &diagnostic, limits, &status);
     return finish_command(arguments[0], result, status, &diagnostic);
 }

@@ -1,11 +1,12 @@
 using "./SourceStorage.cod" SourceBytes;
 using "./NativeSource.cod" { PathOwner, PathNotReadyException, path_key };
-using "./CompilerStatus.cod" CompilerStatus { Complete, Rejected, OpenFailed };
+using "./CompilerStatus.cod" CompilerStatus { Complete, Rejected, OpenFailed, ScratchFailed };
 using "./NativeModuleInputs.cod" {
     DirectorySnapshot, DirectoryStorageException, probe_directory, read_directory,
     directory_name_count, directory_name_size, select_directory_name, use_directory_name,
 };
 using "./PackageInputs.cod" { PackageSourceRoot, PackageSourceRoots };
+using "./StringTable.cod" { StringTable, StringSpan, intern_string, no_string, string_span };
 using "std:text-storage" utf8_byte;
 
 func parent_path_end(path:const SourceBytes in P, past:UInt64) -> UInt64 where {const owner P} {
@@ -47,60 +48,58 @@ func copy_directory_name(name:const SourceBytes in N, count:UInt64, output:Sourc
 }
 
 proc load_directory_roots(marker:const SourceBytes in M, marker_past:UInt64, project_past:UInt64,
-    ref var roots:PackageSourceRoots in G, ref var bytes:SourceBytes in G,
-    published_rows:UInt64 in G, published_bytes:UInt64 in G, os_error:UInt64 in E)
+    strings:StringTable in G, ref var roots:PackageSourceRoots in G,
+    published_rows:UInt64 in G, os_error:UInt64 in E)
     -> CompilerStatus throws DirectoryStorageException where {const owner M, owner G, owner E} {
     own handle snapshot:DirectorySnapshot <- make own handle DirectorySnapshot();
     os_error <- read_directory(snapshot, marker, marker_past);
     if (os_error != 0:UInt64) return OpenFailed;
     val count <- directory_name_count(snapshot);
-    if (count == 18446744073709551615:UInt64) return Rejected;
-    if (marker_past == 18446744073709551615:UInt64) return Rejected;
+    if (count == 18446744073709551615:UInt64 || marker_past == 18446744073709551615:UInt64) return Rejected;
     val prefix <- marker_past + 1:UInt64;
     val limit <- 18446744073709551615:UInt64 - prefix;
+    val capacity <- prefix;
     val length <- 0:UInt64;
-    val total <- project_past;
     for (index in 0:UInt64 .. count) {
         length <- directory_name_size(snapshot, index);
-        if (total > limit || length == 0:UInt64 || length > limit - total) return Rejected;
-        (total <- total + prefix + length):void
+        if (length == 0:UInt64 || length > limit) return Rejected;
+        if (prefix + length > capacity) { (capacity <- prefix + length):void }
     };
     ref next_roots = make PackageSourceRoots(count + 1:UInt64, make PackageSourceRoot {
         path_first <- 0:UInt64; path_past <- 0:UInt64
     }) in G;
-    ref next_bytes = make SourceBytes(total, 0:UInt8) in G;
-    if (!copy_path(marker, project_past, next_bytes, 0:UInt64)) return Rejected;
-    next_roots[0:UInt64].path_past <- project_past;
-    val used <- project_past;
-    val name_start <- 0:UInt64;
+    ref span = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
+    val id <- intern_string(strings, marker, 0:UInt64, project_past);
+    if (id == no_string() || !string_span(strings, id, span)) return ScratchFailed;
+    next_roots[0:UInt64].path_first <- span.first;
+    next_roots[0:UInt64].path_past <- span.past;
+
+    ref path = make SourceBytes(capacity, 0:UInt8);
+    if (!copy_path(marker, marker_past, path, 0:UInt64)) return Rejected;
+    path[marker_past] <- 47:UInt8;
     val copied <- Complete;
     for (index in 0:UInt64 .. count) {
         length <- directory_name_size(snapshot, index);
-        if (used > total || prefix > total - used || length > total - used - prefix ||
-            !copy_path(marker, marker_past, next_bytes, used)) return Rejected;
-        next_bytes[used + marker_past] <- 47:UInt8;
-        name_start <- used + prefix;
+        if (length > capacity - prefix) return Rejected;
         os_error <- select_directory_name(snapshot, index);
         if (os_error != 0:UInt64) return OpenFailed;
         copied <- use_directory_name(snapshot) (name) => {
-            continue copy_directory_name(name, length, next_bytes, name_start)
+            continue copy_directory_name(name, length, path, prefix)
         };
         if (copied != Complete) return copied;
-        next_roots[index + 1:UInt64].path_first <- used;
-        used <- name_start + length;
-        (next_roots[index + 1:UInt64].path_past <- used):void
+        id <- intern_string(strings, path, 0:UInt64, prefix + length);
+        if (id == no_string() || !string_span(strings, id, span)) return ScratchFailed;
+        next_roots[index + 1:UInt64].path_first <- span.first;
+        (next_roots[index + 1:UInt64].path_past <- span.past):void
     };
-    if (used != total) return Rejected;
     roots = next_roots;
-    bytes = next_bytes;
     published_rows <- count + 1:UInt64;
-    published_bytes <- used;
     return Complete
 }
 
 export proc load_package_inputs(
-    handle entry:PathOwner in A, ref var roots:PackageSourceRoots in G,
-    ref var bytes:SourceBytes in G, published_rows:UInt64 in G, published_bytes:UInt64 in G,
+    handle entry:PathOwner in A, strings:StringTable in G, ref var roots:PackageSourceRoots in G,
+    published_rows:UInt64 in G,
     os_error:UInt64 in E) -> CompilerStatus throws DirectoryStorageException
     where {const owner A, owner G, owner E} {
     val size <- 0:UInt64;
@@ -126,13 +125,11 @@ export proc load_package_inputs(
             marker_past <- prepare_marker(path, project_past, marker);
             if (marker_past == 0:UInt64) return Rejected;
             os_error <- probe_directory(marker, marker_past);
-            if (os_error == 0:UInt64) return load_directory_roots(marker, marker_past, project_past, roots, bytes,
-                published_rows, published_bytes, os_error);
+            if (os_error == 0:UInt64) return load_directory_roots(marker, marker_past, project_past, strings, roots, published_rows, os_error);
             if (os_error != 18446744073709551615:UInt64) return OpenFailed;
             if (project_past == 1:UInt64) {
                 os_error <- 0:UInt64;
                 published_rows <- 0:UInt64;
-                published_bytes <- 0:UInt64;
                 return Complete
             };
             (project_past <- parent_path_end(path, project_past)):void

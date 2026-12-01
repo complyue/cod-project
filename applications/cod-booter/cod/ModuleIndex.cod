@@ -65,10 +65,6 @@ export data KeyLookup { id:VisitId, canonical:StringId, first:UInt64, past:UInt6
 
 export func no_visit() -> VisitId { return 18446744073709551615:VisitId }
 
-export data SourceBytePool {
-    ref spare:SourceBytes,
-}
-
 export func growth_capacity(current:UInt64, required:UInt64) -> UInt64 {
     if (current <= 9223372036854775807:UInt64 && current * 2:UInt64 >= required) return current * 2:UInt64;
     return required;
@@ -81,26 +77,6 @@ export proc reserve_visits(ref var visits:Visits in G, used:UInt64, required:UIn
     for (id in 0:UInt64 .. used) { replacement[id] <- visits[id]; };
     visits = replacement;
     return;
-}
-
-export proc reserve_keys(pool:SourceBytePool in G, ref var keys:SourceBytes in G,
-                         used:UInt64, required:UInt64) -> void where {owner G} {
-    val current <- intrinsic (len)(keys);
-    if (required <= current) return;
-    ref previous = keys;
-    val capacity <- growth_capacity(current, required);
-    ref replacement = pool.spare;
-    # A zero-length spare is never selected for growth.
-    const val reused <- intrinsic (len)(replacement) == capacity;
-    if (!reused) {
-        (replacement = make SourceBytes(capacity, 0:UInt8) in G):void;
-    };
-    for (i in 0:UInt64 .. used) { replacement[i] <- previous[i]; };
-    if (reused) {
-        for (i in used .. capacity) { replacement[i] <- 0:UInt8; };
-    };
-    keys = replacement;
-    (pool.spare = previous):void;
 }
 
 export proc lookup_path(handle path:PathOwner in P, strings:const StringTable in G, paths:const PathIndex in G,
@@ -159,8 +135,7 @@ proc associate_path(key:const SourceBytes in P, entry_allowed:bool, strings:Stri
 }
 
 export proc insert_visit(handle path:PathOwner in P, entry_allowed:bool, strings:StringTable in G, paths:PathIndex in G,
-                         ref var visits:Visits in G, ref var keys:SourceBytes in G, used:UInt64 in G,
-                         key_used:UInt64 in G, next_revision:UInt64 in G, result:KeyLookup in R)
+                         ref var visits:Visits in G, used:UInt64 in G, next_revision:UInt64 in G, result:KeyLookup in R)
     -> CompilerStatus throws PathNotReadyException where {const owner P, owner G, owner R} {
     val limit <- 18446744073709551615:UInt64;
     if (used >= limit - 1:UInt64 || next_revision == limit) return ScratchFailed;
@@ -173,8 +148,6 @@ export proc insert_visit(handle path:PathOwner in P, entry_allowed:bool, strings
     };
     if (added != Complete) return added;
     mark_visiting(visits, id, result.first, result.past, next_revision);
-    keys = strings.bytes;
-    key_used <- strings.used;
     next_revision <- next_revision + 1:UInt64;
     used <- id + 1:UInt64;
     return Complete;

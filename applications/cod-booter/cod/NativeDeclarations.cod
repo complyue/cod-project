@@ -6898,7 +6898,7 @@ func source_handle_signature(
     val has_readonly_array <- false;
     val has_product_output <- false;
     val has_string <- false;
-    val only_loans <- true;
+    val readonly_loans_and_scalars <- true;
     ref element = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     val parameter_kind <- 0:UInt8;
     val owner_kind <- ReadonlyOwnerConstraint;
@@ -6908,7 +6908,7 @@ func source_handle_signature(
         if (parameter == no_node()) {
             if (!array_procedure) return if (has_handle) { (SourceHandle:SourceHandleProfile) } else { (NoSourceHandle:SourceHandleProfile) };
             if (!has_array) return (NoSourceHandle:SourceHandleProfile);
-            if (kind == enum_type() && has_handle && !has_record && only_loans) {
+            if (kind == enum_type() && has_handle && !has_record && readonly_loans_and_scalars) {
                 return if (has_string) { SourceTextLoanProcedure:SourceHandleProfile }
                     else { SourceLoanProcedure:SourceHandleProfile }
             };
@@ -6956,7 +6956,8 @@ func source_handle_signature(
                         (has_string <- true):void
                     } else {
                         if (target_kind != array_type() && imported != array_export()) return (NoSourceHandle:SourceHandleProfile);
-                        only_loans <- only_loans && binding.readonly && owner_kind == ReadonlyOwnerConstraint;
+                        readonly_loans_and_scalars <- readonly_loans_and_scalars &&
+                            binding.readonly && owner_kind == ReadonlyOwnerConstraint;
                         if (sum_value && (!binding.readonly || owner_kind != ReadonlyOwnerConstraint))
                             return (NoSourceHandle:SourceHandleProfile);
                         if (!binding.readonly && owner_kind != WritableOwnerConstraint) return (NoSourceHandle:SourceHandleProfile);
@@ -6977,12 +6978,12 @@ func source_handle_signature(
                     }
                 }
             } else {
-                only_loans <- false;
                 parameter_kind <- native_value_kind(names, selected, binding.target_type);
                 if ((formal.mode != ValueFormal && formal.mode != ExplicitValueFormal) ||
                     binding.owner_name != no_node() ||
                     (!source_call_scalar(parameter_kind) && (sum_value || !array_procedure || parameter_kind != enum_type())))
-                    return (NoSourceHandle:SourceHandleProfile)
+                    return (NoSourceHandle:SourceHandleProfile);
+                (readonly_loans_and_scalars <- readonly_loans_and_scalars && source_call_scalar(parameter_kind)):void
             }
         };
         parameter <- work[parameter].next
