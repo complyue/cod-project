@@ -249,7 +249,7 @@ export data ObjectPrefixes {
 }
 
 export data ObjectExportSite {
-    row:UInt64,
+    row:ExportRow,
     publisher:UInt64,
     defining_module:UInt64,
     declaration:UInt64,
@@ -307,10 +307,10 @@ export func incoming_callable_context(visits:const Visits in G, exports:const Mo
         limits.visits > intrinsic (len)(visits) || site.row >= limits.exports ||
         limits.exports > intrinsic (len)(exports) || site.defining_module == 0:UInt64 ||
         site.defining_module > limits.visits || site.declaration == no_node()) return no_node();
-    if (exports[site.row:ExportRow].publishing_module != site.publisher ||
-        exports[site.row:ExportRow].origin_module != site.defining_module ||
-        exports[site.row:ExportRow].identity != site.declaration || exports[site.row:ExportRow].kind != callable_export() ||
-        exports[site.row:ExportRow].shape != ordinary_callable_shape()) return no_node();
+    if (exports[site.row].publishing_module != site.publisher ||
+        exports[site.row].origin_module != site.defining_module ||
+        exports[site.row].identity != site.declaration || exports[site.row].kind != callable_export() ||
+        exports[site.row].shape != ordinary_callable_shape()) return no_node();
     return case visits[site.publisher - 1:UInt64] of {
         Checked {
             val export_first <- exports_first, val export_past <- exports_past,
@@ -417,7 +417,7 @@ export func prepare_object_callables(source:const SourceBytes in S, catalog:cons
     if (selected_used > intrinsic (len)(selections) || selected_used > intrinsic (len)(proof) ||
         module == 0:UInt64 || module > limits.visits || used > intrinsic (len)(work)) return false;
     ref view = make ObjectExportSite {
-        row <- no_node(); publisher <- 0:UInt64; defining_module <- 0:UInt64; declaration <- no_node()
+        row <- (no_node()):ExportRow; publisher <- 0:UInt64; defining_module <- 0:UInt64; declaration <- no_node()
     };
     for (row in 0:UInt64 .. selected_used) {
         case selections[row] of {
@@ -461,7 +461,7 @@ export func prepare_object_callables(source:const SourceBytes in S, catalog:cons
 }
 
 func publish_callable_view(proof:const CallableUseProofs in P, use:UInt64, revision:UInt64,
-    interfaces:ModuleInterfaces in F, header:UInt64, public_row:UInt64, publisher:UInt64,
+    interfaces:ModuleInterfaces in F, header:UInt64, public_row:ExportRow, publisher:UInt64,
     defining_module:UInt64, declaration:UInt64) -> bool where {const owner P, owner F} {
     if (use >= intrinsic (len)(proof)) return false;
     case proof[use] of {
@@ -490,7 +490,7 @@ export func publish_callable_views(exports:const ModuleExports in E, uses:const 
         if (exports[at:ExportRow].kind == callable_export() && exports[at:ExportRow].shape == ordinary_callable_shape() &&
             exports[at:ExportRow].origin_module != publisher) {
             if (next >= intrinsic (len)(interfaces) ||
-                !publish_callable_view(proof, uses[at], revision, interfaces, next, export_base + at, publisher,
+                !publish_callable_view(proof, uses[at], revision, interfaces, next, (export_base + at):ExportRow, publisher,
                     exports[at:ExportRow].origin_module, exports[at:ExportRow].identity)) return no_node();
             (next <- next + 1:UInt64):void
         }

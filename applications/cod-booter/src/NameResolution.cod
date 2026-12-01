@@ -1,5 +1,5 @@
 using "./ParserStorage.cod" { integer_type_first, integer_type_past };
-using "./ModuleExportStorage.cod" { checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord }, SourceWriter { AggregateWriter } };
+using "./ModuleExportStorage.cod" { ExportRow, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord }, SourceWriter { AggregateWriter } };
 using "./ParserStorage.cod" ResourceNature { OrdinaryResource };
 using "./SourceStorage.cod" SourceBytes;
 using "./SourceAccess.cod" { len, same_bytes };
@@ -4211,7 +4211,7 @@ func resolve_plain_product(source:const SourceBytes in S, nodes:const ExprNodes 
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
     ref projected = make SelectedExport {
-        checked_resource <- no_node(); selection_site <- no_node(); selection_public_row <- no_node();
+        checked_resource <- no_node(); selection_site <- no_node(); selection_public_row <- (no_node()):ExportRow;
         dependency_module <- 0:UInt64; identity <- 0:UInt64; kind <- 0:UInt8; checked <- 0:UInt8;
         origin_module <- 0:UInt64; owner_module <- 0:UInt64; owner_identity <- 0:UInt64; shape <- 0:UInt8;
         enum_head <- no_node(); enum_code <- 0:UInt64;
@@ -4587,7 +4587,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
     };
     ref candidate = make SelectedExport {
         dependency_module <- 0:UInt64; origin_module <- 0:UInt64; identity <- no_node();
-        checked_resource <- no_node(); selection_site <- no_node(); selection_public_row <- no_node();
+        checked_resource <- no_node(); selection_site <- no_node(); selection_public_row <- (no_node()):ExportRow;
         kind <- 0:UInt8; checked <- 0:UInt8; shape <- 0:UInt8; owner_module <- 0:UInt64; owner_identity <- no_node();
         enum_head <- no_node(); enum_code <- 0:UInt64; sum_head <- no_node();
         constructor_selection <- no_node(); constructor_row <- no_node();

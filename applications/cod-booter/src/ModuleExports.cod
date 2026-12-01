@@ -48,7 +48,7 @@ export data CheckedSelection =
         default_member_past:UInt64,
         local:SelectionSpelling,
         published:SelectionSpelling,
-        public_row:UInt64,
+        public_row:ExportRow,
         export_kind:UInt8,
         checked:UInt8,
         publishing_module:UInt64,
@@ -235,7 +235,7 @@ export data SelectedExport {
     dependency_module:UInt64,
     checked_resource:UInt64,
     selection_site:UInt64,
-    selection_public_row:UInt64,
+    selection_public_row:ExportRow,
     identity:UInt64,
     kind:UInt8,
     checked:UInt8,
@@ -374,7 +374,7 @@ func valid_graph_public_row(
 
 func selected_bulk_row(defaults:const DefaultExportRefs in G, view:PublicView, at:UInt64)
     -> UInt64 where {const owner G} {
-    if (view == DefaultPublic) return defaults[at].public_row;
+    if (view == DefaultPublic) return defaults[at].public_row:UInt64;
     return at
 }
 
@@ -414,7 +414,7 @@ func stage_selection(
         revision <- revision; site <- site; mode <- mode; nature <- nature;
         members <- members; local <- local; published <- published;
         default_member_first <- member_first; default_member_past <- member_past;
-        public_row <- if (exports[row:ExportRow].publishing_module == 0:UInt64) { no_node() } else { row };
+        public_row <- if (exports[row:ExportRow].publishing_module == 0:UInt64) { (no_node()):ExportRow } else { row:ExportRow };
         export_kind <- exports[row:ExportRow].kind; checked <- exports[row:ExportRow].checked;
         publishing_module <- exports[row:ExportRow].publishing_module;
         defining_module <- exports[row:ExportRow].origin_module;
@@ -530,7 +530,7 @@ func clear_selection(selected:SelectedExports in R, at:UInt64) -> void
     where {owner R} {
     selected[at].checked_resource <- no_node();
     selected[at].selection_site <- no_node();
-    selected[at].selection_public_row <- no_node();
+    selected[at].selection_public_row <- (no_node()):ExportRow;
     selected[at].identity <- 0:UInt64;
     selected[at].kind <- 0:UInt8;
     selected[at].checked <- 0:UInt8;

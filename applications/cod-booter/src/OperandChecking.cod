@@ -3653,8 +3653,8 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
                 return unproved_nonnull_borrow();
             diagnostic <- check_argument_operand(nodes, facts, argument, expected,
                 links[argument].imported_reception,
-                if (expected == scalar_enum()) { (links[argument].imported_type_identity) } else { 0:UInt64 },
-                if (expected == scalar_enum()) { (links[argument].imported_type_module) } else { 0:UInt64 },
+                if (expected == scalar_enum() || brand_type(expected)) { (links[argument].imported_type_identity) } else { 0:UInt64 },
+                if (expected == scalar_enum() || brand_type(expected)) { (links[argument].imported_type_module) } else { 0:UInt64 },
                 links[argument].imported_target_readonly, used, revision);
             if (diagnostic != 0:UInt8) return diagnostic
         };
@@ -3770,7 +3770,7 @@ func bind_imported_call(nodes:const ExprNodes in N, links:NameWork in L, contrac
         links[argument].imported_passes_owner <- if (slot_signature && role == index && contracts[row].source_allocates) {
             owner_requirement_code((ManagedAllocator:OwnerRequirement))
         } else { (contracts[row].native_passes_owner) };
-        if (handles || array_loan || product_loan || sum_loan || builder_loan ||
+        if (handles || array_loan || product_loan || sum_loan || builder_loan || brand_type(kind) ||
             (source_declared_signature && kind == enum_type()) ||
             (!source_handles && !source_declared_signature &&
                 (kind == scalar_enum() || nominal_source_loan(kind) || kind == source_builder_loan()))) {
@@ -3853,9 +3853,19 @@ func published_enum_domain(contracts:const ModuleInterfaces in I, published:UInt
     return header != no_node() && contracts[header].interface_kind == enum_type()
 }
 
-# The ordinary call ABI copies one scalar word. A published enum word also
-# carries a canonical domain. A ref/ptr word has a different contract.
-func valid_ordinary_enum_rows(contracts:const ModuleInterfaces in I, published:UInt64,
+func published_brand_domain(contracts:const ModuleInterfaces in I, published:UInt64, row:UInt64) -> bool
+    where {const owner I} {
+    if (!has_nominal_identity(contracts[row])) return false;
+    val head <- find_interface(contracts, published, contracts[row].type_module, contracts[row].type_identity);
+    if (head == no_node() || contracts[head].interface_kind != contracts[row].value_kind ||
+        contracts[head].entry_count != 0:UInt64) return false;
+    val backing <- contracts[head].element_kind;
+    return backing == builtin_u8() || backing == builtin_u32() || backing == builtin_u64()
+}
+
+# The ordinary call ABI copies one scalar word. A nominal value also carries
+# its canonical domain. A ref/ptr word has a different contract.
+func valid_ordinary_nominal_rows(contracts:const ModuleInterfaces in I, published:UInt64,
                               header:UInt64) -> bool where {const owner I} {
     if (contracts[header].result_kind == scalar_enum() &&
         (contracts[header].owner_role != no_node() || !published_enum_domain(contracts, published, header)))
@@ -3865,6 +3875,12 @@ func valid_ordinary_enum_rows(contracts:const ModuleInterfaces in I, published:U
             (contracts[row].interface_kind != 0:UInt8 || contracts[row].native_reception != local_place() ||
              contracts[row].owner_role != no_node() || contracts[row].owner_readonly != 0:UInt8 ||
              contracts[row].native_passes_owner != 0:UInt8 || !published_enum_domain(contracts, published, row)))
+            return false;
+        if (brand_type(contracts[row].value_kind) &&
+            (contracts[row].interface_kind != 0:UInt8 || contracts[row].entry_count != 0:UInt64 ||
+             contracts[row].native_reception != local_place() || contracts[row].owner_role != no_node() ||
+             contracts[row].owner_readonly != 0:UInt8 || contracts[row].native_passes_owner != 0:UInt8 ||
+             !published_brand_domain(contracts, published, row)))
             return false;
     };
     return true
@@ -3973,6 +3989,9 @@ func checked_source_scalar_parameter(contracts:const ModuleInterfaces in I, publ
     if (kind == enum_type())
         return source_scalar_value_row(contracts[row], kind) && !contracts[row].source_allocates &&
             published_enum_domain(contracts, published, row);
+    if (brand_type(kind))
+        return source_scalar_value_row(contracts[row], kind) && !contracts[row].source_allocates &&
+            published_brand_domain(contracts, published, row);
     return source_call_scalar(kind) && source_aggregate_formal(contracts, row, kind, no_node(), 0:UInt8)
 }
 
@@ -5294,7 +5313,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
     } else {
         if (source_only && !handles && !array_read && !checked_source_call(contracts, interface_count, header))
             return operand_problem(report, at, unsupported_imported_call());
-        if (!handles && !array_read && !valid_ordinary_enum_rows(contracts, interface_count, header))
+        if (!handles && !array_read && !valid_ordinary_nominal_rows(contracts, interface_count, header))
             return operand_problem(report, at, unsupported_imported_call());
         if (!bind_imported_call(nodes, links, contracts, at, header, call.arguments, used,
             revision, handles, array_read))
@@ -5855,7 +5874,9 @@ func publish_callable_parameter(nodes:const ExprNodes in N, links:const NameWork
     row.native_reception <- facts[formal].reception;
     row.target_readonly <- facts[formal].target_readonly;
     if (row.native_reception == local_place()) {
-        if (row.value_kind == scalar_enum()) { publish_nominal_identity(facts, formal, module_id, row) };
+        if (row.value_kind == scalar_enum() || brand_type(row.value_kind)) {
+            publish_nominal_identity(facts, formal, module_id, row)
+        };
         return
     };
     val binder <- facts[formal].owner;

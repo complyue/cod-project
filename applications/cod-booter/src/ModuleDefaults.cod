@@ -18,7 +18,7 @@ using "./ParserStorage.cod" {
 };
 
 export data StagedDefaultExport {
-    local_row:UInt64,
+    local_row:ExportRow,
     nature:ResourceNature,
     members:DefaultMemberRange,
 }
@@ -98,7 +98,7 @@ func stage_default(
             defaults[at].members.past_ordinal == members.past_ordinal) return true
     };
     if (next >= intrinsic (len)(defaults)) return false;
-    defaults[next].local_row <- row;
+    defaults[next].local_row <- row:ExportRow;
     defaults[next].nature <- nature;
     defaults[next].members.first_ordinal <- members.first_ordinal;
     defaults[next].members.past_ordinal <- members.past_ordinal;
@@ -306,7 +306,7 @@ export proc reserve_defaults(ref var defaults:DefaultExportRefs in G, used:UInt6
     val current <- intrinsic (len)(defaults);
     if (required <= current) return;
     ref replacement = make DefaultExportRefs(growth_capacity(current, required), make DefaultExportRef {
-        public_row <- no_node(); nature <- OrdinaryResource;
+        public_row <- (no_node()):ExportRow; nature <- OrdinaryResource;
         members <- make DefaultMemberRange {
             first_ordinal <- 0:UInt64; past_ordinal <- 0:UInt64; first_byte <- 0:UInt64; past_byte <- 0:UInt64
         }
@@ -325,12 +325,12 @@ export func copy_module_defaults(
         export_past - export_first > intrinsic (len)(staged_exports) ||
         first > past || past > intrinsic (len)(defaults) || past - first != count ||
         count > intrinsic (len)(staged)) return false;
-    val row <- no_node();
+    val row <- (no_node()):ExportRow;
     for (offset in 0:UInt64 .. count) {
         row <- staged[offset].local_row;
-        if (row >= export_past - export_first || staged_exports[row:ExportRow].publishing_module != module ||
-            !matches_export_nature(staged_exports, row, staged[offset].nature)) return false;
-        defaults[first + offset].public_row <- export_first + row;
+        if (row >= export_past - export_first || staged_exports[row].publishing_module != module ||
+            !matches_export_nature(staged_exports, row:UInt64, staged[offset].nature)) return false;
+        defaults[first + offset].public_row <- row + export_first;
         defaults[first + offset].nature <- staged[offset].nature;
         defaults[first + offset].members.first_ordinal <- staged[offset].members.first_ordinal;
         defaults[first + offset].members.past_ordinal <- staged[offset].members.past_ordinal;

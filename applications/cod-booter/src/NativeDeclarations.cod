@@ -950,7 +950,11 @@ func describe_parameter(nodes:const ExprNodes in N, names:const NameBindings in 
         (row.owner_readonly <- if (const_role) { 1:UInt8 } else { 0:UInt8 }):void;
     } else {
         row.value_kind <- native_value_kind(names, selected, marker);
-        if (row.value_kind == enum_type()) {
+        if (fixed_values) {
+            val brand <- selected_brand_kind(names, selected, marker);
+            if (brand != 0:UInt8) { (row.value_kind <- brand):void }
+        };
+        if (row.value_kind == enum_type() || (fixed_values && brand_type(row.value_kind))) {
             row.type_module <- type_module(names, selected, marker, current_module);
             (row.type_identity <- type_identity(names, selected, marker)):void;
         } else {};
@@ -3039,7 +3043,8 @@ func check_readonly_input_parameters(nodes:const ExprNodes in N, names:const Nam
         annotation <- independent_formal_type(nodes, formal, used, revision);
         parameter_kind <- if (annotation < used) { native_value_kind(names, selected, annotation) } else { 0:UInt8 };
         leading_array <- only_arrays && entry.previous == no_node();
-        if (leading_array || (!source_call_scalar(parameter_kind) && parameter_kind != enum_type())) {
+        if (leading_array || (!source_call_scalar(parameter_kind) && parameter_kind != enum_type() &&
+            (annotation >= used || selected_brand_kind(names, selected, annotation) == 0:UInt8))) {
             marker <- readonly_formal_marker(nodes, names, formal, role, used, revision);
             if (marker >= used) {
                 if (next_owner == result ||

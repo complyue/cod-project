@@ -1985,7 +1985,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         ref tokens = make Tokens(workspaces[0:UInt64].plan.source.token_count, make Token { kind <- 0:UInt8; first <- 0:UInt64; past <- 0:UInt64; delimiter <- make OrdinaryToken {}; });
         ref nodes = make ExprNodes(workspaces[0:UInt64].plan.source.syntax_capacity, make Vacant {});
         ref selected = make SelectedExports(capacity, make SelectedExport {
-            checked_resource <- no_node(); selection_site <- no_node(); selection_public_row <- no_node();
+            checked_resource <- no_node(); selection_site <- no_node(); selection_public_row <- (no_node()):ExportRow;
             dependency_module <- 0:UInt64; identity <- 0:UInt64; kind <- 0:UInt8; checked <- 0:UInt8;
             origin_module <- 0:UInt64; owner_module <- 0:UInt64; owner_identity <- 0:UInt64; shape <- 0:UInt8;
             enum_head <- no_node(); enum_code <- 0:UInt64;
@@ -2228,7 +2228,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         ref export_names = make StagedExportNames(publication_capacity,
             make SourceSpelling { span <- make SourceSpan { first <- 0:UInt64; past <- 0:UInt64 } });
         ref staged_defaults = make StagedDefaultExports(default_capacity, make StagedDefaultExport {
-            local_row <- no_node(); nature <- OrdinaryResource;
+            local_row <- (no_node()):ExportRow; nature <- OrdinaryResource;
             members <- make DefaultMemberRange {
                 first_ordinal <- 0:UInt64; past_ordinal <- 0:UInt64; first_byte <- 0:UInt64; past_byte <- 0:UInt64
             }

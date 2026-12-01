@@ -28,7 +28,7 @@ export data DefaultMemberRange {
     past_byte:UInt64,
 }
 export data DefaultExportRef {
-    public_row:UInt64,
+    public_row:ExportRow,
     nature:ResourceNature,
     members:DefaultMemberRange,
 }
@@ -59,7 +59,7 @@ export enum FamilyMembership:UInt8 { UnprovedMembership, PromiseOnly, FixedMetho
 export data CallableObjectView =
     NoCallableObjectView {} |
     PublishedObjectView {
-        public_row:UInt64,
+        public_row:ExportRow,
         publisher:UInt64,
         defining_module:UInt64,
         declaration:UInt64,
@@ -80,7 +80,7 @@ export data CallableUseProof =
     CheckedCallableUse {
         site:UInt64,
         revision:UInt64,
-        public_row:UInt64,
+        public_row:ExportRow,
         publisher:UInt64,
         defining_module:UInt64,
         declaration:UInt64,
@@ -102,7 +102,7 @@ export func checked_callable_context(proof:const CallableUseProofs in F, row:UIn
 }
 
 export func matches_object_call(proof:const CallableUseProofs in F, row:UInt64, revision:UInt64,
-    site:UInt64, public_row:UInt64, publisher:UInt64, module:UInt64, declaration:UInt64, native_function:UInt64)
+    site:UInt64, public_row:ExportRow, publisher:UInt64, module:UInt64, declaration:UInt64, native_function:UInt64)
     -> bool where {const owner F} {
     if (row >= intrinsic (len)(proof) || native_function == no_node()) return false;
     return case proof[row] of {

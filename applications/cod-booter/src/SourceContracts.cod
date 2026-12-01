@@ -609,7 +609,8 @@ func checked_function_operation(nodes:const ExprNodes in N, names:const NameBind
             AugmentedTransfer -> names[at].kind == 0:UInt8 &&
                 (facts[at].kind == scalar_u64() || facts[at].kind == never_result());
             ComparisonExpression -> true;
-            ArithmeticExpression -> checked_unsigned_arithmetic_kind(facts[at].kind) || facts[at].kind == never_result();
+            ArithmeticExpression -> checked_unsigned_arithmetic_kind(scalar_representation(facts, at)) ||
+                facts[at].kind == never_result();
             DiscardedExpression -> true;
             FieldSelection -> true;
             IndexSelection -> facts[at].checks_array_bounds || facts[at].kind == never_result();
@@ -841,7 +842,7 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
                 };
                 if (can_continue(sites, at)) {
                     if ((imported_effects && work[at].imported_numeric_fault) ||
-                        (checked_unsigned_arithmetic_kind(facts[at].kind) &&
+                        (checked_unsigned_arithmetic_kind(scalar_representation(facts, at)) &&
                          (case nodes[at] of {
                             Occupied { val syntax <- node, } -> case syntax.payload of {
                                 ArithmeticExpression -> true;
