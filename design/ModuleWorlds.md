@@ -1,8 +1,10 @@
 # Module worlds and flat TLS bindings
 
-Design revision: 106 · Recorded: 2026-12-01 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
+Design revision: 107 · Recorded: 2026-12-01 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
 
 ## Design authority
+
+Revision 107 corrects the [exit delegation example](#command-body-and-exit-handlers) under [D-15-ENTRY](DesignAuthorityRegistry.md#d-15-entry). Ordinary program code uses `behave @exit(ec)` and the replacement itself delegates with `perform @exit(ec)`. The r106 command body and explicit bottom result continue. [User clarification](../CHANGELOG.md#h-exit-delegation-spelling-20261201)
 
 Revision 106 records the selected [command body and exit handler](#command-body-and-exit-handlers) under [D-15-ENTRY](DesignAuthorityRegistry.md#d-15-entry). The entry prefix runs in the r105 startup order. Its standard exit symbol and scoped replacements use the explicit D-24 bottom result and ordinary D-10 procedure selection. [User decision](../CHANGELOG.md#h-bottom-result-and-exit-handler-20261201)
 
@@ -803,18 +805,19 @@ The selected `__main__.cod` runs its ordinary top-level code as the command body
 
 The hosted command supplies a standard symbolic procedure with contract `proc @exit(ec:Int32) -> ⊥`. A module that selects the symbol can invoke the current handler with `behave @exit(ec)` wherever a procedure call is permitted. The standard handler receives the requested status. An application may replace it with any implementation that satisfies the signature, including its [bottom result](CallableResultInference.md#the-bottom-result), and the usual effect and owner rules. A test may record the status and throw an unchecked exception to its harness. Reaching the statement following the call by normal return is impossible.
 
-For example, suppose the enclosing module has selected the runtime’s standard `proc @exit` family and defines an ordinary `record_status` procedure. Its command body can install a local replacement:
+Suppose the standard host handler is active. A command can record the requested status in a replacement and then delegate:
 
 ```cod
 effect @exit(ec:Int32) -> ⊥ {
     record_status(ec)
-    effect proc @exit
     perform @exit(ec)
 }
 behave @exit(-1)
 ```
 
-The last line invokes the replacement. Inside it, the name-only installation selects the **lexical** standard family. The `perform` then invokes that installation. Without the inner installation, under this `behave` call the replacement would still be current at `perform` and would re-enter itself. A bare `@exit(ec)` inside the same replacement also suffices when the author wants a direct call to the selected lexical standard family. [Lexical and dynamic invocation](SymbolicDynamicScope.md#lexical-selection-installation-and-invocation) · [Standard logging delegation](SymbolicDynamicScope.md#runtime-logging)
+Here `behave @exit(-1)` enters the active replacement. It records `-1` once. Its final `perform @exit(ec)` delivers that status to the host handler. These two source calls suffice for the example.
+
+With two nested replacements, the choice between delegating first to the displaced replacement and going directly to the host remains pending. The general [handler invocation rule](SymbolicDynamicScope.md#lexical-selection-installation-and-invocation) selects the current installation before replaying its captures. The single-replacement example establishes the required behavior for `@exit`; nested target selection and any generalization to other symbols need their own decision.
 
 The target of a host exit from a child `go`, host status encoding and disposition of competing exits or failures during shutdown are separate host-contract decisions.
 

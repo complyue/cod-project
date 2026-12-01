@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-01 — Exit delegation from a replacement handler
+
+<a id="h-exit-delegation-spelling-20261201"></a>
+**H-EXIT-DELEGATION-SPELLING-20261201.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) the project user clarified “replacement handler 最后 `perform @exit(...)` ，普通程序还是 `behave @exit(-1)`”. The [r106 example](https://github.com/complyue/cod-project/blob/08446fdd4aa4d0245fe349ce1130d2271ad2ed97/design/ModuleWorlds.md#command-body-and-exit-handlers) required the replacement author to reinstall the standard family. [D-15 r107](design/ModuleWorlds.md#command-body-and-exit-handlers) removes that step. With one replacement active over the host, the ordinary call enters the replacement once and its delegation delivers the requested status to the host. The D-24 bottom result and P-452–P-454 continue. Registry r1442→1443 records the nested-target question separately.
+
 ## 2026-12-01 — Bottom results and replaceable command exit handlers
 
 <a id="h-bottom-result-and-exit-handler-20261201"></a>
