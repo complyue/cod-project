@@ -1147,6 +1147,8 @@ The source profile admits ordered independent scalar offers with no declared cal
 
 A locally attached ordinary here body can use its supplier’s fixed borrowed native handle and readonly immutable text formals. The descriptor refers to those live slots in the supplying activation. A forwarded callback retains its own descriptor and control destinations.
 
+Here planning preserves the captured-use list for each outline through layout completion. Completion assigns a descriptor offset to every use and marks the occurrence that initializes each word. Repeated uses of an admitted scalar slot in one outline share its word. Lowering initializes those words in capture order, then installs the owner words after them. Each source use reads or writes its selected live slot in the supplying activation. [Capture planning](../cod/HereObjectPlan.cod)
+
 ### Supplying the output destination
 
 Keep the three typed command entries. Object emission receives its output `String`, provider publication receives a borrowed native directory `Path`, and declaration checking needs only the common inputs. A `GraphPurpose` chooses the traversal work. Each entry supplies its output behavior by a synchronous `here` body with direct lexical access to that entry’s real arguments.

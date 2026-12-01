@@ -36,12 +36,15 @@ export data HereObjectOperation =
     HereOperand { value:UInt64, descriptor:bool, } |
     HereOutline { body:UInt64, first_offer:UInt64, offers:UInt64, full_scope:bool, result:UInt8, } |
     HereWrappedLaunch { call:UInt64, } |
-    HereCaptureUse { place:UInt64, offset:UInt64, requires_binding:bool, indirect:bool, };
+    HereCaptureUse {
+        place:UInt64, offset:UInt64, requires_binding:bool, indirect:bool, initializes_word:bool,
+    };
 export data HereObjectSite {
     operation:HereObjectOperation,
     next:UInt64,
     first_capture:UInt64,
-    captures:UInt64,
+    capture_count:UInt64,
+    capture_words:UInt64,
     first_owner:UInt64,
     owners:UInt64,
     owner_seen_by:UInt64,
@@ -184,48 +187,40 @@ func capture_here_owner(cases:const ConstructorCaseFacts in I, facts:const Opera
 data ScalarCapture { outline:UInt64, offset:UInt64, }
 array ScalarCaptures[UInt64]:ScalarCapture;
 
-# Read the bound uses in one outline's capture list. Each use keeps its own
-# operation. Only representatives carry a descriptor initialization.
+# Keep the bound occurrence links available to lowering. Assign one word to
+# each represented scalar slot, with its first occurrence initializing it.
 func complete_capture_layout(facts:const OperandFacts in F, here:HereObjectSites in H,
     scalars:ScalarCaptures in S, outline:UInt64) -> UInt64
     where {const owner F, owner H, owner S} {
-    val occurrences <- here[outline].captures;
     val use <- here[outline].first_capture;
-    val next <- no_node();
-    val last <- no_node();
+    val words <- 0:UInt64;
     val offset <- no_node();
     val is_scalar <- false;
-    here[outline].first_capture <- no_node();
-    here[outline].captures <- 0:UInt64;
-    for (index in 0:UInt64 .. occurrences) {
-        next <- here[use].next;
+    val initializes_word <- false;
+    for (unused in 0:UInt64 .. here[outline].capture_count) {
         case here[use].operation of {
             HereCaptureUse { val place <-, val requires_binding <-, val indirect <-, } -> {
                 is_scalar <- scalar_kind(facts[place].kind);
-                if (is_scalar && scalars[place].outline == outline) {
-                    (offset <- scalars[place].offset):void
-                } else {
-                    offset <- 3:UInt64 + here[outline].captures;
-                    here[outline].captures <- here[outline].captures + 1:UInt64;
+                initializes_word <- !is_scalar || scalars[place].outline != outline;
+                if (initializes_word) {
+                    offset <- 3:UInt64 + words;
+                    words <- words + 1:UInt64;
                     if (is_scalar) {
                         (scalars[place] <- make ScalarCapture { outline <- outline; offset <- offset }):void
-                    };
-                    if (last == no_node()) {
-                        (here[outline].first_capture <- use):void
-                    } else {
-                        (here[last].next <- use):void
-                    };
-                    here[use].next <- no_node();
-                    (last <- use):void
+                    }
+                } else {
+                    (offset <- scalars[place].offset):void
                 };
                 (here[use].operation <- make HereCaptureUse {
-                    place <- place; offset <- offset; requires_binding <- requires_binding; indirect <- indirect
+                    place <- place; offset <- offset; requires_binding <- requires_binding;
+                    indirect <- indirect; initializes_word <- initializes_word
                 }):void
             };
             _ -> { return use }
         };
-        (use <- next):void
+        use <- here[use].next
     };
+    here[outline].capture_words <- words;
     return no_node()
 }
 
@@ -390,11 +385,11 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                         };
                         here[at].operation <- make HereCaptureUse {
                             place <- place; offset <- no_node(); requires_binding <- requires_binding;
-                            indirect <- facts[place].aliases_array_slot
+                            indirect <- facts[place].aliases_array_slot; initializes_word <- false
                         };
                         here[at].next <- here[outline].first_capture;
                         here[outline].first_capture <- at;
-                        (here[outline].captures <- here[outline].captures + 1:UInt64):void;
+                        (here[outline].capture_count <- here[outline].capture_count + 1:UInt64):void;
                     };
                 };
             };
