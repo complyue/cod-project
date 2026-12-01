@@ -693,11 +693,11 @@ data ModuleProgress {
 array ModuleProgressRows[UInt64]:ModuleProgress;
 
 proc read_visit_frame(source:const SourceBytes in S, lines:const SourceLines in S,
-                      handle diagnostic:DiagnosticDestination in D, tokens:Tokens in F, nodes:ExprNodes in F,
+                      handle diagnostic:DiagnosticDestination in D, tokens:Tokens in T, nodes:ExprNodes in F,
                       selected:SelectedExports in F, edges:DependencyEdges in F, decoded:SourceBytes in F,
                       progress:ModuleProgressRows in F, keys:const SourceBytes in K, key_first:UInt64, key_past:UInt64,
                       run:DiagnosticRuns in Q)
-    -> CompilerStatus where {const owner S, owner D, owner F, const owner K, owner Q} {
+    -> CompilerStatus where {const owner S, owner D, owner T, owner F, const owner K, owner Q} {
     ref result = make FrontendResult {
         scan <- make ScanResult { used <- 0:UInt64; next <- 0:UInt64; complete <- false; invalid_source <- false; };
         tree <- make ParseResult {
@@ -745,14 +745,25 @@ proc read_visit_frame(source:const SourceBytes in S, lines:const SourceLines in 
 }
 
 proc read_opened_frame(handle opened:SourceRevision in S, handle diagnostic:DiagnosticDestination in D,
-                       tokens:Tokens in F, nodes:ExprNodes in F, selected:SelectedExports in F,
+                       token_count:UInt64, nodes:ExprNodes in F, selected:SelectedExports in F,
                        edges:DependencyEdges in F, decoded:SourceBytes in F, progress:ModuleProgressRows in F,
                        keys:const SourceBytes in K, const val key_first:UInt64, const val key_past:UInt64,
                        run:DiagnosticRuns in Q) -> CompilerStatus
     where {const owner S, owner D, owner F, const owner K, owner Q} {
-    return with_source(opened) (source, lines) => {
-        continue read_visit_frame(source, lines, diagnostic, tokens, nodes, selected, edges, decoded,
-                                  progress, keys, key_first, key_past, run)
+    val allocating <- true;
+    try {
+        ref tokens = make Tokens(token_count, make Token {
+            kind <- 0:UInt8; first <- 0:UInt64; past <- 0:UInt64; delimiter <- make OrdinaryToken {}
+        });
+        allocating <- false;
+        return with_source(opened) (source, lines) => {
+            continue read_visit_frame(source, lines, diagnostic, tokens, nodes, selected, edges,
+                decoded, progress, keys, key_first, key_past, run)
+        }
+    } catch (error:const OutOfMemoryError) {
+        if (!allocating) { throw }
+        report_scratch_error(diagnostic, 3:UInt32);
+        return ScratchFailed
     }
 }
 
@@ -2310,7 +2321,6 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
     val allocating <- true;
     try {
         val capacity <- workspaces[0:UInt64].plan.source.node_capacity;
-        ref tokens = make Tokens(workspaces[0:UInt64].plan.source.token_count, make Token { kind <- 0:UInt8; first <- 0:UInt64; past <- 0:UInt64; delimiter <- make OrdinaryToken {}; });
         ref nodes = make ExprNodes(workspaces[0:UInt64].plan.source.syntax_capacity, make Vacant {});
         ref selected = make SelectedExports(capacity, make SelectedExport {
             checked_resource <- no_node(); selection_site <- (no_node()):AstRow; selection_row <- (no_node()):ExportRow;
@@ -2346,8 +2356,8 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         });
         allocating <- false;
         const val parse_finding <- run[0:UInt64].retained;
-        val parsed <- read_opened_frame(opened, diagnostic, tokens, nodes, selected, edges, decoded,
-                                       progress, keys, key_first, key_past, run);
+        val parsed <- read_opened_frame(opened, diagnostic, workspaces[0:UInt64].plan.source.token_count,
+            nodes, selected, edges, decoded, progress, keys, key_first, key_past, run);
         if (run[0:UInt64].retained > parse_finding) { (failure.finding <- parse_finding):void };
         if (parsed != Complete) return parsed;
         const val child_depth <- depth + 1:UInt64;
