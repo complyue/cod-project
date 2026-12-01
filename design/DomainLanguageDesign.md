@@ -2,7 +2,7 @@
 
 Discussion revision: 246
 
-Recorded: 2026-11-30
+Recorded: 2026-12-01
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
