@@ -1583,6 +1583,7 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
     val routed <- false;
     val imported <- false;
     val allocation <- false;
+    val backing_failure <- false;
     ref region_site = make RegionConstructionSites {
         schema <- no_node(); capacity <- no_node(); initializers <- no_node();
     };
@@ -1618,10 +1619,15 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
                         (imported_array_escapes(views, at, category) ||
                             (!facts[at].loans_array_slot && links[at].imported_array_read_completion == NoArrayRead))
                 } else { can_continue(sites, at) });
-            allocation <- array_summary && category != index_out_of_bounds_identity() &&
+            # A routed regional placement has a second unchecked exit. It
+            # remains reached when its allocation precedes an abrupt initializer.
+            backing_failure <- category == out_of_memory_identity() &&
+                event == possible_failure() && sites[at].category_module == 0:UInt64 &&
+                sites[at].category == region_capacity_identity() && facts[at].allocation_owner != no_node();
+            allocation <- backing_failure || (array_summary && category != index_out_of_bounds_identity() &&
                 ((allocated_source_array(facts, at) && can_continue(sites, at)) ||
                  (event != skipped_operand() && inspect_region_construction(nodes, revision, used, at, region_site) &&
-                    can_continue(sites, region_site.capacity)));
+                    can_continue(sites, region_site.capacity))));
             broad_rethrow <- routed && is_failure_statement(nodes, at) &&
                 sites[at].category_module == 0:UInt64 && sites[at].category == exception_root_identity();
             replacement <- routed && sites[at].category_module == 0:UInt64 && sites[at].category == category &&

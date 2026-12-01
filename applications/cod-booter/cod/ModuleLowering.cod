@@ -2520,6 +2520,16 @@ func access_reference_field(facts:const OperandFacts in F, code:NativeCommands i
     position(code, plan, state, ready)
 }
 
+func guard_region_backing(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    offset:UInt64, first:UInt64) -> void where {owner C, owner P, owner R} {
+    val unavailable <- new_slot(plan);
+    val ready <- new_slot(plan);
+    # COD_RUNTIME_REGION_NO_BACKING in cod_lang_runtime.h.
+    emit(code, plan, word_constant(), unavailable, no_node() - 1:UInt64);
+    command(code, plan, compare_words(), ready, offset, unavailable, unequal_words());
+    guard_word(code, plan, state, ready, true, out_of_memory_identity(), first)
+}
+
 func reserve_regional_extent(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     destination:UInt64, controller:UInt64, extent:UInt64, alignment:UInt64, first:UInt64)
     -> void where {owner C, owner P, owner R} {
@@ -2528,6 +2538,7 @@ func reserve_regional_extent(code:NativeCommands in C, plan:NativePlan in P, sta
     val exhausted <- new_slot(plan);
     emit(code, plan, word_constant(), exhausted, no_node());
     command(code, plan, region_reserve(), offset, controller, extent, alignment);
+    guard_region_backing(code, plan, state, offset, first);
     command(code, plan, compare_words(), reserved, offset, exhausted, unequal_words());
     guard_word(code, plan, state, reserved, true, region_capacity_identity(), first);
     command(code, plan, region_address(), destination, controller, offset, extent)
@@ -2800,6 +2811,7 @@ func lower_region_acquisition(nodes:const ExprNodes in N, names:const NameBindin
     val offset <- new_slot(plan);
     val root <- new_slot(plan);
     command(code, plan, region_reserve(), offset, slot(at), extent, 8:UInt64);
+    guard_region_backing(code, plan, state, offset, located);
     guard_word(code, plan, state, offset, false, invalid_native_category(), located);
     command(code, plan, region_address(), root, slot(at), offset, extent);
     initialize_aggregate_fields(nodes, names, links, interfaces, facts, sites, code, plan, state, root, no_node(), first, no_node());

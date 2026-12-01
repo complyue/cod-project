@@ -528,8 +528,9 @@ class LLVMEmission {
     auto reserve = runtime("cod_lang_region_reserve", b_.getInt64Ty(),
         {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()});
     auto *offset = b_.CreateCall(reserve, {backing, bytes, integer(alignment)});
+    check_region_backing(offset, at);
     auto *reserved = block("region.extent.reserved"), *full = block("region.extent.full");
-    b_.CreateCondBr(b_.CreateICmpNE(offset, integer(UINT64_MAX)), reserved, full);
+    b_.CreateCondBr(b_.CreateICmpNE(offset, integer(COD_RUNTIME_REGION_FULL)), reserved, full);
     b_.SetInsertPoint(full);
     auto remaining = runtime("cod_lang_region_remaining", b_.getInt64Ty(), {b_.getPtrTy()});
     auto *available = b_.CreateCall(remaining, {backing});
@@ -538,6 +539,13 @@ class LLVMEmission {
     b_.CreateBr(control_->exit);
     b_.SetInsertPoint(reserved);
     return offset;
+  }
+  void check_region_backing(llvm::Value *offset, const Location &at) {
+    auto *ready = block("region.backing.ready"), *unavailable = block("region.backing.unavailable");
+    b_.CreateCondBr(b_.CreateICmpEQ(offset, integer(COD_RUNTIME_REGION_NO_BACKING)), unavailable, ready);
+    b_.SetInsertPoint(unavailable);
+    fail_path(ExceptionCategory::out_of_memory, at);
+    b_.SetInsertPoint(ready);
   }
   llvm::Value *allocate_lexical_extent(llvm::Value *owner, llvm::Value *bytes, std::uint64_t alignment,
                                       const Location &at) {
@@ -3485,6 +3493,7 @@ class LLVMEmission {
     auto reserve = runtime("cod_lang_region_reserve", b_.getInt64Ty(),
         {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()});
     auto *offset = b_.CreateCall(reserve, {owner, integer(bytes), integer(alignment)}, "region.root.offset");
+    check_region_backing(offset, make.at);
     auto *reserved = block("region.root.reserved"), *failed = block("region.root.failed");
     b_.CreateCondBr(b_.CreateICmpEQ(offset, integer(0)), reserved, failed);
     b_.SetInsertPoint(failed);
