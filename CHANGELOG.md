@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Use the ordinary module graph as the type evaluation environment
+
+<a id="h-type-eval-module-worlds-20261130"></a>
+**H-TYPE-EVAL-MODULE-WORLDS-20261130.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the project user specified “已经有普通模块检查分析形成的 DCG 作为 type level 运行环境，包括已处理的类型定义等” and “进一步修改演化各个普通模块世界，参与最终 fused world 形成”. [D-15 r103→104](design/ModuleWorlds.md#type-evaluation-engine) places the existing projection example in a receiving module. Under the selected mapping, using `'elem C'` with `C = deque[UInt64]` gives a field the existing type `UInt64`. P-102/P-208 and the [distinction between parsed forms and generated callables](#h-type-evaluation-callable-granularity-20261130) continue.
+
 ## 2026-11-30 — Clarify callable granularity in type-level evaluation
 
 <a id="h-type-evaluation-callable-granularity-20261130"></a>
