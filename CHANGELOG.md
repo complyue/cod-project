@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-30 — Classify intermediate calls without an aggregate plan
+
+<a id="k-booter-statement-result-use-20261130"></a>
+**K-BOOTER-STATEMENT-RESULT-USE-20261130.** [Operand checking](https://github.com/complyue/cod-project/commit/7e62d1f4f0ae48bae328291abdcfe1ccbcb779f7) derives the intermediate statement role from the bound block sequence. The same pending-result path now applies in scalar-only blocks. It seals the omitted void result from the defining body's independent evidence, including a bare return or a return of a declared void call. Using the pending result as a value still gives a located limit and preserves the prior object.
+
+The linked caller-first and scalar controls each return 7. With a writable scalar formal, an operand failure before entry leaves the original 7, an entered failure exposes the callee's write of 11, and successful completion reaches the caller's continuation and returns 111.
+
+Both linked booter generations check the full source and generate the seed's provider pair byte for byte. Both reproduce the focused traces and emit full self-objects with SHA-256 `408e489cded7e48f6a401fd8b69d746233bb94ef4879b1303d42d6e350c12ac0`.
+
 ## 2026-11-30 — Return void expressions through their cleanup
 
 <a id="k-booter-void-expression-return-20261130"></a>
