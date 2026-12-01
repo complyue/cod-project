@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-30 — Check native entry bodies in both booter source commands
+
+<a id="k-booter-c-entry-source-20261130"></a>
+**K-BOOTER-C-ENTRY-SOURCE-20261130.** The [source checker](https://github.com/complyue/cod-project/commit/2a25630681ffbd58a71cc35226a145ddccfb0de8) derives body obligations from bound C entries and follows their uniquely bound fixed local calls. This covers the three unchanged launcher procedures and their ordinary imports `compile_object`, `check_declarations` and `compile_providers`. The defining visit checks each admitted procedure before publishing its fixed source signature. The caller applies the ordered handle, readonly text and nominal array loans and checks repeated actual owners. The declared enum types the successful result. Existing completed array-read contracts continue to supply their exit facts.
+
+Both source commands reject direct, transitive, cyclic and untaken bad returns reached by a C entry. A renamed mixed-loan import succeeds in both generations. A mismatched shared owner and an invalid exporter with the same header reject with the earlier provider pair intact. Both generations also accept the indexed array-loan compatibility controls. Independent ordinary bodies and other fused-world interpretations remain open under [D-20](design/DesignAuthorityRegistry.md#d-20-world-diagnostics).
+
+The default specialized seed builds the full booter. Both linked generations pass both source commands on the unchanged entry and its dependencies and generate byte-identical provider files matching the seed and prior baseline. Both full self-objects have SHA-256 `6a35ef44287f1c1f3115df3dab86a4e5de3563d1c2ea61355408862a32e6f4eb`.
+
 ## 2026-11-30 — Classify intermediate calls without an aggregate plan
 
 <a id="k-booter-statement-result-use-20261130"></a>
