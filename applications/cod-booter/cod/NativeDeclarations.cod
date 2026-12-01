@@ -410,10 +410,14 @@ func check_type_declaration(nodes:const ExprNodes in N, names:const NameBindings
         val integral <- index == builtin_u8() || index == builtin_u32() || index == builtin_u64() || index == builtin_i64();
         val imported <- imported_kind(names, selected, element);
         val storage <- array_element_storage(names, selected, interfaces, interface_used, facts, element);
+        val branded_word <- selected_brand_kind(names, selected, element) == numeric_brand_type() &&
+            brand_backing(work, interfaces, interface_used, numeric_brand_type(),
+                type_module(names, selected, element, 0:UInt64), type_identity(names, selected, element)) == builtin_u64();
         val product <- element_kind == record_type() || imported == record_export();
         val exception <- element_kind == record_type() &&
             has_exception_parent(nodes, names, names[element].declaration, revision, used);
-        if (!integral || exception || storage == UnprovedAggregate || (storage == NonBitsAggregate && !product)) {
+        if (!integral || exception || (storage == UnprovedAggregate && !branded_word) ||
+            (storage == NonBitsAggregate && !product)) {
             reject_declaration(report, form, invalid_array_shape());
         } else {};
         return shape;
@@ -1548,6 +1552,7 @@ export data ArrayIndexDomain {
 
 export enum ArraySlotElement:UInt8 {
     ByteArrayElement, SumArrayElement, UInt64ArrayElement, ProductArrayElement, BoolArrayElement, EnumArrayElement,
+    BrandedWordArrayElement,
 }
 
 export data SuppliedView =
@@ -2032,12 +2037,16 @@ func describe_branded_array(nodes:const ExprNodes in N, names:const NameBindings
             index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
         };
         if (inspect_declaration(nodes, revision, used, declaration, sites) != ArrayTypeDeclaration ||
-            selected_brand_kind(names, selected, sites.index_type) != numeric_brand_type() ||
             !describe_type(nodes, names, selected, sites.value_type, 0:UInt64, revision, used, element)) return 0:UInt8;
-        index.defining_module <- type_module(names, selected, sites.index_type, 0:UInt64);
-        index.identity <- type_identity(names, selected, sites.index_type);
-        (index.backing <- brand_backing(work, contracts, published, numeric_brand_type(),
-            index.defining_module, index.identity)):void
+        if (selected_brand_kind(names, selected, sites.index_type) == numeric_brand_type()) {
+            index.defining_module <- type_module(names, selected, sites.index_type, 0:UInt64);
+            index.identity <- type_identity(names, selected, sites.index_type);
+            (index.backing <- brand_backing(work, contracts, published, numeric_brand_type(),
+                index.defining_module, index.identity)):void
+        } else {
+            if (names[sites.index_type].kind != builtin_u64() || element.kind != numeric_brand_type()) return 0:UInt8;
+            (index.backing <- builtin_u64()):void
+        }
     } else {
         if (names[marker].kind != ordinary_selection() || bound >= used ||
             selected[bound:AstRow].kind != array_export()) return 0:UInt8;
@@ -2045,7 +2054,9 @@ func describe_branded_array(nodes:const ExprNodes in N, names:const NameBindings
         declaration <- selected[bound:AstRow].identity;
         if (module == 0:UInt64) return 0:UInt8;
         val head <- (find_interface(contracts, published, module, declaration)):UInt64;
-        if (head == no_node() || contracts[head:InterfaceRow].array_index_kind != numeric_brand_type() ||
+        if (head == no_node() ||
+            (contracts[head:InterfaceRow].array_index_kind != numeric_brand_type() &&
+             contracts[head:InterfaceRow].element_kind != numeric_brand_type()) ||
             !read_published_array_index(contracts, published, head, index)) return 0:UInt8;
         element.kind <- contracts[head:InterfaceRow].element_kind;
         element.defining_module <- contracts[head:InterfaceRow].type_module;
@@ -2054,6 +2065,16 @@ func describe_branded_array(nodes:const ExprNodes in N, names:const NameBindings
     val backing <- index.backing;
     if (backing != builtin_u8() && backing != builtin_u32() && backing != builtin_u64()) return 0:UInt8;
     val kind <- element.kind;
+    if (kind == numeric_brand_type()) {
+        if (brand_backing(work, contracts, published, kind, element.defining_module, element.identity) != builtin_u64())
+            return 0:UInt8;
+        proof.type_module <- module;
+        proof.type_identity <- declaration;
+        proof.element_module <- element.defining_module;
+        proof.element_identity <- element.identity;
+        return kind
+    };
+    if (index.identity == no_node()) return 0:UInt8;
     if (kind != builtin_u8() && kind != builtin_u64() && kind != builtin_bool()) {
         if (kind != record_type() && kind != sum_type()) return 0:UInt8;
         val storage <- if (element.defining_module == 0:UInt64) {
@@ -2096,6 +2117,7 @@ func slot_element(kind:UInt8) -> ArraySlotElement {
     if (kind == builtin_bool()) return (BoolArrayElement:ArraySlotElement);
     if (kind == record_type()) return (ProductArrayElement:ArraySlotElement);
     if (kind == enum_type()) return (EnumArrayElement:ArraySlotElement);
+    if (kind == numeric_brand_type()) return (BrandedWordArrayElement:ArraySlotElement);
     return (SumArrayElement:ArraySlotElement)
 }
 
@@ -2166,6 +2188,7 @@ func prepare_array_slot_formal(nodes:const ExprNodes in N, names:const NameBindi
                 }
             };
             if (kind != 0:UInt8 && (!slot || (kind != builtin_u64() && kind != builtin_bool() && kind != enum_type() &&
+                kind != numeric_brand_type() &&
                 source_slot_parameter(nodes, work, names[at].scope, at, used, revision)))) {
                 views[at] <- make ArraySlotFormal {
                     owner_site <- owner_site; type_module <- proof.type_module; type_identity <- proof.type_identity;

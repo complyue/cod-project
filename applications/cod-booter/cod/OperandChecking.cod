@@ -168,7 +168,10 @@ using "./NativeDeclarations.cod" {
     prepared_here_formal, prepared_native_operation, prepared_array_signature, published_record_array, published_record_array_storage,
 };
 using "./NativeDeclarations.cod" {
-    ArraySlotElement, ArraySlotElement { ByteArrayElement, SumArrayElement, UInt64ArrayElement, ProductArrayElement, BoolArrayElement, EnumArrayElement },
+    ArraySlotElement, ArraySlotElement {
+        ByteArrayElement, SumArrayElement, UInt64ArrayElement, ProductArrayElement, BoolArrayElement,
+        EnumArrayElement, BrandedWordArrayElement,
+    },
     published_enum_array_header, SourceArrayFormals { ArrayReferenceSlotFormal }
 };
 using "./NativeDeclarations.cod" { completed_niladic_source_kind, has_prepared_native_loans, has_object_native_call, stage_array_length_family };
@@ -818,7 +821,8 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                         facts[formal].array_index_identity <- index_identity;
                         facts[formal].array_index_backing <- index_backing;
                         facts[formal].c_record_storage <- !source_only && c_record;
-                        if (element == EnumArrayElement || element == SumArrayElement || facts[formal].c_record_storage) {
+                        if (element == EnumArrayElement || element == SumArrayElement ||
+                            element == BrandedWordArrayElement || facts[formal].c_record_storage) {
                             facts[formal].array_element_module <- element_module;
                             (facts[formal].array_element_identity <- element_identity):void
                         };
@@ -1130,11 +1134,12 @@ func slot_scalar_kind(element:ArraySlotElement) -> UInt8 {
     if (element == (UInt64ArrayElement:ArraySlotElement)) return scalar_u64();
     if (element == (BoolArrayElement:ArraySlotElement)) return scalar_bool();
     if (element == (EnumArrayElement:ArraySlotElement)) return scalar_enum();
+    if (element == (BrandedWordArrayElement:ArraySlotElement)) return numeric_brand_type();
     return 0:UInt8
 }
 
 func valid_array_slot_element(element:ArraySlotElement, identity:UInt64, module:UInt64, used:UInt64) -> bool {
-    if (element == EnumArrayElement || element == SumArrayElement)
+    if (element == EnumArrayElement || element == SumArrayElement || element == BrandedWordArrayElement)
         return identity != no_node() && module != no_node() && (module != 0:UInt64 || identity < used);
     return (slot_scalar_kind(element) != 0:UInt8 || element == (ProductArrayElement:ArraySlotElement)) &&
         identity == no_node() && module == 0:UInt64
@@ -1371,6 +1376,10 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
     if (diagnostic != 0:UInt8) return diagnostic;
     if (facts[fill].kind == never_result()) { set_result(facts, at, never_result()); return 0:UInt8 };
     if (element_kind != 0:UInt8) {
+        if (element == BrandedWordArrayElement && facts[fill].kind == unresolved_integer()) {
+            diagnostic <- complete_integer_operand(facts, fill, element_kind, element_identity, element_module, builtin_u64());
+            if (diagnostic != 0:UInt8) return diagnostic
+        };
         if (!compatible_operand_nominal(facts, fill, element_kind, element_identity, element_module))
             return wrong_operand_type();
         diagnostic <- require_typed_bits(nodes, facts, fill, element_kind);
@@ -1387,7 +1396,7 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
     set_fact(facts, at, source_array_loan(), borrowed_ref(), owner_site, type_identity_id, 0:UInt8);
     facts[at].identity_module <- type_module_id;
     facts[at].array_scalar <- element_kind;
-    if (element_kind == scalar_enum() || sum) {
+    if (element_kind == scalar_enum() || element == BrandedWordArrayElement || sum) {
         facts[at].array_element_module <- element_module;
         (facts[at].array_element_identity <- element_identity):void
     };
@@ -2004,6 +2013,7 @@ func remember_transfer(facts:OperandFacts in F, at:UInt64, destination:UInt64) -
     facts[at].target_readonly <- 1:UInt8;
     facts[at].reservation <- facts[destination].reservation;
     facts[at].byte_place <- facts[destination].byte_place;
+    facts[at].scalar_backing <- facts[destination].scalar_backing;
     return
 }
 
@@ -7384,7 +7394,8 @@ func check_ordinary_here_array_receiver(facts:OperandFacts in F, views:const Sup
             facts[at].array_index_identity <- index_identity;
             facts[at].array_index_backing <- index_backing;
             facts[at].c_record_storage <- !source_only && c_record;
-            if (element == EnumArrayElement || element == SumArrayElement || facts[at].c_record_storage) {
+            if (element == EnumArrayElement || element == SumArrayElement ||
+                element == BrandedWordArrayElement || facts[at].c_record_storage) {
                 facts[at].array_element_module <- element_module;
                 (facts[at].array_element_identity <- element_identity):void
             };
@@ -7670,6 +7681,7 @@ func check_slot_array_index(nodes:const ExprNodes in N, facts:OperandFacts in F,
         return unproved_nonnull_borrow();
     val element_identity <- facts[target].array_element_identity;
     val element_kind <- facts[target].array_scalar;
+    val nominal_element <- element_kind == scalar_enum() || brand_type(element_kind);
     val literal_problem <- complete_array_index_literal(facts, target, index);
     if (literal_problem != 0:UInt8) return literal_problem;
     val diagnostic <- if (facts[target].array_index_identity != no_node()) {
@@ -7686,7 +7698,7 @@ func check_slot_array_index(nodes:const ExprNodes in N, facts:OperandFacts in F,
         if (facts[target].target_readonly != 0:UInt8) return expected_writable_place();
         if (element_kind != 0:UInt8) {
             set_fact(facts, at, element_kind, borrowed_ref(), facts[target].owner,
-                if (element_kind == scalar_enum()) { element_identity } else { 0:UInt64 }, 0:UInt8)
+                if (nominal_element) { element_identity } else { 0:UInt64 }, 0:UInt8)
         } else {
             set_fact(facts, at, source_sum_target(), borrowed_ref(), facts[target].owner, element_identity, 0:UInt8);
             (facts[at].selection <- at):void
@@ -7694,10 +7706,11 @@ func check_slot_array_index(nodes:const ExprNodes in N, facts:OperandFacts in F,
     } else {
         if (element_kind != 0:UInt8) {
             set_fact(facts, at, element_kind, independent_value(), no_node(),
-                if (element_kind == scalar_enum()) { element_identity } else { 0:UInt64 }, 0:UInt8)
+                if (nominal_element) { element_identity } else { 0:UInt64 }, 0:UInt8)
         } else { set_fact(facts, at, independent_sum_bits(), independent_value(), no_node(), element_identity, 0:UInt8) }
     };
     facts[at].identity_module <- facts[target].array_element_module;
+    if (brand_type(element_kind)) { (facts[at].scalar_backing <- builtin_u64()):void };
     facts[at].checks_array_bounds <- true;
     return 0:UInt8
 }

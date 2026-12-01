@@ -1858,6 +1858,7 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
                 reject_name(state, tail, invalid_module_tree());
                 return
             };
+            mark_contextual_integer(nodes, work, fill.item, at, state.syntax_revision);
             # Bind the constructor at the written fill expression. A later
             # phase compares its selected parent to the array element.
             if (bindings[requested].kind == array_type()) {

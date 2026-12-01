@@ -1272,14 +1272,16 @@ func stage_array_interface(names:const NameBindings in B, selected:const Selecte
         (rows[row:InterfaceRow].array_index_kind <- names[index].kind):void
     };
     val kind <- names[element].kind;
+    val brand <- selected_brand_kind(names, selected, element);
     if (kind == ordinary_selection()) {
         val selection <- selected[names[element].declaration:AstRow].kind;
         if (selection == record_export()) { (kind <- record_type()):void; };
         if (selection == sum_export()) { (kind <- sum_type()):void; };
         if (selection == enum_export()) { (kind <- enum_type()):void; };
     };
+    if (brand != 0:UInt8) { (kind <- brand):void };
     rows[row:InterfaceRow].element_kind <- kind;
-    if (kind == record_type() || kind == sum_type() || kind == enum_type()) {
+    if (kind == record_type() || kind == sum_type() || kind == enum_type() || brand != 0:UInt8) {
         rows[row:InterfaceRow].type_module <- type_module(names, selected, element, defining_module);
         (rows[row:InterfaceRow].type_identity <- type_identity(names, selected, element)):void;
     };
