@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01 — Activate hosted region backing on demand
+
+<a id="k-booter-hosted-region-backing-20261201"></a>
+**K-BOOTER-HOSTED-REGION-BACKING-20261201.** The [hosted POSIX runtime](https://github.com/complyue/cod-project/commit/129fb7062267d969cb04a57c7d660cc88c742b09) reserves a virtual range and activates backing during checked regional reservations. A 2 GiB reservation activates no pages at acquisition. An in-budget refusal keeps the previous prefix and leaves the same aligned offset available on retry. Logical exhaustion requests no host activation. The seed and booter both deliver out of memory on host refusal, including through a forwarded allocator role. A failed root activation skips its initializers and releases the acquired mapping once. A failed virtual reservation acquires no mapping to release. All three booter commands report scratch out of memory and preserve earlier output on injected activation failure. [Graph backing contract](https://github.com/complyue/cod-project/blob/6de509fde64ae66920c598cb8dfcfcb8ed8fa926/applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options)
+
+The default specialized seed builds the full booter. Both generations check the unchanged entry, match the earlier provider files and reproduce self-object SHA-256 `8794f596c544e0996e45941131c78cc0414cc597faae1659a62ce1c67692769f`. Across three serial object-built runs, dense declarations, providers and object output peak at 72,664/73,104/95,924 KiB. The lexer peaks at 69,268/69,760 KiB in the two source modes.
+
 ## 2026-12-01 — Preserve pending completion through dependency visits
 
 <a id="k-booter-pending-dependency-proof-20261201"></a>
