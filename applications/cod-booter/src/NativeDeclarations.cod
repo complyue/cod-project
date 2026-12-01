@@ -1581,7 +1581,7 @@ export data SuppliedView =
     ObjectScalarIndex { target:UInt64, index:UInt64, writable:bool, } |
     ReadonlyByteRead { array_site:UInt64, index:UInt64, formal:UInt64, owner_site:UInt64,
         type_module:UInt64, type_identity:UInt64, } |
-    ArraySlotFormal { owner_site:UInt64, type_module:UInt64, type_identity:UInt64, slot:bool,
+    ArraySlotFormal { owner_site:UInt64, type_module:UInt64, type_identity:UInt64, slot:bool, readonly:bool,
         element:ArraySlotElement, element_module:UInt64, element_identity:UInt64, c_record:bool,
         index_module:UInt64, index_identity:UInt64, } |
     CheckedArraySlotBody { failures:ByteArrayFailures, } |
@@ -1973,7 +1973,7 @@ func describe_slot_array(nodes:const ExprNodes in N, names:const NameBindings in
 func describe_branded_array(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, contracts:const ModuleInterfaces in C, published:UInt64,
     work:const NameWork in W, aggregate:const AggregateFacts in A, marker:UInt64, used:UInt64, revision:UInt64,
-    proof:ArraySlotType in F, index:ArrayIndexDomain in F, construction:bool) -> UInt8
+    proof:ArraySlotType in F, index:ArrayIndexDomain in F) -> UInt8
     where {const owner N, const owner B, const owner E, const owner C, const owner W, const owner A, owner F} {
     if (marker >= used) return 0:UInt8;
     val bound <- names[marker].declaration;
@@ -2017,7 +2017,7 @@ func describe_branded_array(nodes:const ExprNodes in N, names:const NameBindings
     if (backing != builtin_u8() && backing != builtin_u32() && backing != builtin_u64()) return 0:UInt8;
     val kind <- element.kind;
     if (kind != builtin_u8() && kind != builtin_u64() && kind != builtin_bool()) {
-        if (!construction || (kind != record_type() && kind != sum_type())) return 0:UInt8;
+        if (kind != record_type() && kind != sum_type()) return 0:UInt8;
         val storage <- if (element.defining_module == 0:UInt64) {
             if (element.identity >= used || element.identity >= intrinsic (len)(aggregate)) return 0:UInt8;
             (aggregate[element.identity].storage)
@@ -2102,9 +2102,10 @@ func prepare_array_slot_formal(nodes:const ExprNodes in N, names:const NameBindi
                 binding.target_type, used, revision, proof);
             if (kind == 0:UInt8 && !slot) {
                 (kind <- describe_branded_array(nodes, names, selected, contracts, published, work, aggregate,
-                    binding.target_type, used, revision, proof, index, false)):void
+                    binding.target_type, used, revision, proof, index)):void
             };
-            val c_record <- false;
+            val c_record <- kind == record_type() && declared_c_layout(aggregate, contracts, published,
+                proof.element_module, proof.element_identity);
             if (kind == 0:UInt8) {
                 ref element = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
                 if (describe_product_array_element(nodes, names, selected, contracts, published, aggregate,
@@ -2123,7 +2124,7 @@ func prepare_array_slot_formal(nodes:const ExprNodes in N, names:const NameBindi
                 source_slot_parameter(nodes, work, names[at].scope, at, used, revision)))) {
                 views[at] <- make ArraySlotFormal {
                     owner_site <- owner_site; type_module <- proof.type_module; type_identity <- proof.type_identity;
-                    slot <- slot; element <- slot_element(kind);
+                    slot <- slot; readonly <- binding.readonly; element <- slot_element(kind);
                     element_module <- proof.element_module; element_identity <- proof.element_identity;
                     c_record <- c_record; index_module <- index.defining_module; index_identity <- index.identity
                 };
@@ -2139,6 +2140,16 @@ func prepare_array_slot_formal(nodes:const ExprNodes in N, names:const NameBindi
 }
 
 export enum SourceArrayFormals:UInt8 { NoSourceArrayFormal, EnumArrayLoanFormal, ArrayReferenceSlotFormal, }
+
+export func branded_aggregate_array_formal(views:const SuppliedViews in V, at:UInt64) -> bool where {const owner V} {
+    if (at >= intrinsic (len)(views)) return false;
+    return case views[at] of {
+        ArraySlotFormal { val slot <-, val index <- index_identity, val kind <- element, } ->
+            !slot && index != no_node() &&
+                (kind == (ProductArrayElement:ArraySlotElement) || kind == (SumArrayElement:ArraySlotElement));
+        _ -> false
+    }
+}
 
 export func prepared_array_signature(nodes:const ExprNodes in N, work:const NameWork in W,
     views:const SuppliedViews in V, signature:UInt64, used:UInt64, revision:UInt64) -> SourceArrayFormals
@@ -2249,7 +2260,7 @@ func prepare_source_array_construction(nodes:const ExprNodes in N, names:const N
     ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node() };
     if (kind == 0:UInt8) {
         (kind <- describe_branded_array(nodes, names, selected, contracts, published, work, aggregate,
-            requested, used, revision, proof, index, true)):void
+            requested, used, revision, proof, index)):void
     };
     val element_identity <- proof.element_identity;
     val element_module <- proof.element_module;

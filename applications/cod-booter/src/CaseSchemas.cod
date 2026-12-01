@@ -1,5 +1,5 @@
 using "./NativeDeclarations.cod" {
-    SuppliedViews, prepared_writable_product_formal, describe_byte_array, ArraySlotType,
+    SuppliedViews, prepared_writable_product_formal, describe_byte_array, ArraySlotType, branded_aggregate_array_formal,
     published_array_field_header, published_array_field_record, declared_c_layout,
     SuppliedView { PreparedArrayConstruction, ArraySlotFormal, IndexedArrayDestination, IndexedArraySource, ObjectScalarIndex,
         ImportedWorkspaceSumWriterCandidate }, ArraySlotElement { ProductArrayElement, SumArrayElement },
@@ -91,7 +91,7 @@ export data ConstructorCaseFact =
     ConstructedProductReference { construction:UInt64, owner_site:UInt64, readonly:bool, } |
     StoredArrayElementReference { input:UInt64, value_type:DeclaredType, readonly:bool, } |
     BitsPlaceTransfer { destination:UInt64, input:UInt64, value_type:DeclaredType, } |
-    LexicalBitsArray {
+    BoundBitsArray {
         owner_site:UInt64, array_module:UInt64, array_type:UInt64, element:DeclaredType, readonly:bool,
     } |
     LexicalSumRebind { destination:UInt64, construction:UInt64, owner_site:UInt64, } |
@@ -1280,6 +1280,17 @@ func remember_inline_product_field(facts:ConstructorCaseFacts in F, site:UInt64,
     return
 }
 
+func remember_bits_array(facts:ConstructorCaseFacts in F, at:UInt64, owner_site:UInt64,
+    array_module:UInt64, array_type:UInt64, kind:UInt8, module:UInt64, identity:UInt64, readonly:bool) -> void
+    where {owner F} {
+    facts[at] <- make BoundBitsArray {
+        owner_site <- owner_site; array_module <- array_module; array_type <- array_type;
+        element <- make DeclaredType { kind <- kind; defining_module <- module; identity <- identity };
+        readonly <- readonly
+    };
+    return
+}
+
 func prepare_lexical_bits_array(nodes:const ExprNodes in N, names:const NameBindings in B,
     views:const SuppliedViews in V, facts:ConstructorCaseFacts in F, at:UInt64,
     local:const LocalBindingSites in L, used:UInt64, revision:UInt64) -> bool
@@ -1296,7 +1307,7 @@ func prepare_lexical_bits_array(nodes:const ExprNodes in N, names:const NameBind
             StoredArrayField { val owner_site <-, val array_module <-, val identity <- array_identity,
                                val element <-, val target_readonly <-, val readonly_receiver <-, } -> {
                 if (element.kind != record_type() && element.kind != sum_type()) return false;
-                facts[at] <- make LexicalBitsArray {
+                facts[at] <- make BoundBitsArray {
                     owner_site <- owner_site; array_module <- array_module; array_type <- identity;
                     element <- element; readonly <- target_readonly || readonly_receiver || binding.readonly
                 };
@@ -1316,14 +1327,8 @@ func prepare_lexical_bits_array(nodes:const ExprNodes in N, names:const NameBind
                 (placement == no_node() && owner_site != names[at].scope) ||
                 inspect_binding(nodes, revision, used, local.binding, binding) == InvalidBindingSyntax)
                 return false;
-            facts[at] <- make LexicalBitsArray {
-                owner_site <- owner_site; array_module <- type_module; array_type <- type_identity;
-                element <- make DeclaredType {
-                    kind <- if (sum) { sum_type() } else { record_type() };
-                    defining_module <- module; identity <- identity
-                };
-                readonly <- binding.readonly
-            };
+            remember_bits_array(facts, at, owner_site, type_module, type_identity,
+                if (sum) { sum_type() } else { record_type() }, module, identity, binding.readonly);
             true
         };
         _ -> false
@@ -1355,11 +1360,12 @@ func describe_prepared_bits_element(nodes:const ExprNodes in N, names:const Name
         };
         _ -> {}
     };
-    if (names[indexed.target].kind != local_binding()) return (NoLexicalArray:LexicalArrayAccess);
+    if (names[indexed.target].kind != local_binding() && names[indexed.target].kind != formal_binding())
+        return (NoLexicalArray:LexicalArrayAccess);
     val origin <- names[indexed.target].declaration;
     if (origin >= indexed.target) return (NoLexicalArray:LexicalArrayAccess);
     return case facts[origin] of {
-        LexicalBitsArray { val owner_site <-, val array_module <-, val array_type <-, val schema <- element, val readonly <-, } -> {
+        BoundBitsArray { val owner_site <-, val array_module <-, val array_type <-, val schema <- element, val readonly <-, } -> {
             if (schema.kind != expected_kind) return (NoLexicalArray:LexicalArrayAccess);
             loan.expression <- expression;
             loan.array <- indexed.target;
@@ -2910,6 +2916,8 @@ export func needs_constructor_case_plan(nodes:const ExprNodes in N, names:const 
              inspect_signature(nodes, revision, used, at, signature) == OwningRegionResultClause)) return true;
         type_at <- explicit_value_result_type(nodes, revision, used, at);
         if (type_at < used && names[type_at].kind == sum_type()) return true;
+        if (inspect_index_selection(nodes, revision, used, at, indexed) && names[indexed.target].kind == formal_binding() &&
+            branded_aggregate_array_formal(views, names[indexed.target].declaration)) return true;
         indexed_source <- case views[at] of {
             IndexedArraySource { val target <-, } -> target;
             ObjectScalarIndex { val target <-, val writable <-, } ->
@@ -3056,6 +3064,17 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             }
         };
         case views[at] of {
+            ArraySlotFormal {
+                val slot <-, val kind <- element, val owner_site <-, val type_module <-, val type_identity <-,
+                val module <- element_module, val identity <- element_identity, val index <- index_identity, val readonly <-,
+            } -> {
+                sum <- kind == SumArrayElement;
+                if (!slot && index != no_node() && (kind == ProductArrayElement || sum)) {
+                    remember_bits_array(facts, at, owner_site, type_module, type_identity,
+                        if (sum) { sum_type() } else { record_type() }, module, identity, readonly);
+                    if (first == no_node()) { (first <- at):void }
+                }
+            };
             ImportedWorkspaceSumWriterCandidate { val output <-, } -> {
                 if (output < at && inspect_field_selection(nodes, revision, used, output, field) &&
                     (case facts[output] of { NoConstructorCase -> true; _ -> false })) {

@@ -18,7 +18,7 @@ using "./OperandChecking.cod" { OperandFacts, scalar_kind, scalar_u8, never_resu
 using "./CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
         NoConstructorCase, CaseSumFormal, InlineProductFormal, WritableLocalProductFormal, DirectCaseSubject, FieldLoanCaseSubject, CaseConstructor,
-        CaseFieldReceipt, LexicalSumReference, ConstructedProductReference, LexicalBitsArray, StoredArrayElementReference,
+        CaseFieldReceipt, LexicalSumReference, ConstructedProductReference, BoundBitsArray, StoredArrayElementReference,
         FreshSumArgument, FreshSumInvocation, ImportedFreshSumInvocation, BitsConstruction, BitsFieldInitializer, BitsPlaceTransfer, InlineProductField,
         IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation,
         CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject, LexicalSumRebind,
@@ -567,7 +567,7 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
             LexicalSumRebind -> {};
             ConstructedProductReference -> {};
             StoredArrayElementReference -> {};
-            LexicalBitsArray -> {};
+            BoundBitsArray -> {};
             FreshSumArgument -> {};
             FreshSumInvocation -> {};
             ImportedFreshSumInvocation -> {};

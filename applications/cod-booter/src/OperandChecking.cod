@@ -782,19 +782,23 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, fac
                     ArraySlotFormal {
                         val owner <- owner_site, val module <- type_module, val type <- type_identity,
                         val aliases_slot <- slot, val element <-, val element_module <-, val element_identity <-, val c_record <-,
-                        val index_module <-, val index_identity <-,
+                        val index_module <-, val index_identity <-, val array_readonly <- readonly,
                     } -> {
                         if (owner != owner_site || module != facts[formal].identity_module ||
-                            type != facts[formal].identity || slot != aliases_slot ||
-                            (!c_record && !valid_array_slot_element(element, element_identity, element_module, used)))
+                            type != facts[formal].identity || slot != aliases_slot || array_readonly != (readonly != 0:UInt8))
                             return unproved_operand();
-                        if (c_record && (element != ProductArrayElement || element_identity == no_node() ||
-                            (element_module == 0:UInt64 && element_identity >= used))) return unproved_operand();
+                        if (c_record || (index_identity != no_node() && element == ProductArrayElement)) {
+                            if (element != ProductArrayElement || element_identity == no_node() ||
+                                (element_module == 0:UInt64 && element_identity >= used)) return unproved_operand()
+                        } else {
+                            if (!valid_array_slot_element(element, element_identity, element_module, used))
+                                return unproved_operand()
+                        };
                         facts[formal].array_scalar <- slot_scalar_kind(element);
                         facts[formal].array_index_module <- index_module;
                         facts[formal].array_index_identity <- index_identity;
                         facts[formal].c_record_storage <- !source_only && c_record;
-                        if (!c_record || !source_only) {
+                        if (element == EnumArrayElement || element == SumArrayElement || facts[formal].c_record_storage) {
                             facts[formal].array_element_module <- element_module;
                             (facts[formal].array_element_identity <- element_identity):void
                         };
@@ -2364,6 +2368,12 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         if (facts[actual].kind != kind || facts[actual].identity != facts[formal].identity ||
             facts[actual].identity_module != facts[formal].identity_module)
                 return wrong_operand_type();
+        if (kind == source_array_loan() && facts[formal].array_index_identity != no_node()) {
+            if (facts[actual].array_index_identity != facts[formal].array_index_identity ||
+                facts[actual].array_index_module != facts[formal].array_index_module) return wrong_operand_type();
+            if (!source_only && facts[actual].c_record_storage != facts[formal].c_record_storage)
+                return unsupported_product_layout()
+        };
         if (facts[actual].reception != borrowed_ref() ||
             ((mixed_aggregate_loan || scoped_aggregate_call) &&
                 (facts[actual].target_presence != present_target() || facts[actual].reservation != no_node())))
