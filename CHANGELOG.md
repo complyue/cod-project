@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-01 — Functional acceptance and workload tuning for opt-in Reuse
+
+<a id="h-reuse-functional-acceptance-20261201"></a>
+**H-REUSE-FUNCTIONAL-ACCEPTANCE-20261201.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) confirmed that low-load owners can use ordinary allocation throughout and directed “具体专注于功能正确性验证测试”. [Plan r3](design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload) replaces [r2’s representative growth assessment](https://github.com/complyue/cod-project/blob/b9e52e6eebf00afb9e676d99f445b67fd599fadb/design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload) with linked checks of actual reuse, an ordinary allocation on a miss, initialized data and failure disposition. The same-owner metadata, independent managers and pre-publication reservation requirements are **continued**. The user also prioritized maintainable code and the ability to tune a concrete manager against an actual business workload. The plan locates those settings on the selected manager instance and leaves their selection to the implementation. Registry r1450→1451.
+
+## 2026-12-01 — Reserve bookkeeping before publishing vector growth
+
+<a id="h-reuse-vector-handoff-20261201"></a>
+**H-REUSE-VECTOR-HANDOFF-20261201.** Reviewing [PR #114](https://github.com/complyue/cod-project/pull/114), the [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) approved reserving the old backing’s handoff metadata before vector publication, asked for reasonable workload performance without a forced external-extent choice, and approved fail-fast recipes. [Plan r2](design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload) continues [r1’s](https://github.com/complyue/cod-project/blob/19c1c6bceaa8eac878e96ff1322170f8c3c31494/design/ReuseImplementationPlan.md) same-owner bounds and multiple-manager scope. Acceptance separates metadata exhaustion from payload exhaustion and observes actual reuse over repeated growth. Registry r1449→1450.
+
+## 2026-12-01 — Co-owned reuse metadata, multiple policy roots and validation plan
+
+<a id="h-reuse-metadata-roots-20261201"></a>
+**H-REUSE-METADATA-ROOTS-20261201.** In the allocator-research side conversation, the project user required: “metadata 同 owner 作为必选，且要求自然支持一个region配多个owner root，分别按不同策略管理内存重用。” This is an excerpt of the user message on 2026-12-01; a durable transcript locator was not exposed to this task. [D-14 r146→147](design/RegionalOwnership.md#reuse-managers-and-owner-roots), P-806/P-807, records all persistent management metadata in the managed storage's actual owner and multiple named roots selecting reuse strategies within one region. The [prior owner, fit and field-policy contract](https://github.com/complyue/cod-project/blob/70f1499470f8da4c0731603fc98fafe963c1bc84/design/RegionalOwnership.md#fitting-and-reusing-storage), P-791–P-796, is **continued**. No extra actual owner, fixed per-root partition, concurrency guarantee or final allocator choice is selected.
+
+<a id="h-reuse-validation-plan-20261201"></a>
+**H-REUSE-VALIDATION-PLAN-20261201.** The same conversation's project user requested: “信息调研差不多了吧？ 包含实操验证的推进计划，形成新PR”. This excerpt authorizes the [Reuse implementation and practical validation plan, r1](design/ReuseImplementationPlan.md), and publication in a new PR. [D-14-REUSE-PLAN](design/DesignAuthorityRegistry.md#d-14-reuse-plan), P-808, links the confirmed constraints to native extraction, bounded-extent and representation experiments, and the real generic growable vector workload already named by the [booter roadmap](https://github.com/complyue/cod-project/blob/70f1499470f8da4c0731603fc98fafe963c1bc84/applications/cod-booter/README.md). TLSF is the first proposed experiment, with an adoption decision based on the results. The plan distinguishes source inspection from executed native, model and CoD evidence. Registry r1448→1449. This change records requirements and the plan; it delivers no allocator implementation or experimental result and does not authorize merging this PR.
+
 ## 2026-12-01 — Actor completion and module-local startup and shutdown handling
 
 <a id="h-actor-and-module-completion-20261201"></a>

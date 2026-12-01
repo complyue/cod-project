@@ -1,0 +1,169 @@
+# Reuse implementation and practical validation plan
+
+Plan revision: 3 · Recorded: 2026-12-01 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
+
+## Design authority
+
+Revision 3 adopts the [project user’s functional acceptance criterion](../CHANGELOG.md#h-reuse-functional-acceptance-20261201). The [r2 vector handoff](../CHANGELOG.md#h-reuse-vector-handoff-20261201) and the r1 ownership, extent bounds, initialization and multiple-root requirements continue. The linked workload must demonstrate actual reuse. Maintainability and the ability to tune a concrete manager for a real workload guide the implementation choice.
+
+[D-14-REUSE-MANAGERS](DesignAuthorityRegistry.md#d-14-reuse-managers), P-806/P-807, records the [project user's requirements](../CHANGELOG.md#h-reuse-metadata-roots-20261201): all persistent management metadata has the same actual owner as the managed storage, and one region naturally supports multiple named owner roots selecting different reuse strategies. [D-14-REUSE-PLAN](DesignAuthorityRegistry.md#d-14-reuse-plan), P-808, records the [request for this plan and a new PR](../CHANGELOG.md#h-reuse-validation-plan-20261201). The request authorizes plan publication; it is not evidence that an allocator has been implemented or that TLSF is the final algorithm choice.
+
+The value path is the [charter's storage separation and end-to-end delivery](RegionalSemanticPlatformCharter.md#2-统一表示与职责分层), C-65's actual-owner/root-policy access, [D-14 storage reuse](RegionalOwnership.md#fitting-and-reusing-storage), [D-22 construction](ConstructionAndAcquisition.md#initialization-in-reused-storage), and [D-28 owner/locator semantics](RegionalAndLexicalStorageRefactor.md). D-14 r146→147 adds the two manager requirements. P-791–P-796 are **continued** for bounded fit, caller initialization, destructive access, defining-module field selection, entry preparation and traversal diagnostics. Existing whole-region ownership and relocation obligations continue.
+
+Scope: select and extract a reusable inner allocator, establish its same-owner metadata and multi-instance behavior, and deliver the first real CoD consumer through the normal compiler/runtime path. The [stages](#delivery-stages) and [acceptance matrix](#acceptance-matrix) define the evidence to obtain. The exact provider protocol, fit/placement spelling, metadata encoding and any new split/merge primitive remain design work under the existing contracts. This plan does not approve a new ownership model, permanent per-root partitions, a concurrency contract, region-resize details, a general benchmark campaign or a production dependency on an upstream allocator.
+
+## Decision and current baseline
+
+Prioritize implementations whose storage supply and internal allocation management are already separable. Reuse the complete inner data structures and allocation/recovery logic where they fit CoD; adapt the boundaries that do not. TLSF is the **first extraction experiment**, because its control storage and pools are caller-supplied and its operations select a concrete instance. The experiment determines whether to retain its block organization, retain only its indexing machinery, or evaluate another core.
+
+The inspected CoD baseline is [`70f1499470f8da4c0731603fc98fafe963c1bc84`](https://github.com/complyue/cod-project/commit/70f1499470f8da4c0731603fc98fafe963c1bc84). Rebase implementation work onto current main and identify any changed prerequisites before executing these stages.
+
+| Evidence available at plan publication | What it establishes | Limit |
+| --- | --- | --- |
+| [Current ownership contract](https://github.com/complyue/cod-project/blob/70f1499470f8da4c0731603fc98fafe963c1bc84/design/RegionalOwnership.md#fitting-and-reusing-storage) | Bounded erased extents, initialization responsibility, concrete managers and type-defined field traversal | Source semantics do not establish complete compiler/runtime support. |
+| [Booter roadmap and SourceBytePool](https://github.com/complyue/cod-project/blob/70f1499470f8da4c0731603fc98fafe963c1bc84/applications/cod-booter/README.md) | Existing exact-length, single-spare typed reuse; the generic growable vector is the first planned general Reuse workload | This plan has not rerun its recorded implementation evidence. General destructive reuse is a separate delivery. |
+| [Native region storage](https://github.com/complyue/cod-project/blob/70f1499470f8da4c0731603fc98fafe963c1bc84/include/cod_region_storage.h) | A bounded reserve/address substrate with explicit capacity and alignment checks | It is not a free-extent manager or proof that split/merge and moving lexical storage are implemented. |
+| [TLSF header](https://github.com/mattconte/tlsf/blob/deff9ab509341f264addbd3c8ada533678591905/tlsf.h) and [implementation](https://github.com/mattconte/tlsf/blob/deff9ab509341f264addbd3c8ada533678591905/tlsf.c) | Caller-supplied control and pools, per-instance operations, size-class indexing and native block-layout assumptions | Source inspection only in this PR; no probe or benchmark result is claimed. |
+| [jemalloc extent hooks](https://jemalloc.net/jemalloc.3.html#arena.i.extent_hooks) and [mimalloc arenas](https://microsoft.github.io/mimalloc/group__arenas.html), inspected 2026-12-01 | Replaceable extent supply or externally supplied arena storage | These APIs alone do not establish that every persistent metadata allocation can reside in the same owner. |
+
+Broader allocator research is sufficient for this next decision. Expand it only if an experiment exposes a concrete limitation that another candidate could address. The existing typed pool remains useful independently of the variable-size provider. Graph StringTable delivery continues independently, as stated in the booter roadmap.
+
+## Required manager shape
+
+An application can use ordinary `make` throughout a region or lexical scope and reclaim its allocations together when the owner ends. It can select a reuser for a workload that benefits from recycling storage within that lifetime.
+
+The following root schema illustrates the composition requirement; it does not declare the provider method set or claim current frontend support:
+
+```cod
+region WorkingSet {
+    ref nodes:Reuse,
+    ref buffers:Reuse,
+    ref other_buffers:Reuse,
+}
+```
+
+The acceptance workload uses a fixed-slot strategy through `nodes` and two independent variable-size instances through the other roots. All manager objects, persistent metadata and managed extents have the region as their actual owner. A scope-owned manager follows the corresponding same-owner rule with its lexical owner.
+
+- Include control blocks, free-list heads, bitmaps, extent descriptions, auxiliary indexes, persistent counters and metadata allocated during growth. Separate descriptors are allowed when they remain in the same owner. Ordinary temporary execution values retain their existing lexical rules.
+- Select the actual manager through the root/call path. A region identity or an object's type alone cannot select a unique allocator. Preserve multiple instances of the same implementation as well as different implementations.
+- Keep metadata references within the ordinary CoD reference/locator model. For any retained native component, inventory persistent addresses, sentinels and base-resolution assumptions explicitly. A caller-supplied payload arena does not by itself account for control storage.
+- Track each instance's managed extent set without requiring a permanent contiguous partition of the region. A region also contains roots, metadata and live objects; its entire payload is not automatically a free pool.
+- If a transfer between managers is implemented, remove the source's allocatable registration before publishing the destination's. This internal consistency condition adds no owner, permanent assignment or mandatory global overlap detector.
+
+The type's `reuse` declaration continues to select fields. The selected manager receives the completed offers and decides storage bookkeeping and allocation. Multiple policy roots do not create multiple field-selection policies or a runtime-installed global manager.
+
+### Tuning a concrete manager
+
+Keep each storage decision and its settings together in the concrete manager. An application selects the implementation and supplies any supported settings when it constructs that instance. For example, a variable-size manager could let an application choose the smallest useful remainder to keep after a split. The manager enforces the space and alignment its bookkeeping needs for every setting. A second instance in the same region can keep its default. Both use the same vector growth code and the same type-defined field policy.
+
+When choosing how much of TLSF to retain, review where a maintainer would change one such decision and how they would observe its effect on the application's own workload. Prefer a small set of documented settings with clear units, defaults and consequences. Existing manager inspection or an opt-in trace can answer a specific tuning question, such as which requests needed fresh backing. Choose the actual settings and observations with the concrete implementation.
+
+## Extraction boundary
+
+Treat two inputs separately:
+
+1. **Manager-supplied backing:** an extent whose full usable range may be laid out as a managed pool, including its headers and sentinels.
+2. **Externally offered storage:** the bounded extent of an ordinary object or field handed to `spare`, possibly created by `make` without this manager.
+
+TLSF's `free` expects an allocation with its own block header and physical-neighbor metadata. The second input cannot be passed directly to it. Establish a bounded registration path for supported external offers. Candidate choices include same-owner external descriptors or registering a sufficiently large complete extent as a new pool. Document the space and alignment needed for payload and bookkeeping, including what happens to an offer too small to register. A completed offer does not itself promise that every byte will become allocatable. Do not claim general external-offer support from a large-pool-only probe or fabricate storage before the supplied bounds.
+
+CoD's fit operation does not itself grant arbitrary subextent construction or union of adjacent allocations. If splitting/merging requires an additional primitive, identify the minimum operation and its authority before implementing it. Common ownership alone does not authorize cross-boundary headers or merging. A non-mutating failed fit preserves the existing object. Writing allocator metadata into that object's storage already begins destructive reuse; subsequent access through its displaced typed view has no prescribed result.
+
+Prefer ordinary CoD code for strategy and metadata structures, with the existing C-native storage/layout support as needed. Keep an upstream C probe separate from the final language boundary. Preserve the BSD-3-Clause notices in the [TLSF header](https://github.com/mattconte/tlsf/blob/deff9ab509341f264addbd3c8ada533678591905/tlsf.h) if source is copied or adapted.
+
+## Delivery stages
+
+Each stage answers a concrete adoption or delivery question. Development mainline chooses routine helpers and patch boundaries within the agreed design. A major algorithm choice, a new source primitive or an unmet contract follows the existing [design review responsibilities](ImplementationArchitecture.md#design-review-and-delivery-responsibilities). Bring the concrete failed case and alternatives; continue independent qualified work.
+
+### 1. Establish the extractable native core
+
+**Question:** can the upstream core keep all persistent state in caller-supplied storage while supporting independent instances?
+
+Pin TLSF to `deff9ab509341f264addbd3c8ada533678591905`. Build one small C probe using one externally allocated backing area containing two TLSF controls and their pools, plus a simple fixed-slot manager. This native backing models placement; it does not establish CoD ownership or root matching. Run this experiment single-threaded without selecting a general CoD concurrency contract.
+
+Interleave allocations and returns across the three instances. Exercise pool replenishment, a size-class boundary, a useful split remainder, an unsplittable remainder, supported alignment, exhaustion and reuse after return. One instance's exhaustion must preserve the others' live payload and usable state. After initial placement, account for every required persistent control allocation by inspecting the participating source paths and using narrowly scoped instrumentation. Checking only returned payload addresses is insufficient.
+
+After the planned `native_tlsf_probe.c` exists in the experiment workspace, use an available compatible compiler, for example:
+
+```sh
+"${REUSE_CC:-cc}" -std=c11 -O0 -g -fsanitize=address,undefined \
+  -I "$REUSE_TLSF_SOURCE" "$REUSE_TLSF_SOURCE/tlsf.c" \
+  "$REUSE_WORK/native_tlsf_probe.c" \
+  -o "$REUSE_WORK/native_tlsf_probe" &&
+"$REUSE_WORK/native_tlsf_probe"
+```
+
+`REUSE_TLSF_SOURCE` names the pinned upstream source; `REUSE_WORK` is an existing experiment directory. Sanitizers supplement the workload assertions. This command is a recipe for future execution, not a reported run.
+
+**Exit evidence:** probe source, upstream revision, compiler/host, exact commands, assertions and metadata-allocation inventory. If an essential global or external allocation cannot be removed locally, identify that dependency and narrow the extraction or evaluate a named alternative. Do not repeat the whole allocator survey.
+
+### 2. Validate the CoD adaptation and external offers
+
+**Question:** can the retained data structures accept CoD extents and preserve the required location and construction semantics?
+
+Implement the smallest representation that resolves the actual obstacle. Use CoD references where the current path supports them; use a narrowly scoped native representation experiment only when it answers an unresolved layout or relocation question. Keep external-offer registration separate from return of an internally allocated block.
+
+Exercise ordinary object and selected-field extents, insufficient space, alignment padding, array header plus capacity, small remainders and metadata exhaustion. Before destructive reuse, failed fit leaves the old object usable. After successful fit, construct and initialize the replacement before reading it. An external field offer must never inspect or overwrite its containing object's other fields.
+
+If native persistent locators are retained, build nontrivial free structures in two manager instances, copy the model image to a distinct admissibly aligned base, stop using the old image, reacquire its roots and continue allocation/return. Check payload, free structures, sentinels and alignment. Record this as **representation-model evidence**. Copying an unmodified raw-pointer TLSF pool does not establish relocatability. An aligned offset alone is insufficient without the allowed base-alignment contract.
+
+**Exit evidence:** the representation and registration protocol, the exact retained upstream components, explicit metadata storage requirements, and the smallest missing compiler/native capability. A required new primitive or a substantial algorithm substitution goes to design review at this point. Include the policy choices the retained code exposes and where a maintainer can adjust them. The final library protocol must account for foreign extents without depending on fabricated upstream headers.
+
+### 3. Deliver the actual CoD workload
+
+**Question:** does the intended program work through the ordinary compiler/runtime path, with the chosen manager and initialization rules?
+
+Use the generic growable vector as the first general Reuse consumer, following the [booter roadmap](../applications/cod-booter/README.md). Write the intended CoD source first and identify the smallest coherent seed/booter increment needed by its confirmed contracts. Keep an explicit unsupported diagnostic for missing paths; a native-only replacement does not count as source delivery. Start with the vector backing's applicable shallow field policy through the common offer path; stage 4 adds recursive field policies and their diagnostic combinations.
+
+The workload has one region and the three roots above. Interleave vector growth and reuse through one variable-size manager with activity through the fixed-slot manager and the second variable-size instance. Include storage initially obtained by ordinary `make` and a selected-field offer, rather than exercising only blocks produced by the same manager. Exercise a reuse hit and a miss that falls back to ordinary `make`. Check the preserved vector prefix, initialized tail and data in another live backing. Verify that each root selects its own manager state. On a hit the manager chooses which eligible extent to use.
+
+Before rebinding the vector, secure enough same-owner bookkeeping capacity to register its old backing with the selected manager. The implementation can use a standing reserve or prepare the needed records during growth. The old backing remains live and unavailable for reuse while the replacement is being prepared. After initialization succeeds, publish the replacement and hand off the old backing using the reserved capacity. This final handoff must complete without allocation or another fallible step.
+
+Exercise payload exhaustion and, separately, force the bookkeeping reservation to fail while payload space is available. In both cases verify that the original vector still selects its initialized backing and the manager cannot reissue that backing. On success, check that the published replacement is initialized and the old backing is offered once. Earlier effects and permitted capacity reservations retain their ordinary disposition. Check wrong-owner pairing and insufficient access through the ordinary checker.
+
+The following workload path is **planned**. Set `REUSE_BOOTER`, `REUSE_CLANG` and `REUSE_RUNTIME_ARCHIVE` to a ready, compatible toolchain and archive, and use an existing `REUSE_WORK` output directory:
+
+```sh
+COD_RUNTIME_ARCHIVE="$REUSE_RUNTIME_ARCHIVE" "$REUSE_BOOTER" \
+  applications/cod-booter/workloads/reuse-multiple-roots.cod \
+  "$REUSE_WORK/reuse-multiple-roots.o" &&
+"$REUSE_CLANG" "$REUSE_WORK/reuse-multiple-roots.o" \
+  "$REUSE_RUNTIME_ARCHIVE" -o "$REUSE_WORK/reuse-multiple-roots" &&
+"$REUSE_WORK/reuse-multiple-roots"
+```
+
+The current booter uses `SOURCE OUTPUT`; record any actual additional link inputs with the result. Use the existing source-checking paths as well as the emitted-and-linked program. Do not report a declarations-only check as execution. No toolchain bootstrap or large LLVM rebuild is part of this recipe; follow the existing build rules if an implementation increment requires a build.
+
+**Exit evidence:** source revision, actual checker/compiler/link/run commands, expected observations, exit status, and remaining unsupported paths. Preserve the existing SourceBytePool behavior as a relevant regression baseline; replacing that exact-length pool is not a prerequisite for this vector workload.
+
+### 4. Integrate traversal and region operations
+
+**Question:** does the complete manager preserve the established Reuse and region contracts when used by the first consumer?
+
+Run the same type-defined field policy through two concrete managers. Verify the selected instance receives each completed extent once, while field order, shallow defaults and defining-module authority remain unchanged. Apply the existing cycle/duplicate errors, independent warning settings and logging-failure cleanup: completed children stay offered; an unfinished parent stays unavailable. Store traversal bookkeeping so it remains valid if an offered object's bytes are overwritten. Do not require a new overlap detector or stale-reference scan.
+
+Verify the admitted whole-region transport/relocation path with live payload and nonempty metadata structures, reacquiring views under the correct resulting owner/access context. Distinguish static image relocation, lexical backing growth, ordinary owner transfer and consuming region replacement in the report. A result for one does not establish the others; copying cost and active-execution support must not be inferred from relocatable graph edges. Preserve old-view invalidation where the existing operation consumes and replaces an owner.
+
+Unsupported broader operations remain explicitly open under their existing contracts. Do not expand this work into resolving the pending full resize ABI or claim that the first fixed-capacity run verifies moving execution. An unmet relocation obligation of the chosen provider is a concrete delivery gap to resolve or bring to design review.
+
+**Exit evidence:** integrated vector and traversal results, the exact region operations exercised, and a reconciled list of remaining capability boundaries. Base acceptance on the observed data, extent boundaries and failure outcomes. Investigate efficiency separately when a real application workload raises a concrete question.
+
+## Acceptance matrix
+
+| Requirement or risk | Observable acceptance | Evidence level |
+| --- | --- | --- |
+| Same-owner metadata, including growth | All required persistent control state remains in the selected owner; failure has no external-owner fallback | Source/allocation audit in stage 1; real owner/checker and failure path in stage 3 |
+| Multiple named roots and instances | Different strategies and two instances of one strategy coexist in one region; operations reach the selected state | Native probe in stage 1; actual CoD roots in stage 3 |
+| External `make` and field offers | Supported cases register within bounds without an upstream allocation header; surrounding fields remain unchanged; small/unsupported offers and metadata failure have an explicit disposition | Representation experiment in stage 2; source execution in stage 3 |
+| Fit and initialization | Failed non-destructive fit preserves the old object; successful placement is read only after initialization | Stages 2 and 3; no expected stale typed read |
+| Vector growth through reuse | Observe an actual reuse hit and ordinary allocation on a miss. The vector preserves its prefix, initializes the new tail and leaves other live data intact. | Stage 3 linked CoD checks |
+| Failure and cleanup | Failure to reserve handoff metadata leaves the original vector live and its backing unoffered. Publication and handoff then use prepared capacity on the success path. Completed child offers survive a later traversal failure. | Stage 3 reservation failure and publication, stage 4 traversal failures |
+| Location representation | Metadata and data remain usable at the second permitted base, with explicit owner/access handling | Model result in stage 2; actual supported region path in stage 4 |
+
+## Reporting and completion
+
+Publish each coherent implementation increment with its source and executed evidence. Keep this plan's status aligned with delivered capabilities; routine run logs belong in the mainline worklog and durable findings in the appropriate implementation record. The design/registry/changelog record the authority and scope, not a running transcript.
+
+For every experiment record: repository and upstream revisions, source path, compiler/runtime versions, command, input and capacity/alignment settings, expected observations, actual output/exit status, and what the result does not establish. Clearly mark planned, source-inspected, executed-native, executed-model and executed-CoD evidence. Historical fixtures and a compiler accepting syntax are not substitutes for executing the selected workload.
+
+Completion for this workstream requires the confirmed same-owner and multi-root requirements on the real vector path, the ordinary initialization/traversal/region obligations used by that path, and resolution or explicit scoped tracking of remaining capabilities. Passing the native experiment alone does not close the workstream. This PR publishes the plan and requirements; all experimental and implementation stages above remain to be executed.

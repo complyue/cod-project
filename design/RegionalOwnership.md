@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 146 · Recorded: 2026-11-30 · Status: design draft with scoped confirmed requirements.
+Design revision: 147 · Recorded: 2026-12-01 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+At r147 [same-owner metadata and multiple owner roots](#reuse-managers-and-owner-roots) applies the [project user's requirements](../CHANGELOG.md#h-reuse-metadata-roots-20261201) under [D-14-REUSE-MANAGERS](DesignAuthorityRegistry.md#d-14-reuse-managers), P-806/P-807. All persistent manager metadata shares the actual owner of its managed storage, and one region supports several named roots selecting different reuse strategies. P-791–P-796 are **continued** for bounded fit, initialization, destructive access and manager-independent field traversal. The [implementation and practical validation plan](ReuseImplementationPlan.md) records candidate extraction and acceptance work without selecting a final allocator or claiming compiler delivery.
 
 At r146 [H-605](../CHANGELOG.md#h-multiple-abstract-parents-20261201) applies the D-07 nominal abstract-parent rule to regional root interfaces. Root layout, owner identity and access follow r145.
 
@@ -744,6 +746,24 @@ Erasing an ordinary ref or ptr to `ptr p:void` preserves nullness, access, the a
 On a miss the library can use ordinary `make`. On a hit the caller is responsible for [initialization in the fitted storage](ConstructionAndAcquisition.md#initialization-in-reused-storage). Recording a spare in separate metadata, or checking its fit, leaves the current object in place. Once destructive reuse begins, reading or writing the displaced object through an old typed reference is **author-responsibility undefined behavior**. If a free list overwrites the object header with its own link, that write already repurposes the storage, even if the next allocation comes later. Keeping the reference does not itself perform such an access. CoD requires no per-item owner, generation check or scan for older references.
 
 For example, an old `SourceBytes` loan can observe a later byte write while the same array remains in place. If the library constructs a `Visits` array over that storage, it may expose the initialized `Visits` on success. Access through the displaced `SourceBytes` loan then has undefined behavior. Acceptance checks the failed fit with the old array still usable and the successful placement through the new type. Assign no expected value to a stale read. A container must also honor its public guarantees, including the detached slot returned by deque pop. [Container pointer results](CollectionsAndBuiltinContainers.md#container-pointer-results)
+
+### Reuse managers and owner roots
+
+A concrete `Reuse` manager keeps all persistent management metadata in the same actual owner as its managed storage. This includes its control block, free-list heads, size-class indexes, bitmaps, extent descriptors, persistent counters and auxiliary records added during growth. Metadata may be stored separately from reusable payload while retaining that owner. Ordinary temporary execution values keep their existing lexical rules. [User requirements](../CHANGELOG.md#h-reuse-metadata-roots-20261201)
+
+One region naturally supports several named owner roots selecting different reuse strategies. Each root supplies its actual manager instance through the existing [root-policy access](#region-owners-with-root-policy-access) mechanism. Multiple instances of one implementation can also coexist. The actual owner remains the region; selecting a root determines the manager and its strategy. An owner alone does not identify a unique manager. For example, a structural region can require:
+
+```cod
+region WorkingSet {
+    ref nodes:Reuse,
+    ref buffers:Reuse,
+    ref other_buffers:Reuse,
+}
+```
+
+The concrete managers can implement fixed-slot and variable-size reuse, with separate state for the two variable-size instances. Their metadata and backing follow ordinary same-owner references and access. These requirements do not prescribe fixed contiguous per-root partitions, a central manager, a manager-to-manager transfer protocol or a physical metadata encoding. A provider's managed extent set must respect the supplied storage bounds. The [field policy](#intrinsic-field-selection-for-reuse) remains independent of the selected root and storage strategy.
+
+Acceptance interleaves reuse through two different strategies and a second instance of one strategy in a single region. Verify that each operation reaches the selected instance and that all persistent metadata, including growth and failure paths, retains the same owner. Wrong-owner pairing follows the ordinary owner rule. The [practical validation plan](ReuseImplementationPlan.md#delivery-stages) distinguishes native experiments, representation models and the actual CoD workload. The provider protocol, metadata representation and full compiler/runtime support remain implementation or separately scoped design work.
 
 ### Intrinsic field selection for reuse
 
