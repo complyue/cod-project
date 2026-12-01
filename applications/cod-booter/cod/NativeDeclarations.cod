@@ -1742,13 +1742,19 @@ export func published_array_field_header(interfaces:const ModuleInterfaces in I,
         interfaces[field:InterfaceRow].type_module, interfaces[field:InterfaceRow].type_identity)):UInt64;
     if (!read_published_array_index(interfaces, published, header, index)) return no_node();
     val kind <- interfaces[header:InterfaceRow].element_kind;
-    if (kind != builtin_u8()) {
-        if (kind != record_type()) return no_node();
-        val storage <- checked_aggregate_storage(interfaces, published,
-            interfaces[header:InterfaceRow].type_module, interfaces[header:InterfaceRow].type_identity, kind);
-        if (storage != CoDBitsAggregate && storage != CLayoutBitsRecord) return no_node()
+    if (kind == builtin_u8()) return header;
+    if (kind == numeric_brand_type()) {
+        val brand <- (find_interface(interfaces, published,
+            interfaces[header:InterfaceRow].type_module, interfaces[header:InterfaceRow].type_identity)):UInt64;
+        if (brand >= published || interfaces[brand:InterfaceRow].interface_kind != numeric_brand_type() ||
+            interfaces[brand:InterfaceRow].entry_count != 0:UInt64 ||
+            interfaces[brand:InterfaceRow].element_kind != builtin_u64()) return no_node();
+        return header
     };
-    return header
+    if (kind != record_type()) return no_node();
+    val storage <- checked_aggregate_storage(interfaces, published,
+        interfaces[header:InterfaceRow].type_module, interfaces[header:InterfaceRow].type_identity, kind);
+    return if (storage == CoDBitsAggregate || storage == CLayoutBitsRecord) { header } else { no_node() }
 }
 
 # A borrowed record supplies the owner for each initialized reference field.
@@ -1756,13 +1762,25 @@ export func published_array_field_record(interfaces:const ModuleInterfaces in I,
     module:UInt64, declaration:UInt64) -> bool where {const owner I} {
     val record <- (find_interface(interfaces, published, module, declaration)):UInt64;
     if (record == no_node() || interfaces[record:InterfaceRow].interface_kind != record_type() ||
-        interfaces[record:InterfaceRow].aggregate_storage != NonBitsAggregate || interfaces[record:InterfaceRow].entry_count == 0:UInt64)
+        interfaces[record:InterfaceRow].aggregate_storage != NonBitsAggregate ||
+        interfaces[record:InterfaceRow].entry_count >= published - record)
         return false;
     ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
+    val has_array <- false;
+    val mode <- ValueFormal;
+    val kind <- 0:UInt8;
     for (field in record + 1:UInt64 .. record + 1:UInt64 + interfaces[record:InterfaceRow].entry_count) {
-        if (published_array_field_header(interfaces, published, field, index) == no_node()) return false
+        if (published_array_field_header(interfaces, published, field, index) != no_node()) {
+            (has_array <- true):void
+        } else {
+            mode <- interfaces[field:InterfaceRow].field_mode;
+            (kind <- interfaces[field:InterfaceRow].value_kind):void;
+            if ((mode != ValueFormal && mode != ExplicitValueFormal) ||
+                (kind != builtin_u64() && kind != builtin_u8() && kind != builtin_bool()) ||
+                interfaces[field:InterfaceRow].target_readonly > 1:UInt8) return false
+        }
     };
-    return true
+    return has_array
 }
 
 export func describe_byte_array(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -2542,8 +2560,10 @@ func prepare_niladic_scalar_source(nodes:const ExprNodes in N, names:const NameB
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
     };
     if (inspect_signature(nodes, revision, used, callable.signature, signature) != ValueResultClause) return;
-    val kind <- names[signature.annotation].kind;
-    if (kind != builtin_u8() && kind != builtin_u64()) return;
+    val marker <- signature.annotation;
+    val kind <- names[marker].kind;
+    val branded <- kind == numeric_brand_type();
+    if (kind != builtin_u8() && kind != builtin_u64() && !branded) return;
     val head <- signature.previous;
     if (inspect_signature(nodes, revision, used, head, signature) != SignatureHead ||
         signature.parameter_tail != no_node()) return;
@@ -2551,10 +2571,13 @@ func prepare_niladic_scalar_source(nodes:const ExprNodes in N, names:const NameB
     if (operand >= used) return;
     val literal <- ungrouped(nodes, revision, used, operand);
     if (literal < used && links[literal].type_selection == ConstantNumericAssertion &&
-        links[literal].value_kind == kind) {
+        links[literal].value_kind == kind &&
+        (!branded || (links[literal].value_module == 0:UInt64 &&
+            links[literal].value_identity == names[marker].declaration))) {
         views[definition] <- make PreparedScalarLiteral { kind <- kind };
         return
     };
+    if (branded) return;
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     if (direct_invocation(nodes, revision, used, operand, call) != DirectInvocationReady ||
         call.arguments != no_node() || names[call.callee].kind != callable_binding()) return;

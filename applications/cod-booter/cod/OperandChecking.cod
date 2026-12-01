@@ -4029,7 +4029,8 @@ func checked_source_call(contracts:const ModuleInterfaces in I, published:UInt64
         contracts[header:InterfaceRow].defining_module == 0:UInt64 || contracts[header:InterfaceRow].declaration == no_node() ||
         contracts[header:InterfaceRow].native_function != no_node() || arity >= published - header ||
         (!native_scalar(result) && result != void_result() &&
-         (result != scalar_enum() || !has_nominal_identity(contracts[header:InterfaceRow]))) ||
+         (result != scalar_enum() || !has_nominal_identity(contracts[header:InterfaceRow])) &&
+         (!brand_type(result) || published_brand_backing(contracts, published, header:InterfaceRow, result) == 0:UInt8)) ||
         contracts[header:InterfaceRow].owner_role != no_node() ||
         contracts[header:InterfaceRow].owner_count != 0:UInt64 || contracts[header:InterfaceRow].has_here != 0:UInt8 ||
         contracts[header:InterfaceRow].target_readonly != 0:UInt8 ||
@@ -4791,7 +4792,11 @@ export func mark_literal_source_bodies(views:const SuppliedViews in V, exports:c
                     contracts[header:InterfaceRow].entry_count != 0:UInt64 || contracts[header:InterfaceRow].owner_count != 0:UInt64 ||
                     contracts[header:InterfaceRow].has_here != 0:UInt8 || contracts[header:InterfaceRow].native_function != no_node() ||
                     contracts[header:InterfaceRow].owner_role != no_node() || contracts[header:InterfaceRow].target_readonly != 0:UInt8 ||
-                    contracts[header:InterfaceRow].type_module != 0:UInt64 || contracts[header:InterfaceRow].type_identity != 0:UInt64 ||
+                    (if (kind == numeric_brand_type()) {
+                        published_brand_backing(contracts, count, header:InterfaceRow, kind) == 0:UInt8
+                    } else {
+                        contracts[header:InterfaceRow].type_module != 0:UInt64 || contracts[header:InterfaceRow].type_identity != 0:UInt64
+                    }) ||
                     (contracts[header:InterfaceRow].failure_identity != 0:UInt64 && contracts[header:InterfaceRow].failure_identity != no_node()) ||
                     contracts[header:InterfaceRow].failure_module != 0:UInt64 ||
                     contracts[header:InterfaceRow].failure_checked != 0:UInt8 || contracts[header:InterfaceRow].array_read_completion != NoArrayRead ||
@@ -5156,7 +5161,8 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             contracts[header].membership != FixedMethods || contracts[header].callable_kind != CheckedFunction ||
             contracts[header].entry_count != 0:UInt64 || contracts[header].failure_identity != no_node() ||
             contracts[header].failure_module != 0:UInt64 || contracts[header].failure_checked != 0:UInt8 ||
-            (contracts[header].result_kind != builtin_u8() && contracts[header].result_kind != builtin_u64()) ||
+            (contracts[header].result_kind != builtin_u8() && contracts[header].result_kind != builtin_u64() &&
+             contracts[header].result_kind != numeric_brand_type()) ||
             !bind_imported_call(nodes, links, contracts, interface_count, at, header_index, call.arguments, used, revision, false, false))
             return true;
         remember_imported_call(links, contracts, at, header, true);
@@ -8082,9 +8088,9 @@ func check_reference_record(nodes:const ExprNodes in N, facts:OperandFacts in F,
                 val parent <- construction, val member <- field, val operand <-,
                 val field_type <- value_type, val readonly <-,
             } -> {
-                if (imported || parent != at || operand >= item || member >= used) return invalid_operand_tree();
+                if (parent != at || operand >= item || (!imported && member >= used)) return invalid_operand_tree();
                 field <- member;
-                if (readonly && facts[field].last_initializer == at) return repeated_readonly_initializer();
+                if (!imported && readonly && facts[field].last_initializer == at) return repeated_readonly_initializer();
                 if (facts[operand].kind == never_result()) {
                     set_result(facts, at, never_result());
                     return 0:UInt8

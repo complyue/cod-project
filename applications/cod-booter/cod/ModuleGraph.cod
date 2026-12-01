@@ -1974,8 +1974,6 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         if (delivered != Complete) return delivered;
         return Rejected
     };
-    if (!native && interfaces != no_node() && !mark_literal_source_bodies(views, staged, named_count,
-        staged_interfaces, interfaces, publication.module_identity, used)) return ScratchFailed;
     if (native && interfaces != no_node() && primitive_definition_namespace(source, nodes, used, revision)) {
         if (!mark_scalar_bodies(nodes, names, work, facts, used, revision,
             staged_interfaces, interfaces, commands, progress[0:UInt64].command_count)) return ScratchFailed;
@@ -1984,6 +1982,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         (interfaces <- publish_type_interfaces(nodes, names, selected, work, aggregate_facts, used,
                                                result.frontend.tree.revision, publication.module_identity, interfaces, staged_interfaces)):void;
     } else {};
+    if (!native && interfaces != no_node() && !mark_literal_source_bodies(views, staged, named_count,
+        staged_interfaces, interfaces, publication.module_identity, used)) return ScratchFailed;
     if (native && interfaces != no_node()) {
         (interfaces <- publish_callable_views(staged, export_uses, callable_uses, named_count, export_count,
             publication.module_identity, revision, staged_interfaces, interfaces)):void

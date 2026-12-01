@@ -2356,15 +2356,16 @@ func prepare_lexical_sum_reference(nodes:const ExprNodes in N, names:const NameB
 
 # Describe the constructor in the view selected by its written name. The
 # annotation can restrict that target but cannot select a different type.
-# Imported array-loan records currently admit exactly one written binding
-# per published field. The recipe stores the selected interface row.
-func repeated_reference_initializer(facts:const ConstructorCaseFacts in F, work:const NameWork in W,
+# Each imported holder field gets one initializer. The recipe stores
+# the selected interface row.
+func repeated_imported_field_initializer(facts:const ConstructorCaseFacts in F, work:const NameWork in W,
     parent:UInt64, first:UInt64, current:UInt64, target:UInt64) -> bool where {const owner F, const owner W} {
     val earlier <- first;
     for (unused in first .. current) {
         if (earlier >= current) return false;
         if (case facts[earlier] of {
             ReferenceFieldInitializer { val construction <-, val field <-, } -> construction == parent && field == target;
+            ScalarFieldInitializer { val construction <-, val field <-, } -> construction == parent && field == target;
             _ -> false
         }) return true;
         earlier <- work[earlier].next
@@ -2418,6 +2419,8 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
     val field <- no_node();
     val label <- no_node();
     val transfer <- FieldRebind;
+    val mode <- ValueFormal;
+    val kind <- 0:UInt8;
     for (unused in 0:UInt64 .. used) {
         if (item == no_node()) {
             facts[at] <- make ReferenceRecordConstruction {
@@ -2437,10 +2440,11 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
             published_named_field(source, nodes, spellings, spelling_used, interfaces, published, head, label, used)
         } else { locate_named_field(source, nodes, work, schema.entries, label, revision, used, ordinal) };
         if (field == no_node()) return case_problem(report, assignment.destination, unknown_inline_field());
+        if (imported && repeated_imported_field_initializer(facts, work, at, first, item, field))
+            return case_problem(report, assignment.destination, unsupported_bits_construction());
         if (transfer == FieldRebind) {
             if (imported) {
-                if (!read_published_array_field(interfaces, published, field, array) ||
-                    repeated_reference_initializer(facts, work, at, first, item, field))
+                if (!read_published_array_field(interfaces, published, field, array))
                     return case_problem(report, assignment.destination, unsupported_bits_construction())
             } else {
                 if (!read_local_reference_field(nodes, names, selected, views, interfaces, published, aggregate,
@@ -2455,9 +2459,23 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
                 target <- target; readonly <- array.readonly
             }):void
         } else {
-            if (imported || names[entry.item].kind != 0:UInt8 ||
-                !read_workspace_scalar_field(nodes, names, selected, field, used, revision, target, readonly))
+            if (names[entry.item].kind != 0:UInt8)
                 return case_problem(report, assignment.destination, unsupported_bits_construction());
+            if (imported) {
+                mode <- interfaces[field:InterfaceRow].field_mode;
+                (kind <- interfaces[field:InterfaceRow].value_kind):void;
+                if ((mode != ValueFormal && mode != ExplicitValueFormal) ||
+                    (kind != builtin_u64() && kind != builtin_u8() && kind != builtin_bool()) ||
+                    interfaces[field:InterfaceRow].target_readonly > 1:UInt8)
+                    return case_problem(report, assignment.destination, unsupported_bits_construction());
+                target.kind <- kind;
+                target.defining_module <- 0:UInt64;
+                target.identity <- no_node();
+                (readonly <- interfaces[field:InterfaceRow].target_readonly != 0:UInt8):void
+            } else {
+                if (!read_workspace_scalar_field(nodes, names, selected, field, used, revision, target, readonly))
+                    return case_problem(report, assignment.destination, unsupported_bits_construction())
+            };
             (facts[item] <- make ScalarFieldInitializer {
                 construction <- at; field <- field; operand <- assignment.input;
                 value_type <- target; readonly <- readonly
