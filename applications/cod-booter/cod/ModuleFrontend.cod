@@ -85,6 +85,7 @@ using "./OperandChecking.cod" {
 };
 using "./CompletionChecking.cod" {
     CompletionSites, CompletionCheckResult, check_module_completion, unsupported_case_transfer,
+    CompletionRecovery, CompletionRecoverySite, CompletionRecoverySites,
 };
 
 export data ModuleBindingResult {
@@ -715,7 +716,7 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
     } else {};
     ref operands = make OperandCheckResult { diagnostic <- 0:UInt8; node <- no_node(); };
     ref recovery = make ReturnRecovery {
-        maximum <- 0:UInt64; rejected <- 0:UInt64; checked_body <- false; outstanding <- false; budget_stopped <- false
+        maximum <- 0:UInt64; rejected <- 0:UInt64; operand_past <- no_node(); outstanding <- false; budget_stopped <- false
     };
     ref fields = make CaughtFieldUses(0:UInt64, make NoCaughtField {});
     ref executable = make DeclarationDemands(0:UInt64, make DeclarationDemand {
@@ -747,8 +748,13 @@ export func analyze_bound_declaration_completion(nodes:const ExprNodes in N,
     where {const owner N, const owner Y, const owner W, const owner F, const owner H, const owner D,
            const owner E, const owner Q, owner C, owner R} {
     ref completion = make CompletionCheckResult { diagnostic <- 0:UInt8; node <- no_node(); };
+    ref recovery = make CompletionRecoverySites(0:UInt64, make CompletionRecoverySite {
+        body <- no_node(); unavailable <- false; diagnostic <- 0:UInt8; construction <- false; deferred_checks <- false
+    });
+    ref state = make CompletionRecovery { remaining <- 0:UInt64; outstanding <- false };
     if (!check_module_completion(
-        nodes, result.frontend.tree, bindings, work, facts, views, demand, text, constructions, sites, completion)) {
+        nodes, result.frontend.tree, bindings, work, facts, views, demand, text, constructions, sites,
+        recovery, state, completion)) {
         binding_diagnostic(nodes, result, module_completion_failed(), completion.diagnostic, completion.node);
         return false;
     } else {};

@@ -194,7 +194,7 @@ export enum OwnerRequirement:UInt8 {
 
 # An owner is a lexical scope or an owner parameter's declaration. Exception
 # type identity alone does not establish the incoming object's owner.
-export enum GenericOperand:UInt8 { NoGenericOperand, GenericInvocation, GenericTemporary, }
+export enum GenericOperand:UInt8 { NoGenericOperand, GenericInvocation, GenericTemporary, PendingSourceGeneric, }
 
 export enum IntegerConversion:UInt8 { NoIntegerCheck, CheckIntegerRange, InexactInteger }
 export data OperandFact {
@@ -295,7 +295,7 @@ export data OperandCheckResult {
 export data ReturnRecovery {
     maximum:UInt64,
     rejected:UInt64,
-    checked_body:bool,
+    operand_past:UInt64,
     outstanding:bool,
     budget_stopped:bool,
 }
@@ -10008,6 +10008,7 @@ proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
                 blocked_return_operand(recovery_sites, facts, at, guard);
             if (full && (!blocked || (guard != no_node() && !prepared_conditional_guard(nodes, facts, guard)))) {
                 recovery.budget_stopped <- true;
+                recovery.operand_past <- at;
                 return true
             };
             if (blocked) {
@@ -10069,9 +10070,6 @@ proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
                     }
                 };
                 if (resume == no_node()) {
-                    if (recovery.maximum != 0:UInt64 && demand[at].body) {
-                        (recovery.checked_body <- true):void
-                    };
                     complete_nominal_scalar_backing(links, interfaces, published, facts, at, used)
                 }
             }
@@ -10684,7 +10682,17 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         products, arguments, cases, demand, generic, report, recovery,
         0:UInt64, tree.used, tree.used, tree.revision, no_node());
     if (recovery.rejected != 0:UInt64) {
-        recovery.outstanding <- recovery.outstanding || recovery.checked_body || !ready || generic.calls != 0:UInt64;
+        if (!ready) {
+            recovery.operand_past <- report.node;
+            (recovery.outstanding <- true):void
+        } else {
+            if (!recovery.budget_stopped) { (recovery.operand_past <- tree.used):void }
+        };
+        val requested_site <- no_node();
+        for (request in 0:UInt64 .. generic.calls) {
+            requested_site <- requests[request].site;
+            (facts[requested_site].generic_operand <- (PendingSourceGeneric:GenericOperand)):void
+        };
         return false
     };
     if (!ready) return false;
