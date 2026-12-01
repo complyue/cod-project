@@ -585,7 +585,6 @@ func parse_symbol_declaration(source:const SourceBytes in S, tokens:const Tokens
     append_syntax_node(nodes, result, first, syntax_past(nodes, result.used, annotation), make ValueSymbol {
         name <- make NodeId { revision <- result.revision; index <- name; };
         annotation <- make NodeId { revision <- result.revision; index <- annotation; };
-        explicit_value <- explicit_value;
     });
     return
 }

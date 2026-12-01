@@ -6,7 +6,7 @@ using "./SourceAccess.cod" same_bytes;
 using "./ParserStorage.cod" {
     ExprNodes, len as syntax_len, no_node, selected_resource_name,
     ModuleSelectionSites, inspect_module_selection, BulkSelectionSites, inspect_bulk_selection,
-    first_module_item, syntax_first, syntax_past,
+    syntax_first, syntax_past,
     NameSyntax, name_syntax, SequenceEntry, inspect_sequence_entry, inspect_member_selector, case_pattern,
 };
 using "./ParserStorage.cod" CasePatternSyntax { NamedCaseMember };
@@ -516,22 +516,6 @@ export func file_dependency_path(
     return path
 }
 
-export func next_module_dependency(source:const SourceBytes in S, nodes:const ExprNodes in N,
-                                   used:UInt64, revision:UInt64, start:UInt64) -> UInt64
-    where {const owner S, const owner N} {
-    if (used > syntax_len(nodes) || start >= used) return no_node();
-    ref selection = make ModuleSelectionSites {
-        path <- no_node(); resource <- no_node(); local <- no_node(); members <- no_node();
-        symbolic <- false; mode <- UseResource;
-        nature <- OrdinaryResource;
-    };
-    ref bulk = make BulkSelectionSites { path <- no_node(); mode <- UseResource; view <- DefaultPublic };
-    for (at in start .. used) {
-        if (file_dependency_path(source, nodes, used, revision, at, selection, bulk) != no_node()) return at
-    };
-    return no_node();
-}
-
 export func prepare_module_dependencies(selected:SelectedExports in R, used:UInt64) -> bool where {owner R} {
     if (used > intrinsic (len)(selected)) return false;
     for (at in 0u64 .. used) { selected[at].dependency_module <- 0u64; };
@@ -555,20 +539,6 @@ func clear_selection(selected:SelectedExports in R, at:UInt64) -> void
     selected[at].sum_head <- no_node();
     selected[at].constructor_selection <- no_node();
     (selected[at].constructor_row <- no_node()):void;
-}
-
-func select_export(exports:const ModuleExports in E, row:UInt64, selected:SelectedExports in R, at:UInt64) -> void
-    where {const owner E, owner R} {
-    selected[at].checked_resource <- no_node();
-    selected[at].selection_site <- no_node();
-    selected[at].selection_public_row <- no_node();
-    selected[at].identity <- exports[row].identity;
-    selected[at].kind <- exports[row].kind;
-    selected[at].checked <- exports[row].checked;
-    selected[at].origin_module <- exports[row].origin_module;
-    selected[at].owner_module <- exports[row].owner_module;
-    selected[at].owner_identity <- exports[row].owner_identity;
-    (selected[at].shape <- exports[row].shape):void;
 }
 
 func resolve_selection_row(
@@ -615,21 +585,6 @@ func resolve_selection_row(
         } else {};
     };
     return diagnostic;
-}
-
-func resolve_selection(
-    source:const SourceBytes in S, nodes:const ExprNodes in N, used:UInt64, site:UInt64,
-    syntax:const ModuleSelectionSites in M, spellings:const SourceBytes in B,
-    exports:const ModuleExports in E, spelling_size:UInt64, export_count:UInt64,
-    selected:SelectedExports in R, declarations_only:bool) -> UInt8
-    where {const owner S, const owner N, const owner M, const owner B, const owner E, owner R} {
-    ref row = make UInt64 { no_node() };
-    val result <- resolve_selection_row(source, nodes, used, syntax, spellings, exports,
-                                        spelling_size, 0u64, export_count,
-                                        selected[site].dependency_module, declarations_only, row);
-    if (result != 0u8) return result;
-    select_export(exports, row, selected, site);
-    return 0u8
 }
 
 export func append_named_selection(
@@ -972,59 +927,6 @@ export func project_written_selections(
     report.node <- no_node();
     report.diagnostic <- 0u8;
     return true
-}
-
-# Consume a successful parse and the supplied dependency targets. The
-# publication table carries a checked prefix for those module identities.
-# On failure only the diagnostic is available.
-export func resolve_module_exports(source:const SourceBytes in S, nodes:const ExprNodes in N, tree:const ParseResult in T,
-                                   builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in E,
-                                   graph_spellings:const SourceBytes in G, graph_exports:const ModuleExports in H,
-                                   spelling_size:UInt64, export_count:UInt64,
-                                   selected:SelectedExports in X, declarations_only:bool, report:ExportResolutionResult in R) -> bool
-    where {const owner S, const owner N, const owner T, const owner B, const owner E,
-           const owner G, const owner H, owner X, owner R} {
-    report.node <- no_node();
-    report.diagnostic <- invalid_export_tree();
-    if (spelling_size > intrinsic (len)(graph_spellings) || export_count > intrinsic (len)(graph_exports)) return false;
-    if (tree.diagnostic != 0u8 || tree.used == 0u64 || tree.used > syntax_len(nodes) ||
-        tree.root != tree.used - 1u64) return false;
-    ref first = make UInt64 { no_node() };
-    if (!first_module_item(nodes, tree.revision, tree.used, tree.root, first)) return false;
-    if (intrinsic (len)(selected) < tree.used) {
-        report.diagnostic <- export_storage_exhausted();
-        return false;
-    } else {};
-    if (!valid_builtin_catalog(builtins)) {
-        report.diagnostic <- unproved_module_exports();
-        return false
-    };
-    ref syntax = make ModuleSelectionSites {
-        path <- no_node(); resource <- no_node(); local <- no_node(); members <- no_node();
-        symbolic <- false; mode <- UseResource;
-        nature <- OrdinaryResource;
-    };
-    val shape <- InvalidSelection;
-    for (at in 0u64 .. tree.used) {
-        clear_selection(selected, at);
-        shape <- inspect_module_selection(nodes, tree.revision, tree.used, at, syntax);
-        if (shape == InvalidSelection) { report.node <- at; report.diagnostic <- invalid_export_tree(); return false; };
-        if (shape == SelectionReady) {
-            if (selected[at].dependency_module == 0u64) {
-                report.diagnostic <- resolve_selection(source, nodes, tree.used, at, syntax, builtin_spellings, builtins,
-                    intrinsic (len)(builtin_spellings), intrinsic (len)(builtins), selected, declarations_only);
-            } else {
-                report.diagnostic <- resolve_selection(source, nodes, tree.used, at, syntax, graph_spellings, graph_exports,
-                    spelling_size, export_count, selected, declarations_only);
-            };
-            if (report.diagnostic != 0u8) {
-                report.node <- if (report.diagnostic == unproved_module_exports()) { (syntax.path) } else { (syntax.resource) };
-                return false;
-            };
-        };
-    };
-    report.diagnostic <- 0u8;
-    return true;
 }
 
 export func enum_spelling(source:const SourceBytes in S, first:UInt64, past:UInt64,

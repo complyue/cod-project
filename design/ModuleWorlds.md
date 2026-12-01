@@ -1,8 +1,10 @@
 # Module worlds and flat TLS bindings
 
-Design revision: 95 · Recorded: 2026-11-30 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
+Design revision: 96 · Recorded: 2026-11-30 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
 
 ## Design authority
+
+At r96 the [booter cleanup](../CHANGELOG.md#k-booter-pipeline-cleanup-20261130) uses the live compiler status declaration for the [grouped selection example](#public-definitions-and-grouped-selections). [D-15](DesignAuthorityRegistry.md#d-15) continues r95. Grouped item order, nested enum selection, visibility and initialization retain their covered behavior.
 
 At r95 [Entry default decision](../CHANGELOG.md#h-entry-procedure-defaults-20261130) applies [entry procedure family defaults](AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults) to D-15 entry composition. The r94 identity, extension permission, source interpretation and once-only module initialization rules continue. P-339 governs default versus explicit activation.
 
@@ -507,10 +509,10 @@ For several selections with one source and operation, place a comma-separated li
 
 ```cod
 using "./SourceStorage.cod" { SourceBytes, SourcePosition as Position }
-using "./Compiler.cod" { NativeError { Rejected, OpenFailed }, ExpressionScratchPlan }
+using "./CompilerStatus.cod" { CompilerStatus { Rejected, OpenFailed } }
 ```
 
-The outer braces group public selections. The braces following NativeError select members *of that type*. The same distinction applies to sum constructors. Existing per-item `as`, `with methods` and a mixin's `with { ... }` symbol map attach only to their item, wherever that singleton already permits the combination. A parenthesized operator occupies one item. Commas inside a member selector and semicolons inside a symbol map belong to the nested production. An enumerated list requires at least one item and permits a trailing comma. The single-selection spelling remains idiomatic for one item.
+The outer braces group public selections. The braces following `CompilerStatus` select members of that type. The same distinction applies to sum constructors. Existing per-item `as`, `with methods` and a mixin's `with { ... }` symbol map attach only to their item, wherever that singleton already permits the combination. A parenthesized operator occupies one item. Commas inside a member selector and semicolons inside a symbol map belong to the nested production. An enumerated list requires at least one item and permits a trailing comma. The single-selection spelling remains idiomatic for one item.
 
 The outer `}` completes an explicit module selection group. At end of file or before the next module item, the trailing semicolon is optional for `using`, `import`, `mixin` and grouped `export import`. The rule applies to every admitted item kind and to a module-level `{..}` wherever that verb admits it. For example, both directives here are complete:
 

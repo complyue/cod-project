@@ -37,22 +37,6 @@ proc emit_failure_type(name:const String in N, spellings:const SourceBytes in G,
     return true;
 }
 
-export proc write_provider_failure_type(header:StringBuilder in H, name:const String in N,
-                                       spellings:const SourceBytes in G, spelling_used:UInt64,
-                                       interfaces:const ModuleInterfaces in G, interface_used:UInt64,
-                                       failure_module:UInt64, failure_identity:UInt64) -> bool
-    where {owner H, const owner N, const owner G} {
-    if (spelling_used > intrinsic (len)(spellings)) return false;
-    val failure <- find_interface(interfaces, interface_used, failure_module, failure_identity);
-    if (failure == no_node() || interfaces[failure].interface_kind != record_type()) return false;
-    val written <- false;
-    {{
-        effect @sout = header;
-        (written <- emit_failure_type(name, spellings, spelling_used, interfaces, failure)):void;
-    }};
-    return written;
-}
-
 proc emit_constructor_name(name:const String in N, operation:const String in O) -> void
     where {const owner N, const owner O} {
     emit("cod_native_");

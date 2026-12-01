@@ -340,7 +340,7 @@ func trace_type(source:const SourceBytes in S, nodes:const ExprNodes in N, names
         return true;
     };
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
-    ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node(); colon <- 0u64; };
+    ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node(); };
     val direct <- direct_invocation(nodes, revision, used, at, call) == DirectInvocationReady;
     if (direct || inspect_here_invocation(nodes, revision, used, at, here_sites) == HereReady ||
         inspect_type_assertion(nodes, revision, used, at, assertion)) {
@@ -639,7 +639,7 @@ export func prepare_enum_uses(source:const SourceBytes in S, nodes:const ExprNod
                                    interface_count:UInt64, used:UInt64, revision:UInt64,
                                    object_cases:bool, report:DeclaredExpressionResult in R) -> bool
     where {const owner S, const owner N, owner B, const owner E, owner W, const owner P, const owner I, owner R} {
-    ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node(); colon <- 0u64; };
+    ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node(); };
     ref choice = make CaseSites { subject <- no_node(); items <- no_node(); };
     ref wanted = make DeclaredType { kind <- 0u8; defining_module <- 0u64; identity <- 0u64; };
     ref code = make UInt64 { 0u64 };
@@ -802,7 +802,7 @@ export func check_declared_expressions(source:const SourceBytes in S, nodes:cons
                                        used:UInt64, revision:UInt64, first_case:UInt64 in F, report:DeclaredExpressionResult in R) -> bool
     where {const owner S, const owner N, owner B, const owner E, owner W, const owner P, const owner I, owner F, owner R} {
     ref local = make LocalBindingSites { binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false; };
-    ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node(); colon <- 0u64; };
+    ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node(); };
     ref choice = make CaseSites { subject <- no_node(); items <- no_node(); };
     ref field = make FieldSelectionSites { receiver <- no_node(); field <- no_node(); };
     ref construction = make ConstructionSites {
