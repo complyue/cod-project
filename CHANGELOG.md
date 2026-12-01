@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Check regional holders with replaceable array fields
+
+<a id="k-booter-regional-array-holder-20261201"></a>
+**K-BOOTER-REGIONAL-ARRAY-HOLDER-20261201.** The [booter checker](https://github.com/complyue/cod-project/commit/3e288bfaba8f1eabf9dd2b08c067d9a204015072) accepts local regional holders with multiple replaceable array fields and scalar bookkeeping. Declaration checking records the branded array schema before field selection. A selected array keeps its index and element domains. A grouped discard accepts a checked array rebind, and an initialized mutable alias of a stored branded-index array can supply an indexed product copy. Previously prepared loans continue to select their original backings. Wrong-owner and readonly replacements fail in all three commands with existing outputs intact.
+
+Both linked compiler generations check, emit and link the local StringTable probe. It returns 42 after growing its regional arrays, preserving an existing ID at the distinct-entry limit and retaining exact UTF-8 bytes and a trailing zero. The split-module StringTable still needs imported branded-result and mixed-holder support.
+
+The default specialized seed builds the full booter. Both generations check the full unchanged entry and its dependencies, match the earlier provider pair and reproduce self-object SHA-256 `ae6fe3b8cb0248a47a62994e8342d0108fda22c97ec833f4f3ac442f64549264`. Across three serial object-built runs, dense declarations, providers and object emission peak at 72,564/73,288/95,796 KiB. The lexer peaks at 69,360/70,124 KiB in the two source modes.
+
 ## 2026-12-01 — Store numeric brands in named arrays
 
 <a id="k-booter-branded-array-elements-20261201"></a>
