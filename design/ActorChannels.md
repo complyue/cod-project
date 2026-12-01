@@ -1,8 +1,10 @@
 # Actors and typed chan: network and cluster research
 
-Design and research revision: 13 · 2026-11-28
+Design and research revision: 14 · 2026-12-01
 
 ## Design authority
+
+Revision 14 specifies [completion of the current Actor](#finishing-the-current-actor). R13’s actual-swarm release obligation, private worker lifecycle and application-owned reply protocol continue for a finishing Actor. [User decision](../CHANGELOG.md#h-actor-and-module-completion-20261201)
 
 At r13 the [swarm-bound handle decision](../CHANGELOG.md#h-swarm-bound-handle-types-20261128) extends release by the actual swarm to owning handle types whose declaration requires it. P-789 continues the independent handoff requirement.
 
@@ -87,6 +89,24 @@ delivery risk.
 | A deadline expires while an application awaits a reply | The application has not observed the required reply; execution and external effects may already have happened. |
 | A worker sends a result, refusal or cancellation response | This is an application protocol message, not a chan-generated receipt. |
 | A connection closes | A transport observation. Its relation to an Actor, chan, in-flight work and system-fault reporting must be defined explicitly. |
+
+### Finishing the current Actor
+
+The ordinary intrinsic module `runtime` exports `proc actor_done() -> ⊥`. A call from any depth requests completion of the current Actor. As with any [bottom result](CallableResultInference.md#the-bottom-result), the calling statement has no normal successor. A child unwinds its entered scopes, runs their `finally` blocks, drains registered defers and releases each owner exactly once through its normal owner or swarm. The completion request passes through ordinary catches and runs any associated finally. A return local to cleanup leaves the request in force. Cleanup failures remain eligible for ordinary handling and any residual makes the execution fail. Other Actors continue, and a swarm can reuse its worker after cleanup. The operation sends no message, status or implicit reply.
+
+```cod
+using "runtime" { actor_done }
+
+proc scan_partition() -> void {
+    defer { close_cursor() }
+    if (partition_was_withdrawn()) { actor_done() }
+    scan_remaining_rows()
+}
+```
+
+If the caller registered `release_claim()`, it runs after `close_cursor()`. A sibling scanning a different partition continues. Verify the release still runs when the cursor cleanup fails.
+
+At the application root, a call during dependency initialization skips all remaining startup blocks and the command body. It runs established local and [module cleanup](ModuleWorlds.md#cross-module-shutdown-order). A successful drain finishes the command successfully even if the entry body never ran. The root can likewise finish from its command body. An explicit [OS exit](ModuleWorlds.md#command-body-and-host-modules) retains its direct C termination behavior.
 
 ## Resource pools and ownership handoff
 
