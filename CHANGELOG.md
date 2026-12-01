@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-30 — Brand the booter export table index
+
+<a id="k-booter-export-row-20261130"></a>
+**K-BOOTER-EXPORT-ROW-20261130.** [`ModuleExports` uses `ExportRow`](https://github.com/complyue/cod-project/commit/5b82a09efd72fa480c9b1ac4b5eabe56258968ae) for catalog reads, staging, growth, publication and lookup. Counts and prefix lengths retain their existing representation. A fixed reference field and the workspace callable contracts carry the resolved array identity and index into operand checking. C-backed array views still use the existing `ModuleExport` wire layout. The earlier [branded catalog loan](https://github.com/complyue/cod-project/commit/54b686dee6ddd8875bf5a235e3ba890716acdf5e) and [array slot growth](https://github.com/complyue/cod-project/commit/7379f68b) checks cover foreign backing and saved loans across rebind.
+
+The default seed builds the full booter. Both linked generations check the full source and emit the seed's C provider pair byte for byte. Their self-objects have SHA-256 `cef89439d381c88b7f13fcbbcfa6e449c4f4b07b4651e09ee68d2c30378e0f16`. The object-built compiler also reproduces the grouped-literal and branded-native-catalog artifacts. A fixed workspace field supplies a branded C-record array to an ordinary reader. The reader obtains 61 from the second row and the caller catches the one-past bounds error. A `UInt64` supplied in place of the same branded argument is rejected in all three commands with prior artifacts intact.
+
 ## 2026-11-30 — Switch bootstrap numeric literals to postfix types
 
 <a id="k-booter-postfix-numeric-20261130"></a>
