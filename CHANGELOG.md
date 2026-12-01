@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-01 — Permit multiple abstract parents
+
+<a id="h-multiple-abstract-parents-20261201"></a>
+**H-605 — MULTIPLE ABSTRACT PARENTS.** The project user confirms that an abstract type may inherit from multiple abstract parent types through nominal `<:` relationships. Each parent contributes its inherited abstract-method obligations and applicable method families under the existing visibility, conformance and unique-best dispatch rules. This is abstract-type inheritance only: it adds no concrete storage/layout inheritance and does not alter explicit concrete-data conformance. The exact multi-parent declaration spelling and compiler implementation remain D-07 work.
+
+## 2026-12-01 — Make Series a CoD container abstract type
+
+<a id="h-series-container-interface-20261201"></a>
+**H-606 — SERIES CONTAINER INTERFACE.** The project user confirms `Series` as a CoD abstract type in the general container-interface design, alongside the builtin collection planning. It is not a builtin collection itself. Concrete CoD collection types and `julia.cod` arrays/views may explicitly conform when they provide the Series semantics. CoD's builtin array remains one-dimensional; Matrix and Tensor remain library-level facilities, with the Julia package supplying those forms. No Tuple collection is added by this decision. The exact Series method set remains a library/interface design task; plotting's `ColumnarDataSource` consumes Series but does not define the general container abstraction.
+
 ## 2026-11-30 — Verify the booter's full second-generation build
 
 <a id="k-booter-second-generation-20261130"></a>
