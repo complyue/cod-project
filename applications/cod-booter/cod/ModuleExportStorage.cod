@@ -101,6 +101,22 @@ export func checked_callable_context(proof:const CallableUseProofs in F, row:UIn
     }
 }
 
+export func matches_source_call(proof:const CallableUseProofs in F, row:UInt64, revision:UInt64,
+    site:AstRow, selection_row:ExportRow, publisher:UInt64, module:UInt64, declaration:UInt64)
+    -> bool where {const owner F} {
+    if (row >= intrinsic (len)(proof)) return false;
+    return case proof[row] of {
+        CheckedCallableUse {
+            val checked_revision <- revision, val definition_module <- defining_module,
+            val method <- declaration, val incoming <- incoming_context, val context <- selected_context,
+            val source_site <- site, val published_row <- selection_row, val upstream <- publisher,
+        } -> checked_revision == revision && source_site == site && published_row == selection_row &&
+            upstream == publisher && definition_module == module && method == declaration &&
+            incoming == module && context == module;
+        _ -> false
+    }
+}
+
 export func matches_object_call(proof:const CallableUseProofs in F, row:UInt64, revision:UInt64,
     site:AstRow, selection_row:ExportRow, publisher:UInt64, module:UInt64, declaration:UInt64, native_function:UInt64)
     -> bool where {const owner F} {

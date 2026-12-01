@@ -35,12 +35,11 @@ using symbol "./NativeLLVM.cod" @llvmSession;
 using "./NativeLLVM.cod" {
     LLVMSession, LLVMOpenException, llvm_construct_units, llvm_verify, llvm_emit_object
 };
-using "./providers/ProviderTargetLayout.cod" { ABITypeLayouts, ABITypeLayout, host_layout_entries, measure_provider_types };
+using "./providers" {
+    ABITypeLayouts, ABITypeLayout, host_layout_entries, measure_provider_types,
+    ProviderPrefixes, provider_record_layout_needed, provider_boundary_error, render_provider_pair,
+}
 using "./NativeProviderOutput.cod" publish_provider_pair;
-using "./providers/ProviderTypeNames.cod" ProviderPrefixes;
-using "./providers/ProviderRenderer.cod" {
-    provider_record_layout_needed, provider_boundary_error, render_provider_pair
-};
 using "./CompilerStatus.cod" CompilerStatus {
     Complete, Rejected, OpenFailed, LoweringFailed, FinishFailed, ScratchFailed, DiagnosticsIncomplete
 };

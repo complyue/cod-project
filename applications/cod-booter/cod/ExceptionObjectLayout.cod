@@ -6,7 +6,7 @@ using "./ModuleExportStorage.cod" {
     ExceptionSchema { OrdinarySchema }, InterfacePayload { CheckedExceptionFields },
 };
 using "./ExceptionTypes.cod" exception_payload_width;
-using "./providers/ProviderRecordLayout.cod" { ABIRecordLayout, append_layout_field, finish_layout };
+using "./providers" { ABIRecordLayout, append_layout_field, finish_layout }
 using "./OperandChecking.cod" { OperandFacts, exception_type };
 using "./CompletionChecking.cod" CompletionSites;
 using "./ExceptionConstructionFacts.cod" {

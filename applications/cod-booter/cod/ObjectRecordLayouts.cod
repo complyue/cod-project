@@ -1,12 +1,13 @@
 using "./ParserStorage.cod" no_node;
-using "./providers/ProviderTargetLayout.cod" { ABITypeLayouts, host_record_alignment };
+using "./providers" {
+    ABITypeLayouts, host_record_alignment, ABIRecordLayout, ABIStorageRows, describe_abi_fields, finish_layout,
+}
 using "./NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedNativeOperand }
 };
 using "./OperandChecking.cod" { OperandFacts, source_array_loan };
 using "./ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, find_interface, AggregateStorage { CLayoutBitsRecord } };
 using "./NameResolution.cod" { record_type, builtin_bool, builtin_u8, builtin_u64 };
-using "./providers/ProviderRecordLayout.cod" { ABIRecordLayout, ABIStorageRows, describe_abi_fields, finish_layout };
 
 func demands_c_storage(views:const SuppliedViews in V, facts:const OperandFacts in F, at:UInt64) -> bool
     where {const owner V, const owner F} {

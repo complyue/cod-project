@@ -129,7 +129,7 @@ using "./ModuleExports.cod" {
 };
 using "./ModuleExportStorage.cod" {
     enum_type, sum_type, constructor_type, ModuleExports, ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header,
-    CallableUseProofs, matches_object_call, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, UnprovedAggregate },
+    CallableUseProofs, matches_source_call, matches_object_call, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, UnprovedAggregate },
     FamilyMembership { FixedMethods }, ScopedRoutineContracts, InterfacePayload { CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedObjectCallExit, CheckedTextWriter },
     InterfaceCallableKind { NoCallableKind, CheckedFunction, CheckedProcedure },
     ExceptionSchema { CheckedExceptionSchema, UncheckedExceptionSchema },
@@ -4989,6 +4989,11 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
     val origin_module <- selected[site:AstRow].origin_module;
     val header <- find_interface(contracts, interface_count, origin_module, selected[site:AstRow].identity);
     val header_index <- header:UInt64;
+    val selection <- selected[site:AstRow].selection_site;
+    val publisher <- selected[site:AstRow].dependency_module;
+    val defining_view <- publisher == origin_module ||
+        (source_only && matches_source_call(views, selected[site:AstRow].checked_resource, revision,
+            selection, selected[site:AstRow].selection_row, publisher, origin_module, selected[site:AstRow].identity));
     if (!source_only && header != (no_node()):InterfaceRow && contracts[header].has_here != 0:UInt8) {
         val ordinal <- contracts[header].native_function;
         val identity <- selected[site:AstRow].identity;
@@ -5037,7 +5042,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         return true
     };
     if (header != (no_node()):InterfaceRow && contracts[header].interface_kind == array_length_family_interface()) {
-        if (obligation || selected[site:AstRow].dependency_module != origin_module ||
+        if (obligation || !defining_view ||
             !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision)) {
             return source_only || operand_problem(report, at, unsupported_imported_call())
         };
@@ -5064,7 +5069,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
     if (header != (no_node()):InterfaceRow && contracts[header].interface_kind == text_writer_family_interface()) {
         val count <- contracts[header].entry_count;
         if (obligation || count == 0:UInt64 || count >= interface_count - header_index ||
-            selected[site:AstRow].dependency_module != origin_module ||
+            !defining_view ||
             !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision) ||
             contracts[header].membership != FixedMethods || contracts[header].result_kind != builtin_void() ||
             contracts[header].callable_kind == NoCallableKind ||
@@ -5081,7 +5086,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         return true
     };
     if (header != (no_node()):InterfaceRow && contracts[header].interface_kind == source_text_family_interface()) {
-        if (obligation || selected[site:AstRow].dependency_module != origin_module ||
+        if (obligation || !defining_view ||
             !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision))
             return source_only || operand_problem(report, at, unproved_call_target());
         val text_family_past <- source_text_family_past(contracts, interface_count, visits, visit_count, header_index, origin_module);
@@ -5099,7 +5104,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
     if (source_only && header != (no_node()):InterfaceRow && contracts[header].interface_kind == callable_binding() &&
         (case contracts[header].payload of { CheckedTextReceiver -> true; CheckedLocalTextRoutine -> true; _ -> false })) {
         val signature_count <- contracts[header].entry_count;
-        if (obligation || selected[site:AstRow].dependency_module != origin_module ||
+        if (obligation || !defining_view ||
             !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision) ||
             signature_count >= interface_count - header_index || contracts[header].membership != FixedMethods ||
             contracts[header].callable_kind != CheckedProcedure || contracts[header].has_here != 0:UInt8 ||
@@ -5118,7 +5123,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
     if (source_only && header != (no_node()):InterfaceRow &&
         (case contracts[header].payload of { CheckedSourceLoanSignature -> true; _ -> false })) {
         val loan_formal_count <- contracts[header].entry_count;
-        if (obligation || selected[site:AstRow].dependency_module != origin_module ||
+        if (obligation || !defining_view ||
             !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision) ||
             contracts[header].interface_kind != callable_binding() ||
             contracts[header].membership != FixedMethods || contracts[header].callable_kind != CheckedProcedure ||
@@ -5142,7 +5147,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
     if (source_only && header != (no_node()):InterfaceRow && contracts[header].scalar_source_body &&
         (contracts[header].entry_count != 0:UInt64 || contracts[header].result_kind == builtin_bool())) {
         val scalar_past <- checked_parameterized_scalar_past(contracts, interface_count, header_index);
-        if (obligation || scalar_past == no_node() || selected[site:AstRow].dependency_module != origin_module ||
+        if (obligation || scalar_past == no_node() || !defining_view ||
             !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision) ||
             !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
             !contains_checked_interface(visits, visit_count, origin_module, scalar_past - 1:UInt64, interface_count))
@@ -5168,7 +5173,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         # Preparation precedes body demand. An unmatched header_index leaves no call evidence.
         if (!checked_source_call(contracts, interface_count, header_index) ||
             !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
-            selected[site:AstRow].dependency_module != origin_module ||
+            !defining_view ||
             !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision) ||
             contracts[header].membership != FixedMethods || contracts[header].callable_kind != CheckedFunction ||
             contracts[header].entry_count != 0:UInt64 || contracts[header].failure_identity != no_node() ||
@@ -5183,7 +5188,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
     };
     if (source_only && header != (no_node()):InterfaceRow && contracts[header].source_writer == ProductWriter) {
         if (obligation || !checked_product_writer_header(contracts, interface_count, header_index) ||
-            selected[site:AstRow].dependency_module != origin_module ||
+            !defining_view ||
             !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision) ||
             !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
             !contains_checked_interface(visits, visit_count, origin_module, header_index + contracts[header].entry_count, interface_count))
@@ -5219,7 +5224,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         val writer_past <- if (has_payload) { header_index + 1:UInt64 + contracts[header].entry_count } else {
             checked_record_writer_past(contracts, interface_count, header_index)
         };
-        if (obligation || writer_past == no_node() || selected[site:AstRow].dependency_module != origin_module ||
+        if (obligation || writer_past == no_node() || !defining_view ||
             !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision) ||
             !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
             !contains_checked_interface(visits, visit_count, origin_module, writer_past - 1:UInt64, interface_count))
@@ -5260,7 +5265,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         ref product = make UInt64 { no_node() };
         val inspector_past <- checked_array_inspector_past(contracts, interface_count, header_index, product);
         if (obligation || inspector_past == no_node() ||
-            selected[site:AstRow].dependency_module != origin_module ||
+            !defining_view ||
             !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision) ||
             !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
             !contains_checked_interface(visits, visit_count, origin_module, inspector_past - 1:UInt64, interface_count)) return true;
@@ -5310,7 +5315,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
     if (source_only && header != (no_node()):InterfaceRow && contracts[header].source_writer == WorkspaceWriter) {
         ref requires_body = make bool { true };
         val workspace_past <- checked_workspace_writer_past(contracts, interface_count, header_index, requires_body);
-        if (obligation || workspace_past == no_node() || selected[site:AstRow].dependency_module != origin_module ||
+        if (obligation || workspace_past == no_node() || !defining_view ||
             !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision) ||
             !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
             !contains_checked_interface(visits, visit_count, origin_module, workspace_past - 1:UInt64, interface_count)) return true;
@@ -5338,7 +5343,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
     if (source_only && header != (no_node()):InterfaceRow && contracts[header].source_writer == ParserWriter) {
         ref parser_aggregate_loan = make bool { false };
         val parser_past <- checked_parser_writer_past(contracts, interface_count, header_index, parser_aggregate_loan);
-        if (obligation || parser_past == no_node() || selected[site:AstRow].dependency_module != origin_module ||
+        if (obligation || parser_past == no_node() || !defining_view ||
             !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision) ||
             !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
             !contains_checked_interface(visits, visit_count, origin_module, parser_past - 1:UInt64, interface_count)) return true;
@@ -5353,7 +5358,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
     if (array_read && contracts[header].callable_kind == CheckedProcedure) {
         val procedure_past <- checked_array_procedure_past(contracts, interface_count, header_index);
         if (procedure_past != no_node()) {
-            if (obligation || selected[site:AstRow].dependency_module != origin_module ||
+            if (obligation || !defining_view ||
                 !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision) ||
                 !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
                 !contains_checked_interface(visits, visit_count, origin_module, procedure_past - 1:UInt64, interface_count)) return true;
@@ -5375,7 +5380,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         ref aggregate_loan = make bool { false };
         val query_past <- checked_readonly_query_past(contracts, interface_count, header_index, aggregate_loan);
         if (query_past != no_node()) {
-            if (obligation || selected[site:AstRow].dependency_module != origin_module ||
+            if (obligation || !defining_view ||
                 !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision) ||
                 !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
                 !contains_checked_interface(visits, visit_count, origin_module, query_past - 1:UInt64, interface_count)) return true;
@@ -5404,7 +5409,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
     if (text_predicate || indexed_reader) {
         val reader_past <- checked_readonly_reader_past(contracts, interface_count, header_index);
         if (obligation || reader_past == no_node() ||
-            selected[site:AstRow].dependency_module != origin_module ||
+            !defining_view ||
             !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision) ||
             !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
             !contains_checked_interface(visits, visit_count, origin_module, reader_past - 1:UInt64, interface_count))
@@ -5429,7 +5434,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         (scalar_reader &&
             (!contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
              !contains_checked_interface(visits, visit_count, origin_module, header_index + 3:UInt64, interface_count))) ||
-        selected[site:AstRow].dependency_module != origin_module ||
+        !defining_view ||
         !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision))) {
         if (scalar_reader) return true;
         return operand_problem(report, at, unsupported_imported_call())
@@ -5476,7 +5481,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             used, revision, false)) return operand_problem(report, at, invalid_operand_tree());
     remember_imported_call(links, contracts, at, header, handles || scalar_reader);
     if (!source_only && (case contracts[header].payload of { CheckedTextReceiver -> true; _ -> false })) {
-        if (obligation || selected[site:AstRow].dependency_module != origin_module ||
+        if (obligation || !defining_view ||
             !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision) ||
             !contains_checked_object_function(visits, visit_count, origin_module,
                 selected[site:AstRow].identity, contracts[header].native_function) ||

@@ -1,6 +1,8 @@
 using "./ModuleExportStorage.cod" ExportRow;
 using "./NativeProviderLayout.cod" { ProviderLayout, ProviderLayoutException };
-using "./providers/ProviderTargetLayout.cod" { ABITypeLayouts, ABITypeLayout, host_layout_entries, host_record_alignment, measure_provider_types };
+using "./providers" {
+    ABITypeLayouts, ABITypeLayout, host_layout_entries, host_record_alignment, measure_provider_types,
+}
 using "./ObjectRecordLayouts.cod" first_c_storage_operation;
 using "ASCII" ASCII { SPACE, LEFT_PAREN, RIGHT_PAREN, COLON };
 using "./FormattingProcedures.cod" { prepare_formatting_procedures, finish_formatting_procedures };
@@ -167,7 +169,7 @@ using "./ModuleIndex.cod" {
 using "./ModuleLowering.cod" { native_unsupported, command_workspace_unavailable };
 using "./ScalarObjectProof.cod" {
     primitive_definition_namespace, primitive_receiver_namespace, mark_scalar_bodies,
-    ObjectPrefixes, prepare_object_callables, publish_callable_views
+    ObjectPrefixes, prepare_callable_uses, publish_callable_views
 }
 using "./CompilerStatus.cod" CompilerStatus {
     Complete, Rejected, FormUnsupported, LoweringFailed, ScratchFailed, SourceOpenFailed, DiagnosticsIncomplete
@@ -1769,21 +1771,18 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         locate_variadic_profile(source, lines, progress[0:UInt64].variadic_stop, syntax_past(nodes,
             used, formal))
     };
-    if (native) {
-        val primitive <- primitive_receiver_namespace(source, nodes, names, work, selected,
-            visits, visit_count, used, revision);
-        ref problem = make UInt64 { no_node() };
-        if (!prepare_object_callables(source, catalog_spellings, spellings, spelling_size,
-            checked_selections, checked_used, used, revision,
-            progress[0:UInt64].identity, primitive, visits, published, published_interfaces, units,
-            object_prefixes, callable_uses, work, problem)) {
-            delivered <- report_graph_rejection(source, lines, diagnostic, module_selection_failed(), unproved_import_interpretation(),
-                syntax_first(nodes, used, problem), syntax_past(nodes, used, problem), no_node(), keys, key_first, key_past, run);
-            if (delivered != Complete) return delivered;
-            return Rejected
-        };
-        (progress[0:UInt64].primitive_namespace <- primitive):void
+    val primitive <- native && primitive_receiver_namespace(source, nodes, names, work, selected,
+        visits, visit_count, used, revision);
+    ref problem = make UInt64 { no_node() };
+    if (!prepare_callable_uses(source, catalog_spellings, spellings, spelling_size,
+        checked_selections, checked_used, used, revision, progress[0:UInt64].identity, native, primitive,
+        visits, published, published_interfaces, units, object_prefixes, callable_uses, work, problem)) {
+        delivered <- report_graph_rejection(source, lines, diagnostic, module_selection_failed(), unproved_import_interpretation(),
+            syntax_first(nodes, used, problem), syntax_past(nodes, used, problem), no_node(), keys, key_first, key_past, run);
+        if (delivered != Complete) return delivered;
+        return Rejected
     };
+    progress[0:UInt64].primitive_namespace <- primitive;
     val constructed <- first_named_throw(nodes, revision, used);
     val caught_field <- first_caught_field(nodes, names, used, revision);
     ref constructions = make ExceptionConstructionFacts(
@@ -2031,9 +2030,17 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     } else {};
     if (!native && interfaces != no_node() && !mark_literal_source_bodies(views, staged, named_count,
         staged_interfaces, interfaces, publication.module_identity, used)) return ScratchFailed;
-    if (native && interfaces != no_node()) {
+    if (interfaces != no_node() && checked_used != 0:UInt64) {
+        if (!native) {
+            # One selected spelling can supply a public row and an own-binding row.
+            val selected_past <- add_span(checked_used, 0:UInt64, checked_used, no_node());
+            val view_count <- if (named_count < selected_past) { named_count } else { selected_past };
+            val view_past <- add_span(interfaces, 0:UInt64, view_count, no_node());
+            if (view_past == no_node()) return ScratchFailed;
+            reserve_interfaces(staged_interfaces, interfaces, view_past)
+        };
         (interfaces <- publish_callable_views(staged, export_uses, callable_uses, named_count, export_count,
-            publication.module_identity, revision, staged_interfaces, interfaces)):void
+            publication.module_identity, revision, native, staged_interfaces, interfaces)):void
     };
     if (interfaces == no_node()) {
         report_scratch_error(diagnostic, 1:UInt32);
@@ -2507,7 +2514,6 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         };
         val interface_allowance <- add_span(capacity, 0:UInt64, interface_extra, no_node());
         if (interface_allowance == no_node()) return ScratchFailed;
-        const val view_capacity <- if (purpose == (NativeObject:GraphPurpose)) { selection_capacity } else { 0:UInt64 };
         ref object_prefixes = make ObjectPrefixes {
             visits <- visit_count; exports <- export_count; interfaces <- interface_count;
             units <- objects.unit_used; commands <- objects.command_used; functions <- objects.function_used
@@ -2585,7 +2591,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             destination <- no_node(); registration <- no_node();
             previous_defer <- no_node(); last_defer <- no_node(); replacing_try <- no_node();
         });
-        ref callable_uses = make CallableUseProofs(view_capacity, make UnselectedCallable {});
+        ref callable_uses = make CallableUseProofs(selection_capacity, make UnselectedCallable {});
         ref export_uses = make StagedExportUses(named_capacity, no_node());
         ref checked_selections = make CheckedSelections(selection_capacity, make UnpublishedSelection {});
         const val initial_interface_capacity <- if (purpose == (NativeObject:GraphPurpose)) {

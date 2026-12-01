@@ -8,7 +8,7 @@ using "./ParserStorage.cod" {
     ArithmeticOperation { Addition }, ComparisonRelation { Equal },
     inspect_group, GroupSyntax { ParenthesizedExpression }, named_operator_at,
     ModuleSelectionSites, inspect_module_selection, BulkSelectionSites, inspect_bulk_selection,
-    ModuleSelectionMode { UseResource, ImportResource }, ResourceNature { OrdinaryResource },
+    ModuleSelectionMode { UseResource, ImportResource, ReexportResource }, ResourceNature { OrdinaryResource },
     PublicView { DefaultPublic }, SelectionSyntax { OtherSelectionSyntax, InvalidSelection, SelectionReady },
     name_syntax, NameSyntax { OrdinaryName }, syntax_first, syntax_past
 }
@@ -19,7 +19,7 @@ using "./OperandChecking.cod" { OperandFacts, scalar_u64, local_place, independe
 using "./ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleExports, ModuleInterfaces, find_interface, callable_view_interface,
-    CallableUseProofs, CallableUseProof { CheckedCallableUse },
+    CallableUseProofs, CallableUseProof { CheckedCallableUse }, checked_callable_context,
     ReceiverImportCheck { ReceiverCallablesReady, OtherReceiverResource },
     CallableObjectView { PublishedObjectView }, InterfaceCallableKind { CheckedFunction }, write_object_view
 }
@@ -369,12 +369,14 @@ export func completed_scalar_ordinal(visits:const Visits in G, interfaces:const 
     }
 }
 
-func prepare_object_callable(view:const ObjectExportSite in E, mode:ModuleSelectionMode,
-    native_scope:UInt64, primitive_receiver:bool, visits:const Visits in G, exports:const ModuleExports in G,
+func prepare_callable_use(view:const ObjectExportSite in E, mode:ModuleSelectionMode,
+    executable:bool, native_scope:UInt64, primitive_receiver:bool, visits:const Visits in G, exports:const ModuleExports in G,
     interfaces:const ModuleInterfaces in G, units:const NativeUnitRows in G, limits:const ObjectPrefixes in L,
     proof:CallableUseProofs in P, row:UInt64, site:AstRow, revision:UInt64)
     -> bool where {const owner E, const owner G, const owner L, owner P} {
+    if (!executable && mode != UseResource && mode != ReexportResource) return true;
     val incoming <- incoming_callable_context(visits, exports, interfaces, limits, view);
+    if (!executable && incoming != view.defining_module) return true;
     if (incoming == no_node()) return false;
     val selected <- if (mode == ImportResource) { native_scope } else { (incoming) };
     val ordinal <- no_node();
@@ -406,9 +408,9 @@ func same_callable_contexts(proof:const CallableUseProofs in P, left:UInt64, rig
     }
 }
 
-export func prepare_object_callables(source:const SourceBytes in S, catalog:const SourceBytes in B,
+export func prepare_callable_uses(source:const SourceBytes in S, catalog:const SourceBytes in B,
     spellings:const SourceBytes in G, spelling_used:UInt64, selections:const CheckedSelections in F, selected_used:UInt64,
-    used:UInt64, revision:UInt64, module:UInt64, primitive_receiver:bool,
+    used:UInt64, revision:UInt64, module:UInt64, executable:bool, primitive_receiver:bool,
     visits:const Visits in G, exports:const ModuleExports in G, interfaces:const ModuleInterfaces in G,
     units:const NativeUnitRows in G, limits:const ObjectPrefixes in L,
     proof:CallableUseProofs in P, work:NameWork in W, problem:UInt64 in R)
@@ -433,26 +435,28 @@ export func prepare_object_callables(source:const SourceBytes in S, catalog:cons
                     view.publisher <- publisher;
                     view.defining_module <- defining_module;
                     view.declaration <- declaration;
-                    if (!prepare_object_callable(view, mode, module, primitive_receiver, visits, exports,
+                    if (!prepare_callable_use(view, mode, executable, module, primitive_receiver, visits, exports,
                         interfaces, units, limits, proof, row, site, revision)) {
                         problem <- site:UInt64;
                         return false
                     };
                     # A repeated local spelling can name several rows of one
                     # publisher. Preserve the selected interpretation of each.
-                    for (earlier in 0:UInt64 .. row) {
-                        if (compare_selected_bindings(selections, selected_used, revision, earlier, row,
-                            source, catalog, spellings, spelling_used) == RepeatedSelection &&
-                            !same_callable_contexts(proof, earlier, row)) {
-                            problem <- site:UInt64;
-                            return false
+                    if (executable) {
+                        for (earlier in 0:UInt64 .. row) {
+                            if (compare_selected_bindings(selections, selected_used, revision, earlier, row,
+                                source, catalog, spellings, spelling_used) == RepeatedSelection &&
+                                !same_callable_contexts(proof, earlier, row)) {
+                                problem <- site:UInt64;
+                                return false
+                            }
                         }
                     };
-                    if (mode == ImportResource && work[site:UInt64].receiver_import != OtherReceiverResource) {
+                    if (executable && mode == ImportResource && work[site:UInt64].receiver_import != OtherReceiverResource) {
                         (work[site:UInt64].receiver_import <- ReceiverCallablesReady):void
                     };
                 } else {
-                    if (mode == ImportResource) { (work[site:UInt64].receiver_import <- OtherReceiverResource):void }
+                    if (executable && mode == ImportResource) { (work[site:UInt64].receiver_import <- OtherReceiverResource):void }
                 }
             };
             _ -> { return false }
@@ -481,15 +485,23 @@ func publish_callable_view(proof:const CallableUseProofs in P, use:UInt64, revis
     }
 }
 
+func needs_callable_view(exports:const ModuleExports in E, uses:const StagedExportUses in E,
+    proof:const CallableUseProofs in P, at:UInt64, publisher:UInt64, revision:UInt64, executable:bool)
+    -> bool where {const owner E, const owner P} {
+    val origin <- exports[at:ExportRow].origin_module;
+    return exports[at:ExportRow].kind == callable_export() &&
+        exports[at:ExportRow].shape == ordinary_callable_shape() && origin != publisher &&
+        (executable || checked_callable_context(proof, uses[at], revision) == origin)
+}
+
 export func publish_callable_views(exports:const ModuleExports in E, uses:const StagedExportUses in E,
     proof:const CallableUseProofs in P, export_count:UInt64, export_base:UInt64, publisher:UInt64, revision:UInt64,
-    interfaces:ModuleInterfaces in F, first:UInt64) -> UInt64 where {const owner E, const owner P, owner F} {
+    executable:bool, interfaces:ModuleInterfaces in F, first:UInt64) -> UInt64 where {const owner E, const owner P, owner F} {
     if (export_count > intrinsic (len)(exports) || export_count > intrinsic (len)(uses) ||
         export_count > no_node() - export_base || first > intrinsic (len)(interfaces)) return no_node();
     val next <- first;
     for (at in 0:UInt64 .. export_count) {
-        if (exports[at:ExportRow].kind == callable_export() && exports[at:ExportRow].shape == ordinary_callable_shape() &&
-            exports[at:ExportRow].origin_module != publisher) {
+        if (needs_callable_view(exports, uses, proof, at, publisher, revision, executable)) {
             if (next >= intrinsic (len)(interfaces) ||
                 !publish_callable_view(proof, uses[at], revision, interfaces, next, (export_base + at):ExportRow, publisher,
                     exports[at:ExportRow].origin_module, exports[at:ExportRow].identity)) return no_node();

@@ -15,8 +15,7 @@ using "./ModuleFrontend.cod" {
 };
 using "./NativeCommands.cod" { NativeCommands, NativePlan, NativeUnitRows };
 using "./ModuleLowering.cod" { lower_native_module, native_unsupported, native_command_capacity };
-using "./providers/ProviderTargetLayout.cod" ABITypeLayouts;
-using "./providers/ProviderRecordLayout.cod" { ABIStorageRows, ABIStorageRow };
+using "./providers" { ABITypeLayouts, ABIStorageRows, ABIStorageRow }
 using "./ObjectRecordLayouts.cod" complete_object_c_layouts;
 using "./InitializationChecking.cod" check_native_initialization;
 using "./InitializationReadiness.cod" InitializationResult;
