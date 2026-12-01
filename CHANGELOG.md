@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01 — Store numeric brands in named arrays
+
+<a id="k-booter-branded-array-elements-20261201"></a>
+**K-BOOTER-BRANDED-ARRAY-ELEMENTS-20261201.** The [booter array schema](https://github.com/complyue/cod-project/commit/c124a1ee253433701ea76e2f66ffb30515ba49bd) preserves a `UInt64`-backed numeric element brand independently of the index domain. Regional arrays through renamed imports retain their maximum-value sentinel, typed transfers and checked indexing. Both source commands and the object command reject a different brand, a raw backing fill and a raw backing index on a branded domain. Failed commands preserve the previous provider files and object. The annotated and contextual-fill controls both link and return 42, including the caught bounds path.
+
+The default specialized seed builds the full booter. Both linked generations check the unchanged entry, match the earlier provider files and reproduce self-object SHA-256 `dd7b5bef3a0a0538581a34ab3cbdec4c249d2b0b2a45883bd86a2e77168c3b84`. Across three serial object-built runs, dense declarations, providers and object output peak at 72,476/73,288/95,996 KiB. The lexer peaks at 69,140/69,888 KiB in the two source modes.
+
 ## 2026-12-01 — Activate hosted region backing on demand
 
 <a id="k-booter-hosted-region-backing-20261201"></a>
