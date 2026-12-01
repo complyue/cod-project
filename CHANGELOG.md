@@ -8,7 +8,7 @@
 ## 2026-12-01 — Make Series a CoD container abstract type
 
 <a id="h-series-container-interface-20261201"></a>
-**H-606 — SERIES CONTAINER INTERFACE.** The project user confirms `Series` as a CoD abstract type in the general container-interface design, alongside the builtin collection planning. It is not a builtin collection itself. Concrete CoD collection types and `julia.cod` arrays/views may explicitly conform when they provide the Series semantics. CoD's builtin array remains one-dimensional; Matrix and Tensor remain library-level facilities, with the Julia package supplying those forms. No Tuple collection is added by this decision. The exact Series method set remains a library/interface design task; plotting's `ColumnarDataSource` consumes Series but does not define the general container abstraction.
+**H-606 — SERIES CONTAINER INTERFACE.** The project user confirms `series` as a CoD abstract type in the general container-interface design, alongside the builtin collection planning. It is not a builtin collection itself. Concrete CoD collection types and `julia.cod` arrays/views may explicitly conform when they provide the Series semantics. CoD's builtin array remains one-dimensional; Matrix and Tensor remain library-level facilities, with the Julia package supplying those forms. No Tuple collection is added by this decision. The exact Series method set remains a library/interface design task; plotting's `ColumnarDataSource` consumes Series but does not define the general container abstraction.
 
 ## 2026-11-30 — Verify the booter's full second-generation build
 
