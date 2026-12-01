@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Prove bottom drains across conditional branches
+
+<a id="k-booter-branch-bottom-drains-20261201"></a>
+**K-BOOTER-BRANCH-BOTTOM-DRAINS-20261201.** [The booter](https://github.com/complyue/cod-project/commit/61d94edff9ad08db84c76ac7db63eb0b11627934) carries completed registration evidence through ordinary block items in one owning drain. A return inside an arm uses that arm's prefix. A join requires evidence on each continuing path and may rely on different actions. Declaring a lexical bottom callable continues normally. Entering it uses its callable result contract. [D-24 bottom result](design/CallableResultInference.md#the-bottom-result) · [D-17 deferred completion](design/ExceptionControl.md#exceptions-between-deferred-actions)
+
+Linked seed and booter controls agree on branch-local returns, the joined call and block registrations, an all-abrupt join, and a preparation failure before registration. The other arm, omitted else, and a caught inner drain cannot prove a reachable return. Rejected inputs preserve the existing provider pair and object.
+
+The specialized seed builds the full booter. Both generations check the full source, match the established C provider pair, and reproduce self-object SHA-256 `d172f583c55dd017a91779055993230e2965545c920c55306c853c651a13a2aa`. The linked direct-return and finally controls pass. Dense providers peak at 73,348 KiB and the dense object at 95,564 KiB, within their existing limits. Lexer checks also pass.
+
 ## 2026-12-01 — Check bottom returns canceled by the owning drain
 
 <a id="k-booter-bottom-return-drains-20261201"></a>
