@@ -59,7 +59,7 @@ using "./ModuleExports.cod" {
 };
 using "./NameResolution.cod" {
     protected_symbol_name, unsupported_procedure_symbol, unsupported_scoped_procedure,
-    builtin_void, native_scalar, expected_type_binding, procedure_symbol_binding,
+    builtin_void, native_scalar, expected_type_binding, procedure_symbol_binding, c_entry,
     NameBindings, NameWork, NameResolutionResult, unsupported_module_declaration,
     unsupported_ordinary_construction, unsupported_generic_type, unsupported_pointer_result,
     unsupported_generic_constructor, unsupported_generic_export, generic_product_binding, product_application_binding,
@@ -95,6 +95,7 @@ export data ModuleBindingResult {
     symbol_binder:UInt64,
     first_scoped:UInt64,
     requires_operand_checks:bool,
+    has_c_entry:bool,
     has_closed_application:bool,
     source_interface_rows:UInt64,
 }
@@ -375,6 +376,7 @@ export func check_parsed_module_profile(nodes:const ExprNodes in N, emit_object:
     result.diagnostic <- 0:UInt8;
     result.related_first <- no_node();
     result.requires_operand_checks <- false;
+    result.has_c_entry <- false;
     result.first_scoped <- no_node();
     result.source_interface_rows <- no_node();
     return check_source_profile(nodes, result.frontend.tree.used, emit_object, result)
@@ -588,6 +590,9 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
     val generic_diagnostic <- 0:UInt8;
     val scope <- no_node();
     for (at in 0:UInt64 .. used) {
+        if (!emit_object && bindings[at].kind == c_entry() && bindings[at].declaration == at) {
+            (result.has_c_entry <- true):void
+        };
         if (inspect_procedure_symbol(nodes, revision, used, at, procedure_contract) &&
             !check_procedure_symbol_signature(nodes, bindings, work, procedure_contract, revision, used, result))
             return false;
@@ -714,7 +719,7 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
         pending <- no_node(); receipt_pending <- no_node(); declared_failure <- no_node();
         receipt_body <- false; aggregate_body_dependency <- false; mixed_aggregate_loan <- false;
         slot_body <- false; fixed_borrow <- false; text_call <- false; public_text_routine <- false; requires_byte_completion <- false;
-        signature <- false; body <- false;
+        signature <- false; body <- false; closed_body <- false; fixed_local_call <- false;
     });
     if (!check_module_operands(source, nodes, result.frontend.tree, bindings, work, selected, module,
         facts, interfaces, interface_count, owners, fields, views,

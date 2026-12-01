@@ -25,7 +25,10 @@ using "./ExceptionTypes.cod" ExceptionType;
 using "./ExceptionConstructionFacts.cod" {
     ExceptionConstructionFacts, ExceptionConstructionFact { ConstructedException, ExceptionFieldInitializer, ExceptionInitializerTargetRead },
 };
-using "./NativeDeclarations.cod" SuppliedView { OrdinaryHereBody, OrdinaryHereWrapper, OrdinaryHereLabel, ImportedHereCall };
+using "./NativeDeclarations.cod" SuppliedView {
+    OrdinaryHereBody, OrdinaryHereWrapper, OrdinaryHereLabel, ImportedHereCall,
+    PreparedNativeSourceHere, SourceLoanProcedureCall
+};
 using "./NativeDeclarations.cod" { has_prepared_native_loans, has_object_native_call, prepared_synchronous_group,
     SuppliedView { BoundHandleLoan, PreparedObjectAcquisition, ObjectHandleSymbolInstallation } };
 using "./NativeDeclarations.cod" { SuppliedViews, read_acquisition_failure, source_literal_kind, array_reader_result_kind, checked_literal_call };
@@ -1053,10 +1056,17 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             if (diagnostic != 0:UInt8) return diagnostic;
             # The declaration alone cannot prove coverage of residual
             # failures raised while draining an imported deferred call.
-            if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8 ||
-                ((facts[at].loans_local_handle || facts[at].loans_scoped_aggregate || facts[at].loans_array_slot) &&
-                    sites[at].supplied_body != no_node()))
+            if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8)
                 return unproved_deferred_error();
+            val native_supplier <- sites[at].supplied_body;
+            if (native_supplier != no_node()) {
+                if (facts[at].loans_local_handle || facts[at].loans_array_slot) return unproved_deferred_error();
+                if (facts[at].loans_scoped_aggregate &&
+                    !(at < intrinsic (len)(views) && native_supplier < intrinsic (len)(views) &&
+                        (case views[at] of { SourceLoanProcedureCall -> true; _ -> false }) &&
+                        (case views[native_supplier] of { PreparedNativeSourceHere -> true; _ -> false })))
+                    return unproved_deferred_error()
+            };
             # Keep the declared exit in the ordinary completion row. For a
             # slot call the distinct unchecked escapes use the published
             # category set and this site's existing handler/cleanup context.

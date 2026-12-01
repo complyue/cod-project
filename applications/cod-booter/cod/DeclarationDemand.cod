@@ -15,7 +15,7 @@ using "./ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause };
 using "./ParserStorage.cod" { case_pattern, CasePatternSyntax { ReferenceCaseTarget } };
 using "./NameResolution.cod" {
     NameBindings, NameWork, enclosing_callable, callable_binding, local_binding, formal_binding, record_type,
-    uninstantiated_method, procedure_symbol_binding, selected_scoped_handler
+    uninstantiated_method, procedure_symbol_binding, selected_scoped_handler, c_entry
 };
 using "./ExceptionPayload.cod" { CaughtFieldUses, CaughtFieldUse { CaughtField } };
 using "./ExceptionTypes.cod" ExceptionType;
@@ -26,6 +26,7 @@ using "./NativeDeclarations.cod" {
     prepared_byte_function, prepared_array_construction, prepared_array_signature, readonly_reader_needs_body, prepared_product_writer, prepared_scalar_predicate, prepared_scalar_function, prepared_aggregate_writer, prepared_readonly_query, prepared_parser_writer, prepared_workspace_writer, prepared_array_inspector,
     branded_aggregate_array_formal
 };
+using "./NativeDeclarations.cod" SuppliedView { PreparedSourceLoanProcedure, SourceLoanProcedureCall };
 using "./ModuleExports.cod" SelectedExports;
 using "./ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, sum_type, enum_type };
 using "./AggregateSchemas.cod" AggregateFacts;
@@ -52,6 +53,8 @@ export data DeclarationDemand {
     requires_byte_completion:bool,
     signature:bool,
     body:bool,
+    closed_body:bool,
+    fixed_local_call:bool,
 }
 export array DeclarationDemands[UInt64]:DeclarationDemand;
 
@@ -289,6 +292,38 @@ func require_byte_completions(views:const SuppliedViews in V, demand:Declaration
     return no_node()
 }
 
+# Closed body obligations follow the fixed local edges already collected for
+# this revision. Queue membership is independent of receipt demand.
+func require_closed_bodies(demand:DeclarationDemands in D, first:UInt64, used:UInt64, count:UInt64 in Q)
+    -> UInt64 where {owner D, owner Q} {
+    if (used > 9223372036854775807:UInt64) return first;
+    ref pending = make deque[UInt64]();
+    for (definition in first .. used) {
+        if (demand[definition].closed_body) { push_back(pending, definition) }
+    };
+    val call <- no_node();
+    val definition <- no_node();
+    for (step in 0:UInt64 .. used + used) {
+        if (call == no_node()) {
+            case pop_back(pending) of {
+                (null) -> { return no_node(); };
+                (ref caller:UInt64 in here) -> { (call <- demand[caller].first_call):void; };
+            }
+        } else {
+            if (demand[call].fixed_local_call) {
+                definition <- demand[call].callee;
+                if (!demand[definition].closed_body) {
+                    if (!require_body(demand, definition, count, used, true)) return call;
+                    demand[definition].closed_body <- true;
+                    push_back(pending, definition)
+                }
+            };
+            (call <- demand[call].next_call):void
+        }
+    };
+    return first
+}
+
 data TextBodyDemand {
     first_use:UInt64, next_use:UInt64, pending:UInt64, seen:bool, family_seen:bool,
 }
@@ -428,6 +463,7 @@ export func discover_declaration_demand(
     ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ExplicitValueFormal };
     val array_formals <- (NoSourceArrayFormal:SourceArrayFormals);
     val scope <- no_node();
+    val first_closed <- no_node();
     for (site in 0:UInt64 .. used) {
         # Record fixed reference formals before binding any caller demand.
         # The selected target's access still belongs to ordinary operand checking.
@@ -442,6 +478,12 @@ export func discover_declaration_demand(
             (demand[scope].fixed_borrow <- true):void
         };
         if (!uninstantiated_method(names[site].kind) && local_body(nodes, revision, used, site, callable)) {
+            if ((names[site].kind == c_entry() && names[site].declaration == site) ||
+                (case views[site] of { PreparedSourceLoanProcedure -> true; _ -> false })) {
+                if (!require_body(demand, site, count, used, true)) { problem <- site; return false };
+                demand[site].closed_body <- true;
+                if (first_closed == no_node()) { (first_closed <- site):void }
+            };
             if (!find_signature_clause(
                 nodes, revision, used, callable.signature, ThrowsSignatureClause, clause)) {
                 problem <- site;
@@ -528,6 +570,7 @@ export func discover_declaration_demand(
                  (links[site].imported_array_read_completion != NoArrayRead && links[site].imported_kind == enum_type()) ||
                  (site < intrinsic (len)(views) && (case views[site] of {
                      CheckedScalarFunctionCall -> true;
+                     SourceLoanProcedureCall -> true;
                      ImportedProductWriter -> true; CheckedArrayCall -> true; CheckedImportedArraySlotCall -> true;
                      CheckedSumWriterCall -> true;
                      CheckedWorkspaceWriterCall { val requires_body <-, } -> requires_body;
@@ -566,6 +609,11 @@ export func discover_declaration_demand(
                     return false
                 };
                 demand[site].callee <- definition;
+                if (first_closed != no_node() && shape == OrdinaryInvocation &&
+                    names[definition].kind == callable_binding() && names[definition].declaration == definition &&
+                    links[definition].next_method == no_node() && links[definition].active == no_node()) {
+                    (demand[site].fixed_local_call <- true):void
+                };
                 if (site < intrinsic (len)(cases)) {
                     (demand[site].aggregate_body_dependency <- case cases[site] of {
                         AggregateLoanInvocation { val target <- definition, } -> target == definition;
@@ -665,6 +713,10 @@ export func discover_declaration_demand(
                 }
             };
         };
+    };
+    if (first_closed != no_node()) {
+        val closed_problem <- require_closed_bodies(demand, first_closed, used, count);
+        if (closed_problem != no_node()) { problem <- closed_problem; return false }
     };
     val text_problem <- require_text_callers(nodes, names, selected, links, views, interfaces, published, aggregate,
         demand, root, used, revision, count, receipt_count);
