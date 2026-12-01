@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Check bottom results after cleanup
+
+<a id="k-bottom-result-cleanup-20261201"></a>
+**K-BOTTOM-RESULT-CLEANUP-20261201.** [The compiler changes](https://github.com/complyue/cod-project/commit/a2232cc85bbf27dc607c0b78f0056410ead32663) admit a prepared scalar, bare or void return whose enclosing finalizer cancels it. The seed consults its completed exit rules. The booter checks the bound finalizer chain and checks a replacement return at its own site. The linked probe preserves operand effects and runs two nested finalizers in order before delivering the outer throw, including for a body that reaches its end. A return that survives either an empty or locally recovering finalizer rejects. A finalizer that would deliver a normal replacement also rejects. Earlier artifacts survive rejections.
+
+The seed also proves bottom delivery after a represented defer drain. The linked fallthrough probe records the ordinary body and the older action's observation of the pending normal completion before the caller catches `UnhandledDeferError`. Optional registration and a bodyless handler that can consume the residual both reject. The booter continues to diagnose a failure escaping its delayed block at the D-17 aggregate boundary.
+
+The specialized seed builds the full booter. Both generations check the complete source, reproduce the previous C provider pair and emit self-object SHA-256 `6c11e74cb178b454cf87ec044dc7f1d5c0b405f5949385315433b5bef6de81c3`. The self-built compiler passes the cleanup controls and meets the existing dense-module and Lexer memory budgets.
+
 ## 2026-12-01 — Check and emit fixed bottom-result calls in the booter
 
 <a id="k-booter-explicit-bottom-result-20261201"></a>
