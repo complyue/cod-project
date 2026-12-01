@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-30 — Size booter interface staging from bound declarations
+
+<a id="k-booter-source-interface-extent-20261130"></a>
+**K-BOOTER-SOURCE-INTERFACE-EXTENT-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/6199a80e82a67cae3ed584b8f2d3767f7914bc1d) counts ordinary source signature and named array rows during declaration checking, including space for family probes. The source commands reserve that capacity after binding and publish the completed prefix in order. Complex source profiles and the object route use the general allowance. Concrete generic members have a separate capacity calculation.
+
+On x86-64 Linux the object-built compiler peaks at 71,672/72,300/92,424 KiB across three serial runs per command on the 32,209-byte source with 512 exported functions `value_N(n:UInt64)` returning `n + 1u64` and a final call that prints 42. These are inside the existing 72/72/96 MiB budgets. The real lexer peaks at 69,140/69,208 KiB for the two source commands. Changing the dense program's last call to the undeclared `value_512` rejects at 514:15 in each command and preserves prior artifacts. The dense source staging allocation falls from 6,277,456 to 491,536 bytes in the object-built compiler. Refusing that allocation returns scratch status 6 with code 3, closes the source once and preserves the previous provider pair.
+
+Both linked generations check the full booter source and reproduce the seed's generated C files. The first and second normal object outputs share SHA-256 `9d79ef5c5c7b85a4ad7b60baea144a0912268c4564f53466248a4e749df867d9`.
+
 ## 2026-11-30 — Size booter binding tables from the parsed revision
 
 <a id="k-booter-binding-workspace-extent-20261130"></a>
