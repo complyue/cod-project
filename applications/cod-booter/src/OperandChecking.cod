@@ -7795,7 +7795,7 @@ func check_bits_field_value(facts:OperandFacts in F, input:UInt64, type:const De
     if (binds_storage) return unproved_operand();
     val result_kind <- declared_scalar(type.kind);
     if (!compatible_operand_nominal(facts, input, result_kind, type.identity, type.defining_module))
-        return incompatible_enum_type();
+        return if (brand_type(result_kind)) { wrong_operand_type() } else { incompatible_enum_type() };
     return require_prepared_value_bits(facts, input, result_kind)
 }
 

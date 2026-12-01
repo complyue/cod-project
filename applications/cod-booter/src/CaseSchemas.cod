@@ -6,7 +6,7 @@ using "./NativeDeclarations.cod" {
         ImportedWorkspaceSumWriterCandidate }, ArraySlotElement { ProductArrayElement, SumArrayElement },
     unsupported_owning_region_result
 };
-using "./NameResolution.cod" numeric_brand_type;
+using "./NameResolution.cod" { brand_type, numeric_brand_type };
 using "./SourceStorage.cod" SourceBytes;
 using "./SourceAccess.cod" same_bytes;
 using "./ParserStorage.cod" {
@@ -799,7 +799,7 @@ func prepare_case_fields(source:const SourceBytes in S, nodes:const ExprNodes in
                 constructor, selector, used, received)
         };
         if (field == no_node()) return case_problem(report, selector, unproved_case_field());
-        if (!native_scalar(received.kind) && received.kind != enum_type() &&
+        if (!native_scalar(received.kind) && received.kind != enum_type() && !brand_type(received.kind) &&
             !case_bits_type(received, aggregate, interfaces, published))
             return case_problem(report, selector, 94:UInt8);
         remember_case_field(facts, item, choice, arm, pattern, field, received);
@@ -1647,7 +1647,7 @@ func prepare_received_fields(source:const SourceBytes in S, nodes:const ExprNode
                 writable <- case facts[site] of { WritableFieldUse -> true; _ -> false };
                 if (describe_record_member(source, nodes, names, selected, work, spellings, spelling_used,
                     interfaces, published, selection.field, used, revision, true, type, ordinal, readonly) &&
-                    ordinal != no_node() && (native_scalar(type.kind) || type.kind == enum_type() ||
+                    ordinal != no_node() && (native_scalar(type.kind) || type.kind == enum_type() || brand_type(type.kind) ||
                         ((type.kind == record_type() || (writable && type.kind == sum_type())) &&
                          case_bits_type(type, aggregate, interfaces, published)))) {
                     demands_body <- case facts[origin] of {
@@ -1675,7 +1675,7 @@ func prepare_received_fields(source:const SourceBytes in S, nodes:const ExprNode
                     !describe_record_member(source, nodes, names, selected, work, spellings, spelling_used, interfaces,
                         published, selection.field, used, revision, true, type, ordinal, readonly) || ordinal == no_node())
                     return case_problem(report, selection.field, unproved_case_field());
-                if (!native_scalar(type.kind) && type.kind != enum_type() &&
+                if (!native_scalar(type.kind) && type.kind != enum_type() && !brand_type(type.kind) &&
                     !case_bits_type(type, aggregate, interfaces, published))
                     return case_problem(report, selection.field, 94:UInt8);
                 remember_case_projection(facts, site, selection.receiver, selection.field, ordinal, record, type)

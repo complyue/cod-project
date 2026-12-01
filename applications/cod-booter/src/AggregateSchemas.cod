@@ -8,9 +8,9 @@ using "./ParserStorage.cod" {
 };
 using "./NameResolution.cod" {
     NameBindings, NameWork, record_type, array_type, ordinary_selection, native_scalar, builtin_string,
-    has_exception_parent, lexical_builder_record, builtin_bool, builtin_u8, builtin_u64,
+    has_exception_parent, lexical_builder_record, builtin_bool, builtin_u8, builtin_u32, builtin_u64, brand_type,
 };
-using "./ModuleExports.cod" { SelectedExports, record_export, array_export, enum_export, sum_export };
+using "./ModuleExports.cod" { SelectedExports, record_export, array_export, enum_export, sum_export, brand_export };
 using "./ModuleExportStorage.cod" {
     ModuleInterfaces, find_interface, checked_aggregate_storage, enum_type, sum_type,
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate },
@@ -157,11 +157,30 @@ data SchemaFieldReceipt {
     site:UInt64, next:UInt64, next_valid:bool, storage:AggregateStorage, dependency:UInt64, words:UInt64,
 }
 
+func private_brand_field(work:const NameWork in W, interfaces:const ModuleInterfaces in I, published:UInt64,
+    selected:const SelectedExports in E, kind:UInt8, identity:UInt64) -> bool
+    where {const owner W, const owner I, const owner E} {
+    val backing <- 0:UInt8;
+    if (brand_type(kind)) {
+        if (identity >= intrinsic (len)(work)) return false;
+        (backing <- work[identity].scalar_backing):void
+    } else {
+        if (kind != ordinary_selection() || identity >= intrinsic (len)(selected) ||
+            selected[identity].kind != brand_export() || !brand_type(selected[identity].shape)) return false;
+        val header <- find_interface(interfaces, published, selected[identity].origin_module,
+            selected[identity].identity);
+        if (header == no_node() || interfaces[header].interface_kind != selected[identity].shape ||
+            interfaces[header].entry_count != 0:UInt64) return false;
+        (backing <- interfaces[header].element_kind):void
+    };
+    return backing == builtin_u8() || backing == builtin_u32() || backing == builtin_u64()
+}
+
 func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in B,
-    selected:const SelectedExports in E, interfaces:const ModuleInterfaces in I, interface_used:UInt64,
+    work:const NameWork in W, selected:const SelectedExports in E, interfaces:const ModuleInterfaces in I, interface_used:UInt64,
     declarations:const SchemaDeclarations in D, field:UInt64, schema:UInt64, used:UInt64, revision:UInt64, object_layout:bool,
     receipt:SchemaFieldReceipt in R) -> void
-    where {const owner N, const owner B, const owner E, const owner I, const owner D, owner R} {
+    where {const owner N, const owner B, const owner W, const owner E, const owner I, const owner D, owner R} {
     ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal; };
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
@@ -179,6 +198,11 @@ func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in
     val reference <- formal.mode == ReferenceFormal || formal.mode == PointerFormal;
     if ((!reference && formal.mode != ValueFormal && formal.mode != ExplicitValueFormal) || binding.owner_name != no_node())
         return;
+    if (!reference && private_brand_field(work, interfaces, interface_used, selected, kind, target)) {
+        receipt.storage <- CoDBitsAggregate;
+        if (object_layout) { (receipt.words <- 1:UInt64):void };
+        return
+    };
     # A stored array reference stops here. Local array declarations still
     # undergo their own index and element checks before publication.
     if (reference && ((kind == array_type() && target < used) ||
@@ -231,7 +255,7 @@ func collect_fields(nodes:const ExprNodes in N, names:const NameBindings in B, w
     val field <- first_field;
     for (unused in 0:UInt64 .. used) {
         if (field == no_node()) return;
-        collect_field_input(nodes, names, selected, interfaces, interface_used,
+        collect_field_input(nodes, names, work, selected, interfaces, interface_used,
             declarations, field, schema, used, revision, object_layout, receipt);
         receipt.next <- no_node();
         receipt.next_valid <- next_field(nodes, work, revision, field, tail, receipt.next);
