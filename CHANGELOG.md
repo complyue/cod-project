@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-01 — Private implementation under one namespace interface
+
+<a id="h-namespace-private-decomposition-20261201"></a>
+**H-NAMESPACE-PRIVATE-DECOMPOSITION-20261201.** In the [namespace discussion](codex://threads/01a23105-1b50-72f0-a453-6828b7ba6747), the project user clarified that an author can split substantial private code across nested source modules while keeping one caller-facing interface. [Namespace modules r5](https://github.com/complyue/cod-project/blob/6de509fde64ae66920c598cb8dfcfcb8ed8fa926/design/NamespaceModules.md) already granted the parent named relative access to private descendants. [Revision 6](design/NamespaceModules.md#one-public-operation-backed-by-private-modules) shows the parent selecting private rate calculations two directories deep and publishing only the quote. The [guide r30→31](docs/IdiomaticCoD.md#choose-the-public-interface-for-the-workflow) distinguishes that layout from choosing to publish several freight workflows. Registry r1440→1441 continues P-800/P-801 and P-694/P-695.
+
 ## 2026-12-01 — Graph backing failure and visit publication
 
 <a id="k-graph-backing-and-visit-publication-20261201"></a>

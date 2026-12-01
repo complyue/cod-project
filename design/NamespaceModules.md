@@ -1,8 +1,10 @@
 # Namespace modules with `__modu__.cod`
 
-A simple library can live entirely in one `__modu__.cod`. A library with several independently useful parts can organize them into a tree. The author chooses which definitions to expose and under which names.
+A namespace’s `__modu__.cod` gives callers one place to select the library’s public interface. A small module can keep all its code there. As the implementation grows, the author can move private definitions into source files and nest them by responsibility. The parent can use those definitions directly and choose which operations, if any, to publish. Source layout and public names are separate choices.
 
 ## Design authority
+
+Revision 6 continues [D-15-NAMESPACE-MODULE](DesignAuthorityRegistry.md#d-15-namespace-module), P-800/P-801. The [private rate calculation](#one-public-operation-backed-by-private-modules) illustrates r5’s relative lookup and explicit publication rules with one caller-facing interface. [Design clarification](../CHANGELOG.md#h-namespace-private-decomposition-20261201)
 
 Revision 5 limits the bundled cutover to text and ASCII. Julia compatibility belongs to the independent `julia.cod` repository. The booter-local deque and the r4 path, visibility and publication rules continue. [Packaging decision](../CHANGELOG.md#h-julia-external-package-20261130)
 
@@ -36,9 +38,42 @@ For a CoD source operand of `using` or `import`, a path without the `.cod` suffi
 
 The two paths to one resolved file share its module identity and once-only initialization. Only actual dependencies initialize. A namespace may also have a `__main__.cod` for command execution. Its library interface is `__modu__.cod`. [Entry and initialization](ModuleWorlds.md#packages-namespaces-and-entry-selection)
 
+## One public operation backed by private modules
+
+A parcel carrier quotes one price. Its weight and tariff rules change for different business reasons, so the maintainers keep them in separate files. The tariff team groups its zone bands and handling charges under the same directory.
+
+```text
+parcel_rates/
+  __modu__.cod
+  weight/
+    billable.cod
+  tariff/
+    zones/
+      bands.cod
+    handling.cod
+```
+
+```cod
+# parcel_rates/__modu__.cod
+using "./weight/billable.cod" billable_kg
+using "./tariff/zones/bands.cod" zone_charge
+using "./tariff/handling.cod" handling_charge
+
+default export func quote(
+    zone:UInt64, mass_kg:UInt64, volume_litres:UInt64, fragile:bool
+) -> UInt64 {
+    val kg <- billable_kg(mass_kg, volume_litres)
+    return zone_charge(zone, kg) + handling_charge(fragile)
+}
+```
+
+Each helper is private in its defining file. The parent selects it by relative filename, even two directories deep. Moving the bands into a different file requires updating that selection. Intermediate directories need a `__modu__.cod` only if the author wants them selectable as namespaces.
+
+A caller writes `using "parcel_rates"` and receives `quote`. Asking for the complete public table with `using "parcel_rates" {..}` also yields just `quote`. An ordinary caller selecting the file `"parcel_rates/tariff/zones/bands.cod"` directly cannot select its private `zone_charge`. An explicit export in that file would make the helper available by that path.
+
 ## One freight library for booking, filing and audit
 
-Consider a forwarder that books international shipments. Its customs team can file for shipments booked elsewhere, and its origin team can assess a dossier before there is a filing. This example uses a tree because those operations have distinct callers.
+Consider a forwarder that books international shipments. Its customs team can file for shipments booked elsewhere, and its origin team can assess a dossier before there is a filing. The author gives those callers their own filing and assessment interfaces as well as the booking interface.
 
 ```text
 freight/
