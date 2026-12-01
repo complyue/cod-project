@@ -5038,6 +5038,9 @@ class LLVMEmission {
       } else if (region_result) {
         result_owner = emit_region_source(*expr.children.front());
         if (!reachable()) return nullptr;
+      } else if (!expr.children.empty() && fact.operand_type == Type::void_type) {
+        emit_expression(*expr.children.front(), Projection::value, true);
+        if (!reachable()) return nullptr;
       } else if (!expr.children.empty() && inline_aggregate_type(fact.operand_type) && !fact.borrowed_result) {
         const auto &source = *expr.children.front();
         auto *input = emit_aggregate_source(source);

@@ -605,12 +605,10 @@ export func scan_token(source:const SourceBytes in S, first:UInt64,
         return;
     } else {};
     if (digit(byte)) {
-        numeral_end(source, start, past, token);
-        return;
+        return numeral_end(source, start, past, token)
     } else {};
     if (byte == DOUBLE_QUOTE) { # '"'
-        quoted_text_end(source, start, past, token);
-        return;
+        return quoted_text_end(source, start, past, token)
     } else {};
     if (symbolic_source_byte(byte)) {
         val end <- operator_past(source, start, past);
