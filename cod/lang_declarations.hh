@@ -742,7 +742,36 @@ class ModuleBinder {
     if (form.exporting) publish(local, resource, form.at);
   }
 
-  void select_module_resource(const Form &form, size_t dependency,
+  static std::optional<ModuleNames::Resource> local_resource(
+      const ModuleNames &names, const std::string &name, bool symbolic) {
+    using Resource = ModuleNames::Resource;
+    Resource resource{};
+    if (symbolic) {
+      const auto found = names.symbols.find(name);
+      if (found == names.symbols.end()) return {};
+      resource.kind = Resource::Kind::symbol; resource.symbol = found->second;
+      resource.family = symbol_family(names, name);
+    } else if (const auto found = names.callables.find(name); found != names.callables.end()) {
+      resource.kind = Resource::Kind::callable; resource.family = found->second;
+    } else if (const auto found = names.types.find(name); found != names.types.end()) {
+      resource.kind = Resource::Kind::type; resource.type = found->second;
+      if (resource.type.kind == Type::sum_template) {
+        const auto initializers = names.generic_sum_initializers.find(resource.type.identity);
+        if (initializers != names.generic_sum_initializers.end())
+          resource.generic_sum_initializers = initializers->second;
+      } else if (resource.type.kind == Type::sum) {
+        const auto initializers = names.sum_initializers.find(resource.type.identity);
+        if (initializers != names.sum_initializers.end())
+          resource.sum_initializers = initializers->second;
+      }
+    } else if (const auto native = names.native_operations.find(name); native != names.native_operations.end()) {
+      resource.kind = Resource::Kind::native_operation; resource.native_operation = native->second;
+    } else return {};
+    return resource;
+  }
+
+  void select_module_resource(const SourceModule &source, const Form &form, size_t dependency,
+                              const std::filesystem::path &target,
                               const std::set<std::string_view> &fresh_symbols) {
     using Resource = ModuleNames::Resource;
     const auto &publisher = modules_.at(dependency);
@@ -768,10 +797,23 @@ class ModuleBinder {
       return;
     }
     const auto found = publisher.exports.find(form.name);
-    if (found == publisher.exports.end()) fail(form.at, "source module does not export '" + form.name + "'");
-    if (form.symbolic != (found->second.kind == Resource::Kind::symbol))
-      fail(form.at, "selected resource does not match the requested symbol or lexical category");
-    bind_module_resource(form, form.alias, found->second, form.resource_nature, fresh_symbols);
+    if (found != publisher.exports.end()) {
+      if (form.symbolic != (found->second.kind == Resource::Kind::symbol))
+        fail(form.at, "selected resource does not match the requested symbol or lexical category");
+      bind_module_resource(form, form.alias, found->second, form.resource_nature, fresh_symbols);
+      return;
+    }
+    if (source.path.filename() == "__modu__.cod" && form.path.starts_with("./") &&
+        (form.kind == Form::Kind::using_resource || form.kind == Form::Kind::import_resource)) {
+      const auto relative = target.lexically_relative(source.path.parent_path());
+      if (!relative.empty() && *relative.begin() != "..") {
+        if (const auto resource = local_resource(publisher, form.name, form.symbolic)) {
+          bind_module_resource(form, form.alias, *resource, form.resource_nature, fresh_symbols);
+          return;
+        }
+      }
+    }
+    fail(form.at, "source module does not export '" + form.name + "'");
   }
 
   void mark_default_export(std::vector<ModuleNames::DefaultSelection> &defaults, const std::string &name,
@@ -792,33 +834,15 @@ class ModuleBinder {
   }
 
   void publish_module(const SourceModule &source) {
-    using Resource = ModuleNames::Resource;
     for (const auto &form : source.forms()) if (form->kind == Form::Kind::export_resource || form->publishes_definition()) {
-      Resource resource{};
-      if (form->symbolic) {
-        const auto found = module_names().symbols.find(form->name);
-        if (found == module_names().symbols.end()) fail(form->at, "unknown exported symbol '" + form->name + "'");
-        resource.kind = Resource::Kind::symbol; resource.symbol = found->second;
-        resource.family = symbol_family(module_names(), form->name);
-      } else if (const auto found = module_names().callables.find(form->name); found != module_names().callables.end()) {
-        resource.kind = Resource::Kind::callable; resource.family = found->second;
-      } else if (const auto found = module_names().types.find(form->name); found != module_names().types.end()) {
-        resource.kind = Resource::Kind::type; resource.type = found->second;
-        if (resource.type.kind == Type::sum_template) {
-          const auto initializers = module_names().generic_sum_initializers.find(resource.type.identity);
-          if (initializers != module_names().generic_sum_initializers.end())
-            resource.generic_sum_initializers = initializers->second;
-        } else if (resource.type.kind == Type::sum) {
-          const auto initializers = module_names().sum_initializers.find(resource.type.identity);
-          if (initializers != module_names().sum_initializers.end())
-            resource.sum_initializers = initializers->second;
-        }
-      } else if (const auto native = module_names().native_operations.find(form->name); native != module_names().native_operations.end()) {
-        resource.kind = Resource::Kind::native_operation; resource.native_operation = native->second;
-      } else fail(form->at, "unknown exported resource '" + form->name + "'");
-      if (form->resource_nature && publication_nature(resource) != form->resource_nature)
+      const auto resource = local_resource(module_names(), form->name, form->symbolic);
+      if (!resource) {
+        if (form->symbolic) fail(form->at, "unknown exported symbol '" + form->name + "'");
+        fail(form->at, "unknown exported resource '" + form->name + "'");
+      }
+      if (form->resource_nature && publication_nature(*resource) != form->resource_nature)
         fail(form->at, "symbolic resource kind does not match its definition");
-      publish(form->name, resource, form->at);
+      publish(form->name, *resource, form->at);
     }
     std::vector<ModuleNames::DefaultSelection> defaults;
     for (const auto &form : source.forms()) {
@@ -1570,7 +1594,8 @@ class ModuleBinder {
 #undef COD_LANG_TEXT_KIND
     return {};
   }
-  bool register_module(const SourceModule &source, std::optional<size_t> &print_symbol,
+  bool register_module(const SourceProgram &program, const SourceModule &source,
+                       std::optional<size_t> &print_symbol,
                        CompilationDiagnostics *diagnostics) {
     const auto &forms = source.forms();
     std::set<std::string_view> fresh_symbols;
@@ -1578,7 +1603,8 @@ class ModuleBinder {
       if (form->kind == Form::Kind::symbol) fresh_symbols.insert(form->name);
     for (const auto &form : forms)
       if (const auto dependency = source.dependencies.find(form.get()); dependency != source.dependencies.end())
-        select_module_resource(*form, dependency->second, fresh_symbols);
+        select_module_resource(source, *form, dependency->second,
+                               program.modules[dependency->second].path, fresh_symbols);
     for (const auto &form : forms) {
       if (form->path.starts_with("std:") && form->selection != Form::Selection::named) {
         if (form->selection == Form::Selection::defaults)
@@ -2171,7 +2197,7 @@ class ModuleBinder {
       if (input.syntax.needs_source_form_check())
         for (const auto &form : input.forms()) require_implemented_header(*form);
       const auto first_finding = diagnostics.size();
-      if (!register_module(input, print_symbol, &diagnostics)) registered = false;
+      if (!register_module(source, input, print_symbol, &diagnostics)) registered = false;
       if (diagnostics.size() != first_finding) relate_module_findings(source, module, diagnostics, first_finding);
       while (reported_warnings < warnings_.size()) {
         if (!diagnostics.append(warnings_[reported_warnings])) return false;

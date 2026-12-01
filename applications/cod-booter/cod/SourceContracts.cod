@@ -1,4 +1,4 @@
-using "./Deque.cod" { deque, push_back, pop_back };
+using "./Deque" { deque, push_back, pop_back };
 using "./CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { BitsConstruction, ReferenceRecordConstruction,
     ConstructedProductReference, LexicalSumReference, LexicalSumRebind, StoredArrayElementReference } };
 using "./ParserStorage.cod" {

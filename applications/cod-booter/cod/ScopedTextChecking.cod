@@ -1,4 +1,4 @@
-using "./Deque.cod" { deque, push_back, pop_back };
+using "./Deque" { deque, push_back, pop_back };
 using "./ParserStorage.cod" {
     AstRow, ExprNodes, no_node, published_syntax_id, CallableSites, inspect_callable,
     ScopedProcedureSites, inspect_scoped_procedure, ungrouped,

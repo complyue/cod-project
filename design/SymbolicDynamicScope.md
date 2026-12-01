@@ -696,7 +696,7 @@ An identity with a declared procedure signature and an empty family can also rec
 
 When a diagnostic identifies the anonymous procedure, label it `local proc @verb` using the spelling at its definition and locate the local body or failing use. With a renamed symbol, include its canonical qualified name under the [diagnostic naming rule](../applications/cod-booter/README.md#names-in-diagnostics). Separate body sites for one identity retain distinct source locations.
 
-The seed currently parses both spellings through the same body path and applies the module-family extension check. The booter’s grammar currently reads the short body spelling. The new same-signature behavior requires implementation in both. [Seed reader](../cod/lang_syntax.hh) · [Booter reader](../applications/cod-booter/src/ExpressionParser.cod)
+The seed currently parses both spellings through the same body path and applies the module-family extension check. The booter’s grammar currently reads the short body spelling. The new same-signature behavior requires implementation in both. [Seed reader](../cod/lang_syntax.hh) · [Booter reader](../applications/cod-booter/cod/ExpressionParser.cod)
 
 ### Grouped method definitions and value dispatch
 

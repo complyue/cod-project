@@ -2,7 +2,7 @@ using "./ModuleExportStorage.cod" ExportRow;
 using "./NativeProviderLayout.cod" { ProviderLayout, ProviderLayoutException };
 using "./providers/ProviderTargetLayout.cod" { ABITypeLayouts, ABITypeLayout, host_layout_entries, host_record_alignment, measure_provider_types };
 using "./ObjectRecordLayouts.cod" first_c_storage_operation;
-using "ASCII.cod" ASCII { SPACE, LEFT_PAREN, RIGHT_PAREN, COLON };
+using "ASCII" ASCII { SPACE, LEFT_PAREN, RIGHT_PAREN, COLON };
 using "./FormattingProcedures.cod" { prepare_formatting_procedures, finish_formatting_procedures };
 using "./ScopedTextChecking.cod" check_scoped_text_requirements;
 using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter };
@@ -13,7 +13,10 @@ using "./NativeSource.cod" {
     Path, PathOwner, PathNotReadyException, PathStorageException, SourceRevision, SourceOpenException, prepare_root, prepare_child,
 };
 using "./NativeSourceUse.cod" with_source;
-using "./ModulePaths.cod" { classify_module_path, ModulePathKind { InvalidPath, SourceRelative } };
+using "./ModulePaths.cod" {
+    classify_module_path, module_target_length, write_module_target, entry_target,
+    ModulePathKind { InvalidPath, SourceRelative },
+};
 using "./NativeDiagnostics.cod" PackageDiagnosticKind { InvalidModulePath };
 using "./PackageInputs.cod" { PackageSourceRoot, PackageSourceRoots };
 using "./PackageGraphPaths.cod" { PackageEdge, prepare_logical_dependency, report_package_issue };
@@ -2336,12 +2339,13 @@ export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDe
             return SourceOpenFailed;
         };
         handle path:Path = make handle Path() in canonical;
-        ref key = make KeyLookup { id <- 0:UInt64; length <- 0:UInt64; };
+        ref key = make KeyLookup { id <- 0:UInt64; length <- 0:UInt64 };
         lookup_path(canonical, visits, keys, used, key);
         val revision <- next_revision;
         val first <- key_used;
         val root <- used;
-        if (key.id != root || insert_visit(canonical, key.length, pool, visits, keys, used, key_used, next_revision) != Complete)
+        if (key.id != root ||
+            insert_visit(canonical, key.length, true, pool, visits, keys, used, key_used, next_revision) != Complete)
             return ScratchFailed;
         ref package_roots = make PackageSourceRoots(0:UInt64, make PackageSourceRoot {
             path_first <- 0:UInt64; path_past <- 0:UInt64;
@@ -2406,10 +2410,12 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
     try {
         own handle owner_path:PathOwner <- make own handle PathOwner();
         val kind <- classify_module_path(decoded, first, past);
+        if (kind != InvalidPath && entry_target(decoded, first, past)) return 22:UInt8;
         if (kind == SourceRelative) {
-            ref spelling = make SourceBytes(past - first, 0:UInt8);
-            copy_span(decoded, first, past, spelling, 0:UInt64);
-            if (prepare_child(owner_path, parent_path, spelling, past - first) != 0:UInt64) return 1:UInt8
+            val length <- module_target_length(decoded, first, past);
+            ref spelling = make SourceBytes(length, 0:UInt8);
+            write_module_target(decoded, first, past, spelling);
+            if (prepare_child(owner_path, parent_path, spelling, length) != 0:UInt64) return 1:UInt8
         } else {
             ref request = make PackageEdge {
                 first <- edges[edge].first; past <- edges[edge].past;
@@ -2437,11 +2443,12 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
                 return prepared
             }
         };
-        ref match_key = make KeyLookup { id <- 0:UInt64; length <- 0:UInt64; };
+        ref match_key = make KeyLookup { id <- 0:UInt64; length <- 0:UInt64 };
         lookup_path(owner_path, visits, keys, used, match_key);
         val child_id <- match_key.id;
         ref child_failure = make VisitFailure { rejection <- 0:UInt8; finding <- no_node() };
         if (child_id < used) {
+            if (child_id == 0:UInt64 && entry_target(keys, 0:UInt64, match_key.length)) return 22:UInt8;
             if (visit_rejection(visits, child_id, child_failure)) {
                 edges[edge].finding <- child_failure.finding;
                 return child_failure.rejection
@@ -2453,8 +2460,9 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
             own handle child_source:SourceRevision <- make own handle SourceRevision(child_path);
             val revision <- next_revision;
             val key_first <- key_used;
-            if (insert_visit(owner_path, match_key.length, pool, visits, keys, used, key_used, next_revision) != Complete)
-                return 8:UInt8;
+            val inserted <- insert_visit(owner_path, match_key.length, false, pool, visits, keys, used, key_used, next_revision);
+            if (inserted == Rejected) return 22:UInt8;
+            if (inserted != Complete) return 8:UInt8;
             val compiled <- visit_open_revision(child_source, child_path, entry, diagnostic,
                                                purpose, builtin_spellings, builtins,
                                                pool, visits, keys, used, key_used, next_revision, exports, defaults, interfaces, spellings,

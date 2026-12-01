@@ -1,7 +1,8 @@
 using "./SourceStorage.cod" { SourceBytes, SourcePosition };
 using "./ParserStorage.cod" no_node;
 using "./NativeSource.cod" { PathOwner, PathNotReadyException, path_key };
-using "./CompilerStatus.cod" CompilerStatus { Complete, ScratchFailed };
+using "./CompilerStatus.cod" CompilerStatus { Complete, Rejected, ScratchFailed };
+using "./ModulePaths.cod" entry_target;
 
 export data VariadicProfileStop {
     first_byte:UInt64,
@@ -156,7 +157,7 @@ export proc fill_path(handle path:PathOwner in P, keys:SourceBytes in G, const v
     };
 }
 
-export proc insert_visit(handle path:PathOwner in P, length:UInt64,
+export proc insert_visit(handle path:PathOwner in P, length:UInt64, entry_allowed:bool,
                          pool:SourceBytePool in G, ref var visits:Visits in G, ref var keys:SourceBytes in G, used:UInt64 in G,
                          key_used:UInt64 in G, next_revision:UInt64 in G)
     -> CompilerStatus throws PathNotReadyException where {const owner P, owner G} {
@@ -170,6 +171,7 @@ export proc insert_visit(handle path:PathOwner in P, length:UInt64,
     reserve_keys(pool, keys, first, past);
     val filled <- fill_path(path, keys, first, length);
     if (filled != Complete) return filled;
+    if (!entry_allowed && entry_target(keys, first, past)) return Rejected;
     mark_visiting(visits, id, first, past, next_revision);
     key_used <- past;
     next_revision <- next_revision + 1:UInt64;

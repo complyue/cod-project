@@ -1,4 +1,4 @@
-using "./Deque.cod" { deque, push_back, pop_back };
+using "./Deque" { deque, push_back, pop_back };
 using "./ParserStorage.cod" {
     ExprNodes, no_node, CallableSites, module_item_publication,
     DeclarationSites, inspect_declaration, DeclarationSyntax { LocalPublication }, inspect_callable, find_signature_clause, omits_callable_result,

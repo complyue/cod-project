@@ -3,7 +3,7 @@ using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter };
 using "./ModuleExportStorage.cod" ByteArrayFailures;
 using "./ModuleExportStorage.cod" ArrayReadCompletion { NoArrayRead };
 using "std:exceptions" { OutOfMemoryError, RegionCapacityExceededError };
-using "string.cod" StringBuilder;
+using "string" StringBuilder;
 using "./NativeSource.cod" Path;
 using "./NativeDiagnostics.cod" {
     DiagnosticRun, DiagnosticRuns, diagnostic_limit,

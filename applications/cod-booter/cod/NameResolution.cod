@@ -4,7 +4,7 @@ using "./ParserStorage.cod" ResourceNature { OrdinaryResource };
 using "./SourceStorage.cod" SourceBytes;
 using "./SourceAccess.cod" { len, same_bytes };
 using "./Lexer.cod" operator_past;
-using "ASCII.cod" ASCII {
+using "ASCII" ASCII {
     UPPER_C, UPPER_F, UPPER_I, UPPER_S, UPPER_U, LOWER_A, LOWER_B, LOWER_D, LOWER_G, LOWER_I,
     LOWER_L, LOWER_N, LOWER_O, LOWER_R, LOWER_T, LOWER_V, DIGIT_2, DIGIT_3, DIGIT_4, DIGIT_6, DIGIT_8
 };

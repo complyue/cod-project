@@ -1,4 +1,4 @@
-using "string.cod" { StringBuilder, append };
+using "string" { StringBuilder, append };
 using "./../ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces };
 using "./../NameResolution.cod" { builtin_bool, builtin_c_string, builtin_string, c_operation, c_entry,
     text_type };

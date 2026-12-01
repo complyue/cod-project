@@ -18,6 +18,7 @@ using "./PackageDiagnostics.cod" {
     report_package_path, package_issue, package_delivery_failure, dependency_diagnostics_incomplete,
 };
 using "./SourceStorage.cod" SourceBytes;
+using "./ModulePaths.cod" { module_target_length, write_module_target };
 using "./ParserStorage.cod" no_node;
 using "./PackageInputs.cod" PackageSourceRoots;
 using "./LoadPackageInputs.cod" load_package_inputs;
@@ -132,7 +133,7 @@ proc report_claims(
     -> CompilerStatus where {const owner S, owner D, owner G, const owner F,
                               const owner E, const owner L, const owner R} {
     val start <- edge.spelling_first;
-    val end <- edge.spelling_past;
+    val end <- intrinsic (len)(spelling);
     val left_length <- claim_length(left, left_first, left_past, spelling, start, end);
     val right_length <- claim_length(right, right_first, right_past, spelling, start, end);
     if (left_length == 0:UInt64 || right_length == 0:UInt64) return ScratchFailed;
@@ -142,7 +143,7 @@ proc report_claims(
         write_claim(candidate, left, left_first, left_past, spelling, start, end);
         write_claim(other, right, right_first, right_past, spelling, start, end);
         return report_package_path(opened, diagnostic, kind, 0:UInt64, edge.first, edge.past,
-            keys, edge.importer_first, edge.importer_past, spelling, start, end, candidate, other, run)
+            keys, edge.importer_first, edge.importer_past, spelling, start, edge.spelling_past, candidate, other, run)
     } catch (error:const OutOfMemoryError) {
         return ScratchFailed
     }
@@ -163,7 +164,7 @@ proc finish_package_lookup(
     -> CompilerStatus where {const owner S, owner D, owner P, owner G, const owner F,
                               const owner E, const owner B} {
     val start <- edge.spelling_first;
-    val end <- edge.spelling_past;
+    val end <- intrinsic (len)(spelling);
     val length <- intrinsic (len)(bundle);
     val probe <- probe_package_module(bundle, 0:UInt64, length, spelling, start, end);
     if (probe != 0:UInt64 && probe != absent_module())
@@ -199,7 +200,7 @@ proc prepare_resolved_module(
     run:DiagnosticRuns in G) -> UInt8 where {const owner S, owner D, owner P, owner G, const owner F, const owner E} {
     val selected <- row_count;
     case probe_package_roots(rows, paths, row_count, path_used, spelling,
-        edge.spelling_first, edge.spelling_past) of {
+        edge.spelling_first, intrinsic (len)(spelling)) of {
         (MissingModule) -> {};
         (SearchFailed { val os_error <-, }) -> {
             return report_package_issue(
@@ -239,6 +240,14 @@ export proc prepare_logical_dependency(
     val loaded <- load_for_edge(entry, opened, diagnostic, keys, spelling, edge, ready,
         rows, paths, row_count, path_used, run);
     if (loaded != 0:UInt8) return loaded;
-    return prepare_resolved_module(opened, diagnostic, destination, rows, paths, keys, spelling,
-        edge, row_count, path_used, run)
+    val length <- module_target_length(spelling, edge.spelling_first, edge.spelling_past);
+    ref target = make SourceBytes(length, 0:UInt8);
+    write_module_target(spelling, edge.spelling_first, edge.spelling_past, target);
+    ref request = make PackageEdge {
+        first <- edge.first; past <- edge.past;
+        spelling_first <- 0:UInt64; spelling_past <- edge.spelling_past - edge.spelling_first;
+        importer_first <- edge.importer_first; importer_past <- edge.importer_past
+    };
+    return prepare_resolved_module(opened, diagnostic, destination, rows, paths, keys, target,
+        request, row_count, path_used, run)
 }

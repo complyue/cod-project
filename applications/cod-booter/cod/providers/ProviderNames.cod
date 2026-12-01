@@ -1,4 +1,4 @@
-using "string.cod" { emit, emitStr };
+using "string" { emit, emitStr };
 using "std:text-storage" { utf8_slice, utf8_size, utf8_byte };
 using "./../SourceStorage.cod" SourceBytes;
 

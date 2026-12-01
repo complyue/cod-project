@@ -1,4 +1,4 @@
-using "string.cod" emit;
+using "string" emit;
 using "./../SourceStorage.cod" SourceBytes;
 using "./../ModuleIndex.cod" { Visits, CanonicalKeyRange, checked_module_key };
 using "./../ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, enum_type, find_interface };

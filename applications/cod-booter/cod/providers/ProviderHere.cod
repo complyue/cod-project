@@ -1,5 +1,5 @@
-using "string.cod" { StringBuilder, emit, emitStr };
-using symbol "string.cod" @sout;
+using "string" { StringBuilder, emit, emitStr };
+using symbol "string" @sout;
 using "./../SourceStorage.cod" SourceBytes;
 using "./../ModuleIndex.cod" Visits;
 using "./../ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, enum_type };

@@ -1,5 +1,5 @@
-export import "string.cod" { str, repr, emitStr, emitRepr };
-import "string.cod" emit;
+export import "string" { str, repr, emitStr, emitRepr };
+import "string" emit;
 using "./SourceStorage.cod" SourcePosition;
 
 proc emitStr(position:const SourcePosition in P) -> void
