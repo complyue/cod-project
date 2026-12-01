@@ -1,14 +1,10 @@
 # Module worlds and flat TLS bindings
 
-Design revision: 108 · Recorded: 2026-12-01 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
+Design revision: 109 · Recorded: 2026-12-01 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
 
 ## Design authority
 
-Revision 108 settles [nested exit delegation](#command-body-and-exit-handlers) under [D-15-ENTRY](DesignAuthorityRegistry.md#d-15-entry). The direct `perform @exit` spelling of r107 calls the displaced installation, once per delegation. [User decision](../CHANGELOG.md#h-exit-predecessor-20261201)
-
-Revision 107 corrects the [exit delegation example](#command-body-and-exit-handlers) under [D-15-ENTRY](DesignAuthorityRegistry.md#d-15-entry). Ordinary program code uses `behave @exit(ec)` and the replacement itself delegates with `perform @exit(ec)`. The r106 command body and explicit bottom result continue. [User clarification](../CHANGELOG.md#h-exit-delegation-spelling-20261201)
-
-Revision 106 records the selected [command body and exit handler](#command-body-and-exit-handlers) under [D-15-ENTRY](DesignAuthorityRegistry.md#d-15-entry). The entry prefix runs in the r105 startup order. Its standard exit symbol and scoped replacements use the explicit D-24 bottom result and ordinary D-10 procedure selection. [User decision](../CHANGELOG.md#h-bottom-result-and-exit-handler-20261201)
+Revision 109 defines [ordinary hosted module interfaces](#command-body-and-host-modules) under [D-15-ENTRY](DesignAuthorityRegistry.md#d-15-entry). It supersedes the symbolic host exit and delegation of r106–108. The top-level command body, initialization sequence for CoD modules, module shutdown and [bottom result](CallableResultInference.md#the-bottom-result) continue. [Project user’s interface and cleanup decision](../CHANGELOG.md#h-ordinary-host-modules-20261201)
 
 Revision 105 continues r104, P-102 and P-208. [Type-level programming](TypeLevelProgramming.md) now holds the evaluation and parameterized mixin design. The [document split](../CHANGELOG.md#k-type-level-design-document-20261130) preserves its production scope and open questions.
 
@@ -801,31 +797,31 @@ This is an illustrative source layout, not selected CLI argument syntax. Selecti
 
 An entry module is an execution root and cannot be selected or re-exported by another module. This restriction applies to using/import, symbol-from, mixin, export-from and indirect aliases/fallback; selecting its definitions by another route must not evade the restriction. Entry modules may select ordinary library modules. Put reusable definitions in ordinary modules rather than importing another `__main__`. The rule concerns source-module selection; it does not prohibit an entry from passing an otherwise valid runtime value or callback. Publishing a name inside an entry does not make that entry selectable.
 
-### Command body and exit handlers
+<a id="command-body-and-exit-handlers"></a>
 
-The selected `__main__.cod` runs its ordinary top-level code as the command body, after the [scheduled initialization blocks](#static-namespaces-and-the-startup-sequence), including the entry’s `postpon` blocks. A procedure an author names `main` runs only when called by application code. Module-level `defer` registers at its written execution point and runs under the existing [shutdown order](#cross-module-shutdown-order).
+### Command body and host modules
 
-The hosted command supplies a standard symbolic procedure with contract `proc @exit(ec:Int32) -> ⊥`. A module that selects the symbol can invoke the current handler with `behave @exit(ec)` wherever a procedure call is permitted. The standard handler receives the requested status. An application may replace it with any implementation that satisfies the signature, including its [bottom result](CallableResultInference.md#the-bottom-result), and the usual effect and owner rules. A test may record the status and throw an unchecked exception to its harness. Reaching the statement following the call by normal return is impossible.
+The selected `__main__.cod` runs its ordinary top-level code as the command body, after the [scheduled initialization blocks](#static-namespaces-and-the-startup-sequence), including the entry’s `postpon` blocks. A procedure named `main` runs when called by application code. Ordinary CoD code uses its usual function, procedure and scope returns.
 
-An application calls `behave @exit(ec)` to enter the active handler. Inside a replacement, `perform @exit(ec)` delegates one level outward to the handler that was active when **that replacement** was installed. For example, suppose the host supplies the initial handler, an outer scope installs an audit handler and an inner scope wants to record its own diagnostic:
+The host initializes the builtin or intrinsic `os` and `runtime` facilities before any CoD module executes initialization code. An ordinary `using` selection makes their exported data and procedures available in the selecting module, including a dependency’s first initializer and the entry’s `postpon` blocks. The source uses normal lexical lookup, call-kind rules and the selected signature. These facilities require no dynamic installation or handler capture.
+
+For example, a dependency can read the startup arguments, or a procedure can explicitly terminate the hosting OS process:
 
 ```cod
-effect @exit(ec:Int32) -> ⊥ {
-    audit_status(ec)
-    perform @exit(ec)
+using "os" { argv, exit }
+
+val has_operands <- len(argv) > 1
+
+proc require_operand() -> void {
+    if (len(argv) <= 1) { exit(64) }
 }
-{{
-    effect @exit(ec:Int32) -> ⊥ {
-        record_status(ec)
-        perform @exit(ec)
-    }
-    behave @exit(-1)
-}}
 ```
 
-The ordinary call enters the inner replacement. It records `-1` and delegates to the audit handler. The audit handler records `-1` and delegates to the host, which receives `-1` once. If the inner handler throws to a harness before delegating, its call ends abruptly there. Only an actual delegation enters the next handler. [Target selection and capture replay](SymbolicDynamicScope.md#captured-values-and-call-behavior)
+`argv` exposes the host-supplied argument vector as a readonly sequence of `CString` elements. Preserve the supplied count, order and empty elements. The native wrapper can borrow the original argument payload where the backing satisfies the [immutable UTF-8 text and lifetime contract](Utf8Strings.md#source-text). A command-line library may parse that data and offer its typed results to consumers, including through the library’s own symbolic interfaces. A consumer that needs a parsed result during module initialization depends on the producer’s readiness.
 
-The target of a host exit from a child `go`, host status encoding and disposition of competing exits or failures during shutdown are separate host-contract decisions.
+The ordinary OS procedure `exit(ec:Int32) -> ⊥` calls C `exit` directly and delivers the status according to the host C implementation. If a dependency has registered `defer { flush_report() }`, normal command completion runs it in the application-wide [reverse registration order](#cross-module-shutdown-order). An explicit `exit(64)` terminates the hosting OS process without unwinding CoD frames or draining pending CoD module defers. A worker calling that procedure exits its hosting OS process too. C native components keep their C `atexit` facility. CoD code registers application shutdown actions with module `defer { ... }`. [C exit](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3220.pdf#page=381)
+
+The separate current-`go` termination interface and the identity of the executable path during a cached launch remain open. The [bottom result](CallableResultInference.md#the-bottom-result) describes the absence of normal return for an intrinsic callable. The callable’s own contract specifies its cleanup behavior.
 
 ## Module dependency cycles and initialization
 
@@ -834,7 +830,7 @@ The target of a host exit from a child `go`, host status encoding and dispositio
 H-495–H-498 and the [entry default rule](AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults) establish the following order for the selected entry and its incorporated dependency closure:
 
 1. Static definitions populate the runtime module namespaces before any initialization block executes. Establish declared identities, types, signatures, method definitions and selected public-name relationships in their module contexts.
-2. With static entry selections resolved, establish eligible [entry procedure family defaults](AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults) against fresh default TLS.
+2. The host has initialized its [intrinsic module facilities](#command-body-and-host-modules) before any CoD module initializer. With static entry selections resolved, establish eligible [entry procedure family defaults](AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults) against fresh default TLS.
 3. Execute one compiler-selected linear sequence containing each dependency module's ordinary initialization prefix as one implicit postpon block, together with all explicit postpon blocks, including the entry module's.
 4. Execute the selected entry module's ordinary executable prefix last, after successful completion of that sequence.
 
@@ -1020,6 +1016,8 @@ postpon { defer { behave @print(2u64); } }  # B1
 ```
 
 For the valid emitted startup order A1 → B1 → A2, shutdown runs the deferred actions in order A2 → B1 → A1, producing **3, 2, 1**. Use actual successful registration order, including multiple or dynamically repeated registrations within a block. Do not drain a whole module as one group or substitute source-file order. Each action executes with its retained module context; its current-binding versus captured-value behavior follows the ordinary defer/call rules.
+
+CoD module-level `defer` is the application’s shutdown facility. A [direct OS exit](#command-body-and-host-modules) goes straight to C `exit` and bypasses this drain.
 
 The sequence includes module-level registrations in dependency prefixes, explicit postpon blocks and the selected entry's ordinary prefix. Ordinary nested full scopes keep their own exit behavior and do not contribute their private deferred actions to this module-level sequence. Entry module registrations join at their actual execution points; no separate entry-module cleanup priority overrides registration order.
 

@@ -1,10 +1,10 @@
 # CoD symbols, dynamic scope and callable kinds
 
-Design revision: 299 · Recorded: 2026-12-01 · Phase: language/application co-design.
+Design revision: 300 · Recorded: 2026-12-01 · Phase: language/application co-design.
 
 ## Design authority
 
-At r299 [D-10-HANDLER-INSTALL](DesignAuthorityRegistry.md#d-10-handler-install) records the target of a replacement handler’s [exit delegation](ModuleWorlds.md#command-body-and-exit-handlers). P-613/P-614 continue for scoped installations and invocation. [Nested exit decision](../CHANGELOG.md#h-exit-predecessor-20261201)
+At r300 [D-10-HANDLER-INSTALL](DesignAuthorityRegistry.md#d-10-handler-install) again uses ordinary installed-target selection throughout. The [host-module decision](../CHANGELOG.md#h-ordinary-host-modules-20261201) supersedes r299’s host-specific delegation. P-613/P-614 continue for application and library symbolic procedures.
 
 At r298 [Entry default decision](../CHANGELOG.md#h-entry-procedure-defaults-20261130) applies D-10-HANDLER-INSTALL/P-339 to a procedure family selected by the command entry. The r297 lexical call, family capture, scoped restoration and fresh-TLS rules continue. See [entry procedure family defaults](AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults).
 
@@ -883,8 +883,6 @@ Reaching the effect captures the [outstanding requirements](#family-wide-effect-
 | `effect proc @score;` | Activate the lexically selected family and install its handler in the current dynamic scope. Snapshot the required symbolic bindings at activation. The expression yields void. |
 | `perform @score(x)` | Use the currently installed handler and replay its saved symbolic bindings. |
 | `behave @score(x)` | Use the currently installed handler with the dynamic bindings current at invocation. |
-
-The standard command symbol `@exit` has a delegation rule inside its replacement handler. There, `perform @exit(ec)` selects the installation displaced by the executing replacement. An ordinary `behave @exit(ec)` selects the current installation. [Nested audit example](ModuleWorlds.md#command-body-and-exit-handlers)
 
 For example, the client selects a family computing `x + 1u64`. Its caller has installed another interpretation of that same symbol which computes `x + 100u64`:
 
@@ -2036,9 +2034,7 @@ At handler activation, take the [family union](#family-wide-effect-requirements-
 
 ```text
 perform @p:
-    for a replacement's delegation of @exit, select that activation's predecessor
-    otherwise select the current installation
-    prepare arguments in the caller environment
+    select the installed handler, then prepare arguments in the caller environment
     on entry save the caller bindings for every identity in C
     install C in the procedure's execution scope
     select the method using actual arguments in the retained family/interpretation
