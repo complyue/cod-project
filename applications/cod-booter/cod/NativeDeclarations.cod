@@ -1582,6 +1582,7 @@ export data SuppliedView =
     OrdinaryHereInvocation { formal:UInt64, } |
     PreparedSourceHereRelay { formal:UInt64, } |
     PreparedNativeSourceHere {} |
+    PreparedSynchronousLoanHere {} |
     PreparedSynchronousHere { call:UInt64, full_scope:bool, } |
     NativeHereForward { formal:UInt64, supplier:UInt64, actual_owner:UInt64, } |
     BoundNativeHere { supplier:UInt64, actual_owner:UInt64, offers:UInt64, } |
@@ -4798,6 +4799,14 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
         (views[at] <- make PreparedSynchronousHere {
             call <- sites.call; full_scope <- sites.full_scope
         }):void
+    } else {
+        if (!sites.full_scope && contracts[head:InterfaceRow].interface_kind == callable_binding() &&
+            contracts[head:InterfaceRow].membership == FixedMethods &&
+            contracts[head:InterfaceRow].callable_kind == CheckedProcedure) {
+            # The selected here argument has synchronous loan extent. The
+            # declared failure still has its own completion at the call.
+            (views[at] <- make PreparedSynchronousLoanHere {}):void
+        }
     };
 }
 

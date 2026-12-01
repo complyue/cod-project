@@ -1427,8 +1427,10 @@ class BodyExtraction {
       body.input_placements.emplace(owner, OwnerPlacement::region);
     if (outline.here && !native_loan) {
       const auto facts = owner_facts(provider);
-      if (facts.owner_placement(actual) == OwnerPlacement::lexical) {
-        body.input_placements.emplace(owner, OwnerPlacement::lexical);
+      const auto placement = facts.owner_placement(actual);
+      if (placement == OwnerPlacement::lexical ||
+          (placement == OwnerPlacement::region && actual > first_symbol_owner)) {
+        body.input_placements.emplace(owner, *placement);
         if (!read_only)
           if (const auto allocator = facts.allocator_for(actual)) outline.allocators.emplace(role, *allocator);
       }
@@ -1468,7 +1470,7 @@ class BodyExtraction {
       if (local_region) captured_aggregate = OwnerPlacement::region;
       else if ((supplying || direct) && !original.owner) captured_aggregate = OwnerPlacement::lexical;
       else if (placement != supplier_body.input_placements.end() &&
-               (direct || (outlined.here && placement->second == OwnerPlacement::lexical) ||
+               (direct || outlined.here ||
                 (outlined.handler && placement->second == OwnerPlacement::region)))
         captured_aggregate = placement->second;
     }
@@ -12061,7 +12063,7 @@ class BodyExtraction {
       for (const auto role : allocations) {
         const auto actual = outline.allocators.find(role);
         expect(actual != outline.allocators.end(), outline.source->at,
-               "supplied here body has no prepared lexical allocator for a required allocation");
+               "supplied here body has no prepared owner capability for a required allocation");
         supplied->allocators.push_back(actual->second);
       }
       scope.here_reception = std::move(here->reception);

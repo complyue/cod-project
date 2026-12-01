@@ -92,7 +92,6 @@ cod_native_status cod_native_llvm_construct_units_impl(cod_native_LLVMSession_bo
 
   cod_llvm_command_unit *native_units = calloc((size_t)unit_count, sizeof(*native_units));
   cod_llvm_literal_spelling *native_literals = NULL;
-  size_t prepared_units = 0;
   if (!native_units) {
     *status = llvm_construction_failed;
     return COD_NATIVE_OK;
@@ -116,35 +115,26 @@ cod_native_status cod_native_llvm_construct_units_impl(cod_native_LLVMSession_bo
     if (!llvm_range(row->command_first, row->command_past, command_count) ||
         row->command_first == row->command_past ||
         !llvm_range(row->literal_first, row->literal_past, literal_count) ||
-        !llvm_range(row->name_first, row->name_past, name_size) || row->name_first == row->name_past ||
+        row->name_first >= row->name_past || row->name_past >= name_size ||
         row->source_size != (size_t)row->source_size ||
         row->labels != (size_t)row->labels || row->slots != (size_t)row->slots)
       goto done;
     const uint8_t *spelling = names.base + (size_t)row->name_first;
     const size_t length = (size_t)(row->name_past - row->name_first);
-    if (memchr(spelling, 0, length)) goto done;
-    char *name = malloc(length + 1);
-    if (!name) {
-      *status = llvm_construction_failed;
-      goto done;
-    }
-    memcpy(name, spelling, length);
-    name[length] = '\0';
+    if (spelling[length] || memchr(spelling, 0, length)) goto done;
     const size_t unit_literals = (size_t)(row->literal_past - row->literal_first);
     native_units[i] = (cod_llvm_command_unit){
       .records = commands.base + (size_t)row->command_first,
       .count = (size_t)(row->command_past - row->command_first),
       .labels = (size_t)row->labels, .slots = (size_t)row->slots,
-      .source_size = (size_t)row->source_size, .source_name = name,
+      .source_size = (size_t)row->source_size, .source_name = (const char *)spelling,
       .literals = unit_literals ? native_literals + (size_t)row->literal_first : NULL,
       .literal_count = unit_literals
     };
-    ++prepared_units;
   }
   *status = cod_llvm_construct_units(session, native_units, (size_t)unit_count, (size_t)functions)
       ? llvm_ok : llvm_construction_failed;
 done:
-  for (size_t i = 0; i < prepared_units; ++i) free((void *)native_units[i].source_name);
   free(native_literals);
   free(native_units);
   return COD_NATIVE_OK;

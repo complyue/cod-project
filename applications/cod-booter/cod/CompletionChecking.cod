@@ -27,7 +27,7 @@ using "./ExceptionConstructionFacts.cod" {
 };
 using "./NativeDeclarations.cod" SuppliedView {
     OrdinaryHereBody, OrdinaryHereWrapper, OrdinaryHereLabel, ImportedHereCall,
-    PreparedNativeSourceHere, SourceLoanProcedureCall
+    PreparedNativeSourceHere, PreparedSynchronousLoanHere, SourceLoanProcedureCall
 };
 using "./NativeDeclarations.cod" { has_prepared_native_loans, has_object_native_call, prepared_synchronous_group,
     SuppliedView { BoundHandleLoan, PreparedObjectAcquisition, ObjectHandleSymbolInstallation } };
@@ -560,6 +560,11 @@ func direct_operand(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
+                ArrayLength { val target <-, } -> {
+                    if (!published_syntax_id(nodes, revision, at, target)) return false;
+                    child <- target.index;
+                    true
+                };
                 (BindSymbolEffect { val input <-, }) -> {
                     if (!published_syntax_id(nodes, revision, at, input)) return false;
                     (child <- input.index):void;
@@ -842,6 +847,13 @@ func synchronous_object_loan_group(views:const SuppliedViews in V, body:UInt64)
             (case views[call] of { ImportedHereCall -> true; _ -> false });
         _ -> false
     }
+}
+
+func synchronous_loan_group(views:const SuppliedViews in V, body:UInt64)
+    -> bool where {const owner V} {
+    if (body >= intrinsic (len)(views)) return false;
+    return prepared_synchronous_group(views, body) || synchronous_object_loan_group(views, body) ||
+        (case views[body] of { PreparedSynchronousLoanHere -> true; _ -> false })
 }
 
 func caught_operand(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -1151,8 +1163,12 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
                 if (facts[at].loans_local_handle || facts[at].loans_array_slot) return unproved_deferred_error();
                 if (facts[at].loans_scoped_aggregate &&
                     !(at < intrinsic (len)(views) && native_supplier < intrinsic (len)(views) &&
-                        (case views[at] of { SourceLoanProcedureCall -> true; _ -> false }) &&
-                        (case views[native_supplier] of { PreparedNativeSourceHere -> true; _ -> false })))
+                        (case views[at] of {
+                            SourceLoanProcedureCall ->
+                                (case views[native_supplier] of { PreparedNativeSourceHere -> true; _ -> false });
+                            CheckedImportedArraySlotCall -> synchronous_loan_group(views, native_supplier);
+                            _ -> false
+                        })))
                     return unproved_deferred_error()
             };
             # Keep the declared exit in the ordinary completion row. For a
@@ -1188,7 +1204,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             val supplier <- sites[at].supplied_body;
             # A synchronous body borrows the supplying activation's live places.
             if (supplier != no_node() && (facts[at].loans_local_handle ||
-                (!prepared_synchronous_group(views, supplier) && !synchronous_object_loan_group(views, supplier))))
+                !synchronous_loan_group(views, supplier)))
                 return unproved_deferred_error()
         };
         val declaration <- sites[facts[at].call_definition].throws_clause;
@@ -1621,7 +1637,9 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
                 (if (array_summary) {
                     invocation_reached(nodes, sites, at, used, revision) &&
                         (imported_array_escapes(views, at, category) ||
-                            (!facts[at].loans_array_slot && links[at].imported_array_read_completion == NoArrayRead))
+                            (!facts[at].loans_array_slot && links[at].imported_array_read_completion == NoArrayRead &&
+                             !(at < intrinsic (len)(views) &&
+                               (case views[at] of { CheckedImportedArraySlotCall -> true; _ -> false }))))
                 } else { can_continue(sites, at) });
             # A routed regional placement has a second unchecked exit. It
             # remains reached when its allocation precedes an abrupt initializer.

@@ -3,6 +3,7 @@ using "./ParserStorage.cod" no_node;
 using "./NativeSource.cod" { PathOwner, PathNotReadyException, path_key };
 using "./CompilerStatus.cod" CompilerStatus { Complete, Rejected, ScratchFailed };
 using "./ModulePaths.cod" entry_target;
+using "./StringTable.cod" { StringTable, StringId, StringSpan, no_string, find_string, string_span, intern_string };
 
 export data VariadicProfileStop {
     first_byte:UInt64,
@@ -54,43 +55,18 @@ export data VisitSlot =
         interfaces_first:UInt64, interfaces_past:UInt64, stop:VariadicProfileStop,
     };
 
-export array Visits [UInt64]:VisitSlot;
-export data KeyLookup { id:UInt64, length:UInt64, }
+export type VisitId =: UInt64
+export array Visits[UInt64]:VisitSlot;
+export array PathVisits[StringId]:VisitId;
+export data PathIndex {
+    ref by_string:PathVisits,
+}
+export data KeyLookup { id:VisitId, canonical:StringId, first:UInt64, past:UInt64, }
+
+export func no_visit() -> VisitId { return 18446744073709551615:VisitId }
 
 export data SourceBytePool {
     ref spare:SourceBytes,
-}
-
-func same_key(bytes:const SourceBytes in G, first:UInt64, past:UInt64, canonical:const SourceBytes in P)
-    -> bool where {const owner G, const owner P} {
-    if (first > past || past > intrinsic (len)(bytes)) return false;
-    if (past - first != intrinsic (len)(canonical)) return false;
-    for (i in 0:UInt64 .. past - first) {
-        if (bytes[first + i] != canonical[i]) return false;
-    };
-    return true;
-}
-
-export func find_visit(visits:const Visits in G, bytes:const SourceBytes in G, used:UInt64,
-                       canonical:const SourceBytes in P) -> UInt64 where {const owner G, const owner P} {
-    for (id in 0:UInt64 .. used) {
-        case visits[id] of {
-            (Vacant) -> {};
-            (Visiting { val first <- key_first, val past <- key_past, }) -> {
-                if (same_key(bytes, first, past, canonical)) return id;
-            };
-            (FailedVisit { val first <- key_first, val past <- key_past, }) -> {
-                if (same_key(bytes, first, past, canonical)) return id
-            };
-            (Checked { val first <- key_first, val past <- key_past, }) -> {
-                if (same_key(bytes, first, past, canonical)) return id;
-            };
-            (StructuralOnly { val first <- key_first, val past <- key_past, }) -> {
-                if (same_key(bytes, first, past, canonical)) return id
-            };
-        };
-    };
-    return used;
 }
 
 export func growth_capacity(current:UInt64, required:UInt64) -> UInt64 {
@@ -127,55 +103,78 @@ export proc reserve_keys(pool:SourceBytePool in G, ref var keys:SourceBytes in G
     (pool.spare = previous):void;
 }
 
-export proc fill_key(bytes:SourceBytes in G, first:UInt64, canonical:const SourceBytes in P)
-    -> bool where {owner G, const owner P} {
-    val limit <- intrinsic (len)(bytes);
-    val count <- intrinsic (len)(canonical);
-    if (first > limit || count > limit - first) return false;
-    for (i in 0:UInt64 .. count) { bytes[first + i] <- canonical[i]; };
-    return true;
-}
-
-export proc lookup_path(handle path:PathOwner in P, visits:const Visits in G, keys:const SourceBytes in G,
-                        const val used:UInt64, result:KeyLookup in R)
-    -> void throws PathNotReadyException where {const owner P, const owner G, owner R} {
-    val id <- used;
-    val length <- 0:UInt64;
+export proc lookup_path(handle path:PathOwner in P, strings:const StringTable in G, paths:const PathIndex in G,
+                        result:KeyLookup in R) -> void throws PathNotReadyException
+    where {const owner P, const owner G, owner R} {
+    const ref table = strings;
+    const ref mapping = paths;
+    val canonical <- no_string();
+    val id <- no_visit();
+    ref span = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
     path_key(path) (key) => {
-        id <- find_visit(visits, keys, used, key);
-        length <- intrinsic (len)(key);
+        (canonical <- find_string(table, key, 0:UInt64, intrinsic (len)(key))):void;
+        if (canonical != no_string() && string_span(table, canonical, span)) {
+            if ((canonical:UInt64) < intrinsic (len)(mapping.by_string)) {
+                (id <- mapping.by_string[canonical]):void
+            }
+        };
         continue Complete;
     };
     result.id <- id;
-    result.length <- length;
-    return;
+    result.canonical <- canonical;
+    result.first <- span.first;
+    result.past <- span.past;
 }
 
-export proc fill_path(handle path:PathOwner in P, keys:SourceBytes in G, const val first:UInt64, const val length:UInt64)
-    -> CompilerStatus throws PathNotReadyException where {const owner P, owner G} {
-    return path_key(path) (key) => {
-        if (intrinsic (len)(key) != length || !fill_key(keys, first, key)) { continue ScratchFailed; };
-        continue Complete;
+proc associate_path(key:const SourceBytes in P, entry_allowed:bool, strings:StringTable in G, paths:PathIndex in G,
+                    id:VisitId, result:KeyLookup in R) -> CompilerStatus where {const owner P, owner G, owner R} {
+    val length <- intrinsic (len)(key);
+    if (length == 0:UInt64) return ScratchFailed;
+    if (!entry_allowed && entry_target(key, 0:UInt64, length)) return Rejected;
+    val existing <- result.canonical;
+    val first <- result.first;
+    val past <- result.past;
+    val index <- if (existing == no_string()) { strings.count:StringId } else { existing };
+    if (existing == no_string()) {
+        first <- strings.used;
+        if (strings.count >= strings.limit || length >= 9223372036854775807:UInt64 - first) return ScratchFailed;
+        (past <- first + length):void
+    } else { if (first >= past || past > strings.used) return ScratchFailed };
+    ref mapping = paths.by_string;
+    val current <- intrinsic (len)(mapping);
+    if ((index:UInt64) >= current) {
+        (mapping = make PathVisits(growth_capacity(current, (index:UInt64) + 1:UInt64), no_visit()) in G):void;
+        for (row in 0:UInt64 .. current) { (mapping[row:StringId] <- paths.by_string[row:StringId]):void }
+    } else {
+        if (mapping[index] != no_visit()) return ScratchFailed
     };
+    if (existing == no_string() && intern_string(strings, key, 0:UInt64, length) == no_string()) return ScratchFailed;
+    mapping[index] <- id;
+    paths.by_string = mapping;
+    result.id <- id;
+    result.canonical <- index;
+    result.first <- first;
+    result.past <- past;
+    return Complete;
 }
 
-export proc insert_visit(handle path:PathOwner in P, length:UInt64, entry_allowed:bool,
-                         pool:SourceBytePool in G, ref var visits:Visits in G, ref var keys:SourceBytes in G, used:UInt64 in G,
-                         key_used:UInt64 in G, next_revision:UInt64 in G)
-    -> CompilerStatus throws PathNotReadyException where {const owner P, owner G} {
+export proc insert_visit(handle path:PathOwner in P, entry_allowed:bool, strings:StringTable in G, paths:PathIndex in G,
+                         ref var visits:Visits in G, ref var keys:SourceBytes in G, used:UInt64 in G,
+                         key_used:UInt64 in G, next_revision:UInt64 in G, result:KeyLookup in R)
+    -> CompilerStatus throws PathNotReadyException where {const owner P, owner G, owner R} {
     val limit <- 18446744073709551615:UInt64;
-    if (used >= limit - 1:UInt64 || next_revision == limit || length == 0:UInt64 || length >= limit - key_used)
-        return ScratchFailed;
+    if (used >= limit - 1:UInt64 || next_revision == limit) return ScratchFailed;
     val id <- used;
-    val first <- key_used;
-    val past <- first + length;
     reserve_visits(visits, id, id + 1:UInt64);
-    reserve_keys(pool, keys, first, past);
-    val filled <- fill_path(path, keys, first, length);
-    if (filled != Complete) return filled;
-    if (!entry_allowed && entry_target(keys, first, past)) return Rejected;
-    mark_visiting(visits, id, first, past, next_revision);
-    key_used <- past;
+    const ref table = strings;
+    const ref mapping = paths;
+    val added <- path_key(path) (key) => {
+        continue associate_path(key, entry_allowed, table, mapping, id:VisitId, result);
+    };
+    if (added != Complete) return added;
+    mark_visiting(visits, id, result.first, result.past, next_revision);
+    keys = strings.bytes;
+    key_used <- strings.used;
     next_revision <- next_revision + 1:UInt64;
     used <- id + 1:UInt64;
     return Complete;

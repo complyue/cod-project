@@ -156,8 +156,9 @@ using "./NativeCommands.cod" {
     NativeCommand, NativeCommands, NativePlan, NativeUnitRow, NativeUnitRows,
     NativeLiteralRange, NativeLiteralRanges, text_literal, exception_name, has_native_adapter_name,
 };
+using "./StringTable.cod" { StringTable, no_string };
 using "./ModuleIndex.cod" {
-    Visits, VisitFailure, KeyLookup, lookup_path, insert_visit, visit_has_membership, visit_rejection, mark_failed_visit, growth_capacity,
+    Visits, VisitFailure, PathIndex, KeyLookup, no_visit, lookup_path, insert_visit, visit_has_membership, visit_rejection, mark_failed_visit, growth_capacity,
     SourceBytePool, reserve_keys, mark_checked,
     earliest_profile_stop, mark_structural_only, VariadicProfileStop, structural_visit_dependency,
     VisitSlot { StructuralOnly }, ModuleSelectionRanges, CanonicalKeyRange, checked_module_key, published_module_key, checked_module_selections,
@@ -2284,7 +2285,8 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
                          handle diagnostic:DiagnosticDestination in D, const val purpose:GraphPurpose,
                          builtin_spellings:const SourceBytes in B,
                          builtins:const ModuleExports in B,
-                         pool:SourceBytePool in G, ref var visits:Visits in G, ref var keys:SourceBytes in G,
+                         strings:StringTable in G, paths:PathIndex in G, pool:SourceBytePool in G,
+                         ref var visits:Visits in G, ref var keys:SourceBytes in G,
                          const used:UInt64 in G, const key_used:UInt64 in G, const next_revision:UInt64 in G,
                          ref var exports:ModuleExports in G,
                              ref var defaults:DefaultExportRefs in G,
@@ -2361,12 +2363,15 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         if (run[0:UInt64].retained > parse_finding) { (failure.finding <- parse_finding):void };
         if (parsed != Complete) return parsed;
         const val child_depth <- depth + 1:UInt64;
+        const ref dependency_strings = strings;
+        const ref dependency_paths = paths;
         const ref dependency_pool = pool;
         const ref dependency_target = target;
         effect @followDependency(edge:UInt64) -> UInt8 {
             return visit_child(path, entry, opened, diagnostic, purpose, builtin_spellings,
                 builtins,
-                edges, decoded, selected, edge, child_depth, dependency_pool, visits, keys, used, key_used,
+                edges, decoded, selected, edge, child_depth, dependency_strings, dependency_paths, dependency_pool,
+                visits, keys, used, key_used,
                 next_revision, exports, defaults, interfaces, spellings, commands, units, literals, method_entries, method_used,
                 export_used, default_used, interface_used, spelling_used, command_used, unit_used, literal_used,
                 function_used, package_ready, package_rows, package_bytes, package_roots,
@@ -2668,7 +2673,8 @@ export proc complete_graph_profile(handle diagnostic:DiagnosticDestination in D,
 
 export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDestination in D, purpose:GraphPurpose,
                           builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B,
-                          pool:SourceBytePool in G, ref var visits:Visits in G, ref var keys:SourceBytes in G,
+                          strings:StringTable in G, paths:PathIndex in G, pool:SourceBytePool in G,
+                          ref var visits:Visits in G, ref var keys:SourceBytes in G,
                           used:UInt64 in G, key_used:UInt64 in G, next_revision:UInt64 in G,
                           ref var exports:ModuleExports in G,
                               ref var defaults:DefaultExportRefs in G,
@@ -2689,13 +2695,14 @@ export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDe
             return SourceOpenFailed;
         };
         handle path:Path = make handle Path() in canonical;
-        ref key = make KeyLookup { id <- 0:UInt64; length <- 0:UInt64 };
-        lookup_path(canonical, visits, keys, used, key);
+        ref key = make KeyLookup {
+            id <- no_visit(); canonical <- no_string(); first <- 0:UInt64; past <- 0:UInt64
+        };
+        lookup_path(canonical, strings, paths, key);
         val revision <- next_revision;
-        val first <- key_used;
         val root <- used;
-        if (key.id != root ||
-            insert_visit(canonical, key.length, true, pool, visits, keys, used, key_used, next_revision) != Complete)
+        if (key.id != no_visit() ||
+            insert_visit(canonical, true, strings, paths, visits, keys, used, key_used, next_revision, key) != Complete)
             return ScratchFailed;
         ref package_roots = make PackageSourceRoots(0:UInt64, make PackageSourceRoot {
             path_first <- 0:UInt64; path_past <- 0:UInt64;
@@ -2716,11 +2723,11 @@ export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDe
         val method_used <- 0:UInt64;
         return visit_open_revision(opened, path, canonical, diagnostic, purpose, builtin_spellings,
             builtins,
-                                   pool, visits, keys, used, key_used, next_revision, exports, defaults, interfaces, spellings,
+                                   strings, paths, pool, visits, keys, used, key_used, next_revision, exports, defaults, interfaces, spellings,
                                    commands, units, literals, method_entries, method_used, export_used, default_used, interface_used, spelling_used,
                                    command_used, unit_used, literal_used, function_used,
                                    package_ready, package_rows, package_bytes, package_roots,
-                                   package_paths, revision, root, first, key_used, 0:UInt64, failure, target, run)
+                                   package_paths, revision, root, key.first, key.past, 0:UInt64, failure, target, run)
     } catch (error:const SourceOpenException) {
         report_source_open_error(diagnostic, error.os_error);
         return SourceOpenFailed;
@@ -2739,7 +2746,8 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
                  builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B,
                  edges:DependencyEdges in F, decoded:const SourceBytes in F, selected:SelectedExports in F,
                  edge:UInt64, depth:UInt64,
-                 pool:SourceBytePool in G, ref var visits:Visits in G, ref var keys:SourceBytes in G,
+                 strings:StringTable in G, paths:PathIndex in G, pool:SourceBytePool in G,
+                 ref var visits:Visits in G, ref var keys:SourceBytes in G,
                  used:UInt64 in G, key_used:UInt64 in G, next_revision:UInt64 in G,
                  ref var exports:ModuleExports in G, ref var defaults:DefaultExportRefs in G,
                  ref var interfaces:ModuleInterfaces in G,
@@ -2793,12 +2801,14 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
                 return prepared
             }
         };
-        ref match_key = make KeyLookup { id <- 0:UInt64; length <- 0:UInt64 };
-        lookup_path(owner_path, visits, keys, used, match_key);
-        val child_id <- match_key.id;
+        ref match_key = make KeyLookup {
+            id <- no_visit(); canonical <- no_string(); first <- 0:UInt64; past <- 0:UInt64
+        };
+        lookup_path(owner_path, strings, paths, match_key);
+        val child_id <- if (match_key.id == no_visit()) { used } else { (match_key.id):UInt64 };
         ref child_failure = make VisitFailure { rejection <- 0:UInt8; finding <- no_node() };
         if (child_id < used) {
-            if (child_id == 0:UInt64 && entry_target(keys, 0:UInt64, match_key.length)) return 22:UInt8;
+            if (child_id == 0:UInt64 && entry_target(keys, match_key.first, match_key.past)) return 22:UInt8;
             if (visit_rejection(visits, child_id, child_failure)) {
                 edges[edge].finding <- child_failure.finding;
                 return child_failure.rejection
@@ -2809,18 +2819,18 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
             handle child_path:Path = make handle Path() in owner_path;
             own handle child_source:SourceRevision <- make own handle SourceRevision(child_path);
             val revision <- next_revision;
-            val key_first <- key_used;
-            val inserted <- insert_visit(owner_path, match_key.length, false, pool, visits, keys, used, key_used, next_revision);
+            val inserted <- insert_visit(owner_path, false, strings, paths, visits, keys,
+                used, key_used, next_revision, match_key);
             if (inserted == Rejected) return 22:UInt8;
             if (inserted != Complete) return 8:UInt8;
             val compiled <- visit_open_revision(child_source, child_path, entry, diagnostic,
                                                purpose, builtin_spellings, builtins,
-                                               pool, visits, keys, used, key_used, next_revision, exports, defaults, interfaces, spellings,
+                                               strings, paths, pool, visits, keys, used, key_used, next_revision, exports, defaults, interfaces, spellings,
                                                commands, units, literals, method_entries, method_used, export_used, default_used, interface_used, spelling_used,
                                                command_used, unit_used, literal_used, function_used,
                                                package_ready, package_rows, package_bytes,
                                                package_roots, package_paths,
-                                               revision, child_id, key_first, key_used, depth, child_failure, target, run);
+                                               revision, child_id, match_key.first, match_key.past, depth, child_failure, target, run);
             if (compiled != Complete) {
                 if (compiled == ScratchFailed) return 8:UInt8;
                 edges[edge].finding <- child_failure.finding;

@@ -32,7 +32,14 @@ using "./ModuleExports.cod" SelectedExports;
 using "./ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, sum_type, enum_type };
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./ModuleExportStorage.cod" ArrayReadCompletion { NoArrayRead };
-using "./CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { CaseFieldReceipt, CaseProductField, InlineProductFormal, ArrayFieldRecordFormal, InlineProductField, BitsConstruction, BitsPlaceTransfer, IndexedAggregateDestination, IndexedAggregateLoan, ConstructedProductReference, LexicalSumReference, FreshSumInvocation, AggregateLoanInvocation, ImportedFreshSumInvocation, SumValueResult } };
+using "./CaseSchemas.cod" {
+    ConstructorCaseFacts, ConstructorCaseFact {
+        CaseFieldReceipt, CaseProductField, InlineProductFormal, ArrayFieldRecordFormal, InlineProductField,
+        BitsConstruction, BitsPlaceTransfer, IndexedAggregateDestination, IndexedAggregateLoan, ConstructedProductReference,
+        StoredProductAlias, LexicalSumReference, FreshSumInvocation, AggregateLoanInvocation, ImportedFreshSumInvocation,
+        SumValueResult
+    }
+};
 using "./CaseSchemas.cod" ConstructorCaseFact { DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField };
 using "./DeclarationTypes.cod" { uses_scalar_brand, selected_brand_kind };
 
@@ -196,6 +203,13 @@ func collect_aggregate_loan_demand(nodes:const ExprNodes in N, names:const NameB
             if (receipt < entry.item && receipt < intrinsic (len)(cases)) {
                 case cases[receipt] of {
                     ConstructedProductReference -> { (mixed_aggregate <- true):void };
+                    StoredProductAlias { val formal <-, } -> {
+                        if (formal < intrinsic (len)(cases) &&
+                            (case cases[formal] of { ArrayFieldRecordFormal -> true; _ -> false })) {
+                            mixed_aggregate <- true;
+                            (needs_receipt <- true):void
+                        }
+                    };
                     CaseFieldReceipt { val type <- value_type, } -> {
                         if (type.kind == record_type() || type.kind == sum_type()) {
                             mixed_aggregate <- true;

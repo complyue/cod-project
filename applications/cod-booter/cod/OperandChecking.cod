@@ -3647,7 +3647,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
                 };
             };
             facts[at].loans_scoped_aggregate <- scoped_call;
-            facts[at].loans_array_slot <- slot_call || slot != no_node();
+            facts[at].loans_array_slot <- slot != no_node();
             facts[at].loans_local_handle <- loans_local_handle;
             return diagnostic;
         };
@@ -4910,7 +4910,8 @@ func checked_array_slot_call_past(contracts:const ModuleInterfaces in I, publish
                         if (!has_nominal_identity(contracts[row:InterfaceRow])) return no_node()
                     } else {
                         if (kind == record_type()) {
-                            writable_record <- result == builtin_bool() && contracts[row:InterfaceRow].target_readonly == 0:UInt8 &&
+                            writable_record <- (result == builtin_bool() || result == enum_type()) &&
+                                contracts[row:InterfaceRow].target_readonly == 0:UInt8 &&
                                 contracts[row:InterfaceRow].owner_readonly == 0:UInt8;
                             array_holder <- published_array_field_record(contracts, published,
                                 contracts[row:InterfaceRow].type_module, contracts[row:InterfaceRow].type_identity);
@@ -5702,7 +5703,8 @@ func interface_scalar(kind:UInt8) -> UInt8 {
 func stage_array_slot_parameters(nodes:const ExprNodes in N, links:const NameWork in L,
     facts:const OperandFacts in F, cases:const ConstructorCaseFacts in C,
     contracts:ModuleInterfaces in I, header:UInt64, module:UInt64,
-    definition:UInt64, first:UInt64, used:UInt64, revision:UInt64, boolean_result:bool, owner_count:UInt64 in R) -> UInt64
+    definition:UInt64, first:UInt64, used:UInt64, revision:UInt64, writable_bits_formals:bool,
+    owner_count:UInt64 in R) -> UInt64
     where {const owner N, const owner L, const owner F, const owner C, owner I, owner R} {
     owner_count <- 0:UInt64;
     ref syntax = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
@@ -5756,9 +5758,9 @@ func stage_array_slot_parameters(nodes:const ExprNodes in N, links:const NameWor
                             if (!(formal < intrinsic (len)(cases) &&
                                   (case cases[formal] of {
                                       ArrayFieldRecordFormal -> true;
-                                      InlineProductFormal -> boolean_result && facts[formal].target_readonly == 0:UInt8 &&
+                                      InlineProductFormal -> writable_bits_formals && facts[formal].target_readonly == 0:UInt8 &&
                                           owner_constraint_syntax(nodes, facts[formal].owner) == WritableOwnerConstraint;
-                                      WritableLocalProductFormal -> boolean_result &&
+                                      WritableLocalProductFormal -> writable_bits_formals &&
                                           owner_constraint_syntax(nodes, facts[formal].owner) == WritableOwnerConstraint;
                                       _ -> false
                                   })) &&
@@ -5841,7 +5843,8 @@ export func append_array_slot_interfaces(nodes:const ExprNodes in N, names:const
                             return no_node()
                         };
                         past <- stage_array_slot_parameters(nodes, links, facts, cases, contracts, count,
-                            module, definition, first, used, revision, result == builtin_bool(), owner_count);
+                            module, definition, first, used, revision, result == builtin_bool() || result == enum_type(),
+                            owner_count);
                         if (past == no_node()) {
                             operand_problem(report, definition, unsupported_imported_call());
                             return no_node()

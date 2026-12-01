@@ -22,7 +22,8 @@ using "./ModuleExportStorage.cod" {
     InterfacePayload { NoInterfacePayload }, AggregateStorage { UnprovedAggregate }
 };
 using "./ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind };
-using "./ModuleIndex.cod" { SourceBytePool, Visits };
+using "./ModuleIndex.cod" { SourceBytePool, Visits, PathIndex, PathVisits, no_visit };
+using "./StringTable.cod" { StringTable, StringEntry, StringEntries, StringBuckets, no_string };
 using "./ModuleIndex.cod" VisitSlot { Vacant };
 using "./NativeCommands.cod" {
     NativeCommand, NativeCommands, NativeUnitRow, NativeUnitRows, NativeLiteralRange, NativeLiteralRanges,
@@ -65,6 +66,8 @@ data GraphProgress {
 
 region GraphRoot {
     progress:GraphProgress,
+    ref strings:StringTable,
+    ref paths:PathIndex,
 }
 
 proc write_object(commands:const NativeCommands in G, units:const NativeUnitRows in G,
@@ -160,6 +163,15 @@ func fresh_graph(capacity:UInt64) -> own region :GraphRoot {
             command_used <- 0:UInt64; unit_used <- 0:UInt64; literal_used <- 0:UInt64; function_used <- 0:UInt64;
             package_ready <- false; package_rows <- 0:UInt64; package_bytes <- 0:UInt64;
         };
+        strings = make StringTable {
+            bytes = make SourceBytes(0:UInt64, 0:UInt8);
+            entries = make StringEntries(0:UInt64, make StringEntry {
+                first <- 0:UInt64; past <- 0:UInt64; hash <- 0:UInt64
+            });
+            buckets = make StringBuckets(0:UInt64, no_string());
+            used <- 0:UInt64; count <- 0:UInt64; limit <- 1000000:UInt64
+        };
+        paths = make PathIndex { by_string = make PathVisits(0:UInt64, no_visit()) };
     };
 }
 
@@ -170,10 +182,11 @@ proc traverse_graph(here finish(commands:const NativeCommands in G, units:const 
                                 functions:UInt64, visit_count:UInt64, interface_count:UInt64) -> CompilerStatus,
                     handle input:Path in A, handle diagnostic:DiagnosticDestination in D, purpose:GraphPurpose,
                     builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B,
-                    initial_keys:SourceBytes in G, pool:SourceBytePool in G, progress:GraphProgress in G)
+                    strings:StringTable in G, paths:PathIndex in G,
+                    pool:SourceBytePool in G, progress:GraphProgress in G)
     -> CompilerStatus where {const owner A, owner D, const owner B, owner G} {
     ref visits = make Visits(0:UInt64, make Vacant {}) in G;
-    ref keys = initial_keys;
+    ref keys = strings.bytes;
     ref spellings = make SourceBytes(0:UInt64, 0:UInt8) in G;
     ref exports = make ModuleExports(0:UInt64, make ModuleExport {
         module_first <- 0:UInt64; module_past <- 0:UInt64; name_first <- 0:UInt64; name_past <- 0:UInt64;
@@ -216,7 +229,7 @@ proc traverse_graph(here finish(commands:const NativeCommands in G, units:const 
     ref run = make DiagnosticRuns(1:UInt64, make DiagnosticRun {
         limit <- limit; retained <- 0:UInt64; package_input_failure <- no_node(); outstanding <- false
     }) in G;
-    val compiled <- compile_graph(input, diagnostic, purpose, builtin_spellings, builtins, pool, visits, keys,
+    val compiled <- compile_graph(input, diagnostic, purpose, builtin_spellings, builtins, strings, paths, pool, visits, keys,
                                   progress.used, progress.key_used, progress.next_revision,
                                   exports, defaults, interfaces, spellings, commands, units, literals,
                                   progress.export_used, progress.default_used, progress.interface_used, progress.spelling_used,
@@ -238,9 +251,9 @@ proc check_graph(handle input:Path in A, handle diagnostic:DiagnosticDestination
                  builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B) -> CompilerStatus
     where {const owner A, const owner B, owner D} {
     own region graph:GraphRoot <- fresh_graph(64:UInt64 * 1024:UInt64 * 1024:UInt64);
-    ref keys = make SourceBytes(0:UInt64, 0:UInt8) in graph;
-    ref pool = make SourceBytePool in graph { spare = keys };
-    return traverse_graph(input, diagnostic, Declarations, builtin_spellings, builtins, keys, pool, graph.progress)
+    ref spare = make SourceBytes(0:UInt64, 0:UInt8) in graph;
+    ref pool = make SourceBytePool in graph { spare = spare };
+    return traverse_graph(input, diagnostic, Declarations, builtin_spellings, builtins, graph.strings, graph.paths, pool, graph.progress)
         (commands, units, literals, spellings, names, visits, interfaces, command_count, unit_count, literal_count,
          spelling_size, name_size, functions, visit_count, interface_count) => { continue Complete; };
 }
@@ -265,9 +278,9 @@ export proc compile_object(handle input:Path in A, output:const String in A,
     where {const owner A, const owner B, owner D} {
     try {
         own region graph:GraphRoot <- fresh_graph(384:UInt64 * 1024:UInt64 * 1024:UInt64);
-        ref keys = make SourceBytes(0:UInt64, 0:UInt8) in graph;
-        ref pool = make SourceBytePool in graph { spare = keys };
-        return traverse_graph(input, diagnostic, NativeObject, builtin_spellings, builtins, keys, pool, graph.progress)
+        ref spare = make SourceBytes(0:UInt64, 0:UInt8) in graph;
+        ref pool = make SourceBytePool in graph { spare = spare };
+        return traverse_graph(input, diagnostic, NativeObject, builtin_spellings, builtins, graph.strings, graph.paths, pool, graph.progress)
             (commands, units, literals, spellings, names, visits, interfaces, command_count, unit_count, literal_count,
              spelling_size, name_size, functions, visit_count, interface_count) => {
                 continue write_object(commands, units, literals, spellings, names, command_count, unit_count, literal_count,
@@ -287,9 +300,9 @@ export proc compile_providers(handle input:Path in A, handle directory:Path in P
     -> CompilerStatus where {const owner A, const owner P, const owner B, owner D} {
     try {
         own region graph:GraphRoot <- fresh_graph(64:UInt64 * 1024:UInt64 * 1024:UInt64);
-        ref keys = make SourceBytes(0:UInt64, 0:UInt8) in graph;
-        ref pool = make SourceBytePool in graph { spare = keys };
-        return traverse_graph(input, diagnostic, Declarations, builtin_spellings, builtins, keys, pool, graph.progress)
+        ref spare = make SourceBytes(0:UInt64, 0:UInt8) in graph;
+        ref pool = make SourceBytePool in graph { spare = spare };
+        return traverse_graph(input, diagnostic, Declarations, builtin_spellings, builtins, graph.strings, graph.paths, pool, graph.progress)
             (commands, units, literals, spellings, names, visits, interfaces, command_count, unit_count, literal_count,
              spelling_size, name_size, functions, visit_count, interface_count) => {
                 continue write_providers(visits, names, spellings, interfaces, visit_count, name_size, spelling_size,
