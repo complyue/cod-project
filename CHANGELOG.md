@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Size booter binding tables from the parsed revision
+
+<a id="k-booter-binding-workspace-extent-20261130"></a>
+**K-BOOTER-BINDING-WORKSPACE-EXTENT-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/837993a5f088458d461218492fbf71d467bcd014) allocates naming, operand, owner and completion tables after dependency visits, using the completed syntax prefix. Parsing and dependency traversal retain their existing buffers. The default seed build, three full compiler commands and generated C pair pass. Refusing the actual operand-table allocation produces scratch status 6, closes the source once and preserves the previous object. On the same 512-export, 32,209-byte input, the object-built compiler peaks at 77,348/78,092/92,168 KiB, down from 83,456/83,856/98,540 KiB for the previous linked compiler. The seed-linked profile peaks at 60,704/61,188/77,704 KiB. The linked control prints 42. The object-built source commands still exceed their dense-fixture budgets. A compiler-side allocation observer identifies a 6,277,456-byte staged interface table on that declaration run.
+
 ## 2026-11-30 — Retire superseded booter pipeline code
 
 <a id="k-booter-pipeline-cleanup-20261130"></a>
