@@ -13,12 +13,7 @@ dependencies are identified where needed. For a compact reference to the source 
 
 ## Design authority
 
-Guide revision 28 illustrates the [namespace and ordinary-file convention](../CHANGELOG.md#h-namespace-module-file-spellings-20261130)
-in the freight and text examples. It retains the [entry procedure family defaults](../design/AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults)
-from revision 27 and applies the [authoring guideline](IdiomaticsGuideline.md). It continues [D-DOC-IDIOMATICS](../design/DesignAuthorityRegistry.md#d-doc-idiomatics),
-P-694/P-695. The linked designs govern source behavior. The guide uses the glossary’s
-[general context](CoDGlossary.md#general-context) for the terms shared by programmers, designers
-and implementers. [Revision 28 scope](../CHANGELOG.md#h-namespace-module-file-spellings-20261130)
+Guide revision 29 pairs a single-file namespace with a worked module tree. The author chooses the module's public names and may publish one definition under several names. The guide continues [D-DOC-IDIOMATICS](../design/DesignAuthorityRegistry.md#d-doc-idiomatics), P-694/P-695. [Authoring guideline](IdiomaticsGuideline.md) · [Namespace decision](../CHANGELOG.md#h-namespace-private-selection-20261130) · [Shared glossary](CoDGlossary.md#general-context)
 
 ## Contents
 
@@ -30,7 +25,7 @@ and implementers. [Revision 28 scope](../CHANGELOG.md#h-namespace-module-file-sp
 - [Treat absence as part of the interface](#treat-absence-as-part-of-the-interface), including [map lookup and deque pop](#decide-what-to-retain-from-a-lookup-or-pop)
 - [Choose control and cleanup boundaries](#choose-control-and-cleanup-boundaries)
 - [Traverse and compose through declared protocols](#traverse-and-compose-through-declared-protocols)
-- [Make module boundaries express intent](#make-module-boundaries-express-intent), including [public namespaces and specialist files](#choose-the-public-interface-for-the-workflow)
+- [Make module boundaries express intent](#make-module-boundaries-express-intent), including [single-file and multi-file namespaces](#choose-the-public-interface-for-the-workflow)
 - [Give domain values a display vocabulary](#give-domain-values-a-display-vocabulary)
 - [Use canonical source form](#use-canonical-source-form)
 
@@ -1356,79 +1351,67 @@ These grants let a consumer choose the adapter’s view while another consumer k
 
 ### Choose the public interface for the workflow
 
-Consider an international freight library. A dispatch desk books shipments. A customs broker
-receives an existing shipment and prepares a filing. A specialist may review origin evidence
-long after the shipment was booked. Give each workflow a public entry where a reader would
-look for its operations.
+A small namespace can put its entire implementation and public interface in one file:
 
-| Caller’s task | Selection | Why this interface fits |
-| --- | --- | --- |
-| Dispatch a shipment | `using "freight"` | The main namespace supplies `book_shipment` in its defaults. |
-| Prepare a customs filing for an existing shipment | `using "freight/customs" prepare_filing` | Customs is a complete workflow that another booking system can use directly. |
-| Review origin independently of a filing | `using "freight/customs/origin" assess_origin` | The narrower namespace provides its own entry for an origin assessment. |
-| Audit a dossier for missing proof | `using "freight/customs/origin/evidence.cod" missing_proof` | The ordinary file publishes this one check. The auditor can use it without booking a shipment or preparing a filing. |
-| Migrate an old customs archive | `using "freight/customs/origin.cod" legacy_origin_code` | This ordinary file publishes the archive conversion separately from the current origin workflow. |
+```cod
+# cartons/__modu__.cod
+default export func fits_pallet(cartons:UInt64) -> bool {
+    return cartons <= 48:UInt64
+}
+```
 
-Each namespace module chooses its own exports and defaults. Publishing `missing_proof` in
-`evidence.cod` is enough to support the auditor. Explicitly re-exporting it from the root and adding it to the root defaults would put it
-in the vocabulary of every dispatch desk that writes `using "freight"`. Choose that broader
-exposure when the operation belongs to the main workflow.
+`using "cartons"` brings `fits_pallet` into scope. This module is complete as written.
 
-For example, the auditor can identify a missing mill attestation in an archived consignment.
-The broker can use the same finding to prepare a draft that needs review. Once the attestation
-arrives, preparing a ready filing still makes no reservation. The booking procedure requests
-capacity when its filing is ready. This difference in what a call does gives the customs
-interface a reason to exist independently. [Worked consignment](../design/NamespaceModules.md#follow-one-consignment-through-the-public-interfaces)
+A freight library that also handles standalone filings and origin audits has a reason to
+split its source. Booking calls the filing workflow. Filing calls the origin assessment.
+An auditor can start at that same assessment.
 
-Suppose `freight/booking.cod` defines a private procedure called `book_with_carrier`.
-The namespace module selects it and publishes the name the dispatch desk uses:
+```text
+freight/
+  __modu__.cod
+  booking.cod
+  customs/
+    __modu__.cod
+    filing.cod
+    origin.cod
+    origin/
+      __modu__.cod
+      evidence.cod
+```
+
+The origin namespace selects the private dossier review from its own directory:
+
+```cod
+# freight/customs/origin/__modu__.cod
+using "./evidence.cod" review_evidence as assess_origin
+export assess_origin
+```
+
+The root can give the same procedure another name for the audit desk:
 
 ```cod
 # freight/__modu__.cod
-using "./booking.cod" book_with_carrier as book_shipment
-export book_shipment
-default { book_shipment }
+using "./customs/origin/evidence.cod" review_evidence as audit_origin
+export audit_origin
 ```
 
-The public alias preserves the selected procedure’s identity. A caller writing `using "freight"` gets the
-same public selection as `using "freight" book_shipment`. An explicit `using "freight" {..}`
-selects the complete public table of `freight/__modu__.cod`. A library with no defaults
-requires an explicit selection. When several names serve one purpose, group them in one
-directive. To publish an already exported name from an ordinary module without introducing a
-local alias, use `export from`. Use `export import` when publication should include
-receiving-context adaptation.
-Omitting selectors preserves the permissions of the verb the caller wrote. A `default export`
-at a definition publishes it and includes it in the module’s default selection.
+A broker can select `using "freight/customs" prepare_filing` and a specialist can select
+`missing_proof` directly from `"freight/customs/origin/evidence.cod"`. Publishing the audit
+alias leaves the root free to offer only `book_shipment` by default. The
+[worked consignment](../design/NamespaceModules.md#follow-one-consignment-through-the-public-interfaces)
+shows where each caller starts and which operation actually reserves capacity.
 
-[Reuse and interpretation](../design/DomainLanguageDesign.md#extension-module-callable-identities-and-local-unions) ·
-[Explicit extension](../design/ModuleWorlds.md#type-selection-and-shadowable-associated-methods) ·
-[Grouped public selections](../design/ModuleWorlds.md#public-definitions-and-grouped-selections) ·
-[Defaults and complete selections](../design/ModuleWorlds.md#default-and-complete-public-selections) ·
-[Publication-only re-export](../design/ModuleWorlds.md#publication-only-re-export)
+An omitted selector takes the module's declared defaults. `{..}` selects its complete public
+table. `export from` can publish an upstream public name directly. `export import` can
+publish a receiving-context interpretation. [Selection and publication](../design/ModuleWorlds.md#public-definitions-and-grouped-selections)
 
 ### State whether a module path is relative or logical
 
-For a CoD source dependency, an unsuffixed path selects the named directory’s
-`__modu__.cod`. Keep the `.cod` suffix when selecting an ordinary file, even inside the same
-namespace. The target determines the spelling for both `using` and `import`.
-
-Within `freight/customs/__modu__.cod`, these two selections can coexist:
-
-```cod
-using "./origin" assess_origin
-using "./origin.cod" legacy_origin_code
-```
-
-The first selects `freight/customs/origin/__modu__.cod`. The second selects the sibling
-`freight/customs/origin.cod`. A missing `origin/__modu__.cod` makes the first selection fail
-even when `origin.cod` exists. Starting a path with `./` chooses the directory of the selecting
-source as its base.
-
-If the origin assessment uses a private helper defined in `evidence.cod`, its namespace module
-at `freight/customs/origin/__modu__.cod` can name that helper in a relative `using` or `import`
-from `"./evidence.cod"`. That selection binds the helper locally. The auditor who goes directly
-to `evidence.cod` can select the published `missing_proof`. A direct selection of the private
-helper from the auditor’s module fails. [Namespace modules](../design/NamespaceModules.md)
+For `using` and `import`, an extensionless path selects the named directory's `__modu__.cod`.
+An ordinary file requires its `.cod` suffix. From the customs namespace, `"./origin"` selects
+the nested namespace and `"./origin.cod"` selects the sibling file. A parent namespace's
+`__modu__.cod` can explicitly select a private name through a path beginning with `./`,
+including one below another namespace module. An ordinary client uses the published names.
 
 Write the complete logical path even for another module in the same package. Package modules take
 precedence over a bundled module of the same path, with a warning for that shadowing. A failed read
@@ -1436,11 +1419,9 @@ or check of the selected module reports its error; it does not silently choose t
 Neither the process working directory nor an ordered directory search list determines the
 interpretation of a logical dependency.
 
-In the default production layout the project directory is the source root. A command entry at
-`dispatch/__main__.cod` can select the library with `using "freight"`. Running the `dispatch`
-command executes its entry after its dependencies initialize. A second command can select the
-same library. If a namespace contains both `__main__.cod` and `__modu__.cod`, `using` selects
-the library interface. The command entry is an execution root and cannot be imported.
+A namespace can contain both a library interface (`__modu__.cod`) and a command entry
+(`__main__.cod`). Selecting the library initializes its dependencies. Running the command
+selects its own entry and dependencies.
 
 [Source module paths](../design/ModuleWorlds.md#resolving-source-module-paths) ·
 [Project layout](../design/CodProjectStructureAndPkgMgmt.md#default-production-project-layout) ·
@@ -1449,7 +1430,7 @@ the library interface. The command entry is an execution root and cannot be impo
 ### Select a symbol's identity before using its current binding
 
 A module can share a symbolic variable's identity without reading an installed value. These two
-alternative declarations select the same published output identity:
+alternative declarations select the same published output identity after the [text-library cutover](../design/NamespaceModules.md#booter-cutover):
 
 ```cod
 using "string" { var @sout }
@@ -1473,7 +1454,7 @@ installation and invocation as separate decisions.
 
 ## Give domain values a display vocabulary
 
-Use the text namespace’s default vocabulary when a caller needs to collect or join text:
+After the [booter cutover](../design/NamespaceModules.md#booter-cutover), select the text namespace’s defaults to collect or join text:
 
 ```cod
 using "string"
