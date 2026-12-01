@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-11-30 — Check independent concrete booter source bodies
+
+<a id="k-booter-independent-source-bodies-20261130"></a>
+**K-BOOTER-INDEPENDENT-SOURCE-BODIES-20261130.** The [body demand](https://github.com/complyue/cod-project/commit/56440fe335d4244297fc6634dc6842967630472e) checks each bound concrete ordinary, lexical and C entry body in the source visit. Both source commands reject bad returns in independently uncalled functions, an unselected fixed overload, a lexical definition and a dependency selected only for its type. The builder controls check two-piece construction, readonly allocation and result owner identity. Rejection retains the previous provider pair.
+
+The [formatter checker](https://github.com/complyue/cod-project/commit/421330875cf43509670b1360d499e84d6da8804e) checks the bundled string bodies through the selected local calls and records the exact terminal writer. Local and imported use sites share the completed availability graph. The visible family supplies incoming symbol requirements and the selected method supplies receiver and exit facts. A supplied local call succeeds even when only its unselected overload requires `@sout`. The same call without a binding and the call after restoration reject at the closed use.
+
+The default specialized seed builds the full booter. Both linked generations check the unchanged entry and generate the earlier C provider pair byte for byte. The two self-objects have SHA-256 `3647c31d069936f017309a9aaa6db5f94cf0414229255a9deb5c423511704eca`. With [source tables sized from bound uses](https://github.com/complyue/cod-project/commit/82378d585f5873d056c096a21e255d07728bb8ba), the object-built booter stays within the existing memory budgets. Across three serial Linux runs, dense declarations, providers and object output peak at 72,836/73,468/97,696 KiB. The dense executable prints 42. The real lexer peaks at 69,340/69,804 KiB in the two source modes.
+
+Full template-body and selected-interpretation coverage remain open under [D-20](design/DesignAuthorityRegistry.md#d-20-world-diagnostics). Two independent bad returns in one file still report only the first semantic error.
+
 ## 2026-11-30 — Check native entry bodies in both booter source commands
 
 <a id="k-booter-c-entry-source-20261130"></a>
