@@ -1,7 +1,7 @@
 using "./SourceStorage.cod" { SourceBytes, SourceLines, SourcePosition };
 using "./SourceAccess.cod" locate_source_position;
-using "./ParserStorage.cod" { ExprNodes, parse_report_code, syntax_first, syntax_past, no_node };
-using "./Frontend.cod" FrontendResult;
+using "./syntax/ParserStorage.cod" { ExprNodes, parse_report_code, syntax_first, syntax_past, no_node };
+using "./syntax" FrontendResult;
 using "std:exceptions" OutOfMemoryError;
 using "./CompilerStatus.cod" CompilerStatus { Complete, ScratchFailed, DiagnosticsIncomplete };
 

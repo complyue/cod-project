@@ -1,5 +1,5 @@
 using "./NameResolution.cod" record_type;
-using "./ParserStorage.cod" { no_node, ExprNodes, CatchSites, inspect_catch_binding };
+using "./syntax/ParserStorage.cod" { no_node, ExprNodes, CatchSites, inspect_catch_binding };
 using "./ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, find_interface, AggregateStorage { CLayoutBitsRecord },

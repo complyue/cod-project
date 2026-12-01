@@ -1,5 +1,5 @@
 using "./providers" ABIStorageRows;
-using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
+using "./syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
@@ -22,7 +22,7 @@ using "./GenericBodyChecking.cod" {
     },
 };
 using "./CaseSchemas.cod" ConstructorCaseFacts;
-using "./ParserStorage.cod" ExprPayload {
+using "./syntax/ParserStorage.cod" ExprPayload {
     IntegerLiteral, TypedIntegerLiteral, NameReference, ArrayLength, Call, EmptyCall, ReturnValue, ReturnVoid, RangeLoop, Parenthesized, BooleanLiteral,
     ModuleSelection, BulkModuleSelection, DefaultPublicSet, CallableDefinition, CEntryDefinition, CProviderDeclaration,
     HandleType, EnumDefinition, TypeSynonym,
@@ -31,7 +31,7 @@ using "./ParserStorage.cod" ExprPayload {
     BlockSyntax, ScopeSyntax, DiscardedExpression, CheckedTypeAssertion, PredicateAssertion, ProtectedBlock, CaseExpression,
     BreakValue, BreakVoid, ContinueValue, ContinueVoid, CaseFallthrough, CaseFailure, RaiseValue, RaisePending, NamedThrow,
 };
-using "./ParserStorage.cod" {
+using "./syntax/ParserStorage.cod" {
     AstRow, ExprNodes, len as syntax_len, published_syntax_id, no_node,
     inspect_assignment, AssignmentSites, inspect_augmented_transfer, AugmentedTransferSites,
     inspect_construction, ConstructionSites,
@@ -49,36 +49,36 @@ using "./ParserStorage.cod" {
     RangeSites, RangeBounds, inspect_range_loop, inspect_range_header, less_words,
     inspect_logical, LogicalSites, equal_words,
 };
-using "./ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary, InvalidBinary };
-using "./ParserStorage.cod" ArithmeticOperation {
+using "./syntax/ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary, InvalidBinary };
+using "./syntax/ParserStorage.cod" ArithmeticOperation {
     Addition, Subtraction, Multiplication, Division, Remainder
 };
-using "./ParserStorage.cod" ComparisonRelation { Equal, Unequal, Less, AtMost, Greater, AtLeast };
-using "./ParserStorage.cod" NameSyntax { OrdinaryName, SymbolicName };
-using "./ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, ExceptionLocal };
-using "./ParserStorage.cod" GuardClauseSyntax { HandlerClause, CleanupClause };
-using "./ParserStorage.cod" CasePatternSyntax { NullCaseTarget, ReferenceCaseTarget };
-using "./ParserStorage.cod" SignatureSyntax { OwnerSignatureClause };
-using "./ParserStorage.cod" InvocationSyntax { OrdinaryInvocation, EffectfulInvocation };
-using "./ParserStorage.cod" DeferSyntax { DeferCall, DeferBody, NotADefer };
-using "./ParserStorage.cod" LogicalSyntax { InvalidLogical, LogicalNot, LogicalAnd, LogicalOr };
-using "./ParserStorage.cod" RhsEvaluation { ConditionalRhs, SkipsRhs };
-using "./ParserStorage.cod" RhsEvaluation;
-using "./ParserStorage.cod" ConstructionSyntax {
+using "./syntax/ParserStorage.cod" ComparisonRelation { Equal, Unequal, Less, AtMost, Greater, AtLeast };
+using "./syntax/ParserStorage.cod" NameSyntax { OrdinaryName, SymbolicName };
+using "./syntax/ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, ExceptionLocal };
+using "./syntax/ParserStorage.cod" GuardClauseSyntax { HandlerClause, CleanupClause };
+using "./syntax/ParserStorage.cod" CasePatternSyntax { NullCaseTarget, ReferenceCaseTarget };
+using "./syntax/ParserStorage.cod" SignatureSyntax { OwnerSignatureClause };
+using "./syntax/ParserStorage.cod" InvocationSyntax { OrdinaryInvocation, EffectfulInvocation };
+using "./syntax/ParserStorage.cod" DeferSyntax { DeferCall, DeferBody, NotADefer };
+using "./syntax/ParserStorage.cod" LogicalSyntax { InvalidLogical, LogicalNot, LogicalAnd, LogicalOr };
+using "./syntax/ParserStorage.cod" RhsEvaluation { ConditionalRhs, SkipsRhs };
+using "./syntax/ParserStorage.cod" RhsEvaluation;
+using "./syntax/ParserStorage.cod" ConstructionSyntax {
     StorageReservation, PositionalConstruction, BracedConstruction, InvalidConstruction
 };
-using "./ParserStorage.cod" SequenceSyntax {
+using "./syntax/ParserStorage.cod" SequenceSyntax {
     ArgumentSequence, BlockSequence, ModuleSequence, ClauseSequence
 };
-using "./ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CEntry, OtherCallableSyntax };
-using "./ParserStorage.cod" FormalSyntax { OrdinaryFormal, HereFormalSyntax };
-using "./ParserStorage.cod" is_here_formal;
-using "./ParserStorage.cod" FormalMode { ValueFormal, InitializingPlaceFormal };
-using "./ParserStorage.cod" AssignmentSyntax {
+using "./syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CEntry, OtherCallableSyntax };
+using "./syntax/ParserStorage.cod" FormalSyntax { OrdinaryFormal, HereFormalSyntax };
+using "./syntax/ParserStorage.cod" is_here_formal;
+using "./syntax/ParserStorage.cod" FormalMode { ValueFormal, InitializingPlaceFormal };
+using "./syntax/ParserStorage.cod" AssignmentSyntax {
     PlaceTransfer, PlaceRebind, FieldTransfer, InvalidAssignment, AugmentedPlaceTransfer,
 };
-using "./ParserStorage.cod" LiteralRange { EmptyLiteralRange, NonemptyLiteralRange, InvalidRange };
-using "./ParserInput.cod" ParseResult;
+using "./syntax/ParserStorage.cod" LiteralRange { EmptyLiteralRange, NonemptyLiteralRange, InvalidRange };
+using "./syntax/ParserInput.cod" ParseResult;
 using "./ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, find_interface, enum_type };
 using "./ExceptionConstructionFacts.cod" ExceptionConstructionFacts;
 using "./ExceptionPayload.cod" CaughtFieldUses;

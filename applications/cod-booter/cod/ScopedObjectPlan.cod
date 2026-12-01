@@ -1,5 +1,5 @@
-using "./ParserInput.cod" ParseResult;
-using "./ParserStorage.cod" {
+using "./syntax/ParserInput.cod" ParseResult;
+using "./syntax/ParserStorage.cod" {
     ExprNodes, no_node, CallableSites, inspect_callable, signature_formals,
     CallableSyntax { ModuleCallable, LexicalCallable },
     inspect_scoped_procedure, ScopedProcedureSites, inspect_signature, SignatureSites,

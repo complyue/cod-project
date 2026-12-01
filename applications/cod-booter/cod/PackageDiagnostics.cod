@@ -7,7 +7,7 @@ using "./NativeDiagnostics.cod" {
 };
 using "./SourceStorage.cod" { SourceBytes, SourceLines, SourcePosition };
 using "./SourceAccess.cod" locate_source_position;
-using "./ParserStorage.cod" no_node;
+using "./syntax/ParserStorage.cod" no_node;
 
 export func package_issue() -> UInt8 { return 19:UInt8 }
 export func package_delivery_failure() -> UInt8 { return 20:UInt8 }

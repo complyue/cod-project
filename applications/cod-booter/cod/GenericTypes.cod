@@ -1,4 +1,4 @@
-using "./ParserStorage.cod" { no_node, FormalMode };
+using "./syntax/ParserStorage.cod" { no_node, FormalMode };
 using "./ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, InterfacePayload { RecipeApplication, RecipeParameter, RecipeTypeParameter },

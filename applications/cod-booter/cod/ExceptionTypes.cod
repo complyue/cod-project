@@ -6,7 +6,7 @@ using "./ModuleExports.cod" {
 using "./ModuleExportStorage.cod" ExceptionSchema {
     OrdinarySchema, CheckedExceptionSchema, UncheckedExceptionSchema
 };
-using "./ParserStorage.cod" {
+using "./syntax/ParserStorage.cod" {
     AstRow, ExprNodes, DeclarationSites, inspect_declaration, no_node, DeclarationSyntax { NominalRecord },
 };
 

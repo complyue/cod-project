@@ -6,8 +6,8 @@ using "ASCII" ASCII {
     BACKSLASH, RIGHT_BRACKET, UNDERSCORE, LOWER_A, LOWER_E, LOWER_F, LOWER_U, LOWER_Z, LEFT_BRACE,
     PIPE, RIGHT_BRACE
 };
-using "./SourceStorage.cod" { SourceBytes, Token };
-using "./SourceAccess.cod" len;
+using "./../SourceStorage.cod" { SourceBytes, Token };
+using "./../SourceAccess.cod" len;
 using "std:text-storage" { utf8_size, utf8_byte }
 
 export func end_of_source() -> UInt8 { return 0:UInt8; }

@@ -1,5 +1,5 @@
 using "./SourceStorage.cod" SourceBytes;
-using "./ParserStorage.cod" {
+using "./syntax/ParserStorage.cod" {
     AstRow, ExprNodes, no_node, block_tail, ungrouped, published_syntax_id, completion_operand, completion_syntax,
     CompletionSyntax { ReturnCompletion }, syntax_first, syntax_past, SequenceEntry, inspect_sequence_entry, first_sequence_entry,
     GenericProductSites, inspect_generic_product, TypeApplicationSites, inspect_type_application, type_list_count,

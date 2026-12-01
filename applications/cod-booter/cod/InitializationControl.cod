@@ -1,4 +1,4 @@
-using "./ParserStorage.cod" no_node;
+using "./syntax/ParserStorage.cod" no_node;
 using "./InitializationFlow.cod" { InitializationOperations, InitializationIndices };
 using "./InitializationFlow.cod" FlowFlagWrite { KeepFlags, SetFlag, CopyFlag, UnknownFailure };
 

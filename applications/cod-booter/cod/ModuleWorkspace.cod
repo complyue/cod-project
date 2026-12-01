@@ -1,8 +1,8 @@
 using "./SourceStorage.cod" { SourceBytes, Token };
 using "./SourceStorage.cod" DelimiterLink { OrdinaryToken };
 using "./SourceAccess.cod" len;
-using "./Lexer.cod" { scan_token, end_of_source };
-using "./ParserStorage.cod" no_node;
+using "./syntax/Lexer.cod" { scan_token, end_of_source };
+using "./syntax/ParserStorage.cod" no_node;
 using "./CompilerStatus.cod" CompilerStatus { Complete, ScratchFailed };
 
 export data SourceScratchPlan {

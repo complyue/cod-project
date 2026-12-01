@@ -19,7 +19,7 @@ using "./ParserStorage.cod" {
     SyntaxRole { InitializerRole, ExpressionRole, BlockItemRole, BindingNameRole, ReferenceGroupEntryRole,
         TypeAnnotationRole, ArgumentOperandRole, ModuleSelectionItemRole }, ExprPayload { ParseReport, ErrorReport }
 };
-using "./SourceStorage.cod" { SourceBytes, DelimiterLink { MatchedDelimiter } };
+using "./../SourceStorage.cod" { SourceBytes, DelimiterLink { MatchedDelimiter } };
 
 export data ParseResult {
     revision:UInt64,

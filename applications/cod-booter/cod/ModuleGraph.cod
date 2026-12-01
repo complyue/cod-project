@@ -9,7 +9,7 @@ using "./FormattingProcedures.cod" { prepare_formatting_procedures, finish_forma
 using "./ScopedTextChecking.cod" check_scoped_text_requirements;
 using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter };
 using "./ModuleExportStorage.cod" { InterfaceRow, ScopedRoutineContracts, ScopedRoutineExit, ScopedRoutineExits, ByteArrayFailures, ArrayReadCompletion { NoArrayRead } };
-using "./ParserStorage.cod" ResourceNature { OrdinaryResource };
+using "./syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
 using "std:exceptions" { OutOfMemoryError, RegionCapacityExceededError };
 using "./NativeSource.cod" {
     Path, PathOwner, PathNotReadyException, PathStorageException, SourceRevision, SourceOpenException, prepare_root, prepare_child,
@@ -31,28 +31,26 @@ using "./NativeDiagnostics.cod" {
 using "./SourceStorage.cod" DelimiterLink { OrdinaryToken };
 using "./SourceStorage.cod" { SourceBytes, SourceLines, SourcePosition, Token };
 using "./SourceAccess.cod" locate_source_position;
-using "./ParserStorage.cod" {
+using "./syntax/ParserStorage.cod" {
     AstRow, Tokens, ExprNodes, no_node, syntax_first, syntax_past, ModuleSelectionSites, inspect_module_selection,
     BulkSelectionSites, inspect_bulk_selection, PublicView { DefaultPublic },
     first_module_item, module_tail, SequenceEntry, inspect_sequence_entry, CallableSites, inspect_callable, inspect_default_set,
     DeclarationSites, inspect_declaration, module_item_publication, SourceSpan,
 };
-using "./ParserStorage.cod" ModuleSelectionMode { UseResource, ReexportResource };
-using "./ParserStorage.cod" SelectionSyntax { SelectionReady };
-using "./ParserStorage.cod" SequenceSyntax { ModuleSequence };
-using "./ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCallablePromise, CProvider, CEntry };
-using "./ParserStorage.cod" DeclarationSyntax {
+using "./syntax/ParserStorage.cod" ModuleSelectionMode { UseResource, ReexportResource };
+using "./syntax/ParserStorage.cod" SelectionSyntax { SelectionReady };
+using "./syntax/ParserStorage.cod" SequenceSyntax { ModuleSequence };
+using "./syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCallablePromise, CProvider, CEntry };
+using "./syntax/ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, EnumTypeDeclaration, TypeSynonymDeclaration,
     NumericBrandDeclaration, OpaqueBrandDeclaration,
     AbstractTypeDeclaration, GenericProductDeclaration, LocalPublication,
     NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration, HandleTypeDeclaration, NamedRegion
 };
-using "./ParserStorage.cod" AstSlot { Vacant };
-using "./ParserStorage.cod" { name_syntax, NameSyntax { SymbolicName } };
-using "./ParserStorage.cod" { NamedThrowSites, inspect_named_throw, first_named_throw };
-using "./TokenBuffer.cod" ScanResult;
-using "./ParserInput.cod" { ParseResult, node_storage_exhausted };
-using "./Frontend.cod" { FrontendResult, read_module };
+using "./syntax/ParserStorage.cod" AstSlot { Vacant };
+using "./syntax/ParserStorage.cod" { name_syntax, NameSyntax { SymbolicName } };
+using "./syntax/ParserStorage.cod" { NamedThrowSites, inspect_named_throw, first_named_throw };
+using "./syntax" { ScanResult, ParseResult, FrontendResult, node_storage_exhausted, read_module };
 using "./ModuleExportStorage.cod" FamilyMembership { UnprovedMembership };
 using "./ModuleExportStorage.cod" ExceptionSchema { OrdinarySchema };
 using "./ModuleExportStorage.cod" {
@@ -61,9 +59,9 @@ using "./ModuleExportStorage.cod" {
     ReceiverImportCheck { NoReceiverCallables },
     ModuleExport, ModuleExports, ModuleInterfaceRow, ModuleInterfaces, DefaultExportRef, DefaultExportRefs, DefaultMemberRange
 };
-using "./ParserStorage.cod" { integer_type_first, integer_type_past };
-using "./ParserStorage.cod" LiteralRange { InvalidRange };
-using "./ParserStorage.cod" FormalMode { ValueFormal };
+using "./syntax/ParserStorage.cod" { integer_type_first, integer_type_past };
+using "./syntax/ParserStorage.cod" LiteralRange { InvalidRange };
+using "./syntax/ParserStorage.cod" FormalMode { ValueFormal };
 using "./ModuleExportStorage.cod" {
     InterfacePayload { NoInterfacePayload }, AggregateStorage { UnprovedAggregate }
 };
@@ -129,7 +127,7 @@ using "./GenericLayouts.cod" {
     GenericConstructionForm { NoConstruction, ByInitializer, ByConstructor },
 };
 using "./NameResolution.cod" { closed_product_binding, lexical_owner };
-using "./ParserStorage.cod" { ConstructionSites, inspect_construction,
+using "./syntax/ParserStorage.cod" { ConstructionSites, inspect_construction,
     ConstructionSyntax { PositionalConstruction, BracedConstruction } };
 using "./DeclarationTypes.cod" {
     prepare_native_operand_types, publish_type_interfaces, DeclaredExpressionResult,

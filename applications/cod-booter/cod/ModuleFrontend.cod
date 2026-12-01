@@ -1,9 +1,9 @@
 using "./GenericTypes.cod" { ConcreteMembers, GenericMethodEntries };
 using "./GenericBodyChecking.cod" { GenericObjectBodies, GenericBodyOperations, GenericObjectCounts };
-using "./ParserStorage.cod" NodeLink { NoLink };
+using "./syntax/ParserStorage.cod" NodeLink { NoLink };
 using "./NameResolution.cod" { unsupported_reference_slot_formal, unsupported_fixed_formal, unsupported_named_region };
-using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
-using "./ParserStorage.cod" ExprPayload {
+using "./syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
+using "./syntax/ParserStorage.cod" ExprPayload {
     NameReference, IntegerLiteral, TypedIntegerLiteral, CheckedTypeAssertion, BooleanLiteral, NamedThrow, LocalBinding, Formal, ExceptionResult,
     DeferredClauses, LocalCallableSlot, CallableDefinition, RaiseWithCause,
     RethrowWithCause, NamedArgument, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction,
@@ -13,33 +13,33 @@ using "./ParserStorage.cod" ExprPayload {
     BareReferenceBinding, ReferenceBindingGroup, InitializeReservation, PredicateAssertion, ReferenceIdentity,
     ReturningCondition, AppliedType,
 };
-using "./ParserStorage.cod" ConstructionSyntax {
+using "./syntax/ParserStorage.cod" ConstructionSyntax {
     OtherConstruction, InvalidConstruction, ExceptionConstructionSyntax, PositionalConstruction,
 };
-using "./ParserStorage.cod" DeclarationSyntax {
+using "./syntax/ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, LocalPublication, EnumTypeDeclaration,
     TypeSynonymDeclaration, NumericBrandDeclaration, OpaqueBrandDeclaration, AbstractTypeDeclaration,
     NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration,
     OtherDeclaration, GenericProductDeclaration, HandleTypeDeclaration, NamedRegion
 };
-using "./ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CProvider, CEntry };
-using "./ParserStorage.cod" SignatureSyntax {
+using "./syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CProvider, CEntry };
+using "./syntax/ParserStorage.cod" SignatureSyntax {
     BorrowedResultClause, PointerResultClause, OtherSignatureSyntax, ScopedProcedureHead, ValueResultClause,
 };
-using "./ParserStorage.cod" BindingSyntax { TypedBinding };
-using "./ParserStorage.cod" SequenceSyntax { ModuleSequence, ProcedureTypeSequence, FormalSequence };
-using "./ParserStorage.cod" ModuleSelectionMode {
+using "./syntax/ParserStorage.cod" BindingSyntax { TypedBinding };
+using "./syntax/ParserStorage.cod" SequenceSyntax { ModuleSequence, ProcedureTypeSequence, FormalSequence };
+using "./syntax/ParserStorage.cod" ModuleSelectionMode {
     UseResource, ReexportResource
 };
-using "./ParserStorage.cod" ResourceNature { OrdinaryResource };
-using "./ParserStorage.cod" SelectionSyntax { SelectionReady };
-using "./ParserStorage.cod" LocalMode { ExceptionLocal, ReferenceLocal, ValueLocal };
-using "./ParserStorage.cod" FormalMode {
+using "./syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
+using "./syntax/ParserStorage.cod" SelectionSyntax { SelectionReady };
+using "./syntax/ParserStorage.cod" LocalMode { ExceptionLocal, ReferenceLocal, ValueLocal };
+using "./syntax/ParserStorage.cod" FormalMode {
     ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal, ExceptionFormal,
     HandleFormal, RetainedHandleFormal, IdentityOnlyRefFormal,
 };
 using "./CaseSchemas.cod" ConstructorCaseFacts;
-using "./ParserStorage.cod" {
+using "./syntax/ParserStorage.cod" {
     AstRow, ExprNodes, no_node, integer_type_first, integer_type_past, ConstructionSites, inspect_construction, syntax_first, syntax_past,
     first_module_item, first_sequence_entry, SequenceEntry, inspect_sequence_entry, module_item_publication,
     DeclarationSites, inspect_declaration, CallableSites, inspect_callable, ModuleSelectionSites, inspect_module_selection,
@@ -52,8 +52,7 @@ using "./ParserStorage.cod" {
 };
 using "./SourceStorage.cod" SourceBytes;
 using "./DeclarationDemand.cod" { DeclarationDemand, DeclarationDemands, bound_source_body };
-using "./Frontend.cod" FrontendResult;
-using "./ParserInput.cod" ParseResult;
+using "./syntax" { FrontendResult, ParseResult };
 using "./ModuleExports.cod" {
     SelectedExports, exception_type_export, error_root_identity, CheckedSelections, generic_product_export,
 };

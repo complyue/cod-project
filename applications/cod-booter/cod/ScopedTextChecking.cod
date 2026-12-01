@@ -1,5 +1,5 @@
 using "./Deque" { deque, push_back, pop_back };
-using "./ParserStorage.cod" {
+using "./syntax/ParserStorage.cod" {
     AstRow, ExprNodes, no_node, published_syntax_id, CallableSites, inspect_callable,
     ScopedProcedureSites, inspect_scoped_procedure, ungrouped,
     LogicalSites, inspect_logical, LogicalSyntax { LogicalAnd, LogicalOr, LogicalNot, OtherLogicalSyntax },
@@ -10,9 +10,9 @@ using "./ParserStorage.cod" {
     inspect_protected, ProtectedSites, inspect_guard_clause, GuardClauseSites, inspect_handler, HandlerSites,
     GuardClauseSyntax { HandlerClause, CleanupClause },
 };
-using "./ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable };
-using "./ParserStorage.cod" AstSlot { Occupied };
-using "./ParserStorage.cod" ExprPayload { BindSymbolEffect, DiscardedExpression, ScopedProcedureDefinition };
+using "./syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable };
+using "./syntax/ParserStorage.cod" AstSlot { Occupied };
+using "./syntax/ParserStorage.cod" ExprPayload { BindSymbolEffect, DiscardedExpression, ScopedProcedureDefinition };
 using "./NameResolution.cod" { NameBindings, NameWork, callable_binding, enclosing_callable };
 using "./DeclarationDemand.cod" { DeclarationDemands, needs_body_check, published_local_family };
 using "./NativeDeclarations.cod" {

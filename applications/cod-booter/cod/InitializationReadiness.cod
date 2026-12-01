@@ -1,4 +1,4 @@
-using "./ParserStorage.cod" no_node;
+using "./syntax/ParserStorage.cod" no_node;
 using "./InitializationFlow.cod" {
     InitializationOperations, InitializationIndices, InitializationTags, initialization_obligation
 };

@@ -10,7 +10,7 @@ using "./NativeDeclarations.cod" {
 using "./NameResolution.cod" { brand_type, numeric_brand_type };
 using "./SourceStorage.cod" SourceBytes;
 using "./SourceAccess.cod" same_bytes;
-using "./ParserStorage.cod" {
+using "./syntax/ParserStorage.cod" {
     AstRow, AstSlot { Occupied }, ExprPayload { ArrayLength, Formal, RegionDefinition },
     ExprNodes, no_node, checked_ref_argument, block_tail, ungrouped, binds_local_storage, syntax_first, syntax_past, DeclarationSites, inspect_declaration,
     SumArmSites, inspect_sum_arm, first_sequence_entry, FormalSites, inspect_formal, formal_binding_is_fixed,

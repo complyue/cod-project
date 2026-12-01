@@ -10,7 +10,7 @@ using "./NativeDiagnostics.cod" {
     DiagnosticDestination, report_backend_error, report_scratch_error, report_provider_error
 };
 using "./SourceStorage.cod" SourceBytes;
-using "./ParserStorage.cod" { no_node, FormalMode { ValueFormal } };
+using "./syntax/ParserStorage.cod" { no_node, FormalMode { ValueFormal } };
 using "./ModuleExportStorage.cod" FamilyMembership { UnprovedMembership };
 using "./ModuleExportStorage.cod" ExceptionSchema { OrdinarySchema };
 using "./ModuleExportStorage.cod" {
@@ -44,7 +44,7 @@ using "./CompilerStatus.cod" CompilerStatus {
     Complete, Rejected, OpenFailed, LoweringFailed, FinishFailed, ScratchFailed, DiagnosticsIncomplete
 };
 using "./ModuleExportStorage.cod" { DefaultExportRef, DefaultExportRefs, DefaultMemberRange, ExportRow };
-using "./ParserStorage.cod" ResourceNature { OrdinaryResource };
+using "./syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
 
 using "./PackageInputs.cod" { PackageInputs, PackageSourceRoots, PackageSourceRoot }
 using "./GenericTypes.cod" { GenericMethodEntries, GenericMethodEntry, GenericMethodKey, TypeKey, TypeCategory { UnknownType } }

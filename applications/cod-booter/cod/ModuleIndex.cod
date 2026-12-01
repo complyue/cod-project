@@ -1,5 +1,5 @@
 using "./SourceStorage.cod" { SourceBytes, SourcePosition };
-using "./ParserStorage.cod" no_node;
+using "./syntax/ParserStorage.cod" no_node;
 using "./NativeSource.cod" { PathOwner, PathNotReadyException, path_key };
 using "./CompilerStatus.cod" CompilerStatus { Complete, Rejected, ScratchFailed };
 using "./ModulePaths.cod" entry_target;

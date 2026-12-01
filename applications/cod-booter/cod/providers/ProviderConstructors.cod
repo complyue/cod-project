@@ -1,7 +1,7 @@
 using "string" { StringBuilder, emit, emitStr };
 using symbol "string" @sout;
 using "./../SourceStorage.cod" SourceBytes;
-using "./../ParserStorage.cod" no_node;
+using "./../syntax/ParserStorage.cod" no_node;
 using "./../ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, enum_type, find_interface };
 using "./../ModuleIndex.cod" Visits;
 using "./../NameResolution.cod" { builtin_bool, c_constructor, c_handle_type, record_type };

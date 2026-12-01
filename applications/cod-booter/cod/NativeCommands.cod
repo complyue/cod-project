@@ -1,4 +1,4 @@
-using "./ParserStorage.cod" no_node;
+using "./syntax/ParserStorage.cod" no_node;
 using "std:exceptions" OutOfMemoryError;
 
 # Compiler-private commands for constructing LLVM functions and basic blocks.

@@ -1,7 +1,7 @@
 using "ASCII" ASCII {
     LEFT_PAREN, RIGHT_PAREN, LEFT_BRACKET, RIGHT_BRACKET, LEFT_BRACE, RIGHT_BRACE
 };
-using "./SourceStorage.cod" {
+using "./../SourceStorage.cod" {
     SourceBytes, Token, DelimiterLink { OrdinaryToken, UnmatchedDelimiter, MatchedDelimiter }
 };
 using "./ParserInput.cod" punct_at;

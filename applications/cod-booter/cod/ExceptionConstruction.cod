@@ -1,5 +1,5 @@
 using "./SourceStorage.cod" SourceBytes;
-using "./ParserStorage.cod" {
+using "./syntax/ParserStorage.cod" {
     ExprNodes, no_node, syntax_first, syntax_past, NamedThrowSites, inspect_named_throw, binds_local_storage,
     SequenceEntry, first_sequence_entry, inspect_sequence_entry, SequenceSyntax { BlockSequence },
     AssignmentSites, inspect_assignment, AssignmentSyntax { FieldTransfer },

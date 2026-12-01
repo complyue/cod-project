@@ -1,5 +1,5 @@
 using "./ModuleExportStorage.cod" ExportRow;
-using "./ParserStorage.cod" {
+using "./syntax/ParserStorage.cod" {
     AstRow, ExprNodes, AstSlot { Occupied }, ExprPayload { NameReference, ReturnValue },
     block_tail, is_scope_block, no_node, published_syntax_id,
     SequenceEntry, inspect_sequence_entry, SequenceSyntax { BlockSequence },
@@ -13,7 +13,7 @@ using "./ParserStorage.cod" {
     name_syntax, NameSyntax { OrdinaryName }, syntax_first, syntax_past
 }
 using "./SourceStorage.cod" SourceBytes;
-using "./Lexer.cod" operator_past;
+using "./syntax/Lexer.cod" operator_past;
 using "./NameResolution.cod" { NameBindings, NameWork, formal_binding, callable_binding }
 using "./OperandChecking.cod" { OperandFacts, scalar_u64, local_place, independent_value }
 using "./ModuleExportStorage.cod" {

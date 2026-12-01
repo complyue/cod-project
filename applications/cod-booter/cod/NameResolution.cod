@@ -1,15 +1,15 @@
-using "./ParserStorage.cod" { AstRow, integer_type_first, integer_type_past };
+using "./syntax/ParserStorage.cod" { AstRow, integer_type_first, integer_type_past };
 using "./ModuleExportStorage.cod" { InterfaceRow, ExportRow, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord }, SourceWriter { AggregateWriter } };
-using "./ParserStorage.cod" ResourceNature { OrdinaryResource };
+using "./syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
 using "./SourceStorage.cod" SourceBytes;
 using "./SourceAccess.cod" { len, same_bytes };
-using "./Lexer.cod" operator_past;
+using "./syntax/Lexer.cod" operator_past;
 using "ASCII" ASCII {
     UPPER_C, UPPER_F, UPPER_I, UPPER_S, UPPER_U, LOWER_A, LOWER_B, LOWER_D, LOWER_G, LOWER_I,
     LOWER_L, LOWER_N, LOWER_O, LOWER_R, LOWER_T, LOWER_V, DIGIT_2, DIGIT_3, DIGIT_4, DIGIT_6, DIGIT_8
 };
-using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
-using "./ParserStorage.cod" ExprPayload {
+using "./syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
+using "./syntax/ParserStorage.cod" ExprPayload {
     IntegerLiteral, TypedIntegerLiteral, NameReference, Call, EmptyCall, ReturnValue, ReturnVoid, BlockSyntax, ScopeSyntax,
     SymbolReference, SymbolicInvocation, HereInvocation, HereSupply, NamedArgument, ContinueValue, ContinueVoid, BreakValue, BreakVoid, RangeLoop,
     Parenthesized, Transfer, Rebind, InitializerTransfer, InitializerRebind, NamedConstruction,
@@ -22,55 +22,55 @@ using "./ParserStorage.cod" ExprPayload {
     BindSymbolEffect, InstallSymbolEffect, CheckedTypeAssertion, PredicateAssertion, ProtectedBlock, DeferredBlock, DeferredInvocation,
     CallableDefinition, ScopedProcedureDefinition,
 };
-using "./ParserStorage.cod" NodeLink { NoLink, LinkTo };
-using "./ParserStorage.cod" SequenceSyntax {
+using "./syntax/ParserStorage.cod" NodeLink { NoLink, LinkTo };
+using "./syntax/ParserStorage.cod" SequenceSyntax {
     OtherSequenceSyntax, InvalidSequence, ModuleSequence, BlockSequence, ArgumentSequence, HereReceiverSequence, FormalSequence, ClauseSequence, EnumSequence, SumSequence,
     CaseReceiverSequence, TypeSequence, ProcedureTypeSequence,
 };
-using "./ParserStorage.cod" { inspect_reference_case, CasePatternSyntax { NamedCaseMember, ConstructorCaseTarget, ReferenceCaseTarget } };
-using "./ParserStorage.cod" DeclarationSyntax {
+using "./syntax/ParserStorage.cod" { inspect_reference_case, CasePatternSyntax { NamedCaseMember, ConstructorCaseTarget, ReferenceCaseTarget } };
+using "./syntax/ParserStorage.cod" DeclarationSyntax {
     OtherDeclaration, InvalidDeclaration, NominalRecord, NativeRecord, HandleTypeDeclaration, ArrayTypeDeclaration,
     EnumTypeDeclaration, AbstractTypeDeclaration, TypeSynonymDeclaration, NumericBrandDeclaration,
     OpaqueBrandDeclaration, NativeSymbolDeclaration, ReferenceSymbolDeclaration,
     LocalPublication, NominalSum, GenericProductDeclaration, ProcedureSymbolDeclaration, NamedRegion,
 };
-using "./ParserStorage.cod" {
+using "./syntax/ParserStorage.cod" {
     ProcedureTypeSites, inspect_procedure_type, module_item_publication,
     ScopedProcedureSites, inspect_scoped_procedure, SignatureSyntax { ScopedProcedureHead },
 };
-using "./ParserStorage.cod" CallableSyntax {
+using "./syntax/ParserStorage.cod" CallableSyntax {
     InvalidCallable, OtherCallableSyntax, ModuleCallable, ModuleCallablePromise, LexicalCallable,
         CProvider, CEntry,
 };
-using "./ParserStorage.cod" SignatureSyntax {
+using "./syntax/ParserStorage.cod" SignatureSyntax {
     SignatureHead, ValueResultClause, BorrowedResultClause, ExceptionResultClause, ThrowsSignatureClause,
     TypeSignatureClause, OwnerSignatureClause, InvalidSignature, OtherSignatureSyntax, PointerResultClause, OwningRegionResultClause,
 };
-using "./ParserStorage.cod" BindingSyntax { InvalidBindingSyntax, TypedBinding };
-using "./ParserStorage.cod" FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal,
+using "./syntax/ParserStorage.cod" BindingSyntax { InvalidBindingSyntax, TypedBinding };
+using "./syntax/ParserStorage.cod" FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal,
     PlaceFormal, InitializingPlaceFormal, HandleFormal, ReferenceSlotFormal };
-using "./ParserStorage.cod" FormalSyntax { InvalidFormal, OrdinaryFormal, HereFormalSyntax };
-using "./ParserStorage.cod" HandleBindingSyntax { OwnHandleBinding, BorrowHandleBinding };
-using "./ParserStorage.cod" HandleConstructionSyntax { OwnHandleMake, BorrowHandleMake };
-using "./ParserStorage.cod" GuardClauseSyntax { InvalidGuardClause, HandlerClause, CleanupClause };
-using "./ParserStorage.cod" CompletionSyntax { ReturnCompletion };
-using "./ParserStorage.cod" GroupSyntax { InvalidGroup, ParenthesizedExpression };
-using "./ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, ExceptionLocal };
-using "./ParserStorage.cod" DirectInvocationSyntax { DirectInvocationReady };
-using "./ParserStorage.cod" ModuleSelectionMode { UseResource, ImportResource, ReexportResource };
-using "./ParserStorage.cod" SelectionSyntax { InvalidSelection, SelectionReady };
-using "./ParserStorage.cod" LogicalSyntax { LogicalNot, LogicalAnd, LogicalOr };
-using "./ParserStorage.cod" RhsEvaluation { ConditionalRhs };
-using "./ParserStorage.cod" ConstructionSyntax {
+using "./syntax/ParserStorage.cod" FormalSyntax { InvalidFormal, OrdinaryFormal, HereFormalSyntax };
+using "./syntax/ParserStorage.cod" HandleBindingSyntax { OwnHandleBinding, BorrowHandleBinding };
+using "./syntax/ParserStorage.cod" HandleConstructionSyntax { OwnHandleMake, BorrowHandleMake };
+using "./syntax/ParserStorage.cod" GuardClauseSyntax { InvalidGuardClause, HandlerClause, CleanupClause };
+using "./syntax/ParserStorage.cod" CompletionSyntax { ReturnCompletion };
+using "./syntax/ParserStorage.cod" GroupSyntax { InvalidGroup, ParenthesizedExpression };
+using "./syntax/ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, ExceptionLocal };
+using "./syntax/ParserStorage.cod" DirectInvocationSyntax { DirectInvocationReady };
+using "./syntax/ParserStorage.cod" ModuleSelectionMode { UseResource, ImportResource, ReexportResource };
+using "./syntax/ParserStorage.cod" SelectionSyntax { InvalidSelection, SelectionReady };
+using "./syntax/ParserStorage.cod" LogicalSyntax { LogicalNot, LogicalAnd, LogicalOr };
+using "./syntax/ParserStorage.cod" RhsEvaluation { ConditionalRhs };
+using "./syntax/ParserStorage.cod" ConstructionSyntax {
     PositionalConstruction, BracedConstruction, StorageReservation
 };
-using "./ParserStorage.cod" AssignmentSyntax {
+using "./syntax/ParserStorage.cod" AssignmentSyntax {
     PlaceTransfer, PlaceRebind, FieldTransfer, FieldRebind, AugmentedPlaceTransfer,
 };
-using "./ParserStorage.cod" ExprPayload { AugmentedTransfer };
-using "./ParserStorage.cod" HereSyntax { HereReady };
-using "./ParserStorage.cod" NameSyntax { NotAName, OrdinaryName, SymbolicName };
-using "./ParserStorage.cod" {
+using "./syntax/ParserStorage.cod" ExprPayload { AugmentedTransfer };
+using "./syntax/ParserStorage.cod" HereSyntax { HereReady };
+using "./syntax/ParserStorage.cod" NameSyntax { NotAName, OrdinaryName, SymbolicName };
+using "./syntax/ParserStorage.cod" {
     ExprNodes, NodeId, len as syntax_len, DeclarationSites, inspect_declaration, CallableSites, inspect_callable,
     SignatureSites, inspect_signature, find_signature_clause, signature_formals, explicit_value_result_type, ModuleSelectionSites,
         inspect_module_selection,
@@ -95,8 +95,8 @@ using "./ParserStorage.cod" {
     local_resource_name, inspect_default_set, BulkSelectionSites, inspect_bulk_selection,
     TypeApplicationSites, GenericProductSites, inspect_type_application, inspect_generic_product, type_list_count,
 };
-using "./ParserInput.cod" ParseResult;
-using "./ParserStorage.cod" PublicView { DefaultPublic };
+using "./syntax/ParserInput.cod" ParseResult;
+using "./syntax/ParserStorage.cod" PublicView { DefaultPublic };
 using "./ModuleExports.cod" {
     SelectedExport, SelectedExports, record_export, enum_member_export, exception_type_export,
     builder_storage_export, lexical_builder_export, lexical_result_export, callable_export, ordinary_callable_shape,

@@ -1,5 +1,5 @@
 using "./GenericBodyChecking.cod" { GenericObjectBodies, GenericBodyOperations };
-using "./ParserStorage.cod" { ExprNodes, no_node };
+using "./syntax/ParserStorage.cod" { ExprNodes, no_node };
 using "./NativeDeclarations.cod" SuppliedViews;
 using "./ModuleExportStorage.cod" ModuleInterfaces;
 using "./NameResolution.cod" { NameBindings, NameWork };

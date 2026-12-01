@@ -1,5 +1,5 @@
 using "./Deque" { deque, push_back, pop_back };
-using "./ParserStorage.cod" {
+using "./syntax/ParserStorage.cod" {
     ExprNodes, no_node, CallableSites, module_item_publication, signature_formals, SignatureSites, inspect_signature,
     DeclarationSites, inspect_declaration, DeclarationSyntax { LocalPublication }, inspect_callable, find_signature_clause, omits_callable_result,
     DirectCallSites, inspect_invocation, InvocationSyntax { InvalidCallSyntax, OrdinaryInvocation, EffectfulInvocation },
@@ -10,9 +10,9 @@ using "./ParserStorage.cod" {
     LocalBindingSites, inspect_local_binding, LocalMode { ValueLocal, ReferenceLocal },
     AssignmentSyntax { PlaceTransfer, FieldTransfer, InvalidAssignment },
 };
-using "./ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CEntry };
-using "./ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause, ValueResultClause };
-using "./ParserStorage.cod" { case_pattern, CasePatternSyntax { ReferenceCaseTarget } };
+using "./syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CEntry };
+using "./syntax/ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause, ValueResultClause };
+using "./syntax/ParserStorage.cod" { case_pattern, CasePatternSyntax { ReferenceCaseTarget } };
 using "./NameResolution.cod" {
     NameBindings, NameWork, enclosing_callable, callable_binding, local_binding, formal_binding, record_type,
     builtin_bool, builtin_u8, numeric_brand_type,

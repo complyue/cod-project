@@ -27,7 +27,7 @@ using "./ParserStorage.cod" FormalMode {
     HandleFormal, RetainedHandleFormal, ExceptionFormal, ReferenceSlotFormal, IdentityOnlyRefFormal,
 };
 using "./ParserStorage.cod" BindingSyntax { TypedBinding };
-using "./SourceStorage.cod" SourceBytes;
+using "./../SourceStorage.cod" SourceBytes;
 
 func expected_parameter_list() -> UInt8 { return 23:UInt8; }
 export func expected_owner_clause() -> UInt8 { return 24:UInt8; }

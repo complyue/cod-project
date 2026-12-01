@@ -1,15 +1,15 @@
 using "./Deque" { deque, push_back, pop_back };
 using "./CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { BitsConstruction, ReferenceRecordConstruction,
     ConstructedProductReference, LexicalSumReference, LexicalSumRebind, StoredArrayElementReference } };
-using "./ParserStorage.cod" {
+using "./syntax/ParserStorage.cod" {
     AstRow, CallableSites, inspect_callable, is_function, is_scope_block, inspect_invocation, DirectCallSites,
     InvocationSyntax { OrdinaryInvocation }, CallableSyntax { ModuleCallable }, LocalMode { ValueLocal, ReferenceLocal },
     SignatureSites, inspect_signature, find_signature_clause, SignatureSyntax { SignatureHead },
     first_sequence_entry, inspect_sequence_entry, SequenceEntry, SequenceSyntax { ArgumentSequence, FormalSequence },
     linear_void_body
 };
-using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
-using "./ParserStorage.cod" ExprPayload {
+using "./syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
+using "./syntax/ParserStorage.cod" ExprPayload {
     NameReference, BooleanLiteral, IntegerLiteral, Negation, Conjunction, Disjunction, Parenthesized,
     Transfer, ComparisonExpression, ArithmeticExpression, DiscardedExpression, FieldSelection, IndexSelection,
     ArrayLength, Conditional, ReturningCondition, BlockSyntax, ScopeSyntax, BlockItem, ArgumentItem, ReturnVoid, ReturnValue, LocalBinding, TextLiteral,
@@ -28,7 +28,7 @@ using "./NativeDeclarations.cod" {
 };
 using "./CompletionChecking.cod" { can_miss_return, possible_failure, definite_failure, skipped_operand, invocation_reached };
 using "./OperandChecking.cod" { declared_scalar, scalar_u8, scalar_u32, scalar_u64, completed_lexical_bits_target, allocated_source_array, borrowed_ref, void_result, never_result, independent_value, independent_sum_bits, immutable_text_kind, source_builder_loan, present_target };
-using "./ParserStorage.cod" {
+using "./syntax/ParserStorage.cod" {
     ExprNodes, no_node, boolean_literal, inspect_group, inspect_logical, LogicalSites,
     BooleanSyntax { LiteralFalse, LiteralTrue },
     GroupSyntax { ParenthesizedExpression },

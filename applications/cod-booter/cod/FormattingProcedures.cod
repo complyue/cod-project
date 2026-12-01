@@ -1,10 +1,10 @@
-using "./ParserStorage.cod" {
+using "./syntax/ParserStorage.cod" {
     AstRow, ExprNodes, no_node, direct_invocation, DirectCallSites, DirectInvocationSyntax { DirectInvocationReady },
     CallableSites, inspect_callable, CallableSyntax { ModuleCallable },
     SignatureSites, inspect_signature, find_signature_clause, SignatureSyntax { ValueResultClause },
 };
-using "./ParserStorage.cod" AstSlot { Occupied };
-using "./ParserStorage.cod" ExprPayload {
+using "./syntax/ParserStorage.cod" AstSlot { Occupied };
+using "./syntax/ParserStorage.cod" ExprPayload {
     NameReference, IntegerLiteral, BooleanLiteral, TextLiteral, ArgumentItem,
     Parenthesized, ArithmeticExpression, ComparisonExpression, Conditional, BlockSyntax, BlockItem, ReturnVoid,
     LocalBinding, Transfer, DiscardedExpression, RangeHeader, RangeLoop, Conjunction, Disjunction,

@@ -69,7 +69,7 @@ using "./ParserStorage.cod" SyntaxRole {
     InitializerRole, BlockItemRole, ExpressionRole, ReferenceGroupEntryRole, ArgumentOperandRole,
     ConditionRole, CaseGuardRole
 };
-using "./SourceStorage.cod" { SourceBytes, Token };
+using "./../SourceStorage.cod" { SourceBytes, Token };
 
 enum BlockItemMode:UInt8 { OrdinaryBlockItem, ConstructorInitializerItem, CaseBodyItem, DirectCaseArmItem, }
 

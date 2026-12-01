@@ -45,8 +45,8 @@ using "./ParserStorage.cod" {
     ResourceNature, ResourceNature { OrdinaryResource, VariableResource, ProcedureResource }
 };
 using "./ParserStorage.cod" { PublicView, PublicView { DefaultPublic, CompletePublic } };
-using "./SourceStorage.cod" SourceBytes;
-using "./SourceAccess.cod" { len as source_len, same_bytes };
+using "./../SourceStorage.cod" SourceBytes;
+using "./../SourceAccess.cod" { len as source_len, same_bytes };
 
 func expected_module_path() -> UInt8 { return 22:UInt8; }
 func expected_module_separator() -> UInt8 { return 25:UInt8; }

@@ -1,4 +1,4 @@
-using "./ParserStorage.cod" { no_node, FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal } };
+using "./syntax/ParserStorage.cod" { no_node, FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal } };
 using "./NameResolution.cod" { native_scalar, record_type };
 using "./ModuleExportStorage.cod" {
     InterfaceRow,

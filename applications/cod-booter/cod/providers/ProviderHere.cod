@@ -12,7 +12,7 @@ using "./ProviderCalls.cod" {
 };
 using "./ProviderTargetLayout.cod" ABITypeLayouts;
 using "./ProviderViews.cod" { write_provider_view };
-using "./../ParserStorage.cod" no_node;
+using "./../syntax/ParserStorage.cod" no_node;
 
 proc emit_here_name(name:const String in N, ending:const String in E) -> void where {const owner N, const owner E} {
     emit("cod_native_");

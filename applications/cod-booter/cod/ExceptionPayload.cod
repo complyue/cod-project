@@ -1,6 +1,6 @@
 using "./SourceStorage.cod" SourceBytes;
 using "./SourceAccess.cod" same_bytes;
-using "./ParserStorage.cod" {
+using "./syntax/ParserStorage.cod" {
     ExprNodes, no_node, syntax_first, syntax_past, ungrouped, name_syntax,
         NameSyntax { OrdinaryName },
     DeclarationSites, inspect_declaration, DeclarationSyntax { NominalRecord },

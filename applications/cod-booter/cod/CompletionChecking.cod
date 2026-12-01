@@ -1,25 +1,25 @@
-using "./ParserStorage.cod" { AstRow, region_holder_access, RegionHolderAccess { NotRegionHolder } };
-using "./ParserStorage.cod" AssignmentSyntax { AugmentedPlaceTransfer };
-using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
-using "./ParserStorage.cod" ExprPayload {
+using "./syntax/ParserStorage.cod" { AstRow, region_holder_access, RegionHolderAccess { NotRegionHolder } };
+using "./syntax/ParserStorage.cod" AssignmentSyntax { AugmentedPlaceTransfer };
+using "./syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
+using "./syntax/ParserStorage.cod" ExprPayload {
     DiscardedExpression, CheckedTypeAssertion, PredicateAssertion, RaisePending, RaiseValue, NamedThrow, BindSymbolEffect,
         CaseFallthrough, CaseFailure
 };
-using "./ParserStorage.cod" ExprPayload {
+using "./syntax/ParserStorage.cod" ExprPayload {
     ArrayLength, IndexSelection, NameReference, IntegerLiteral, BooleanLiteral, ComparisonExpression,
     ReturningCondition, Conditional, Disjunction, Conjunction, Parenthesized, FieldSelection, EmptyCall,
     CaseExpression, CaseArm, ConstructorCasePattern, ReferenceCasePattern, CaseValueReceiver, BlockSyntax, BlockItem, ReturnValue,
     Call, ArgumentItem, RangeHeader, RangeLoop, LocalBinding, ArithmeticExpression,
 };
 using "./NameResolution.cod" { builtin_u8, builtin_u64, builtin_bool };
-using "./ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary };
-using "./ParserStorage.cod" ArithmeticOperation { Addition };
-using "./ParserStorage.cod" ComparisonRelation { Equal };
-using "./ParserStorage.cod" InvocationSyntax { OrdinaryInvocation, EffectfulInvocation };
-using "./ParserStorage.cod" DeferSyntax { DeferCall, DeferBody };
-using "./ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, ExceptionLocal };
-using "./ParserStorage.cod" NameSyntax { OrdinaryName };
-using "./ParserStorage.cod" CompletionSyntax { ReturnCompletion, BreakCompletion };
+using "./syntax/ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary };
+using "./syntax/ParserStorage.cod" ArithmeticOperation { Addition };
+using "./syntax/ParserStorage.cod" ComparisonRelation { Equal };
+using "./syntax/ParserStorage.cod" InvocationSyntax { OrdinaryInvocation, EffectfulInvocation };
+using "./syntax/ParserStorage.cod" DeferSyntax { DeferCall, DeferBody };
+using "./syntax/ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, ExceptionLocal };
+using "./syntax/ParserStorage.cod" NameSyntax { OrdinaryName };
+using "./syntax/ParserStorage.cod" CompletionSyntax { ReturnCompletion, BreakCompletion };
 using "./DeclarationDemand.cod" { DeclarationDemands, needs_body_check };
 using "./ExceptionTypes.cod" ExceptionType;
 using "./ExceptionConstructionFacts.cod" {
@@ -32,13 +32,13 @@ using "./NativeDeclarations.cod" SuppliedView {
 using "./NativeDeclarations.cod" { has_prepared_native_loans, has_object_native_call, prepared_synchronous_group,
     SuppliedView { BoundHandleLoan, PreparedObjectAcquisition, ObjectHandleSymbolInstallation } };
 using "./NativeDeclarations.cod" { SuppliedViews, read_acquisition_failure, source_literal_kind, array_reader_result_kind, checked_literal_call };
-using "./ParserStorage.cod" {
+using "./syntax/ParserStorage.cod" {
     HandleConstructionSites, inspect_handle_construction,
     HandleConstructionSyntax { OwnHandleMake, BorrowHandleMake },
     BoundHandleSites, inspect_handle_binding,
     HandleBindingSyntax { OwnHandleBinding, BorrowHandleBinding },
 };
-using "./ParserStorage.cod" {
+using "./syntax/ParserStorage.cod" {
     ExprNodes, len as syntax_len, no_node,
     is_function,
     checked_ref_argument,
@@ -54,28 +54,28 @@ using "./ParserStorage.cod" {
     inspect_local_binding, LocalBindingSites, inspect_invocation, DirectCallSites, inspect_field_selection, FieldSelectionSites,
     published_syntax_id, completion_syntax, completion_operand, name_syntax, ungrouped,
 };
-using "./ParserStorage.cod" GuardClauseSyntax { HandlerClause, CleanupClause };
-using "./ParserStorage.cod" SequenceSyntax {
+using "./syntax/ParserStorage.cod" GuardClauseSyntax { HandlerClause, CleanupClause };
+using "./syntax/ParserStorage.cod" SequenceSyntax {
     ClauseSequence, BlockSequence, ModuleSequence, ArgumentSequence
 };
-using "./ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CEntry, InvalidCallable };
-using "./ParserStorage.cod" native_installation_input;
-using "./ParserStorage.cod" { HereSites, HereSyntax { HereReady }, inspect_here_invocation, inspect_here_actual };
-using "./ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause, ValueResultClause };
-using "./ParserStorage.cod" {
+using "./syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CEntry, InvalidCallable };
+using "./syntax/ParserStorage.cod" native_installation_input;
+using "./syntax/ParserStorage.cod" { HereSites, HereSyntax { HereReady }, inspect_here_invocation, inspect_here_actual };
+using "./syntax/ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause, ValueResultClause };
+using "./syntax/ParserStorage.cod" {
     RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction
 };
-using "./ParserStorage.cod" LogicalSyntax { LogicalNot, LogicalAnd, LogicalOr, InvalidLogical };
-using "./ParserStorage.cod" RhsEvaluation { ConditionalRhs, SkipsRhs, TakesRhs };
-using "./ParserStorage.cod" ConstructionSyntax {
+using "./syntax/ParserStorage.cod" LogicalSyntax { LogicalNot, LogicalAnd, LogicalOr, InvalidLogical };
+using "./syntax/ParserStorage.cod" RhsEvaluation { ConditionalRhs, SkipsRhs, TakesRhs };
+using "./syntax/ParserStorage.cod" ConstructionSyntax {
     StorageReservation, PositionalConstruction, BracedConstruction
 };
-using "./ParserStorage.cod" AssignmentSyntax {
+using "./syntax/ParserStorage.cod" AssignmentSyntax {
     PlaceTransfer, PlaceRebind, FieldTransfer, FieldRebind
 };
-using "./ParserStorage.cod" GroupSyntax { ParenthesizedExpression };
-using "./ParserStorage.cod" LiteralRange { EmptyLiteralRange, NonemptyLiteralRange, DynamicRange };
-using "./ParserInput.cod" ParseResult;
+using "./syntax/ParserStorage.cod" GroupSyntax { ParenthesizedExpression };
+using "./syntax/ParserStorage.cod" LiteralRange { EmptyLiteralRange, NonemptyLiteralRange, DynamicRange };
+using "./syntax/ParserInput.cod" ParseResult;
 using "./NameResolution.cod" {
     NameBindings, NameWork, enclosing_callable, exception_binding, procedure_symbol_binding,
 };

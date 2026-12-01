@@ -1,6 +1,6 @@
 using "./providers" ABIStorageRows;
 using "./ObjectRecordLayouts.cod" c_record_layout;
-using "./ParserStorage.cod" no_node;
+using "./syntax/ParserStorage.cod" no_node;
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./ModuleExportStorage.cod" {
     InterfaceRow,

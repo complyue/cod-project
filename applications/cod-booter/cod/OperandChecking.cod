@@ -1,6 +1,6 @@
 using "./ModuleExportStorage.cod" ExportRow;
 using "std:exceptions" OutOfMemoryError;
-using "./ParserStorage.cod" HandleBindingSyntax { OwnHandleBinding, BorrowHandleBinding };
+using "./syntax/ParserStorage.cod" HandleBindingSyntax { OwnHandleBinding, BorrowHandleBinding };
 using "./GenericBodyChecking.cod" {
     complete_generic_field_body, plan_generic_field_body, GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
     GenericBodyOperations, GenericBodyOperation { NoGenericOperation },
@@ -24,56 +24,56 @@ using "./NativeDeclarations.cod" {
 };
 using "./NameResolution.cod" direct_source_using;
 using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter, ProductWriter, AggregateWriter, ParserWriter, ArrayInspector, WorkspaceWriter };
-using "./ParserStorage.cod" AssignmentSyntax { AugmentedPlaceTransfer };
-using "./ParserStorage.cod" { AstRow, region_holder_access,
+using "./syntax/ParserStorage.cod" AssignmentSyntax { AugmentedPlaceTransfer };
+using "./syntax/ParserStorage.cod" { AstRow, region_holder_access,
     RegionHolderAccess { NotRegionHolder, ReadonlyRegionHolder, WritableRegionHolder } };
-using "./ParserStorage.cod" OwnerConstraintSyntax {
+using "./syntax/ParserStorage.cod" OwnerConstraintSyntax {
     NotOwnerConstraint, ReadonlyOwnerConstraint, WritableOwnerConstraint
 };
-using "./ParserStorage.cod" FormalSyntax { OrdinaryFormal };
-using "./ParserStorage.cod" BindingSyntax { TypedBinding, InvalidBindingSyntax };
-using "./ParserStorage.cod" FormalMode {
+using "./syntax/ParserStorage.cod" FormalSyntax { OrdinaryFormal };
+using "./syntax/ParserStorage.cod" BindingSyntax { TypedBinding, InvalidBindingSyntax };
+using "./syntax/ParserStorage.cod" FormalMode {
     ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal, PlaceFormal, InitializingPlaceFormal,
 };
-using "./ParserStorage.cod" SignatureSyntax {
+using "./syntax/ParserStorage.cod" SignatureSyntax {
     SignatureHead, ScopedProcedureHead, ValueResultClause, BorrowedResultClause, OwningRegionResultClause, ThrowsSignatureClause
 };
-using "./ParserStorage.cod" DeclarationSyntax { NominalRecord, EnumTypeDeclaration };
-using "./ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary, InvalidBinary };
-using "./ParserStorage.cod" ArithmeticOperation { Addition };
-using "./ParserStorage.cod" ComparisonRelation { Equal, Unequal };
-using "./ParserStorage.cod" InvocationSyntax { OrdinaryInvocation, EffectfulInvocation };
-using "./ParserStorage.cod" TextLiteralSyntax { InteriorNulLiteral };
-using "./ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CEntry };
-using "./ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal };
-using "./ParserStorage.cod" TextLiteralSyntax { NulFreeLiteral };
-using "./ParserStorage.cod" { DirectInvocationSyntax { DirectInvocationReady }, HereSites,
+using "./syntax/ParserStorage.cod" DeclarationSyntax { NominalRecord, EnumTypeDeclaration };
+using "./syntax/ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary, InvalidBinary };
+using "./syntax/ParserStorage.cod" ArithmeticOperation { Addition };
+using "./syntax/ParserStorage.cod" ComparisonRelation { Equal, Unequal };
+using "./syntax/ParserStorage.cod" InvocationSyntax { OrdinaryInvocation, EffectfulInvocation };
+using "./syntax/ParserStorage.cod" TextLiteralSyntax { InteriorNulLiteral };
+using "./syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CEntry };
+using "./syntax/ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal };
+using "./syntax/ParserStorage.cod" TextLiteralSyntax { NulFreeLiteral };
+using "./syntax/ParserStorage.cod" { DirectInvocationSyntax { DirectInvocationReady }, HereSites,
     inspect_here_invocation, inspect_here_actual, NamedArgumentSites, inspect_named_argument, NodeId,
     HereSyntax { HereReady }, ExprPayload { HereInvocation, HereSupply, NamedArgument, ContinueValue, ContinueVoid } };
 using "./SourceStorage.cod" SourceBytes;
-using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
-using "./ParserStorage.cod" ExprPayload {
+using "./syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
+using "./syntax/ParserStorage.cod" ExprPayload {
     IntegerLiteral, TypedIntegerLiteral, NameReference, Call, EmptyCall, ReturnValue, ReturnVoid, RangeHeader, RangeLoop, Parenthesized,
     BooleanLiteral, TextLiteral, NullLiteral, DiscardedExpression, BreakValue, BreakVoid, CaseFallthrough,
     CaseFailure, RaiseValue, RaisePending, NamedThrow, ArrayLength, PredicateAssertion, ReturningCondition,
     ScopedProcedureDefinition, BindSymbolEffect, BlockItem,
 };
-using "./ParserStorage.cod" NodeLink { NoLink, LinkTo };
-using "./ParserStorage.cod" CallableSyntax { InvalidCallable };
-using "./ParserStorage.cod" DeferSyntax { InvalidDefer, DeferCall };
-using "./ParserStorage.cod" InvocationSyntax { InvalidCallSyntax };
-using "./ParserStorage.cod" GuardClauseSyntax { HandlerClause, CleanupClause, InvalidGuardClause };
-using "./ParserStorage.cod" CasePatternSyntax {
+using "./syntax/ParserStorage.cod" NodeLink { NoLink, LinkTo };
+using "./syntax/ParserStorage.cod" CallableSyntax { InvalidCallable };
+using "./syntax/ParserStorage.cod" DeferSyntax { InvalidDefer, DeferCall };
+using "./syntax/ParserStorage.cod" InvocationSyntax { InvalidCallSyntax };
+using "./syntax/ParserStorage.cod" GuardClauseSyntax { HandlerClause, CleanupClause, InvalidGuardClause };
+using "./syntax/ParserStorage.cod" CasePatternSyntax {
     AnyCaseTarget, NullCaseTarget, FalseCaseTarget, TrueCaseTarget, NamedCaseMember, ConstructorCaseTarget, ReferenceCaseTarget
 };
-using "./ParserStorage.cod" SequenceSyntax {
+using "./syntax/ParserStorage.cod" SequenceSyntax {
     ModuleSequence, ClauseSequence, EnumSequence, InvalidSequence
 };
-using "./ParserStorage.cod" {
+using "./syntax/ParserStorage.cod" {
     ProtectedSites, inspect_protected, CatchSites, inspect_catch_binding, HandlerSites, inspect_handler,
     GuardClauseSites, inspect_guard_clause, CaseArmSites, CasePatternSyntax, inspect_case_arm, case_pattern, inspect_reference_case, completion_operand,
 };
-using "./ParserStorage.cod" {
+using "./syntax/ParserStorage.cod" {
     ExprNodes, published_syntax_id, len as syntax_len, no_node,
     is_function,
     inspect_assignment, AssignmentSites, ConstructionSites, inspect_construction,
@@ -94,22 +94,22 @@ using "./ParserStorage.cod" {
     BoundHandleSites, inspect_handle_binding,
     SumArmSites, inspect_sum_arm,
 };
-using "./ParserStorage.cod" DeferSyntax { DeferBody };
-using "./ParserStorage.cod" LogicalSyntax { LogicalNot, LogicalAnd, LogicalOr, InvalidLogical };
-using "./ParserStorage.cod" RhsEvaluation { ConditionalRhs, TakesRhs };
-using "./ParserStorage.cod" BooleanSyntax { LiteralTrue, LiteralFalse, OtherBooleanSyntax };
-using "./ParserStorage.cod" ConstructionSyntax {
+using "./syntax/ParserStorage.cod" DeferSyntax { DeferBody };
+using "./syntax/ParserStorage.cod" LogicalSyntax { LogicalNot, LogicalAnd, LogicalOr, InvalidLogical };
+using "./syntax/ParserStorage.cod" RhsEvaluation { ConditionalRhs, TakesRhs };
+using "./syntax/ParserStorage.cod" BooleanSyntax { LiteralTrue, LiteralFalse, OtherBooleanSyntax };
+using "./syntax/ParserStorage.cod" ConstructionSyntax {
     StorageReservation, PositionalConstruction, BracedConstruction, InvalidConstruction
 };
-using "./ParserStorage.cod" SequenceSyntax { ArgumentSequence, BlockSequence, FormalSequence, ProcedureTypeSequence };
-using "./ParserStorage.cod" GroupSyntax { ParenthesizedExpression };
-using "./ParserStorage.cod" AssignmentSyntax {
+using "./syntax/ParserStorage.cod" SequenceSyntax { ArgumentSequence, BlockSequence, FormalSequence, ProcedureTypeSequence };
+using "./syntax/ParserStorage.cod" GroupSyntax { ParenthesizedExpression };
+using "./syntax/ParserStorage.cod" AssignmentSyntax {
     PlaceTransfer, PlaceRebind, FieldTransfer, FieldRebind, InvalidAssignment
 };
-using "./ParserStorage.cod" NameSyntax { OrdinaryName };
-using "./ParserStorage.cod" name_syntax;
-using "./ParserStorage.cod" LiteralRange { EmptyLiteralRange, NonemptyLiteralRange, InvalidRange, DynamicRange };
-using "./ParserInput.cod" ParseResult;
+using "./syntax/ParserStorage.cod" NameSyntax { OrdinaryName };
+using "./syntax/ParserStorage.cod" name_syntax;
+using "./syntax/ParserStorage.cod" LiteralRange { EmptyLiteralRange, NonemptyLiteralRange, InvalidRange, DynamicRange };
+using "./syntax/ParserInput.cod" ParseResult;
 using "./NameResolution.cod" { c_operation, c_handle_type, handle_binding };
 using "./NameResolution.cod" {
     NameBindings, NameWork, enclosing_callable, builtin_u64, builtin_u32, builtin_i64,
@@ -139,7 +139,7 @@ using "./ModuleExportStorage.cod" ArrayReadCompletion {
 };
 using "./ModuleIndex.cod" { Visits, contains_checked_interface, contains_checked_object_function };
 using "./ModuleExportStorage.cod" { array_length_family_interface, source_text_family_interface, text_writer_family_interface };
-using "./ParserStorage.cod" { completion_syntax, CompletionSyntax { ReturnCompletion, ContinueCompletion } };
+using "./syntax/ParserStorage.cod" { completion_syntax, CompletionSyntax { ReturnCompletion, ContinueCompletion } };
 using "./ExceptionTypes.cod" { ExceptionType, resolve_exception_type };
 using "./DeclarationDemand.cod" { DeclarationDemands, needs_body_check, needs_signature_check };
 using "./NativeDeclarations.cod" SuppliedView { ObjectHandleSymbolRead, ObjectHandleSymbolInstallation };
@@ -189,8 +189,8 @@ using "./NativeDeclarations.cod" SuppliedView {
     CheckedScalarFunctionCall, CheckedScalarPredicateCall, SourceLoanProcedureCall,
     CheckedWriterCall, CheckedParserWriterCall, CheckedWorkspaceWriterCall, CheckedSumWriterCall, CheckedArrayCall, CheckedArrayReaderCall, ImportedProductWriter, CheckedImportedArraySlotCall
 };
-using "./ParserStorage.cod" FormalMode { HandleFormal, ReferenceSlotFormal };
-using "./ParserStorage.cod" FormalSyntax { HereFormalSyntax };
+using "./syntax/ParserStorage.cod" FormalMode { HandleFormal, ReferenceSlotFormal };
+using "./syntax/ParserStorage.cod" FormalSyntax { HereFormalSyntax };
 
 export enum OwnerRequirement:UInt8 {
     NoOwnerRequirement = 0, OwnerPlacement = 1, ManagedAllocator = 2, LexicalAllocator = 3,

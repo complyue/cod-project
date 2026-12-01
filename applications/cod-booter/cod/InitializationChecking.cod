@@ -1,4 +1,4 @@
-using "./ParserStorage.cod" no_node;
+using "./syntax/ParserStorage.cod" no_node;
 using "./NativeCommands.cod" {
     NativeCommands, NativePlan, initialization_access, local_binding_fact,
     word_constant, copy_word, branch_equal, write_flow_flag, branch_on_flow_flag,

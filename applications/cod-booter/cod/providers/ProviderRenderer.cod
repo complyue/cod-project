@@ -20,7 +20,7 @@ using "./ProviderCalls.cod" {
     native_argument_array, write_provider_call_views, write_provider_callable
 };
 using "./ProviderHere.cod" write_provider_here;
-using "./../ParserStorage.cod" no_node;
+using "./../syntax/ParserStorage.cod" no_node;
 
 data ProviderTypeUse { seen:bool, borrowed:bool, }
 array ProviderTypeUses[UInt64]:ProviderTypeUse;

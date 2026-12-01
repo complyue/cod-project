@@ -13,7 +13,7 @@ using "./ProviderTypeNames.cod" {
 };
 using "./ProviderTargetLayout.cod" ABITypeLayouts;
 using "./ProviderViews.cod" { write_provider_view, emit_provider_scalar_type };
-using "./../ParserStorage.cod" no_node;
+using "./../syntax/ParserStorage.cod" no_node;
 
 enum ArgumentABI:UInt8 { CallInput, ImplementationInput, EntryInput, EntryBodyInput, }
 
