@@ -250,7 +250,7 @@ ForInvoice<Consumer> ≡ Consumer<Invoice>
 
 ## 10. 将 BUI 和 Bokeh 的 WebGL 绘制能力移植到 CoD
 
-以 BokehJS WebGL 的可见效果为绘图目标。BUI.cod 可以调整或替换原 BUI 的绘制操作，纯 CoD 的 Bokeh.cod 可按 CoD 的 DCG 组织数据与交互。`series` 表示一列，`ColumnarDataSource` 按名提供列并描述它们对应的数据行。普通 CoD 列和 `julia.cod` 数组实现同一个 `series`。[预研与接口边界](../design/BUIAndBokehPortability.md#shared-series-and-columnar-data-sources)
+以 BokehJS WebGL 的可见效果为绘图目标。BUI.cod 可以调整或替换原 BUI 的绘制操作，纯 CoD 的 Bokeh.cod 可按 CoD 的 DCG 组织数据与交互。`series` 是 CoD 通用 container interface 中的 abstract type，不是绘图包专属协议；`ColumnarDataSource` 则是绘图层按名提供列并描述它们对应数据行的抽象。普通 CoD collections 和 `julia.cod` 数组/视图在满足语义时显式实现同一个 `series`。CoD builtin array 仍只有一维，Matrix/Tensor 留给 `julia.cod`。[预研与接口边界](../design/BUIAndBokehPortability.md#shared-series-and-columnar-data-sources)
 
 两张图可以共享同一列，各自在自己的 `own region` 中物化所需的 GPU 数组。用步长为 2 的 Julia 行视图画两张图，选中值 21，再关闭左图。左图的 GPU 数组随图释放，右图仍能重绘，原矩阵仍能读出 21。半透明折线接头的对照用于检验视觉效果，具体混合算法由实现选择。[两图用例与资源归属](../design/BUIAndBokehPortability.md#a-julia-view-used-by-two-figures)
 
