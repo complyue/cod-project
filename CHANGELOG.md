@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01 — Retain graph spellings and enforce compiler capacity limits
+
+<a id="k-booter-retained-graph-text-20261201"></a>
+**K-BOOTER-RETAINED-GRAPH-TEXT-20261201.** [The booter](https://github.com/complyue/cod-project/commit/8ae359751cf673d015e41db2de464331676066a9) uses one `StringTable` for canonical paths, package roots, retained interface names, and exact quoted literals. Separate revision-relative source sites survive retention, and the LLVM call borrows the graph text until construction returns. The three commands accept the [hard limits](applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options) from the [confirmed graph contract](#h-booter-graph-capacity-20261201). The launcher adds two `UInt64` arguments to each of its three private generated entries.
+
+The default specialized seed builds the full booter. The seed-built and self-built executables check the unchanged compiler source, emit the seed's provider pair byte for byte, and reproduce the full object at SHA-256 `44ace383b1bef7afe666c2f096e64e1f0e80c981798331eb373f27bf2f432452`. Both link a canonical alias at the entry cap and retain prior artifacts on graph exhaustion, a failed insertion or a failed child open. Two spellings of U+0000 require two entries and decode to the same byte. UTF-8 package ambiguity retains both claims, a UTF-8 enum origin is escaped byte by byte in the C pair, and a linked child reports the exact canonical throw location and renamed exception after its source files are removed. Three self-built fixture runs stayed within the existing memory budgets. The remaining visit and publication backing slots still need grouping with their counts under `GraphRoot`.
+
 ## 2026-12-01 — Nested exit handlers delegate one level outward
 
 <a id="h-exit-predecessor-20261201"></a>
