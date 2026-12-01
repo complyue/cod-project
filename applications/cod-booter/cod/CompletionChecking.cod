@@ -1802,6 +1802,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
     val text_slice <- false;
     val text_bounds <- false;
     val deferred_checks <- false;
+    val delayed_calls <- false;
     val definition <- no_node();
     val reader_result <- 0:UInt8;
     for (at in 0:UInt64 .. tree.used) {
@@ -1850,20 +1851,27 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
                     }
                 }
             }
+        };
+        if (!delayed_calls && facts[at].call_definition != no_node() &&
+            recovery_body_available(recovery, at) && can_continue(sites, at) &&
+            (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8)) {
+            (delayed_calls <- true):void
         }
     };
     if (deferred_checks && !recovery_deferred_inputs(nodes, facts, sites, demand, recovery, state,
         tree.used, tree.revision)) return true;
-    return check_escaping_failure_paths(nodes, names, links, facts, sites, views, demand, text, recovery, report,
-        tree.used, tree.revision, missing_return_identity(), false) &&
-        check_escaping_failure_paths(nodes, names, links, facts, sites, views, demand, text, recovery, report, tree.used,
-            tree.revision, unexpected_case_identity(), false) &&
-        (!(builder_append || text_slice) || check_escaping_failure_paths(nodes, names, links, facts, sites, views, demand, text, recovery, report,
-            tree.used, tree.revision, out_of_memory_identity(), false)) &&
-        (!text_bounds || check_escaping_failure_paths(nodes, names, links, facts, sites, views, demand, text, recovery, report,
-            tree.used, tree.revision, index_out_of_bounds_identity(), false)) &&
-        (!text_slice || check_escaping_failure_paths(nodes, names, links, facts, sites, views, demand, text, recovery, report,
-            tree.used, tree.revision, type_assertion_failed_identity(), false)) &&
+    # Only a delayed local use consumes the non-slot escaping summaries.
+    return (!delayed_calls || (check_escaping_failure_paths(
+        nodes, names, links, facts, sites, views, demand, text, recovery, report, tree.used, tree.revision,
+        missing_return_identity(), false) &&
+        check_escaping_failure_paths(nodes, names, links, facts, sites, views, demand, text, recovery, report,
+            tree.used, tree.revision, unexpected_case_identity(), false) &&
+        (!(builder_append || text_slice) || check_escaping_failure_paths(nodes, names, links, facts, sites, views, demand,
+            text, recovery, report, tree.used, tree.revision, out_of_memory_identity(), false)) &&
+        (!text_bounds || check_escaping_failure_paths(nodes, names, links, facts, sites, views, demand, text,
+            recovery, report, tree.used, tree.revision, index_out_of_bounds_identity(), false)) &&
+        (!text_slice || check_escaping_failure_paths(nodes, names, links, facts, sites, views, demand, text,
+            recovery, report, tree.used, tree.revision, type_assertion_failed_identity(), false)))) &&
         (!slot_bodies || (mark_slot_summary_dependencies(nodes, facts, demand, sites,
             tree.used, tree.revision, report) &&
             check_escaping_failure_paths(nodes, names, links, facts, sites, views, demand, text, recovery, report,
