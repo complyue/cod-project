@@ -1,10 +1,10 @@
 # Design authority and value lineage
 
-Registry revision: 1426 · Audit date: 2026-11-30 (America/Los_Angeles)
+Registry revision: 1427 · Audit date: 2026-12-01 (America/Los_Angeles)
 
 ## Design authority
 
-At r1424 [D-07](#d-07) records H-605's permission for multiple nominal abstract parents, without adding concrete storage inheritance. [D-30](#d-30) records H-606's `Series` abstract type as part of the general container-interface plan; it is not a builtin collection. Julia arrays/views may conform, while Matrix and Tensor remain library-defined. [Decisions](../CHANGELOG.md#h-multiple-abstract-parents-20261201) · [Series plan](../CHANGELOG.md#h-series-container-interface-20261201)
+At r1427 [D-07](#d-07) records H-605's permission for multiple nominal abstract parents, without adding concrete storage inheritance. [D-30](#d-30) records H-606's `series` abstract type as part of the general container-interface plan; it is not a builtin collection. Julia arrays/views may conform, while Matrix and Tensor remain library-defined. [Decisions](../CHANGELOG.md#h-multiple-abstract-parents-20261201) · [Series plan](../CHANGELOG.md#h-series-container-interface-20261201)
 
 At r1426 [D-BUI-BOKEH-RESEARCH](#d-bui-bokeh-research) r2 and [D-JULIA-PKG-RESEARCH](#d-julia-pkg-research) r9 share the same nominal column abstraction. The [project user's clarification](../CHANGELOG.md#h-plot-series-and-gpu-regions-20261130) sets the visual target and per-figure GPU owner, revises P-802/P-803 and adds P-804 for Julia array conformance. The [r1 commission](../CHANGELOG.md#h-bui-bokeh-research-20261130) and Julia's numerical workloads continue in their respective scopes.
 
