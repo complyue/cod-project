@@ -7,6 +7,8 @@
 
 The linked object path catches one aggregate after the last action, retains the body separately from the FIFO, and preserves custody through rethrow. Ordinary failures from already admitted calls in that drain join the same FIFO. An older return can replace the body exception before publication. Allocation refusal releases every unpublished holder before the caller catches `OutOfMemoryError`. A terminal arithmetic fault still drains the pending actions and releases the discarded members. Conditional bottom, a checked residual, a delayed call with an unrepresented drain, and a bodyless handler remain located rejections.
 
+The specialized seed builds [the complete change](https://github.com/complyue/cod-project/commit/e85b4a60fba6297393970c418ddb4fbbf508cdc2). Both generations check the full source and match the existing C provider pair. Their self-compiled object has SHA-256 `9fa427e9c807d3994a534e68d4983d7a6011b0797346c36ab10f36cdb917f103`. The dense and Lexer memory checks pass. Linked controls also exercise separate recursive activations and a failed registration operand whose checked exception is retained separately from the residual member.
+
 ## 2026-12-01 — Keep native handle disposal out of CoD replay
 
 <a id="k-seed-native-only-disposal-20261201"></a>
