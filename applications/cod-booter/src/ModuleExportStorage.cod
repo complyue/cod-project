@@ -162,7 +162,7 @@ export data InterfacePayload =
     RecipeTypeParameter { binder:UInt64, } |
     RecipeApplication { defining_module:UInt64, declaration:UInt64, arguments:UInt64, } |
     CheckedExceptionFields {} |
-    BrandedArrayIndex { defining_module:UInt64, declaration:UInt64, };
+    BrandedArrayIndex { defining_module:UInt64, declaration:UInt64, backing:UInt8, };
 
 # An interface header has value_kind zero and precedes its entries. A here
 # operation lists its supplier, then receivers. A record lists its fields.

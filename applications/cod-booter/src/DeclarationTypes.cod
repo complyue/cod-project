@@ -1256,13 +1256,14 @@ func stage_sum(nodes:const ExprNodes in N, names:const NameBindings in B, select
 
 func stage_array_interface(names:const NameBindings in B, selected:const SelectedExports in E,
                            rows:ModuleInterfaces in R, row:UInt64, defining_module:UInt64,
-                           declaration:UInt64, index:UInt64, element:UInt64)
+                           declaration:UInt64, index:UInt64, element:UInt64, backing:UInt8)
     where {const owner B, const owner E, owner R} {
     if (selected_brand_kind(names, selected, index) == numeric_brand_type()) {
         write_payload_row(rows, row, defining_module, declaration, array_type(), 0:UInt64, 0:UInt64, 0:UInt64,
             make BrandedArrayIndex {
                 defining_module <- type_module(names, selected, index, defining_module);
-                declaration <- type_identity(names, selected, index)
+                declaration <- type_identity(names, selected, index);
+                backing <- backing
             });
         (rows[row].array_index_kind <- numeric_brand_type()):void
     } else {
@@ -1326,7 +1327,7 @@ export func publish_type_interfaces(nodes:const ExprNodes in N, names:const Name
         if (shape == ArrayTypeDeclaration) {
             if (count >= intrinsic (len)(interfaces)) return no_node();
             stage_array_interface(names, selected, interfaces, count, defining_module, at,
-                declaration.index_type, declaration.value_type);
+                declaration.index_type, declaration.value_type, work[declaration.index_type].scalar_backing);
             (count <- count + 1:UInt64):void
         };
     };

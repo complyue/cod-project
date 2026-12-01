@@ -7259,9 +7259,13 @@ func check_bound_name(names:const NameBindings in B, links:const NameWork in L,
         if (binding == here_receiver_binding() && names[at].declaration < intrinsic (len)(views)) {
             case views[names[at].declaration] of {
                 (SuppliedArrayView { val module <- type_module, val identity <- type_identity,
-                                     val role <- owner_role, val readonly <- readonly, }) -> {
+                                     val role <- owner_role, val readonly <- readonly,
+                                     val index_module <-, val index_identity <-, val index_backing <-, }) -> {
                     set_fact(facts, at, source_array_loan(), borrowed_ref(), role, identity, 0:UInt8);
                     facts[at].identity_module <- module;
+                    facts[at].array_index_module <- index_module;
+                    facts[at].array_index_identity <- index_identity;
+                    facts[at].array_index_backing <- index_backing;
                     (facts[at].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 }):void
                 };
                 (OrdinaryHereReceiver { val kind <-, }) -> {
@@ -7273,10 +7277,14 @@ func check_bound_name(names:const NameBindings in B, links:const NameWork in L,
                 ImportedHereArrayReceiver {
                     val call <-, val module <- type_module, val identity <- type_identity, val element_kind <-,
                     val c_record_module <-, val c_record_identity <-,
+                    val index_module <-, val index_identity <-, val index_backing <-,
                 } -> {
                     if (call >= at || facts[call].here_owner == no_node()) return unproved_owner();
                     set_fact(facts, at, source_array_loan(), borrowed_ref(), facts[call].here_owner, identity, 0:UInt8);
                     facts[at].identity_module <- module;
+                    facts[at].array_index_module <- index_module;
+                    facts[at].array_index_identity <- index_identity;
+                    facts[at].array_index_backing <- index_backing;
                     facts[at].target_readonly <- 1:UInt8;
                     facts[at].array_scalar <- declared_scalar(element_kind);
                     if (c_record_identity != no_node()) {

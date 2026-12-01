@@ -428,7 +428,8 @@ func array_shape(nodes:const ExprNodes in N, names:const NameBindings in B, sele
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
     };
     if (inspect_declaration(nodes, revision, used, form, declaration) != ArrayTypeDeclaration ||
-        names[declaration.index_type].kind != builtin_u64()) return 0:UInt8;
+        (names[declaration.index_type].kind != builtin_u64() &&
+         selected_brand_kind(names, selected, declaration.index_type) != numeric_brand_type())) return 0:UInt8;
     val element <- declaration.value_type;
     if (numeric_native(names[element].kind)) return readonly_numeric_array();
     val record <- names[element].declaration;
@@ -1545,6 +1546,7 @@ export data SuppliedView =
     PreparedGenericConstruction { owner_site:UInt64, member:UInt64, null_fields:UInt64, } |
     BoundGenericCall { header:UInt64, past:UInt64, arguments:UInt64, } |
     SuppliedArrayView { type_module:UInt64, type_identity:UInt64, owner_role:UInt64, body:UInt64, readonly:bool,
+        index_module:UInt64, index_identity:UInt64, index_backing:UInt8,
         } |
     HereFormalContract { first_parameter:UInt64, result_kind:UInt8, result_module:UInt64,
         result_identity:UInt64, ordinary:bool, owner_role:UInt64, } |
@@ -1555,6 +1557,7 @@ export data SuppliedView =
     ImportedHereArrayReceiver {
         call:UInt64, type_module:UInt64, type_identity:UInt64, element_kind:UInt8,
         c_record_module:UInt64, c_record_identity:UInt64,
+        index_module:UInt64, index_identity:UInt64, index_backing:UInt8,
     } |
     ImportedHereCall { header:UInt64, supplier:UInt64, actual_owner:UInt64, } |
     OrdinaryHereCall { definition:UInt64, first_ordinary:UInt64, owner_role:UInt64, } |
@@ -1972,6 +1975,30 @@ func describe_slot_array(nodes:const ExprNodes in N, names:const NameBindings in
     return (element.kind)
 }
 
+func read_published_array_index(rows:const ModuleInterfaces in I, published:UInt64, array:UInt64,
+    index:ArrayIndexDomain in D) -> bool where {const owner I, owner D} {
+    if (array >= published || rows[array].interface_kind != array_type() || rows[array].entry_count != 0:UInt64)
+        return false;
+    if (rows[array].array_index_kind == builtin_u64()) {
+        index.defining_module <- 0:UInt64;
+        index.identity <- no_node();
+        (index.backing <- builtin_u64()):void;
+        return true
+    };
+    if (rows[array].array_index_kind != numeric_brand_type()) return false;
+    return case rows[array].payload of {
+        BrandedArrayIndex { val module <- defining_module, val brand <- declaration, val backing <-, } -> {
+            if (module == 0:UInt64 || brand == no_node() ||
+                (backing != builtin_u8() && backing != builtin_u32() && backing != builtin_u64())) return false;
+            index.defining_module <- module;
+            index.identity <- brand;
+            (index.backing <- backing):void;
+            return true
+        };
+        _ -> false
+    }
+}
+
 func describe_branded_array(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, contracts:const ModuleInterfaces in C, published:UInt64,
     work:const NameWork in W, aggregate:const AggregateFacts in A, marker:UInt64, used:UInt64, revision:UInt64,
@@ -1981,8 +2008,6 @@ func describe_branded_array(nodes:const ExprNodes in N, names:const NameBindings
     val bound <- names[marker].declaration;
     val module <- 0:UInt64;
     val declaration <- bound;
-    val index_module <- 0:UInt64;
-    val index_identity <- no_node();
     ref element = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     if (names[marker].kind == array_type()) {
         ref sites = make DeclarationSites {
@@ -1992,8 +2017,10 @@ func describe_branded_array(nodes:const ExprNodes in N, names:const NameBindings
         if (inspect_declaration(nodes, revision, used, declaration, sites) != ArrayTypeDeclaration ||
             selected_brand_kind(names, selected, sites.index_type) != numeric_brand_type() ||
             !describe_type(nodes, names, selected, sites.value_type, 0:UInt64, revision, used, element)) return 0:UInt8;
-        index_module <- type_module(names, selected, sites.index_type, 0:UInt64);
-        (index_identity <- type_identity(names, selected, sites.index_type)):void
+        index.defining_module <- type_module(names, selected, sites.index_type, 0:UInt64);
+        index.identity <- type_identity(names, selected, sites.index_type);
+        (index.backing <- brand_backing(work, contracts, published, numeric_brand_type(),
+            index.defining_module, index.identity)):void
     } else {
         if (names[marker].kind != ordinary_selection() || bound >= used ||
             selected[bound].kind != array_export()) return 0:UInt8;
@@ -2001,21 +2028,13 @@ func describe_branded_array(nodes:const ExprNodes in N, names:const NameBindings
         declaration <- selected[bound].identity;
         if (module == 0:UInt64) return 0:UInt8;
         val head <- find_interface(contracts, published, module, declaration);
-        if (head == no_node() || contracts[head].interface_kind != array_type() ||
-            contracts[head].entry_count != 0:UInt64 ||
-            contracts[head].array_index_kind != numeric_brand_type()) return 0:UInt8;
-        case contracts[head].payload of {
-            BrandedArrayIndex { val origin <- defining_module, val brand <- declaration, } -> {
-                index_module <- origin;
-                (index_identity <- brand):void
-            };
-            _ -> { return 0:UInt8 }
-        };
+        if (head == no_node() || contracts[head].array_index_kind != numeric_brand_type() ||
+            !read_published_array_index(contracts, published, head, index)) return 0:UInt8;
         element.kind <- contracts[head].element_kind;
         element.defining_module <- contracts[head].type_module;
         (element.identity <- contracts[head].type_identity):void
     };
-    val backing <- brand_backing(work, contracts, published, numeric_brand_type(), index_module, index_identity);
+    val backing <- index.backing;
     if (backing != builtin_u8() && backing != builtin_u32() && backing != builtin_u64()) return 0:UInt8;
     val kind <- element.kind;
     if (kind != builtin_u8() && kind != builtin_u64() && kind != builtin_bool()) {
@@ -2032,9 +2051,6 @@ func describe_branded_array(nodes:const ExprNodes in N, names:const NameBindings
     };
     proof.type_module <- module;
     proof.type_identity <- declaration;
-    index.defining_module <- index_module;
-    index.identity <- index_identity;
-    index.backing <- backing;
     return kind
 }
 
@@ -4349,13 +4365,13 @@ func prepare_here_contract(nodes:const ExprNodes in N, names:const NameBindings 
 }
 
 func remember_supplied_view(views:SuppliedViews in V, receiver:UInt64,
-    parameter:const ModuleInterfaceRow in P,
-                            actual_owner:UInt64, body:UInt64)
-    -> void where {owner V, const owner P} {
+    parameter:const ModuleInterfaceRow in P, index:const ArrayIndexDomain in I,
+    actual_owner:UInt64, body:UInt64) -> void where {owner V, const owner P, const owner I} {
     if (parameter.value_kind != array_type()) return;
     views[receiver] <- make SuppliedArrayView {
         type_module <- parameter.type_module; type_identity <- parameter.type_identity;
         owner_role <- actual_owner; body <- body; readonly <- parameter.target_readonly != 0:UInt8;
+        index_module <- index.defining_module; index_identity <- index.identity; index_backing <- index.backing
     };
     return;
 }
@@ -4437,6 +4453,7 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
         result_identity <- 0:UInt64; ordinary <- false; owner_role <- no_node()
     };
     val offers <- 0:UInt64;
+    ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
     for (unused in 0:UInt64 .. intrinsic (len)(nodes)) {
         if (expected == no_node() || receiver == no_node()) {
             if (expected == receiver) {
@@ -4473,7 +4490,20 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
             };
             views[receiver] <- make OrdinaryHereArrayReceiver { offer <- expected; call <- sites.call };
             (offers <- offers + 1:UInt64):void
-        } else { remember_supplied_view(views, receiver, parameter, loan.owner, sites.body) };
+        } else {
+            index.defining_module <- 0:UInt64;
+            index.identity <- no_node();
+            index.backing <- 0:UInt8;
+            case views[expected] of {
+                ArraySlotFormal { val module <- index_module, val identity <- index_identity, val backing <- index_backing, } -> {
+                    index.defining_module <- module;
+                    index.identity <- identity;
+                    (index.backing <- backing):void
+                };
+                _ -> {}
+            };
+            remember_supplied_view(views, receiver, parameter, index, loan.owner, sites.body)
+        };
         expected <- work[expected].next;
         receiver <- work[receiver].next;
     };
@@ -4530,6 +4560,7 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
     val identity <- no_node();
     val array <- no_node();
     val record <- no_node();
+    ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
     for (row in head + 2:UInt64 .. head + 1:UInt64 + contracts[head].entry_count) {
         if (receiver == no_node()) { reject_declaration(report, supplied, mismatched_here_receivers()); return; } else {};
         if (contracts[row].value_kind != array_type() ||
@@ -4538,15 +4569,21 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
             return
         };
         if (!check_here_receiver(nodes, names, selected, receiver, contracts[row], loan.owner, used, revision, report)) return;
+        module <- contracts[row].type_module;
+        identity <- contracts[row].type_identity;
+        array <- find_interface(contracts, published, module, identity);
+        index.defining_module <- 0:UInt64;
+        index.identity <- no_node();
+        index.backing <- 0:UInt8;
+        if ((emit_object || (array < published && contracts[array].array_index_kind == numeric_brand_type())) &&
+            !read_published_array_index(contracts, published, array, index)) {
+            reject_declaration(report, supplied, unproved_imported_here_signature());
+            return
+        };
         if (emit_object) {
-            module <- contracts[row].type_module;
-            identity <- contracts[row].type_identity;
-            array <- find_interface(contracts, published, module, identity);
-            if (array == no_node() || contracts[array].interface_kind != array_type() ||
-                contracts[array].array_index_kind != builtin_u64() ||
-                (contracts[array].element_kind != builtin_u8() && contracts[array].element_kind != record_type()) ||
+            if ((contracts[array].element_kind != builtin_u8() && contracts[array].element_kind != record_type()) ||
                 contracts[row].target_readonly == 0:UInt8 ||
-                (native && !object_native_here_offer(contracts, published, module, identity))) {
+                (native && !object_native_here_offer(contracts, published, array))) {
                 reject_declaration(report, supplied, unproved_imported_here_signature());
                 return
             };
@@ -4560,9 +4597,10 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
                 call <- sites.call; type_module <- module; type_identity <- identity;
                 element_kind <- contracts[array].element_kind;
                 c_record_module <- if (record == no_node()) { 0:UInt64 } else { (contracts[record].defining_module) };
-                c_record_identity <- if (record == no_node()) { no_node() } else { (contracts[record].declaration) }
+                c_record_identity <- if (record == no_node()) { no_node() } else { (contracts[record].declaration) };
+                index_module <- index.defining_module; index_identity <- index.identity; index_backing <- index.backing
             }):void
-        } else { remember_supplied_view(views, receiver, contracts[row], loan.owner, sites.body) };
+        } else { remember_supplied_view(views, receiver, contracts[row], index, loan.owner, sites.body) };
         receiver <- work[receiver].next;
     };
     if (receiver != no_node()) { reject_declaration(report, supplied, mismatched_here_receivers()); return; } else {};
@@ -7581,11 +7619,7 @@ func object_native_here_width(nodes:const ExprNodes in N, names:const NameBindin
 
 # Foreign views retain the provider's data base. A record has either its
 # declared C layout or an already compatible full-width word layout.
-func object_native_here_offer(types:const ModuleInterfaces in I, count:UInt64,
-    module:UInt64, identity:UInt64) -> bool where {const owner I} {
-    val array <- find_interface(types, count, module, identity);
-    if (array == no_node() || types[array].interface_kind != array_type() ||
-        types[array].array_index_kind != builtin_u64()) return false;
+func object_native_here_offer(types:const ModuleInterfaces in I, count:UInt64, array:UInt64) -> bool where {const owner I} {
     if (types[array].element_kind == builtin_u8()) return true;
     if (types[array].element_kind != record_type()) return false;
     val record <- find_interface(types, count, types[array].type_module, types[array].type_identity);
@@ -7603,6 +7637,13 @@ func object_native_here_offer(types:const ModuleInterfaces in I, count:UInt64,
             return false
     };
     return true
+}
+
+func object_native_forwarded_offer(types:const ModuleInterfaces in I, count:UInt64,
+    module:UInt64, identity:UInt64) -> bool where {const owner I} {
+    val array <- find_interface(types, count, module, identity);
+    ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
+    return read_published_array_index(types, count, array, index) && object_native_here_offer(types, count, array)
 }
 
 export func prepare_object_native_calls(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -7671,8 +7712,8 @@ export func prepare_object_native_calls(nodes:const ExprNodes in N, names:const 
                         origin <- local_types[row].type_module;
                         identity <- local_types[row].type_identity;
                         if (local_types[row].value_kind != array_type() || local_types[row].target_readonly == 0:UInt8 ||
-                            !(if (origin == module) { object_native_here_offer(local_types, local_count, origin, identity) }
-                              else { object_native_here_offer(interfaces, prefix, origin, identity) })) {
+                            !(if (origin == module) { object_native_forwarded_offer(local_types, local_count, origin, identity) }
+                              else { object_native_forwarded_offer(interfaces, prefix, origin, identity) })) {
                             reject_declaration(report, at, invalid_native_callback());
                             return false
                         }
