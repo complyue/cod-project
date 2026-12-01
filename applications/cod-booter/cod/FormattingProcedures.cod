@@ -14,19 +14,18 @@ using "./NameResolution.cod" {
     NameBindings, NameWork, callable_binding, ordinary_selection, builtin_u64, builtin_string, builtin_void, enclosing_callable,
 };
 using "./ModuleExports.cod" { SelectedExports, text_slice_export, text_byte_export, text_size_export };
-using "./DeclarationTypes.cod" { type_module, type_identity };
 using "./NativeDeclarations.cod" {
-    SuppliedViews, SuppliedView { NoSuppliedView, PreparedFormattingMethod, CompletedFormattingMethod, ObjectTextRelay, CheckedObjectTextRelay },
-    SourceTextMethodSites, unary_text_method, TextReceiverSite, bind_text_receiver, complete_text_receiver,
+    SuppliedViews, SuppliedView { NoSuppliedView, PreparedFormattingMethod, CompletedFormattingMethod, ObjectTextRelay, CheckedObjectTextRelay, BoundTextInvocation, BoundReferenceSymbol, CheckedTextWriterMethod },
+    SourceTextMethodSites, unary_text_method, TextReceiverSite, bind_text_receiver,
     prepared_formatting_method, prepared_text_writer,
 };
-using "./ModuleExportStorage.cod" InterfacePayload { CheckedTextReceiver, NoInterfacePayload };
+using "./ModuleExportStorage.cod" { ScopedRoutineExits, ScopedRoutineExit, InterfacePayload { CheckedTextReceiver, NoInterfacePayload } };
 using "./OperandChecking.cod" { OperandFacts, void_result, scalar_u64 };
 using "./CompletionChecking.cod" { CompletionSites, skipped_operand, possible_failure, invocation_reached };
 using "./DeclarationDemand.cod" DeclarationDemands;
 
 data FormatPlan {
-    marker:UInt64, body:UInt64, signature:UInt64, head:UInt64, operation:UInt64, receiver:UInt64, writer:UInt64,
+    marker:UInt64, body:UInt64, signature:UInt64, head:UInt64, operation:UInt64, receiver:UInt64, writer:UInt64, first:UInt64,
     first_use:UInt64, next_use:UInt64, caller:UInt64,
     missing:bool, numeric:bool, text:bool, terminal:bool,
 }
@@ -34,7 +33,7 @@ array FormatPlans[UInt64]:FormatPlan;
 array FormatFlags[UInt64]:bool;
 array MethodOrder[UInt64]:UInt64;
 
-func format_expression(nodes:const ExprNodes in N, at:UInt64, executable:bool) -> bool where {const owner N} {
+func format_expression(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             NameReference -> true;
@@ -49,13 +48,13 @@ func format_expression(nodes:const ExprNodes in N, at:UInt64, executable:bool) -
             BlockSyntax -> true;
             BlockItem -> true;
             ReturnVoid -> true;
-            LocalBinding -> executable;
-            Transfer -> executable;
-            DiscardedExpression -> executable;
-            RangeHeader -> executable;
-            RangeLoop -> executable;
-            Conjunction -> executable;
-            Disjunction -> executable;
+            LocalBinding -> true;
+            Transfer -> true;
+            DiscardedExpression -> true;
+            RangeHeader -> true;
+            RangeLoop -> true;
+            Conjunction -> true;
+            Disjunction -> true;
             _ -> false
         };
         _ -> false
@@ -75,7 +74,7 @@ func complete_format_family(work:const NameWork in W, plans:const FormatPlans in
 
 # A singleton helper can use the ordinary fixed object signature. Only
 # unary methods contribute public formatter rows.
-func object_format_helper(nodes:const ExprNodes in N, names:const NameBindings in B,
+func fixed_format_helper(nodes:const ExprNodes in N, names:const NameBindings in B,
     at:UInt64, used:UInt64, revision:UInt64, sites:SourceTextMethodSites in S) -> bool
     where {const owner N, const owner B, owner S} {
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
@@ -94,10 +93,10 @@ func object_format_helper(nodes:const ExprNodes in N, names:const NameBindings i
 
 func collect_format_plans(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W, views:const SuppliedViews in V,
-    plans:FormatPlans in P, used:UInt64, revision:UInt64, executable:bool) -> void
+    plans:FormatPlans in P, used:UInt64, revision:UInt64) -> void
     where {const owner N, const owner B, const owner E, const owner W, const owner V, owner P} {
     ref sites = make SourceTextMethodSites { formal <- no_node(); body <- no_node(); signature <- no_node() };
-    ref bound = make TextReceiverSite { operation <- no_node(); receiver <- no_node(); writer <- no_node() };
+    ref bound = make TextReceiverSite { operation <- no_node(); receiver <- no_node(); writer <- no_node(); first <- no_node() };
     val head <- no_node();
     val marker <- no_node();
     for (at in 0:UInt64 .. used) {
@@ -112,8 +111,8 @@ func collect_format_plans(nodes:const ExprNodes in N, names:const NameBindings i
                     };
                     NoSuppliedView -> {
                         marker <- unary_text_method(nodes, names, work, at, used, revision, sites);
-                        if (marker < used || (executable && head == at && work[at].next_method == no_node() &&
-                            object_format_helper(nodes, names, at, used, revision, sites))) {
+                        if (marker < used || (head == at && work[at].next_method == no_node() &&
+                            fixed_format_helper(nodes, names, at, used, revision, sites))) {
                             plans[at].marker <- marker;
                             plans[at].body <- sites.body;
                             plans[at].signature <- sites.signature;
@@ -126,6 +125,7 @@ func collect_format_plans(nodes:const ExprNodes in N, names:const NameBindings i
                                     plans[at].operation <- bound.operation;
                                     plans[at].receiver <- bound.receiver;
                                     plans[at].writer <- bound.writer;
+                                    plans[at].first <- bound.first;
                                     (plans[head].terminal <- true):void
                                 }
                             }
@@ -157,13 +157,13 @@ func collect_format_plans(nodes:const ExprNodes in N, names:const NameBindings i
                     (plans[target].first_use <- at):void
                 } else {
                     if (names[call.callee].kind != ordinary_selection() || target >= used ||
-                        (selected[target:AstRow].kind != text_slice_export() && !(executable &&
-                         (selected[target:AstRow].kind == text_size_export() || selected[target:AstRow].kind == text_byte_export())))) {
+                        (selected[target:AstRow].kind != text_slice_export() &&
+                         selected[target:AstRow].kind != text_size_export() && selected[target:AstRow].kind != text_byte_export())) {
                         (plans[head].missing <- true):void
                     }
                 }
             } else {
-                if (work[at].type_selection != ConstantNumericAssertion && !format_expression(nodes, at, executable)) {
+                if (work[at].type_selection != ConstantNumericAssertion && !format_expression(nodes, at)) {
                     (plans[head].missing <- true):void
                 }
             }
@@ -218,14 +218,27 @@ export func prepare_formatting_procedures(nodes:const ExprNodes in N, names:cons
     if (used > 9223372036854775807:UInt64 || !has_format_writer(views, used)) return no_node();
     ref plans = make FormatPlans(used, make FormatPlan {
         marker <- no_node(); body <- no_node(); signature <- no_node(); head <- no_node(); operation <- no_node(); receiver <- no_node();
-        writer <- no_node(); first_use <- no_node(); next_use <- no_node(); caller <- no_node();
+        writer <- no_node(); first <- no_node(); first_use <- no_node(); next_use <- no_node(); caller <- no_node();
         missing <- false; numeric <- false; text <- false; terminal <- false
     });
-    collect_format_plans(nodes, names, selected, work, views, plans, used, revision, executable);
+    collect_format_plans(nodes, names, selected, work, views, plans, used, revision);
     ref missing = make FormatFlags(used, false);
     ref writes = make FormatFlags(used, false);
     close_format_plans(plans, missing, true, used);
     close_format_plans(plans, writes, false, used);
+    if (!executable) {
+        val first <- no_node();
+        for (at in 0:UInt64 .. used) {
+            if (plans[at].first != no_node()) {
+                views[plans[at].operation] <- make BoundTextInvocation {
+                    receiver <- plans[at].receiver; writer <- plans[at].writer; first <- plans[at].first
+                };
+                if (first == no_node()) { (first <- plans[at].operation):void }
+            }
+        };
+        if (first < used) { prepare_known_formatters(plans, views, missing, writes, used) };
+        return first
+    };
     for (at in 0:UInt64 .. used) {
         if (plans[at].head == at && plans[at].numeric && plans[at].text && !missing[at] && writes[at]) {
             prepare_known_formatters(plans, views, missing, writes, used);
@@ -244,8 +257,7 @@ func prepare_known_formatters(plans:const FormatPlans in P, views:SuppliedViews 
         if (head < used && !missing[head] && writes[head] &&
             (case views[at] of { NoSuppliedView -> true; _ -> false })) {
             (views[at] <- make PreparedFormattingMethod {
-                marker <- plans[at].marker; operation <- plans[at].operation;
-                receiver <- plans[at].receiver; writer <- plans[at].writer
+                marker <- plans[at].marker; operation <- plans[at].operation; receiver <- plans[at].receiver
             }):void
         }
     };
@@ -261,13 +273,14 @@ array FormatBodies[UInt64]:FormatBody;
 data FormatCall { method:UInt64, family:UInt64, next:UInt64, }
 array FormatCalls[UInt64]:FormatCall;
 
-func collect_format_bodies(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E, work:const NameWork in W,
+func collect_format_bodies(nodes:const ExprNodes in N, names:const NameBindings in B,
     views:const SuppliedViews in V, facts:const OperandFacts in F, sites:const CompletionSites in X,
     demand:const DeclarationDemands in D, bodies:FormatBodies in C, calls:FormatCalls in P,
     module:UInt64, used:UInt64, revision:UInt64) -> void
-    where {const owner N, const owner B, const owner E, const owner W, const owner V, const owner F, const owner X, const owner D,
+    where {const owner N, const owner B, const owner V, const owner F, const owner X, const owner D,
         owner C, owner P} {
     val executable <- intrinsic (len)(demand) == 0:UInt64;
+    val selected_writer <- no_node();
     for (method in 0:UInt64 .. used) {
         case views[method] of {
             CheckedObjectTextRelay {
@@ -283,14 +296,32 @@ func collect_format_bodies(nodes:const ExprNodes in N, names:const NameBindings 
                 };
                 (bodies[method].available <- true):void
             };
-            PreparedFormattingMethod { val marker <-, val operation <-, val receiver <-, val writer <-, } -> {
-                if (operation == no_node()) {
-                    (bodies[method].available <- (executable || demand[method].body) && facts[method].kind == void_result()):void
-                } else {
-                    complete_text_receiver(work, views, operation, receiver, writer,
-                        names[marker].kind == builtin_string(), type_module(names, selected, marker, 0:UInt64),
-                        type_identity(names, selected, marker), module, used, bodies[method].leaf);
-                    (bodies[method].available <- case bodies[method].leaf of { CheckedTextReceiver -> true; _ -> false }):void
+            PreparedFormattingMethod { val operation <-, val receiver <-, } -> {
+                if ((executable || demand[method].body) && facts[method].kind == void_result()) {
+                    if (operation == no_node()) {
+                        (bodies[method].available <- true):void
+                    } else {
+                        selected_writer <- facts[operation].call_definition;
+                        if (selected_writer < used) {
+                            case views[selected_writer] of {
+                                CheckedTextWriterMethod { val target_module <-, val target_identity <-, val out_of_memory <-, } ->
+                                    case views[receiver] of {
+                                        BoundReferenceSymbol { val symbol_module <-, val symbol_identity <-, } -> {
+                                            bodies[method].leaf <- make CheckedTextReceiver {
+                                                symbol_module <- if (symbol_module == 0:UInt64) { module } else { symbol_module };
+                                                symbol_identity <- symbol_identity;
+                                                receiver_module <- if (target_module == 0:UInt64) { module } else { target_module };
+                                                receiver_identity <- target_identity;
+                                                out_of_memory <- out_of_memory; invalid_slice <- false; numeric_fault <- false; bounds <- false
+                                            };
+                                            (bodies[method].available <- true):void
+                                        };
+                                        _ -> {}
+                                    };
+                                _ -> {}
+                            }
+                        }
+                    }
                 }
             };
             _ -> {}
@@ -303,7 +334,11 @@ func collect_format_bodies(nodes:const ExprNodes in N, names:const NameBindings 
         method <- if (executable) { enclosing_callable(nodes, names, names[at].scope) } else { (demand[at].scope) };
         if (method < used && method != at && bodies[method].available && (executable || demand[method].body) &&
             sites[at].event != skipped_operand() &&
-            (!executable || prepared_formatting_method(views, method))) {
+            (!executable || prepared_formatting_method(views, method)) &&
+            !(case views[method] of {
+                PreparedFormattingMethod { val operation <-, } -> operation == at;
+                _ -> false
+            })) {
             if (facts[at].text_intrinsic == text_slice_export() && sites[at].event == possible_failure()) {
                 bodies[method].out_of_memory <- true;
                 (bodies[method].invalid_slice <- true):void
@@ -347,7 +382,7 @@ func add_format_method(seen:FormatFlags in S, order:MethodOrder in O, method:UIn
 # Collect the union from immutable procedure records. Family-wide symbol
 # coverage and selected receiver/outcome closure use different call edges.
 func summarize_formatter(work:const NameWork in W, bodies:const FormatBodies in B,
-    calls:const FormatCalls in P, definition:UInt64, used:UInt64, all_members:bool,
+    calls:const FormatCalls in P, definition:UInt64, used:UInt64, all_members:bool, executable:bool,
     result:FormatOutcome in R) -> bool where {const owner W, const owner B, const owner P, owner R} {
     ref seen = make FormatFlags(used, false);
     ref families = make FormatFlags(if (all_members) { used } else { 0:UInt64 }, false);
@@ -360,14 +395,14 @@ func summarize_formatter(work:const NameWork in W, bodies:const FormatBodies in 
     val member <- no_node();
     for (step in 0:UInt64 .. used + used) {
         if (call == no_node()) {
-            if (pending == count) return result.symbol_identity != no_node();
+            if (pending == count) return !executable || result.symbol_identity != no_node();
             method <- order[pending];
             pending <- pending + 1:UInt64;
             if (!bodies[method].available) return false;
             case bodies[method].leaf of {
                 CheckedTextReceiver { val symbol_module <-, val symbol_identity <-, val receiver_module <-, val receiver_identity <-,
                     val out_of_memory <-, } -> {
-                    if (result.symbol_identity == no_node()) {
+                    if (executable && result.symbol_identity == no_node()) {
                         result.symbol_module <- symbol_module;
                         result.symbol_identity <- symbol_identity;
                         if (!all_members) {
@@ -375,9 +410,9 @@ func summarize_formatter(work:const NameWork in W, bodies:const FormatBodies in 
                             (result.receiver_identity <- receiver_identity):void
                         }
                     } else {
-                        if (result.symbol_module != symbol_module || result.symbol_identity != symbol_identity ||
+                        if (executable && (result.symbol_module != symbol_module || result.symbol_identity != symbol_identity ||
                             (!all_members && (result.receiver_module != receiver_module ||
-                                result.receiver_identity != receiver_identity))) return false
+                                result.receiver_identity != receiver_identity)))) return false
                     };
                     if (!all_members) { (result.out_of_memory <- result.out_of_memory || out_of_memory):void }
                 };
@@ -401,7 +436,7 @@ func summarize_formatter(work:const NameWork in W, bodies:const FormatBodies in 
             (call <- calls[call].next):void
         }
     };
-    return pending == count && call == no_node() && result.symbol_identity != no_node()
+    return pending == count && call == no_node() && (!executable || result.symbol_identity != no_node())
 }
 
 func enqueue_format_family(work:const NameWork in W, seen:FormatFlags in S, order:MethodOrder in O,
@@ -434,22 +469,36 @@ func has_prepared_formatter(views:const SuppliedViews in V, used:UInt64) -> bool
 }
 
 export func finish_formatting_procedures(nodes:const ExprNodes in N, names:const NameBindings in B,
-    selected:const SelectedExports in E, work:const NameWork in W, views:SuppliedViews in V,
+    work:const NameWork in W, views:SuppliedViews in V,
     facts:const OperandFacts in F, sites:const CompletionSites in X, demand:const DeclarationDemands in D,
-    module:UInt64, used:UInt64, revision:UInt64) -> void
-    where {const owner N, const owner B, const owner E, const owner W, owner V, const owner F, const owner X, const owner D} {
+    exits:ScopedRoutineExits in R, module:UInt64, used:UInt64, revision:UInt64) -> void
+    where {const owner N, const owner B, const owner W, owner V, const owner F, const owner X, const owner D, owner R} {
     if (!has_prepared_formatter(views, used)) return;
     ref bodies = make FormatBodies(used, make FormatBody {
         available <- false; leaf <- make NoInterfacePayload {}; first_call <- no_node();
         out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false
     });
     ref calls = make FormatCalls(used, make FormatCall { method <- no_node(); family <- no_node(); next <- no_node() });
-    collect_format_bodies(nodes, names, selected, work, views, facts, sites, demand, bodies, calls, module, used, revision);
-    ref availability = make FormatOutcome {
+    collect_format_bodies(nodes, names, views, facts, sites, demand, bodies, calls, module, used, revision);
+    ref outcome = make FormatOutcome {
         symbol_module <- no_node(); symbol_identity <- no_node(); receiver_module <- no_node(); receiver_identity <- no_node();
         out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false
     };
-    ref outcome = make FormatOutcome {
+    if (intrinsic (len)(demand) != 0:UInt64) {
+        for (method in 0:UInt64 .. used) {
+            if (bodies[method].available && prepared_formatting_method(views, method)) {
+                reset_format_outcome(outcome);
+                if (summarize_formatter(work, bodies, calls, method, used, false, false, outcome)) {
+                    (exits[method] <- make ScopedRoutineExit {
+                        available <- true; out_of_memory <- outcome.out_of_memory; invalid_slice <- outcome.invalid_slice;
+                        numeric_fault <- outcome.numeric_fault; bounds <- outcome.bounds
+                    }):void
+                }
+            }
+        };
+        return
+    };
+    ref availability = make FormatOutcome {
         symbol_module <- no_node(); symbol_identity <- no_node(); receiver_module <- no_node(); receiver_identity <- no_node();
         out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false
     };
@@ -458,8 +507,8 @@ export func finish_formatting_procedures(nodes:const ExprNodes in N, names:const
         if (bodies[method].available && prepared_formatting_method(views, method)) {
             reset_format_outcome(availability);
             reset_format_outcome(outcome);
-            if (summarize_formatter(work, bodies, calls, method, used, true, availability) &&
-                summarize_formatter(work, bodies, calls, method, used, false, outcome) &&
+            if (summarize_formatter(work, bodies, calls, method, used, true, true, availability) &&
+                summarize_formatter(work, bodies, calls, method, used, false, true, outcome) &&
                 availability.symbol_module == outcome.symbol_module && availability.symbol_identity == outcome.symbol_identity) {
                 formal_type <- case views[method] of {
                     PreparedFormattingMethod { val marker <-, } -> marker;

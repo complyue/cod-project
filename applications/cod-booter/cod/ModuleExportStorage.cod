@@ -123,10 +123,6 @@ export enum RecipeResultMode:UInt8 { ValueRecipe, ReferenceRecipe, PointerRecipe
 
 export data InterfacePayload =
     NoInterfacePayload {} |
-    DeferredTextReceiver {
-        operation:UInt64, receiver:UInt64, writer:UInt64,
-        symbol_module:UInt64, symbol_identity:UInt64, target_module:UInt64, target_identity:UInt64,
-    } |
     CheckedTextReceiver {
         symbol_module:UInt64, symbol_identity:UInt64, receiver_module:UInt64, receiver_identity:UInt64,
         out_of_memory:bool, invalid_slice:bool, numeric_fault:bool, bounds:bool,

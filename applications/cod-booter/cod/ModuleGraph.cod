@@ -1091,13 +1091,13 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         });
         finish_text_predicates(nodes, names, work, views, facts, sites, used, revision);
         finish_closed_source_functions(nodes, names, work, views, facts, demand, sites, cases, text_outcomes, interfaces, routine_exits, used, revision);
+        finish_text_writer_contracts(nodes, names, work, views, facts, sites, used, revision);
+        finish_formatting_procedures(nodes, names, work, views, facts, sites, demand, routine_exits, module, used, revision);
         if (!check_scoped_text_requirements(nodes, names, work, views, interfaces, facts, demand,
             sites, routine_exits, routines, module, result.frontend.tree.root, used, revision, interface_count, operands)) {
             binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node);
             return false
-        };
-        finish_text_writer_contracts(nodes, names, work, views, facts, sites, used, revision);
-        finish_formatting_procedures(nodes, names, selected, work, views, facts, sites, demand, module, used, revision)
+        }
     };
     val callee <- no_node();
     for (at in 0:UInt64 .. used) {
@@ -1606,7 +1606,10 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                 slot_body <- false; fixed_borrow <- false; text_call <- false; public_text_routine <- false;
                 requires_byte_completion <- false; signature <- false; body <- false
             });
-            finish_formatting_procedures(nodes, names, selected, work, views, facts, sites, demand,
+            ref formatter_exits = make ScopedRoutineExits(0:UInt64, make ScopedRoutineExit {
+                available <- false; out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false
+            });
+            finish_formatting_procedures(nodes, names, work, views, facts, sites, demand, formatter_exits,
                 progress[0:UInt64].identity, used, revision);
             for (at in 0:UInt64 .. used) {
                 if (prepared_formatting_method(views, at)) {

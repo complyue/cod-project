@@ -129,7 +129,7 @@ using "./ModuleExports.cod" {
 using "./ModuleExportStorage.cod" {
     enum_type, sum_type, constructor_type, ModuleExports, ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header,
     CallableUseProofs, matches_object_call, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, UnprovedAggregate },
-    FamilyMembership { FixedMethods }, ScopedRoutineContracts, InterfacePayload { DeferredTextReceiver, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedObjectCallExit, CheckedTextWriter },
+    FamilyMembership { FixedMethods }, ScopedRoutineContracts, InterfacePayload { CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedObjectCallExit, CheckedTextWriter },
     InterfaceCallableKind { NoCallableKind, CheckedFunction, CheckedProcedure },
     ExceptionSchema { CheckedExceptionSchema, UncheckedExceptionSchema },
 };
@@ -174,7 +174,7 @@ using "./NativeDeclarations.cod" { completed_niladic_source_kind, has_prepared_n
 using "./NativeDeclarations.cod" { prepared_workspace_loans, workspace_sum_output, published_array_field_record };
 using "./NativeDeclarations.cod" SuppliedView {
     PreparedArrayLengthMethod, ImportedArrayLengthCall, ImportedSourceTextCall, ImportedTextWriterCall, BoundReferenceSymbol, PreparedTextInstallation,
-    ObjectTextRelay, ObjectTextInvocation, ObjectTextInstallation,
+    ObjectTextRelay, BoundTextInvocation, ObjectTextInstallation,
     SuppliedArrayView, PreparedNativeLoanCall, PreparedNativeOperand, PreparedObjectAcquisition, BoundHandleLoan, NativeHereForward,
     OrdinaryHereBody, OrdinaryHereReceiver, OrdinaryHereCall, OrdinaryHereArgument, PreparedObjectNativeHere,
     OrdinaryHereArrayReceiver, ImportedHereCall, ImportedHereArrayReceiver,
@@ -3360,7 +3360,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
         return invalid_operand_tree();
     val text_writer <- prepared_text_writer(views, definition);
     val formatting <- prepared_formatting_method(views, definition);
-    if (source_only && formatting) {
+    if (source_only && formatting && links[definition].next_method != no_node()) {
         if (argument >= at || links[argument].next != no_node()) return wrong_argument_count();
         val format_input <- ordinary_argument_value(nodes, used, revision, argument);
         if (format_input >= argument || checked_ref_argument(nodes, argument)) return unsupported_value_family();
@@ -3369,8 +3369,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
         if (facts[format_input].kind == never_result()) {
             set_result(facts, at, never_result());
             return 0:UInt8
-        };
-        if (!prepared_formatting_method(views, caller)) return unproved_text_receiver()
+        }
     };
     if (text_writer) {
         if (!is_function(nodes, definition) && is_function(nodes, enclosing_callable(nodes, names, names[at].scope)))
@@ -3478,7 +3477,8 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             if (formal >= used) return invalid_operand_tree();
             (here_operand <- inspect_here_contract(views, formal, receipt)):void
         } else { (here_operand <- false):void };
-        if (!here_operand && (ordinary_here || checks_slot_call || checks_scoped_call || pending || facts[at].text_call)) {
+        if (!here_operand && (ordinary_here || checks_slot_call || checks_scoped_call || pending ||
+            facts[at].text_call || (source_only && formatting))) {
             if (!ordinary_here) { (input <- ordinary_argument_value(nodes, used, revision, argument)):void };
             if (input >= argument || argument >= at || formal >= used) return invalid_operand_tree();
             (can_enter <- can_enter && facts[input].kind != never_result()):void
@@ -8903,7 +8903,6 @@ func check_imported_source_text(nodes:const ExprNodes in N, names:const NameBind
             facts[at].text_method <- method;
             return 0:UInt8
         };
-        DeferredTextReceiver -> { return unproved_text_receiver() };
         _ -> {}
     };
     # A selected signature supplies neither ordinary completion nor the
@@ -9012,7 +9011,7 @@ export func collect_text_outcomes(interfaces:const ModuleInterfaces in I, facts:
 
 # Every candidate is a checked two-loan writer. The prepared piece must
 # identify one member without assuming a concrete target from the symbol type.
-func check_object_text_receiver(nodes:const ExprNodes in N, names:const NameBindings in B,
+func check_text_receiver(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, selected:const SelectedExports in E, interfaces:const ModuleInterfaces in I,
     facts:OperandFacts in F, views:const SuppliedViews in V, published:UInt64,
     receiver:UInt64, writer:UInt64, piece:UInt64, used:UInt64, revision:UInt64) -> UInt8
@@ -9122,7 +9121,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     if (at >= used) return invalid_operand_tree();
     if (links[at].type_selection == FoldedAssertionOperand) return 0:UInt8;
     val array_problem <- 0:UInt8;
-    val object_piece <- no_node();
+    val writer_piece <- no_node();
     if (at < intrinsic (len)(views)) {
         case views[at] of {
             ObjectHandleSymbolRead { val type_module <-, val type_identity <-, val owner_site <-, } -> {
@@ -9167,11 +9166,11 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     return check_imported_scoped_routine(nodes, names, selected, links, facts, cases, views, at, used, revision, family, source_only);
                 return check_imported_source_text(nodes, names, interfaces, facts, at, family, past, used, revision)
             };
-            ObjectTextInvocation { val receiver <-, val writer <-, val first <-, } -> {
-                object_piece <- ordinary_argument_value(nodes, used, revision, links[first].next);
-                if (object_piece >= at) return invalid_operand_tree();
-                array_problem <- check_object_text_receiver(nodes, names, links, selected, interfaces, facts, views,
-                    published, receiver, writer, object_piece, used, revision);
+            BoundTextInvocation { val receiver <-, val writer <-, val first <-, } -> {
+                writer_piece <- ordinary_argument_value(nodes, used, revision, links[first].next);
+                if (writer_piece >= at) return invalid_operand_tree();
+                array_problem <- check_text_receiver(nodes, names, links, selected, interfaces, facts, views,
+                    published, receiver, writer, writer_piece, used, revision);
                 if (array_problem != 0:UInt8) return array_problem
             };
             PreparedArrayConstruction {
