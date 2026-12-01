@@ -10337,11 +10337,9 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
     ref void_result_clause = make UInt64 { no_node() };
     for (offset in 0:UInt64 .. tree.used) {
         at <- tree.used - 1:UInt64 - offset;
-        if ((source_only || intrinsic (len)(cases) != 0:UInt64) && links[at].next < tree.used &&
+        if (links[at].next < tree.used &&
             inspect_sequence_entry(nodes, tree.revision, tree.used, at, entry) == BlockSequence) {
-            if (source_only || links[at].next != no_node()) {
-                (facts[entry.item].statement_operand <- true):void
-            };
+            facts[entry.item].statement_operand <- true;
             if (intrinsic (len)(cases) != 0:UInt64) {
                 discard_aggregate_statement(nodes, cases, facts, entry.item, tree.used, tree.revision)
             }
