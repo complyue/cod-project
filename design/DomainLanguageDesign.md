@@ -26,7 +26,7 @@ At r240 the [generic named-array decision](../CHANGELOG.md#h-generic-named-array
 
 At r239 the [comma-list decision](../CHANGELOG.md#h-comma-field-and-receive-lists-20261127) qualifies [field and receiver lists](#comma-separated-fields-and-receivers) under D-07/D-10/D-22, P-515–P-517 and P-570–P-572. The r238 type identities and prior constructor, label, transfer, scope and layout rules continue.
 
-At r238 the [type family decision](../CHANGELOG.md#h-type-families-and-static-mixin-params-20261127) names the identity introduced by a generic ADT declaration. The r237 member identity, canonical argument order, module selection and construction rules continue under D-07/D-15, P-18/P-208/P-229. [Static module parameters for mixin](ModuleWorlds.md#static-module-parameters-for-mixin) are the preferred future direction for type-level programming.
+At r238 the [type family decision](../CHANGELOG.md#h-type-families-and-static-mixin-params-20261127) names the identity introduced by a generic ADT declaration. The r237 member identity, canonical argument order, module selection and construction rules continue under D-07/D-15, P-18/P-208/P-229. [Static module parameters for mixin](TypeLevelProgramming.md#module-parameters-and-nominal-identity) are the preferred future direction for type-level programming.
 
 At r235 the [construction terminology](../CHANGELOG.md#h-make-by-ctor-and-init-20261127) applies to sum payloads under D-07-SUM-CONSTRUCTORS/P-601/P-602. Constructor-family selection and the r234 positional, labeled and fieldless forms are continued.
 
@@ -434,7 +434,7 @@ using "./second.cod" deque as OtherQueue
 
 `WorkQueue[UInt64]` names the original member from `first.cod` under a new spelling. `OtherQueue[UInt64]` belongs to an independently declared type family, so a parameter requiring `WorkQueue[UInt64]` cannot accept it on layout alone. If `second.cod` instead re-exports `deque` from `first.cod`, both applications have the same identity. The same rule applies recursively when an argument is itself an applied type. [Module-world identity and aliases](ModuleWorlds.md#identity-records-aliases-and-publication) · [Transparent type synonyms](JuliaPackagePortability.md#scalar-names-and-transparent-type-synonyms)
 
-For a sum, `Maybe[UInt64]` is a member type of `Maybe`. `Just` and `Nothing` are alternatives of that sum. Use *type-level function* for a computation on types. The proposal for such computations builds on [static module parameters for mixin](ModuleWorlds.md#static-module-parameters-for-mixin).
+For a sum, `Maybe[UInt64]` is a member type of `Maybe`. `Just` and `Nothing` are alternatives of that sum. Use *type-level function* for a computation on types. The proposal for such computations builds on [static module parameters for mixin](TypeLevelProgramming.md#module-parameters-and-nominal-identity).
 
 #### Brackets in generic type heads
 

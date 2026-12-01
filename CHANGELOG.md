@@ -1,5 +1,72 @@
 # Changelog
 
+## 2026-12-01 — Nested exit handlers delegate one level outward
+
+<a id="h-exit-predecessor-20261201"></a>
+**H-EXIT-PREDECESSOR-20261201.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the project user confirmed “是这个意思。 合入发布吧” for delegation one level outward. [D-15 r107](https://github.com/complyue/cod-project/blob/56560098bac88988469f892597b29039d591f581/design/ModuleWorlds.md#command-body-and-exit-handlers) left the nested target open. [R108](design/ModuleWorlds.md#command-body-and-exit-handlers) extends the single-replacement example: `behave @exit(-1)` enters the inner handler, its `perform @exit(ec)` enters the displaced audit handler, and the audit handler delegates to the host. Each receives the status once. [D-10 r298→299](design/SymbolicDynamicScope.md#captured-values-and-call-behavior) records the selection for the standard exit symbol within its replacement. Registry r1443→1444 continues P-452–P-454 and P-613/P-614.
+
+## 2026-12-01 — Exit delegation from a replacement handler
+
+<a id="h-exit-delegation-spelling-20261201"></a>
+**H-EXIT-DELEGATION-SPELLING-20261201.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) the project user clarified “replacement handler 最后 `perform @exit(...)` ，普通程序还是 `behave @exit(-1)`”. The [r106 example](https://github.com/complyue/cod-project/blob/08446fdd4aa4d0245fe349ce1130d2271ad2ed97/design/ModuleWorlds.md#command-body-and-exit-handlers) required the replacement author to reinstall the standard family. [D-15 r107](design/ModuleWorlds.md#command-body-and-exit-handlers) removes that step. With one replacement active over the host, the ordinary call enters the replacement once and its delegation delivers the requested status to the host. The D-24 bottom result and P-452–P-454 continue. Registry r1442→1443 records the nested-target question separately.
+
+## 2026-12-01 — Bottom results and replaceable command exit handlers
+
+<a id="h-bottom-result-and-exit-handler-20261201"></a>
+**H-BOTTOM-RESULT-AND-EXIT-HANDLER-20261201.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the project user proposed top-level command dispatch in `__main__.cod`, `proc @exit(ec:Int32) -> ⊥`, and the glyph as its source spelling. They confirmed “我觉得也允许 replacement handler 吧，干什么都行” under the no-normal-return contract and gave delegation as the ordinary case. The [startup clarification](codex://threads/01a23126-d406-7220-b276-eb7f34f9aa9e) identifies `postpon` as the pre-entry startup block. [D-24 r15](https://github.com/complyue/cod-project/blob/ff6f7940bac1bb356264b99b41a63364a9294a9c/design/CallableResultInference.md#completion-without-a-value) already distinguished abrupt paths from normal void completion. [R16](design/CallableResultInference.md#the-bottom-result) adds the explicit contract, including after cleanup. [D-15 r105→106](design/ModuleWorlds.md#command-body-and-exit-handlers) applies it to lexical and dynamically selected exit handlers. Acceptance distinguishes standard delegation, a replacement throwing to a harness and rejection of a normally returning replacement. Registry r1441→1442 continues P-358/P-632, P-452–P-454 and the glossary’s P-694/P-695. Host shutdown policy and the startup argument interface remain open.
+
+## 2026-12-01 — Private implementation under one namespace interface
+
+<a id="h-namespace-private-decomposition-20261201"></a>
+**H-NAMESPACE-PRIVATE-DECOMPOSITION-20261201.** In the [namespace discussion](codex://threads/01a23105-1b50-72f0-a453-6828b7ba6747), the project user clarified that an author can split substantial private code across nested source modules while keeping one caller-facing interface. [Namespace modules r5](https://github.com/complyue/cod-project/blob/6de509fde64ae66920c598cb8dfcfcb8ed8fa926/design/NamespaceModules.md) already granted the parent named relative access to private descendants. [Revision 6](design/NamespaceModules.md#one-public-operation-backed-by-private-modules) shows the parent selecting private rate calculations two directories deep and publishing only the quote. The [guide r30→31](docs/IdiomaticCoD.md#choose-the-public-interface-for-the-workflow) distinguishes that layout from choosing to publish several freight workflows. Registry r1440→1441 continues P-800/P-801 and P-694/P-695.
+
+## 2026-12-01 — Graph backing failure and visit publication
+
+<a id="k-graph-backing-and-visit-publication-20261201"></a>
+**K-GRAPH-BACKING-AND-VISIT-PUBLICATION-20261201.** The [PR #105 review](https://github.com/complyue/cod-project/pull/105) continues [module graph r103](https://github.com/complyue/cod-project/blob/cd26cf043e7017293245d8ee27abefa2d6ff6938/applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options) at r104 under P-680/P-681. The graph provider applies the existing [allocation failure categories](design/ExceptionControl.md#selected-direction) at acquisition and later placement. A failed in-budget activation preserves a live owner’s used offset. A failed initial root activation releases the newly acquired owner before propagation. A visit miss publishes its new canonical path and visit association after preparation succeeds. Registry r1439→1440. [Capacity and failure](applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options) · [Visit publication](applications/cod-booter/docs/ModuleGraph.md#module-index-and-visit-policy)
+
+## 2026-12-01 — Graph spellings and formatter source revisions
+
+<a id="h-graph-strings-and-formatter-source-20261201"></a>
+**H-GRAPH-STRINGS-AND-FORMATTER-SOURCE-20261201.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) the project user approved one graph-owned StringTable, retained quoted spellings, graph-local string and visit IDs, transient native path loans and direct unit-name borrowing. They specified that the future formatter emits canonical source from the parse result and “必然需要保留原始用户源码文本”, with parser alignment where practical and formatter support outside the booter. [Module graph r102→103](applications/cod-booter/docs/ModuleGraph.md#graph-owned-tables-and-retained-spellings) and [idiomatics r9→10](docs/IdiomaticsGuideline.md#canonical-code-style) cover the two lifetimes. Registry r1438→1439 continues P-680/P-681 and P-696/P-697/P-723. The [previous graph contract](https://github.com/complyue/cod-project/blob/ecf1fbf43fa1e299a985b7f58d07746a52be8ea7/applications/cod-booter/docs/ModuleGraph.md#module-index-and-visit-policy) used path handles and lexical backing slots. Acceptance includes canonical visit reuse, exact quoted bytes after source close, and formatting from the matching source after an edit.
+
+## 2026-12-01 — Booter graph and StringTable limits
+
+<a id="h-booter-graph-capacity-20261201"></a>
+**H-BOOTER-GRAPH-CAPACITY-20261201.** Following the [booter storage discussion](codex://threads/01a230b4-4e22-71e1-9539-789e8713fb8b), the project user chose `--graph-capacity N` and `--string-table-cap N` in the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), requested case-insensitive scaled integers and hard limits, and delegated suffix selection and provisional defaults for later tuning. [Module graph r101→102](applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options) follows the user’s clarification “字节单位用 G，个数单位用 B，说成 T了”. Graph bytes use binary K/M/G and entry counts use decimal K/M/B. The initial settings are 2 GiB and 1,000,000 entries. The user also directed “Reuse机制推后让 generic vector 去蹚路吧。” [Roadmap r59→60](applications/cod-booter/README.md#design-authority) assigns the first general Reuse workload accordingly. Registry r1437→1438 continues P-680/P-681 and P-643 for checked publication and typed backing. The [prior graph](https://github.com/complyue/cod-project/blob/0fa0633bbd66f00d5e2779c8f3315e1b473a33c1/applications/cod-booter/src/ObjectCompiler.cod) uses fixed per-command byte capacities. These are planned CLI changes.
+
+## 2026-12-01 — UTF-8 precondition for OS paths
+
+<a id="h-os-path-utf8-20261201"></a>
+**H-OS-PATH-UTF8-20261201.** In the [booter storage discussion](codex://threads/01a230b4-4e22-71e1-9539-789e8713fb8b), the project user specified “非utf-8认为是用户os运行环境配置失责造成的UB” and explicitly applied that rule to provider directories. [UTF-8 text r6→7](design/Utf8Strings.md#operating-system-paths) and [module graph r100→101](applications/cod-booter/docs/ModuleGraph.md#generating-and-publishing-the-provider-pair) supersede the [previous package, generated-name and provider output path cases](https://github.com/complyue/cod-project/blob/0fa0633bbd66f00d5e2779c8f3315e1b473a33c1/applications/cod-booter/docs/ModuleGraph.md). Acceptance now exercises exact non-ASCII UTF-8 spellings. Registry r1436→1437 continues P-674/P-675 and P-680/P-681 for text, owner, identity and publication. Memory backing, interning and ABI changes are separate decisions.
+
+## 2026-12-01 — Evaluate Conda-forge for CoD release dependencies
+
+<a id="h-codup-conda-forge-20261201"></a>
+**H-CODUP-CONDA-FORGE-20261201.** In the Intel Mac distribution discussion, the project user described Conda as “理想的二进制依赖数据源”, asked whether “其它平台的依赖二进制也可以考虑统一从 conda 获取”, and requested a planning PR. [Pipeline r19→20](applications/cod-booter/docs/CompilerPipeline.md#qualifying-prebuilt-dependencies) evaluates Conda-forge across platforms without selecting it exclusively or making it an installation dependency. [D-20-TARGET-TOOLCHAIN](design/DesignAuthorityRegistry.md#d-20-target-toolchain), P-754/P-755 continue the [previous distribution contract](https://github.com/complyue/cod-project/blob/2bed23a39b15079f43fb24a7328edb464f935228/applications/cod-booter/docs/CompilerPipeline.md#host-tools-and-target-sysroots): versioned host tools and matching target ABI inputs remain separate, and `cod` and `cfe` retain their command split. Registry r1435→1436. Actual suppliers and the first support matrix remain open.
+
+On a `MacPro6,1` running macOS 12.7.6, the probe checked the SHA-256 digests of 13 pinned Conda-forge inputs (69.4 MB compressed) and moved the extracted LLVM/Clang/LLD 23.1.6 tools to a new prefix. The drivers loaded only Apple or bundled libraries. The moved Clang and `ld64.lld` compiled and linked C, C++20, assembly and handwritten LLVM IR using Apple SDK 13.1 and bundled compiler-rt. The program exercised the C++ standard library, exception handling and a 128-bit division builtin, printed `provider=42`, and linked only Apple `libc++` and `libSystem`. No CoD installation, deployment-floor claim, seed SDK compatibility, or cross-target acceptance follows from this probe.
+
+## 2026-11-30 — Give type-level programming its own design document
+
+<a id="k-type-level-design-document-20261130"></a>
+**K-TYPE-LEVEL-DESIGN-DOCUMENT-20261130.** At the [project user’s request](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), [Type-level programming in CoD](design/TypeLevelProgramming.md) r1 collects the D-15 r104 design at `0e0f05d7e8bd4b20c0e22a97c8375947b0999f97:design/ModuleWorlds.md`. D-15 r105 and registry r1435 continue P-102/P-208 and the bootstrap scope. The engine’s DCG environment, receiving-module identity, agreed projection example and open equation rules retain their previous status.
+
+## 2026-11-30 — Use the ordinary module graph as the type evaluation environment
+
+<a id="h-type-eval-module-worlds-20261130"></a>
+**H-TYPE-EVAL-MODULE-WORLDS-20261130.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the project user specified “已经有普通模块检查分析形成的 DCG 作为 type level 运行环境，包括已处理的类型定义等” and “进一步修改演化各个普通模块世界，参与最终 fused world 形成”. [D-15 r103→104](design/ModuleWorlds.md#type-evaluation-engine) places the existing projection example in a receiving module. Under the selected mapping, using `'elem C'` with `C = deque[UInt64]` gives a field the existing type `UInt64`. P-102/P-208 and the [distinction between parsed forms and generated callables](#h-type-evaluation-callable-granularity-20261130) continue.
+
+## 2026-11-30 — Clarify callable granularity in type-level evaluation
+
+<a id="h-type-evaluation-callable-granularity-20261130"></a>
+**H-TYPE-EVALUATION-CALLABLE-GRANULARITY-20261130.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) clarified “here/functor 跟解析结果不是一对一关系”. [D-15 r102→103](design/ModuleWorlds.md#type-evaluation-engine) supersedes the per-expression reading of r102. One written `'elem C'` yields the appropriate element type for each supplied `C`. Callable generation, sharing and invocation counts remain open. P-102/P-208 continue for receiving context and type identity under the [service and engine decision](#h-domain-composition-type-evaluation-20261130).
+
+## 2026-11-30 — Define the service and callable boundaries for type evaluation
+
+<a id="h-domain-composition-type-evaluation-20261130"></a>
+**H-DOMAIN-COMPOSITION-TYPE-EVALUATION-20261130.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the project user specified “按需编译将领域模型组合起来的程序，再去执行” and “parse 好以后生成 here-callables 或者 functors， 由 type eval engine 这个 hlvm 执行”. [D-00 §§1/5.2/12](design/RegionalSemanticPlatformCharter.md#52-阶段不是进程的唯一全局属性) clarifies the [prior service example](https://github.com/complyue/cod-project/blob/2bf05112845790e5350ba06f2b4688154a8e5029/design/RegionalSemanticPlatformCharter.md#52-阶段不是进程的唯一全局属性). For [D-15 r101→102](design/ModuleWorlds.md#type-evaluation-engine), parsing `'elem deque[UInt64]'` supplies syntax and evaluation yields `UInt64` under the selected mapping. P-102/P-208 and charter §§5.1/5.4 continue for receiving interpretation, nominal identity and trusted acceptance. This qualifies the production design. The seed and booter retain their existing scope.
+
 ## 2026-12-01 — Intern canonical paths in the compiler graph
 
 <a id="k-booter-canonical-paths-20261201"></a>

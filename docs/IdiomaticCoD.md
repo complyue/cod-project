@@ -13,6 +13,8 @@ dependencies are identified where needed. For a compact reference to the source 
 
 ## Design authority
 
+Guide revision 31 continues [D-DOC-IDIOMATICS](../design/DesignAuthorityRegistry.md#d-doc-idiomatics), P-694/P-695. The [namespace examples](#choose-the-public-interface-for-the-workflow) distinguish splitting private source from publishing an additional interface. [Design clarification](../CHANGELOG.md#h-namespace-private-decomposition-20261201)
+
 Guide revision 30 applies the [library namespace convention](../design/NamespaceModules.md#booter-cutover) to the ASCII scanner example. It keeps revision 29’s single-file namespace and worked module tree. The author chooses the module's public names and may publish one definition under several names. The guide continues [D-DOC-IDIOMATICS](../design/DesignAuthorityRegistry.md#d-doc-idiomatics), P-694/P-695. [Authoring guideline](IdiomaticsGuideline.md) · [Namespace decision](../CHANGELOG.md#h-namespace-private-selection-20261130) · [Shared glossary](CoDGlossary.md#general-context)
 
 ## Contents
@@ -1362,9 +1364,13 @@ default export func fits_pallet(cartons:UInt64) -> bool {
 
 `using "cartons"` brings `fits_pallet` into scope. This module is complete as written.
 
-A freight library that also handles standalone filings and origin audits has a reason to
-split its source. Booking calls the filing workflow. Filing calls the origin assessment.
-An auditor can start at that same assessment.
+When a private calculation grows, its parent `__modu__.cod` can select a helper directly
+with `using "./tariff/zones/bands.cod" zone_charge`. The library can still publish just one
+operation, as in the [parcel quote example](../design/NamespaceModules.md#one-public-operation-backed-by-private-modules).
+
+A freight library may also serve callers who book shipments, prepare standalone filings or
+audit their origin. Booking calls the filing workflow. Filing calls the origin assessment.
+The author can publish those workflows so a broker or auditor can start at the one they need.
 
 ```text
 freight/

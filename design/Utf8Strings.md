@@ -1,10 +1,12 @@
 # UTF-8 strings and C string arguments
 
-Design revision 6 · 2026-11-23 · Qualified for UTF-8 text, owner-bound ADT fields and the first synchronous native argument profile.
+Design revision 7 · 2026-12-01 · Qualified for UTF-8 text, owner-bound ADT fields and the first synchronous native argument profile.
 
 ## Design authority
 
-[D-07-UTF8](DesignAuthorityRegistry.md#d-07-utf8) covers the source and call rules below. The [project user](../CHANGELOG.md#h-utf8-native-text-20261121) requested built-in UTF-8 strings and C interoperability, selected direct compatible literals and explicit preparation for runtime text, and proposed `path:CString`. P-674/P-675 apply C-80 and charter §§4.3/6.3/8.1/12. A source-level filename passes through CoD to C with its spelling and actual owner intact. The [ordinary nonnumeric assertion](SymbolicDynamicScope.md#expression-type-conversion-and-assertion) supplies its failure policy. Acceptance in both compilers covers real object output, interior NUL, invalid native input and cleanup. Physical text layout, general collection APIs and non-UTF-8 locale integration have separate scope.
+At r7 the [OS path decision](../CHANGELOG.md#h-os-path-utf8-20261201) fixes the environment precondition for [operating system paths](#operating-system-paths). P-674/P-675 continue for immutable text, byte fidelity and checked C loans. The [booter graph](../applications/cod-booter/docs/ModuleGraph.md#generating-and-publishing-the-provider-pair) exercises the rule on source, package and output paths.
+
+[D-07-UTF8](DesignAuthorityRegistry.md#d-07-utf8) covers the source and call rules below. The [project user](../CHANGELOG.md#h-utf8-native-text-20261121) requested built-in UTF-8 strings and C interoperability, selected direct compatible literals and explicit preparation for runtime text, and proposed `path:CString`. P-674/P-675 apply C-80 and charter §§4.3/6.3/8.1/12. A source-level filename passes through CoD to C with its spelling and actual owner intact. The [ordinary nonnumeric assertion](SymbolicDynamicScope.md#expression-type-conversion-and-assertion) supplies its failure policy. Acceptance in both compilers covers real object output, interior NUL, invalid native input and cleanup. Physical text layout and general collection APIs have separate scope.
 
 [D-07-STRING-FIELDS](DesignAuthorityRegistry.md#d-07-string-fields) covers the r2 baseline for [field storage and transfer policy](#storage-and-transfer-policies). [H-STRING-TRANSFER-POLICY-20261121](../CHANGELOG.md#h-string-transfer-policy-20261121) records the user’s direction and their choice to require a visible method. P-676/P-677 apply C-55, D-22-INIT-PLACES, D-22-TRANSFER and D-28-ADT. Test a field installation, replacement while a prior CString is live, cross-owner materialization, and rejection when no applicable method exists. Libraries choose their allocation strategies. The r3 prototype applies the user’s proposed `val var` to a direct text place and `init val var` to a promised first write under H-STRING-BUILD-20261121. The qualified r2 place and lifetime requirements continue.
 
@@ -106,6 +108,12 @@ Select the destination place once. Reading the RHS before a binding write may se
 ## The string building library
 
 The bundled [string.cod design](StringBuilding.md) covers lexical builders, user-defined display and diagnostic representations, scoped UTF-8 streams, owner-directed completion, and the booter prototype. Its prototype authority and physical implementation status are recorded separately from the builtin text type.
+
+## Operating system paths
+
+The user’s OS environment must supply paths representable as valid UTF-8 at the CoD boundary. This includes launcher paths, paths returned by native resolution, package directories, object filenames and provider output directories. An environment that supplies a non-UTF-8 path violates this precondition and program behavior is undefined. For admitted paths, retain the exact UTF-8 spelling returned by the relevant operation through lookup, diagnostics and publication. OS canonicalization can select a different spelling from the written request.
+
+A CoD `String` can contain U+0000. When a CoD program supplies text to a `CString` path parameter, the ordinary interior-NUL check and native loan rules below apply. The typed native text entry contract also continues to validate bounded text arguments.
 
 ## Borrowing text for a C call
 
