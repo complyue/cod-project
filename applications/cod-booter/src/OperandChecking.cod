@@ -7368,6 +7368,12 @@ func receive_case_bits(facts:OperandFacts in F, at:UInt64, type:const DeclaredTy
     return 0:UInt8
 }
 
+func require_branded_array_index(facts:OperandFacts in F, array:UInt64, index:UInt64) -> UInt8 where {owner F} {
+    if (!compatible_operand_nominal(facts, index, numeric_brand_type(), facts[array].array_index_identity,
+        facts[array].array_index_module)) return wrong_operand_type();
+    return require_prepared_typed_bits(facts, index, numeric_brand_type())
+}
+
 func check_indexed_case_subject(nodes:const ExprNodes in N, facts:OperandFacts in F,
     at:UInt64, expression:UInt64, array_site:UInt64, index:UInt64, owner_site:UInt64, array_module:UInt64,
     declared_array:UInt64,
@@ -7381,7 +7387,10 @@ func check_indexed_case_subject(nodes:const ExprNodes in N, facts:OperandFacts i
         facts[array_site].owner != owner_site || facts[array_site].identity_module != array_module ||
         facts[array_site].identity != declared_array || facts[array_site].target_presence != present_target())
         return unsupported_case_subject();
-    val diagnostic <- require_typed_bits(nodes, facts, index, scalar_u64());
+    if (binds_local_storage(nodes, index)) return unproved_operand();
+    val diagnostic <- if (facts[array_site].array_index_identity != no_node()) {
+        require_branded_array_index(facts, array_site, index)
+    } else { require_prepared_typed_bits(facts, index, scalar_u64()) };
     if (diagnostic != 0:UInt8) return diagnostic;
     set_fact(facts, at, source_sum_target(), borrowed_ref(), owner_site, schema.identity, 0:UInt8);
     facts[at].identity_module <- schema.defining_module;
@@ -7402,11 +7411,9 @@ func check_slot_array_index(nodes:const ExprNodes in N, facts:OperandFacts in F,
         return unproved_nonnull_borrow();
     val element_identity <- facts[target].array_element_identity;
     val element_kind <- facts[target].array_scalar;
-    val domain <- facts[target].array_index_identity;
-    val diagnostic <- if (domain != no_node()) {
-        if (!compatible_operand_nominal(facts, index, numeric_brand_type(), domain, facts[target].array_index_module))
-            return wrong_operand_type();
-        require_typed_bits(nodes, facts, index, numeric_brand_type())
+    val diagnostic <- if (facts[target].array_index_identity != no_node()) {
+        if (binds_local_storage(nodes, index)) return unproved_operand();
+        require_branded_array_index(facts, target, index)
     } else {
         if (element_kind == scalar_u8()) { require_bits(nodes, facts, index) } else {
             if (element_kind != 0:UInt8) { require_typed_bits(nodes, facts, index, scalar_u64()) }
@@ -7699,7 +7706,9 @@ func check_indexed_aggregate_element(facts:OperandFacts in F, at:UInt64, array:U
         return unproved_nonnull_borrow();
     if (writable && facts[array].target_readonly != 0:UInt8) return expected_writable_place();
     if (index_binds_storage) return unproved_operand();
-    val diagnostic <- require_prepared_widening_u64(facts, index);
+    val diagnostic <- if (facts[array].array_index_identity != no_node()) {
+        require_branded_array_index(facts, array, index)
+    } else { require_prepared_widening_u64(facts, index) };
     if (diagnostic != 0:UInt8) return diagnostic;
     val kind <- if (element.kind == sum_type()) { source_sum_target() } else { source_product_loan() };
     set_fact(facts, at, kind, borrowed_ref(), owner_site, element.identity, 0:UInt8);
