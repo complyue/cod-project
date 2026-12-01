@@ -1,5 +1,37 @@
 # Changelog
 
+## 2026-11-30 — Size booter binding tables from the parsed revision
+
+<a id="k-booter-binding-workspace-extent-20261130"></a>
+**K-BOOTER-BINDING-WORKSPACE-EXTENT-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/837993a5f088458d461218492fbf71d467bcd014) allocates naming, operand, owner and completion tables after dependency visits, using the completed syntax prefix. Parsing and dependency traversal retain their existing buffers. The default seed build, three full compiler commands and generated C pair pass. Refusing the actual operand-table allocation produces scratch status 6, closes the source once and preserves the previous object. On the same 512-export, 32,209-byte input, the object-built compiler peaks at 77,348/78,092/92,168 KiB, down from 83,456/83,856/98,540 KiB for the previous linked compiler. The seed-linked profile peaks at 60,704/61,188/77,704 KiB. The linked control prints 42. The object-built source commands still exceed their dense-fixture budgets. A compiler-side allocation observer identifies a 6,277,456-byte staged interface table on that declaration run.
+
+## 2026-11-30 — Retire superseded booter pipeline code
+
+<a id="k-booter-pipeline-cleanup-20261130"></a>
+**K-BOOTER-PIPELINE-CLEANUP-20261130.** The [cleanup](https://github.com/complyue/cod-project/commit/d7cc9d06a3d9ce9d836534324bba91d7a32aff39) retires the standalone expression pilot and superseded dependency, name and provider helpers. The shipped paths use the shared module scratch planner. The fresh scan covers CLI dispatch, callers, obsolete names, unused parameters and locals, and written-only or forwarded state. It retains the independent expression reader and both deque ends as supported source interfaces. The enum and module-world examples continue their prior contracts under D-07-ENUM r9→10 and D-15 r95→96. The default seed builds the full source, and the object-built compiler checks the full source, reproduces the C provider pair and emits a second-generation object with the identical SHA-256 `4790d1a7da0520602261e8fa9c57ea498ab437c79a5d3e1312632e70f9a1e98f`. Linked deferred initialization, counted range and enum controls print 3/4, 9/4/0/20 and 22/11. The missing writer still rejects at 6:27 in object mode, and both syntax errors in the double-colon control still report. Rejections preserve prior artifacts.
+
+On the 512-export, 32,209-byte dense control, the seed-linked compiler peaks at 64,504/64,884/81,508 KiB and the object-built compiler at 83,204/83,848/98,684 KiB across declaration, provider and object commands. A prior object-built comparator on the same input already exceeded the source budgets. These are separate linked profiles. The [established budgets](applications/cod-booter/README.md#compiler-memory-acceptance) remain in force.
+
+## 2026-11-30 — Plan catch tags from checked exception headers
+
+<a id="k-booter-catch-category-20261130"></a>
+**K-BOOTER-CATCH-CATEGORY-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/9552035e70ebc7abd7c40f5f420a9fdebac88199) records exception field eligibility when staging the nominal schema. A typed catch reads its checked header and graph-relative category. Raised objects, native acquisition failures and payload reads still use the checked physical layout. Linked controls catch the renamed imported type after an independently named type, print 41 without a projection and 53 with a mixed-width payload projection, and retain the old object on a signed-field profile rejection. The real PathOwner reports 19 and one release on success. An injected native constructor failure reaches the renamed handler with 37 and no handle release. The default seed and all three full booter commands succeed, with both full C provider files identical.
+
+## 2026-11-30 — Share scalar capture words within an ordinary here outline
+
+<a id="k-booter-here-capture-words-20261130"></a>
+**K-BOOTER-HERE-CAPTURE-WORDS-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/a58154b4d0094e2fedc29935fcb9560d71472e8f) assigns one private descriptor word per captured scalar slot in an outline. Each use retains its own live load or write. A compiler-side observer sees two five-word descriptors for two closures that each repeatedly capture the same two slots. The linked object returns 189118 and 354220 from two supplier activations, including slots that start with equal values. The observer and normal command produce identical probe objects. Both source commands accept the probe and the changed planning module. The default seed rebuild and full normal booter self-object command succeed.
+
+## 2026-11-30 — Complete scoped writer contracts before checking entries
+
+<a id="k-booter-scoped-writer-closure-20261130"></a>
+**K-BOOTER-SCOPED-WRITER-CLOSURE-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/949a8348f88cbb7bcf929fe393c914e12771e5d7) binds imported writer requirements and installation facts once, completes residual requirements over frozen reverse edges, and checks the resulting obligations at closed uses. Availability follows the visible family and concrete receiver requirements follow the selected method. Both source commands accept the recursive helper, the failed pre-entry operand and the two-symbol family with both symbols supplied. The unsupplied second call and the unselected overload's missing symbol retain their diagnostic sites and prior provider pair. The renamed ProviderViews client links and produces the expected eight-byte scalar spelling. The guarded writer's two destinations produce 70 and 82, and a missing writer preserves the prior object. The default seed rebuilds the full booter, which checks its full source and generates the identical C provider pair. The first and second normal self-compiled objects have SHA-256 `99e3d60a68ff103cd7c4336f0449a3b28f2592cdfa43b54a01e6e5e4e70d6d9b`. [Checking and linking](applications/cod-booter/docs/ModuleGraph.md#linking-fixed-scoped-writer-calls)
+
+## 2026-11-30 — Verify the booter's full second-generation build
+
+<a id="k-booter-second-generation-20261130"></a>
+**K-BOOTER-SECOND-GENERATION-20261130.** [Constructor binding](https://github.com/complyue/cod-project/commit/db361b2ca3aeb924876628d19b9b76f6a1b25e38) resolves each selected defining sum’s alternatives once and seals the exact exposed spellings before binding uses. Renamed and re-exported selections, equal-length names and lexical shadowing produce 42, 73, 0 and 19 in the linked control. Conflict, missing member and type-only controls keep their diagnostics and previous artifacts in all three commands. The object-built booter checks its unchanged full source and generates both C provider files byte for byte with the default seed. The normal second-generation object has the same SHA-256 as the first, `1cf48e83a74ddd69d1944f1cb56734df17af2806de71f268d66973fc4bb3827d`. The x86-64 Linux artifact names 71 distinct CoD files totaling 3,349,185 bytes. The three commands on that linked compiler peak at 607,376, 608,664 and 1,470,888 KiB RSS. After the lookup replacement the full declaration command completes where the earlier build hit its 780-second guard. In the separate focused dense run, the object-built provider command measured 73,860 KiB against the older comparable-build budget of 73,728 KiB. The published budgets remain in force.
+
 ## 2026-11-30 — Index only exits named by a completed seed test
 
 <a id="k-seed-tested-exits-20261130"></a>

@@ -940,7 +940,6 @@ func parse_range(source:const SourceBytes in S, tokens:const Tokens in T,
         index_binding <- make NodeId { revision <- result.revision; index <- index; };
         lower <- make NodeId { revision <- result.revision; index <- lower; };
         upper <- make NodeId { revision <- result.revision; index <- upper; };
-        separator <- tokens[separator].first;
     });
     if (result.diagnostic != 0u8) return;
     val header <- result.root;
@@ -1083,7 +1082,6 @@ func parse_region_binding(source:const SourceBytes in S, tokens:const Tokens in 
         result.diagnostic <- expected_binding_operator();
         return;
     };
-    val transfer_at <- tokens[result.next].first;
     result.next <- result.next + 1u64;
     parse_expression_at(source, tokens, nodes, result, past, 1u8);
     if (result.diagnostic != 0u8) return;
@@ -1093,7 +1091,6 @@ func parse_region_binding(source:const SourceBytes in S, tokens:const Tokens in 
         schema <- make NodeId { revision <- result.revision; index <- schema; };
         input <- make NodeId { revision <- result.revision; index <- input; };
         readonly <- readonly;
-        transfer_at <- transfer_at;
     });
 }
 
@@ -2192,7 +2189,6 @@ func parse_region_construction(source:const SourceBytes in S, tokens:const Token
         result.diagnostic <- expected_region_capacity();
         return;
     };
-    val capacity_at <- tokens[arrow].first;
     result.next <- arrow + 3u64;
     parse_braced_items(source, tokens, nodes, result, past, (ConstructorInitializerItem:BlockItemMode));
     if (result.diagnostic != 0u8) return;
@@ -2201,7 +2197,6 @@ func parse_region_construction(source:const SourceBytes in S, tokens:const Token
         schema <- make NodeId { revision <- result.revision; index <- schema; };
         capacity <- make NodeId { revision <- result.revision; index <- capacity; };
         initializers <- make NodeId { revision <- result.revision; index <- initializers; };
-        capacity_at <- capacity_at;
     });
 }
 

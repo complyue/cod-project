@@ -12,7 +12,7 @@ using "./ParserStorage.cod" {
     ConstructionSites, inspect_construction, ConstructionSyntax { BracedConstruction },
     AssignmentSyntax { PlaceRebind, FieldTransfer, FieldRebind }, NodeLink { NoLink, LinkTo }, AstSlot { Vacant, Occupied },
     ExprPayload { NullLiteral, DiscardedExpression },
-    CallableSites, inspect_callable, SignatureSites, inspect_signature, find_signature_clause, explicit_value_result_type,
+    CallableSites, inspect_callable, SignatureSites, inspect_signature, find_signature_clause,
     SequenceSyntax { TypeSequence, FormalSequence, BlockSequence }, BindingSyntax { TypedBinding, BareBinding },
     FormalSyntax { OrdinaryFormal }, FormalMode { ValueFormal },
     CallableSyntax { ModuleCallable },
@@ -178,7 +178,6 @@ func append_result_recipe(nodes:const ExprNodes in N, names:const NameBindings i
     val owner <- if (binding.owner_name == no_node()) { no_node() } else { (names[binding.owner_name].declaration) };
     if (!append_recipe(interfaces, writer, site, 0u64, 0u64, make RecipeResult {
         mode <- mode; owner_role <- owner; readonly <- syntax.readonly;
-        explicit_value <- explicit_value_result_type(nodes, writer.revision, writer.used, site) != no_node();
     })) return false;
     return append_type_recipe(nodes, names, selected, work, interfaces, writer, binding.target_type)
 }

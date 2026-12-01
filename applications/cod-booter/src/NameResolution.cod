@@ -1613,7 +1613,7 @@ func resolve_region_local(source:const SourceBytes in S, nodes:const ExprNodes i
     where {const owner S, const owner N, owner B, owner W, owner R} {
     if (!local_declaration_allowed(nodes, state, at)) return;
     ref holder = make RegionBindingSites {
-        name <- no_node(); schema <- no_node(); input <- no_node(); readonly <- false; transfer_at <- 0u64;
+        name <- no_node(); schema <- no_node(); input <- no_node(); readonly <- false;
     };
     if (state.repeated || !inspect_region_binding(nodes,
         state.syntax_revision, state.syntax_used, at, holder)) {
@@ -1623,7 +1623,7 @@ func resolve_region_local(source:const SourceBytes in S, nodes:const ExprNodes i
     resolve_region_schema(source, nodes, bindings, work, state, holder.schema);
     if (state.diagnostic != 0u8) return;
     ref acquisition = make RegionConstructionSites {
-        schema <- no_node(); capacity <- no_node(); initializers <- no_node(); capacity_at <- 0u64;
+        schema <- no_node(); capacity <- no_node(); initializers <- no_node();
     };
     if (inspect_region_construction(nodes, state.syntax_revision, state.syntax_used, holder.input, acquisition)) {
         resolve_region_acquisition(source, nodes, bindings, work, state, holder.input, holder.schema, acquisition)
@@ -1859,7 +1859,7 @@ func resolve_range(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
                    work:NameWork in W, state:NameState in R, at:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
     ref loop = make RangeSites { header <- no_node(); body <- no_node(); empty <- no_node(); };
-    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); separator <- 0u64; };
+    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); };
     if (!inspect_range_loop(nodes, state.syntax_revision, state.syntax_used, at, loop) ||
         !inspect_range_header(nodes, state.syntax_revision, state.syntax_used, loop.header, bounds)) {
         reject_name(state, at, invalid_module_tree());
@@ -2366,7 +2366,7 @@ func resolve_return_operand(source:const SourceBytes in S, nodes:const ExprNodes
                 previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
             };
             ref acquisition = make RegionConstructionSites {
-                schema <- no_node(); capacity <- no_node(); initializers <- no_node(); capacity_at <- 0u64;
+                schema <- no_node(); capacity <- no_node(); initializers <- no_node();
             };
             if (inspect_signature(nodes, state.syntax_revision, state.syntax_used, callable.signature, result) == OwningRegionResultClause &&
                 inspect_region_construction(nodes, state.syntax_revision, state.syntax_used, operand, acquisition)) {
@@ -4116,7 +4116,7 @@ func resolve_plain_product(source:const SourceBytes in S, nodes:const ExprNodes 
         dependency_module <- 0u64; identity <- 0u64; kind <- 0u8; checked <- 0u8;
         origin_module <- 0u64; owner_module <- 0u64; owner_identity <- 0u64; shape <- 0u8;
         enum_head <- no_node(); enum_code <- 0u64;
-        sum_head <- no_node(); next_sum_selection <- no_node(); constructor_selection <- no_node(); constructor_row <- no_node()
+        sum_head <- no_node(); constructor_selection <- no_node(); constructor_row <- no_node()
     };
     val marker <- no_node();
     val problem <- 0u8;
@@ -4437,22 +4437,6 @@ func check_callable_profile(nodes:const ExprNodes in N, state:NameState in R, al
     }
 }
 
-# Consume a successful parse from the same source revision. Both work arrays
-# need one element per syntax node. A populated binding identifies a declaration
-# in the syntax buffer or a builtin kind. On failure, use only the diagnostic.
-export func resolve_module_names(source:const SourceBytes in S, nodes:const ExprNodes in N, tree:const ParseResult in T,
-                                  selected:const SelectedExports in E, bindings:NameBindings in B, work:NameWork in W,
-                                  interfaces:const ModuleInterfaces in I, published:UInt64,
-                                  declarations_only:bool, allow_structural:bool, selections:const CheckedSelections in C, selected_used:UInt64,
-                                  report:NameResolutionResult in R) -> bool
-    where {const owner S, const owner N, const owner T, const owner E, const owner C, owner B, owner W, const owner I, owner R} {
-    ref recovery = make ProductTypeRecovery {
-        maximum <- 0u64; count <- 0u64; incomplete <- false; first_diagnostic <- 0u8; first_site <- no_node()
-    };
-    return resolve_module_names_recovering(source, nodes, tree, selected, bindings, work, interfaces,
-        published, declarations_only, allow_structural, selections, selected_used, report, recovery)
-}
-
 # Finish family membership first. Postorder syntax then lets each child
 # read the already completed decision of its containing lexical scope.
 func complete_object_body_scope(nodes:const ExprNodes in N, bindings:NameBindings in B,
@@ -4506,7 +4490,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         dependency_module <- 0u64; origin_module <- 0u64; identity <- no_node();
         checked_resource <- no_node(); selection_site <- no_node(); selection_public_row <- no_node();
         kind <- 0u8; checked <- 0u8; shape <- 0u8; owner_module <- 0u64; owner_identity <- no_node();
-        enum_head <- no_node(); enum_code <- 0u64; sum_head <- no_node(); next_sum_selection <- no_node();
+        enum_head <- no_node(); enum_code <- 0u64; sum_head <- no_node();
         constructor_selection <- no_node(); constructor_row <- no_node();
     };
     for (at in 0u64 .. tree.used) {

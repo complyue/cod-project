@@ -115,8 +115,6 @@ export data CompletionSite {
     category:UInt64,
     category_module:UInt64,
     destination:UInt64,
-    cleanup_first:UInt64,
-    cleanup_stop:UInt64,
     registration:UInt64,
     previous_defer:UInt64,
     last_defer:UInt64,
@@ -176,8 +174,6 @@ func initialize_site(sites:CompletionSites in X, at:UInt64) -> void where {owner
     sites[at].category <- no_node();
     sites[at].category_module <- 0u64;
     sites[at].destination <- no_node();
-    sites[at].cleanup_first <- no_node();
-    sites[at].cleanup_stop <- no_node();
     sites[at].registration <- no_node();
     sites[at].previous_defer <- no_node();
     sites[at].last_defer <- no_node();
@@ -205,7 +201,7 @@ func prepare_context(nodes:const ExprNodes in N, facts:const OperandFacts in F, 
     val incoming <- sites[at].incoming_handler;
     val replacing <- sites[at].replacing_try;
     ref loop = make RangeSites { header <- no_node(); body <- no_node(); empty <- no_node(); };
-    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); separator <- 0u64; };
+    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); };
     if (inspect_range_loop(nodes, revision, used, at, loop) &&
         inspect_range_header(nodes, revision, used, loop.header, bounds)) {
         inherit_context(sites, at, loop.header, guard, incoming, replacing);
@@ -419,14 +415,14 @@ func prepare_context(nodes:const ExprNodes in N, facts:const OperandFacts in F, 
         return;
     };
     ref region_holder = make RegionBindingSites {
-        name <- no_node(); schema <- no_node(); input <- no_node(); readonly <- false; transfer_at <- 0u64;
+        name <- no_node(); schema <- no_node(); input <- no_node(); readonly <- false;
     };
     if (inspect_region_binding(nodes, revision, used, at, region_holder)) {
         inherit_context(sites, at, region_holder.input, guard, incoming, replacing);
         return
     };
     ref acquisition_site = make RegionConstructionSites {
-        schema <- no_node(); capacity <- no_node(); initializers <- no_node(); capacity_at <- 0u64;
+        schema <- no_node(); capacity <- no_node(); initializers <- no_node();
     };
     if (inspect_region_construction(nodes, revision, used, at, acquisition_site)) {
         inherit_context(sites, at, acquisition_site.capacity, guard, incoming, replacing);
@@ -544,13 +540,10 @@ func matching_handler(nodes:const ExprNodes in N, links:const NameWork in L, fac
     return no_node();
 }
 
-func record_exit(sites:CompletionSites in X, at:UInt64, event:UInt8, category:UInt64, destination:UInt64,
-                 scope:UInt64, stop:UInt64) -> void where {owner X} {
+func record_exit(sites:CompletionSites in X, at:UInt64, event:UInt8, category:UInt64, destination:UInt64) -> void where {owner X} {
     sites[at].event <- event;
     sites[at].category <- category;
     sites[at].destination <- destination;
-    sites[at].cleanup_first <- if (scope == stop) { no_node() } else { scope };
-    sites[at].cleanup_stop <- stop;
     return;
 }
 
@@ -567,16 +560,14 @@ func route_exception(nodes:const ExprNodes in N, names:const NameBindings in B,
     val handler <- matching_handler(nodes, links, facts, sites, at, module, category, checked, used,
         revision);
     if (handler != no_node()) {
-        ref catch_site = make HandlerSites { binding <- no_node(); body <- no_node(); };
-        if (!inspect_handler(nodes, revision, used, handler, catch_site)) return invalid_completion_tree();
-        record_exit(sites, at, event, category, handler, scope, names[catch_site.body].scope);
+        record_exit(sites, at, event, category, handler);
         return 0u8;
     } else {};
     val replacing <- sites[at].replacing_try;
     if (replacing != no_node()) {
         ref protected = make ProtectedSites { body <- no_node(); clauses <- no_node(); discarded <- false; };
         if (!inspect_protected(nodes, revision, used, replacing, protected)) return invalid_completion_tree();
-        record_exit(sites, at, event, category, protected.clauses, scope, names[replacing].scope);
+        record_exit(sites, at, event, category, protected.clauses);
         return 0u8;
     } else {};
     if (sites[at].in_delayed_body != 0u8)
@@ -589,7 +580,7 @@ func route_exception(nodes:const ExprNodes in N, names:const NameBindings in B,
         if (contract == no_node() || !covers(facts, contract, module, category, checked))
             return uncovered_checked_failure();
     } else {};
-    record_exit(sites, at, event, category, boundary, scope, no_node());
+    record_exit(sites, at, event, category, boundary);
     return 0u8;
 }
 
@@ -648,7 +639,7 @@ func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSit
     where {const owner N, const owner X} {
     ref loop = make RangeSites { header <- no_node(); body <- no_node(); empty <- no_node(); };
     if (inspect_range_loop(nodes, revision, used, at, loop)) {
-        ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); separator <- 0u64; };
+        ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); };
         if (!inspect_range_header(nodes, revision, used, loop.header, bounds) ||
             !can_continue(sites, bounds.lower) || !can_continue(sites, bounds.upper)) return false;
         val body_continues <- can_continue(sites, loop.body);
@@ -677,12 +668,12 @@ func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSit
     if (shape == StorageReservation || shape == PositionalConstruction || shape == BracedConstruction)
         return can_continue(sites, construction.contents);
     ref acquisition_site = make RegionConstructionSites {
-        schema <- no_node(); capacity <- no_node(); initializers <- no_node(); capacity_at <- 0u64;
+        schema <- no_node(); capacity <- no_node(); initializers <- no_node();
     };
     if (inspect_region_construction(nodes, revision, used, at, acquisition_site))
         return can_continue(sites, acquisition_site.capacity) && can_continue(sites, acquisition_site.initializers);
     ref holder = make RegionBindingSites {
-        name <- no_node(); schema <- no_node(); input <- no_node(); readonly <- false; transfer_at <- 0u64;
+        name <- no_node(); schema <- no_node(); input <- no_node(); readonly <- false;
     };
     if (inspect_region_binding(nodes, revision, used, at, holder))
         return can_continue(sites, holder.input);
@@ -862,7 +853,7 @@ func check_case_transfer(nodes:const ExprNodes in N, names:const NameBindings in
         ref arm = make CaseArmSites { pattern <- no_node(); guard <- no_node(); body <- no_node(); arrow <- 0u64; };
         if (breaking || !inspect_case_arm(nodes, revision, used, target, arm) ||
             arm.body != scope || !is_scope_block(nodes, scope)) return unsupported_case_transfer();
-        record_exit(sites, at, case_scan_resume(), no_node(), target, scope, stop);
+        record_exit(sites, at, case_scan_resume(), no_node(), target);
     } else {};
     sites[at].can_continue <- 0u8;
     val cleanup <- names[at].finalizer;
@@ -1182,7 +1173,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         sites[at].can_continue <- 0u8;
         val scope <- names[at].scope;
         sites[scope].local_return <- 1u8;
-        record_exit(sites, at, callable_return(), no_node(), scope, scope, no_node());
+        record_exit(sites, at, callable_return(), no_node(), scope);
     };
     if (facts[at].kind == never_result()) { sites[at].can_continue <- 0u8; {}; } else {};
     return 0u8;
@@ -1477,7 +1468,7 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
     val imported <- false;
     val allocation <- false;
     ref region_site = make RegionConstructionSites {
-        schema <- no_node(); capacity <- no_node(); initializers <- no_node(); capacity_at <- 0u64;
+        schema <- no_node(); capacity <- no_node(); initializers <- no_node();
     };
     val broad_rethrow <- false;
     val replacement <- false;

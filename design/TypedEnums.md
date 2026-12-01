@@ -1,8 +1,10 @@
 # Typed enums
 
-Design revision: 9 · 2026-11-27
+Design revision: 10 · 2026-11-30
 
 ## Design authority
+
+At r10 the [booter cleanup](../CHANGELOG.md#k-booter-pipeline-cleanup-20261130) gives the illustrative enum its own module name. [D-07-ENUM](DesignAuthorityRegistry.md#d-07-enum), P-658/P-659 and the r9 member, selection, coverage and C exchange contracts continue.
 
 At r9 the [comma-list decision](../CHANGELOG.md#h-comma-field-and-receive-lists-20261127) applies the [field and receiver list grammar](DomainLanguageDesign.md#comma-separated-fields-and-receivers) to the nonempty enum body. P-658/P-659 continue member order, implicit codes, aliases, backing values and membership checks.
 
@@ -77,7 +79,7 @@ A native caller passing an invalid code follows the [generated C boundary](#gene
 ## Names and case matching
 
 ```cod
-using "./Compiler.cod" NativeError { Rejected, OpenFailed };
+using "./errors.cod" NativeError { Rejected, OpenFailed };
 val result1 <- Complete:NativeError;
 val result2 <- Rejected;
 

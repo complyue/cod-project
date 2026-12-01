@@ -879,7 +879,7 @@ func check_borrowed_result(nodes:const ExprNodes in N, names:const NameBindings 
 func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
                              facts:OperandFacts in F, selected:const SelectedExports in E,
                              cases:const ConstructorCaseFacts in C,
-                             report:OperandCheckResult in R, source_only:bool, definition:UInt64,
+                             report:OperandCheckResult in R, definition:UInt64,
                                  first:UInt64, used:UInt64, revision:UInt64) -> void
     where {const owner N, const owner B, const owner L, owner F, const owner E, const owner C, owner R} {
     val clause <- first;
@@ -984,7 +984,7 @@ func check_signature(nodes:const ExprNodes in N, names:const NameBindings in B, 
     check_formals(nodes, names, links, facts, views, selected, cases, source_only, report, definition,
         sites.parameter_tail, used, revision);
     if (report.diagnostic != 0u8) return;
-    check_signature_clauses(nodes, names, links, facts, selected, cases, report, source_only, definition,
+    check_signature_clauses(nodes, names, links, facts, selected, cases, report, definition,
         links[head].next, used, revision);
     if (report.diagnostic != 0u8 || facts[definition].kind != 0u8) return;
     if (omits_callable_result(nodes, revision, used, callable.signature)) {
@@ -6150,7 +6150,7 @@ func case_may_write(nodes:const ExprNodes in N, links:const NameWork in L,
     ref tail = make UInt64 { no_node() };
     if (block_tail(nodes, revision, used, at, tail) && !is_scope_block(nodes, at))
         return case_block_may_write(nodes, links, tail, used, revision);
-    ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node(); colon <- 0u64; };
+    ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node(); };
     if (inspect_type_assertion(nodes, revision, used, at, assertion))
         return case_may_write(nodes, links, assertion.operand, used, revision);
     ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node(); };
@@ -6934,7 +6934,7 @@ func check_comparison(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UI
 
 func check_range_header(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64, used:UInt64, revision:UInt64) -> UInt8
     where {const owner N, owner F} {
-    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); separator <- 0u64; };
+    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); };
     if (!inspect_range_header(nodes, revision, used, at, bounds)) return invalid_operand_tree();
     val lower <- bounds.lower;
     val upper <- bounds.upper;
@@ -6952,7 +6952,7 @@ func check_range_header(nodes:const ExprNodes in N, facts:OperandFacts in F, at:
 func check_range_result(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64, used:UInt64, revision:UInt64) -> UInt8
     where {const owner N, owner F} {
     ref loop = make RangeSites { header <- no_node(); body <- no_node(); empty <- no_node(); };
-    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); separator <- 0u64; };
+    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); };
     if (!inspect_range_loop(nodes, revision, used, at, loop) ||
         !inspect_range_header(nodes, revision, used, loop.header, bounds)) return invalid_operand_tree();
     val shape <- classify_literal_range(nodes, revision, used, loop.header);
@@ -8063,10 +8063,10 @@ func prepare_generic_argument(facts:OperandFacts in F, interfaces:const ModuleIn
     return 0u8
 }
 
-func apply_generic_result(nodes:const ExprNodes in N, facts:OperandFacts in F, interfaces:const ModuleInterfaces in I,
+func apply_generic_result(facts:OperandFacts in F, interfaces:const ModuleInterfaces in I,
     products:const Products in M, arguments:const TypeKeys in M, owners:const PreparedGenericOwners in O, at:UInt64, first:UInt64, past:UInt64,
     signature:const GenericCallSignature in S, anchor:UInt64, work:GenericCallWork in W) -> UInt8
-    where {const owner N, owner F, const owner I, const owner M, const owner O, const owner S, owner W} {
+    where {owner F, const owner I, const owner M, const owner O, const owner S, owner W} {
     val role <- no_node();
     val mode <- ValueRecipe;
     val readonly <- false;
@@ -8170,7 +8170,7 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
     if (argument != no_node()) return wrong_argument_count();
     if (abrupt) { set_result(facts, at, never_result()); return 0u8 };
     if (object) { (facts[at].generic_operand <- (GenericInvocation:GenericOperand)):void };
-    return apply_generic_result(nodes, facts, interfaces, products, arguments, owners, at, first, past, signature, anchor, work)
+    return apply_generic_result(facts, interfaces, products, arguments, owners, at, first, past, signature, anchor, work)
 }
 
 func prepared_generic_owner(owners:const GenericOwnerMappings in O, first:UInt64, past:UInt64, role:UInt64)
@@ -9335,7 +9335,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     if (callable_form == ModuleCallable || callable_form == LexicalCallable || callable_form == CEntry)
         return check_callable_tail(facts, at, callable);
     if (names[at].scope == no_node()) return 0u8;
-    ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node(); colon <- 0u64; };
+    ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node(); };
     if (inspect_type_assertion(nodes, revision, used, at, assertion)) {
         if (names[assertion.annotation].kind == builtin_c_string()) return check_text_assertion(facts, at, assertion.operand);
         return check_enum_assertion(nodes, links, facts, at, assertion.operand, source_only);
@@ -9624,7 +9624,7 @@ func collect_result_path(nodes:const ExprNodes in N, names:const NameBindings in
             shape != EmptyLiteralRange, shape != NonemptyLiteralRange);
         return
     };
-    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); separator <- 0u64; };
+    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); };
     if (inspect_range_header(nodes, revision, used, at, bounds)) {
         append_result_path(paths, at, bounds.lower, bounds.upper);
         return

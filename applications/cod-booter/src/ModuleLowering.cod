@@ -2049,7 +2049,7 @@ func lower_range(nodes:const ExprNodes in N, names:const NameBindings in B, link
                  plan:NativePlan in P, state:LoweringState in R, at:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
     ref loop = make RangeSites { header <- no_node(); body <- no_node(); empty <- no_node(); };
-    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); separator <- 0u64; };
+    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); };
     if (!inspect_range_loop(nodes, state.syntax_revision, state.syntax_used, at, loop) ||
         !inspect_range_header(nodes, state.syntax_revision, state.syntax_used, loop.header, bounds)) {
         plan.diagnostic <- invalid_native_module();

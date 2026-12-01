@@ -6,7 +6,7 @@ using "./SourceAccess.cod" same_bytes;
 using "./ParserStorage.cod" {
     ExprNodes, len as syntax_len, no_node, selected_resource_name,
     ModuleSelectionSites, inspect_module_selection, BulkSelectionSites, inspect_bulk_selection,
-    first_module_item, syntax_first, syntax_past,
+    syntax_first, syntax_past,
     NameSyntax, name_syntax, SequenceEntry, inspect_sequence_entry, inspect_member_selector, case_pattern,
 };
 using "./ParserStorage.cod" CasePatternSyntax { NamedCaseMember };
@@ -245,7 +245,6 @@ export data SelectedExport {
     enum_head:UInt64,
     enum_code:UInt64,
     sum_head:UInt64,
-    next_sum_selection:UInt64,
     constructor_selection:UInt64,
     constructor_row:UInt64,
 }
@@ -517,22 +516,6 @@ export func file_dependency_path(
     return path
 }
 
-export func next_module_dependency(source:const SourceBytes in S, nodes:const ExprNodes in N,
-                                   used:UInt64, revision:UInt64, start:UInt64) -> UInt64
-    where {const owner S, const owner N} {
-    if (used > syntax_len(nodes) || start >= used) return no_node();
-    ref selection = make ModuleSelectionSites {
-        path <- no_node(); resource <- no_node(); local <- no_node(); members <- no_node();
-        symbolic <- false; mode <- UseResource;
-        nature <- OrdinaryResource;
-    };
-    ref bulk = make BulkSelectionSites { path <- no_node(); mode <- UseResource; view <- DefaultPublic };
-    for (at in start .. used) {
-        if (file_dependency_path(source, nodes, used, revision, at, selection, bulk) != no_node()) return at
-    };
-    return no_node();
-}
-
 export func prepare_module_dependencies(selected:SelectedExports in R, used:UInt64) -> bool where {owner R} {
     if (used > intrinsic (len)(selected)) return false;
     for (at in 0u64 .. used) { selected[at].dependency_module <- 0u64; };
@@ -554,23 +537,8 @@ func clear_selection(selected:SelectedExports in R, at:UInt64) -> void
     selected[at].enum_head <- no_node();
     selected[at].enum_code <- 0u64;
     selected[at].sum_head <- no_node();
-    selected[at].next_sum_selection <- no_node();
     selected[at].constructor_selection <- no_node();
     (selected[at].constructor_row <- no_node()):void;
-}
-
-func select_export(exports:const ModuleExports in E, row:UInt64, selected:SelectedExports in R, at:UInt64) -> void
-    where {const owner E, owner R} {
-    selected[at].checked_resource <- no_node();
-    selected[at].selection_site <- no_node();
-    selected[at].selection_public_row <- no_node();
-    selected[at].identity <- exports[row].identity;
-    selected[at].kind <- exports[row].kind;
-    selected[at].checked <- exports[row].checked;
-    selected[at].origin_module <- exports[row].origin_module;
-    selected[at].owner_module <- exports[row].owner_module;
-    selected[at].owner_identity <- exports[row].owner_identity;
-    (selected[at].shape <- exports[row].shape):void;
 }
 
 func resolve_selection_row(
@@ -617,21 +585,6 @@ func resolve_selection_row(
         } else {};
     };
     return diagnostic;
-}
-
-func resolve_selection(
-    source:const SourceBytes in S, nodes:const ExprNodes in N, used:UInt64, site:UInt64,
-    syntax:const ModuleSelectionSites in M, spellings:const SourceBytes in B,
-    exports:const ModuleExports in E, spelling_size:UInt64, export_count:UInt64,
-    selected:SelectedExports in R, declarations_only:bool) -> UInt8
-    where {const owner S, const owner N, const owner M, const owner B, const owner E, owner R} {
-    ref row = make UInt64 { no_node() };
-    val result <- resolve_selection_row(source, nodes, used, syntax, spellings, exports,
-                                        spelling_size, 0u64, export_count,
-                                        selected[site].dependency_module, declarations_only, row);
-    if (result != 0u8) return result;
-    select_export(exports, row, selected, site);
-    return 0u8
 }
 
 export func append_named_selection(
@@ -976,59 +929,6 @@ export func project_written_selections(
     return true
 }
 
-# Consume a successful parse and the supplied dependency targets. The
-# publication table carries a checked prefix for those module identities.
-# On failure only the diagnostic is available.
-export func resolve_module_exports(source:const SourceBytes in S, nodes:const ExprNodes in N, tree:const ParseResult in T,
-                                   builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in E,
-                                   graph_spellings:const SourceBytes in G, graph_exports:const ModuleExports in H,
-                                   spelling_size:UInt64, export_count:UInt64,
-                                   selected:SelectedExports in X, declarations_only:bool, report:ExportResolutionResult in R) -> bool
-    where {const owner S, const owner N, const owner T, const owner B, const owner E,
-           const owner G, const owner H, owner X, owner R} {
-    report.node <- no_node();
-    report.diagnostic <- invalid_export_tree();
-    if (spelling_size > intrinsic (len)(graph_spellings) || export_count > intrinsic (len)(graph_exports)) return false;
-    if (tree.diagnostic != 0u8 || tree.used == 0u64 || tree.used > syntax_len(nodes) ||
-        tree.root != tree.used - 1u64) return false;
-    ref first = make UInt64 { no_node() };
-    if (!first_module_item(nodes, tree.revision, tree.used, tree.root, first)) return false;
-    if (intrinsic (len)(selected) < tree.used) {
-        report.diagnostic <- export_storage_exhausted();
-        return false;
-    } else {};
-    if (!valid_builtin_catalog(builtins)) {
-        report.diagnostic <- unproved_module_exports();
-        return false
-    };
-    ref syntax = make ModuleSelectionSites {
-        path <- no_node(); resource <- no_node(); local <- no_node(); members <- no_node();
-        symbolic <- false; mode <- UseResource;
-        nature <- OrdinaryResource;
-    };
-    val shape <- InvalidSelection;
-    for (at in 0u64 .. tree.used) {
-        clear_selection(selected, at);
-        shape <- inspect_module_selection(nodes, tree.revision, tree.used, at, syntax);
-        if (shape == InvalidSelection) { report.node <- at; report.diagnostic <- invalid_export_tree(); return false; };
-        if (shape == SelectionReady) {
-            if (selected[at].dependency_module == 0u64) {
-                report.diagnostic <- resolve_selection(source, nodes, tree.used, at, syntax, builtin_spellings, builtins,
-                    intrinsic (len)(builtin_spellings), intrinsic (len)(builtins), selected, declarations_only);
-            } else {
-                report.diagnostic <- resolve_selection(source, nodes, tree.used, at, syntax, graph_spellings, graph_exports,
-                    spelling_size, export_count, selected, declarations_only);
-            };
-            if (report.diagnostic != 0u8) {
-                report.node <- if (report.diagnostic == unproved_module_exports()) { (syntax.path) } else { (syntax.resource) };
-                return false;
-            };
-        };
-    };
-    report.diagnostic <- 0u8;
-    return true;
-}
-
 export func enum_spelling(source:const SourceBytes in S, first:UInt64, past:UInt64,
                            spellings:const SourceBytes in B, interfaces:const ModuleInterfaces in I,
                            head:UInt64) -> UInt64 where {const owner S, const owner B, const owner I} {
@@ -1054,19 +954,6 @@ func exposes_written_members(source:const SourceBytes in S, nodes:const ExprNode
         item <- entry.previous;
     };
     return false;
-}
-
-func exposes_spelling(source:const SourceBytes in S, nodes:const ExprNodes in N, site:UInt64,
-                      spellings:const SourceBytes in B, first:UInt64, past:UInt64, used:UInt64, revision:UInt64) -> bool
-    where {const owner S, const owner N, const owner B} {
-    ref selection = make ModuleSelectionSites {
-        path <- no_node(); resource <- no_node(); local <- no_node(); members <- no_node();
-        symbolic <- false; mode <- UseResource;
-        nature <- OrdinaryResource;
-    };
-    return inspect_module_selection(nodes, revision, used, site, selection) == SelectionReady &&
-        selection.members != no_node() &&
-        exposes_written_members(source, nodes, selection.members, spellings, first, past, used, revision)
 }
 
 data EnumSelection {
@@ -1237,160 +1124,304 @@ export func resolve_enum_selections(source:const SourceBytes in S, nodes:const E
     return true
 }
 
-func constructor_spelling(names:const SourceBytes in N, first:UInt64, past:UInt64, spellings:const SourceBytes in B,
-                          limit:UInt64, interfaces:const ModuleInterfaces in I, published:UInt64, head:UInt64)
-    -> UInt64 where {const owner N, const owner B, const owner I} {
-    if (first >= past || past > intrinsic (len)(names)) return no_node();
-    val constructor <- no_node();
-    for (entry in head + 1u64 .. head + 1u64 + interfaces[head].entry_count) {
-        constructor <- checked_sum_constructor(interfaces, published, head, entry);
-        if (constructor != no_node() && interfaces[constructor].name_first < interfaces[constructor].name_past &&
-            interfaces[constructor].name_past <= limit &&
-            same_bytes(names, first, past, spellings, interfaces[constructor].name_first, interfaces[constructor].name_past))
-            return constructor;
-    };
-    return no_node();
+data SumSelectionPlan {
+    site:UInt64,
+    selector:UInt64,
+    schema:UInt64,
+}
+array SumSelectionPlans[UInt64]:SumSelectionPlan;
+
+data SelectedSumSchema {
+    module:UInt64,
+    identity:UInt64,
+    header:UInt64,
+    first:UInt64,
+    past:UInt64,
+}
+array SelectedSumSchemas[UInt64]:SelectedSumSchema;
+
+data SumSelectionCounts {
+    selections:UInt64,
+    schemas:UInt64,
+    alternatives:UInt64,
 }
 
-func exposed_constructor(source:const SourceBytes in S, nodes:const ExprNodes in N, used:UInt64, revision:UInt64,
-                         spellings:const SourceBytes in B, limit:UInt64, interfaces:const ModuleInterfaces in I, published:UInt64,
-                         selected:const SelectedExports in E, site:UInt64,
-                         names:const SourceBytes in Q, first:UInt64, past:UInt64) -> UInt64
-    where {const owner S, const owner N, const owner B, const owner I, const owner E, const owner Q} {
-    val constructor <- constructor_spelling(names, first, past, spellings, limit, interfaces, published, selected[site].sum_head);
-    if (constructor == no_node()) return no_node();
-    if (exposes_spelling(source, nodes, site, spellings,
-                        interfaces[constructor].name_first, interfaces[constructor].name_past, used, revision))
-        return constructor;
-    return no_node();
+data ResolvedConstructor {
+    row:UInt64,
+    name_first:UInt64,
+    name_past:UInt64,
+}
+array ResolvedConstructors[UInt64]:ResolvedConstructor;
+array ConstructorMemberSites[UInt64]:UInt64;
+
+data ExposedConstructor {
+    row:UInt64,
+    selection:UInt64,
+    name_first:UInt64,
+    name_past:UInt64,
+    next:UInt64,
+}
+array ExposedConstructors[UInt64]:ExposedConstructor;
+array ConstructorBuckets[UInt64]:UInt64;
+
+func selected_sum_schema(schemas:const SelectedSumSchemas in C, count:UInt64,
+    module:UInt64, identity:UInt64) -> UInt64 where {const owner C} {
+    for (index in 0u64 .. count) {
+        if (schemas[index].module == module && schemas[index].identity == identity) return index;
+    };
+    return count
 }
 
-func first_constructor_selection(source:const SourceBytes in S, nodes:const ExprNodes in N, used:UInt64, revision:UInt64,
-                                  spellings:const SourceBytes in B, limit:UInt64, interfaces:const ModuleInterfaces in I, published:UInt64,
-                                  selected:const SelectedExports in E, last:UInt64,
-                                  names:const SourceBytes in Q, first:UInt64, past:UInt64, constructor:UInt64 in C)
-    -> UInt64 where {const owner S, const owner N, const owner B, const owner I, const owner E, const owner Q, owner C} {
-    val site <- last;
-    for (offset in 0u64 .. used) {
-        if (site == no_node()) return no_node();
-        constructor <- exposed_constructor(source, nodes, used, revision, spellings, limit, interfaces, published,
-                                           selected, site, names, first, past);
-        if (constructor != no_node()) return site;
-        site <- selected[site].next_sum_selection;
-    };
-    return no_node();
-}
-
-func validate_sum_members(source:const SourceBytes in S, nodes:const ExprNodes in N, used:UInt64, revision:UInt64,
-                          spellings:const SourceBytes in B, limit:UInt64, interfaces:const ModuleInterfaces in I, published:UInt64,
-                          selected:const SelectedExports in E, site:UInt64, selector:UInt64, prior:UInt64,
-                          report:ExportResolutionResult in R) -> bool
-    where {const owner S, const owner N, const owner B, const owner I, const owner E, owner R} {
-    val head <- selected[site].sum_head;
-    ref tail = make UInt64 { no_node() };
-    if (selector != no_node() && inspect_member_selector(nodes, revision, used, selector, tail) == InvalidMemberSelector) {
-        report.node <- selector;
-        report.diagnostic <- invalid_member_selection();
-        return false;
-    };
-    ref arm = make SequenceEntry { previous <- no_node(); item <- no_node(); };
-    val item <- tail;
-    for (offset in 0u64 .. used) {
-        if (item != no_node()) {
-            if (inspect_sequence_entry(nodes, revision, used, item, arm) != MemberSequence ||
-                constructor_spelling(source, syntax_first(nodes, used, arm.item), syntax_past(nodes, used, arm.item),
-                                     spellings, limit, interfaces, published, head) == no_node()) {
-                report.node <- if (arm.item < used) { arm.item } else { selector };
-                report.diagnostic <- missing_sum_constructor();
-                return false;
-            };
-            (item <- arm.previous):void;
-        };
-    };
-    val constructor <- no_node();
-    val other <- no_node();
-    val previous <- no_node();
-    val first <- 0u64;
-    val past <- 0u64;
-    for (entry in head + 1u64 .. head + 1u64 + interfaces[head].entry_count) {
-        constructor <- checked_sum_constructor(interfaces, published, head, entry);
-        if (constructor != no_node()) {
-            first <- interfaces[constructor].name_first;
-            (past <- interfaces[constructor].name_past):void;
-        };
-        if (constructor == no_node() || first >= past || past > limit) {
-            report.node <- selected_resource_name(nodes, revision, used, site);
-            report.diagnostic <- invalid_member_selection();
-            return false;
-        };
-        if (selector != no_node() && exposes_spelling(source, nodes, site, spellings, first, past, used, revision)) {
-            previous <- prior;
-            for (offset in 0u64 .. site) {
-                if (previous != no_node()) {
-                    other <- exposed_constructor(source, nodes, used, revision, spellings, limit, interfaces, published,
-                                                 selected, previous, spellings, first, past);
-                    if (other != no_node() && constructor != other) {
-                        report.node <- selector;
-                        report.diagnostic <- conflicting_sum_constructors();
-                        return false;
-                    };
-                    (previous <- selected[previous].next_sum_selection):void;
-                };
-            };
-        };
-    };
-    return true;
-}
-
-export func resolve_sum_selections(source:const SourceBytes in S, nodes:const ExprNodes in N, used:UInt64, revision:UInt64,
-                                   spellings:const SourceBytes in B, limit:UInt64, interfaces:const ModuleInterfaces in I, published:UInt64,
-                                   selected:SelectedExports in E, report:ExportResolutionResult in R) -> bool
-    where {const owner S, const owner N, const owner B, const owner I, owner E, owner R} {
-    val last <- no_node();
-    val head <- no_node();
+# Reserve one recipe for each distinct defining sum. An unavailable header
+# stays on its selection plan so an earlier member error keeps precedence.
+func bind_sum_selections(nodes:const ExprNodes in N, used:UInt64, revision:UInt64,
+    selected:const SelectedExports in E, interfaces:const ModuleInterfaces in I, published:UInt64,
+    plans:SumSelectionPlans in P, schemas:SelectedSumSchemas in P, counts:SumSelectionCounts in C)
+    -> void where {const owner N, const owner E, const owner I, owner P, owner C} {
     ref selection = make ModuleSelectionSites {
         path <- no_node(); resource <- no_node(); local <- no_node(); members <- no_node();
-        symbolic <- false; mode <- UseResource;
-        nature <- OrdinaryResource;
+        symbolic <- false; mode <- UseResource; nature <- OrdinaryResource
     };
+    val schema <- 0u64;
+    val head <- no_node();
+    val first <- 0u64;
+    val width <- 0u64;
     for (site in 0u64 .. used) {
         if (selected[site].kind == sum_export() &&
             inspect_module_selection(nodes, revision, used, site, selection) == SelectionReady) {
-            head <- find_interface(interfaces, published, selected[site].origin_module, selected[site].identity);
-            if (head == no_node() || interfaces[head].interface_kind != sum_type() ||
-                interfaces[head].entry_count == 0u64 || limit > intrinsic (len)(spellings)) {
-                report.node <- selected_resource_name(nodes, revision, used, site);
-                report.diagnostic <- invalid_member_selection();
-                return false;
+            schema <- selected_sum_schema(schemas, counts.schemas, selected[site].origin_module,
+                selected[site].identity);
+            if (schema == counts.schemas) {
+                head <- find_interface(interfaces, published, selected[site].origin_module, selected[site].identity);
+                first <- counts.alternatives;
+                if (head == no_node() || interfaces[head].interface_kind != sum_type() ||
+                    interfaces[head].entry_count == 0u64 || interfaces[head].entry_count > published - first) {
+                    (head <- no_node()):void
+                } else {
+                    width <- interfaces[head].entry_count;
+                    (counts.alternatives <- first + width):void
+                };
+                schemas[schema] <- make SelectedSumSchema {
+                    module <- selected[site].origin_module; identity <- selected[site].identity;
+                    header <- head; first <- first; past <- counts.alternatives
+                };
+                (counts.schemas <- schema + 1u64):void
             };
-            selected[site].sum_head <- head;
-            if (!validate_sum_members(source, nodes, used, revision, spellings, limit, interfaces, published,
-                                      selected, site, selection.members, last, report)) return false;
-            if (selection.members != no_node()) {
-                selected[site].next_sum_selection <- last;
-                (last <- site):void;
+            plans[counts.selections] <- make SumSelectionPlan {
+                site <- site; selector <- selection.members; schema <- schema
+            };
+            (counts.selections <- counts.selections + 1u64):void
+        };
+    };
+}
+
+func resolve_constructor_rows(interfaces:const ModuleInterfaces in I, published:UInt64,
+    schemas:const SelectedSumSchemas in S, count:UInt64, constructors:ResolvedConstructors in C)
+    -> void where {const owner I, const owner S, owner C} {
+    val head <- no_node();
+    val first <- 0u64;
+    val row <- no_node();
+    for (schema in 0u64 .. count) {
+        head <- schemas[schema].header;
+        first <- schemas[schema].first;
+        for (index in first .. schemas[schema].past) {
+            row <- checked_sum_constructor(interfaces, published, head, head + 1u64 + (index - first));
+            if (row != no_node()) {
+                constructors[index] <- make ResolvedConstructor {
+                    row <- row;
+                    name_first <- interfaces[row].name_first;
+                    name_past <- interfaces[row].name_past
+                }
             };
         };
     };
-    if (last == no_node()) return true;
+}
+
+func requested_constructor(source:const SourceBytes in S, first:UInt64, past:UInt64,
+    spellings:const SourceBytes in B, limit:UInt64, constructors:const ResolvedConstructors in C,
+    begin:UInt64, end:UInt64) -> UInt64 where {const owner S, const owner B, const owner C} {
+    for (index in begin .. end) {
+        if (constructors[index].row != no_node() && constructors[index].name_first <
+            constructors[index].name_past && constructors[index].name_past <= limit &&
+            same_bytes(source, first, past, spellings, constructors[index].name_first, constructors[index].name_past))
+            return index;
+    };
+    return no_node()
+}
+
+func constructor_bucket(first:UInt64, past:UInt64) -> UInt64 {
+    val length <- past - first;
+    return if (length < 64u64) { length } else { 63u64 }
+}
+
+func locate_exposed_constructor(names:const SourceBytes in N, first:UInt64, past:UInt64,
+    spellings:const SourceBytes in S, buckets:const ConstructorBuckets in E, records:const ExposedConstructors in E)
+    -> UInt64 where {const owner N, const owner S, const owner E} {
+    if (first >= past || past > intrinsic (len)(names)) return no_node();
+    val index <- buckets[constructor_bucket(first, past)];
+    for (unused in 0u64 .. intrinsic (len)(records)) {
+        if (index == no_node()) return no_node();
+        if (same_bytes(names, first, past, spellings, records[index].name_first, records[index].name_past))
+            return index;
+        index <- records[index].next
+    };
+    return no_node()
+}
+
+func bind_requested_constructors(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    used:UInt64, revision:UInt64, spellings:const SourceBytes in B, limit:UInt64,
+    constructors:const ResolvedConstructors in C, first:UInt64, past:UInt64, selector:UInt64, tail:UInt64,
+    member_sites:ConstructorMemberSites in M, report:ExportResolutionResult in R)
+    -> bool where {const owner S, const owner N, const owner B, const owner C, owner M, owner R} {
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    val item <- tail;
+    val member <- no_node();
+    for (unused in 0u64 .. used) {
+        if (item == no_node()) return true;
+        member <- no_node();
+        if (inspect_sequence_entry(nodes, revision, used, item, entry) == MemberSequence) {
+            member <- requested_constructor(source, syntax_first(nodes, used, entry.item),
+                syntax_past(nodes, used, entry.item), spellings, limit, constructors, first, past)
+        };
+        if (member == no_node()) {
+            report.node <- if (entry.item < used) { entry.item } else { selector };
+            report.diagnostic <- missing_sum_constructor();
+            return false
+        };
+        member_sites[member] <- selector;
+        (item <- entry.previous):void
+    };
+    return true
+}
+
+# Read the checked nominal recipes and apply each written view in order.
+# The lookup is private until member validation and conflict checks finish.
+func prepare_constructor_names(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    used:UInt64, revision:UInt64, spellings:const SourceBytes in B, limit:UInt64,
+    plans:const SumSelectionPlans in P, schemas:const SelectedSumSchemas in P, count:UInt64,
+    constructors:const ResolvedConstructors in C, member_sites:ConstructorMemberSites in M,
+    buckets:ConstructorBuckets in E, records:ExposedConstructors in E, report:ExportResolutionResult in R)
+    -> bool where {const owner S, const owner N, const owner B, const owner P, const owner C, owner M, owner E, owner R} {
+    ref tail = make UInt64 { no_node() };
+    val shape <- InvalidMemberSelector;
+    val selector <- no_node();
     val site <- no_node();
+    val schema <- 0u64;
+    val first_member <- 0u64;
+    val past_member <- 0u64;
+    val row <- no_node();
     val first <- 0u64;
     val past <- 0u64;
-    ref constructor = make UInt64 { no_node() };
-    for (at in 0u64 .. used) {
-        if ((name_syntax(nodes, used, at) != NotAName && name_syntax(nodes, used, at) != SymbolicName) ||
-            case_pattern(nodes, used, at) == NamedCaseMember) {
-            first <- syntax_first(nodes, used, at);
-            past <- syntax_past(nodes, used, at);
-            site <- first_constructor_selection(source, nodes, used, revision, spellings, limit, interfaces, published,
-                                                selected, last, source, first, past, constructor);
-            if (site != no_node()) {
-                selected[at].constructor_selection <- site;
-                (selected[at].constructor_row <- constructor):void;
+    val bucket <- 0u64;
+    val indexed <- no_node();
+    val occupied <- 0u64;
+    for (plan in 0u64 .. count) {
+        site <- plans[plan].site;
+        selector <- plans[plan].selector;
+        schema <- plans[plan].schema;
+        if (schemas[schema].header == no_node() || limit > intrinsic (len)(spellings)) {
+            report.node <- selected_resource_name(nodes, revision, used, site);
+            report.diagnostic <- invalid_member_selection();
+            return false
+        };
+        first_member <- schemas[schema].first;
+        past_member <- schemas[schema].past;
+        if (selector != no_node()) {
+            shape <- inspect_member_selector(nodes, revision, used, selector, tail);
+            if (shape == InvalidMemberSelector) {
+                report.node <- selector;
+                report.diagnostic <- invalid_member_selection();
+                return false
+            };
+            if (!bind_requested_constructors(source, nodes, used, revision, spellings, limit,
+                constructors, first_member, past_member, selector, tail, member_sites, report)) return false;
+        };
+        for (index in first_member .. past_member) {
+            row <- constructors[index].row;
+            first <- constructors[index].name_first;
+            past <- constructors[index].name_past;
+            if (row == no_node() || first >= past || past > limit) {
+                report.node <- selected_resource_name(nodes, revision, used, site);
+                report.diagnostic <- invalid_member_selection();
+                return false
+            };
+            if (selector != no_node() && (shape == AllSelectedMembers || member_sites[index] == selector)) {
+                indexed <- locate_exposed_constructor(spellings, first, past, spellings, buckets, records);
+                if (indexed == no_node()) {
+                    bucket <- constructor_bucket(first, past);
+                    records[occupied] <- make ExposedConstructor {
+                        row <- row; selection <- site; name_first <- first; name_past <- past;
+                        next <- buckets[bucket]
+                    };
+                    buckets[bucket] <- occupied;
+                    (occupied <- occupied + 1u64):void
+                } else {
+                    if (records[indexed].row != row) {
+                        report.node <- selector;
+                        report.diagnostic <- conflicting_sum_constructors();
+                        return false
+                    };
+                    (records[indexed].selection <- site):void
+                }
             };
         };
     };
-    return true;
+    return true
+}
+
+func apply_constructor_names(source:const SourceBytes in S, nodes:const ExprNodes in N, used:UInt64,
+    spellings:const SourceBytes in B, buckets:const ConstructorBuckets in E, records:const ExposedConstructors in E,
+    selected:SelectedExports in P) -> void where {const owner S, const owner N, const owner B, const owner E, owner P} {
+    val kind <- NotAName;
+    val index <- no_node();
+    for (at in 0u64 .. used) {
+        kind <- name_syntax(nodes, used, at);
+        if ((kind != NotAName && kind != SymbolicName) || case_pattern(nodes, used, at) == NamedCaseMember) {
+            index <- locate_exposed_constructor(source, syntax_first(nodes, used, at), syntax_past(nodes, used, at),
+                spellings, buckets, records);
+            if (index != no_node()) {
+                selected[at].constructor_selection <- records[index].selection;
+                (selected[at].constructor_row <- records[index].row):void
+            }
+        };
+    };
+}
+
+export func resolve_sum_selections(source:const SourceBytes in S, nodes:const ExprNodes in N, used:UInt64, revision:UInt64,
+    spellings:const SourceBytes in B, limit:UInt64, interfaces:const ModuleInterfaces in I, published:UInt64,
+    selected:SelectedExports in E, report:ExportResolutionResult in R)
+    -> bool where {const owner S, const owner N, const owner B, const owner I, owner E, owner R} {
+    val count <- 0u64;
+    for (site in 0u64 .. used) {
+        if (selected[site].kind == sum_export()) { (count <- count + 1u64):void }
+    };
+    if (count == 0u64) return true;
+    ref plans = make SumSelectionPlans(count, make SumSelectionPlan {
+        site <- no_node(); selector <- no_node(); schema <- 0u64
+    });
+    ref schemas = make SelectedSumSchemas(count, make SelectedSumSchema {
+        module <- 0u64; identity <- 0u64; header <- no_node(); first <- 0u64; past <- 0u64
+    });
+    ref counts = make SumSelectionCounts { selections <- 0u64; schemas <- 0u64; alternatives <- 0u64 };
+    bind_sum_selections(nodes, used, revision, selected, interfaces, published, plans, schemas, counts);
+    ref constructors = make ResolvedConstructors(counts.alternatives, make ResolvedConstructor {
+        row <- no_node(); name_first <- 0u64; name_past <- 0u64
+    });
+    resolve_constructor_rows(interfaces, published, schemas, counts.schemas, constructors);
+    ref member_sites = make ConstructorMemberSites(counts.alternatives, no_node());
+    ref buckets = make ConstructorBuckets(64u64, no_node());
+    ref records = make ExposedConstructors(counts.alternatives, make ExposedConstructor {
+        row <- no_node(); selection <- no_node(); name_first <- 0u64; name_past <- 0u64; next <- no_node()
+    });
+    if (!prepare_constructor_names(source, nodes, used, revision, spellings, limit, plans, schemas,
+        counts.selections, constructors, member_sites, buckets, records, report)) return false;
+    val exposed <- false;
+    for (index in 0u64 .. counts.selections) {
+        selected[plans[index].site].sum_head <- schemas[plans[index].schema].header;
+        (exposed <- exposed || plans[index].selector != no_node()):void
+    };
+    if (exposed) { apply_constructor_names(source, nodes, used, spellings, buckets, records, selected); };
+    return true
 }
 
 export func verify_aggregate_selections(nodes:const ExprNodes in N, used:UInt64, revision:UInt64,
