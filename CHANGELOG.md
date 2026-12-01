@@ -13,6 +13,9 @@ The default seed builds the full booter. Both linked generations check the full 
 <a id="k-booter-export-row-provenance-20261130"></a>
 **K-BOOTER-EXPORT-ROW-PROVENANCE-20261130.** [Default references, checked selections and callable receipts](https://github.com/complyue/cod-project/commit/53d8825447683657dd8a907080760b2f9b3caad7) preserve `ExportRow`, including its absent value. Fixed ordinary imported calls preserve the identity of an explicitly typed unsigned branded value formal in source checking and object emission. The linked renamed reader and default and explicit selection clients return 61. A backing or sibling brand passed to the reader rejects in all three commands with prior artifacts intact. A bare integer at that imported formal remains a located limit. The seed builds the full booter, the source commands match its provider pair, and the booter links a self-object that reproduces the focused provider and object files.
 
+<a id="k-booter-imported-brand-literals-20261130"></a>
+**K-BOOTER-IMPORTED-BRAND-LITERALS-20261130.** [Fixed imported numeric formals](https://github.com/complyue/cod-project/commit/d46fee68b1daf18ab6309b8ad84b095a269530ac) now type bare and parenthesized nonnegative integer actuals from the completed selected formal. With a `UInt8`-backed brand both linked clients return 61. A bare 256 and an explicitly backing-typed 1 each reject in all three commands with prior artifacts intact. The full source and self-object commands pass and the linked self-built compiler reproduces both focused objects and C provider pairs.
+
 ## 2026-11-30 — Switch bootstrap numeric literals to postfix types
 
 <a id="k-booter-postfix-numeric-20261130"></a>
