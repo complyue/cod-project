@@ -7,6 +7,8 @@
 
 The linked controls cover a bare return, a scalar return with finally, a returned void operand, and a later return from the drain itself. They distinguish failure while preparing a return from failure while preparing registration. Late and conditional registrations, and a cleanup action that can return normally, still reject with prior outputs intact.
 
+The specialized seed builds [the complete change](https://github.com/complyue/cod-project/commit/b4be118c49e91ccfc5e8d82beac26e705979edbb). Both booter generations check the full source, reproduce the existing C provider pair, and emit the same self-compiled object with SHA-256 `93b014b8126f88c41e6097089eb9eeeb15fdce21c4568fb2bbe2326e79c7a5e1`. Linked finally and direct-defer regressions pass. The dense and Lexer cases meet their existing memory budgets.
+
 ## 2026-12-01 — Drain checked ordinary deferred calls in the booter
 
 <a id="k-booter-direct-defer-drains-20261201"></a>
