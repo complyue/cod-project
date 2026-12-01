@@ -108,7 +108,7 @@ using "./ParserStorage.cod" LiteralRange { EmptyLiteralRange, NonemptyLiteralRan
 using "./ParserInput.cod" ParseResult;
 using "./NameResolution.cod" { c_operation, c_handle_type, handle_binding };
 using "./NameResolution.cod" {
-    NameBindings, NameWork, enclosing_callable, builtin_u64, builtin_u32,
+    NameBindings, NameWork, enclosing_callable, builtin_u64, builtin_u32, builtin_i64,
     builtin_void, builtin_bool, ordinary_selection, symbolic_selection, callable_binding, procedure_symbol_binding,
     selected_scoped_handler,
     formal_binding, local_binding, loop_index, exception_binding, find_enum_member,
@@ -142,7 +142,7 @@ using "./NativeDeclarations.cod" SuppliedView { ObjectHandleSymbolRead, ObjectHa
 using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, ConstantEnumAssertion, ValueEnumAssertion, ConstantNumericAssertion, UnsignedValueAssertion };
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, describe_type, lexical_builder_conforms,
-    selected_brand_kind, brand_backing };
+    selected_brand_kind, brand_backing, positive_integer_fits, numeric_literal_code };
 using "./CaseSchemas.cod" {
     ConstructorCaseFacts, prepare_imported_indexed_loan,
     ConstructorCaseFact { IndexedCaseSubject, DirectCaseSubject, ValueCaseSubject, FieldLoanCaseSubject, ReceiptCaseSubject, CaseSumFormal,
@@ -209,6 +209,7 @@ export data OperandFact {
     array_element_identity:UInt64,
     array_index_module:UInt64,
     array_index_identity:UInt64,
+    array_index_backing:UInt8,
     loans_array_slot:bool,
     array_slot:UInt64,
     aliases_array_slot:bool,
@@ -310,6 +311,7 @@ export func independent_sum_bits() -> UInt8 { return 20:UInt8 }
 export func independent_product_bits() -> UInt8 { return 21:UInt8 }
 export func generic_member_loan() -> UInt8 { return 22:UInt8 }
 export func owned_region_value() -> UInt8 { return 23:UInt8 }
+export func unresolved_integer() -> UInt8 { return 24:UInt8 }
 func unproved_generic_body() -> UInt8 { return 167:UInt8 }
 
 func nominal_source_loan(kind:UInt8) -> bool {
@@ -438,6 +440,7 @@ func set_fact(facts:OperandFacts in F, at:UInt64, kind:UInt8, reception:UInt8,
     facts[at].array_element_identity <- no_node();
     facts[at].array_index_module <- 0:UInt64;
     facts[at].array_index_identity <- no_node();
+    facts[at].array_index_backing <- 0:UInt8;
     facts[at].loans_array_slot <- false;
     facts[at].array_slot <- no_node();
     facts[at].aliases_array_slot <- false;
@@ -467,6 +470,7 @@ func copy_fact(facts:OperandFacts in F, destination:UInt64, source:UInt64) -> vo
     facts[destination].array_element_identity <- facts[source].array_element_identity;
     facts[destination].array_index_module <- facts[source].array_index_module;
     facts[destination].array_index_identity <- facts[source].array_index_identity;
+    facts[destination].array_index_backing <- facts[source].array_index_backing;
     facts[destination].case_receipt <- facts[source].case_receipt;
     facts[destination].reservation <- facts[source].reservation;
     facts[destination].target_readonly <- facts[source].target_readonly;
@@ -655,11 +659,11 @@ func exception_annotation(nodes:const ExprNodes in N, names:const NameBindings i
     return 0:UInt8;
 }
 
-func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, facts:OperandFacts in F,
+func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, facts:OperandFacts in F,
                   views:const SuppliedViews in H, selected:const SelectedExports in E,
                   cases:const ConstructorCaseFacts in C, source_only:bool,
                   formal:UInt64, definition:UInt64, revision:UInt64, used:UInt64) -> UInt8
-    where {const owner N, const owner B, owner F, const owner H, const owner E, const owner C} {
+    where {const owner N, const owner B, const owner L, owner F, const owner H, const owner E, const owner C} {
     ref parameter = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal; };
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
@@ -782,7 +786,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, fac
                     ArraySlotFormal {
                         val owner <- owner_site, val module <- type_module, val type <- type_identity,
                         val aliases_slot <- slot, val element <-, val element_module <-, val element_identity <-, val c_record <-,
-                        val index_module <-, val index_identity <-, val array_readonly <- readonly,
+                        val index_module <-, val index_identity <-, val index_backing <-, val array_readonly <- readonly,
                     } -> {
                         if (owner != owner_site || module != facts[formal].identity_module ||
                             type != facts[formal].identity || slot != aliases_slot || array_readonly != (readonly != 0:UInt8))
@@ -797,6 +801,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, fac
                         facts[formal].array_scalar <- slot_scalar_kind(element);
                         facts[formal].array_index_module <- index_module;
                         facts[formal].array_index_identity <- index_identity;
+                        facts[formal].array_index_backing <- index_backing;
                         facts[formal].c_record_storage <- !source_only && c_record;
                         if (element == EnumArrayElement || element == SumArrayElement || facts[formal].c_record_storage) {
                             facts[formal].array_element_module <- element_module;
@@ -837,6 +842,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, fac
         if (form != ValueFormal && form != ExplicitValueFormal) return unproved_operand();
         set_fact(facts, formal, brand, local_place(), definition, type_identity(names, selected, annotation), 0:UInt8);
         facts[formal].identity_module <- type_module(names, selected, annotation, 0:UInt64);
+        facts[formal].scalar_backing <- links[annotation].scalar_backing;
         facts[formal].target_readonly <- readonly;
         return 0:UInt8
     };
@@ -873,7 +879,7 @@ func check_formals(nodes:const ExprNodes in N, names:const NameBindings in B, li
     val owner_site <- no_node();
     for (unused in 0:UInt64 .. used) {
         if (formal == no_node()) return;
-        report.diagnostic <- check_formal(nodes, names, facts, views, selected, cases, source_only, formal,
+        report.diagnostic <- check_formal(nodes, names, links, facts, views, selected, cases, source_only, formal,
             definition, revision, used);
         if (report.diagnostic != 0:UInt8) { report.node <- formal; return; } else {};
         owner_site <- facts[formal].owner;
@@ -2035,6 +2041,23 @@ func check_argument_operand(nodes:const ExprNodes in N, facts:OperandFacts in F,
     return 0:UInt8;
 }
 
+func contextual_integer_backing(facts:const OperandFacts in F, formal:UInt64) -> UInt8 where {const owner F} {
+    val kind <- facts[formal].kind;
+    if (kind == numeric_brand_type()) return facts[formal].scalar_backing;
+    return interface_scalar(kind)
+}
+
+func complete_integer_operand(facts:OperandFacts in F, operand:UInt64, kind:UInt8,
+    identity:UInt64, module:UInt64, backing:UInt8) -> UInt8 where {owner F} {
+    if (unsigned_rank(declared_scalar(backing)) == 0:UInt8) return unsupported_narrow_execution();
+    if (!positive_integer_fits(facts[operand].value_bits, backing)) return numeric_literal_code();
+    set_fact(facts, operand, kind, independent_value(), no_node(), identity, 0:UInt8);
+    facts[operand].identity_module <- module;
+    facts[operand].scalar_backing <- backing;
+    facts[operand].constant_value <- 1:UInt8;
+    return 0:UInt8
+}
+
 func receipt_loan_signature(nodes:const ExprNodes in N, links:const NameWork in L,
     facts:const OperandFacts in F, definition:UInt64, first:UInt64, used:UInt64, revision:UInt64,
     allow_writable_array:bool, scoped_procedure:bool, mixed_aggregate_loan:bool) -> bool
@@ -2406,6 +2429,13 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
             invocation)
     };
     val wanted <- facts[formal].reception;
+    if (operand < used && facts[operand].kind == unresolved_integer()) {
+        if (wanted != local_place() || checked_ref_argument(nodes, argument) ||
+            (kind != numeric_brand_type() && unsigned_rank(kind) == 0:UInt8)) return wrong_operand_type();
+        val issue <- complete_integer_operand(facts, operand, kind, facts[formal].identity,
+            facts[formal].identity_module, contextual_integer_backing(facts, formal));
+        if (issue != 0:UInt8) return issue
+    };
     if (scoped_aggregate_call && wanted == borrowed_ref() && operand < used &&
         (kind == source_builder_loan() || scalar_kind(kind)) &&
         (facts[operand].target_presence != present_target() || facts[operand].reservation != no_node()))
@@ -2940,6 +2970,29 @@ export func check_source_value_families(source:const SourceBytes in S, nodes:con
 
 enum ValueApplicability:UInt8 { InapplicableValue, ApplicableValue, UnrepresentedValue, }
 
+func integer_applicability(facts:const OperandFacts in F, actual:UInt64, formal:UInt64) -> ValueApplicability
+    where {const owner F} {
+    val kind <- facts[formal].kind;
+    if (facts[formal].reception != local_place() ||
+        (kind != numeric_brand_type() && unsigned_rank(kind) == 0:UInt8))
+        return (InapplicableValue:ValueApplicability);
+    val backing <- contextual_integer_backing(facts, formal);
+    if (unsigned_rank(declared_scalar(backing)) == 0:UInt8) {
+        if (backing == builtin_i64() && !positive_integer_fits(facts[actual].value_bits, backing))
+            return (InapplicableValue:ValueApplicability);
+        return (UnrepresentedValue:ValueApplicability)
+    };
+    return if (positive_integer_fits(facts[actual].value_bits, backing)) {
+        (ApplicableValue:ValueApplicability)
+    } else { (InapplicableValue:ValueApplicability) }
+}
+
+func exact_value_match(facts:const OperandFacts in F, actual:UInt64, formal:UInt64) -> bool where {const owner F} {
+    return if (facts[actual].kind == unresolved_integer()) {
+        integer_applicability(facts, actual, formal) != (InapplicableValue:ValueApplicability)
+    } else { same_operand_type(facts, actual, formal) }
+}
+
 func value_applicability(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
                          first:UInt64, arguments:UInt64, used:UInt64, revision:UInt64) -> ValueApplicability
     where {const owner N, const owner L, const owner F} {
@@ -2947,6 +3000,7 @@ func value_applicability(nodes:const ExprNodes in N, links:const NameWork in L, 
     val argument <- arguments;
     val actual <- no_node();
     val unrepresented <- false;
+    val literal_match <- (InapplicableValue:ValueApplicability);
     for (unused in 0:UInt64 .. used) {
         if (formal == no_node() || argument == no_node()) {
             if (formal != argument) return (InapplicableValue:ValueApplicability);
@@ -2955,16 +3009,21 @@ func value_applicability(nodes:const ExprNodes in N, links:const NameWork in L, 
         actual <- ordinary_argument_value(nodes, used, revision, argument);
         if (actual == no_node() || binds_local_storage(nodes, actual) || checked_ref_argument(nodes, argument))
             return (InapplicableValue:ValueApplicability);
-        if (!same_operand_type(facts, actual, formal) && !supplies_enum_backing(facts, actual, facts[formal].kind) &&
-            !(facts[actual].kind == c_string_kind() && facts[formal].kind == string_kind())) {
-            # Do not drop a candidate whose whole-type numeric adaptation
-            # could matter to selection but is outside this executable slice.
-            if (!widens_unsigned(facts[actual].kind, facts[formal].kind) &&
-                facts[actual].kind != never_result() &&
-                !(facts[actual].kind == scalar_enum() && facts[actual].scalar_backing == 0:UInt8 &&
-                  unsigned_rank(facts[formal].kind) != 0:UInt8))
-                return (InapplicableValue:ValueApplicability);
-            (unrepresented <- true):void
+        if (facts[actual].kind == unresolved_integer()) {
+            literal_match <- integer_applicability(facts, actual, formal);
+            if (literal_match == (InapplicableValue:ValueApplicability)) return literal_match;
+            (unrepresented <- unrepresented || literal_match == (UnrepresentedValue:ValueApplicability)):void
+        } else {
+            if (!same_operand_type(facts, actual, formal) && !supplies_enum_backing(facts, actual, facts[formal].kind) &&
+                !(facts[actual].kind == c_string_kind() && facts[formal].kind == string_kind())) {
+                # An unrepresented whole-type adaptation can still affect selection.
+                if (!widens_unsigned(facts[actual].kind, facts[formal].kind) &&
+                    facts[actual].kind != never_result() &&
+                    !(facts[actual].kind == scalar_enum() && facts[actual].scalar_backing == 0:UInt8 &&
+                      unsigned_rank(facts[formal].kind) != 0:UInt8))
+                    return (InapplicableValue:ValueApplicability);
+                (unrepresented <- true):void
+            }
         };
         formal <- links[formal].next;
         (argument <- links[argument].next):void
@@ -2985,8 +3044,8 @@ func better_value_method(nodes:const ExprNodes in N, links:const NameWork in L, 
     for (unused in 0:UInt64 .. used) {
         if (arg == no_node()) return strictly_better;
         actual <- ordinary_argument_value(nodes, used, revision, arg);
-        a_exact <- same_operand_type(facts, actual, a);
-        b_exact <- same_operand_type(facts, actual, b);
+        a_exact <- exact_value_match(facts, actual, a);
+        b_exact <- exact_value_match(facts, actual, b);
         if (b_exact && !a_exact) return false;
         if (a_exact && !b_exact) { (strictly_better <- true):void };
         a <- links[a].next;
@@ -3040,11 +3099,8 @@ func select_value_method(nodes:const ExprNodes in N, links:const NameWork in L, 
     val unrepresented <- false;
     for (unused in 0:UInt64 .. used) {
         if (method == no_node()) {
-            # An unrepresented conversion is non-exact at a position where
-            # every represented applicant must match exactly. It cannot
-            # resolve ambiguity between represented methods.
-            if (ambiguous) return ambiguous_value_call();
             if (unrepresented) return unsupported_value_family();
+            if (ambiguous) return ambiguous_value_call();
             selected <- best.method;
             return 0:UInt8
         };
@@ -6913,6 +6969,11 @@ func check_return(nodes:const ExprNodes in N, names:const NameBindings in B, fac
 func check_group(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64, inner:UInt64) -> UInt8
     where {const owner N, owner F} {
     val kind <- facts[inner].kind;
+    if (kind == unresolved_integer()) {
+        set_result(facts, at, kind);
+        facts[at].value_bits <- facts[inner].value_bits;
+        return 0:UInt8
+    };
     if (kind == product_kind()) return unsupported_product_layout();
     if (kind == void_result() || kind == never_result() || kind == exception_type() || immutable_text_kind(kind) ||
         has_slot_array(facts, inner) || facts[inner].reception == nullable_ptr()) {
@@ -7146,13 +7207,14 @@ func check_ordinary_here_array_receiver(facts:OperandFacts in F, views:const Sup
     return case views[offer] of {
         ArraySlotFormal { val module <- type_module, val identity <- type_identity,
             val element <-, val element_module <-, val element_identity <-, val c_record <-,
-            val index_module <-, val index_identity <-, } -> {
+            val index_module <-, val index_identity <-, val index_backing <-, } -> {
             set_fact(facts, at, source_array_loan(), borrowed_ref(), facts[call].here_owner, identity, 0:UInt8);
             facts[at].identity_module <- module;
             facts[at].target_readonly <- 1:UInt8;
             facts[at].array_scalar <- slot_scalar_kind(element);
             facts[at].array_index_module <- index_module;
             facts[at].array_index_identity <- index_identity;
+            facts[at].array_index_backing <- index_backing;
             facts[at].c_record_storage <- !source_only && c_record;
             if (element == EnumArrayElement || element == SumArrayElement || facts[at].c_record_storage) {
                 facts[at].array_element_module <- element_module;
@@ -7378,6 +7440,15 @@ func receive_case_bits(facts:OperandFacts in F, at:UInt64, type:const DeclaredTy
     return 0:UInt8
 }
 
+func complete_array_index_literal(facts:OperandFacts in F, array:UInt64, index:UInt64) -> UInt8 where {owner F} {
+    if (facts[index].kind != unresolved_integer()) return 0:UInt8;
+    if (facts[array].array_index_identity == no_node()) {
+        return complete_integer_operand(facts, index, scalar_u64(), 0:UInt64, 0:UInt64, builtin_u64())
+    };
+    return complete_integer_operand(facts, index, numeric_brand_type(), facts[array].array_index_identity,
+        facts[array].array_index_module, facts[array].array_index_backing)
+}
+
 func require_branded_array_index(facts:OperandFacts in F, array:UInt64, index:UInt64) -> UInt8 where {owner F} {
     if (!compatible_operand_nominal(facts, index, numeric_brand_type(), facts[array].array_index_identity,
         facts[array].array_index_module)) return wrong_operand_type();
@@ -7398,6 +7469,8 @@ func check_indexed_case_subject(nodes:const ExprNodes in N, facts:OperandFacts i
         facts[array_site].identity != declared_array || facts[array_site].target_presence != present_target())
         return unsupported_case_subject();
     if (binds_local_storage(nodes, index)) return unproved_operand();
+    val literal_problem <- complete_array_index_literal(facts, array_site, index);
+    if (literal_problem != 0:UInt8) return literal_problem;
     val diagnostic <- if (facts[array_site].array_index_identity != no_node()) {
         require_branded_array_index(facts, array_site, index)
     } else { require_prepared_typed_bits(facts, index, scalar_u64()) };
@@ -7421,6 +7494,8 @@ func check_slot_array_index(nodes:const ExprNodes in N, facts:OperandFacts in F,
         return unproved_nonnull_borrow();
     val element_identity <- facts[target].array_element_identity;
     val element_kind <- facts[target].array_scalar;
+    val literal_problem <- complete_array_index_literal(facts, target, index);
+    if (literal_problem != 0:UInt8) return literal_problem;
     val diagnostic <- if (facts[target].array_index_identity != no_node()) {
         if (binds_local_storage(nodes, index)) return unproved_operand();
         require_branded_array_index(facts, target, index)
@@ -7486,6 +7561,8 @@ func check_byte_read(nodes:const ExprNodes in N, names:const NameBindings in B,
         facts[array_site].owner != owner_site || facts[array_site].identity_module != expected_module ||
         facts[array_site].identity != expected_identity || facts[array_site].target_readonly == 0:UInt8)
         return unproved_operand();
+    val literal_problem <- complete_array_index_literal(facts, array_site, index);
+    if (literal_problem != 0:UInt8) return literal_problem;
     val diagnostic <- require_typed_bits(nodes, facts, index, scalar_u64());
     if (diagnostic != 0:UInt8) return diagnostic;
     set_result(facts, at, scalar_u8());
@@ -7716,6 +7793,8 @@ func check_indexed_aggregate_element(facts:OperandFacts in F, at:UInt64, array:U
         return unproved_nonnull_borrow();
     if (writable && facts[array].target_readonly != 0:UInt8) return expected_writable_place();
     if (index_binds_storage) return unproved_operand();
+    val literal_problem <- complete_array_index_literal(facts, array, index);
+    if (literal_problem != 0:UInt8) return literal_problem;
     val diagnostic <- if (facts[array].array_index_identity != no_node()) {
         require_branded_array_index(facts, array, index)
     } else { require_prepared_widening_u64(facts, index) };
@@ -8936,7 +9015,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 val requested <-, val placement <-, val length <-, val fill <-, val owner_site <-,
                 val module <- type_module, val identity <- type_identity, val element <-,
                 val element_module <-, val declared_element <- element_identity, val c_record <-,
-                val index_module <-, val index_identity <-,
+                val index_module <-, val index_identity <-, val index_backing <-,
             } -> {
                 if (element == ProductArrayElement) {
                     if (declared_element == no_node() || (element_module == 0:UInt64 && declared_element >= used))
@@ -8949,7 +9028,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     requested, placement, length, fill, owner_site, module, identity, element, element_module, declared_element);
                 if (array_problem == 0:UInt8 && facts[at].kind == source_array_loan()) {
                     facts[at].array_index_module <- index_module;
-                    (facts[at].array_index_identity <- index_identity):void
+                    facts[at].array_index_identity <- index_identity;
+                    (facts[at].array_index_backing <- index_backing):void
                 };
                 if (!source_only && array_problem == 0:UInt8 && facts[at].allocation_owner != no_node()) {
                     facts[at].c_record_storage <- c_record;
@@ -9255,8 +9335,12 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     if (names[at].scope == no_node()) return 0:UInt8;
                     return check_bound_assertion(nodes, links, facts, at, no_node(), source_only)
                 };
-                IntegerLiteral -> {
-                    return if (names[at].scope == no_node()) { 0:UInt8 } else { unsupported_narrow_execution() }
+                IntegerLiteral { val magnitude <-, } -> {
+                    if (names[at].scope == no_node()) return 0:UInt8;
+                    if (!links[at].contextual_integer) return unsupported_narrow_execution();
+                    set_result(facts, at, unresolved_integer());
+                    facts[at].value_bits <- magnitude;
+                    return 0:UInt8
                 };
                 (Call { val callee <- callee, val arguments <- argument_tail, }) -> {
                     if (!published_syntax_id(nodes, revision, used, callee) ||

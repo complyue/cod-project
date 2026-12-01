@@ -1533,6 +1533,7 @@ export data ArraySlotType {
 data ArrayIndexDomain {
     defining_module:UInt64,
     identity:UInt64,
+    backing:UInt8,
 }
 
 export enum ArraySlotElement:UInt8 {
@@ -1583,14 +1584,15 @@ export data SuppliedView =
         type_module:UInt64, type_identity:UInt64, } |
     ArraySlotFormal { owner_site:UInt64, type_module:UInt64, type_identity:UInt64, slot:bool, readonly:bool,
         element:ArraySlotElement, element_module:UInt64, element_identity:UInt64, c_record:bool,
-        index_module:UInt64, index_identity:UInt64, } |
+        index_module:UInt64, index_identity:UInt64, index_backing:UInt8, } |
     CheckedArraySlotBody { failures:ByteArrayFailures, } |
     CheckedImportedArraySlotCall { failures:ByteArrayFailures, } |
     IndexedArrayDestination { assignment:UInt64, target:UInt64, index:UInt64, } |
     IndexedArraySource { assignment:UInt64, target:UInt64, index:UInt64, } |
     PreparedArrayConstruction { requested:UInt64, placement:UInt64, length:UInt64, fill:UInt64,
         owner_site:UInt64, type_module:UInt64, type_identity:UInt64, element:ArraySlotElement,
-        element_module:UInt64, element_identity:UInt64, c_record:bool, index_module:UInt64, index_identity:UInt64, } |
+        element_module:UInt64, element_identity:UInt64, c_record:bool,
+        index_module:UInt64, index_identity:UInt64, index_backing:UInt8, } |
     EmptySumArrayFill { construction:UInt64, sum:UInt64, arm:UInt64, } |
     PreparedByteFunction { enum_result:bool, completion:ArrayReadCompletion, } |
     PreparedScalarLiteral { kind:UInt8, } |
@@ -2032,6 +2034,7 @@ func describe_branded_array(nodes:const ExprNodes in N, names:const NameBindings
     proof.type_identity <- declaration;
     index.defining_module <- index_module;
     index.identity <- index_identity;
+    index.backing <- backing;
     return kind
 }
 
@@ -2091,7 +2094,7 @@ func prepare_array_slot_formal(nodes:const ExprNodes in N, names:const NameBindi
     ref proof = make ArraySlotType {
         owner_site <- no_node(); type_module <- 0:UInt64; type_identity <- no_node(); element_module <- 0:UInt64; element_identity <- no_node()
     };
-    ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node() };
+    ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
     if (!formal_binding_is_fixed(nodes, revision, used, at) &&
         inspect_binding(nodes, revision, used, formal.binding, binding) == TypedBinding &&
         binding.owner_name < at && names[binding.owner_name].kind == owner_binding() &&
@@ -2126,7 +2129,8 @@ func prepare_array_slot_formal(nodes:const ExprNodes in N, names:const NameBindi
                     owner_site <- owner_site; type_module <- proof.type_module; type_identity <- proof.type_identity;
                     slot <- slot; readonly <- binding.readonly; element <- slot_element(kind);
                     element_module <- proof.element_module; element_identity <- proof.element_identity;
-                    c_record <- c_record; index_module <- index.defining_module; index_identity <- index.identity
+                    c_record <- c_record; index_module <- index.defining_module; index_identity <- index.identity;
+                    index_backing <- index.backing
                 };
                 return true
             }
@@ -2257,7 +2261,7 @@ func prepare_source_array_construction(nodes:const ExprNodes in N, names:const N
     };
     val kind <- describe_slot_array(nodes, names, selected, contracts, published, aggregate,
         requested, used, revision, proof);
-    ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node() };
+    ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
     if (kind == 0:UInt8) {
         (kind <- describe_branded_array(nodes, names, selected, contracts, published, work, aggregate,
             requested, used, revision, proof, index)):void
@@ -2305,7 +2309,8 @@ func prepare_source_array_construction(nodes:const ExprNodes in N, names:const N
         element <- slot_element(kind); element_module <- element_module; element_identity <- element_identity;
         c_record <- kind == record_type() && declared_c_layout(aggregate, contracts, published, element_module, element_identity);
         index_module <- index.defining_module;
-        index_identity <- index.identity
+        index_identity <- index.identity;
+        index_backing <- index.backing
     };
     return true
 }

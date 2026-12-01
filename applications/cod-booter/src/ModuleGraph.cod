@@ -2135,7 +2135,8 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             effect_prefix <- no_node();
             case_schema_prepared <- false; declaring_sum <- no_node();
             enclosing_case_arm <- no_node(); arm_case <- no_node();
-            sum_loan_formals <- false; array_construction <- false; repeated_indexed_initializer <- false;
+            sum_loan_formals <- false; array_construction <- false; contextual_integer <- false; branded_formals <- false;
+            repeated_indexed_initializer <- false;
             inline_sum_initializer <- false;
             selected_constructor <- false; selected_sum_argument_call <- no_node();
             product_type_diagnostic <- 0:UInt8; product_type_site <- no_node();
@@ -2159,7 +2160,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
                 target_readonly <- 0:UInt8; needs_target <- 0:UInt8;
             loans_local_handle <- false; checks_array_bounds <- false;
             byte_place <- false; c_record_storage <- false; array_scalar <- 0:UInt8; array_element_module <- 0:UInt64; array_element_identity <- no_node();
-            array_index_module <- 0:UInt64; array_index_identity <- no_node();
+            array_index_module <- 0:UInt64; array_index_identity <- no_node(); array_index_backing <- 0:UInt8;
             loans_array_slot <- false; array_slot <- no_node(); aliases_array_slot <- false;
             loans_scoped_aggregate <- false; case_receipt <- no_node();
             target_presence <- 0:UInt8; selection <- no_node(); discarded_result <- 0:UInt8; arm_result <- 0:UInt8;

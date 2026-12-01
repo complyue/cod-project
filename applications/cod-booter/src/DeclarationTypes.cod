@@ -653,8 +653,11 @@ export func selected_brand_kind(names:const NameBindings in B, selected:const Se
 
 export func uses_scalar_brand(names:const NameBindings in B, selected:const SelectedExports in E,
     work:const NameWork in W, at:UInt64) -> bool where {const owner B, const owner E, const owner W} {
-    return names[at].scope != no_node() &&
-        (brand_type(work[at].value_kind) || selected_brand_kind(names, selected, at) != 0:UInt8)
+    if (names[at].scope == no_node()) return false;
+    if (brand_type(work[at].value_kind) || selected_brand_kind(names, selected, at) != 0:UInt8) return true;
+    val definition <- names[at].declaration;
+    return names[at].kind == callable_binding() && definition < intrinsic (len)(work) &&
+        work[definition].branded_formals
 }
 
 export func brand_backing(work:const NameWork in W, interfaces:const ModuleInterfaces in I,
@@ -669,7 +672,14 @@ export func brand_backing(work:const NameWork in W, interfaces:const ModuleInter
     return interfaces[head].element_kind
 }
 
-func numeric_literal_code() -> UInt8 { return 178:UInt8 }
+export func numeric_literal_code() -> UInt8 { return 178:UInt8 }
+
+export func positive_integer_fits(magnitude:UInt64, kind:UInt8) -> bool {
+    if (kind == builtin_u64()) return true;
+    if (kind == builtin_u8()) return magnitude <= 255:UInt64;
+    if (kind == builtin_u32()) return magnitude <= 4294967295:UInt64;
+    return kind == builtin_i64() && magnitude <= 9223372036854775807:UInt64
+}
 
 func checked_integer_literal(literal:const EnumIntegerSyntax in L, kind:UInt8, bits:UInt64 in B) -> bool
     where {const owner L, owner B} {
@@ -679,9 +689,7 @@ func checked_integer_literal(literal:const EnumIntegerSyntax in L, kind:UInt8, b
         bits <- if (magnitude == 0:UInt64) { 0:UInt64 } else { no_node() - (magnitude - 1:UInt64) };
         return true
     };
-    if ((kind == builtin_u8() && magnitude > 255:UInt64) ||
-        (kind == builtin_u32() && magnitude > 4294967295:UInt64) ||
-        (kind == builtin_i64() && magnitude > 9223372036854775807:UInt64)) return false;
+    if (!positive_integer_fits(magnitude, kind)) return false;
     bits <- magnitude;
     return true
 }
@@ -707,7 +715,13 @@ export func prepare_type_uses(source:const SourceBytes in S, nodes:const ExprNod
     val backing_site <- no_node();
     val numeric <- false;
     val representation <- 0:UInt8;
+    val brand <- 0:UInt8;
     for (at in 0:UInt64 .. used) {
+        brand <- selected_brand_kind(names, selected, at);
+        if (brand != 0:UInt8) {
+            (work[at].scalar_backing <- brand_backing(work, interfaces, interface_count, brand,
+                type_module(names, selected, at, 0:UInt64), type_identity(names, selected, at))):void
+        };
         if (names[at].kind == enum_value() &&
             !prepare_selected_enum_value(names, selected, work, interfaces, interface_count, at))
             return declared_expression_failure(report, unproved_enum_operand(), at);
@@ -920,7 +934,7 @@ export func check_declared_expressions(source:const SourceBytes in S, nodes:cons
     val place_operation <- PlaceRebind;
     val subject <- no_node();
     for (at in 0:UInt64 .. used) {
-        if (required_site == no_node() && uses_scalar_brand(names, selected, work, at)) {
+        if (required_site == no_node() && (work[at].contextual_integer || uses_scalar_brand(names, selected, work, at))) {
             (required_site <- at):void
         };
         if (inspect_local_binding(nodes, revision, used, at, local) && local.mode != ExceptionLocal &&

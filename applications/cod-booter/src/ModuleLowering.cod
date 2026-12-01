@@ -9,7 +9,7 @@ using "./AggregateObjectPlan.cod" {
         ProjectBitsField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField
     }
 };
-using "./OperandChecking.cod" { unsigned_conversion_extent, scalar_representation };
+using "./OperandChecking.cod" { unsigned_conversion_extent, scalar_representation, unresolved_integer };
 using "./OperandChecking.cod" IntegerConversion { NoIntegerCheck };
 using "./OperandChecking.cod" { generic_member_loan, source_sum_target, independent_sum_bits, source_array_loan, source_product_loan, independent_product_bits, received_product, received_sum };
 using "./OperandChecking.cod" OwnerRequirement { ManagedAllocator, LexicalAllocator };
@@ -3179,6 +3179,10 @@ func lower_group(nodes:const ExprNodes in N, names:const NameBindings in B, link
                  facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                  plan:NativePlan in P, state:LoweringState in R, at:UInt64, inside:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
+    if (facts[inside].kind == unresolved_integer() && facts[at].constant_value != 0:UInt8) {
+        emit(code, plan, word_constant(), slot(at), facts[at].value_bits);
+        return
+    };
     if (facts[at].kind == source_sum_target() || facts[at].kind == independent_sum_bits() ||
         facts[at].kind == source_product_loan() || facts[at].kind == independent_product_bits() ||
         facts[at].kind == generic_member_loan() || facts[at].kind == source_array_loan() || facts[at].kind == source_handle_loan()) {
