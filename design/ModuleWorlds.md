@@ -1,8 +1,10 @@
 # Module worlds and flat TLS bindings
 
-Design revision: 110 · Recorded: 2026-12-01 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
+Design revision: 111 · Recorded: 2026-12-01 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
 
 ## Design authority
+
+Revision 111 specifies [source runs and deployed commands](#source-runs-and-deployed-commands) under D-15-ENTRY. The r110 path identities and ownership continue. The production modes now determine the default presence of each source location. [User confirmation](../CHANGELOG.md#h-hosted-cfe-launch-20261201)
 
 Revision 110 extends the [ordinary `os` exports](#host-environment-and-paths) under [D-15-ENTRY](DesignAuthorityRegistry.md#d-15-entry). It distinguishes the running image, the launcher and the selected source entry, and gives environmental queries ordinary text ownership and failure behavior. The r109 startup and shutdown contracts continue. [User decision](../CHANGELOG.md#h-host-environment-and-paths-20261201)
 
@@ -839,7 +841,7 @@ A module can use `using "os" { argv, executable, launcher_executable, entry_modu
 | `launch_dir` | The working directory at application launch. This gives relative launch arguments a stable base if the program later changes its working directory. |
 | `project_root` | The resolved project source root for this invocation, as selected by the toolchain. Nested command namespaces in one project can share this root and have different entry directories. |
 
-For example, running a project’s `tools/report` command from `/tmp` can give `entry_module_path` as `/work/acme/tools/report/__main__.cod`, `entry_module_dir` as `/work/acme/tools/report`, and `project_root` as `/work/acme`. In a cached run the two executable paths identify the cached program and its `cod` launcher respectively. `argv[0]` still preserves the invocation spelling actually supplied. When a deployment supplies a recorded source location, it describes the selected input even if the source has since been removed. A source-free or embedded launch can report unavailable locations. The host reports an absent launcher or source location explicitly. Guessing from `argv[0]`, the parent process, the executable’s directory or the working directory would identify a different object.
+For example, running a project’s `tools/report` command from `/tmp` can give `entry_module_path` as `/work/acme/tools/report/__main__.cod`, `entry_module_dir` as `/work/acme/tools/report`, and `project_root` as `/work/acme`. A source location supplied at launch continues to identify the selected input if the file is later removed.
 
 The same module provides ordinary queries for process and filesystem state.
 
@@ -855,6 +857,35 @@ The same module provides ordinary queries for process and filesystem state.
 Apply the existing [OS path contract](Utf8Strings.md#operating-system-paths) and [text borrowing rules](Utf8Strings.md#source-text). A successful text read yields immutable, owner-valid text. Use stable host backing or take a snapshot while it is valid. An environment value requested as text must satisfy the ordinary UTF-8 text boundary. Report an actual query failure separately from a successful empty value or an absent variable. These exports are available before any ordinary module initializer. Each query reads the host state when called.
 
 For acceptance, launch a command through a symlink from an unrelated working directory and compare `argv[0]`, both executable paths, the nested entry source and the project root. Repeat by starting an installed command directly. Read a missing, an empty and a nonempty environment variable, retain the last result across a subsequent native update, and change the working directory between two calls to `pwd()` while `launch_dir` retains its initial value. The booter already has distinct native consumers for [locating its toolchain](../applications/cod-booter/native/toolchain_path.h) and [canonicalizing an input path](../applications/cod-booter/native/path_provider.c).
+
+#### Source runs and deployed commands
+
+The following values are available from the first dependency initializer. Suppose a project has a command in the namespace `tools/report`. Run it from source with that selector, then build it with `cfe`, copy it to `/opt/bin/audit` and invoke it from that directory as `./audit`.
+
+| Value | `cod` runs the selected source command | The host starts the deployed `cfe` command directly |
+| --- | --- | --- |
+| `entry_namespace` | `tools/report` | `tools/report`, preserved across copying and renaming |
+| `entry_module_path`, `entry_module_dir`, `project_root` | Canonical locations from source selection | All three are `null` by default, including when the original source tree is still present on the build machine |
+| `executable` | The actual running image, including a cached binary | The running image on this host, here `/opt/bin/audit` |
+| `launcher_executable` | The CoD launcher for this invocation | `null` |
+| Application `argv[0]`, when present | For an explicit entry selector, the driver supplies its written spelling, here `tools/report` | The host-supplied spelling, here `./audit` |
+| `launch_dir`, `pwd()`, `getenv(name)` | Taken from the executing process | Taken from the executing process on the deployment host |
+
+The other application arguments retain their supplied order and empty elements. A published command can carry its logical namespace without embedding the build machine’s absolute checkout path. Launching it on the build machine follows the same rule as launching it remotely. The default launch performs no filesystem search for the original project.
+
+Optional paths are readonly nullable text pointers. A command that reads resources beside its entry source during development and uses its installed resource layout after deployment can select its own lookup procedures like this:
+
+```cod
+using "os" { entry_module_dir, executable }
+
+if (entry_module_dir is not null) {
+    load_source_resources(entry_module_dir)
+} else {
+    load_installed_resources(executable)
+}
+```
+
+A separate test, `launcher_executable is not null`, answers whether a CoD launcher started this invocation. Neither test identifies which tool originally built a binary. For acceptance, read these values during dependency initialization and in the command body. Run the same published binary directly with the build tree present and again after copying and renaming it on a source-free host. Both executions select the installed branch and retain the same logical namespace.
 
 ## Module dependency cycles and initialization
 

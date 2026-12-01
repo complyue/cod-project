@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-01 — Source selection and the deployed command environment
+
+<a id="h-hosted-cfe-launch-20261201"></a>
+**H-HOSTED-CFE-LAUNCH-20261201.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) asked how a CoD author detects the launch environment of a published command and confirmed the compared defaults. [D-15 r111](design/ModuleWorlds.md#source-runs-and-deployed-commands) and [pipeline r21](applications/cod-booter/docs/CompilerPipeline.md#default-execution-and-optimized-builds) continue [r110’s host queries](https://github.com/complyue/cod-project/blob/48302e2e7e04f0f59942e4947000177b95847193/design/ModuleWorlds.md#host-environment-and-paths). The deployed binary keeps its logical entry namespace. Its physical source locations are absent by default on either host. Nullable paths let source code test location availability and launcher presence separately. The source-run driver supplies the explicit selector spelling in argument zero, and direct execution preserves the supplied host arguments. Acceptance covers a renamed binary with and without its build tree. Registry r1446→1447.
+
 ## 2026-12-01 — Hosted environment, executable and source-entry paths
 
 <a id="h-host-environment-and-paths-20261201"></a>

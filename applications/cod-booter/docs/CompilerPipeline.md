@@ -1,8 +1,10 @@
 # Compiler modes, selectable stages and persistent stage reuse
 
-Revision 20 · 2026-12-01 · Compiler modes and stage controls confirmed. Persistent artifact design remains a planning draft.
+Revision 21 · 2026-12-01 · Compiler modes and stage controls confirmed. Persistent artifact design remains a planning draft.
 
 ## Design authority
+
+At r21 the [hosted command decision](../../../CHANGELOG.md#h-hosted-cfe-launch-20261201) connects D-20-COMPILER-MODES to the deployed entry’s observations. The r19 publication and r20 toolchain contracts continue.
 
 At r20 the [prebuilt sourcing direction](../../../CHANGELOG.md#h-codup-conda-forge-20261201) applies [D-20-TARGET-TOOLCHAIN](../../../design/DesignAuthorityRegistry.md#d-20-target-toolchain) to [release-time dependency acquisition](#qualifying-prebuilt-dependencies). P-754/P-755 continue: the same hosted workload must build and run with managed host tools and the selected target inputs. The supplier does not change the native ABI, command split, or ownership of target SDKs. No host or target is added to the support matrix by this revision.
 
@@ -54,6 +56,8 @@ The booter ships one practical code-generation mode for fast compilation and mod
 The ordinary edit–run cycle gives priority to the time from invoking the compiler to entering the program. In the [default production project](../../../design/CodProjectStructureAndPkgMgmt.md#default-production-project-layout), both commands place intermediates in a compiler-managed cache outside the project directory. Any runnable binary that `cod` needs for immediate execution belongs there too. `cfe` publishes the finished command to its designated executable directory. The cache path, its configuration, internal layout, keys and eviction policy remain open. Explicit requests for a binary, object, bitcode or provider files have their own output contract. The seed uses the fast path to build its persistent executable. A parse-only or check-only request ends at its selected operation.
 
 Programs built with `cfe` preserve the observable semantics and applicable runtime checks of ordinary `cod` execution. For acceptance, use an entry that prints a recognizable value. An ordinary `cod` invocation prints it once and leaves no new or replaced user executable. Verify the seed default separately by invoking the resulting `cod-booter` in a subsequent process. Run `cfe` with the output directory unset and verify the executable appears in `~/.local/bin/`. Set the output directory to another location in `~/.cod/config.yaml` and build again. Verify the new executable appears in the configured directory. In both cases the build leaves the entry unexecuted. Launching either executable then prints the same value. A compilation failure prevents launch. Go-like compilation speed and moderate runtime performance are qualitative design targets. Backend settings and numeric targets remain open.
+
+For the runtime-visible arguments, running image, launcher, and source locations in each mode, see [source runs and deployed commands](../../../design/ModuleWorlds.md#source-runs-and-deployed-commands).
 
 ### Production cross-builds and target runtimes
 
