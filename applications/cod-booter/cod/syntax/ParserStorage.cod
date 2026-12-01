@@ -1738,6 +1738,16 @@ export func inspect_callable(nodes:const ExprNodes in N, revision:UInt64, used:U
     };
 }
 
+export func is_lexical_callable_definition(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            CallableDefinition { val lexical <-, } -> lexical;
+            _ -> false
+        };
+        Vacant -> false
+    }
+}
+
 export enum DeclarationSyntax:UInt8 {
     OtherDeclaration,
     InvalidDeclaration,

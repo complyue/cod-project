@@ -48,7 +48,7 @@ using "./../syntax/ParserStorage.cod" {
     inspect_protected, ProtectedSites, inspect_guard_clause, GuardClauseSites, inspect_handler, HandlerSites,
     first_sequence_entry, inspect_sequence_entry, SequenceEntry, inspect_case, inspect_case_arm, CaseSites, CaseArmSites,
     inspect_callable, CallableSites, inspect_scoped_procedure, ScopedProcedureSites,
-    find_signature_clause, module_tail, block_tail, is_scope_block,
+    find_signature_clause, module_tail, block_tail, is_scope_block, is_lexical_callable_definition,
     inspect_conditional, ConditionalSites, inspect_defer, DeferSites, inspect_binary, BinarySites,
     IndexSites, inspect_index_selection,
     inspect_local_binding, LocalBindingSites, inspect_invocation, DirectCallSites, inspect_field_selection, FieldSelectionSites,
@@ -121,7 +121,8 @@ export data CompletionSite {
     throws_clause:UInt64,
     category:UInt64,
     category_module:UInt64,
-    # A drain-marked callable caches its first proved direct registration here.
+    # Context preparation uses this for a bottom drain's incoming prefix.
+    # The event visit consumes that link before setting an exit destination.
     destination:UInt64,
     registration:UInt64,
     previous_defer:UInt64,
@@ -228,6 +229,10 @@ func case_scan_resume() -> UInt8 { return 5:UInt8; }
 export func collects_deferred_failure() -> UInt8 { return 6:UInt8 }
 export func publishes_deferred_failures() -> UInt8 { return 7:UInt8 }
 func enters_collecting_deferred_call() -> UInt8 { return 8:UInt8 }
+# Preparation labels ordinary block items. The event visit seals a proof
+# only on normally continuing paths of the owning drain.
+func bottom_block_sequence() -> UInt8 { return 9:UInt8 }
+func bottom_drain_proved() -> UInt8 { return 10:UInt8 }
 
 export func uncovered_checked_failure() -> UInt8 { return 1:UInt8; }
 export func uncovered_deferred_failure() -> UInt8 { return 2:UInt8; }
@@ -288,6 +293,9 @@ func inherit_context(sites:CompletionSites in X, parent:UInt64, child:UInt64, gu
     sites[child].replacing_try <- replacing_try;
     sites[child].delayed_action <- sites[parent].delayed_action;
     sites[child].supplied_body <- sites[parent].supplied_body;
+    if (sites[parent].destination != no_node()) {
+        (sites[child].destination <- sites[parent].destination):void
+    };
     if (sites[parent].event == skipped_operand()) { (sites[child].event <- skipped_operand()):void; } else {};
     return;
 }
@@ -414,13 +422,19 @@ func prepare_context(nodes:const ExprNodes in N, facts:const OperandFacts in F, 
     val callable_form <- inspect_callable(nodes, revision, used, at, callable);
     if (callable_form == ModuleCallable || callable_form == LexicalCallable || callable_form == CEntry) {
         inherit_context(sites, at, callable.body, no_node(), no_node(), no_node());
-        return;
+        if (callable.body != no_node()) {
+            # The owning declaration is a forward sentinel. No registration
+            # has succeeded on entry to this body.
+            sites[callable.body].destination <- if (facts[at].kind == never_result()) { at } else { no_node() }
+        };
+        return
     };
     ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
     if (inspect_scoped_procedure(nodes, revision, used, at, handler)) {
         # Installation does not enter the handler. Its body owns its catches,
         # deferred actions and returns, just like a separate callable.
         inherit_context(sites, at, handler.body, no_node(), no_node(), no_node());
+        (sites[handler.body].destination <- no_node()):void;
         return
     };
     ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node(); };
@@ -451,6 +465,12 @@ func prepare_context(nodes:const ExprNodes in N, facts:const OperandFacts in F, 
     if (role == ModuleSequence || role == BlockSequence || role == ArgumentSequence || role == ClauseSequence) {
         inherit_context(sites, at, sequence.previous, guard, incoming, replacing);
         inherit_context(sites, at, sequence.item, guard, incoming, replacing);
+        if (sites[at].event == bottom_block_sequence() && sequence.previous != no_node()) {
+            sites[sequence.item].destination <- sequence.previous;
+            if (sites[sequence.previous].event != skipped_operand()) {
+                (sites[sequence.previous].event <- bottom_block_sequence()):void
+            }
+        };
         if (role == BlockSequence && facts[at].case_item == unreachable_case_item()) {
             (sites[sequence.item].event <- skipped_operand()):void;
         };
@@ -481,9 +501,10 @@ func prepare_context(nodes:const ExprNodes in N, facts:const OperandFacts in F, 
             OrdinaryHereBody -> {
                 if (inspect_here_actual(nodes, revision, used, at, supplied)) {
                     if (supplied.full_scope) {
-                        inherit_context(sites, at, supplied.body, no_node(), no_node(), no_node())
+                        inherit_context(sites, at, supplied.body, no_node(), no_node(), no_node());
+                        (sites[supplied.body].destination <- no_node()):void
                     } else {
-                        inherit_context(sites, at, supplied.body, guard, incoming, replacing)
+                        inherit_context(sites, at, supplied.body, guard, incoming, replacing);
                     };
                     # The body is an invoked scope even when it is supplied inside another call.
                     sites[supplied.body].supplied_body <- at;
@@ -501,6 +522,7 @@ func prepare_context(nodes:const ExprNodes in N, facts:const OperandFacts in F, 
             inherit_context(sites, at, supplied.supplied, guard, incoming, replacing)
         } else {
             inherit_context(sites, at, supplied.body, guard, incoming, replacing);
+            if (supplied.full_scope) { (sites[supplied.body].destination <- no_node()):void };
             (sites[supplied.body].supplied_body <- at):void
         };
         return
@@ -550,8 +572,20 @@ func prepare_context(nodes:const ExprNodes in N, facts:const OperandFacts in F, 
         return
     };
     ref child = make UInt64 { no_node() };
-    if (module_tail(nodes, revision, used, at, child) || block_tail(nodes, revision, used, at, child) ||
-        completion_operand(nodes, revision, used, at, child) ||
+    if (block_tail(nodes, revision, used, at, child)) {
+        inherit_context(sites, at, child, guard, incoming, replacing);
+        if (child != no_node() && sites[at].destination != no_node()) {
+            if (is_scope_block(nodes, at)) {
+                (sites[child].destination <- no_node()):void
+            } else {
+                if (sites[child].event != skipped_operand()) {
+                    (sites[child].event <- bottom_block_sequence()):void
+                }
+            }
+        };
+        return
+    };
+    if (module_tail(nodes, revision, used, at, child) || completion_operand(nodes, revision, used, at, child) ||
         direct_operand(nodes, revision, used, at, facts[at].constant_value == 0:UInt8, child)) {
         inherit_context(sites, at, child, guard, incoming, replacing);
     };
@@ -1129,6 +1163,8 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
                  demand:const DeclarationDemands in D, constructions:const ExceptionConstructionFacts in E,
                  sites:CompletionSites in X, at:UInt64, used:UInt64, revision:UInt64, text:const ScopedTextOutcomes in Q) -> UInt8
     where {const owner N, const owner B, const owner L, const owner F, const owner H, const owner D, const owner E, owner X, const owner Q} {
+    val prefix <- sites[at].destination;
+    if (prefix != no_node()) { (sites[at].destination <- no_node()):void }
     if (sites[at].event == skipped_operand()) {
         sites[at].can_continue <- 0:UInt8;
         return 0:UInt8;
@@ -1391,13 +1427,19 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         sites[at].can_continue <- 0:UInt8;
         val scope <- names[at].scope;
         val body <- bottom_body(nodes, facts, scope, revision, used);
+        if (prefix < at && !can_continue(sites, prefix)) return 0:UInt8;
         if (body != no_node() && !finally_replaces_return(nodes, names, facts, at, scope, used, revision) &&
-            !drain_cancels_bottom_completion(nodes, links, facts, sites, scope, body, at, revision, used))
-            return bottom_may_complete();
+            !(prefix < at && has_bottom_drain(sites, prefix))) return bottom_may_complete();
         sites[scope].local_return <- 1:UInt8;
         record_exit(sites, at, callable_return(), no_node(), scope);
     };
-    if (facts[at].kind == never_result()) { sites[at].can_continue <- 0:UInt8; {}; } else {};
+    if (facts[at].kind == never_result()) {
+        if (!is_lexical_callable_definition(nodes, at)) { (sites[at].can_continue <- 0:UInt8):void }
+    } else {
+        if (prefix != no_node() && completes_bottom_prefix(nodes, facts, sites, at, prefix, revision, used)) {
+            (sites[at].event <- bottom_drain_proved()):void
+        }
+    };
     return 0:UInt8;
 }
 
@@ -1525,49 +1567,52 @@ func has_terminal_defer(nodes:const ExprNodes in N, links:const NameWork in L, f
         has_terminal_defer_before(nodes, links, facts, tail, no_node(), revision, used);
 }
 
-# Use only direct registrations completed before the pending exit in the
-# owning body's postorder. An action inside a branch cannot supply this proof.
-func first_definite_deferred_arrival(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
-    sites:const CompletionSites in X, body:UInt64, before:UInt64, revision:UInt64, used:UInt64)
-    -> UInt64 where {const owner N, const owner L, const owner F, const owner X} {
-    ref tail = make UInt64 { no_node() };
-    ref item = make UInt64 { no_node() };
-    if (is_scope_block(nodes, body) || !block_tail(nodes, revision, used, body, tail) ||
-        !first_sequence_entry(nodes, revision, used, tail, BlockSequence, item)) return no_node();
-    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
-    ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
-    ref operation = make SequenceEntry { previous <- no_node(); item <- no_node() };
-    val action <- no_node();
-    val shape <- NotADefer;
-    for (unused in 0:UInt64 .. used) {
-        if (item == no_node() || inspect_sequence_entry(nodes, revision, used, item, entry) != BlockSequence)
-            return no_node();
-        action <- entry.item;
-        if (action >= before) return no_node();
-        if (sites[action].event == collects_deferred_failure() && can_continue(sites, action)) {
-            shape <- inspect_defer(nodes, revision, used, action, deferred);
-            if (shape == DeferCall && sites[deferred.invocation].event == enters_collecting_deferred_call() &&
-                facts[deferred.invocation].kind == never_result()) return action;
-            if (shape == DeferBody && block_tail(nodes, revision, used, deferred.operand, tail) &&
-                inspect_sequence_entry(nodes, revision, used, tail, operation) == BlockSequence &&
-                operation.previous == no_node() && sites[operation.item].event == definite_failure() &&
-                sites[operation.item].destination == action) return action
-        };
-        item <- links[item].next
-    };
-    return no_node()
+func has_bottom_drain(sites:const CompletionSites in X, at:UInt64) -> bool where {const owner X} {
+    return at != no_node() && sites[at].event == bottom_drain_proved()
 }
 
-func drain_cancels_bottom_completion(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
-    sites:CompletionSites in X, scope:UInt64, body:UInt64, before:UInt64, revision:UInt64, used:UInt64)
-    -> bool where {const owner N, const owner L, const owner F, owner X} {
-    if (sites[scope].event != publishes_deferred_failures()) return false;
-    val first <- sites[scope].destination;
-    if (first == no_node()) {
-        first <- first_definite_deferred_arrival(nodes, links, facts, sites, body, before, revision, used);
-        (sites[scope].destination <- first):void
+func definite_deferred_arrival(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    sites:const CompletionSites in X, action:UInt64, revision:UInt64, used:UInt64)
+    -> bool where {const owner N, const owner F, const owner X} {
+    if (action == no_node() || sites[action].event != collects_deferred_failure() ||
+        !can_continue(sites, action)) return false;
+    ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
+    val shape <- inspect_defer(nodes, revision, used, action, deferred);
+    if (shape == DeferCall) {
+        return sites[deferred.invocation].event == enters_collecting_deferred_call() &&
+            facts[deferred.invocation].kind == never_result()
     };
-    return first < before
+    ref tail = make UInt64 { no_node() };
+    ref operation = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    return shape == DeferBody && !is_scope_block(nodes, deferred.operand) &&
+        block_tail(nodes, revision, used, deferred.operand, tail) &&
+        inspect_sequence_entry(nodes, revision, used, tail, operation) == BlockSequence &&
+        operation.previous == no_node() && sites[operation.item].event == definite_failure() &&
+        sites[operation.item].destination == action
+}
+
+# Only ordinary block items and conditional arms publish a new prefix.
+# A missing else keeps the incoming prefix on its normal path.
+func completes_bottom_prefix(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    sites:const CompletionSites in X, at:UInt64, prefix:UInt64, revision:UInt64, used:UInt64)
+    -> bool where {const owner N, const owner F, const owner X} {
+    val incoming <- prefix < at && has_bottom_drain(sites, prefix);
+    if (sites[at].event == bottom_block_sequence()) {
+        ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+        return inspect_sequence_entry(nodes, revision, used, at, entry) == BlockSequence &&
+            (incoming || has_bottom_drain(sites, entry.previous) || has_bottom_drain(sites, entry.item) ||
+                definite_deferred_arrival(nodes, facts, sites, entry.item, revision, used))
+    };
+    ref tail = make UInt64 { no_node() };
+    if (block_tail(nodes, revision, used, at, tail)) {
+        return !is_scope_block(nodes, at) && (incoming || has_bottom_drain(sites, tail))
+    };
+    ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node() };
+    return inspect_conditional(nodes, revision, used, at, branch) &&
+        (incoming || ((!can_continue(sites, branch.consequent) || has_bottom_drain(sites, branch.consequent) ||
+                            definite_deferred_arrival(nodes, facts, sites, branch.consequent, revision, used)) &&
+            (!can_continue(sites, branch.alternative) || has_bottom_drain(sites, branch.alternative) ||
+                definite_deferred_arrival(nodes, facts, sites, branch.alternative, revision, used))))
 }
 
 func is_failure_statement(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
@@ -2338,8 +2383,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
                 if (report.diagnostic == 0:UInt8) {
                     bottom <- bottom_body(nodes, facts, at, tree.revision, tree.used);
                     if (bottom != no_node() && can_continue(sites, bottom) &&
-                        !drain_cancels_bottom_completion(nodes, links, facts, sites, at, bottom, at,
-                            tree.revision, tree.used)) {
+                        !has_bottom_drain(sites, bottom)) {
                         (report.diagnostic <- bottom_may_complete()):void
                     };
                 };

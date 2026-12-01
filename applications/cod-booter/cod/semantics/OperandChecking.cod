@@ -79,7 +79,7 @@ using "./../syntax/ParserStorage.cod" {
     is_function,
     inspect_assignment, AssignmentSites, ConstructionSites, inspect_construction,
     inspect_group, is_scope_block, SequenceEntry, inspect_sequence_entry, first_sequence_entry, block_tail,
-    DeferSites, inspect_defer, syntax_first, syntax_past, owner_constraint_syntax, binds_local_storage,
+    DeferSites, inspect_defer, syntax_first, syntax_past, owner_constraint_syntax, binds_local_storage, is_lexical_callable_definition,
     CallableSites, inspect_callable, SignatureSites, inspect_signature, find_signature_clause, omits_callable_result,
     ScopedProcedureSites, inspect_scoped_procedure, ProcedureSymbolSites, inspect_procedure_symbol,
     ProcedureTypeSites, inspect_procedure_type,
@@ -6216,7 +6216,12 @@ func check_sequence_item(nodes:const ExprNodes in N, facts:OperandFacts in F, at
         return;
     } else {};
     val expression <- entry.item;
-    if (facts[expression].kind == never_result()) { set_result(facts, at, never_result()); return; } else {};
+    if (facts[expression].kind == never_result()) {
+        # A declared result describes an invocation, after successful entry.
+        set_result(facts, at,
+            if (is_lexical_callable_definition(nodes, expression)) { void_result() } else { never_result() });
+        return
+    };
     val kind <- void_result();
     val callee <- facts[expression].call_definition;
     # The sequence discards the call's payload. The invocation row still
