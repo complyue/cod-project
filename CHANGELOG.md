@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Recover return checks through nested conditionals
+
+<a id="k-booter-nested-return-recovery-20261201"></a>
+**K-BOOTER-NESTED-RETURN-RECOVERY-20261201.** The [operand walker](https://github.com/complyue/cod-project/commit/f637915f52d0374191546812cfe40dc7f21a74ce) reads a rejected body's terminal structure once and keeps the original operand cursor. Independent branches and Boolean guard checks remain available. A blocked wrapper supplies no result or extra finding. The saved nested input reports three arm errors and a later body's independent error in both source commands. Cap three is complete for the nested body alone and incomplete with the fourth check pending. A 12-level conditional reports all 13 returns at its exact cap. An ordinary `else if`, mixed valid and invalid arms, and two separately rejected bodies exercise the same path.
+
+A prior valid division leaves independent completion work outstanding. A bad guard retains its ordinary diagnostic after the prepared arm operands. Injecting failure at each of the recovery plan's two allocations preserves the first return diagnostic and marks remaining checks incomplete. Both source commands preserve the prior provider files. Healthy linked clients return 17/42/9. Rejected object compilation preserves the previous object. [Operand recovery profile](applications/cod-booter/docs/ModuleGraph.md#recovering-from-a-fixed-result-mismatch)
+
+The default specialized seed builds the full booter. Both generations check the unchanged entry, produce the earlier provider pair byte for byte and emit self-objects with SHA-256 `79969a795008734dbbbee0e80d3e266d57e2015f3301a8d52bedb9878d7a1ff0`. Across three serial runs of the object-built compiler, dense declarations, providers and object output peak at 73,304/73,636/96,764 KiB. The dense executable prints 42. The real lexer peaks at 69,436/70,068 KiB in the two source modes.
+
 ## 2026-11-30 — Recover independent returns in opposite arms
 
 <a id="k-booter-conditional-return-recovery-20261130"></a>
