@@ -287,6 +287,7 @@ export func lexical_builder_export() -> UInt8 { return 137:UInt8; }
 export func scalar_type_export() -> UInt8 { return 138:UInt8; }
 export func generic_product_export() -> UInt8 { return 139:UInt8; }
 export func generic_callable_export() -> UInt8 { return 140:UInt8; }
+export func brand_export() -> UInt8 { return 141:UInt8 }
 export func ordinary_callable_shape() -> UInt8 { return 1:UInt8; }
 export func array_slot_callable_shape() -> UInt8 { return 2:UInt8; }
 export func numeric_record_shape() -> UInt8 { return 2:UInt8; }
@@ -352,7 +353,8 @@ func selection_profile(mode:ModuleSelectionMode, kind:UInt8, shape:UInt8, member
                        declarations_only:bool) -> UInt8 {
     if (mode == MixinResource) return unproved_import_interpretation();
     if (mode == IdentityResource && kind != symbol_export()) return wrong_export_kind();
-    if (mode == ImportResource && kind != scalar_type_export() && kind != enum_export() && kind != sum_export() &&
+    if (mode == ImportResource && kind != scalar_type_export() && kind != brand_export() &&
+        kind != enum_export() && kind != sum_export() &&
         kind != nominal_exception_export() &&
         !(declarations_only && kind == callable_export() && shape == ordinary_callable_shape()))
         return unproved_import_interpretation();

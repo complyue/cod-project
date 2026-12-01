@@ -29,7 +29,9 @@ inline constexpr size_t null_target = std::numeric_limits<size_t>::max();
   fail(at, "seed translation limit: " + detail);
 }
 
-inline bool scalar_type(const Type &type) { return numeric(type) || type == Type::boolean || type.kind == Type::enumeration; }
+inline bool scalar_type(const Type &type) {
+  return numeric(type) || type == Type::boolean || type.kind == Type::enumeration || type.kind == Type::opaque_brand;
+}
 inline bool nominal_exception(const Type &type) {
   return type.kind == Type::exception && nominal_failure(type.identity);
 }
@@ -69,6 +71,7 @@ struct CheckedArgument {
   bool binding_slot = false;
   bool prepares_reference_owner = false;
   ReferencePreparation reference = ReferencePreparation::operation_default;
+  std::optional<std::uint64_t> literal_bits = {};
   bool aggregate_value() const { return mode == ArgumentMode::value && inline_aggregate_type(type); }
   bool operator==(const CheckedArgument &) const = default;
 };
@@ -615,6 +618,7 @@ struct CheckedProgram {
     return exception_type(category);
   }
   std::deque<CheckedSchema> schemas;
+  std::vector<const Form *> brand_definitions;
   std::vector<ProductTemplate> product_templates;
   std::vector<SumTemplate> sum_templates;
   std::deque<CheckedSum> sums;
@@ -691,7 +695,7 @@ struct StorageFormat {
   size_t enum_identity = 0;
   StorageFormat() = default;
   explicit StorageFormat(const Type &type)
-      : kind(scalar_type(type) ? type.kind : Type::void_type),
+      : kind(scalar_type(type) ? brand_backing(type).kind : Type::void_type),
         enum_identity(type.kind == Type::enumeration ? type.identity : 0) {}
   auto operator<=>(const StorageFormat &) const = default;
   Type type() const { return {kind, {}, enum_identity}; }

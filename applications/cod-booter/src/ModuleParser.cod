@@ -28,7 +28,7 @@ using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./ParserStorage.cod" SyntaxRole { ModuleItemRole, ModuleSelectionItemRole };
 using "./ParserStorage.cod" ExprPayload {
     CallableDefinition, CEntryDefinition, ModulePathSyntax, ModuleSelection, AllMembers, ChosenMembers, ChosenMember,
-    HandleType, NominalParent, RecordDefinition, GenericRecordDefinition, AbstractType, TypeSynonym,
+    HandleType, NominalParent, RecordDefinition, GenericRecordDefinition, AbstractType, TypeSynonym, ScalarBrand,
     HandleSymbol, ValueSymbol, ReferenceSymbol, Publication,
     ArrayDefinition, EnumMember, EnumDefinition, SumDefinition, SumArm, RegionDefinition,
     BulkModuleSelection, DefaultPublicSet, DefaultMark,
@@ -478,6 +478,22 @@ func parse_nominal_type(source:const SourceBytes in S, tokens:const Tokens in T,
     val generic <- !abstract && !native && punct_at(source, tokens, result.next, past) == LEFT_BRACKET;
     if (generic && !parse_type_parameters(source, tokens, nodes, result, past)) return;
     val parameters <- result.root;
+    if (!generic && !native && punct_pair_at(source, tokens, result.next, past, EQUAL, COLON)) {
+        result.next <- result.next + 1:UInt64;
+        val brand_target <- result.next;
+        if (brand_target < past && module_doclet_target(source, tokens, brand_target, past)) {
+            result.diagnostic <- expected_type();
+            return
+        }
+        if (!parse_identifier(source, tokens, nodes, result, past, expected_type())) return;
+        val backing <- result.root;
+        append_syntax_node(nodes, result, first, syntax_past(nodes, result.used, backing), make ScalarBrand {
+            name <- make NodeId { revision <- result.revision; index <- name };
+            backing <- make NodeId { revision <- result.revision; index <- backing };
+            numeric <- abstract
+        });
+        return
+    }
     if (abstract && punct_at(source, tokens, result.next, past) == EQUAL) {
         result.next <- result.next + 1:UInt64;
         val at <- result.next;
@@ -1024,7 +1040,10 @@ func parse_module_item(source:const SourceBytes in S, tokens:const Tokens in T,
         val synonym <- type_word(source, tokens[definition_start]) &&
             punct_at(source, tokens, definition_start + 2:UInt64, past) == EQUAL &&
             (starts_marks || selection_boundary(source, tokens, result.next, past));
-        val delimited <- synonym || braced_type || braced_callable_definition(nodes, result.used, form) ||
+        val brand <- (type_word(source, tokens[definition_start]) || data_word(source, tokens[definition_start])) &&
+            punct_pair_at(source, tokens, definition_start + 2:UInt64, past, EQUAL, COLON) &&
+            (starts_marks || selection_boundary(source, tokens, result.next, past));
+        val delimited <- synonym || brand || braced_type || braced_callable_definition(nodes, result.used, form) ||
             braced_reference_group(nodes, result.revision, result.used, form) ||
             (qualified_selector && (starts_marks || selection_boundary(source, tokens, result.next,
                 past)));

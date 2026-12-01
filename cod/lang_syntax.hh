@@ -217,7 +217,7 @@ struct Type {
   enum Kind { integer, uint8, uint32, uint64, boolean, void_type, procedure, float32, float64,
               named, unit, quantity, product, region_schema, region, regional, array, reference, null_ref, abstract_type, arguments, parameter,
               exception, never, c_type_marker, native_handle, exception_holder, enumeration, string, c_string, builder_storage,
-              sum, product_template, product_application, sum_template, sum_application };
+              sum, product_template, product_application, sum_template, sum_application, numeric_brand, opaque_brand };
   Kind kind;
   std::string name;
   size_t identity = 0;
@@ -238,8 +238,8 @@ struct Type {
   bool owned = false;
   bool pure_callable = false;
   bool value_result = false;
-  // Set on a checked enum type from its nominal declaration.
-  Kind enum_backing = void_type;
+  // Defining representation, completed before a nominal scalar type is used.
+  Kind scalar_backing = void_type;
   Type(Kind kind = void_type, std::string name = {}, size_t identity = 0)
       : kind(kind), name(std::move(name)), identity(identity) {}
   bool same_capture_contract(const Type &other) const {
@@ -278,10 +278,19 @@ inline bool floating(Type type) { return type.kind == Type::float32 || type.kind
 inline bool integral(Type type) {
   return type == Type::integer || type == Type::uint8 || type == Type::uint32 || type == Type::uint64;
 }
-inline bool numeric(Type type) { return integral(type) || floating(type); }
+inline bool branded(const Type &type) { return type.kind == Type::numeric_brand || type.kind == Type::opaque_brand; }
+inline Type brand_backing(const Type &type) { return branded(type) ? Type{type.scalar_backing} : type; }
+inline bool numeric(const Type &type) { return integral(type) || floating(type) || type.kind == Type::numeric_brand; }
 inline bool supplies_enum_code(const Type &source, const Type &target) {
-  return source.kind == Type::enumeration && source.enum_backing != Type::void_type &&
-      target == Type{source.enum_backing};
+  return source.kind == Type::enumeration && source.scalar_backing != Type::void_type &&
+      target == Type{source.scalar_backing};
+}
+inline bool explicit_scalar_conversion(const Type &from, const Type &to) {
+  if (from == to && branded(from)) return true;
+  if (branded(from) && branded(to)) return false;
+  if (from.kind == Type::opaque_brand || to.kind == Type::opaque_brand)
+    return brand_backing(from) == brand_backing(to);
+  return numeric(from) && numeric(to);
 }
 inline bool text_type(const Type &type) { return type.kind == Type::string || type.kind == Type::c_string; }
 inline bool widens_text(const Type &from, const Type &to) { return from.kind == Type::c_string && to.kind == Type::string; }
@@ -353,7 +362,8 @@ inline std::string type_name(const Type &type) {
   }
   case Type::product_template: case Type::sum_template:
   case Type::named: case Type::product: case Type::sum: case Type::region_schema: case Type::regional: case Type::array:
-  case Type::abstract_type: case Type::c_type_marker: case Type::enumeration: case Type::builder_storage: return type.name;
+  case Type::abstract_type: case Type::c_type_marker: case Type::enumeration: case Type::builder_storage:
+  case Type::numeric_brand: case Type::opaque_brand: return type.name;
   case Type::region: return std::string(type.owned ? "own " : "") + "region" +
                            (type.target ? " :" + type_name(*type.target) : "");
   case Type::reference: return "stored reference to " + type_name(*type.target);
@@ -546,7 +556,8 @@ struct SumAlternative {
 struct Form {
   enum class Kind { symbol, symbol_from, function, procedure, data, sum_data, region_definition, array, unit, using_units, global,
                     using_resource, import_resource, mixin_resource, export_resource, export_from_resource, default_exports,
-                    expression, abstract_type, type_synonym, conformance, enumeration, native_handle_type, syntax_error };
+                    expression, abstract_type, type_synonym, conformance, enumeration, native_handle_type, syntax_error,
+                    numeric_brand, opaque_brand };
   enum class Selection { named, defaults, all_public };
   enum class ResourceNature { variable, procedure };
   struct DefaultMark {
@@ -605,7 +616,8 @@ struct Form {
 
   bool publishes_definition() const {
     return exporting && (kind == Kind::symbol || kind == Kind::data || kind == Kind::sum_data || kind == Kind::abstract_type || kind == Kind::native_handle_type || kind == Kind::array || kind == Kind::enumeration ||
-                         kind == Kind::type_synonym || kind == Kind::function || kind == Kind::procedure);
+                         kind == Kind::type_synonym || kind == Kind::numeric_brand || kind == Kind::opaque_brand ||
+                         kind == Kind::function || kind == Kind::procedure);
   }
   bool ordinary_procedure() const { return kind == Kind::procedure && !implicit_scope && !supplied_scope && !supplied_group; }
   bool returns_tail_value() const { return !supplied_group && (kind == Kind::function || implicit_scope || supplied_scope); }
@@ -3261,6 +3273,13 @@ public:
           form->c_data = true;
         }
         form->name = ordinary_name().text;
+        if (!region && !form->c_data && take("=:")) {
+          form->kind = data ? Form::Kind::opaque_brand : Form::Kind::numeric_brand;
+          form->result_type = parse_type();
+          take(";");
+          append(std::move(form));
+          return;
+        }
         if (data && !region && !form->c_data && take("[")) {
           std::set<std::string> names;
           do {

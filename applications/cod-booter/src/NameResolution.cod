@@ -30,7 +30,8 @@ using "./ParserStorage.cod" SequenceSyntax {
 using "./ParserStorage.cod" { inspect_reference_case, CasePatternSyntax { NamedCaseMember, ConstructorCaseTarget, ReferenceCaseTarget } };
 using "./ParserStorage.cod" DeclarationSyntax {
     OtherDeclaration, InvalidDeclaration, NominalRecord, NativeRecord, HandleTypeDeclaration, ArrayTypeDeclaration,
-    EnumTypeDeclaration, AbstractTypeDeclaration, TypeSynonymDeclaration, NativeSymbolDeclaration, ReferenceSymbolDeclaration,
+    EnumTypeDeclaration, AbstractTypeDeclaration, TypeSynonymDeclaration, NumericBrandDeclaration,
+    OpaqueBrandDeclaration, NativeSymbolDeclaration, ReferenceSymbolDeclaration,
     LocalPublication, NominalSum, GenericProductDeclaration, ProcedureSymbolDeclaration, NamedRegion,
 };
 using "./ParserStorage.cod" {
@@ -102,7 +103,7 @@ using "./ModuleExports.cod" {
     CheckedSelections, CheckedSelection { SelectedResource },
     find_selected_name, checked_lexical_selection_kind, project_checked_resource, symbol_export,
     array_export, enum_export, sum_export, abstract_type_export, nominal_exception_export,
-    native_handle_export, scalar_type_export, permits_module_family_extension,
+    native_handle_export, scalar_type_export, brand_export, permits_module_family_extension,
     generic_product_export,
 };
 using "./ModuleExportStorage.cod" {
@@ -203,7 +204,7 @@ export data NameWorkSlot {
     # Interface header for an imported assertion, or local first member.
     enum_members:UInt64,
     type_selection:TypeAssertionSelection,
-    enum_backing:UInt8,
+    scalar_backing:UInt8,
     value_module:UInt64,
     value_identity:UInt64,
     value_kind:UInt8,
@@ -295,6 +296,11 @@ export func closed_product_binding() -> UInt8 { return 45:UInt8; }
 export func procedure_symbol_binding() -> UInt8 { return 46:UInt8; }
 export func named_region_schema() -> UInt8 { return 47:UInt8; }
 export func owned_region_binding() -> UInt8 { return 48:UInt8; }
+export func numeric_brand_type() -> UInt8 { return 49:UInt8 }
+export func opaque_brand_type() -> UInt8 { return 50:UInt8 }
+export func brand_type(kind:UInt8) -> bool {
+    return kind == numeric_brand_type() || kind == opaque_brand_type()
+}
 export func product_application_binding(kind:UInt8) -> bool {
     return kind == applied_product_binding() || kind == closed_product_binding()
 }
@@ -309,7 +315,7 @@ export func builtin_type_kind(kind:UInt8) -> bool {
 
 func nominal_type_kind(kind:UInt8) -> bool {
     return kind == c_handle_type() || kind == record_type() || kind == array_type() ||
-        kind == enum_type() || kind == sum_type() || kind == abstract_type_binding()
+        kind == enum_type() || kind == sum_type() || kind == abstract_type_binding() || brand_type(kind)
 }
 
 export func text_type(kind:UInt8) -> bool {
@@ -364,6 +370,7 @@ func owner_without_input() -> UInt8 { return 72:UInt8; }
 func owner_without_writable_input() -> UInt8 { return 73:UInt8; }
 func invalid_direct_string_place() -> UInt8 { return 107:UInt8; }
 func invalid_enum_backing() -> UInt8 { return 78:UInt8; }
+func invalid_brand_backing() -> UInt8 { return 179:UInt8 }
 func invalid_enum_code() -> UInt8 { return 79:UInt8; }
 func invalid_enum_member_reference() -> UInt8 { return 80:UInt8; }
 func repeated_enum_code() -> UInt8 { return 81:UInt8; }
@@ -414,7 +421,8 @@ func select_on_lexical_miss(bindings:NameBindings in B, work:const NameWork in W
 }
 
 func admits_selected_type(kind:UInt8) -> bool {
-    return kind == scalar_type_export() || kind == record_export() || kind == array_export() || kind == enum_export() ||
+    return kind == scalar_type_export() || kind == brand_export() || kind == record_export() ||
+        kind == array_export() || kind == enum_export() ||
         kind == sum_export() || kind == abstract_type_export() || kind == nominal_exception_export() ||
         kind == exception_type_export() || kind == native_handle_export() || kind == lexical_builder_export() ||
         kind == builder_storage_export() || kind == lexical_result_export()
@@ -2899,6 +2907,8 @@ func declaration_binding_kind(shape:DeclarationSyntax) -> UInt8 {
         (NominalSum) -> { sum_type() };
         (AbstractTypeDeclaration) -> { abstract_type_binding() };
         (TypeSynonymDeclaration) -> { type_synonym_binding() };
+        NumericBrandDeclaration -> numeric_brand_type();
+        OpaqueBrandDeclaration -> opaque_brand_type();
         (NativeSymbolDeclaration) -> { native_symbol_binding() };
         (ReferenceSymbolDeclaration) -> { reference_symbol_binding() };
         ProcedureSymbolDeclaration -> procedure_symbol_binding();
@@ -3072,6 +3082,39 @@ func resolve_type_synonyms(source:const SourceBytes in S, nodes:const ExprNodes 
             if (edges[declaration].selects_import) {
                 bindings[target].module_use <- (SelectedType:ModuleNameUse);
                 (bindings[target].imported_kind <- work[target].module_kind):void
+            }
+        }
+    }
+}
+
+func resolve_brand_heads(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
+    work:NameWork in W, state:NameState in R) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R} {
+    ref sites = make DeclarationSites {
+        name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
+        index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
+    };
+    val name <- no_node();
+    val declaration <- no_node();
+    val backing <- 0:UInt8;
+    for (slot in 0:UInt64 .. state.module_names) {
+        name <- work[slot].active;
+        if (brand_type(bindings[name].kind)) {
+            declaration <- bindings[name].declaration;
+            if (!brand_type(declaration_binding_kind(
+                inspect_declaration(nodes, state.syntax_revision, state.syntax_used, declaration, sites)))) {
+                reject_name(state, name, invalid_module_tree());
+                return
+            }
+            if (sites.name == name) {
+                resolve_type_name(source, nodes, bindings, work, state, sites.value_type);
+                if (state.diagnostic != 0:UInt8) return;
+                backing <- bindings[sites.value_type].kind;
+                if (!native_scalar(backing) || backing == builtin_bool()) {
+                    reject_name(state, sites.value_type, invalid_brand_backing());
+                    return
+                };
+                (work[declaration].scalar_backing <- backing):void
             }
         }
     }
@@ -4096,7 +4139,7 @@ func resolve_enum(source:const SourceBytes in S, nodes:const ExprNodes in N, bin
     };
     for (unused in 0:UInt64 .. state.syntax_used) {
         if (member == no_node()) {
-            work[declaration].enum_backing <- kind;
+            work[declaration].scalar_backing <- kind;
             return
         };
         resolve_enum_member(source, nodes, bindings, work, state, numbering, member);
@@ -4551,7 +4594,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         };
         work[at].type_selection <- (NoTypeSelection:TypeAssertionSelection);
         work[at].enum_members <- no_node();
-        work[at].enum_backing <- 0:UInt8;
+        work[at].scalar_backing <- 0:UInt8;
         work[at].imported_array_read_completion <- NoArrayRead;
         work[at].imported_numeric_fault <- false;
     };
@@ -4594,6 +4637,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         state.first <- state.used;
         resolve_type_synonyms(source, nodes, bindings, work, state)
     };
+    if (state.diagnostic == 0:UInt8) { resolve_brand_heads(source, nodes, bindings, work, state) };
     if (state.diagnostic == 0:UInt8) {
         resolve_module_types(source, nodes, bindings, work, state, first, selections, selected_used,
             interfaces, published, recovery);

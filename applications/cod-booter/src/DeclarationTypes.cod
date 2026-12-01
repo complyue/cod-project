@@ -1,5 +1,6 @@
 using "./ParserStorage.cod" DeclarationSyntax {
-    NominalRecord, NativeRecord, EnumTypeDeclaration, NominalSum, ArrayTypeDeclaration
+    NominalRecord, NativeRecord, EnumTypeDeclaration, NominalSum, ArrayTypeDeclaration,
+    NumericBrandDeclaration, OpaqueBrandDeclaration
 };
 using "./ParserStorage.cod" FormalMode {
     ValueFormal, ExplicitValueFormal, PlaceFormal, InitializingPlaceFormal, ReferenceFormal, PointerFormal
@@ -48,10 +49,12 @@ using "./NameResolution.cod" {
     ordinary_selection, callable_binding, record_type, array_type, native_scalar, enum_value, find_enum_member, find_enum_code,
     is_lexical_builder, lexical_builder_record, lexical_builder_type, abstract_type_binding,
     builtin_i64, builtin_u64, builtin_u32, builtin_u8, builtin_bool, builtin_string, builtin_c_string, text_type, owner_binding,
+    brand_type, numeric_brand_type, opaque_brand_type,
 };
 using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, ConstantEnumAssertion, ValueEnumAssertion, ConstantNumericAssertion, UnsignedValueAssertion };
 using "./ModuleExports.cod" {
-    SelectedExports, callable_export, ordinary_callable_shape, record_export, array_export, enum_export, enum_spelling, sum_export, abstract_type_export
+    SelectedExports, callable_export, ordinary_callable_shape, record_export, array_export, enum_export, enum_spelling,
+    sum_export, abstract_type_export, brand_export
 };
 using "./ModuleExportStorage.cod" {
     ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, write_payload_row, enum_type, sum_type, constructor_type, checked_sum_constructor,
@@ -127,13 +130,17 @@ export func describe_type(nodes:const ExprNodes in N, names:const NameBindings i
         return true;
     };
     if (kind == ordinary_selection()) {
-        val exported <- selected[names[marker].declaration].kind;
+        val selection <- names[marker].declaration;
+        val exported <- selected[selection].kind;
         nominal <- 0:UInt8;
         if (exported == record_export()) { (nominal <- record_type()):void; };
         if (exported == enum_export()) { (nominal <- enum_type()):void; };
         if (exported == sum_export()) { (nominal <- sum_type()):void; };
+        if (exported == brand_export() && brand_type(selected[selection].shape)) {
+            (nominal <- selected[selection].shape):void
+        };
     } else {};
-    if (nominal != record_type() && nominal != enum_type() && nominal != sum_type()) return false;
+    if (nominal != record_type() && nominal != enum_type() && nominal != sum_type() && !brand_type(nominal)) return false;
     result.kind <- nominal;
     result.defining_module <- type_module(names, selected, marker, current_module);
     result.identity <- type_identity(names, selected, marker);
@@ -588,7 +595,7 @@ func prepare_enum_domain(nodes:const ExprNodes in N, names:const NameBindings in
             if (interfaces[member].value_kind != enum_type()) return false
         };
         work[at].enum_members <- head;
-        work[at].enum_backing <- interfaces[head].element_kind;
+        work[at].scalar_backing <- interfaces[head].element_kind;
     } else {
         ref domain = make DeclarationSites {
             name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
@@ -598,9 +605,9 @@ func prepare_enum_domain(nodes:const ExprNodes in N, names:const NameBindings in
         if (inspect_declaration(nodes, revision, used, wanted.identity, domain) != EnumTypeDeclaration ||
             !first_sequence_entry(nodes, revision, used, domain.entries, EnumSequence, first)) return false;
         work[at].enum_members <- first;
-        work[at].enum_backing <- names[domain.value_type].kind;
+        work[at].scalar_backing <- names[domain.value_type].kind;
     };
-    return work[at].enum_backing != 0:UInt8
+    return work[at].scalar_backing != 0:UInt8
 }
 
 func mark_folded_assertion_operand(nodes:const ExprNodes in N, work:NameWork in W, operand:UInt64, used:UInt64, revision:UInt64)
@@ -711,12 +718,12 @@ export func prepare_type_uses(source:const SourceBytes in S, nodes:const ExprNod
                 numeric <- direct || read_enum_operand(nodes, used, revision, operand, literal);
                 backing_site <- if (numeric) { no_node() } else { ungrouped(nodes, revision, used, operand) };
                 prepared_backing <- backing_site < at && work[backing_site].type_selection == ConstantNumericAssertion &&
-                    work[backing_site].value_kind == work[at].enum_backing;
+                    work[backing_site].value_kind == work[at].scalar_backing;
                 if (numeric || prepared_backing ||
                     (name_syntax(nodes, used, operand) == OrdinaryName && names[operand].kind == 0:UInt8)) {
                     if (numeric || prepared_backing) {
                         if (numeric) {
-                            problem <- enum_code_bits(literal, work[at].enum_backing, code);
+                            problem <- enum_code_bits(literal, work[at].scalar_backing, code);
                             if (problem != 0:UInt8) return declared_expression_failure(report, problem, operand)
                         } else {
                             (code <- work[backing_site].enum_code):void
@@ -760,7 +767,7 @@ func check_type_assertion(source:const SourceBytes in S, nodes:const ExprNodes i
         if (!trace_type(source, nodes, names, selected, work, spellings, interfaces, interface_count,
                         operand, used, revision, actual))
             return declared_expression_failure(report, unproved_enum_operand(), operand);
-        if (actual.kind != work[at].enum_backing &&
+        if (actual.kind != work[at].scalar_backing &&
             (actual.kind != enum_type() || actual.defining_module != work[at].value_module ||
              actual.identity != work[at].value_identity))
             return declared_expression_failure(report, incompatible_enum_assertion(), operand);
@@ -1243,6 +1250,16 @@ export func publish_type_interfaces(nodes:const ExprNodes in N, names:const Name
                                 revision, used, facts[at].storage, declaration, facts, interfaces)):void;
         };
         if (count == no_node()) return count;
+        if (shape == NumericBrandDeclaration || shape == OpaqueBrandDeclaration) {
+            if (count >= intrinsic (len)(interfaces) || work[at].scalar_backing == 0:UInt8) return no_node();
+            write_interface_header(interfaces[count], defining_module, at,
+                if (shape == NumericBrandDeclaration) { numeric_brand_type() } else { opaque_brand_type() },
+                0:UInt8, 0:UInt64);
+            interfaces[count].element_kind <- work[at].scalar_backing;
+            interfaces[count].name_first <- syntax_first(nodes, used, declaration.name);
+            interfaces[count].name_past <- syntax_past(nodes, used, declaration.name);
+            (count <- count + 1:UInt64):void
+        };
         if (shape == ArrayTypeDeclaration) {
             if (count >= intrinsic (len)(interfaces)) return no_node();
             stage_array_interface(names, selected, interfaces[count], defining_module, at,

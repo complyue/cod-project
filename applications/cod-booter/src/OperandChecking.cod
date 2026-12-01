@@ -7047,7 +7047,7 @@ func check_bound_assertion(nodes:const ExprNodes in N, links:const NameWork in L
         copy_fact(facts, at, operand);
         return 0:UInt8
     };
-    val backing <- declared_scalar(links[at].enum_backing);
+    val backing <- declared_scalar(links[at].scalar_backing);
     if (!source_only && backing == scalar_u32()) return unsupported_narrow_execution();
     val issue <- require_typed_bits(nodes, facts, operand, backing);
     if (issue != 0:UInt8) return issue;
@@ -9434,7 +9434,7 @@ func complete_enum_backing(links:const NameWork in L, interfaces:const ModuleInt
     val identity <- facts[at].identity;
     val module <- facts[at].identity_module;
     if (module == 0:UInt64) {
-        if (identity < used) { (facts[at].enum_backing <- links[identity].enum_backing):void };
+        if (identity < used) { (facts[at].enum_backing <- links[identity].scalar_backing):void };
         return
     };
     val head <- find_interface(interfaces, published, module, identity);

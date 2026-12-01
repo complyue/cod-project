@@ -18,7 +18,8 @@ using "./ParserStorage.cod" ConstructionSyntax {
 };
 using "./ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, LocalPublication, EnumTypeDeclaration,
-    TypeSynonymDeclaration, AbstractTypeDeclaration, NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration,
+    TypeSynonymDeclaration, NumericBrandDeclaration, OpaqueBrandDeclaration, AbstractTypeDeclaration,
+    NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration,
     OtherDeclaration, GenericProductDeclaration, HandleTypeDeclaration, NamedRegion
 };
 using "./ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CProvider, CEntry };
@@ -182,7 +183,8 @@ func extended_declaration(nodes:const ExprNodes in N, revision:UInt64, used:UInt
         nature <- OrdinaryResource;
     };
     val shape <- inspect_declaration(nodes, revision, used, form, declaration);
-    if (shape == EnumTypeDeclaration || shape == TypeSynonymDeclaration || shape == GenericProductDeclaration) return false;
+    if (shape == EnumTypeDeclaration || shape == TypeSynonymDeclaration || shape == GenericProductDeclaration ||
+        shape == NumericBrandDeclaration || shape == OpaqueBrandDeclaration) return false;
     val mode <- inspect_callable(nodes, revision, used, form, callable);
     val reexport <- inspect_module_selection(nodes, revision, used, form, selected) == SelectionReady &&
         selected.mode == ReexportResource;

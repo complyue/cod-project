@@ -486,7 +486,7 @@ class ModuleBinder {
     const auto &schema = product_schema(type, at);
     // These initialized fields can change bits without changing reference or predicate facts.
     return std::ranges::all_of(schema.fields, [](const auto &field) {
-      return field.storage == PlaceKind::value && numeric(field.type);
+      return field.storage == PlaceKind::value && numeric(field.type) && !branded(field.type);
     });
   }
 
@@ -835,7 +835,7 @@ class ModuleBinder {
   Type register_enum(const Form &form, const Type &backing) {
     if (!integral(backing)) fail(form.at, "enum backing type must be a fixed-width integer");
     auto type = Type{Type::enumeration, form.name, program_.enums.size()};
-    type.enum_backing = backing.kind;
+    type.scalar_backing = backing.kind;
     auto &domain = program_.enums.emplace_back(CheckedEnum{&form, backing, {}, {}});
     const bool signed_backing = backing == Type::integer;
     const auto maximum = backing == Type::uint8 ? std::uint64_t{UINT8_MAX}
@@ -855,16 +855,10 @@ class ModuleBinder {
       } else {
         if (source.initializer) {
           const auto &token = *source.initializer;
-          auto digits = std::string_view(token.text);
-          auto literal_maximum = std::uint64_t{UINT64_MAX};
-          const bool has_suffix = digits.find('u') != std::string_view::npos;
-          if (digits.ends_with("u8")) { digits.remove_suffix(2); literal_maximum = UINT8_MAX; }
-          else if (digits.ends_with("u32")) { digits.remove_suffix(3); literal_maximum = UINT32_MAX; }
-          else if (digits.ends_with("u64")) digits.remove_suffix(3);
+          const auto digits = std::string_view(token.text);
           const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), member.code);
           if (error != std::errc{} || end != digits.data() + digits.size() ||
-              member.code > literal_maximum ||
-              (source.negative ? !signed_backing || has_suffix || member.code > maximum + 1 : member.code > maximum))
+              (source.negative ? !signed_backing || member.code > maximum + 1 : member.code > maximum))
             fail(token.at, "enum member code is outside the range of '" + type_name(backing) + "'");
           if (source.negative) member.code = std::uint64_t{0} - member.code;
         } else if (previous) {
@@ -1232,6 +1226,18 @@ class ModuleBinder {
   bool register_nominal_types(const SourceModule &source, CompilationDiagnostics *diagnostics) {
     const auto synonyms = complete_type_synonym_targets(source);
     register_abstract_types(source, synonyms);
+    for (const auto &form : source.forms()) {
+      if (form->kind != Form::Kind::numeric_brand && form->kind != Form::Kind::opaque_brand) continue;
+      const auto backing = resolve_declaration_head(*form->result_type, synonyms);
+      if (!integral(backing) && !floating(backing))
+        fail(form->at, "brand backing type must be a builtin numeric type");
+      const auto kind = form->kind == Form::Kind::numeric_brand ? Type::numeric_brand : Type::opaque_brand;
+      Type type{kind, form->name, program_.brand_definitions.size()};
+      type.scalar_backing = backing.kind;
+      if (!module_names().types.emplace(form->name, type).second)
+        fail(form->at, "duplicate type binding '" + form->name + "'");
+      program_.brand_definitions.push_back(form.get());
+    }
     const auto first = program_.schemas.size();
     const auto first_template = program_.product_templates.size();
     const auto first_sum_template = program_.sum_templates.size();
@@ -1319,7 +1325,7 @@ class ModuleBinder {
       draft.index_ready = check_schema_part(diagnostics, [&] {
         auto index = resolve_type(array.index);
         reject_c_type_payload(index, array.source->at);
-        if (!integral(index))
+        if (index.kind == Type::opaque_brand || !integral(brand_backing(index)))
           implementation_gap(array.source->at, "array index domain '" + type_name(index) + "'");
         draft.definition.index = std::move(index);
       });
@@ -1369,8 +1375,8 @@ class ModuleBinder {
 
   void check_native_array(const Type &type, bool read_only, const Location &at) const {
     const auto &array = program_.arrays.at(type.identity);
-    const bool readonly_bits = read_only && numeric(array.element);
-    if (array.index != Type::uint64 || (!readonly_bits &&
+    const bool readonly_bits = read_only && numeric(array.element) && !branded(array.element);
+    if (brand_backing(array.index) != Type::uint64 || (!readonly_bits &&
         (!indexed_product(array.element, at) || program_.schemas.at(array.element.identity).fields.empty() ||
          !std::ranges::all_of(program_.schemas.at(array.element.identity).fields, [](const auto &field) {
            return cod_provider_member_name(field.source->name.c_str());
@@ -1428,7 +1434,7 @@ class ModuleBinder {
                                                          : " parameters receive bits or a borrowed handle"));
         reject_c_type_payload(type, parameter.at);
         if (type.kind == Type::exception) fail(parameter.at, "an exception object is not a " + boundary + " bits argument");
-        if (!scalar_type(type))
+        if (!scalar_type(type) || branded(type))
           implementation_gap(parameter.at, boundary + " bits arguments outside the generated scalar profile");
       }
       inputs.push_back({type, role});
@@ -1630,6 +1636,7 @@ class ModuleBinder {
       if (form->kind == Form::Kind::expression || form->kind == Form::Kind::export_resource ||
           form->kind == Form::Kind::default_exports || form->kind == Form::Kind::data || form->kind == Form::Kind::sum_data || form->kind == Form::Kind::abstract_type ||
           form->kind == Form::Kind::type_synonym || form->kind == Form::Kind::native_handle_type ||
+          form->kind == Form::Kind::numeric_brand || form->kind == Form::Kind::opaque_brand ||
           form->kind == Form::Kind::region_definition || form->kind == Form::Kind::array ||
           form->kind == Form::Kind::enumeration)
         continue;
@@ -2065,7 +2072,7 @@ class ModuleBinder {
       }
       const auto id = program_.methods.size();
       if (form->c_linkage) {
-        if (!scalar_type(*prepared.result.type) && *prepared.result.type != Type::void_type)
+        if (branded(*prepared.result.type) || (!scalar_type(*prepared.result.type) && *prepared.result.type != Type::void_type))
           implementation_gap(form->at, "C entry results other than direct scalars or void");
         program_.native_entries.push_back({id, std::move(native_inputs), *prepared.result.type});
       }

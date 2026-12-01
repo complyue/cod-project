@@ -122,6 +122,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
     }
     else if (diagnostic->stage == 3 && diagnostic->code == 178)
         fputs(": error: integer literal is outside the selected scalar type's range\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 179)
+        fputs(": error: brand backing type must be a builtin numeric type\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 36)
         fputs(": error: expected a range header of the form 'for (name in lower .. upper)'\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 37)

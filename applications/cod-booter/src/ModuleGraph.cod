@@ -37,6 +37,7 @@ using "./ParserStorage.cod" SequenceSyntax { ModuleSequence };
 using "./ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCallablePromise, CProvider, CEntry };
 using "./ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, EnumTypeDeclaration, TypeSynonymDeclaration,
+    NumericBrandDeclaration, OpaqueBrandDeclaration,
     AbstractTypeDeclaration, GenericProductDeclaration, LocalPublication,
     NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration, HandleTypeDeclaration, NamedRegion
 };
@@ -840,7 +841,8 @@ func library_declaration(nodes:const ExprNodes in N, tree:const ParseResult in T
     val shape <- inspect_declaration(nodes, tree.revision, tree.used, at, declaration);
     return shape == NominalRecord || shape == NativeRecord || shape == NominalSum || shape == ArrayTypeDeclaration ||
         shape == AbstractTypeDeclaration || shape == GenericProductDeclaration || shape == EnumTypeDeclaration ||
-        shape == TypeSynonymDeclaration || shape == NativeSymbolDeclaration || shape == ReferenceSymbolDeclaration ||
+        shape == TypeSynonymDeclaration || shape == NumericBrandDeclaration || shape == OpaqueBrandDeclaration ||
+        shape == NativeSymbolDeclaration || shape == ReferenceSymbolDeclaration ||
         shape == ProcedureSymbolDeclaration || shape == LocalPublication || shape == HandleTypeDeclaration ||
         shape == NamedRegion
 }
@@ -2149,7 +2151,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             imported_reception <- 0:UInt8;
             imported_target_readonly <- 0:UInt8; imported_owner_readonly <- 0:UInt8;
             imported_passes_owner <- 0:UInt8; imported_failure_checked <- 0:UInt8; imported_ref_slot <- false;
-            enum_code <- 0:UInt64; enum_members <- no_node(); type_selection <- NoTypeSelection; enum_backing <- 0:UInt8;
+            enum_code <- 0:UInt64; enum_members <- no_node(); type_selection <- NoTypeSelection; scalar_backing <- 0:UInt8;
             value_module <- 0:UInt64; value_identity <- 0:UInt64; value_kind <- 0:UInt8; expects_here <- 0:UInt8;
         });
         ref facts = make OperandFacts(parsed_tree.used, make OperandFact {

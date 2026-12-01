@@ -1,5 +1,6 @@
 using "./NameResolution.cod" TypeAssertionSelection { ConstantNumericAssertion };
 using "./NameResolution.cod" owned_region_binding;
+using "./NameResolution.cod" brand_type;
 using "./ParserStorage.cod" BindingSyntax { InvalidBindingSyntax };
 using "./ModuleExportStorage.cod" SourceWriter;
 using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter, ProductWriter, AggregateWriter, ParserWriter, ArrayInspector, WorkspaceWriter };
@@ -39,7 +40,8 @@ using "./ParserStorage.cod" {
 };
 using "./ParserStorage.cod" DeclarationSyntax {
     InvalidDeclaration, NominalRecord, NativeRecord, HandleTypeDeclaration, ArrayTypeDeclaration,
-    AbstractTypeDeclaration, NativeSymbolDeclaration, ReferenceSymbolDeclaration, LocalPublication, EnumTypeDeclaration, NominalSum, NamedRegion,
+    AbstractTypeDeclaration, NativeSymbolDeclaration, ReferenceSymbolDeclaration, LocalPublication, EnumTypeDeclaration,
+    NominalSum, NamedRegion, NumericBrandDeclaration, OpaqueBrandDeclaration,
 };
 using "./ParserStorage.cod" FormalMode {
     ValueFormal, ExplicitValueFormal, ReferenceFormal, ReferenceSlotFormal, PointerFormal, HandleFormal, RetainedHandleFormal,
@@ -92,7 +94,7 @@ using "./ModuleExports.cod" {
     symbol_export, abstract_type_export, lexical_builder_export, scalar_type_export, aggregate_export_shape, numeric_record_shape,
     CheckedSelections, StagedExportNames, StagedExportUses, SelectionSpelling { SourceSpelling, GraphSpelling },
     checked_selection_site, project_public_import, same_selection_spelling,
-    generic_product_export, generic_callable_export,
+    generic_product_export, generic_callable_export, brand_export,
 };
 using "./ModuleExportStorage.cod" FamilyMembership {
     UnprovedMembership, PromiseOnly, FixedMethods, VariadicMethod
@@ -6400,7 +6402,7 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
             facts, at, used, revision, report);
         if (report.diagnostic != 0:UInt8) return false;
         if (rows != no_node()) {
-            if (shape == ArrayTypeDeclaration) {
+            if (shape == ArrayTypeDeclaration || shape == NumericBrandDeclaration || shape == OpaqueBrandDeclaration) {
                 (rows <- rows + 1:UInt64):void
             } else {
                 if (shape == NominalRecord || shape == NativeRecord || shape == NominalSum ||
@@ -7860,6 +7862,12 @@ func publish_declaration(nodes:const ExprNodes in N, names:const NameBindings in
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
     };
     val shape <- inspect_declaration(nodes, revision, used, target, declaration);
+    if (brand_type(kind)) {
+        if (shape != NumericBrandDeclaration && shape != OpaqueBrandDeclaration) return false;
+        exports[at].kind <- brand_export();
+        exports[at].shape <- kind;
+        return true
+    };
     if (kind == native_symbol_binding()) {
         if (shape != NativeSymbolDeclaration) return false;
         val marker <- declaration.value_type;

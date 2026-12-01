@@ -274,6 +274,7 @@ class LLVMEmission {
     return to.kind == Type::procedure ? value : pack(convert(value, from, to), to);
   }
   unsigned tag(const Type &type) {
+    if (branded(type)) return tag(brand_backing(type));
     const auto nominal_base = 8 + program_->exception_types.size();
     if (type.kind == Type::product || type.kind == Type::native_handle) return nominal_base + type.identity;
     const auto array_base = nominal_base + program_->schemas.size();
@@ -300,6 +301,7 @@ class LLVMEmission {
     }
   }
   llvm::Type *native_type(const Type &type) {
+    if (branded(type)) return native_type(brand_backing(type));
     switch (type.kind) {
     case Type::integer: case Type::uint64: case Type::procedure: return b_.getInt64Ty();
     case Type::uint8: return b_.getInt8Ty(); case Type::uint32: return b_.getInt32Ty();
@@ -636,7 +638,8 @@ class LLVMEmission {
       auto *result = builder.CreateInsertValue(empty_scalar(), value, 2);
       return builder.CreateInsertValue(result, builder.getInt32(tag(type)), 1);
     }
-    if (floating(type)) value = builder.CreateBitCast(value, builder.getIntNTy(type == Type::float32 ? 32 : 64));
+    const auto backing = brand_backing(type);
+    if (floating(backing)) value = builder.CreateBitCast(value, builder.getIntNTy(backing == Type::float32 ? 32 : 64));
     value = builder.CreateZExtOrTrunc(value, builder.getInt64Ty());
     auto *result = builder.CreateInsertValue(empty_scalar(), value, 0);
     return builder.CreateInsertValue(result, builder.getInt32(tag(type)), 1);
@@ -645,8 +648,9 @@ class LLVMEmission {
   llvm::Value *unpack(llvm::Value *value, const Type &type) {
     if (type.kind == Type::exception) return b_.CreateExtractValue(value, 2);
     value = b_.CreateExtractValue(value, 0);
-    if (floating(type)) {
-      value = b_.CreateTruncOrBitCast(value, b_.getIntNTy(type == Type::float32 ? 32 : 64));
+    const auto backing = brand_backing(type);
+    if (floating(backing)) {
+      value = b_.CreateTruncOrBitCast(value, b_.getIntNTy(backing == Type::float32 ? 32 : 64));
       return b_.CreateBitCast(value, native_type(type));
     }
     return b_.CreateTruncOrBitCast(value, native_type(type));
@@ -675,8 +679,9 @@ class LLVMEmission {
     const auto &fact = checked_.at(&expr);
     return pack_view(address, returned ? fact.operand_type : fact.type);
   }
-  llvm::Value *convert(llvm::Value *value, const Type &from, const Type &to) {
-    value = unpack(value, from);
+  llvm::Value *convert(llvm::Value *value, const Type &source, const Type &destination) {
+    value = unpack(value, source);
+    const auto from = brand_backing(source), to = brand_backing(destination);
     if (from == to || from.kind == Type::exception || supplies_enum_code(from, to)) return value;
     if (floating(from)) return b_.CreateFPExt(value, native_type(to));
     if (floating(to)) return from == Type::integer ? b_.CreateSIToFP(value, native_type(to)) : b_.CreateUIToFP(value, native_type(to));
@@ -685,13 +690,13 @@ class LLVMEmission {
   llvm::Value *explicit_numeric_conversion(const Expression &expr, const CheckedOperation &fact) {
     auto *value = emit_expression(*expr.children.front());
     if (!reachable()) return nullptr;
-    const auto &from = fact.operand_type, &to = fact.type;
-    if (transfers_value(from, to)) return pack(convert(value, from, to), to);
-    value = unpack(value, from);
+    const auto from = brand_backing(fact.operand_type), to = brand_backing(fact.type);
+    if (transfers_value(from, to)) return pack(convert(value, fact.operand_type, fact.type), fact.type);
+    value = unpack(value, fact.operand_type);
     auto *target = native_type(to);
     if (floating(to)) {
-      if (floating(from)) return pack(b_.CreateFPTrunc(value, target), to);
-      return pack(from == Type::integer ? b_.CreateSIToFP(value, target) : b_.CreateUIToFP(value, target), to);
+      if (floating(from)) return pack(b_.CreateFPTrunc(value, target), fact.type);
+      return pack(from == Type::integer ? b_.CreateSIToFP(value, target) : b_.CreateUIToFP(value, target), fact.type);
     }
     const auto require_exact = [&](llvm::Value *test) {
       auto *exact = block("conversion.exact"), *inexact = block("conversion.inexact");
@@ -713,7 +718,7 @@ class LLVMEmission {
       auto *result = signed_target ? b_.CreateFPToSI(value, target) : b_.CreateFPToUI(value, target);
       auto *round_trip = signed_target ? b_.CreateSIToFP(result, source) : b_.CreateUIToFP(result, source);
       require_exact(b_.CreateFCmpOEQ(value, round_trip));
-      return pack(result, to);
+      return pack(result, fact.type);
     }
     auto *wide = b_.getInt128Ty();
     const auto magnitude = llvm::APInt::getOneBitSet(128, limit_bits);
@@ -721,16 +726,17 @@ class LLVMEmission {
     auto *upper = llvm::ConstantInt::get(wide, magnitude);
     auto *extended = b_.CreateIntCast(value, wide, from == Type::integer);
     require_exact(b_.CreateAnd(b_.CreateICmpSGE(extended, minimum), b_.CreateICmpSLT(extended, upper)));
-    return pack(b_.CreateIntCast(extended, target, signed_target), to);
+    return pack(b_.CreateIntCast(extended, target, signed_target), fact.type);
   }
-  llvm::Value *emit_scalar_literal(const CheckedOperation &fact) {
-    auto *type = native_type(fact.type);
-    if (floating(fact.type)) {
-      const auto &semantics = fact.type == Type::float32 ? llvm::APFloat::IEEEsingle() : llvm::APFloat::IEEEdouble();
-      const auto width = fact.type == Type::float32 ? 32 : 64;
-      return pack(llvm::ConstantFP::get(context_, llvm::APFloat(semantics, llvm::APInt(width, fact.integer))), fact.type);
+  llvm::Value *emit_scalar_literal(std::uint64_t bits, const Type &destination) {
+    auto *type = native_type(destination);
+    const auto backing = brand_backing(destination);
+    if (floating(backing)) {
+      const auto &semantics = backing == Type::float32 ? llvm::APFloat::IEEEsingle() : llvm::APFloat::IEEEdouble();
+      const auto width = backing == Type::float32 ? 32 : 64;
+      return pack(llvm::ConstantFP::get(context_, llvm::APFloat(semantics, llvm::APInt(width, bits))), destination);
     }
-    return pack(llvm::ConstantInt::get(llvm::cast<llvm::IntegerType>(type), fact.integer), fact.type);
+    return pack(llvm::ConstantInt::get(llvm::cast<llvm::IntegerType>(type), bits), destination);
   }
   llvm::FunctionCallee runtime(const std::string &name, llvm::Type *result, std::vector<llvm::Type *> arguments) {
     return module_.getOrInsertFunction(name, llvm::FunctionType::get(result, arguments, false));
@@ -1907,7 +1913,7 @@ class LLVMEmission {
     if (fact.builtin == BuiltinOperation::bits_swap || fact.builtin == BuiltinOperation::reference_swap)
       return swap_builtin(arguments, fact.builtin, fact.arguments.front().type);
     if (fact.builtin != BuiltinOperation::print) throw std::logic_error("unchecked call reached native invocation");
-    const auto &type = fact.arguments.front().type;
+    const auto type = brand_backing(fact.arguments.front().type);
     auto *argument = unpack(arguments.front(), type);
     std::string suffix;
     if (type == Type::boolean) { suffix = "bool"; argument = b_.CreateZExt(argument, b_.getInt32Ty()); }
@@ -3930,6 +3936,7 @@ class LLVMEmission {
     const auto &call = checked_.at(&expr);
     const auto &child = call.argument(expr, index);
     const auto &argument = call.arguments.at(index);
+    if (argument.literal_bits) return emit_scalar_literal(*argument.literal_bits, argument.type);
     const auto &operand = checked_.at(&child);
     using Preparation = CheckedArgument::ReferencePreparation;
     const auto check_selected_target = [&](llvm::Value *target) {
@@ -4590,7 +4597,7 @@ class LLVMEmission {
     const auto &shape = program_->arrays.at(array_type.identity);
     const auto &index_type = checked_.at(&index_expr).type;
     auto *index = b_.CreateZExtOrTrunc(convert(index_value, index_type, shape.index), b_.getInt64Ty());
-    if (bounds_checks_) check_index_bounds(index, array_length(view), shape.index == Type::integer, expr.at);
+    if (bounds_checks_) check_index_bounds(index, array_length(view), brand_backing(shape.index) == Type::integer, expr.at);
     auto *element = inline_layout(shape.element);
     return b_.CreateGEP(element, array_data(view, element), index);
   }
@@ -4674,7 +4681,7 @@ class LLVMEmission {
       return discard ? empty_scalar() : pack(code, fact.type);
     }
     if (fact.enum_assertion) return emit_expression(*expr.children.front(), projection, discard);
-    if (fact.scalar_literal) return discard ? empty_scalar() : emit_scalar_literal(fact);
+    if (fact.scalar_literal) return discard ? empty_scalar() : emit_scalar_literal(fact.integer, fact.type);
     if (fact.numeric_conversion) return explicit_numeric_conversion(expr, fact);
     if (fact.native_call)
       return program_->native_operations.at(*fact.native_call).has_here() ? emit_native_here(expr) : emit_native_call(expr);

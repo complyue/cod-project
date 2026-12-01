@@ -70,6 +70,7 @@ export data ExprPayload =
     | RegionConstruction { schema:NodeId, capacity:NodeId, initializers:NodeId, }
     | AbstractType { heading:NodeId, }
     | TypeSynonym { name:NodeId, target:NodeId, }
+    | ScalarBrand { name:NodeId, backing:NodeId, numeric:bool, }
     | HandleSymbol { name:NodeId, marker:NodeId, }
     | ValueSymbol { name:NodeId, annotation:NodeId, }
     | ReferenceSymbol { name:NodeId, target:NodeId, owner_name:NodeId, readonly:bool, nullable:bool, }
@@ -1754,6 +1755,8 @@ export enum DeclarationSyntax:UInt8 {
     ValueSymbolDeclaration,
     GenericProductDeclaration,
     ProcedureSymbolDeclaration,
+    NumericBrandDeclaration,
+    OpaqueBrandDeclaration,
 }
 
 export data DeclarationSites {
@@ -1961,6 +1964,14 @@ export func inspect_declaration(nodes:const ExprNodes in N, revision:UInt64, use
                         return InvalidDeclaration:DeclarationSyntax;
                     sites.value_type <- target.index;
                     TypeSynonymDeclaration:DeclarationSyntax
+                };
+                ScalarBrand { val name <-, val back <- backing, val is_numeric <- numeric, } -> {
+                    if (!declaration_name(nodes, revision, at, name, false, sites) ||
+                        !published_syntax_id(nodes, revision, at, back))
+                        return InvalidDeclaration:DeclarationSyntax;
+                    sites.value_type <- back.index;
+                    if (is_numeric) { NumericBrandDeclaration:DeclarationSyntax }
+                    else { OpaqueBrandDeclaration:DeclarationSyntax }
                 };
                 (AbstractType { val heading <- heading, }) -> {
                     if (!nominal_heading(nodes, revision, at, heading, sites)) return InvalidDeclaration:DeclarationSyntax;
