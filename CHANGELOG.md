@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01 — Expose semantic checking and object lowering as namespaces
+
+<a id="k-booter-phase-namespaces-20261201"></a>
+**K-BOOTER-PHASE-NAMESPACES-20261201.** [The source layout](https://github.com/complyue/cod-project/commit/8c2f71dc280b89810998cf87b3681dc7008f133b) puts semantic checking under `cod/semantics` and object planning, lowering and initialization checking under `cod/object`. The graph selects the phase entry points from those namespaces. Checked storage and row consumers select their defining files directly.
+
+The specialized seed builds the complete booter. Both generations check its source, match the previous C provider files and reproduce self-object SHA-256 `85800d2e86107f9739db22146affa9b1c220b23edd95e18a9b92a26f5fb520a0`. The linked deferred-initialization workload prints 3 and 4. An uninitialized read and capped source diagnostics preserve the prior objects and provider files. The repeated here-capture object matches the previous compiler, and the canonical path, capacity, dense and Lexer controls pass.
+
 ## 2026-12-01 — Give the booter module graph a namespace
 
 <a id="k-booter-module-graph-namespace-20261201"></a>
