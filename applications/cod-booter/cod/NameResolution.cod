@@ -233,6 +233,7 @@ data NameState {
     local_sum_input:UInt64,
     inline_field_input:UInt64,
     lexical_reference_initializer:UInt64,
+    field_reference_initializer:UInt64,
     runtime_floor:UInt64,
     transfer_binding:UInt64,
     transfer_resolved:bool,
@@ -1562,6 +1563,7 @@ func resolve_record_fields(source:const SourceBytes in S, nodes:const ExprNodes 
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
     ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64; };
     val previous_inline <- state.inline_field_input;
+    val previous_reference <- state.field_reference_initializer;
     val field <- no_node();
     val mode <- FieldTransfer;
     val target <- no_node();
@@ -1590,8 +1592,10 @@ func resolve_record_fields(source:const SourceBytes in S, nodes:const ExprNodes 
         if (inline_fields && mode == FieldTransfer && bindings[field].kind == 0:UInt8) {
             (state.inline_field_input <- assignment.input):void
         };
+        if (mode == FieldRebind) { (state.field_reference_initializer <- assignment.input):void };
         resolve_expression(source, nodes, bindings, work, state, assignment.input);
         state.inline_field_input <- previous_inline;
+        state.field_reference_initializer <- previous_reference;
         if (state.diagnostic != 0:UInt8 || item == tail) return;
         item <- work[item].next;
     };
@@ -1809,13 +1813,13 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         };
         val imported_enum <- shape == BracedConstruction && kind == ordinary_selection() &&
             bindings[definition].imported_kind == enum_export();
+        val has_array_destination <- construction.placement != no_node() ||
+            state.lexical_reference_initializer == at || state.field_reference_initializer == at;
         array_initializer <- shape == PositionalConstruction &&
             !text_initializer && !builder_initializer && !record_initializer &&
-            ((kind == array_type() &&
-              (construction.placement != no_node() || state.lexical_reference_initializer == at)) ||
+            ((kind == array_type() && has_array_destination) ||
              (kind == ordinary_selection() &&
-              (((construction.placement != no_node() || state.lexical_reference_initializer == at) &&
-                bindings[definition].imported_kind == array_export()) ||
+              ((has_array_destination && bindings[definition].imported_kind == array_export()) ||
                (state.source_only && construction.placement != no_node() &&
                 bindings[requested].module_use == (SelectedType:ModuleNameUse)))));
         if (!text_initializer && !builder_initializer && !record_initializer && !array_initializer && !imported_enum &&
@@ -4013,7 +4017,8 @@ func resolve_nested_callable(source:const SourceBytes in S, nodes:const ExprNode
         used <- state.used; first <- state.used; module_names <- state.module_names; scope_node <- definition;
         generic_method <- no_node(); inside_type_argument <- false; has_closed_application <- false;
         module_candidates <- state.module_candidates;
-        source_only <- state.source_only; local_sum_input <- no_node(); inline_field_input <- no_node(); lexical_reference_initializer <- no_node();
+        source_only <- state.source_only; local_sum_input <- no_node(); inline_field_input <- no_node();
+        lexical_reference_initializer <- no_node(); field_reference_initializer <- no_node();
         runtime_floor <- if (is_function(nodes, definition)) { mark } else { (state.runtime_floor) };
         transfer_binding <- no_node(); transfer_resolved <- false; effect_prefix <- no_node();
         delayed <- no_node(); guard <- no_node(); finalizer <- no_node(); loop_arm <- false; repeated <- false;
@@ -4646,7 +4651,8 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         used <- 0:UInt64; first <- 0:UInt64; module_names <- 0:UInt64; runtime_floor <- 0:UInt64; scope_node <- tree.root;
         generic_method <- no_node(); inside_type_argument <- false; has_closed_application <- false;
         module_candidates <- selected_used != 0:UInt64;
-        source_only <- declarations_only; local_sum_input <- no_node(); inline_field_input <- no_node(); lexical_reference_initializer <- no_node();
+        source_only <- declarations_only; local_sum_input <- no_node(); inline_field_input <- no_node();
+        lexical_reference_initializer <- no_node(); field_reference_initializer <- no_node();
         transfer_binding <- no_node(); transfer_resolved <- false; effect_prefix <- no_node();
         delayed <- no_node(); guard <- no_node(); finalizer <- no_node(); loop_arm <- false; repeated <- false;
         here_group <- false; handoff <- no_node(); case_target <- no_node(); case_arm <- no_node();

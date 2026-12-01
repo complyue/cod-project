@@ -241,12 +241,17 @@ std::vector<CaseField> bind_case_fields(const CheckedProgram &program, const Exp
   return result;
 }
 
-inline const CheckedSchema &direct_region_roots(const CheckedProgram &program, const Type &schema, const Location &at) {
+inline const CheckedSchema &checked_region_roots(const CheckedProgram &program, const Type &schema, const Location &at) {
   if (schema.kind != Type::region_schema) fail(at, "make region requires a named region root schema");
   const auto &roots = program.schemas.at(schema.identity);
-  for (const auto &root : roots.fields)
-    if (root.stores_target() || !program.bits_payload(root.type))
-      implementation_gap(root.source->at, "region roots outside direct bits storage");
+  for (const auto &root : roots.fields) {
+    if (!root.stores_target() && program.bits_payload(root.type)) continue;
+    if (root.storage == PlaceKind::reference &&
+        ((root.type.kind == Type::product && !program.builder_type(root.type)) ||
+         (root.type.kind == Type::array && program.bits_payload(program.arrays.at(root.type.identity).element))))
+      continue;
+    implementation_gap(root.source->at, "region root outside the admitted bits and reference profile");
+  }
   return roots;
 }
 

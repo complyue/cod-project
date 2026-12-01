@@ -1708,7 +1708,7 @@ class ModuleBinder {
           if (!type.target || type.owned || form->symbol_reference)
             implementation_gap(form->at, "a region symbol without an explicitly declared root schema");
           auto root = resolve_type(*type.target);
-          direct_region_roots(program_, root, form->at);
+          checked_region_roots(program_, root, form->at);
           type.target = std::make_shared<Type>(std::move(root));
         } else if (form->reference_region) {
           if (!program_.bits_payload(type))
@@ -1864,7 +1864,7 @@ class ModuleBinder {
             implementation_gap(form->at, "an owning region result outside an ordinary named CoD factory");
           if (!prepared.result.type->target) fail(form->at, "an owning region result requires a root schema");
           const auto schema = resolve_signature(*prepared.result.type->target, form->at);
-          direct_region_roots(program_, schema, form->at);
+          checked_region_roots(program_, schema, form->at);
           prepared.result.type = owned_region_type(schema);
           prepared.result.mode = ResultMode::owned_region;
         } else reject_c_type_payload(*prepared.result.type, form->at);
@@ -1971,7 +1971,7 @@ class ModuleBinder {
               !form->type_parameters.empty() || !form->body)
             implementation_gap(parameter.at, "owning region parameter outside a fixed ordinary CoD callable");
           const auto root = resolve_signature(*parameter.type.target, parameter.at);
-          direct_region_roots(program_, root, parameter.at);
+          checked_region_roots(program_, root, parameter.at);
           prepared.parameters.push_back(owned_region_type(root));
           continue;
         }

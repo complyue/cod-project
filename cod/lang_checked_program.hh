@@ -147,6 +147,7 @@ struct CheckedOperation {
   std::optional<size_t> place;
   std::optional<size_t> product_field;
   bool initialize_nested_product = false;
+  bool initialize_nested_array = false;
   std::optional<size_t> exception_owner;
   std::optional<size_t> exception_tip_context;
   struct ExceptionRead {
@@ -167,7 +168,6 @@ struct CheckedOperation {
   // Interpret the selected owner's word as a region controller for this operation.
   bool regional_storage = false;
   bool allocates_scalar_field = false;
-  std::vector<size_t> region_initializers;
   struct NativeAcquisition {
     size_t constructor;
     const Expression *initializer;

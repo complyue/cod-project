@@ -25,6 +25,7 @@ using "./CaseSchemas.cod" {
         CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject, LexicalSumRebind,
         SumValueResult, SumReturnSnapshot, ValueCaseSubject,
         DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField, RegionFactory, RegionFactoryCallee,
+        RegionReferenceInitializer, RegionalArrayInitializer,
         ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ScalarFieldInitializer, StoredArrayField, StoredProductReference, StoredProductAlias
     }
 };
@@ -41,7 +42,7 @@ export data ObjectAggregateOperation =
     ConstructReferenceRecord { owner_site:UInt64, words:UInt64, first:UInt64, } |
     ProjectStoredReference { receiver:UInt64, owner_site:UInt64, offset:UInt64, extent:UInt64, } |
     InitializeStoredReference { operand:UInt64, offset:UInt64, next:UInt64, } |
-    ProjectRegionRoot { owner_site:UInt64, offset:UInt64, words:UInt64, } |
+    ProjectRegionRoot { owner_site:UInt64, offset:UInt64, words:UInt64, stored_extent:UInt64, } |
     InitializeBitsField { operand:UInt64, offset:UInt64, layout:UInt64, next:UInt64, } |
     ReceiveBitsFields { first:UInt64, } |
     ReceiveBitsField { offset:UInt64, words:UInt64, layout:UInt64, next:UInt64, } |
@@ -325,6 +326,14 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
                 plans[site] <- make InitializeBitsField { operand <- operand; offset <- offset; layout <- nested; next <- next };
                 (site <- next):void
             };
+            RegionReferenceInitializer { val acquisition <-, val field <-, val operand <-, } -> {
+                if (capacity == no_node() || acquisition != at || operand >= site) return site;
+                offset <- field_word_offset(0:UInt64, field, layouts, interfaces, prefixes.imported, true);
+                next <- if (site == last) { no_node() } else { (links[site].next) };
+                if (offset >= words || (site != last && (next <= site || next > last))) return site;
+                plans[site] <- make InitializeStoredReference { operand <- operand; offset <- offset; next <- next };
+                (site <- next):void
+            };
             _ -> { return site }
         }
     };
@@ -509,6 +518,7 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
     ref prefixes = make LayoutPrefixes { operations <- used; imported <- published; local <- local; module <- module };
     val at <- no_node();
     val offset <- no_node();
+    val extent <- 0:UInt64;
     val words <- 0:UInt64;
     val problem <- no_node();
     val next <- no_node();
@@ -595,13 +605,18 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
             RegionLocalAcquisition { val input <-, } -> {
                 (plans[at] <- make BindRegion { input <- input }):void
             };
-            RegionRootField { val owner_site <-, val field <-, } -> {
-                offset <- field_word_offset(0:UInt64, field, layouts, interfaces, published, false);
+            RegionRootField { val owner_site <-, val field <-, val stored <-, val type <- value_type, } -> {
+                offset <- field_word_offset(0:UInt64, field, layouts, interfaces, published, stored);
                 if (offset == no_node()) return at;
+                extent <- if (stored) { object_extent(type, layouts, interfaces, published) } else { 0:UInt64 };
+                if (stored && (extent == 0:UInt64 || extent > 1152921504606846975:UInt64)) return at;
                 (plans[at] <- make ProjectRegionRoot {
-                    owner_site <- owner_site; offset <- offset; words <- layouts[field].words
+                    owner_site <- owner_site; offset <- offset; words <- layouts[field].words;
+                    stored_extent <- extent * 8:UInt64
                 }):void
             };
+            RegionReferenceInitializer -> {};
+            RegionalArrayInitializer -> {};
             ReferenceRecordConstruction {
                 val record <-, val owner_site <-, val first <- first_initializer, val last <- last_initializer,
             } -> {

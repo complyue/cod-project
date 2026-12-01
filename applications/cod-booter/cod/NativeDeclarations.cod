@@ -382,7 +382,7 @@ func check_type_declaration(nodes:const ExprNodes in N, names:const NameBindings
     };
     val shape <- inspect_declaration(nodes, revision, used, form, declaration);
     if (shape == NamedRegion) {
-        if (facts[form].storage != CLayoutBitsRecord && facts[form].storage != CoDBitsAggregate)
+        if (facts[form].storage == UnprovedAggregate)
             { reject_declaration(report, form, unsupported_named_region()); };
         return shape
     };

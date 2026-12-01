@@ -156,6 +156,7 @@ using "./CaseSchemas.cod" {
         IndexedAggregateLoan, IndexedAggregateDestination, LexicalSumReference, ConstructedProductReference, LexicalSumRebind,
         FreshSumInvocation, AggregateLoanInvocation, FreshSumArgument, BitsConstruction, BitsFieldInitializer,
         DirectRegionAcquisition, RegionLocalAcquisition, RegionFactory, RegionFactoryCallee, RegionRootField,
+        RegionReferenceInitializer, RegionalArrayInitializer,
         ReferenceRecordConstruction, ReferenceFieldInitializer, ScalarFieldInitializer,
         StoredProductReference, StoredProductAlias }
 }
@@ -1329,7 +1330,7 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
     selected:const SelectedExports in E, facts:OperandFacts in F, at:UInt64, used:UInt64, revision:UInt64,
     requested:UInt64, placement:UInt64, length:UInt64, fill:UInt64, owner_site:UInt64,
     type_module_id:UInt64, type_identity_id:UInt64, element:ArraySlotElement, element_module:UInt64,
-    element_identity:UInt64) -> UInt8
+    element_identity:UInt64, contextual_region:bool) -> UInt8
     where {const owner N, const owner B, const owner E, owner F} {
     ref syntax = make ConstructionSites {
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
@@ -1350,7 +1351,7 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
     val sum <- element == (SumArrayElement:ArraySlotElement);
     val local_region <- placement != no_node() && names[placement].kind == owned_region_binding();
     if (placement == no_node()) {
-        if (names[at].scope != owner_site) return unproved_owner()
+        if (!contextual_region && names[at].scope != owner_site) return unproved_owner()
     } else {
         if (placement >= at || owner_site >= placement || names[placement].declaration != owner_site)
             return unproved_owner();
@@ -3558,6 +3559,7 @@ func scoped_imported_product_actual(names:const NameBindings in B, facts:const O
             IndexedAggregateLoan { val consumer <-, val write_access <- writable, } ->
                 consumer == argument && write_access == writable;
             InlineProductField -> inline_output || (inline_product_loan && !writable);
+            RegionRootField { val owner_site <-, } -> checked_array_contract && owner_site == facts[value].owner;
             CaseProductField -> case_field_loan && !writable && facts[value].target_readonly != 0:UInt8 &&
                 receipt_in_context(facts, at, facts[value].case_receipt);
             _ -> false
@@ -8170,6 +8172,18 @@ func check_bits_construction(facts:OperandFacts in F, links:const NameWork in L,
                 if (diagnostic != 0:UInt8) return diagnostic;
                 if (!repeated) { (ready <- ready + 1:UInt64):void }
             };
+            RegionReferenceInitializer { val acquisition <-, val operand <-, val target <- value_type, } -> {
+                if (type.kind != named_region_schema() || acquisition != at || operand >= item) return invalid_operand_tree();
+                if (facts[operand].kind == never_result()) {
+                    set_result(facts, at, never_result());
+                    return 0:UInt8
+                };
+                if (facts[operand].kind != source_product_loan() || facts[operand].reception != borrowed_ref() ||
+                    facts[operand].target_presence != present_target() || facts[operand].owner != at ||
+                    facts[operand].identity_module != target.defining_module || facts[operand].identity != target.identity)
+                    return wrong_operand_type();
+                (ready <- ready + 1:UInt64):void
+            };
             _ -> { return invalid_operand_tree() }
         };
         if (item == last) { (item <- no_node()):void }
@@ -9185,6 +9199,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     if (at >= used) return invalid_operand_tree();
     if (links[at].type_selection == FoldedAssertionOperand) return 0:UInt8;
     val array_problem <- 0:UInt8;
+    val contextual <- no_node();
+    val actual_owner <- no_node();
     val writer_piece <- no_node();
     if (at < intrinsic (len)(views)) {
         case views[at] of {
@@ -9250,8 +9266,16 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     if (!valid_array_slot_element(element, declared_element, element_module, used))
                         return invalid_operand_tree()
                 };
+                contextual <- if (placement == no_node() && at < intrinsic (len)(cases)) {
+                    case cases[at] of { RegionalArrayInitializer { val acquisition <-, } -> acquisition; _ -> no_node() }
+                } else { no_node() };
+                if (contextual != no_node() && (contextual <= at || contextual >= intrinsic (len)(cases) ||
+                    !(case cases[contextual] of { DirectRegionAcquisition -> true; _ -> false })))
+                    return unproved_owner();
+                actual_owner <- if (contextual == no_node()) { owner_site } else { contextual };
                 array_problem <- check_prepared_array_construction(nodes, names, selected, facts, at, used, revision,
-                    requested, placement, length, fill, owner_site, module, identity, element, element_module, declared_element);
+                    requested, placement, length, fill, actual_owner, module, identity, element, element_module,
+                    declared_element, contextual != no_node());
                 if (array_problem == 0:UInt8 && facts[at].kind == source_array_loan()) {
                     facts[at].array_index_module <- index_module;
                     facts[at].array_index_identity <- index_identity;
@@ -9263,7 +9287,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                         facts[at].array_element_module <- element_module;
                         (facts[at].array_element_identity <- declared_element):void
                     };
-                    require_owner(facts, owner_site, (ManagedAllocator:OwnerRequirement))
+                    if (contextual == no_node()) { require_owner(facts, owner_site, (ManagedAllocator:OwnerRequirement)) }
                 };
                 return array_problem
             };
@@ -9331,13 +9355,19 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     independent_product_bits(), source_product_loan())
             };
             ReferenceRecordConstruction {
-                val record <-, val owner_site <-, val count <- field_count,
+                val record <-, val owner_site <-, val root_initializer <-, val count <- field_count,
                 val begin <- first_initializer, val last <- last_initializer,
             } -> {
                 if (owner_site != names[at].scope) {
-                    if (owner_site >= at) return unproved_owner();
-                    if (region_holder_access(nodes, owner_site) != WritableRegionHolder)
-                        return readonly_owner_argument();
+                    if (root_initializer) {
+                        if (owner_site <= at || owner_site >= intrinsic (len)(cases) ||
+                            !(case cases[owner_site] of { DirectRegionAcquisition -> true; _ -> false }))
+                            return unproved_owner()
+                    } else {
+                        if (owner_site >= at) return unproved_owner();
+                        if (region_holder_access(nodes, owner_site) != WritableRegionHolder)
+                            return readonly_owner_argument()
+                    };
                     facts[at].allocation_owner <- owner_site;
                     facts[at].allocation_before_initializers <- true
                 };

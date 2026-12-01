@@ -580,14 +580,13 @@ class LLVMEmission {
     storage->addIncoming(lexical_storage, lexical_predecessor);
     return storage;
   }
-  llvm::Value *emit_array_construction(const Expression &expr, bool discard) {
+  llvm::Value *emit_array_construction(const Expression &expr, bool discard, llvm::Value *regional_owner = nullptr) {
     const auto &length = *expr.children.front();
     const auto &fill = *expr.children.back();
     auto *count_value = emit_expression(length);
     if (!reachable()) return nullptr;
 
     const auto &fact = checked_.at(&expr);
-    const auto &allocator = fact.extent_allocator.value();
     const auto &array = program_->arrays.at(fact.operand_type.identity);
     const StorageFormat length_format{checked_.at(&length).type};
     const StorageFormat fill_format{checked_.at(&fill).type};
@@ -605,7 +604,11 @@ class LLVMEmission {
       implementation_gap(expr.at, "target layout for array backing");
 
     auto *count = convert(count_value, length_format.type(), Type::uint64);
-    auto *capability = allocation_capability(allocator);
+    auto *capability = static_cast<llvm::Value *>(nullptr);
+    if (regional_owner) {
+      capability = b_.CreateInsertValue(llvm::PoisonValue::get(allocation_capability_), b_.getTrue(), 0);
+      capability = b_.CreateInsertValue(capability, regional_owner, 1);
+    } else capability = allocation_capability(fact.extent_allocator.value());
     auto *fits = block("array.size.valid"), *overflow = block("array.size.overflow");
     b_.CreateCondBr(b_.CreateICmpULE(count, integer((limit - prefix) / stride)), fits, overflow);
     b_.SetInsertPoint(overflow);
@@ -3458,8 +3461,7 @@ class LLVMEmission {
     auto *capacity = convert(capacity_value, checked_.at(&input).type, Type::uint64);
     const auto &fact = checked_.at(&make);
     const auto schema_id = fact.operand_type.identity;
-    const auto &order = fact.region_initializers;
-    auto *layout = product_layout(schema_id);
+    auto *layout = regional_product_layout(schema_id);
     const auto &roots = program_->schemas.at(schema_id).fields;
     const auto &target = module_.getDataLayout();
     const auto bytes = roots.empty() ? 0 : target.getTypeAllocSize(layout).getFixedValue();
@@ -3499,22 +3501,9 @@ class LLVMEmission {
     b_.SetInsertPoint(failed);
     fail_path(ExceptionCategory::unsound_runtime_typing, make.at);
     b_.SetInsertPoint(reserved);
-    const auto items = make.initializer_items();
-    if (!items.empty()) {
+    if (!make.initializer_items().empty()) {
       auto *root = region_address(owner, offset, integer(bytes));
-      for (size_t i = 0; i < order.size(); ++i) {
-        const auto &value = *items[i]->children.back();
-        const auto &type = roots[order[i]].type;
-        const bool aggregate = inline_aggregate_type(type);
-        auto *operand = aggregate ? emit_aggregate_source(value) : emit_expression(value);
-        if (!reachable()) break;
-        auto *destination = b_.CreateStructGEP(layout, root, order[i]);
-        if (aggregate) b_.CreateCall(bits_transfer(type), {destination, operand});
-        else {
-          auto *prepared = convert_value(operand, checked_.at(&value).type, type);
-          store_place(destination, prepared, StorageFormat{type});
-        }
-      }
+      emit_product_fields(make, schema_id, layout, root, owner);
     }
     control_ = construction.parent;
     auto *completed = reachable() ? block("region.initialized") : nullptr;
@@ -3884,15 +3873,20 @@ class LLVMEmission {
   struct SelectedPlace {
     llvm::Value *address, *owner;
   };
-  SelectedPlace select_region_root(const Expression &written) {
+  SelectedPlace select_region_root(const Expression &written, Projection projection = Projection::target) {
     const auto &expr = ungrouped_expression(written);
     const auto &fact = checked_.at(&expr);
-    auto *layout = product_layout(fact.operand_type.identity);
+    const auto schema = fact.operand_type.identity;
+    auto *layout = regional_product_layout(schema);
     auto *owner = fact.region_holder ? load(storage_.at(*fact.region_holder))
                                     : emit_expression(*expr.children.front(), Projection::target);
     if (!reachable()) return {};
     auto *base = region_address(owner, integer(0), llvm::ConstantExpr::getSizeOf(layout));
-    return {b_.CreateStructGEP(layout, base, *fact.product_field), owner};
+    auto *member = b_.CreateStructGEP(layout, base, *fact.product_field);
+    const auto &field = program_->schemas.at(schema).fields.at(*fact.product_field);
+    if (projection != Projection::slot && field.stores_target())
+      member = regional_target(owner, b_.CreateLoad(b_.getInt64Ty(), member), regional_field_target_layout(field.type));
+    return {member, owner};
   }
   SelectedPlace prepare_reference(const Expression &source) {
     if (!checked_.at(&source).prepared_reference) {
@@ -5106,7 +5100,7 @@ class LLVMEmission {
     case K::field: {
       if (fact.type == Type::never) return emit_expression(*expr.children.front(), Projection::value, true);
       if (fact.operand_type.kind == Type::region_schema) {
-        const auto selected = select_region_root(expr);
+        const auto selected = select_region_root(expr, projection);
         if (!reachable()) return nullptr;
         if (!read) return selected.address;
         return discard ? empty_scalar() : load_place(selected.address, expr);
@@ -5389,7 +5383,11 @@ class LLVMEmission {
           continue;
         }
         llvm::Value *offset;
-        if (write.allocates_scalar_field) {
+        if (write.initialize_nested_array) {
+          auto *target = emit_array_construction(input, false, regional_owner);
+          if (!reachable()) return;
+          offset = regional_locator(regional_owner, target);
+        } else if (write.allocates_scalar_field) {
           auto *scalar = native_type(member.type);
           const auto &data = module_.getDataLayout();
           auto *bytes = integer(data.getTypeAllocSize(scalar).getFixedValue());

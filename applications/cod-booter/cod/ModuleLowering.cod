@@ -2471,6 +2471,7 @@ func region_controller(state:const LoweringState in R, owner_site:UInt64) -> UIn
     if (owner_site >= intrinsic (len)(state.aggregates)) return no_node();
     return case state.aggregates[owner_site] of {
         BindRegion { val input <-, } -> slot(input);
+        AcquireRegion -> slot(owner_site);
         _ -> no_node()
     }
 }
@@ -2545,14 +2546,16 @@ func reserve_regional_extent(code:NativeCommands in C, plan:NativePlan in P, sta
 }
 
 func project_region_root(code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R,
-    at:UInt64, owner_site:UInt64, offset:UInt64, words:UInt64) -> void where {owner C, owner P, const owner R} {
+    at:UInt64, owner_site:UInt64, offset:UInt64, words:UInt64, stored_extent:UInt64) -> void
+    where {owner C, owner P, const owner R} {
     val controller <- region_controller(state, owner_site);
     if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
     val root <- new_slot(plan);
     val extent <- new_slot(plan);
     emit(code, plan, word_constant(), root, offset * 8:UInt64);
     emit(code, plan, word_constant(), extent, words * 8:UInt64);
-    command(code, plan, region_address(), slot(at), controller, root, extent)
+    command(code, plan, region_address(), slot(at), controller, root, extent);
+    if (stored_extent != 0:UInt64) { decode_reference_field(code, plan, slot(at), controller, stored_extent) }
 }
 
 func reserve_array_extent(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -2814,7 +2817,7 @@ func lower_region_acquisition(nodes:const ExprNodes in N, names:const NameBindin
     guard_region_backing(code, plan, state, offset, located);
     guard_word(code, plan, state, offset, false, invalid_native_category(), located);
     command(code, plan, region_address(), root, slot(at), offset, extent);
-    initialize_aggregate_fields(nodes, names, links, interfaces, facts, sites, code, plan, state, root, no_node(), first, no_node());
+    initialize_aggregate_fields(nodes, names, links, interfaces, facts, sites, code, plan, state, root, no_node(), first, slot(at));
     if (plan.diagnostic != 0:UInt8) return;
     val complete <- if (state.live) { new_block(plan) } else { no_node() };
     if (state.live) { finish_block(code, plan, state, complete) };
@@ -3719,8 +3722,8 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 access_reference_field(facts, code, plan, state, slot(at), no_node(), owner_site, extent);
                 return
             };
-            ProjectRegionRoot { val owner_site <-, val offset <-, val words <-, } -> {
-                project_region_root(code, plan, state, at, owner_site, offset, words);
+            ProjectRegionRoot { val owner_site <-, val offset <-, val words <-, val stored_extent <-, } -> {
+                project_region_root(code, plan, state, at, owner_site, offset, words, stored_extent);
                 return
             };
             ConstructArray { val length <-, val fill <-, val words <-, val layout <-, val packed_byte <-, val c_layout <-, } -> {

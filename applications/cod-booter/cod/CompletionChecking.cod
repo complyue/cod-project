@@ -1091,9 +1091,13 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     if (facts[at].allocation_owner != no_node()) {
         val generic <- at < intrinsic (len)(views) && (case views[at] of { BoundGenericCall -> true; _ -> false });
         if ((allocated_source_array(facts, at) || generic) && delayed) return unproved_deferred_error();
-        val category <- if (region_holder_access(nodes, facts[at].allocation_owner) != NotRegionHolder) {
-            region_capacity_identity()
-        } else { out_of_memory_identity() };
+        val owner_site <- facts[at].allocation_owner;
+        ref acquisition = make RegionConstructionSites {
+            schema <- no_node(); capacity <- no_node(); initializers <- no_node()
+        };
+        val regional <- region_holder_access(nodes, owner_site) != NotRegionHolder ||
+            inspect_region_construction(nodes, revision, used, owner_site, acquisition);
+        val category <- if (regional) { region_capacity_identity() } else { out_of_memory_identity() };
         return route_failure(nodes, names, links, facts, sites, at, used, revision, category, 0:UInt8, possible_failure())
     };
     ref failure = make ExceptionType {

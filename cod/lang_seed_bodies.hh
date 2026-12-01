@@ -658,15 +658,10 @@ class BodyExtraction {
     std::vector<std::pair<size_t, size_t>> positional_operands;
     std::optional<InitializerOperands> initializer;
     std::optional<size_t> exception_placement = {};
+    std::optional<size_t> region_capacity = {};
     const char *missing_field_error = nullptr;
   };
-  struct PendingRegionRoots {
-    std::optional<size_t> capacity = {};
-    std::vector<std::pair<size_t, size_t>> roots;
-    bool complete = false;
-  };
-  using ConstructionOperands = std::variant<PendingFieldWrites, PendingArrayOperands, PendingRegionRoots,
-                                            PendingTextOperands>;
+  using ConstructionOperands = std::variant<PendingFieldWrites, PendingArrayOperands, PendingTextOperands>;
   struct PreparedConstruction {
     CheckedOperation operation;
     ConstructionOperands operands;
@@ -4138,39 +4133,24 @@ class BodyExtraction {
       expect(expr.annotation && expr.initializer_block, expr.at,
              "seed needs a named region with explicit root initializers");
       const auto schema = resolve_annotation(*expr.annotation, expr.at);
-      const auto &roots = direct_region_roots(declarations(), schema, expr.at);
-      auto order = region_initializers(roots, expr);
+      const auto &roots = checked_region_roots(declarations(), schema, expr.at);
+      const auto order = region_initializers(roots, expr);
       CheckedOperation op;
       op.type = owned_region_type(schema);
       op.operand_type = schema;
-      op.region_initializers = std::move(order);
 
-      PendingRegionRoots pending;
-      if (!bind_capacity(*expr.children.front(), binding, pending.capacity)) return abrupt_place(std::move(op));
+      std::optional<size_t> capacity;
+      if (!bind_capacity(*expr.children.front(), binding, capacity)) return abrupt_place(std::move(op));
+      if (binding) std::get<PendingFieldWrites>(binding->operands).region_capacity = capacity;
       const auto items = expr.initializer_items();
-      for (size_t i = 0; i < op.region_initializers.size(); ++i) {
-        const auto &input = *items[i]->children.back();
-        const auto &type = roots.fields[op.region_initializers[i]].type;
-        BoundOperand value;
-        if (!binding) value = &extract(input);
-        else if (scalar_type(type) && scalar_recipe_site(input)) value = bind_scalar_value(input, binding->recipes);
-        else value = bind_payload_operand(input, binding->recipes);
-        if (const auto *index = std::get_if<size_t>(&value)) {
-          pending.roots.emplace_back(i, *index);
-        } else {
-          const auto &ready = *std::get<const CheckedOperation *>(value);
-          if (ready.type == Type::never) {
-            if (binding) binding->operands = std::move(pending);
-            return abrupt_place(std::move(op));
-          }
-          takes_payload(ready, type, input.at);
-        }
+      for (size_t i = 0; i < order.size(); ++i) {
+        const auto ordinal = order[i];
+        const auto &root = roots.fields[ordinal];
+        if (!bind_product_field(*items[i], root, ordinal, FieldPlacement{{}, true}, binding))
+          return abrupt_place(std::move(op));
       }
-
-      pending.complete = std::set(op.region_initializers.begin(), op.region_initializers.end()).size() == roots.fields.size();
-      if (!pending.capacity && pending.roots.empty())
-        expect(pending.complete, expr.at, "seed needs an initializer for each region root");
-      if (binding) binding->operands = std::move(pending);
+      require_field_coverage(expr, std::set(order.begin(), order.end()).size() == roots.fields.size(),
+                             "seed needs an initializer for each region root", binding);
       return op;
     }
 
@@ -4507,7 +4487,7 @@ class BodyExtraction {
                                                CheckedOperation write, const CheckedOperation &source,
                                                const std::optional<ReferenceField> &reference) {
       if (source.type == Type::never) return abrupt_place(std::move(write));
-      if (write.initialize_nested_product) return write;
+      if (write.initialize_nested_product || write.initialize_nested_array) return write;
 
       const auto &input = *item.children.back();
       if (reference) {
@@ -4541,12 +4521,21 @@ class BodyExtraction {
       return finish_construction(input, std::move(operation), std::move(child), before);
     }
 
+    BoundOperand bind_regional_array_field(const Expression &input, const Type &type, ConstructionBinding *parent) {
+      if (!parent) return &remember(input, make_array(input, type, nullptr, true));
+      ConstructionBinding child{parent->recipes};
+      const auto before = child.recipes.size();
+      auto operation = make_array(input, type, &child, true);
+      return finish_construction(input, std::move(operation), std::move(child), before);
+    }
+
     bool bind_field_initializer(const Expression &item, CheckedOperation write, ConstructionBinding *binding,
                           std::optional<ReferenceField> reference = {}) {
       const auto &input = *item.children.back();
       const auto &type = write.operand_type;
       BoundOperand source;
-      if (write.initialize_nested_product)
+      if (write.initialize_nested_array) source = bind_regional_array_field(input, type, binding);
+      else if (write.initialize_nested_product)
         source = bind_inline_product(input, type, binding, reference ? std::optional{reference->placement} : std::nullopt);
       else if (reference && (!reference->placement.regional || !scalar_type(type))) source = &extract(input);
       else if (binding && scalar_type(type) && scalar_recipe_site(input))
@@ -4578,7 +4567,8 @@ class BodyExtraction {
       if (covered) return;
       if (!binding) implementation_gap(expr.at, error);
       auto &fields = std::get<PendingFieldWrites>(binding->operands);
-      if (fields.writes.empty() && !fields.exception_placement) implementation_gap(expr.at, error);
+      if (fields.writes.empty() && !fields.exception_placement && !fields.region_capacity)
+        implementation_gap(expr.at, error);
       fields.missing_field_error = error;
     }
 
@@ -4611,8 +4601,11 @@ class BodyExtraction {
       const bool reference = field.storage != PlaceKind::value;
       if (!reference) expect(declarations().bits_payload(type), item.at,
                              "seed needs an inline bits field in a braced product initializer");
+      const bool contextual_make = input.kind == Kind::make_object && input.owner_name.empty();
       write.initialize_nested_product = (!reference || placement.regional) && type.kind == Type::product &&
-          input.kind == Kind::make_object && input.owner_name.empty() && input.initializer_block;
+          contextual_make && input.initializer_block;
+      write.initialize_nested_array = reference && placement.regional && type.kind == Type::array &&
+          contextual_make && construction_type(input) == type;
       return bind_field_initializer(item, std::move(write), binding,
           reference ? std::optional{ReferenceField{placement, field.storage, field.readonly_target()}} : std::nullopt);
     }
@@ -5230,22 +5223,31 @@ class BodyExtraction {
             return make_initialized_product(expr, type, *initializer);
         return make_product(expr, type, target, binding);
       }
+      return make_array(expr, type, binding);
+    }
+
+    CheckedOperation make_array(const Expression &expr, const Type &type, ConstructionBinding *binding,
+                                bool contextual_region = false) {
+      CheckedOperation op;
+      const auto &spelling = expr.annotation ? expr.annotation->name : expr.text;
       expect(type.kind == Type::array && expr.constructor_arguments &&
              expr.children.size() == 2 && !family(spelling),
              expr.at, "seed needs an ordinary array constructor");
       expect(!supplied_body() || delayed_supplier_body(), expr.at,
              "seed does not allocate arrays inside a here literal");
-      const auto owner = named_owner(expr.owner_name, expr.at);
-      const auto allocator = allocator_for(owner);
-      // Ordinary blocks use the enclosing full invocation's allocation owner.
-      expect(allocator && (allocator->kind != Allocator::lexical || !in_iteration()), expr.at,
-             "seed needs an admitted array allocation owner");
+      if (!contextual_region) {
+        const auto owner = named_owner(expr.owner_name, expr.at);
+        const auto allocator = allocator_for(owner);
+        // Ordinary blocks use the enclosing full invocation's allocation owner.
+        expect(allocator && (allocator->kind != Allocator::lexical || !in_iteration()), expr.at,
+               "seed needs an admitted array allocation owner");
+        op.owners.insert(owner);
+        op.extent_allocator = allocator;
+      }
       const auto &array = declarations().arrays.at(type.identity);
       expect(declarations().bits_payload(array.element), expr.at, "array fill requires a finite bits element");
       op.type = op.operand_type = type;
       op.view = true;
-      op.owners.insert(owner);
-      op.extent_allocator = allocator;
       PendingArrayOperands pending;
       const auto prepare = [&](const Expression &input, const Type &destination, bool length,
                                std::optional<size_t> &request) {
@@ -7132,6 +7134,7 @@ class BodyExtraction {
       if (region_root) {
         expect(!member.direct_text_place(), expr.at, "seed needs a lexical direct String field");
         op.region_holder = base.place;
+        op.regional_storage = member.stores_target();
         if (!base.type.owned) op.prepared_reference = CheckedOperation::ProjectReference{};
       }
       else if (!program.bits_payload(type)) {
@@ -10116,6 +10119,9 @@ class BodyExtraction {
               operation = std::move(completed.operation);
               initializer = completed.method;
             }
+            if (fields->region_capacity &&
+                !capacity_completes(values.at(*fields->region_capacity).operation, site.children.front()->at))
+              operation = abrupt_place(std::move(operation));
             if (operation.type != Type::never && fields->exception_placement) {
               const auto &placement = values.at(*fields->exception_placement).operation;
               const auto &written = *site.children.back();
@@ -10142,25 +10148,6 @@ class BodyExtraction {
             }
             if (operation.type != Type::never && fields->missing_field_error)
               implementation_gap(site.at, fields->missing_field_error);
-          } else if (const auto *region = std::get_if<PendingRegionRoots>(&construction->operands)) {
-            const bool capacity_abrupt = region->capacity &&
-                !capacity_completes(values.at(*region->capacity).operation, site.children.front()->at);
-            if (capacity_abrupt) operation = abrupt_place(std::move(operation));
-            else {
-              const auto &roots = program.schemas.at(operation.operand_type.identity).fields;
-              const auto items = site.initializer_items();
-              for (const auto &[written, input] : region->roots) {
-                const auto &root = values.at(input).operation;
-                if (root.type == Type::never) {
-                  operation = abrupt_place(std::move(operation));
-                  break;
-                }
-                takes_payload(program, root, roots[operation.region_initializers[written]].type,
-                              items[written]->children.back()->at);
-              }
-              if (operation.type != Type::never)
-                expect(region->complete, site.at, "seed needs an initializer for each region root");
-            }
           } else if (const auto *text = std::get_if<PendingTextOperands>(&construction->operands)) {
             complete_text_operands(operation, *text, read, [&](size_t i, const CheckedOperation &piece) {
               check_text_piece(program, site.children[i]->at, i, piece, *operation.text_allocation);
