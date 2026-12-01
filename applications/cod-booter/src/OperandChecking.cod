@@ -3651,6 +3651,12 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
                 links[argument].imported_reception == borrowed_ref() &&
                 (facts[value].target_presence != present_target() || facts[value].reservation != no_node()))
                 return unproved_nonnull_borrow();
+            if (expected == numeric_brand_type() && facts[value].kind == unresolved_integer()) {
+                diagnostic <- complete_integer_operand(facts, value, expected,
+                    links[argument].imported_type_identity, links[argument].imported_type_module,
+                    links[argument].scalar_backing);
+                if (diagnostic != 0:UInt8) return diagnostic
+            };
             diagnostic <- check_argument_operand(nodes, facts, argument, expected,
                 links[argument].imported_reception,
                 if (expected == scalar_enum() || brand_type(expected)) { (links[argument].imported_type_identity) } else { 0:UInt64 },
@@ -3713,7 +3719,26 @@ func first_source_loan_formal(contracts:const ModuleInterfaces in I, header:UInt
     return no_node()
 }
 
-func bind_imported_call(nodes:const ExprNodes in N, links:NameWork in L, contracts:const ModuleInterfaces in I,
+func prepare_imported_brand_literal(nodes:const ExprNodes in N, links:NameWork in L,
+    contracts:const ModuleInterfaces in I, published:UInt64, argument:UInt64, formal:UInt64,
+    used:UInt64, revision:UInt64) -> void where {const owner N, owner L, const owner I} {
+    if (contracts[formal].value_kind != numeric_brand_type() ||
+        links[argument].imported_reception != local_place() || checked_ref_argument(nodes, argument)) return;
+    val input <- ordinary_argument_value(nodes, used, revision, argument);
+    if (input >= used) return;
+    val literal <- ungrouped(nodes, revision, used, input);
+    if (literal >= used ||
+        !(case nodes[literal] of {
+            Occupied { val syntax <- node, } -> case syntax.payload of { IntegerLiteral -> true; _ -> false };
+            _ -> false
+        })) return;
+    val backing <- published_brand_backing(contracts, published, formal);
+    if (backing == 0:UInt8) return;
+    links[literal].contextual_integer <- true;
+    (links[argument].scalar_backing <- backing):void
+}
+
+func bind_imported_call(nodes:const ExprNodes in N, links:NameWork in L, contracts:const ModuleInterfaces in I, published:UInt64,
                         at:UInt64, header:UInt64, arguments:UInt64, used:UInt64, revision:UInt64,
                             source_handles:bool, source_declared_signature:bool)
     -> bool where {const owner N, owner L, const owner I} {
@@ -3783,6 +3808,9 @@ func bind_imported_call(nodes:const ExprNodes in N, links:NameWork in L, contrac
                     if (handles) { first_handle_formal(contracts, header, role) } else { role }
                 }
             });
+        if (kind == numeric_brand_type()) {
+            prepare_imported_brand_literal(nodes, links, contracts, published, argument, row, used, revision)
+        };
         argument <- links[argument].next;
         (row <- row + 1:UInt64):void;
     };
@@ -3853,14 +3881,16 @@ func published_enum_domain(contracts:const ModuleInterfaces in I, published:UInt
     return header != no_node() && contracts[header].interface_kind == enum_type()
 }
 
-func published_brand_domain(contracts:const ModuleInterfaces in I, published:UInt64, row:UInt64) -> bool
+func published_brand_backing(contracts:const ModuleInterfaces in I, published:UInt64, row:UInt64) -> UInt8
     where {const owner I} {
-    if (!has_nominal_identity(contracts[row])) return false;
+    if (!has_nominal_identity(contracts[row])) return 0:UInt8;
     val head <- find_interface(contracts, published, contracts[row].type_module, contracts[row].type_identity);
     if (head == no_node() || contracts[head].interface_kind != contracts[row].value_kind ||
-        contracts[head].entry_count != 0:UInt64) return false;
+        contracts[head].entry_count != 0:UInt64) return 0:UInt8;
     val backing <- contracts[head].element_kind;
-    return backing == builtin_u8() || backing == builtin_u32() || backing == builtin_u64()
+    return if (backing == builtin_u8() || backing == builtin_u32() || backing == builtin_u64()) {
+        backing
+    } else { 0:UInt8 }
 }
 
 # The ordinary call ABI copies one scalar word. A nominal value also carries
@@ -3880,7 +3910,7 @@ func valid_ordinary_nominal_rows(contracts:const ModuleInterfaces in I, publishe
             (contracts[row].interface_kind != 0:UInt8 || contracts[row].entry_count != 0:UInt64 ||
              contracts[row].native_reception != local_place() || contracts[row].owner_role != no_node() ||
              contracts[row].owner_readonly != 0:UInt8 || contracts[row].native_passes_owner != 0:UInt8 ||
-             !published_brand_domain(contracts, published, row)))
+             published_brand_backing(contracts, published, row) == 0:UInt8))
             return false;
     };
     return true
@@ -3991,7 +4021,7 @@ func checked_source_scalar_parameter(contracts:const ModuleInterfaces in I, publ
             published_enum_domain(contracts, published, row);
     if (brand_type(kind))
         return source_scalar_value_row(contracts[row], kind) && !contracts[row].source_allocates &&
-            published_brand_domain(contracts, published, row);
+            published_brand_backing(contracts, published, row) != 0:UInt8;
     return source_call_scalar(kind) && source_aggregate_formal(contracts, row, kind, no_node(), 0:UInt8)
 }
 
@@ -4897,7 +4927,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             contracts[header].failure_module, contracts[header].failure_identity,
             contracts[header].failure_checked))
             return operand_problem(report, at, unsupported_imported_slot_call());
-        if (!bind_imported_call(nodes, links, contracts, at, header, call.arguments, used, revision, true, true))
+        if (!bind_imported_call(nodes, links, contracts, interface_count, at, header, call.arguments, used, revision, true, true))
             return operand_problem(report, at, wrong_argument_count());
         remember_imported_call(links, contracts, at, header, true);
         if (contracts[header].result_kind == enum_type()) {
@@ -4980,7 +5010,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             !contains_checked_interface(visits, visit_count, origin_module, header, interface_count) ||
             !contains_checked_interface(visits, visit_count, origin_module, header + signature_count, interface_count))
             return operand_problem(report, at, unsupported_imported_call());
-        if (!bind_imported_call(nodes, links, contracts, at, header, call.arguments, used, revision, false, true))
+        if (!bind_imported_call(nodes, links, contracts, interface_count, at, header, call.arguments, used, revision, false, true))
             return operand_problem(report, at, wrong_argument_count());
         remember_imported_call(links, contracts, at, header, true);
         supplied[at] <- make ImportedSourceTextCall { family <- header; first <- header; past <- header + 1:UInt64 };
@@ -4997,7 +5027,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             !contains_checked_interface(visits, visit_count, origin_module, header, interface_count) ||
             !contains_checked_interface(visits, visit_count, origin_module, scalar_past - 1:UInt64, interface_count))
             return true;
-        if (!bind_imported_call(nodes, links, contracts, at, header, call.arguments, used, revision, false, true))
+        if (!bind_imported_call(nodes, links, contracts, interface_count, at, header, call.arguments, used, revision, false, true))
             return operand_problem(report, at, wrong_argument_count());
         remember_imported_call(links, contracts, at, header, true);
         val unary_byte_predicate <- contracts[header].result_kind == builtin_bool() &&
@@ -5024,7 +5054,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             contracts[header].entry_count != 0:UInt64 || contracts[header].failure_identity != no_node() ||
             contracts[header].failure_module != 0:UInt64 || contracts[header].failure_checked != 0:UInt8 ||
             (contracts[header].result_kind != builtin_u8() && contracts[header].result_kind != builtin_u64()) ||
-            !bind_imported_call(nodes, links, contracts, at, header, call.arguments, used, revision, false, false))
+            !bind_imported_call(nodes, links, contracts, interface_count, at, header, call.arguments, used, revision, false, false))
             return true;
         remember_imported_call(links, contracts, at, header, true);
         (supplied[at] <- make CheckedLiteralCall {}):void;
@@ -5037,7 +5067,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             !contains_checked_interface(visits, visit_count, origin_module, header, interface_count) ||
             !contains_checked_interface(visits, visit_count, origin_module, header + contracts[header].entry_count, interface_count))
             return true;
-        if (!bind_imported_call(nodes, links, contracts, at, header, call.arguments, used, revision, false, true))
+        if (!bind_imported_call(nodes, links, contracts, interface_count, at, header, call.arguments, used, revision, false, true))
             return operand_problem(report, at, wrong_argument_count());
         val output_only <- contracts[header].owner_count == 1:UInt64;
         val output <- if (output_only) {
@@ -5073,7 +5103,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             !contains_checked_interface(visits, visit_count, origin_module, header, interface_count) ||
             !contains_checked_interface(visits, visit_count, origin_module, writer_past - 1:UInt64, interface_count))
             return true;
-        if (!bind_imported_call(nodes, links, contracts, at, header, call.arguments, used, revision, false, true))
+        if (!bind_imported_call(nodes, links, contracts, interface_count, at, header, call.arguments, used, revision, false, true))
             return operand_problem(report, at, wrong_argument_count());
         val readonly_record <- !has_payload && contracts[writer_past - 1:UInt64].value_kind == record_type() &&
             contracts[writer_past - 1:UInt64].target_readonly == 1:UInt8;
@@ -5113,7 +5143,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             !direct_source_using(nodes, selected[site].selection_site, used, revision) ||
             !contains_checked_interface(visits, visit_count, origin_module, header, interface_count) ||
             !contains_checked_interface(visits, visit_count, origin_module, inspector_past - 1:UInt64, interface_count)) return true;
-        if (!bind_imported_call(nodes, links, contracts, at, header, call.arguments, used, revision, false, true))
+        if (!bind_imported_call(nodes, links, contracts, interface_count, at, header, call.arguments, used, revision, false, true))
             return operand_problem(report, at, wrong_argument_count());
         val indexed_output <- false;
         val inline_inspector_output <- false;
@@ -5170,7 +5200,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             val last_report_argument <- argument_at_position(links, first_report_argument, workspace_count - 1:UInt64);
             if (last_report_argument == no_node() || links[last_report_argument].next != no_node()) return true;
         };
-        if (!bind_imported_call(nodes, links, contracts, at, header, call.arguments, used, revision, false, true))
+        if (!bind_imported_call(nodes, links, contracts, interface_count, at, header, call.arguments, used, revision, false, true))
             return operand_problem(report, at, wrong_argument_count());
         remember_imported_call(links, contracts, at, header, true);
         if (contracts[header].result_kind == enum_type()) {
@@ -5191,7 +5221,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             !direct_source_using(nodes, selected[site].selection_site, used, revision) ||
             !contains_checked_interface(visits, visit_count, origin_module, header, interface_count) ||
             !contains_checked_interface(visits, visit_count, origin_module, parser_past - 1:UInt64, interface_count)) return true;
-        if (!bind_imported_call(nodes, links, contracts, at, header, call.arguments, used, revision, false, true))
+        if (!bind_imported_call(nodes, links, contracts, interface_count, at, header, call.arguments, used, revision, false, true))
             return operand_problem(report, at, wrong_argument_count());
         remember_imported_call(links, contracts, at, header, true);
         links[at].imported_array_read_completion <- contracts[header].array_read_completion;
@@ -5206,7 +5236,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
                 !direct_source_using(nodes, selected[site].selection_site, used, revision) ||
                 !contains_checked_interface(visits, visit_count, origin_module, header, interface_count) ||
                 !contains_checked_interface(visits, visit_count, origin_module, procedure_past - 1:UInt64, interface_count)) return true;
-            if (!bind_imported_call(nodes, links, contracts, at, header, call.arguments, used, revision, true, true))
+            if (!bind_imported_call(nodes, links, contracts, interface_count, at, header, call.arguments, used, revision, true, true))
                 return operand_problem(report, at, wrong_argument_count());
             remember_imported_call(links, contracts, at, header, true);
             links[at].imported_type_module <- contracts[header].type_module;
@@ -5228,7 +5258,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
                 !direct_source_using(nodes, selected[site].selection_site, used, revision) ||
                 !contains_checked_interface(visits, visit_count, origin_module, header, interface_count) ||
                 !contains_checked_interface(visits, visit_count, origin_module, query_past - 1:UInt64, interface_count)) return true;
-            if (!bind_imported_call(nodes, links, contracts, at, header, call.arguments, used, revision, false, true))
+            if (!bind_imported_call(nodes, links, contracts, interface_count, at, header, call.arguments, used, revision, false, true))
                 return operand_problem(report, at, wrong_argument_count());
             if (aggregate_loan && !prepare_imported_aggregate_loans(nodes, names, selected, links, contracts, interface_count,
                 aggregate, cases, call.arguments, header + 1:UInt64, query_past, used, revision, true))
@@ -5258,7 +5288,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             !contains_checked_interface(visits, visit_count, origin_module, header, interface_count) ||
             !contains_checked_interface(visits, visit_count, origin_module, reader_past - 1:UInt64, interface_count))
             return true;
-        if (!bind_imported_call(nodes, links, contracts, at, header, call.arguments, used, revision, false, true))
+        if (!bind_imported_call(nodes, links, contracts, interface_count, at, header, call.arguments, used, revision, false, true))
             return operand_problem(report, at, wrong_argument_count());
         if (text_predicate) {
             ref first_predicate_actual = make UInt64 { no_node() };
@@ -5315,7 +5345,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             return operand_problem(report, at, unsupported_imported_call());
         if (!handles && !array_read && !valid_ordinary_nominal_rows(contracts, interface_count, header))
             return operand_problem(report, at, unsupported_imported_call());
-        if (!bind_imported_call(nodes, links, contracts, at, header, call.arguments, used,
+        if (!bind_imported_call(nodes, links, contracts, interface_count, at, header, call.arguments, used,
             revision, handles, array_read))
             return operand_problem(report, at, wrong_argument_count())
     };
