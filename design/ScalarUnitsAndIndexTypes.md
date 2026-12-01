@@ -1,6 +1,6 @@
 # Scalar units, strict brands and array index domains
 
-Discussion revision: 49 · Recorded: 2026-11-30 · Status: alternatives under discussion.
+Discussion revision: 49 · Recorded: 2026-12-01 · Status: alternatives under discussion.
 
 ## Design authority
 
