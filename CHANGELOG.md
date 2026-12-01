@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01 — Give the booter module graph a namespace
+
+<a id="k-booter-module-graph-namespace-20261201"></a>
+**K-BOOTER-MODULE-GRAPH-NAMESPACE-20261201.** [The graph namespace](https://github.com/complyue/cod-project/commit/efef728e2593f8eea9c305db51b76d4e04bcbe39) exposes graph compilation and final profile checks to the command driver. The visit index, workspace, selection, publication and per-unit orchestration live under `cod/graph`. Consumers of the checked storage keep direct dependencies on its defining modules.
+
+The specialized seed builds the full booter. Both generations check its complete source, generate byte-identical C providers against the previous compiler and reproduce self-object SHA-256 `af8d4773da9925e038517f36cfcf95c481aac2d7a69e93f7a3e46c0eb926afb2`. Both link the `VisitId` probe at 42 and reject `StringId` and raw `UInt64` subscripts with prior outputs intact. Dependency recovery matches the previous diagnostics and cap outcomes exactly. The canonical path, UTF-8, capacity, dense and lexer controls pass.
+
 ## 2026-12-01 — Keep bound here capture links stable during layout
 
 <a id="k-booter-stable-here-captures-20261201"></a>
