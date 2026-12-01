@@ -1,6 +1,6 @@
 using "string" { StringBuilder, append };
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces };
-using "./../NameResolution.cod" { builtin_bool, builtin_c_string, builtin_string, c_operation, c_entry,
+using "./../semantics/NameResolution.cod" { builtin_bool, builtin_c_string, builtin_string, c_operation, c_entry,
     text_type };
 
 export proc begin_provider_pair(header:StringBuilder in H, stubs:StringBuilder in S) -> void

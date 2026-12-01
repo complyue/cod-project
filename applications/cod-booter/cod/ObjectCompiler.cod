@@ -25,7 +25,7 @@ using "./graph/ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind }
 using "./graph/ModuleIndex.cod" { Visits, ModuleIndex, PathVisits, no_visit };
 using "./StringTable.cod" { StringTable, StringEntry, StringEntries, StringBuckets, no_string };
 using "./graph/ModuleIndex.cod" VisitSlot { Vacant };
-using "./NativeCommands.cod" {
+using "./object/NativeCommands.cod" {
     NativeCommand, NativeCommands, NativeUnitRow, NativeUnitRows, NativeLiteralRange, NativeLiteralRanges,
 };
 using "./graph" {
@@ -47,7 +47,7 @@ using "./graph/ModuleExportStorage.cod" { DefaultExportRef, DefaultExportRefs, D
 using "./syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
 
 using "./packages/PackageInputs.cod" { PackageInputs, PackageSourceRoots, PackageSourceRoot }
-using "./GenericTypes.cod" { GenericMethodEntries, GenericMethodEntry, GenericMethodKey, TypeKey, TypeCategory { UnknownType } }
+using "./semantics/GenericTypes.cod" { GenericMethodEntries, GenericMethodEntry, GenericMethodKey, TypeKey, TypeCategory { UnknownType } }
 
 region GraphRoot {
     ref strings:StringTable,

@@ -3,7 +3,7 @@ using symbol "string" @sout;
 using "./../SourceStorage.cod" SourceBytes;
 using "./../graph/ModuleIndex.cod" Visits;
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, enum_type, find_interface };
-using "./../NameResolution.cod" {
+using "./../semantics/NameResolution.cod" {
     c_entry, c_operation, c_handle_type, array_type, record_type, builtin_void, builtin_bool, builtin_string,
     builtin_c_string, text_type,
 };

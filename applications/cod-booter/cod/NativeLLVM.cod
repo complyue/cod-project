@@ -1,5 +1,5 @@
 using "std:exceptions" Exception;
-using "./NativeCommands.cod" { NativeCommands, NativeUnitRows, NativeLiteralRanges };
+using "./object/NativeCommands.cod" { NativeCommands, NativeUnitRows, NativeLiteralRanges };
 using "./SourceStorage.cod" SourceBytes;
 
 export handle type LLVMSession;

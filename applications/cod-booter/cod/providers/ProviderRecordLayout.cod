@@ -1,5 +1,5 @@
 using "./../syntax/ParserStorage.cod" no_node;
-using "./../NameResolution.cod" {
+using "./../semantics/NameResolution.cod" {
     builtin_u8, builtin_bool, builtin_u32, builtin_u64, builtin_i64, builtin_f32, builtin_f64
 };
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces };
