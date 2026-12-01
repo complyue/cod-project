@@ -1964,73 +1964,6 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             sum_head <- no_node();
             constructor_selection <- no_node(); constructor_row <- no_node();
         });
-        ref names = make NameBindings(capacity, make NameBinding {
-            kind <- 0u8; imported_kind <- 0u8; guarded_local <- 0u8; object_body_deferred <- false; declaration <- no_node();
-            module_use <- LexicalName;
-            scope <- no_node(); finalizer <- no_node(); guarded_local_link <- no_node(); handle_guard <- no_node();
-        });
-        ref work = make NameWork(capacity, make NameWorkSlot {
-            receiver_import <- NoReceiverCallables;
-            effect_prefix <- no_node();
-            case_schema_prepared <- false; declaring_sum <- no_node();
-            enclosing_case_arm <- no_node(); arm_case <- no_node();
-            sum_loan_formals <- false; array_construction <- false; repeated_indexed_initializer <- false;
-            inline_sum_initializer <- false;
-            selected_constructor <- false; selected_sum_argument_call <- no_node();
-            product_type_diagnostic <- 0u8; product_type_site <- no_node();
-            active <- no_node(); module_selection <- no_node(); module_kind <- 0u8; module_scalar <- 0u8;
-            local_symbol_conflict <- no_node();
-            next <- no_node(); next_method <- no_node();
-            imported_interface <- no_node(); imported_type_module <- 0u64; imported_type_identity <-
-                0u64;
-            imported_function <- no_node(); imported_owner_argument <- no_node(); imported_failure <- 0u64;
-            imported_failure_module <- 0u64;
-            imported_kind <- 0u8; imported_callable_kind <- NoCallableKind;
-            imported_array_read_completion <- NoArrayRead; imported_numeric_fault <- false;
-            imported_reception <- 0u8;
-            imported_target_readonly <- 0u8; imported_owner_readonly <- 0u8;
-            imported_passes_owner <- 0u8; imported_failure_checked <- 0u8; imported_ref_slot <- false;
-            enum_code <- 0u64; enum_members <- no_node(); enum_assertion <- NoEnumAssertion; enum_backing <- 0u8;
-            value_module <- 0u64; value_identity <- 0u64; value_kind <- 0u8; expects_here <- 0u8;
-        });
-        ref facts = make OperandFacts(capacity, make OperandFact {
-            kind <- 0u8; reception <- 0u8; checked_exception <- 0u8; identity_module <- 0u64;
-                target_readonly <- 0u8; needs_target <- 0u8;
-            loans_local_handle <- false; checks_array_bounds <- false;
-            byte_place <- false; c_record_storage <- false; array_scalar <- 0u8; array_element_module <- 0u64; array_element_identity <- no_node();
-            loans_array_slot <- false; array_slot <- no_node(); aliases_array_slot <- false;
-            loans_scoped_aggregate <- false; case_receipt <- no_node();
-            target_presence <- 0u8; selection <- no_node(); discarded_result <- 0u8; arm_result <- 0u8;
-            case_item <- 0u8; case_match <- 0u8; case_body <- 0u8; case_guard <- 0u8; case_resume <- 0u8;
-            case_end <- 0u8; case_presence <- 0u8; case_selection <- no_node(); case_context <- no_node();
-            case_after_subject <- no_node(); case_discriminator <- 0u8; case_may_be_absent <- 0u8;
-            enum_constant <- 0u8; enum_backing <- 0u8; discriminator_code <- 0u64;
-            case_excluded_at <- no_node(); case_exclusion_member <- no_node(); case_exclusion_previous <- no_node();
-            case_exclusion_next <- no_node(); case_exit_link <- no_node(); case_exit_tail <- no_node();
-            owner <- no_node(); identity <- 0u64; reservation <- no_node(); product_words <- 0u64; bits_product <- false;
-            word_offset <- 0u64; last_initializer <- no_node(); writable_text_place <- 0u8; call_definition <- no_node(); object_callee <- no_node();
-            generic_operand <- NoGenericOperand;
-            text_nul <- 0u8; allocation_owner <- no_node(); allocation_before_initializers <- false; here_owner <- no_node();
-            owner_requirement <- NoOwnerRequirement; owner_chain <- no_node(); owner_use_next <- no_node();
-            passes_owner <- 0u8; text_assertion <- 0u8; enum_assertion_check <- false; predicate_assertion_check <- false; text_intrinsic <- 0u8;
-            omitted_result <- false; fixed_value_signature <- false; statement_operand <- false;
-            text_method <- no_node(); text_call <- false;
-        });
-        ref owners = make CallOwners(capacity, make OwnerEvidence {
-            call_site <- no_node(); actual_owner <- no_node(); uses <- 0u64;
-        });
-        ref sites = make CompletionSites(capacity, make CompletionSite {
-            event <- 0u8; presence <- 0u8; can_continue <- 0u8; local_return <- 0u8; retains_caught <- 0u8;
-            array_read_completion <- NoArrayRead; numeric_fault <- false; slot_summary <- false; array_failures <- make ByteArrayFailures {
-                bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
-            };
-            forwarded_operand <- 0u8; in_delayed_body <- 0u8; supplied_body <- no_node();
-            case_break <- 0u8; case_scan <- 0u8;
-            guarded_by <- no_node(); incoming_handler <- no_node(); throws_clause <- no_node(); category <- 0u64;
-            category_module <- 0u64;
-            destination <- no_node(); registration <- no_node();
-            previous_defer <- no_node(); last_defer <- no_node(); replacing_try <- no_node();
-        });
         ref staged_commands = make NativeCommands(0u64, make NativeCommand {
             opcode <- 0u8; a <- 0u64; b <- 0u64; c <- 0u64; d <- 0u64;
         });
@@ -2163,6 +2096,75 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             units <- unit_used; commands <- command_used; functions <- function_used
         };
         allocating <- true;
+        # The child visits only use dependency data. Allocate the binding
+        # tables now from this revision's completed syntax prefix.
+        ref names = make NameBindings(parsed_tree.used, make NameBinding {
+            kind <- 0u8; imported_kind <- 0u8; guarded_local <- 0u8; object_body_deferred <- false; declaration <- no_node();
+            module_use <- LexicalName;
+            scope <- no_node(); finalizer <- no_node(); guarded_local_link <- no_node(); handle_guard <- no_node();
+        });
+        ref work = make NameWork(parsed_tree.used, make NameWorkSlot {
+            receiver_import <- NoReceiverCallables;
+            effect_prefix <- no_node();
+            case_schema_prepared <- false; declaring_sum <- no_node();
+            enclosing_case_arm <- no_node(); arm_case <- no_node();
+            sum_loan_formals <- false; array_construction <- false; repeated_indexed_initializer <- false;
+            inline_sum_initializer <- false;
+            selected_constructor <- false; selected_sum_argument_call <- no_node();
+            product_type_diagnostic <- 0u8; product_type_site <- no_node();
+            active <- no_node(); module_selection <- no_node(); module_kind <- 0u8; module_scalar <- 0u8;
+            local_symbol_conflict <- no_node();
+            next <- no_node(); next_method <- no_node();
+            imported_interface <- no_node(); imported_type_module <- 0u64; imported_type_identity <-
+                0u64;
+            imported_function <- no_node(); imported_owner_argument <- no_node(); imported_failure <- 0u64;
+            imported_failure_module <- 0u64;
+            imported_kind <- 0u8; imported_callable_kind <- NoCallableKind;
+            imported_array_read_completion <- NoArrayRead; imported_numeric_fault <- false;
+            imported_reception <- 0u8;
+            imported_target_readonly <- 0u8; imported_owner_readonly <- 0u8;
+            imported_passes_owner <- 0u8; imported_failure_checked <- 0u8; imported_ref_slot <- false;
+            enum_code <- 0u64; enum_members <- no_node(); enum_assertion <- NoEnumAssertion; enum_backing <- 0u8;
+            value_module <- 0u64; value_identity <- 0u64; value_kind <- 0u8; expects_here <- 0u8;
+        });
+        ref facts = make OperandFacts(parsed_tree.used, make OperandFact {
+            kind <- 0u8; reception <- 0u8; checked_exception <- 0u8; identity_module <- 0u64;
+                target_readonly <- 0u8; needs_target <- 0u8;
+            loans_local_handle <- false; checks_array_bounds <- false;
+            byte_place <- false; c_record_storage <- false; array_scalar <- 0u8; array_element_module <- 0u64; array_element_identity <- no_node();
+            loans_array_slot <- false; array_slot <- no_node(); aliases_array_slot <- false;
+            loans_scoped_aggregate <- false; case_receipt <- no_node();
+            target_presence <- 0u8; selection <- no_node(); discarded_result <- 0u8; arm_result <- 0u8;
+            case_item <- 0u8; case_match <- 0u8; case_body <- 0u8; case_guard <- 0u8; case_resume <- 0u8;
+            case_end <- 0u8; case_presence <- 0u8; case_selection <- no_node(); case_context <- no_node();
+            case_after_subject <- no_node(); case_discriminator <- 0u8; case_may_be_absent <- 0u8;
+            enum_constant <- 0u8; enum_backing <- 0u8; discriminator_code <- 0u64;
+            case_excluded_at <- no_node(); case_exclusion_member <- no_node(); case_exclusion_previous <- no_node();
+            case_exclusion_next <- no_node(); case_exit_link <- no_node(); case_exit_tail <- no_node();
+            owner <- no_node(); identity <- 0u64; reservation <- no_node(); product_words <- 0u64; bits_product <- false;
+            word_offset <- 0u64; last_initializer <- no_node(); writable_text_place <- 0u8; call_definition <- no_node(); object_callee <- no_node();
+            generic_operand <- NoGenericOperand;
+            text_nul <- 0u8; allocation_owner <- no_node(); allocation_before_initializers <- false; here_owner <- no_node();
+            owner_requirement <- NoOwnerRequirement; owner_chain <- no_node(); owner_use_next <- no_node();
+            passes_owner <- 0u8; text_assertion <- 0u8; enum_assertion_check <- false; predicate_assertion_check <- false; text_intrinsic <- 0u8;
+            omitted_result <- false; fixed_value_signature <- false; statement_operand <- false;
+            text_method <- no_node(); text_call <- false;
+        });
+        ref owners = make CallOwners(parsed_tree.used, make OwnerEvidence {
+            call_site <- no_node(); actual_owner <- no_node(); uses <- 0u64;
+        });
+        ref sites = make CompletionSites(parsed_tree.used, make CompletionSite {
+            event <- 0u8; presence <- 0u8; can_continue <- 0u8; local_return <- 0u8; retains_caught <- 0u8;
+            array_read_completion <- NoArrayRead; numeric_fault <- false; slot_summary <- false; array_failures <- make ByteArrayFailures {
+                bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
+            };
+            forwarded_operand <- 0u8; in_delayed_body <- 0u8; supplied_body <- no_node();
+            case_break <- 0u8; case_scan <- 0u8;
+            guarded_by <- no_node(); incoming_handler <- no_node(); throws_clause <- no_node(); category <- 0u64;
+            category_module <- 0u64;
+            destination <- no_node(); registration <- no_node();
+            previous_defer <- no_node(); last_defer <- no_node(); replacing_try <- no_node();
+        });
         ref callable_uses = make CallableUseProofs(view_capacity, make UnselectedCallable {});
         ref export_uses = make StagedExportUses(publication_capacity, no_node());
         ref checked_selections = make CheckedSelections(selection_capacity, make UnpublishedSelection {});
