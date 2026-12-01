@@ -1,4 +1,4 @@
-using "./NameResolution.cod" { NameBindings, ordinary_selection, record_type };
+using "./NameResolution.cod" { NameBindings, ordinary_selection, record_type, builtin_bool, builtin_u8, builtin_u32, builtin_u64 };
 using "./ModuleExports.cod" {
     SelectedExports, exception_type_export, nominal_exception_export, exception_root_identity,
         error_root_identity,
@@ -13,6 +13,13 @@ using "./ParserStorage.cod" {
 # Module zero identifies the builtin exception catalog. User definitions keep
 # the identity assigned by their defining module through every publication.
 export data ExceptionType { defining_module:UInt64, declaration:UInt64, checked:bool, }
+
+export func exception_payload_width(kind:UInt8) -> UInt64 {
+    if (kind == builtin_u64()) return 8u64;
+    if (kind == builtin_u32()) return 4u64;
+    if (kind == builtin_u8() || kind == builtin_bool()) return 1u64;
+    return 0u64
+}
 
 export func exception_schema(type:const ExceptionType in T) -> ExceptionSchema where {const owner T}
     {

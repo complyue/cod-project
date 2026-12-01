@@ -56,11 +56,11 @@ using "./ModuleExports.cod" {
 using "./ModuleExportStorage.cod" {
     ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, write_payload_row, enum_type, sum_type, constructor_type, checked_sum_constructor,
     ExceptionSchema { OrdinarySchema }, FamilyMembership { FixedMethods },
-    InterfacePayload { SumInterface, ConstructorReference, ConstructorInterface, ConstructorField },
-    AggregateStorage { UnprovedAggregate, CoDBitsAggregate, NonBitsAggregate },
+    InterfacePayload { SumInterface, ConstructorReference, ConstructorInterface, ConstructorField, CheckedExceptionFields },
+    AggregateStorage { UnprovedAggregate, CoDBitsAggregate, NonBitsAggregate, CLayoutBitsRecord },
 };
 using "./AggregateSchemas.cod" AggregateFacts;
-using "./ExceptionTypes.cod" selected_exception_parent;
+using "./ExceptionTypes.cod" { selected_exception_parent, exception_payload_width };
 
 export func type_module(names:const NameBindings in B, selected:const SelectedExports in E,
                         marker:UInt64, current_module:UInt64) -> UInt64 where {const owner B, const owner E} {
@@ -950,6 +950,7 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
         names[name].kind == record_type() && names[name].declaration == record) {
         selected_exception_parent(names, selected, declaration.parent_type)
     } else { OrdinarySchema };
+    val object_exception_fields <- classification != (OrdinarySchema:ExceptionSchema) && storage == CLayoutBitsRecord;
     for (unused in 0u64 .. intrinsic (len)(nodes)) {
         if (field == no_node()) {
             write_interface_header(interfaces[count], defining_module, record, record_type(), 0u8, next - count - 1u64);
@@ -959,6 +960,9 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
             interfaces[count].declared_c <- shape == NativeRecord;
             interfaces[count].object_words <- words;
             interfaces[count].exception_schema <- classification;
+            if (object_exception_fields) {
+                (interfaces[count].payload <- make CheckedExceptionFields {}):void
+            };
             return next;
         } else {};
         if (next >= limit || inspect_formal(nodes, revision, used, field, formal) != OrdinaryFormal ||
@@ -973,6 +977,10 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
         interfaces[next].name_past <- syntax_past(nodes, used, binding.name);
         interfaces[next].field_mode <- formal.mode;
         interfaces[next].target_readonly <- if (binding.readonly) { 1u8 } else { 0u8 };
+        if (object_exception_fields) {
+            (object_exception_fields <- (formal.mode == ValueFormal || formal.mode == ExplicitValueFormal) &&
+                exception_payload_width(type.kind) != 0u64):void
+        };
         if (words != 0u64) {
             interfaces[next].object_words <- layouts[field].words;
             (interfaces[next].object_offset <- layouts[field].offset):void
