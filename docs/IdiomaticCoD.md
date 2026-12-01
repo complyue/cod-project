@@ -13,11 +13,7 @@ dependencies are identified where needed. For a compact reference to the source 
 
 ## Design authority
 
-Guide revision 27 updates the entry tariff example for [entry procedure family defaults](../design/AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults). It applies the [authoring guideline](IdiomaticsGuideline.md) to the current
-source contracts. It continues [D-DOC-IDIOMATICS](../design/DesignAuthorityRegistry.md#d-doc-idiomatics),
-P-694/P-695. The linked designs govern source behavior. The guide uses the glossary’s
-[general context](CoDGlossary.md#general-context) for the terms shared by programmers, designers
-and implementers. [Revision scope and previous edition](../CHANGELOG.md#h-idiomatic-guide-and-shared-terms-20261130)
+Guide revision 30 applies the [library namespace convention](../design/NamespaceModules.md#booter-cutover) to the ASCII scanner example. It keeps revision 29’s single-file namespace and worked module tree. The author chooses the module's public names and may publish one definition under several names. The guide continues [D-DOC-IDIOMATICS](../design/DesignAuthorityRegistry.md#d-doc-idiomatics), P-694/P-695. [Authoring guideline](IdiomaticsGuideline.md) · [Namespace decision](../CHANGELOG.md#h-namespace-private-selection-20261130) · [Shared glossary](CoDGlossary.md#general-context)
 
 ## Contents
 
@@ -29,7 +25,7 @@ and implementers. [Revision scope and previous edition](../CHANGELOG.md#h-idioma
 - [Treat absence as part of the interface](#treat-absence-as-part-of-the-interface), including [map lookup and deque pop](#decide-what-to-retain-from-a-lookup-or-pop)
 - [Choose control and cleanup boundaries](#choose-control-and-cleanup-boundaries)
 - [Traverse and compose through declared protocols](#traverse-and-compose-through-declared-protocols)
-- [Make module boundaries express intent](#make-module-boundaries-express-intent)
+- [Make module boundaries express intent](#make-module-boundaries-express-intent), including [single-file and multi-file namespaces](#choose-the-public-interface-for-the-workflow)
 - [Give domain values a display vocabulary](#give-domain-values-a-display-vocabulary)
 - [Use canonical source form](#use-canonical-source-form)
 
@@ -166,7 +162,7 @@ such as `LF` and `CR` already fit that convention. Give both letter cases distin
 names, for example `UPPER_A` and `LOWER_A`. Name style has no effect on lookup or dispatch.
 
 The full ASCII vocabulary assigns a member to each code from 0 through 127. This excerpt
-from a package-root `ASCII.cod` includes the scanner's proposed defaults and two less
+from the bundled ASCII module includes the scanner's five defaults and two less
 frequently used members. The module chooses the defaults. Every member belongs to `ASCII`.
 
 ```cod
@@ -183,7 +179,7 @@ default { ASCII { HT, LF, CR, SPACE, HASH } }
 ```
 
 The [booter's trivia scanner](../applications/cod-booter/src/Lexer.cod) reads raw bytes.
-In a consumer, `using "ASCII.cod";` selects the type and the five named defaults. Where
+After the [library cutover](../design/NamespaceModules.md#booter-cutover), `using "ASCII"` selects the type and the five named defaults. Where
 the scanner already has `byte:UInt8` and the current `comment:bool`, its update reads:
 
 ```cod
@@ -1353,59 +1349,69 @@ These grants let a consumer choose the adapter’s view while another consumer k
 [Associated callables](../design/ModuleWorlds.md#explicit-associated-callables-with-with-methods) ·
 [Receiver-owned operations](../design/DomainLanguageDesign.md#how-receiver-dispatch-works)
 
-Treat the public declarations in the shipment example as `shipping.cod`. A consumer that uses the
-model and its query together can state that dependency in one selection:
+### Choose the public interface for the workflow
+
+A small namespace can put its entire implementation and public interface in one file:
 
 ```cod
-using "./shipping.cod" { Shipment, cartons_sent }
+# cartons/__modu__.cod
+default export func fits_pallet(cartons:UInt64) -> bool {
+    return cartons <= 48:UInt64
+}
 ```
 
-Keep the verb and the semantic purpose consistent within a group. Preserve separate selections when
-they explain separate dependencies or when intervening declarations matter. A single selected name
-needs no artificial group. Put `export` at a public definition so its visibility is apparent where
-the reader learns what it means.
+`using "cartons"` brings `fits_pallet` into scope. This module is complete as written.
 
-A library may designate a default public selection. After those shipment declarations, write:
+A freight library that also handles standalone filings and origin audits has a reason to
+split its source. Booking calls the filing workflow. Filing calls the origin assessment.
+An auditor can start at that same assessment.
+
+```text
+freight/
+  __modu__.cod
+  booking.cod
+  customs/
+    __modu__.cod
+    filing.cod
+    origin.cod
+    origin/
+      __modu__.cod
+      evidence.cod
+```
+
+The origin namespace selects the private dossier review from its own directory:
 
 ```cod
-default { Shipment, cartons_sent }
+# freight/customs/origin/__modu__.cod
+using "./evidence.cod" review_evidence as assess_origin
+export assess_origin
 ```
 
-Now `using "./shipping.cod"` selects that same list. It does not select every public name.
-`using "./shipping.cod" {..}` selects the complete explicit public table. If the library has no
-default selection, name the required entries or request the complete table explicitly.
-
-Omitted selectors substitute the publisher's default list under the verb actually written.
-Replacing `using` with `import` or `mixin` preserves that verb's ordinary permissions and
-requirements; defaults cannot make an otherwise invalid selection valid. `default export` can also
-mark a name directly at its definition.
-
-A facade that only republishes a model can use:
+The root can give the same procedure another name for the audit desk:
 
 ```cod
-export from "./shipping.cod" Shipment
+# freight/__modu__.cod
+using "./customs/origin/evidence.cod" review_evidence as audit_origin
+export audit_origin
 ```
 
-This publishes the upstream identity without introducing a local alias or requesting import
-adaptation. Use `export import` when the facade intentionally combines receiving-context import
-with publication. Neither form grants downstream users access to private definitions.
+A broker can select `using "freight/customs" prepare_filing` and a specialist can select
+`missing_proof` directly from `"freight/customs/origin/evidence.cod"`. Publishing the audit
+alias leaves the root free to offer only `book_shipment` by default. The
+[worked consignment](../design/NamespaceModules.md#follow-one-consignment-through-the-public-interfaces)
+shows where each caller starts and which operation actually reserves capacity.
 
-[Reuse and interpretation](../design/DomainLanguageDesign.md#extension-module-callable-identities-and-local-unions) ·
-[Explicit extension](../design/ModuleWorlds.md#type-selection-and-shadowable-associated-methods) ·
-[Grouped public selections](../design/ModuleWorlds.md#public-definitions-and-grouped-selections) ·
-[Defaults and complete selections](../design/ModuleWorlds.md#default-and-complete-public-selections) ·
-[Publication-only re-export](../design/ModuleWorlds.md#publication-only-re-export)
+An omitted selector takes the module's declared defaults. `{..}` selects its complete public
+table. `export from` can publish an upstream public name directly. `export import` can
+publish a receiving-context interpretation. [Selection and publication](../design/ModuleWorlds.md#public-definitions-and-grouped-selections)
 
 ### State whether a module path is relative or logical
 
-Use `./` for a source-relative dependency. Other module paths identify entries in the project's
-resolved package namespace; a bare filename is a logical root entry.
-
-| Path | Meaning |
-| --- | --- |
-| `"./shipping.cod"` | The sibling of the selecting source module. |
-| `"warehouse/shipping.cod"` | That complete logical path in the resolved package namespace. |
-| `"string.cod"` | The logical root entry, with the bundled library as fallback when no package module exists. |
+For `using` and `import`, an extensionless path selects the named directory's `__modu__.cod`.
+An ordinary file requires its `.cod` suffix. From the customs namespace, `"./origin"` selects
+the nested namespace and `"./origin.cod"` selects the sibling file. A parent namespace's
+`__modu__.cod` can explicitly select a private name through a path beginning with `./`,
+including one below another namespace module. An ordinary client uses the published names.
 
 Write the complete logical path even for another module in the same package. Package modules take
 precedence over a bundled module of the same path, with a warning for that shadowing. A failed read
@@ -1413,12 +1419,9 @@ or check of the selected module reports its error; it does not silently choose t
 Neither the process working directory nor an ordered directory search list determines the
 interpretation of a logical dependency.
 
-In the default production layout the project directory is the source root. For example, place
-the command entry at `dispatch/__main__.cod` and the reusable model at `warehouse/shipping.cod`.
-The entry can select `using "warehouse/shipping.cod" { Shipment, cartons_sent }`. Selecting the
-`dispatch` namespace runs its entry and the initialization of its dependencies. A second command
-can have its own `__main__.cod` and select the same model. Keep definitions that both commands
-need in the ordinary shipping module. An entry module is an execution root and cannot be imported.
+A namespace can contain both a library interface (`__modu__.cod`) and a command entry
+(`__main__.cod`). Selecting the library initializes its dependencies. Running the command
+selects its own entry and dependencies.
 
 [Source module paths](../design/ModuleWorlds.md#resolving-source-module-paths) ·
 [Project layout](../design/CodProjectStructureAndPkgMgmt.md#default-production-project-layout) ·
@@ -1427,14 +1430,14 @@ need in the ordinary shipping module. An entry module is an execution root and c
 ### Select a symbol's identity before using its current binding
 
 A module can share a symbolic variable's identity without reading an installed value. These two
-alternative declarations select the same published output identity:
+alternative declarations select the same published output identity after the [text-library cutover](../design/NamespaceModules.md#booter-cutover):
 
 ```cod
-using "string.cod" { var @sout }
+using "string" { var @sout }
 ```
 
 ```cod
-symbol from "string.cod" { @sout }
+symbol from "string/__modu__.cod" { @sout }
 ```
 
 The `var` selector checks that the published resource is a symbolic variable; it does not grant a
@@ -1451,10 +1454,16 @@ installation and invocation as separate decisions.
 
 ## Give domain values a display vocabulary
 
-Keep a value's display logic with its domain vocabulary. The standard text library separates
-streaming from collection: `emitStr` and `emitRepr` write to the scoped output; `str` and `repr`
-collect the corresponding representation into immutable text. This lets one representation serve
-a streamed report and a collected diagnostic without duplicating field-by-field formatting.
+After the [booter cutover](../design/NamespaceModules.md#booter-cutover), select the text namespace’s defaults to collect or join text:
+
+```cod
+using "string"
+```
+
+This selects `str`, `repr` and `(++)` from `string/__modu__.cod`. The two collectors create
+immutable text. The streaming hooks `emitStr` and `emitRepr` write to the scoped output and can
+be selected explicitly. A domain module that wants its values to work in both settings imports
+the hooks together with the collectors it will publish.
 
 The following module publishes a small `Price` type and its adapted formatting families:
 
@@ -1463,8 +1472,8 @@ export data Price {
     cents:UInt64
 }
 
-export import "string.cod" { str, repr, emitStr, emitRepr, (++) }
-import "string.cod" emit
+export import "string" { str, repr, emitStr, emitRepr, (++) }
+import "string" emit
 
 proc emitStr(price:const Price in P) -> void where {const owner P} {
     emitStr(price.cents)

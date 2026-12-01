@@ -1,10 +1,20 @@
 # Module worlds and flat TLS bindings
 
-Design revision: 96 · Recorded: 2026-11-30 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
+Design revision: 101 · Recorded: 2026-11-30 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
 
 ## Design authority
 
-At r96 the [booter cleanup](../CHANGELOG.md#k-booter-pipeline-cleanup-20261130) uses the live compiler status declaration for the [grouped selection example](#public-definitions-and-grouped-selections). [D-15](DesignAuthorityRegistry.md#d-15) continues r95. Grouped item order, nested enum selection, visibility and initialization retain their covered behavior.
+Revision 101 combines the r100 namespace contract with the [grouped selection example](#public-definitions-and-grouped-selections) from the parallel [booter cleanup](../CHANGELOG.md#k-booter-pipeline-cleanup-20261130). The example selects the live `CompilerStatus` declaration.
+
+At r100 the [booter cutover](NamespaceModules.md#booter-cutover) covers bundled text and ASCII and the booter-local deque. Julia compatibility uses ordinary package lookup. The r99 resolver and publication rules continue. [Packaging decision](../CHANGELOG.md#h-julia-external-package-20261130)
+
+At r99 the [library cutover](NamespaceModules.md#booter-cutover) applies the r98 convention to the booter’s bundled and local source libraries. File lookup, namespace selection, identity and publication follow r98. [User decision](../CHANGELOG.md#h-booter-library-namespaces-20261130)
+
+At r98 [D-15-NAMESPACE-MODULE](DesignAuthorityRegistry.md#d-15-namespace-module) qualifies private selection from a parent namespace, including across a nested module, and the one-time booter text-library cutover. The r97 path spellings, alias identities, verb permissions and initialization rules continue. [User decision](../CHANGELOG.md#h-namespace-private-selection-20261130)
+
+At r97 the [source-path rule](#resolving-source-module-paths) records the [project user’s clarification](../CHANGELOG.md#h-namespace-module-file-spellings-20261130). Extensionless source operands under `using` and `import` name a namespace and select its `__modu__.cod`. Ordinary source module references require `.cod`. Draft 2 illustrates the public interfaces at each level.
+
+At r96 the source-path section links the [namespace module draft](NamespaceModules.md). The r95 contract continues. The proposed carrier and relative private-selection rule have their own [review scope](DesignAuthorityRegistry.md#d-15-namespace-module).
 
 At r95 [Entry default decision](../CHANGELOG.md#h-entry-procedure-defaults-20261130) applies [entry procedure family defaults](AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults) to D-15 entry composition. The r94 identity, extension permission, source interpretation and once-only module initialization rules continue. P-339 governs default versus explicit activation.
 
@@ -369,24 +379,27 @@ This permits an intermediate dependency change or a new nearer binding to change
 
 ### Resolving source module paths
 
-Classify the decoded path by its spelling **before** filesystem normalization. A leading `./` requests a file relative to the directory of the source module containing the selection. Only this form gets that interpretation. A relative miss is an error at that dependency site. Other source module paths are logical namespace paths in the project's resolved package set, including the project's own package. Specify the complete namespace path even when both modules are in the same package. A bare filename requests that exact root namespace entry. A leading `../` or an absolute filesystem spelling cannot turn into an implicit relative or host-file import. This rule governs dependency edges. The launcher may still accept a filesystem path to an entry source.
+Classify the decoded path by its spelling **before** filesystem normalization. A leading `./` resolves the request relative to the directory of the source module containing the selection. Only this form gets that interpretation. A relative miss is an error at that dependency site. Other source module paths are logical namespace paths in the project's resolved package set, including the project's own package. Specify the complete namespace path even when both modules are in the same package. A bare filename requests that exact root namespace entry. A leading `../` or an absolute filesystem spelling cannot turn into an implicit relative or host-file import. This rule governs dependency edges. The launcher may still accept a filesystem path to an entry source.
 
 | Source operand | Lookup |
 | --- | --- |
-| `"./string.cod"` | The sibling of this particular importing source. |
+| `"./origin.cod"` | The ordinary file in the directory of the selecting source. |
+| `"./origin"` | The nested namespace module in `origin/__modu__.cod` relative to that same directory. |
 | `"billing/text/format.cod"` | The exact module path in the project package namespace, then the bundled library namespace on a miss. |
-| `"string.cod"` | A project package's root entry of this name, otherwise the bundled module under the active compiler's toolchain root. |
+| `"string"` | A package’s `string/__modu__.cod`, with the bundled text namespace as fallback under the active compiler’s toolchain root. |
 
 Bootstrap package lookup uses the project root and its [hand-prepared dependency roots](CodProjectStructureAndPkgMgmt.md#directory-layout). Distinct eligible package modules claiming the same logical path are ambiguous. Directory enumeration and the invoking process’s working directory cannot give one package priority over another. CoD has no Java-style classpath. A failed read or check of a selected module reports that module's error. Only an absent package module selects the bundled fallback. The active compiler supplies its bundled library location from its toolchain root. The physical installation layout and the development-tree mapping are implementation concerns. Existing intrinsic resources with catalog identities such as `std:exceptions` retain their checked identity. A matching source spelling cannot grant an intrinsic capability.
 
-When the package selection shadows a bundled module at the same logical path, use the package module and **warn** at lookup. Identify the requested path, selected package module and shadowed bundled module. An explicit `./` request only selects its local file. The warning follows directly from these resolver inputs in the seed and booter. Reaching the same module under two valid spellings preserves its identity and executes its initialization once under the existing module rules. Record the resolved dependency for reuse. A change in the selected package set or a new package module shadowing a previously used builtin must invalidate a stale selection.
+When the package selection shadows a bundled module at the same logical path, use the package module and **warn** at lookup. Identify the requested path, selected package module and shadowed bundled module. An explicit `./` request resolves only against the directory of the selecting source. The warning follows directly from these resolver inputs in the seed and booter. Reaching the same module under two valid spellings preserves its identity and executes its initialization once under the existing module rules. Record the resolved dependency for reuse. A change in the selected package set or a new package module shadowing a previously used builtin must invalidate a stale selection.
+
+For `using` and `import` of CoD source, an extensionless operand selects the namespace’s `__modu__.cod`. An ordinary source module requires its `.cod` suffix. A parent namespace's `__modu__.cod` can explicitly select a private name through a relative operand beginning with `./`, including from a nested namespace or one of its files. A published alias at the requested spelling takes precedence. The author controls publication and may expose the same identity under different names. Ordinary resolution, kind and verb rules apply. [Single-file module](NamespaceModules.md#a-single-file-module) · [Worked tree](NamespaceModules.md#one-freight-library-for-booking-filing-and-audit)
 
 ### Default and complete public selections
 
 A library author can mark existing public names as the default selection and can also mark a name at its definition:
 
 ```cod
-# Public names already declared in string.cod
+# Public names in string/__modu__.cod after cutover
 default { str, repr, (++) }
 
 # In a different library
@@ -397,9 +410,9 @@ default export func version() -> u64 { 1u64 }
 
 | Consumer spelling | Explicit selection |
 | --- | --- |
-| `using "string.cod"`, `import "string.cod"` or `mixin "string.cod"` | Substitute the publisher's selector list for the omitted braces, then apply the written verb. A module with no defaults requires explicit selection and the diagnostic may suggest `{..}`. |
-| `import "string.cod" {..}` or `using "string.cod" {..}` | All explicitly published entries of the selected module, including named re-exports. |
-| `import "string.cod" { emitStr, emitRepr }` | The written entries, with ordinary binding, naming and extension rules. |
+| `using "string"`, `import "string"` or `mixin "string/__modu__.cod"` | Substitute the publisher's selector list for the omitted braces, then apply the written verb. A module with no defaults requires explicit selection and the diagnostic may suggest `{..}`. |
+| `import "string" {..}` or `using "string" {..}` | All explicitly published entries of the selected module, including named re-exports. |
+| `import "string" { emitStr, emitRepr }` | The written entries, with ordinary binding, naming and extension rules. |
 | `using "./palette.cod" Color {..}` | The members of the selected type under its existing rules. |
 
 For a public enum `ASCII`, the module can write `default { ASCII { HT, LF, CR, SPACE, HASH } }`.
@@ -428,7 +441,7 @@ A complete definition with an attached `export` already states the kind. For exa
 
 A newline between a module path and an explicit selection is ordinary whitespace. Recognize a path-only directive at an unambiguous grammar boundary, with an explicit semicolon available for disambiguation. Preserve multiline named selectors and an ordinary identifier named `default` wherever the contextual declaration does not apply.
 
-For acceptance, compile an external source containing `using "string.cod"` with a relocated toolchain. Exercise the default `str`, `repr` and `(++)` families, a public entry outside the default set, and independent access to a public symbol identity before installation. Check a namespaced same-package module, explicit sibling, package shadow and warning, ambiguous package claim, broken selected package module and absent fallback. Verify both compilers agree across working directories and reuse cached dependencies correctly after adding a shadowing module or changing a default. Migrate actual booter sibling imports and the repository-relative string-library imports alongside the resolver. Preserve intentional named selection, receiver-world extensions and re-exports in the formatter.
+After the [booter cutover](NamespaceModules.md#booter-cutover), compile a booter text consumer using `"string"` with a relocated toolchain. Check the corresponding ASCII scanner and booter-local deque paths. Each migrated library drops its old file path. Exercise the default `str`, `repr` and `(++)` families, a public entry outside the default set, and independent access to a public symbol identity before installation. Check a namespaced same-package module, explicit sibling, package shadow and warning, ambiguous package claim, broken selected package module and absent fallback. Verify both compilers agree across working directories and reuse cached dependencies correctly after adding a shadowing module or changing a default. Migrate actual booter sibling imports and the repository-relative string-library imports alongside the resolver. Preserve intentional named selection, receiver-world extensions and re-exports in the formatter.
 
 ### Selecting a symbolic procedure family
 
@@ -473,14 +486,14 @@ The batch entry can introduce a free `@quote` with the single `using` directive.
 These two alternative declarations have exactly the same meaning when the module exports `@sout` as a symbolic variable:
 
 ```cod
-using "string.cod" { var @sout }
+using "string" { var @sout }
 ```
 
 ```cod
-symbol from "string.cod" { @sout }
+symbol from "string/__modu__.cod" { @sout }
 ```
 
-The singleton `symbol from "string.cod" @sout` has the same meaning. Braces group identity selections. The `var` spelling checks the published kind. Both select the same identity, declared type, owner role and access contract. The ordinary rules for visibility, local naming and conflicts, source-context fallback, and module dependency and initialization apply equally. Both declarations are valid before any stream is installed. Neither acquires the owner's release responsibility, captures a target, requires an incoming effect or adds an extension grant.
+The singleton `symbol from "string/__modu__.cod" @sout` has the same meaning. Braces group identity selections. The `var` spelling checks the published kind. Both select the same identity, declared type, owner role and access contract. The ordinary rules for visibility, local naming and conflicts, source-context fallback, and module dependency and initialization apply equally. Both declarations are valid before any stream is installed. Neither acquires the owner's release responsibility, captures a target, requires an incoming effect or adds an extension grant.
 
 A use such as `writeUtf8(@sout, piece)` inside a procedure reads the currently installed target and its actual owner at argument evaluation. The checker must prove an installation with the required access and lifetime on each path reaching that read. A procedure can carry that requirement to its caller. A nested installation selects the inner writer until scope cleanup restores its predecessor. Existing operations that explicitly prepare an operand or capture an installed value keep their established evaluation points. Ordinary module initialization still runs under its own dependency and effect rules.
 
@@ -517,8 +530,8 @@ The outer braces group public selections. The braces following `CompilerStatus` 
 The outer `}` completes an explicit module selection group. At end of file or before the next module item, the trailing semicolon is optional for `using`, `import`, `mixin` and grouped `export import`. The rule applies to every admitted item kind and to a module-level `{..}` wherever that verb admits it. For example, both directives here are complete:
 
 ```cod
-using "string.cod" { var @sout }
-symbol from "string.cod" { @sout }
+using "string" { var @sout }
+symbol from "string/__modu__.cod" { @sout }
 ```
 
 A space in place of the newline yields the same two directives. The next item parses by its own grammar. A comma, item modifier or unmatched brace after the closed group cannot extend it. Inside the list, a newline cannot supply a missing comma or closing brace. An inner type-member selector's `}` closes only that selector. [Semicolon policy](SymbolicDynamicScope.md#semicolon-omission-and-syntax-ux)
