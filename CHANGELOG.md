@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Intern canonical paths in the compiler graph
+
+<a id="k-booter-canonical-paths-20261201"></a>
+**K-BOOTER-CANONICAL-PATHS-20261201.** The [normal compiler graph](https://github.com/complyue/cod-project/commit/9b6c1a5fea8d93071bdf715dcdbd71d4a94b2114) holds its StringTable and path directory in the graph region. The directory maps a canonical `StringId` to a distinct `VisitId`. The root opens its written input before canonicalization. A child miss opens its source before key publication. The synchronous path callback uses the original native byte view and the actual graph holder and allocator. LLVM borrows terminated unit names directly from graph storage. Retained declaration and literal spellings and the public capacity options remain separate work.
+
+In all three commands, a symlink and its multibyte UTF-8 target share one definition. Both generations publish the C provider pair in a UTF-8 directory and link the result, which returns 42. Missing resolution, a distinct conflicting module and a canonical target that fails source open preserve the earlier outputs. The object-built Lexer also exercises an array length over a captured regional field. Its operand now inherits the callback context needed to capture that field’s receiver.
+
+The default specialized seed builds the full booter. The self-built compiler checks the entire compiler closure, matches the previous provider pair and reproduces self-object SHA-256 `185c3ce4c77fbe63d7a8a59a3f590eb0ddfe5aa9312980315ebc95a40a8472ea`. Across three serial object-built runs, dense declarations, providers and object emission peak at 72,692/73,516/95,632 KiB. The Lexer peaks at 69,564/69,924 KiB in its two source modes.
+
 ## 2026-12-01 — Initialize regional reference roots
 
 <a id="k-booter-regional-reference-roots-20261201"></a>
