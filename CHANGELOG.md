@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01 — Evaluate Conda-forge for CoD release dependencies
+
+<a id="h-codup-conda-forge-20261201"></a>
+**H-CODUP-CONDA-FORGE-20261201.** In the Intel Mac distribution discussion, the project user described Conda as “理想的二进制依赖数据源”, asked whether “其它平台的依赖二进制也可以考虑统一从 conda 获取”, and requested a planning PR. [Pipeline r19→20](applications/cod-booter/docs/CompilerPipeline.md#qualifying-prebuilt-dependencies) evaluates Conda-forge across platforms without selecting it exclusively or making it an installation dependency. [D-20-TARGET-TOOLCHAIN](design/DesignAuthorityRegistry.md#d-20-target-toolchain), P-754/P-755 continue the [previous distribution contract](https://github.com/complyue/cod-project/blob/2bed23a39b15079f43fb24a7328edb464f935228/applications/cod-booter/docs/CompilerPipeline.md#host-tools-and-target-sysroots): versioned host tools and matching target ABI inputs remain separate, and `cod` and `cfe` retain their command split. Registry r1435→1436. Actual suppliers and the first support matrix remain open.
+
+On a `MacPro6,1` running macOS 12.7.6, the probe checked the SHA-256 digests of 13 pinned Conda-forge inputs (69.4 MB compressed) and moved the extracted LLVM/Clang/LLD 23.1.6 tools to a new prefix. The drivers loaded only Apple or bundled libraries. The moved Clang and `ld64.lld` compiled and linked C, C++20, assembly and handwritten LLVM IR using Apple SDK 13.1 and bundled compiler-rt. The program exercised the C++ standard library, exception handling and a 128-bit division builtin, printed `provider=42`, and linked only Apple `libc++` and `libSystem`. No CoD installation, deployment-floor claim, seed SDK compatibility, or cross-target acceptance follows from this probe.
+
 ## 2026-11-30 — Give type-level programming its own design document
 
 <a id="k-type-level-design-document-20261130"></a>
