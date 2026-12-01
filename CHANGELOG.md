@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-30 — Report independent fixed-result return errors
+
+<a id="k-booter-return-recovery-20261130"></a>
+**K-BOOTER-RETURN-RECOVERY-20261130.** The [source operand walk](https://github.com/complyue/cod-project/commit/8088798bf9f5700424d7dde731cfc306ccf8a0a8) retains explicit scalar return mismatches in fixed ordinary and C entry bodies. It continues from completed declared signatures and withholds rejected body exit facts. Both source commands report two independent literal return errors in source order. A cap of one marks coverage incomplete. A cap of two gives ordinary rejection when those are the only independent obligations. A caller still checks its return against the rejected callee's declared result. A skipped independent branch or pending completion is reported as incomplete even without a cap.
+
+A repeated child retains its two findings once with both import notes. An independent sibling still reports its operand error. All source rejections preserve both provider files. The healthy C entry prints 42 in linked clients of both compiler generations. A rejected object command preserves its prior object.
+
+The default specialized seed builds the full booter. Both generations check the unchanged entry and match the earlier provider files byte for byte. The self-objects have SHA-256 `07daaad939fc43e9accd5a6eeb897c0da246233efe002595d349135f7bc9fc8c`. Across three serial runs of the object-built compiler, dense declarations, providers and object output peak at 73,112/73,632/95,780 KiB. The real lexer peaks at 69,544/70,024 KiB in the two source commands. [Operand recovery and coverage](applications/cod-booter/docs/ModuleGraph.md#recovering-from-a-fixed-result-mismatch)
+
 ## 2026-11-30 — Check independent concrete booter source bodies
 
 <a id="k-booter-independent-source-bodies-20261130"></a>
