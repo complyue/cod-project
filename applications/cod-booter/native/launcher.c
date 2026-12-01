@@ -336,7 +336,7 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
     else if (diagnostic->stage == 3 && diagnostic->code == 101)
         fputs(": error: text results require a readonly, non-null owner-qualified reference\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 102)
-        fputs(": error: make String requires a text operand\n", stderr);
+        fputs(": error: expected a text operand\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 103)
         fputs(": error: const owner cannot allocate storage\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 104)

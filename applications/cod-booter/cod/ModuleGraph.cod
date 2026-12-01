@@ -917,7 +917,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         pending <- no_node(); receipt_pending <- no_node(); declared_failure <- no_node();
         receipt_body <- false; aggregate_body_dependency <- false; mixed_aggregate_loan <- false;
         slot_body <- false; fixed_borrow <- false; text_call <- false; public_text_routine <- false; requires_byte_completion <- false;
-        signature <- false; body <- false; closed_body <- false; fixed_local_call <- false;
+        signature <- false; body <- false;
     });
     val checked <- true;
     if (intrinsic (len)(constructions) == 0:UInt64 && intrinsic (len)(fields) == 0:UInt64) {
@@ -1030,7 +1030,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         pending <- no_node(); receipt_pending <- no_node(); declared_failure <- no_node();
         receipt_body <- false; aggregate_body_dependency <- false; mixed_aggregate_loan <- false;
         slot_body <- false; fixed_borrow <- false; text_call <- false; public_text_routine <- false; requires_byte_completion <- false;
-        signature <- false; body <- false; closed_body <- false; fixed_local_call <- false;
+        signature <- false; body <- false;
     });
     if (caught_field != no_node()) {
         val field_problem <- prepare_caught_fields(source, nodes, names, work, selected,
@@ -1114,7 +1114,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
                 finish_byte_function(views, at, sites[at].array_read_completion)
             }
         };
-        if (!executable && demand[at].closed_body &&
+        if (!executable && demand[at].body &&
             (case views[at] of { PreparedSourceLoanProcedure -> true; _ -> false })) {
             (views[at] <- make CheckedSourceLoanProcedure {}):void
         };
@@ -1323,7 +1323,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             diagnostic_first <- no_node(); diagnostic_past <- no_node();
         };
         stage <- 0:UInt8; diagnostic <- 0:UInt8; related_first <- no_node(); symbol_binder <- no_node(); first_scoped <- no_node();
-        requires_operand_checks <- false; has_c_entry <- false; has_closed_application <- false; source_interface_rows <- no_node();
+        requires_operand_checks <- false; has_source_bodies <- false; has_closed_application <- false; source_interface_rows <- no_node();
     };
     val used <- result.frontend.tree.used;
     val revision <- result.frontend.tree.revision;
@@ -1574,7 +1574,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                      result.requires_operand_checks));
     ref text = make ScopedTextOutcomes(if (required != no_node() || (!native && needs_exception_path)) { used } else { 0:UInt64 },
         make ScopedTextOutcome { out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false });
-    if (needs_exception_path || result.has_c_entry) {
+    if (needs_exception_path || result.has_source_bodies) {
         if (!check_graph_exception_body(source, nodes, selected, names, work, spellings,
             spelling_size,
                                         published_interfaces, interface_count, aggregate_facts,
@@ -1604,8 +1604,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                 pending <- no_node(); receipt_pending <- no_node(); declared_failure <- no_node();
                 receipt_body <- false; aggregate_body_dependency <- false; mixed_aggregate_loan <- false;
                 slot_body <- false; fixed_borrow <- false; text_call <- false; public_text_routine <- false;
-                requires_byte_completion <- false; signature <- false; body <- false;
-                closed_body <- false; fixed_local_call <- false
+                requires_byte_completion <- false; signature <- false; body <- false
             });
             finish_formatting_procedures(nodes, names, selected, work, views, facts, sites, demand,
                 progress[0:UInt64].identity, used, revision);
@@ -2170,7 +2169,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         # The child visits only use dependency data. Allocate the binding
         # tables now from this revision's completed syntax prefix.
         ref names = make NameBindings(parsed_tree.used, make NameBinding {
-            kind <- 0:UInt8; imported_kind <- 0:UInt8; guarded_local <- 0:UInt8; object_body_deferred <- false; declaration <- no_node();
+            kind <- 0:UInt8; imported_kind <- 0:UInt8; guarded_local <- 0:UInt8; object_body_deferred <- false; template_body <- false; declaration <- no_node();
             module_use <- LexicalName;
             scope <- no_node(); finalizer <- no_node(); guarded_local_link <- no_node(); handle_guard <- no_node();
         });

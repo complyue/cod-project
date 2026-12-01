@@ -131,6 +131,7 @@ export data NameBinding {
     guarded_local:UInt8,
     # This revision can bind the family but has no executable instance.
     object_body_deferred:bool,
+    template_body:bool,
     declaration:UInt64,
     # Expressions record the full lexical scope that contains them.
     scope:UInt64,
@@ -3917,6 +3918,7 @@ func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes 
     };
     val type_parameters <- register_constraints(source, nodes, bindings, work, state, head);
     if (state.diagnostic != 0:UInt8) return;
+    if (type_parameters) { bindings[definition].template_body <- true };
     if (mode == ModuleCallable && type_parameters) {
         state.generic_method <- definition;
         if (!state.source_only) {
@@ -3976,6 +3978,9 @@ func resolve_nested_callable(source:const SourceBytes in S, nodes:const ExprNode
     work:NameWork in W, state:NameState in R, definition:UInt64, scoped:bool) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
     val mark <- state.used;
+    if (state.scope_node < state.syntax_used && bindings[state.scope_node].template_body) {
+        (bindings[definition].template_body <- true):void
+    };
     ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
     ref header = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
@@ -4605,6 +4610,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
             selection.mode != ReexportResource) { (selected[at:AstRow].kind) } else { 0:UInt8 };
         bindings[at].guarded_local <- 0:UInt8;
         bindings[at].object_body_deferred <- false;
+        bindings[at].template_body <- false;
         bindings[at].scope <- no_node();
         bindings[at].finalizer <- no_node();
         bindings[at].guarded_local_link <- no_node();

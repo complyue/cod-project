@@ -122,7 +122,7 @@ using "./NameResolution.cod" {
 };
 using "./ModuleExports.cod" {
     SelectedExports, symbol_export, print_export_identity,
-    exception_root_identity, exception_type_export, text_size_export, text_byte_export, text_slice_export, builder_append_export,
+    exception_root_identity, exception_type_export, text_size_export, text_byte_export, text_slice_export, builder_append_export, lexical_result_export,
         callable_export, ordinary_callable_shape, array_slot_callable_shape, enum_export, array_export,
     generic_callable_export,
 };
@@ -896,34 +896,40 @@ func check_formals(nodes:const ExprNodes in N, names:const NameBindings in B, li
 }
 
 func check_borrowed_result(nodes:const ExprNodes in N, names:const NameBindings in B,
-                           facts:OperandFacts in F, definition:UInt64, clause:UInt64, signature:const SignatureSites in S,
-                           revision:UInt64, used:UInt64) -> UInt8
-    where {const owner N, const owner B, owner F, const owner S} {
-    val annotation <- signature.annotation;
+    selected:const SelectedExports in E, facts:OperandFacts in F, definition:UInt64, clause:UInt64,
+    signature:const SignatureSites in S, source_only:bool, revision:UInt64, used:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner E, owner F, const owner S} {
     ref type = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
     };
-    if (names[clause].declaration != no_node() ||
-        !inspect_type_annotation(nodes, revision, used, annotation, type) || type.owner_name == no_node())
+    if (!inspect_type_annotation(nodes, revision, used, signature.annotation, type) || type.owner_name == no_node())
         return unsupported_text_operation();
     val target <- type.target_type;
-    val kind <- declared_borrow(names, facts, target);
     val owner_site <- names[type.owner_name].declaration;
+    val lexical_result <- names[clause].declaration;
+    if (lexical_result != no_node() && (!source_only || lexical_result != owner_site))
+        return unsupported_text_operation();
+    val builder <- source_only && is_lexical_builder(nodes, names, target, revision, used);
+    val kind <- if (builder) { source_builder_loan() } else { declared_borrow(names, facts, target) };
     val readonly <- signature.readonly;
-    if (kind != product_kind() && (!immutable_text_kind(kind) || !readonly))
+    if (!builder && kind != product_kind() && (!immutable_text_kind(kind) || !readonly))
         return unproved_result_contract();
     if (!owner_parameter(nodes, owner_site)) return unproved_owner();
-    set_fact(facts, definition, kind, borrowed_ref(), owner_site, nominal_identity(names, target), 0:UInt8);
+    set_fact(facts, definition, kind, borrowed_ref(), owner_site,
+        if (builder) { type_identity(names, selected, target) } else { nominal_identity(names, target) }, 0:UInt8);
+    if (builder) {
+        (facts[definition].identity_module <- type_module(names, selected, target, 0:UInt64)):void
+    };
     facts[definition].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 };
     if (kind == c_string_kind()) { (facts[definition].text_nul <- nul_absent()):void; };
-    return 0:UInt8;
+    return 0:UInt8
 }
 
 func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
                              facts:OperandFacts in F, selected:const SelectedExports in E,
                              cases:const ConstructorCaseFacts in C,
                              report:OperandCheckResult in R, definition:UInt64,
-                                 first:UInt64, used:UInt64, revision:UInt64) -> void
+                                 first:UInt64, source_only:bool, used:UInt64, revision:UInt64) -> void
     where {const owner N, const owner B, const owner L, owner F, const owner E, const owner C, owner R} {
     val clause <- first;
     val annotation <- no_node();
@@ -997,7 +1003,7 @@ func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBinding
             }
         };
         if (shape == BorrowedResultClause) {
-            (report.diagnostic <- check_borrowed_result(nodes, names, facts, definition, clause, signature, revision, used)):void;
+            (report.diagnostic <- check_borrowed_result(nodes, names, selected, facts, definition, clause, signature, source_only, revision, used)):void;
         };
         if (shape == ThrowsSignatureClause) {
             if (failure_seen) {
@@ -1036,7 +1042,7 @@ func check_signature(nodes:const ExprNodes in N, names:const NameBindings in B, 
         sites.parameter_tail, used, revision);
     if (report.diagnostic != 0:UInt8) return;
     check_signature_clauses(nodes, names, links, facts, selected, cases, report, definition,
-        links[head].next, used, revision);
+        links[head].next, source_only, used, revision);
     if (report.diagnostic != 0:UInt8 || facts[definition].kind != 0:UInt8) return;
     if (omits_callable_result(nodes, revision, used, callable.signature)) {
         if (source_only && !callable.function_form) {
@@ -1417,16 +1423,47 @@ func check_text_assertion(facts:OperandFacts in F, at:UInt64, operand:UInt64) ->
     return 0:UInt8;
 }
 
-# An empty builder still acquires its descriptor and registers lexical cleanup.
-func check_empty_builder(names:const NameBindings in B,
-    selected:const SelectedExports in E, facts:OperandFacts in F, at:UInt64,
-    construction:const ConstructionSites in C) -> UInt8
-    where {const owner B, const owner E, owner F, const owner C} {
-    if (construction.contents != no_node()) return unsupported_text_operation();
+func readable_text_piece(facts:const OperandFacts in F, piece:UInt64) -> UInt8
+    where {const owner F} {
+    val kind <- facts[piece].kind;
+    if (!immutable_text_kind(kind) && kind != source_builder_loan()) return string_operand_required();
+    if (facts[piece].reception != borrowed_ref() || facts[piece].owner == no_node() ||
+        facts[piece].target_presence != present_target() || facts[piece].reservation != no_node())
+        return unproved_nonnull_borrow();
+    return 0:UInt8
+}
+
+func check_builder_construction(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, selected:const SelectedExports in E, facts:OperandFacts in F,
+    at:UInt64, construction:const ConstructionSites in C, source_only:bool, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, const owner E, owner F, const owner C} {
+    if (!source_only && construction.contents != no_node()) return unsupported_text_operation();
     val placement <- construction.placement;
-    val owner_site <- names[at].scope;
-    if (placement != no_node() && names[placement].declaration != owner_site)
-        return unproved_owner();
+    val scope <- names[at].scope;
+    val owner_site <- scope;
+    if (placement != no_node()) { (owner_site <- names[placement].declaration):void };
+    if (owner_site != scope && (!source_only || !owner_parameter(nodes, owner_site))) return unproved_owner();
+    if (owner_constraint_syntax(nodes, owner_site) == ReadonlyOwnerConstraint) return readonly_owner_argument();
+    if (construction.contents != no_node()) {
+        ref first = make UInt64 { no_node() };
+        if (!first_sequence_entry(nodes, revision, used, construction.contents, ArgumentSequence, first) ||
+            first == no_node() || first == construction.contents || links[first].next != construction.contents)
+            return wrong_argument_count();
+        val operand <- first;
+        val piece <- no_node();
+        val diagnostic <- 0:UInt8;
+        for (position in 0:UInt64 .. 2:UInt64) {
+            piece <- ordinary_argument_value(nodes, used, revision, operand);
+            if (piece >= at || checked_ref_argument(nodes, operand)) return unproved_operand();
+            if (facts[piece].kind == never_result()) {
+                set_result(facts, at, never_result());
+                return 0:UInt8
+            };
+            diagnostic <- readable_text_piece(facts, piece);
+            if (diagnostic != 0:UInt8) return diagnostic;
+            operand <- links[operand].next
+        }
+    };
     val type <- construction.requested;
     set_fact(facts, at, source_builder_loan(), borrowed_ref(), owner_site,
         type_identity(names, selected, type), 0:UInt8);
@@ -2510,11 +2547,12 @@ func check_builder_output(nodes:const ExprNodes in N, facts:const OperandFacts i
 
 func check_text_intrinsic(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, facts:OperandFacts in F, at:UInt64, arguments:UInt64,
-    intrinsic_kind:UInt8, used:UInt64, revision:UInt64) -> UInt8
+    intrinsic_kind:UInt8, source_only:bool, used:UInt64, revision:UInt64) -> UInt8
     where {const owner N, const owner B, const owner L, owner F} {
     val append <- intrinsic_kind == builder_append_export();
     val slice <- intrinsic_kind == text_slice_export();
-    if (!append && !slice && intrinsic_kind != text_size_export() && intrinsic_kind != text_byte_export())
+    val result_marker <- source_only && intrinsic_kind == lexical_result_export();
+    if (!append && !slice && !result_marker && intrinsic_kind != text_size_export() && intrinsic_kind != text_byte_export())
         return unproved_call_target();
     ref first = make UInt64 { no_node() };
     if (!first_sequence_entry(nodes, revision, used, arguments, ArgumentSequence, first)) return invalid_operand_tree();
@@ -2527,6 +2565,15 @@ func check_text_intrinsic(nodes:const ExprNodes in N, names:const NameBindings i
         return wrong_argument_count();
     val text <- ordinary_argument_value(nodes, used, revision, first);
     if (text == no_node()) return invalid_operand_tree();
+    if (result_marker) {
+        if (checked_ref_argument(nodes, first)) return unproved_operand();
+        if (facts[text].kind != never_result()) {
+            val problem <- readable_text_piece(facts, text);
+            if (problem != 0:UInt8) return problem
+        };
+        copy_fact(facts, at, text);
+        return 0:UInt8
+    };
     if (append) {
         val piece <- ordinary_argument_value(nodes, used, revision, next);
         if (piece == no_node()) return invalid_operand_tree();
@@ -3256,7 +3303,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             return check_imported_call(nodes, names, selected, links, facts, cases, views, at, arguments, used, revision,
                 source_only, selected[site:AstRow].shape == array_slot_callable_shape())
         };
-        return check_text_intrinsic(nodes, names, links, facts, at, arguments, selected[site:AstRow].kind, used, revision);
+        return check_text_intrinsic(nodes, names, links, facts, at, arguments, selected[site:AstRow].kind, source_only, used, revision);
     };
     if (names[callee].kind == formal_binding()) {
         val callback <- names[callee].declaration;
@@ -7031,7 +7078,7 @@ func validate_return(nodes:const ExprNodes in N, names:const NameBindings in B, 
             0:UInt8
         } else { wrong_return_type() }
     };
-    if (facts[result_site].kind == product_kind()) {
+    if (facts[result_site].kind == product_kind() || facts[result_site].kind == source_builder_loan()) {
         if (!same_operand_type(facts, value, result_site) || facts[value].reception != borrowed_ref())
             return wrong_return_type();
         if (facts[value].owner != facts[result_site].owner)
@@ -9650,7 +9697,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
         if (construction.requested < used &&
             is_lexical_builder(nodes, names, construction.requested, revision, used)) {
             if (shape != PositionalConstruction) return unsupported_text_operation();
-            return check_empty_builder(names, selected, facts, at, construction);
+            return check_builder_construction(nodes, names, links, selected, facts, at, construction, source_only, used, revision);
         };
         if (kind == record_type()) {
             if (shape != BracedConstruction) return unsupported_product_layout();
