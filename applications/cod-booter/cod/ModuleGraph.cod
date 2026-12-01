@@ -137,7 +137,7 @@ using "./ModuleWorkspace.cod" { plan_module_source, plan_module_workspace, Sourc
 using "./OperandChecking.cod" IntegerConversion { NoIntegerCheck };
 using "./OperandChecking.cod" OwnerRequirement { NoOwnerRequirement };
 using "./OperandChecking.cod" {
-    OperandFact, OperandFacts, OwnerEvidence, CallOwners, OperandCheckResult,
+    OperandFact, OperandFacts, OwnerEvidence, CallOwners, OperandCheckResult, ReturnRecovery, rejected_return_result, wrong_return_type,
         prepare_imported_calls, ScopedTextOutcomes, ScopedTextOutcome, collect_text_outcomes, first_declared_failure, append_callable_interfaces, mark_literal_source_bodies, append_array_slot_interfaces,
     check_module_operands, check_source_value_families, unproved_text_receiver,
 };
@@ -1019,9 +1019,9 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
                                 facts:OperandFacts in W, owners:CallOwners in W,
                                     sites:CompletionSites in W, entries:const GenericMethodEntries in G, method_count:UInt64,
                                     ref var generic_bodies:GenericObjectBodies in W, ref var generic_operations:GenericBodyOperations in W,
-                                    generic_counts:GenericObjectCounts in W, method_base:UInt64, result:ModuleBindingResult in R)
+                                    generic_counts:GenericObjectCounts in W, method_base:UInt64,
+                                operands:OperandCheckResult in H, returns:ReturnRecovery in H, result:ModuleBindingResult in R)
     -> bool where {const owner S, owner W, const owner G, const owner A, owner H, const owner M, const owner C, owner R} {
-    ref operands = make OperandCheckResult { diagnostic <- 0:UInt8; node <- no_node(); };
     val used <- result.frontend.tree.used;
     val revision <- result.frontend.tree.revision;
     val demands <- if (executable) { 0:UInt64 } else { used };
@@ -1052,9 +1052,11 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
     };
     if (!check_module_operands(source, nodes, result.frontend.tree, names, work, selected, module,
         facts, interfaces, interface_count, owners, fields, views,
-        members.products, members.arguments, members.fields, cases, demand, entries, method_count, generic_bodies, generic_operations, generic_counts, method_base, operands)) {
-        binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic,
-            operands.node);
+        members.products, members.arguments, members.fields, cases, demand, entries, method_count, generic_bodies,
+        generic_operations, generic_counts, method_base, operands, returns)) {
+        if (returns.rejected == 0:UInt64 || operands.diagnostic != 0:UInt8) {
+            binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node)
+        };
         return false
     };
     if (intrinsic (len)(text_outcomes) != 0:UInt64) {
@@ -1126,6 +1128,24 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         }
     };
     return true
+}
+
+proc report_rejected_returns(source:const SourceBytes in S, lines:const SourceLines in S,
+    handle diagnostic:DiagnosticDestination in D, nodes:const ExprNodes in W, facts:const OperandFacts in W,
+    used:UInt64, count:UInt64, keys:const SourceBytes in G, key_first:UInt64, key_past:UInt64,
+    run:DiagnosticRuns in G) -> CompilerStatus where {const owner S, owner D, const owner W, owner G} {
+    val remaining <- count;
+    val delivered <- Complete;
+    for (at in 0:UInt64 .. used) {
+        if (remaining == 0:UInt64) return Complete;
+        if (facts[at].kind == rejected_return_result()) {
+            delivered <- report_graph_rejection(source, lines, diagnostic, module_operands_failed(), wrong_return_type(),
+                syntax_first(nodes, used, at), syntax_past(nodes, used, at), no_node(), keys, key_first, key_past, run);
+            if (delivered != Complete) return delivered;
+            (remaining <- remaining - 1:UInt64):void
+        }
+    };
+    return if (remaining == 0:UInt64) { Complete } else { ScratchFailed }
 }
 
 proc report_product_type_failures(source:const SourceBytes in S, lines:const SourceLines in S,
@@ -1581,13 +1601,25 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     ref text = make ScopedTextOutcomes(if (needs_text_outcomes) { used } else { 0:UInt64 },
         make ScopedTextOutcome { out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false });
     if (needs_exception_path || result.has_source_bodies) {
+        ref returns = make ReturnRecovery {
+            maximum <- if (native) { 0:UInt64 } else { maximum };
+            rejected <- 0:UInt64; checked_body <- false; outstanding <- false; budget_stopped <- false
+        };
         if (!check_graph_exception_body(source, nodes, selected, names, work, spellings,
             spelling_size,
                                         published_interfaces, interface_count, aggregate_facts,
                                         views, routines, text, members, cases, progress[0:UInt64].identity,
                                         constructed, caught_field, first_imported_text, native,
                                         constructions, fields, facts, owners, sites, entries, method_count, generic_bodies, generic_operations, generic_counts,
-                                        if (native) { progress[0:UInt64].function_base + used } else { no_node() }, result)) {
+                                        if (native) { progress[0:UInt64].function_base + used } else { no_node() }, operands, returns, result)) {
+            if (returns.rejected != 0:UInt64) {
+                delivered <- report_rejected_returns(source, lines, diagnostic, nodes, facts, used,
+                    returns.rejected, keys, key_first, key_past, run);
+                if (delivered != Complete) return delivered;
+                if (returns.budget_stopped) return DiagnosticsIncomplete;
+                if (returns.outstanding) { (run[0:UInt64].outstanding <- true):void };
+                if (operands.diagnostic == 0:UInt8) return Rejected
+            };
             delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic,
                 result.frontend.diagnostic_first,
                              result.frontend.diagnostic_past, result.related_first, keys, key_first, key_past, run);

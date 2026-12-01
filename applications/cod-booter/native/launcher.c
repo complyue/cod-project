@@ -572,16 +572,19 @@ static int finish_command(const char *input, cod_native_status result, compiler_
     bool package_failure = false;
     bool has_source_reports = false;
     uint8_t latest_source_stage = 0;
+    uint64_t retained = 0;
     for (cod_booter_diagnostic_event *event = diagnostic->first_event; event;) {
         cod_booter_diagnostic_event *next = event->next;
         if (event->kind == cod_booter_package_report) {
             const cod_booter_package_diagnostic *package = (const cod_booter_package_diagnostic *)event;
             report_package(package);
+            ++retained;
             report_dependency_notes(event, 0);
             package_failure |= package->kind != package_shadow;
         } else if (event->kind == cod_booter_symbol_report) {
             const cod_booter_symbol_diagnostic *symbol = (const cod_booter_symbol_diagnostic *)event;
             report_symbol(symbol);
+            ++retained;
             report_dependency_notes(event, 0);
             has_source_reports = true;
             latest_source_stage = symbol->location.stage;
@@ -592,6 +595,7 @@ static int finish_command(const char *input, cod_native_status result, compiler_
                 report(path, status, &batch->reports[i]);
                 report_dependency_notes(event, i);
             }
+            retained += batch->count;
             has_source_reports = true;
             latest_source_stage = batch->reports[0].stage;
         }
@@ -608,14 +612,18 @@ static int finish_command(const char *input, cod_native_status result, compiler_
     } else if (status != cod_enum_CompilerStatusx2ecod_14_CompilerStatus_member_Complete) {
         const bool detailed_package_failure = package_failure && diagnostic->primary.stage == 2 &&
             diagnostic->primary.code == module_package_diagnostic;
-        const bool limited = status == cod_enum_CompilerStatusx2ecod_14_CompilerStatus_member_DiagnosticsIncomplete;
+        const bool incomplete = status == cod_enum_CompilerStatusx2ecod_14_CompilerStatus_member_DiagnosticsIncomplete;
         if (!detailed_package_failure && !diagnostic->primary_retained &&
-            (!limited || diagnostic->primary.code != 0) &&
+            (!incomplete || diagnostic->primary.code != 0) &&
             (!has_source_reports || diagnostic->primary.stage != latest_source_stage))
             report(input, status, &diagnostic->primary);
-        if (limited)
-            fprintf(stderr, "%s: diagnostic limit %" PRIu64 " reached; coverage incomplete\n",
-                input, diagnostic->finding_limit);
+        if (incomplete) {
+            if (diagnostic->finding_limit != 0 && retained >= diagnostic->finding_limit)
+                fprintf(stderr, "%s: diagnostic limit %" PRIu64 " reached; coverage incomplete\n",
+                    input, diagnostic->finding_limit);
+            else
+                fprintf(stderr, "%s: semantic checks remain; diagnostic coverage incomplete\n", input);
+        }
         if (diagnostic->snapshot_failed)
             fprintf(stderr, "%s: error: could not retain the complete source diagnostics\n", input);
     }

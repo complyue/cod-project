@@ -14,6 +14,7 @@ export data DiagnosticRun {
     limit:UInt64,
     retained:UInt64,
     package_input_failure:UInt64,
+    outstanding:bool,
 }
 export array DiagnosticRuns[UInt64]:DiagnosticRun;
 

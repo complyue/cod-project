@@ -78,7 +78,7 @@ using "./ModuleExportStorage.cod" {
 using "./ExceptionPayload.cod" { CaughtFieldUses, CaughtFieldUse { NoCaughtField } };
 using "./ExceptionConstructionFacts.cod" ExceptionConstructionFacts;
 using "./OperandChecking.cod" {
-    OperandFacts, ScopedTextOutcomes, CallOwners, OperandCheckResult,
+    OperandFacts, ScopedTextOutcomes, CallOwners, OperandCheckResult, ReturnRecovery,
     check_module_operands,
     unsupported_case_subject, unsupported_case_pattern, unsupported_product_layout, unsupported_text_operation,
     unsupported_transfer_signature, unproved_transfer_owner, unsupported_imported_call,
@@ -714,6 +714,9 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
         return false;
     } else {};
     ref operands = make OperandCheckResult { diagnostic <- 0:UInt8; node <- no_node(); };
+    ref recovery = make ReturnRecovery {
+        maximum <- 0:UInt64; rejected <- 0:UInt64; checked_body <- false; outstanding <- false; budget_stopped <- false
+    };
     ref fields = make CaughtFieldUses(0:UInt64, make NoCaughtField {});
     ref executable = make DeclarationDemands(0:UInt64, make DeclarationDemand {
         scope <- no_node(); first_call <- no_node(); next_call <- no_node(); callee <- no_node();
@@ -725,7 +728,7 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
     if (!check_module_operands(source, nodes, result.frontend.tree, bindings, work, selected, module,
         facts, interfaces, interface_count, owners, fields, views,
         members.products, members.arguments, members.fields, cases, executable,
-        entries, method_count, bodies, operations, counts, method_base, operands)) {
+        entries, method_count, bodies, operations, counts, method_base, operands, recovery)) {
         binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node);
         return false;
     } else {};

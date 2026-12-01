@@ -41,7 +41,7 @@ using "./providers/ProviderRenderer.cod" {
     provider_record_layout_needed, provider_boundary_error, render_provider_pair
 };
 using "./CompilerStatus.cod" CompilerStatus {
-    Complete, Rejected, OpenFailed, LoweringFailed, FinishFailed, ScratchFailed
+    Complete, Rejected, OpenFailed, LoweringFailed, FinishFailed, ScratchFailed, DiagnosticsIncomplete
 };
 using "./ModuleExportStorage.cod" { DefaultExportRef, DefaultExportRefs, DefaultMemberRange, ExportRow };
 using "./ParserStorage.cod" ResourceNature { OrdinaryResource };
@@ -214,7 +214,7 @@ proc traverse_graph(here finish(commands:const NativeCommands in G, units:const 
     ref literals = make NativeLiteralRanges(0:UInt64, make NativeLiteralRange { first <- 0:UInt64; past <- 0:UInt64; }) in G;
     val limit <- diagnostic_limit(diagnostic);
     ref run = make DiagnosticRuns(1:UInt64, make DiagnosticRun {
-        limit <- limit; retained <- 0:UInt64; package_input_failure <- no_node()
+        limit <- limit; retained <- 0:UInt64; package_input_failure <- no_node(); outstanding <- false
     }) in G;
     val compiled <- compile_graph(input, diagnostic, purpose, builtin_spellings, builtins, pool, visits, keys,
                                   progress.used, progress.key_used, progress.next_revision,
@@ -222,7 +222,10 @@ proc traverse_graph(here finish(commands:const NativeCommands in G, units:const 
                                   progress.export_used, progress.default_used, progress.interface_used, progress.spelling_used,
                                   progress.command_used, progress.unit_used, progress.literal_used, progress.function_used,
                                   progress.package_ready, progress.package_rows, progress.package_bytes, run);
-    if (compiled != Complete) return compiled;
+    if (compiled != Complete) {
+        if (compiled == Rejected && run[0:UInt64].outstanding) return DiagnosticsIncomplete;
+        return compiled
+    };
     val profile <- complete_graph_profile(diagnostic, visits, keys, progress.used, progress.key_used,
                                           progress.interface_used, run);
     if (profile != Complete) return profile;
