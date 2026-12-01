@@ -4,7 +4,9 @@ A simple library can live entirely in one `__modu__.cod`. A library with several
 
 ## Design authority
 
-Revision 3 qualifies [D-15-NAMESPACE-MODULE](DesignAuthorityRegistry.md#d-15-namespace-module), P-800/P-801. The [project user's decision](../CHANGELOG.md#h-namespace-private-selection-20261130) retains draft 2's path spellings, permits a parent namespace module to select private names through a relative edge across nested namespaces, and assigns publication policy to the author. The booter and bundled text library switch together. [Path lookup](ModuleWorlds.md#resolving-source-module-paths) · [Prior draft](https://github.com/complyue/cod-project/blob/63b5f9ff807bfe431e0ffc28b249ea38e12f747c/design/NamespaceModules.md)
+Revision 4 extends the [booter cutover](#booter-cutover) to its other source libraries under the same naming and publication rules. [User decision](../CHANGELOG.md#h-booter-library-namespaces-20261130)
+
+Revision 3 qualified [D-15-NAMESPACE-MODULE](DesignAuthorityRegistry.md#d-15-namespace-module), P-800/P-801. The [project user's decision](../CHANGELOG.md#h-namespace-private-selection-20261130) retains draft 2's path spellings, permits a parent namespace module to select private names through a relative edge across nested namespaces, and assigns publication policy to the author. The booter and bundled text library switch together. [Path lookup](ModuleWorlds.md#resolving-source-module-paths) · [Prior draft](https://github.com/complyue/cod-project/blob/63b5f9ff807bfe431e0ffc28b249ea38e12f747c/design/NamespaceModules.md)
 
 ## A single-file module
 
@@ -95,8 +97,17 @@ If M-17 lacks its mill attestation, both assessment names identify the same gap,
 
 ## Booter cutover
 
-Move `cod/library/string.cod` as a single file to `cod/library/string/__modu__.cod`. Switch the seed and booter lookup, the installed library input and the in-tree callers together. The installed toolchain ships `lib/cod/string/__modu__.cod` and drops the old file in the same change. The current implementation uses [the pre-cutover source](https://github.com/complyue/cod-project/blob/63b5f9ff807bfe431e0ffc28b249ea38e12f747c/cod/library/string.cod). [Booter build inputs](../applications/cod-booter/Makefile)
+Use the same convention for the booter's other library modules. A library that fits in a single file can move intact to `Name/__modu__.cod`. Keep its existing spelling and case, exports and defaults. Ordinary implementation files selected by filename still use `.cod`.
 
-After cutover `using "string"` selects `str`, `repr` and `(++)`. The diagnostic formatter extends the same families via `import "string"`, and the renderer selects the same `@sout` identity. An exact `"string.cod"` request against the relocated bundle fails. The source and installed booter paths should agree. [Diagnostic formatter](../applications/cod-booter/src/DiagnosticFormatting.cod) · [Provider renderer](../applications/cod-booter/src/providers/ProviderRenderer.cod)
+| Library | Source after cutover | Example selection |
+| --- | --- | --- |
+| Bundled text | `cod/library/string/__modu__.cod` | `using "string"` selects `str`, `repr` and `(++)`. |
+| Bundled ASCII | `cod/library/ASCII/__modu__.cod` | `using "ASCII"` selects the `ASCII` type and its five default members. The scanner can still select additional members by name. |
+| Bundled Julia vocabulary | `cod/library/julia/__modu__.cod` | `using "julia" { Int, UInt }` selects the two type synonyms explicitly. This vocabulary has no default selection. |
+| Booter-local deque | `applications/cod-booter/src/Deque/__modu__.cod` | The existing callers use `using "./Deque" { deque, push_back, pop_back }`. The node type stays private. |
+
+Switch source files, in-tree consumers, resolver support and installation inputs together. The installed bundle keeps the directory for each namespace under `lib/cod/` and drops the former flat files. The local deque moves with the booter source tree. The standalone build currently depends on text and ASCII to compile the booter and ships Julia aliases for explicit use. [Build inputs](../applications/cod-booter/Makefile) · [Standalone toolchain](../applications/cod-booter/README.md#build-and-run-on-linux)
+
+Check the switch on its actual callers: the [lexer](../applications/cod-booter/src/Lexer.cod) uses both default and explicit ASCII members, the [effect analysis](../applications/cod-booter/src/SourceContracts.cod) uses the deque as a stack, and the [formatter](../applications/cod-booter/src/DiagnosticFormatting.cod) and [renderer](../applications/cod-booter/src/providers/ProviderRenderer.cod) keep the same `@sout` identity. A relocated toolchain supplies the bundled namespaces and resolves the two Julia aliases. Against those trees alone, the old exact file paths fail. [Pre-cutover bundled sources](https://github.com/complyue/cod-project/tree/a92a62dc2148bdf9807d78d0fd115ecf096f5f7d/cod/library)
 
 For private lookup, the freight example distinguishes a parent crossing two child carriers from an ordinary client selecting the same file. Renaming the private helper invalidates the parent's written selection even if the file's public table is unchanged. This is an ordinary dependency on a resolved name.

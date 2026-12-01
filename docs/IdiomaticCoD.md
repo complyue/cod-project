@@ -13,7 +13,7 @@ dependencies are identified where needed. For a compact reference to the source 
 
 ## Design authority
 
-Guide revision 29 pairs a single-file namespace with a worked module tree. The author chooses the module's public names and may publish one definition under several names. The guide continues [D-DOC-IDIOMATICS](../design/DesignAuthorityRegistry.md#d-doc-idiomatics), P-694/P-695. [Authoring guideline](IdiomaticsGuideline.md) · [Namespace decision](../CHANGELOG.md#h-namespace-private-selection-20261130) · [Shared glossary](CoDGlossary.md#general-context)
+Guide revision 30 applies the [library namespace convention](../design/NamespaceModules.md#booter-cutover) to the ASCII scanner example. It keeps revision 29’s single-file namespace and worked module tree. The author chooses the module's public names and may publish one definition under several names. The guide continues [D-DOC-IDIOMATICS](../design/DesignAuthorityRegistry.md#d-doc-idiomatics), P-694/P-695. [Authoring guideline](IdiomaticsGuideline.md) · [Namespace decision](../CHANGELOG.md#h-namespace-private-selection-20261130) · [Shared glossary](CoDGlossary.md#general-context)
 
 ## Contents
 
@@ -162,7 +162,7 @@ such as `LF` and `CR` already fit that convention. Give both letter cases distin
 names, for example `UPPER_A` and `LOWER_A`. Name style has no effect on lookup or dispatch.
 
 The full ASCII vocabulary assigns a member to each code from 0 through 127. This excerpt
-from a package-root `ASCII.cod` includes the scanner's proposed defaults and two less
+from the bundled ASCII module includes the scanner's five defaults and two less
 frequently used members. The module chooses the defaults. Every member belongs to `ASCII`.
 
 ```cod
@@ -179,7 +179,7 @@ default { ASCII { HT, LF, CR, SPACE, HASH } }
 ```
 
 The [booter's trivia scanner](../applications/cod-booter/src/Lexer.cod) reads raw bytes.
-In a consumer, `using "ASCII.cod";` selects the type and the five named defaults. Where
+After the [library cutover](../design/NamespaceModules.md#booter-cutover), `using "ASCII"` selects the type and the five named defaults. Where
 the scanner already has `byte:UInt8` and the current `comment:bool`, its update reads:
 
 ```cod

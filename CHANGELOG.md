@@ -5,6 +5,11 @@
 <a id="k-seed-tested-exits-20261130"></a>
 **K-SEED-TESTED-EXITS-20261130.** The [completion index](https://github.com/complyue/cod-project/commit/e5e4a74490eb94bc3c58dc089ca387fe4b9c2e72) links a guarded result only when its exact subject and exit have a test after binding receivers. Exit rule collection and the completed guard interface retain their existing form. A focused C++ control agrees with the previous implementation for a seeded recursive cycle, a disconnected cycle, a forwarded two-slot return and differing captured application and input identities. This checks the completion operation directly.
 
+## 2026-11-30 — Apply namespace layout to the booter’s other libraries
+
+<a id="h-booter-library-namespaces-20261130"></a>
+**H-BOOTER-LIBRARY-NAMESPACES-20261130.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) the project user confirmed “booter的其它lib module原则上也类似调整”. The [cutover](design/NamespaceModules.md#booter-cutover) extends the [previous text-library scope](https://github.com/complyue/cod-project/blob/a92a62dc2148bdf9807d78d0fd115ecf096f5f7d/design/NamespaceModules.md#booter-cutover) to bundled ASCII, the opt-in Julia vocabulary and the reusable deque in the booter tree. The existing paths distinguish logical from source-relative selections. Exports, default sets and actual build dependencies carry forward. [Authority](design/DesignAuthorityRegistry.md#d-15-namespace-module)
+
 ## 2026-11-30 — Confirm parent namespace access and the booter cutover
 
 <a id="h-namespace-private-selection-20261130"></a>
