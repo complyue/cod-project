@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Recover from standalone completion failures
+
+<a id="k-booter-standalone-completion-20261201"></a>
+**K-BOOTER-STANDALONE-COMPLETION-20261201.** The [completion walk](https://github.com/complyue/cod-project/commit/311ccfebc0bf9c8255cb0af952294727c90ed8f7) resumes after the first failed event using its recorded finding, bound scopes and first untouched site. Source commands report both standalone checked escapes at 3:25 and 4:24. Cap one leaves work pending and cap two rejects with complete coverage. Sibling imports share the cap. A caught or declared escape is still handled by its ordinary contract. A declared throws bound can feed another caller after the defining body fails. Unexamined same-body work and missing deferred body proofs remain outstanding. A standalone constructor failure can also precede an independent completion finding. [Recovery profile](applications/cod-booter/docs/ModuleGraph.md#completing-independent-bodies-after-rejection)
+
+Both linked generations preserve the first finding and earlier provider files when initial recovery storage fails after either a construction or completion finding. The healthy linked witness returns 17/42/9. The ordinary object command preserves the previous object on rejection. Failure first reported by a late deferred summary still stops at the first retained summary finding.
+
+The default specialized seed builds the full booter. Both generations check the unchanged entry, match the earlier C provider pair and reproduce self-object SHA-256 `b01ecd2670953138e040603f2bcdfcc58328d740a151e96c3c2cb4a9050424b3`. Across three serial runs of the object-built compiler, dense declarations, providers and object output peak at 72,976/73,256/97,204 KiB. The dense executable prints 42. The lexer peaks at 69,728/71,372 KiB in its two source modes.
+
 ## 2026-12-01 — Complete independent bodies after operand rejection
 
 <a id="k-booter-independent-completion-20261201"></a>
