@@ -36,7 +36,7 @@ data "C" SourceDiagnosticRow {
     related_column:UInt64,
 }
 array SourceDiagnosticRows[UInt64]:SourceDiagnosticRow;
-array ReportIndices[UInt64]:UInt64;
+export array ReportIndices[UInt64]:UInt64;
 
 func "C" write_source_reports(handle diagnostic:DiagnosticDestination in D, rows:const SourceDiagnosticRows in R, used:UInt64,
                              keys:const SourceBytes in K, first:UInt64, past:UInt64, stage:UInt8,
@@ -281,6 +281,23 @@ export proc report_graph_rejection(source:const SourceBytes in S, lines:const So
     locate_source_position(source, lines, past, end);
     locate_source_position(source, lines, related, previous);
     return report_stored_rejection(diagnostic, stage, code, start, end, previous, keys, key_first, key_past, run)
+}
+
+export proc report_indexed_rejections(source:const SourceBytes in S, lines:const SourceLines in S,
+    handle diagnostic:DiagnosticDestination in D, nodes:const ExprNodes in N, order:ReportIndices in O,
+    used:UInt64, count:UInt64, stage:UInt8, code:UInt8,
+    keys:const SourceBytes in K, key_first:UInt64, key_past:UInt64, run:DiagnosticRuns in Q)
+    -> CompilerStatus where {const owner S, owner D, const owner N, owner O, const owner K, owner Q} {
+    sort_report_indices(nodes, used, order, count);
+    val site <- no_node();
+    val status <- Complete;
+    for (index in 0:UInt64 .. count) {
+        site <- order[index];
+        status <- report_graph_rejection(source, lines, diagnostic, stage, code, syntax_first(nodes, used, site),
+            syntax_past(nodes, used, site), no_node(), keys, key_first, key_past, run);
+        if (status != Complete) return status
+    };
+    return Complete
 }
 
 export proc report_source_open_error(handle diagnostic:DiagnosticDestination in D, os_error:UInt64) -> void where {owner D} {

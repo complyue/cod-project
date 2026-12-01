@@ -22,7 +22,7 @@ using "./PackageInputs.cod" { PackageSourceRoot, PackageSourceRoots };
 using "./PackageGraphPaths.cod" { PackageEdge, prepare_logical_dependency, report_package_issue };
 using "./PackageDiagnostics.cod" { package_issue, package_delivery_failure, dependency_diagnostics_incomplete };
 using "./NativeDiagnostics.cod" {
-    DiagnosticDestination, DiagnosticRuns, diagnostic_budget_full,
+    DiagnosticDestination, DiagnosticRuns, diagnostic_budget_full, ReportIndices, report_indexed_rejections,
         report_rejection, report_parse_rejection, report_stored_rejection, report_graph_rejection, report_dependency_note,
         report_source_open_error, report_scratch_error, report_symbol_rejection, report_provider_error,
 };
@@ -144,7 +144,7 @@ using "./OperandChecking.cod" {
 using "./CompletionChecking.cod" {
     CompletionSite, CompletionSites, CompletionCheckResult, CompletionRecovery, CompletionRecoverySite,
     CompletionRecoverySites, recovery_body_available,
-    check_module_completion, first_unresolved_source_handler
+    check_module_completion, first_unresolved_source_handler, unproved_deferred_error
 };
 using "./ExceptionPayload.cod" {
     CaughtFieldUses, CaughtFieldUse { NoCaughtField }, first_caught_field, prepare_caught_fields
@@ -1230,7 +1230,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         };
         return false
     };
-    if (!operands_ready || state.findings != 0:UInt64) {
+    if (!operands_ready || state.findings != 0:UInt64 || state.summary_findings != 0:UInt64 || state.outstanding) {
         if (intrinsic (len)(routines) != 0:UInt64 ||
             (result.first_scoped != no_node() && recovery_body_available(recovery, result.first_scoped))) {
             (state.outstanding <- true):void
@@ -1321,6 +1321,46 @@ proc report_completion_rejections(source:const SourceBytes in S, lines:const Sou
         }
     };
     return Complete
+}
+
+proc report_delayed_failures(source:const SourceBytes in S, lines:const SourceLines in S,
+    handle diagnostic:DiagnosticDestination in D, nodes:const ExprNodes in W, sites:const CompletionSites in W,
+    used:UInt64, count:UInt64, keys:const SourceBytes in G, key_first:UInt64, key_past:UInt64,
+    run:DiagnosticRuns in G) -> CompilerStatus where {const owner S, owner D, const owner W, owner G} {
+    val previous <- run[0:UInt64].retained;
+    try {
+        ref order = make ReportIndices(count, no_node());
+        val written <- 0:UInt64;
+        for (at in 0:UInt64 .. used) {
+            if (sites[at].delayed_failure) {
+                if (written >= count) return ScratchFailed;
+                order[written] <- at;
+                (written <- written + 1:UInt64):void
+            }
+        };
+        if (written != count) return ScratchFailed;
+        return report_indexed_rejections(source, lines, diagnostic, nodes, order, used, count,
+            module_completion_failed(), unproved_deferred_error(), keys, key_first, key_past, run)
+    } catch (error:const OutOfMemoryError) {
+        if (run[0:UInt64].retained != previous) return DiagnosticsIncomplete;
+        val first <- no_node();
+        val first_byte <- no_node();
+        val written_byte <- no_node();
+        for (at in 0:UInt64 .. used) {
+            if (sites[at].delayed_failure) {
+                written_byte <- syntax_first(nodes, used, at);
+                if (first == no_node() || written_byte < first_byte) {
+                    first <- at;
+                    (first_byte <- written_byte):void
+                }
+            }
+        };
+        if (first == no_node()) return ScratchFailed;
+        val delivered <- report_graph_rejection(source, lines, diagnostic, module_completion_failed(), unproved_deferred_error(),
+            first_byte, syntax_past(nodes, used, first), no_node(), keys, key_first, key_past, run);
+        if (delivered != Complete) return delivered;
+        return if (count == 1:UInt64) { Complete } else { DiagnosticsIncomplete }
+    }
 }
 
 proc report_product_type_failures(source:const SourceBytes in S, lines:const SourceLines in S,
@@ -1784,7 +1824,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             body <- no_node(); unavailable <- false; diagnostic <- 0:UInt8; construction <- false; deferred_checks <- false
         });
         ref completion = make CompletionRecovery {
-            remaining <- if (native) { 0:UInt64 } else { maximum }; findings <- 0:UInt64; outstanding <- false;
+            remaining <- if (native) { 0:UInt64 } else { maximum }; findings <- 0:UInt64; summary_findings <- 0:UInt64;
+            outstanding <- false;
             resume_after <- no_node(); slot_bodies <- false; builder_append <- false;
             text_slice <- false; text_bounds <- false; deferred_checks <- false; delayed_calls <- false
         };
@@ -1798,7 +1839,9 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                 if (native) { progress[0:UInt64].function_base + used } else { no_node() },
                 operands, returns, completion_rows, completion, result)):void
         } catch (error:const OutOfMemoryError) {
-            if (returns.rejected == 0:UInt64 && completion.findings == 0:UInt64) { throw; };
+            if (returns.rejected == 0:UInt64 && completion.findings == 0:UInt64 && completion.summary_findings == 0:UInt64) {
+                throw;
+            };
             (completion.outstanding <- true):void
         };
         if (!exception_checked) {
@@ -1809,8 +1852,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                 if (returns.budget_stopped) return DiagnosticsIncomplete;
             };
             if (returns.outstanding || completion.outstanding) { (run[0:UInt64].outstanding <- true):void };
-            if ((returns.rejected == 0:UInt64 && completion.findings == 0:UInt64) ||
-                operands.diagnostic != 0:UInt8) {
+            if ((returns.rejected == 0:UInt64 && completion.findings == 0:UInt64 && completion.summary_findings == 0:UInt64
+                    && result.stage != 0:UInt8) || operands.diagnostic != 0:UInt8) {
                 delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic,
                     result.frontend.diagnostic_first,
                     result.frontend.diagnostic_past, result.related_first, keys, key_first, key_past, run);
@@ -1822,6 +1865,11 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             delivered <- report_completion_rejections(source, lines, diagnostic, nodes, completion_rows, used,
                 false, keys, key_first, key_past, run);
             if (delivered != Complete) return delivered;
+            if (completion.summary_findings != 0:UInt64) {
+                delivered <- report_delayed_failures(source, lines, diagnostic, nodes, sites, used,
+                    completion.summary_findings, keys, key_first, key_past, run);
+                if (delivered != Complete) return delivered
+            };
             return Rejected
         };
     };
@@ -2467,7 +2515,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         });
         ref sites = make CompletionSites(parsed_tree.used, make CompletionSite {
             event <- 0:UInt8; presence <- 0:UInt8; can_continue <- 0:UInt8; local_return <- 0:UInt8; retains_caught <- 0:UInt8;
-            array_read_completion <- NoArrayRead; numeric_fault <- false; slot_summary <- false; array_failures <- make ByteArrayFailures {
+            array_read_completion <- NoArrayRead; numeric_fault <- false; slot_summary <- false; delayed_failure <- false; array_failures <- make ByteArrayFailures {
                 bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
             };
             forwarded_operand <- 0:UInt8; in_delayed_body <- 0:UInt8; supplied_body <- no_node();

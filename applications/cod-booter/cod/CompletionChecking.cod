@@ -110,6 +110,7 @@ export data CompletionSite {
     array_read_completion:ArrayReadCompletion,
     numeric_fault:bool,
     slot_summary:bool,
+    delayed_failure:bool,
     array_failures:ByteArrayFailures,
     case_break:UInt8,
     case_scan:UInt8,
@@ -145,6 +146,7 @@ export array CompletionRecoverySites[UInt64]:CompletionRecoverySite;
 export data CompletionRecovery {
     remaining:UInt64,
     findings:UInt64,
+    summary_findings:UInt64,
     outstanding:bool,
     # Absent before initialization, used when consumed, otherwise the
     # failed event followed by the first untouched site.
@@ -246,6 +248,7 @@ func initialize_site(sites:CompletionSites in X, at:UInt64) -> void where {owner
     sites[at].array_read_completion <- NoArrayRead;
     sites[at].numeric_fault <- false;
     sites[at].slot_summary <- false;
+    sites[at].delayed_failure <- false;
     sites[at].array_failures.bounds <- false;
     sites[at].array_failures.out_of_memory <- false;
     sites[at].array_failures.region_capacity <- false;
@@ -1418,11 +1421,23 @@ func is_failure_statement(nodes:const ExprNodes in N, at:UInt64) -> bool where {
 
 data EscapingFailureEdge {
     first_use:UInt64,
+    first_delayed:UInt64,
     next_use:UInt64,
     caller:UInt64,
-    delayed_use:UInt64,
+    origin:UInt64,
 }
 array EscapingFailureEdges[UInt64]:EscapingFailureEdge;
+
+data DeferredProof {
+    candidate:bool,
+    # On callable rows, first unresolved action and the last independent
+    # ordinary statement before the action. The absent prefix means the
+    # definition has no such action.
+    first_action:UInt64,
+    prefix:UInt64,
+    ordinary_site:bool,
+}
+array DeferredProofs[UInt64]:DeferredProof;
 
 data ReachedFailure {
     seen:bool,
@@ -1553,15 +1568,15 @@ func imported_array_escapes(views:const SuppliedViews in H, at:UInt64, category:
 func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
                            facts:const OperandFacts in F, sites:const CompletionSites in X,
                            views:const SuppliedViews in H, demand:const DeclarationDemands in D, text:const ScopedTextOutcomes in Q,
-                           recovery:const CompletionRecoverySites in P, reached:ReachedFailures in W,
-                           used:UInt64, revision:UInt64, category:UInt64, array_summary:bool) -> UInt64
+                           recovery:const CompletionRecoverySites in P, edges:EscapingFailureEdges in W, base:UInt64,
+                           used:UInt64, revision:UInt64, category:UInt64, array_summary:bool) -> bool
     where {const owner N, const owner B, const owner L, const owner F, const owner X, const owner H, const owner D, const owner Q, const owner P, owner W} {
     # This non-array allocation pass follows only the checked builder
     # append origin and ordinary local calls.
     val builder_summary <- !array_summary && category == out_of_memory_identity();
     val slice_summary <- !array_summary && category == type_assertion_failed_identity();
     val text_bounds_summary <- !array_summary && category == index_out_of_bounds_identity();
-    val count <- 0:UInt64;
+    val present <- false;
     val definition <- no_node();
     val body <- no_node();
     val event <- 0:UInt8;
@@ -1581,7 +1596,8 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
                 body <- completion_body(nodes, at, revision, used);
                 if (body != no_node() && can_miss_return(nodes, facts, sites, at, revision, used) &&
                     !has_terminal_defer(nodes, links, facts, body, revision, used)) {
-                    (count <- enqueue_failure(reached, at, count)):void
+                    edges[base + at].origin <- at;
+                    (present <- true):void
                 }
             } else {};
             event <- sites[at].event;
@@ -1591,7 +1607,8 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
                 sites[at].category_module == 0:UInt64 && sites[at].category == category) {
                 definition <- enclosing_callable(nodes, names, names[at].scope);
                 if (sites[at].destination == definition && completion_body(nodes, definition, revision, used) != no_node()) {
-                    (count <- enqueue_failure(reached, definition, count)):void;
+                    edges[base + at].origin <- definition;
+                    (present <- true):void;
                 } else {};
             } else {};
             imported <- !builder_summary && !slice_summary && !text_bounds_summary &&
@@ -1621,19 +1638,26 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
                     revision) == no_node()) {
                 definition <- enclosing_callable(nodes, names, names[at].scope);
                 if (completion_body(nodes, definition, revision, used) != no_node()) {
-                    (count <- enqueue_failure(reached, definition, count)):void;
+                    edges[base + at].origin <- definition;
+                    (present <- true):void;
                 };
             };
         };
     };
-    return count
+    return present
+}
+
+func link_delayed_use(edges:EscapingFailureEdges in E, base:UInt64, definition:UInt64, at:UInt64)
+    -> void where {owner E} {
+    edges[base + at].next_use <- edges[base + definition].first_delayed;
+    (edges[base + definition].first_delayed <- at):void
 }
 
 func collect_failure_edges(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
-                           facts:const OperandFacts in F, sites:const CompletionSites in X,
-                           demand:const DeclarationDemands in D, recovery:const CompletionRecoverySites in P,
-                           edges:EscapingFailureEdges in E, used:UInt64, revision:UInt64, category:UInt64, array_summary:bool) -> void
-    where {const owner N, const owner B, const owner L, const owner F, const owner X, const owner D, const owner P, owner E} {
+    facts:const OperandFacts in F, sites:const CompletionSites in X, demand:const DeclarationDemands in D,
+    recovery:const CompletionRecoverySites in P, edges:EscapingFailureEdges in E,
+    base:UInt64, used:UInt64, revision:UInt64, category:UInt64, array_summary:bool)
+    -> void where {const owner N, const owner B, const owner L, const owner F, const owner X, const owner D, const owner P, owner E} {
     val definition <- no_node();
     val caller <- no_node();
     for (at in 0:UInt64 .. used) {
@@ -1646,74 +1670,105 @@ func collect_failure_edges(nodes:const ExprNodes in N, names:const NameBindings 
                  matching_handler(nodes, links, facts, sites, at, 0:UInt64, category, 0:UInt8, used,
                      revision) == no_node()))) {
                 if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8) {
-                    # The old reverse-use traversal considered the last recorded use first.
-                    (edges[definition].delayed_use <- at):void
+                    link_delayed_use(edges, base, definition, at)
                 } else {
                     caller <- enclosing_callable(nodes, names, names[at].scope);
                     if (completion_body(nodes, caller, revision, used) != no_node()) {
-                        edges[at].caller <- caller;
-                        edges[at].next_use <- edges[definition].first_use;
-                        (edges[definition].first_use <- at):void
-                    };
-                };
-            };
-        };
+                        edges[base + at].caller <- caller;
+                        edges[base + at].next_use <- edges[base + definition].first_use;
+                        (edges[base + definition].first_use <- at):void
+                    }
+                }
+            }
+        }
     };
 }
 
+func independent_failure_path(proofs:const DeferredProofs in P, definition:UInt64, at:UInt64)
+    -> bool where {const owner P} {
+    if (intrinsic (len)(proofs) == 0:UInt64) return true;
+    val prefix <- proofs[definition].prefix;
+    return prefix == no_node() || (at < prefix && proofs[at].ordinary_site)
+}
+
+func seed_failure_origins(edges:const EscapingFailureEdges in E, reached:ReachedFailures in W,
+    proofs:const DeferredProofs in P, base:UInt64, used:UInt64)
+    -> UInt64 where {const owner E, owner W, const owner P} {
+    val count <- 0:UInt64;
+    val definition <- no_node();
+    for (at in 0:UInt64 .. used) {
+        definition <- edges[base + at].origin;
+        if (definition != no_node() && independent_failure_path(proofs, definition, at)) {
+            (count <- enqueue_failure(reached, definition, count)):void
+        }
+    };
+    return count
+}
+
 func add_failure_callers(edges:const EscapingFailureEdges in E, reached:ReachedFailures in W,
-                         definition:UInt64, pending:UInt64) -> UInt64 where {const owner E, owner W} {
+    proofs:const DeferredProofs in P, base:UInt64, definition:UInt64, pending:UInt64)
+    -> UInt64 where {const owner E, owner W, const owner P} {
     val count <- pending;
-    val use <- edges[definition].first_use;
-    for (unused in 0:UInt64 .. intrinsic (len)(edges)) {
+    val use <- edges[base + definition].first_use;
+    val caller <- no_node();
+    for (unused in 0:UInt64 .. intrinsic (len)(reached)) {
         if (use == no_node()) return count;
-        count <- enqueue_failure(reached, edges[use].caller, count);
-        use <- edges[use].next_use;
+        caller <- edges[base + use].caller;
+        if (independent_failure_path(proofs, caller, use)) {
+            (count <- enqueue_failure(reached, caller, count)):void
+        };
+        use <- edges[base + use].next_use
     };
     return count
 }
 
 # This completion only schedules a newly reached recorded callable.
 func complete_escaping_failures(edges:const EscapingFailureEdges in E, reached:ReachedFailures in W,
-                                initial:UInt64) -> UInt64 where {const owner E, owner W} {
+    proofs:const DeferredProofs in P, base:UInt64, initial:UInt64)
+    -> UInt64 where {const owner E, owner W, const owner P} {
     val count <- initial;
     for (item in 0:UInt64 .. intrinsic (len)(reached)) {
         if (item == count) return count;
-        (count <- add_failure_callers(edges, reached, reached[item].order, count)):void;
+        (count <- add_failure_callers(edges, reached, proofs, base, reached[item].order, count)):void
     };
     return count
 }
 
-# Report in definition discovery order, using each definition’s first delayed use.
 func check_delayed_failures(edges:const EscapingFailureEdges in E, reached:const ReachedFailures in W,
-                            count:UInt64, report:CompletionCheckResult in R) -> bool
-    where {const owner E, const owner W, owner R} {
+    count:UInt64, report:CompletionCheckResult in R)
+    -> bool where {const owner E, const owner W, owner R} {
     val use <- no_node();
     for (item in 0:UInt64 .. count) {
-        use <- edges[reached[item].order].delayed_use;
+        use <- edges[reached[item].order].first_delayed;
         if (use != no_node()) {
             report.node <- use;
             report.diagnostic <- unproved_deferred_error();
             return false
-        };
+        }
     };
     return true
 }
 
 func check_escaping_failure_paths(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
-                                 facts:const OperandFacts in F, sites:CompletionSites in X,
-                                 views:const SuppliedViews in H, demand:const DeclarationDemands in D, text:const ScopedTextOutcomes in Q,
-                                 recovery:const CompletionRecoverySites in P, report:CompletionCheckResult in R,
-                                 used:UInt64, revision:UInt64, category:UInt64, array_summary:bool) -> bool
-    where {const owner N, const owner B, const owner L, const owner F, owner X, const owner H, const owner D, const owner Q, const owner P, owner R} {
-    ref reached = make ReachedFailures(used, make ReachedFailure { seen <- false; order <- no_node() });
-    val roots <- collect_failure_roots(nodes, names, links, facts, sites, views, demand, text, recovery, reached, used, revision, category, array_summary);
-    if (roots == 0:UInt64) return true;
+    facts:const OperandFacts in F, sites:CompletionSites in X, views:const SuppliedViews in H,
+    demand:const DeclarationDemands in D, text:const ScopedTextOutcomes in Q,
+    recovery:const CompletionRecoverySites in P, report:CompletionCheckResult in R,
+    used:UInt64, revision:UInt64, category:UInt64, array_summary:bool)
+    -> bool where {const owner N, const owner B, const owner L, const owner F, owner X, const owner H, const owner D,
+        const owner Q, const owner P, owner R} {
     ref edges = make EscapingFailureEdges(used, make EscapingFailureEdge {
-        first_use <- no_node(); next_use <- no_node(); caller <- no_node(); delayed_use <- no_node()
+        first_use <- no_node(); first_delayed <- no_node(); next_use <- no_node(); caller <- no_node(); origin <- no_node()
     });
-    collect_failure_edges(nodes, names, links, facts, sites, demand, recovery, edges, used, revision, category, array_summary);
-    val count <- complete_escaping_failures(edges, reached, roots);
+    if (!collect_failure_roots(nodes, names, links, facts, sites, views, demand, text, recovery,
+        edges, 0:UInt64, used, revision, category, array_summary)) return true;
+    collect_failure_edges(nodes, names, links, facts, sites, demand, recovery, edges, 0:UInt64,
+        used, revision, category, array_summary);
+    ref reached = make ReachedFailures(used, make ReachedFailure { seen <- false; order <- no_node() });
+    ref all_paths = make DeferredProofs(0:UInt64, make DeferredProof {
+        candidate <- false; first_action <- no_node(); prefix <- no_node(); ordinary_site <- false
+    });
+    val roots <- seed_failure_origins(edges, reached, all_paths, 0:UInt64, used);
+    val count <- complete_escaping_failures(edges, reached, all_paths, 0:UInt64, roots);
     if (!check_delayed_failures(edges, reached, count, report)) return false;
     if (array_summary) {
         val definition <- no_node();
@@ -1741,7 +1796,7 @@ func recovery_deferred_inputs(nodes:const ExprNodes in N, facts:const OperandFac
     };
     ref reached = make ReachedFailures(used, make ReachedFailure { seen <- false; order <- no_node() });
     ref edges = make EscapingFailureEdges(used, make EscapingFailureEdge {
-        first_use <- no_node(); next_use <- no_node(); caller <- no_node(); delayed_use <- no_node()
+        first_use <- no_node(); first_delayed <- no_node(); next_use <- no_node(); caller <- no_node(); origin <- no_node()
     });
     val roots <- 0:UInt64;
     for (at in 0:UInt64 .. used) {
@@ -1752,7 +1807,7 @@ func recovery_deferred_inputs(nodes:const ExprNodes in N, facts:const OperandFac
                     (roots <- enqueue_failure(reached, callee, roots)):void
                 };
                 if (sites[at].registration != no_node() || sites[at].in_delayed_body != 0:UInt8) {
-                    (edges[callee].delayed_use <- at):void
+                    link_delayed_use(edges, 0:UInt64, callee, at)
                 } else {
                     body <- demand[at].scope;
                     if (body >= used) { (body <- recovery[at].body):void };
@@ -1763,10 +1818,219 @@ func recovery_deferred_inputs(nodes:const ExprNodes in N, facts:const OperandFac
             }
         }
     };
-    val count <- complete_escaping_failures(edges, reached, roots);
+    ref all_paths = make DeferredProofs(0:UInt64, make DeferredProof {
+        candidate <- false; first_action <- no_node(); prefix <- no_node(); ordinary_site <- false
+    });
+    val count <- complete_escaping_failures(edges, reached, all_paths, 0:UInt64, roots);
     for (item in 0:UInt64 .. count) {
         body <- reached[item].order;
-        if (edges[body].delayed_use != no_node()) {
+        if (edges[body].first_delayed != no_node()) {
+            (state.outstanding <- true):void
+        }
+    };
+    return true
+}
+
+data FailureCategory {
+    identity:UInt64,
+    slot_summary:bool,
+}
+array FailureCategories[UInt64]:FailureCategory;
+
+func append_failure_category(categories:FailureCategories in S, count:UInt64, identity:UInt64,
+    slot_summary:bool) -> UInt64 where {owner S} {
+    categories[count].identity <- identity;
+    categories[count].slot_summary <- slot_summary;
+    return count + 1:UInt64
+}
+
+func mark_candidate_uses(edges:const EscapingFailureEdges in E, proofs:DeferredProofs in P,
+    base:UInt64, first:UInt64, used:UInt64) -> void where {const owner E, owner P} {
+    val use <- first;
+    for (unused in 0:UInt64 .. used) {
+        if (use == no_node()) return;
+        proofs[use].candidate <- true;
+        (use <- edges[base + use].next_use):void
+    };
+}
+
+func collect_candidate_uses(edges:const EscapingFailureEdges in E, reached:const ReachedFailures in W,
+    proofs:DeferredProofs in P, base:UInt64, count:UInt64, used:UInt64)
+    -> bool where {const owner E, const owner W, owner P} {
+    val definition <- no_node();
+    val use <- no_node();
+    val present <- false;
+    for (item in 0:UInt64 .. count) {
+        definition <- reached[item].order;
+        use <- edges[base + definition].first_delayed;
+        if (use != no_node()) {
+            mark_candidate_uses(edges, proofs, base, use, used);
+            (present <- true):void
+        }
+    };
+    return present
+}
+
+# Complete an earlier direct statement prefix only. A more intricate
+# arrival at or beyond the first unresolved action needs its own proof.
+func independent_prefix(nodes:const ExprNodes in N, definition:UInt64, action:UInt64,
+    used:UInt64, revision:UInt64) -> UInt64 where {const owner N} {
+    val body <- completion_body(nodes, definition, revision, used);
+    ref tail = make UInt64 { no_node() };
+    if (body == no_node() || is_scope_block(nodes, body) || !block_tail(nodes, revision, used, body, tail))
+        return 0:UInt64;
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    val item <- tail;
+    for (unused in 0:UInt64 .. used) {
+        if (item == no_node() || inspect_sequence_entry(nodes, revision, used, item, entry) != BlockSequence ||
+            entry.item < action || entry.previous == no_node()) return 0:UInt64;
+        if (entry.previous < action) return entry.previous + 1:UInt64;
+        (item <- entry.previous):void
+    };
+    return 0:UInt64
+}
+
+func prepare_unproved_drains(nodes:const ExprNodes in N, names:const NameBindings in B, sites:const CompletionSites in X,
+    proofs:DeferredProofs in P, used:UInt64, revision:UInt64)
+    -> void where {const owner N, const owner B, const owner X, owner P} {
+    val definition <- no_node();
+    val action <- no_node();
+    for (at in 0:UInt64 .. used) {
+        proofs[at].ordinary_site <- sites[at].in_delayed_body == 0:UInt8 &&
+            sites[at].registration == no_node() && sites[at].supplied_body == no_node();
+        if (proofs[at].candidate) {
+            definition <- enclosing_callable(nodes, names, names[at].scope);
+            action <- sites[at].registration;
+            if (action == no_node()) { (action <- at):void };
+            if (definition < used && action < proofs[definition].first_action) {
+                (proofs[definition].first_action <- action):void
+            }
+        }
+    };
+    for (owner_site in 0:UInt64 .. used) {
+        action <- proofs[owner_site].first_action;
+        if (action != no_node()) {
+            (proofs[owner_site].prefix <- independent_prefix(nodes, owner_site, action, used, revision)):void
+        }
+    }
+}
+
+func retain_delayed_uses(edges:const EscapingFailureEdges in E, sites:CompletionSites in X,
+    state:CompletionRecovery in A, base:UInt64, first:UInt64, used:UInt64)
+    -> void where {const owner E, owner X, owner A} {
+    val use <- first;
+    for (unused in 0:UInt64 .. used) {
+        if (use == no_node()) return;
+        if (!sites[use].delayed_failure) {
+            sites[use].delayed_failure <- true;
+            (state.summary_findings <- state.summary_findings + 1:UInt64):void
+        };
+        (use <- edges[base + use].next_use):void
+    };
+}
+
+func retain_independent_delayed_uses(edges:const EscapingFailureEdges in E, reached:const ReachedFailures in W,
+    sites:CompletionSites in X, state:CompletionRecovery in A, base:UInt64, count:UInt64, used:UInt64)
+    -> void where {const owner E, const owner W, owner X, owner A} {
+    val definition <- no_node();
+    for (item in 0:UInt64 .. count) {
+        definition <- reached[item].order;
+        retain_delayed_uses(edges, sites, state, base, edges[base + definition].first_delayed, used)
+    };
+}
+
+func clear_reached_failures(reached:ReachedFailures in W, used:UInt64) -> void where {owner W} {
+    for (at in 0:UInt64 .. used) { (reached[at].seen <- false):void }
+}
+
+# Freeze the operations for every enabled category before deciding which
+# candidate failures depend on an unresolved drain. Both closure runs
+# consume these same bound origins and edges.
+func collect_source_delayed_failures(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    facts:const OperandFacts in F, sites:CompletionSites in X, views:const SuppliedViews in H,
+    demand:const DeclarationDemands in D, text:const ScopedTextOutcomes in Q, recovery:const CompletionRecoverySites in P,
+    state:CompletionRecovery in A, report:CompletionCheckResult in R, used:UInt64, revision:UInt64,
+    slot_bodies:bool, builder_append:bool, text_slice:bool, text_bounds:bool)
+    -> bool where {const owner N, const owner B, const owner L, const owner F, owner X, const owner H, const owner D,
+        const owner Q, const owner P, owner A, owner R} {
+    if (slot_bodies && !mark_slot_summary_dependencies(nodes, facts, demand, sites, used, revision, report)) return false;
+    ref categories = make FailureCategories(9:UInt64, make FailureCategory {
+        identity <- no_node(); slot_summary <- false
+    });
+    val category_count <- append_failure_category(categories, 0:UInt64, missing_return_identity(), false);
+    category_count <- append_failure_category(categories, category_count, unexpected_case_identity(), false);
+    if (builder_append || text_slice) {
+        (category_count <- append_failure_category(categories, category_count, out_of_memory_identity(), false)):void
+    };
+    if (text_bounds) {
+        (category_count <- append_failure_category(categories, category_count, index_out_of_bounds_identity(), false)):void
+    };
+    if (text_slice) {
+        (category_count <- append_failure_category(categories, category_count, type_assertion_failed_identity(), false)):void
+    };
+    if (slot_bodies) {
+        category_count <- append_failure_category(categories, category_count, index_out_of_bounds_identity(), true);
+        category_count <- append_failure_category(categories, category_count, out_of_memory_identity(), true);
+        category_count <- append_failure_category(categories, category_count, invalid_capacity_identity(), true);
+        (category_count <- append_failure_category(categories, category_count, region_capacity_identity(), true)):void
+    };
+    if (used > no_node() / category_count) {
+        report.node <- no_node();
+        report.diagnostic <- completion_storage_exhausted();
+        return false
+    };
+    ref edges = make EscapingFailureEdges(used * category_count, make EscapingFailureEdge {
+        first_use <- no_node(); first_delayed <- no_node(); next_use <- no_node(); caller <- no_node(); origin <- no_node()
+    });
+    ref reached = make ReachedFailures(used, make ReachedFailure { seen <- false; order <- no_node() });
+    ref proofs = make DeferredProofs(used, make DeferredProof {
+        candidate <- false; first_action <- no_node(); prefix <- no_node(); ordinary_site <- false
+    });
+    ref all_paths = make DeferredProofs(0:UInt64, make DeferredProof {
+        candidate <- false; first_action <- no_node(); prefix <- no_node(); ordinary_site <- false
+    });
+    val base <- 0:UInt64;
+    val identity <- no_node();
+    val slot_summary <- false;
+    val roots <- 0:UInt64;
+    val count <- 0:UInt64;
+    val definition <- no_node();
+    val candidates <- false;
+    for (category in 0:UInt64 .. category_count) {
+        base <- used * category;
+        identity <- categories[category].identity;
+        slot_summary <- categories[category].slot_summary;
+        if (collect_failure_roots(nodes, names, links, facts, sites, views, demand, text, recovery,
+            edges, base, used, revision, identity, slot_summary)) {
+            collect_failure_edges(nodes, names, links, facts, sites, demand, recovery,
+                edges, base, used, revision, identity, slot_summary);
+            clear_reached_failures(reached, used);
+            roots <- seed_failure_origins(edges, reached, all_paths, base, used);
+            count <- complete_escaping_failures(edges, reached, all_paths, base, roots);
+            candidates <- collect_candidate_uses(edges, reached, proofs, base, count, used) || candidates;
+            if (slot_summary) {
+                for (item in 0:UInt64 .. count) {
+                    definition <- reached[item].order;
+                    if (demand[definition].slot_body && !record_array_failure(sites[definition].array_failures, identity)) {
+                        report.node <- definition;
+                        report.diagnostic <- invalid_completion_tree();
+                        return false
+                    }
+                }
+            }
+        }
+    };
+    if (!candidates) return true;
+    prepare_unproved_drains(nodes, names, sites, proofs, used, revision);
+    for (path in 0:UInt64 .. category_count) {
+        base <- used * path;
+        clear_reached_failures(reached, used);
+        roots <- seed_failure_origins(edges, reached, proofs, base, used);
+        count <- complete_escaping_failures(edges, reached, proofs, base, roots);
+        retain_independent_delayed_uses(edges, reached, sites, state, base, count, used)
+    };
+    for (at in 0:UInt64 .. used) {
+        if (proofs[at].candidate && !sites[at].delayed_failure) {
             (state.outstanding <- true):void
         }
     };
@@ -1943,6 +2207,10 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
     if (recovering && slot_bodies) {
         state.outstanding <- true;
         (slot_bodies <- false):void
+    };
+    if (can_recover && delayed_calls) {
+        return collect_source_delayed_failures(nodes, names, links, facts, sites, views, demand, text, recovery,
+            state, report, tree.used, tree.revision, slot_bodies, builder_append, text_slice, text_bounds)
     };
     # Only a delayed local use consumes the non-slot escaping summaries.
     return (!delayed_calls || (check_escaping_failure_paths(
