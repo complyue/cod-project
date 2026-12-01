@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01 — Group the booter syntax reader and its implementation
+
+<a id="k-booter-syntax-namespace-20261201"></a>
+**K-BOOTER-SYNTAX-NAMESPACE-20261201.** [The syntax namespace](https://github.com/complyue/cod-project/commit/c9a4e2d08be22d75cb277679e0b3078500dfc62b) supplies the graph's reader and result types. Lexer, token buffer, parser and syntax storage files live together under `cod/syntax`. Workspace sizing and semantic consumers select the specific lexer or syntax data they need directly.
+
+The specialized seed builds the full booter. Both booter generations check the complete source, match the pre-move C provider pair byte for byte and reproduce self-object SHA-256 `efcbf192df44f3b38aeb99f08e0f72f4735e9f9df8a2f59ab228a9ede5a321e1`. Both link a parsed call returning 42. All three commands preserve the two ordered parser diagnostics and prior outputs on a damaged file, and report incomplete coverage at a diagnostic cap of one. The relocated lexer and the dense fixture meet their existing memory budgets across three serial runs.
+
 ## 2026-12-01 — Route booter provider calls through their namespace
 
 <a id="k-booter-provider-namespace-20261201"></a>
