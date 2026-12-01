@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-30 — Brand published booter interface rows
+
+<a id="k-booter-interface-row-20261130"></a>
+**K-BOOTER-INTERFACE-ROW-20261130.** [Published interface storage and call receipts](https://github.com/complyue/cod-project/commit/f55bc5dc76c213f4921f24b4c1d1e7b91eef3789) use `InterfaceRow` for module interface headers. The lookup preserves the completed prefix and returns a typed absent row. The caller keeps the row identity through `contracts[header]` and reads the separate executable ordinal from the selected row. The fixed readonly source-query and ordinary object-call profiles preserve the identity and unsigned backing of a branded scalar result. Counts and existing range cursors retain explicit backing boundaries.
+
+Both linked compilers ran the same probe against the real `ModuleInterfaces` definition and a renamed `find_interface` import. It skipped an intervening member row, obtained executable ordinal 61 and caught the one-past bounds error. Prefix and malformed extent checks returned the typed absence. Swapping a raw ordinal into the subscript or passing a row to a raw ordinal formal rejected in all three commands and preserved the existing artifacts.
+
+The default seed builds the full booter. Both linked generations check its full source and produce the seed’s C provider pair byte for byte. The self-object from both generations has SHA-256 `bd0e6a2ec556e53ba79c9526d7491e02ee16e25d1dcf04d24aa5132dd4d8c40d`. The object-built compiler also reproduces the grouped-literal and branded native catalog artifacts.
+
 ## 2026-11-30 — Brand syntax rows in the booter
 
 <a id="k-booter-ast-row-20261130"></a>
