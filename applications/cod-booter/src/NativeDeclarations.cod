@@ -43,7 +43,7 @@ using "./ParserStorage.cod" DeclarationSyntax {
 using "./ParserStorage.cod" FormalMode {
     ValueFormal, ExplicitValueFormal, ReferenceFormal, ReferenceSlotFormal, PointerFormal, HandleFormal, RetainedHandleFormal,
 };
-using "./ParserStorage.cod" FormalSyntax { OrdinaryFormal, HereFormalSyntax };
+using "./ParserStorage.cod" FormalSyntax { InvalidFormal, OrdinaryFormal, HereFormalSyntax };
 using "./ParserStorage.cod" BindingSyntax { TypedBinding };
 using "./ParserStorage.cod" SequenceSyntax { FormalSequence, ModuleSequence };
 using "./ParserStorage.cod" CallableSyntax {
@@ -82,7 +82,7 @@ using "./NameResolution.cod" { source_call_scalar, source_place_scalar, source_a
     builtin_u8, builtin_u32, builtin_u64, builtin_i64, builtin_void, builtin_string, builtin_c_string, text_type,
     variadic_method_formal, unprovided_callable_promise, unsupported_ordinary_construction, unsupported_reference_slot_formal,
     local_sum_value_type,
-    generic_product_binding, generic_method_binding,
+    generic_product_binding, generic_constructor_binding, generic_method_binding,
 };
 using "./ModuleExports.cod" {
     SelectedExports, ModuleExports, exception_type_export, exception_root_identity, error_root_identity,
@@ -119,6 +119,7 @@ using "./AggregateSchemas.cod" {
 export data NativeDeclarationResult {
     diagnostic:UInt8,
     node:UInt64,
+    source_interface_rows:UInt64,
 }
 
 func invalid_native_owner_type() -> UInt8 { return 16u8; }
@@ -366,7 +367,7 @@ func check_nominal_parent(nodes:const ExprNodes in N, names:const NameBindings i
 func check_type_declaration(nodes:const ExprNodes in N, names:const NameBindings in B,
                             selected:const SelectedExports in E, interfaces:const ModuleInterfaces in I,
                             interface_used:UInt64, facts:const AggregateFacts in F, form:UInt64, used:UInt64, revision:UInt64,
-                            report:NativeDeclarationResult in R) -> void
+                            report:NativeDeclarationResult in R) -> DeclarationSyntax
     where {const owner N, const owner B, const owner E, const owner I, const owner F, owner R} {
     ref declaration = make DeclarationSites {
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
@@ -376,19 +377,19 @@ func check_type_declaration(nodes:const ExprNodes in N, names:const NameBindings
     if (shape == NamedRegion) {
         if (facts[form].storage != CLayoutBitsRecord && facts[form].storage != CoDBitsAggregate)
             { reject_declaration(report, form, unsupported_named_region()); };
-        return
+        return shape
     };
     if (shape == NativeSymbolDeclaration) {
         val marker <- declaration.value_type;
         if (!is_owning_handle(nodes, names, selected, marker, used, revision))
             { reject_declaration(report, marker, invalid_native_owner_type()); } else {};
-        return;
+        return shape;
     };
     if (shape == HandleTypeDeclaration) {
         val actual <- declaration.parent_type;
         if (actual != no_node() && !is_owning_handle(nodes, names, selected, actual, used, revision))
             { reject_declaration(report, actual, invalid_native_owner_type()); } else {};
-        return;
+        return shape;
     };
     if (shape == ArrayTypeDeclaration) {
         val index <- names[declaration.index_type].kind;
@@ -403,11 +404,11 @@ func check_type_declaration(nodes:const ExprNodes in N, names:const NameBindings
         if (!integral || exception || storage == UnprovedAggregate || (storage == NonBitsAggregate && !product)) {
             reject_declaration(report, form, invalid_array_shape());
         } else {};
-        return;
+        return shape;
     };
     if (shape == NominalRecord || shape == NativeRecord || shape == AbstractTypeDeclaration)
         { check_nominal_parent(nodes, names, selected, form, used, revision, report); } else {};
-    return;
+    return shape;
 }
 
 func array_shape(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
@@ -4190,7 +4191,7 @@ func prepare_ordinary_here_offers(nodes:const ExprNodes in N, names:const NameBi
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
-    ref report = make NativeDeclarationResult { node <- no_node(); diagnostic <- 0u8; };
+    ref report = make NativeDeclarationResult { node <- no_node(); diagnostic <- 0u8; source_interface_rows <- no_node() };
     val at <- first;
     val role <- no_node();
     for (unused in 0u64 .. used) {
@@ -6381,8 +6382,12 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
     ref clause = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
     };
+    val rows <- if (emit_object) { no_node() } else { 0u64 };
+    val signature <- OtherSignatureSyntax;
     for (at in 0u64 .. used) {
-        if (inspect_signature(nodes, revision, used, at, clause) == OwningRegionResultClause &&
+        signature <- inspect_signature(nodes, revision, used, at, clause);
+        if (signature == ThrowsSignatureClause) { (rows <- no_node()):void };
+        if (signature == OwningRegionResultClause &&
             names[at].declaration >= used) {
             reject_declaration(report, at, unsupported_owning_region_result());
             return false;
@@ -6398,9 +6403,21 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
         reject_declaration(report, schemas.node, schemas.diagnostic);
         return false;
     };
+    val shape <- InvalidDeclaration;
     for (at in 0u64 .. used) {
-        check_type_declaration(nodes, names, selected, interfaces, interface_used, facts, at, used, revision, report);
+        shape <- check_type_declaration(nodes, names, selected, interfaces, interface_used,
+            facts, at, used, revision, report);
         if (report.diagnostic != 0u8) return false;
+        if (rows != no_node()) {
+            if (shape == ArrayTypeDeclaration) {
+                (rows <- rows + 1u64):void
+            } else {
+                if (shape == NominalRecord || shape == NativeRecord || shape == NominalSum ||
+                    shape == EnumTypeDeclaration || shape == HandleTypeDeclaration) {
+                    (rows <- no_node()):void
+                }
+            }
+        };
     };
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <-
@@ -6408,8 +6425,11 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
     val form <- InvalidCallable;
     val definition <- no_node();
     val ordinary_here_work <- false;
+    val formal_shape <- InvalidFormal;
+    val kind <- 0u8;
     for (at in 0u64 .. used) {
-        if (inspect_formal(nodes, revision, used, at, formal) == HereFormalSyntax) {
+        formal_shape <- inspect_formal(nodes, revision, used, at, formal);
+        if (formal_shape == HereFormalSyntax) {
             prepare_here_contract(nodes, names, selected, work, interfaces, interface_used, facts, views,
                 at, formal.signature, used, revision);
             (ordinary_here_work <- true):void
@@ -6426,6 +6446,22 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
             {}
         };
         form <- inspect_callable(nodes, revision, used, at, callable);
+        # Each ordinary definition can stage a header, even at a failed
+        # family probe. Its formals cover the parameter rows and unary
+        # family entries. Larger recipes use the general stage allowance.
+        if (rows != no_node()) {
+            kind <- names[at].kind;
+            if (kind == generic_product_binding() || kind == generic_constructor_binding() ||
+                kind == generic_method_binding() || form == CProvider || form == CEntry ||
+                formal_shape == HereFormalSyntax ||
+                (formal_shape == OrdinaryFormal && formal.mode != ValueFormal && formal.mode != ExplicitValueFormal)) {
+                (rows <- no_node()):void
+            } else {
+                if (form == ModuleCallable || form == ModuleCallablePromise || formal_shape == OrdinaryFormal) {
+                    (rows <- rows + 1u64):void
+                }
+            }
+        };
         if (form == CProvider || form == CEntry) {
             check_c_procedure(nodes, names, work, selected, at, callable.signature, used, revision, report);
             if (form == CEntry && report.diagnostic == 0u8) {
@@ -6442,13 +6478,16 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
         };
         if (report.diagnostic != 0u8) return false;
     };
-    return check_handle_expressions(nodes, names, selected, work, views, used, revision, emit_object, report) &&
+    val prepared <- check_handle_expressions(nodes, names, selected, work, views, used, revision, emit_object, report) &&
         (!ordinary_here_work || prepare_ordinary_here_calls(source, nodes, names, selected, work, views, used, revision, report)) &&
         prepare_local_calls(nodes, names, selected, interfaces, interface_used,
             work, views, used, revision, emit_object, report) &&
         (!emit_object ||
          (prepare_forwarded_feedback(nodes, names, selected, work, views, used, revision, false, report) &&
           check_here_completions(nodes, names, work, views, used, revision, report)));
+    if (!prepared) return false;
+    report.source_interface_rows <- rows;
+    return true
 }
 
 export data ModulePublication {

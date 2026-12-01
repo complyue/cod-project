@@ -290,10 +290,9 @@ proc reserve_exports(ref var rows:ModuleExports in G, used:UInt64, required:UInt
     return;
 }
 
-proc reserve_interfaces(ref var rows:ModuleInterfaces in G, used:UInt64, required:UInt64) -> void where {owner G} {
-    val capacity <- intrinsic (len)(rows);
-    if (required <= capacity) return;
-    ref next = make ModuleInterfaces(growth_capacity(capacity, required), make ModuleInterfaceRow {
+proc reserve_interfaces(ref var rows:ModuleInterfaces in G, used:UInt64, capacity:UInt64) -> void where {owner G} {
+    if (capacity <= intrinsic (len)(rows)) return;
+    ref next = make ModuleInterfaces(capacity, make ModuleInterfaceRow {
         object_words <- 0u64; object_offset <- 0u64; declared_c <- false;
         defining_module <- 0u64; declaration <- 0u64; entry_count <- 0u64; owner_count <- 0u64;
         interface_kind <- 0u8; result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8; value_kind <- 0u8;
@@ -761,7 +760,7 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in W,
         binding_diagnostic(nodes, result, module_binding_failed(), expressions.diagnostic, expressions.node);
         return false
     };
-    ref checked = make NativeDeclarationResult { diagnostic <- 0u8; node <- no_node(); };
+    ref checked = make NativeDeclarationResult { diagnostic <- 0u8; node <- no_node(); source_interface_rows <- no_node() };
     val prepared <- prepare_module_calls(nodes, names, selected, interfaces, interface_count, facts, work, views,
         used, result.frontend.tree.revision, native, checked);
     if (!prepared) {
@@ -1190,7 +1189,7 @@ data ModuleBindingWorkspace {
     const ref callable_uses:CallableUseProofs,
     const ref object_prefixes:const ObjectPrefixes,
     const ref progress:ModuleProgressRows,
-    const ref staged_interfaces:ModuleInterfaces,
+    interface_allowance:UInt64,
     const ref facts:OperandFacts,
     const ref owners:CallOwners,
     const ref sites:CompletionSites,
@@ -1249,6 +1248,7 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
 proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in S,
                        handle diagnostic:DiagnosticDestination in D, workspace:ModuleBindingWorkspace in W,
                        ref var commands:NativeCommands in W, ordinary_capacity:UInt64,
+                       ref var staged_interfaces:ModuleInterfaces in W,
                        ref var generic_bodies:GenericObjectBodies in W, ref var generic_operations:GenericBodyOperations in W,
                        generic_counts:GenericObjectCounts in W, ref var generic_units:NativeUnitRows in W,
                        entries:const GenericMethodEntries in G, method_count:UInt64,
@@ -1272,7 +1272,6 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     const ref callable_uses = workspace.callable_uses;
     const ref object_prefixes = workspace.object_prefixes;
     const ref progress = workspace.progress;
-    const ref staged_interfaces = workspace.staged_interfaces;
     const ref facts = workspace.facts;
     const ref owners = workspace.owners;
     const ref sites = workspace.sites;
@@ -1287,7 +1286,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             diagnostic_first <- no_node(); diagnostic_past <- no_node();
         };
         stage <- 0u8; diagnostic <- 0u8; related_first <- no_node(); symbol_binder <- no_node(); first_scoped <- no_node();
-        requires_operand_checks <- false; has_closed_application <- false;
+        requires_operand_checks <- false; has_closed_application <- false; source_interface_rows <- no_node();
     };
     val used <- result.frontend.tree.used;
     val revision <- result.frontend.tree.revision;
@@ -1359,11 +1358,23 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         if (native && rejected_unsupported_declaration(result)) return FormUnsupported;
         return Rejected;
     } else {};
-    ref interface_report = make NativeDeclarationResult { diagnostic <- 0u8; node <- no_node(); };
+    val interface_allowance <- workspace.interface_allowance;
+    if (progress[0u64].purpose != (NativeObject:GraphPurpose)) {
+        val staged_capacity <- if (result.source_interface_rows == no_node() || result.has_closed_application) {
+            interface_allowance
+        } else { result.source_interface_rows };
+        try {
+            reserve_interfaces(staged_interfaces, 0u64, staged_capacity)
+        } catch (error:const OutOfMemoryError) {
+            report_scratch_error(diagnostic, 3u32);
+            return ScratchFailed
+        }
+    };
+    ref interface_report = make NativeDeclarationResult { diagnostic <- 0u8; node <- no_node(); source_interface_rows <- no_node() };
     val member_capacity <- 0u64;
     if (result.has_closed_application) {
-        if (intrinsic (len)(staged_interfaces) > no_node() - interface_count) return ScratchFailed;
-        (member_capacity <- intrinsic (len)(staged_interfaces) + interface_count):void
+        if (interface_allowance > no_node() - interface_count) return ScratchFailed;
+        (member_capacity <- interface_allowance + interface_count):void
     };
     ref member_products = make Products(member_capacity, make Product {
         module <- 0u64; declaration <- no_node(); arguments <- no_node(); arity <- 0u64;
@@ -1499,7 +1510,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     if (!native) {
         prepare_native_operand_types(source, nodes, names, selected, work, spellings,
                                      published_interfaces, interface_count, used, revision);
-        ref checked = make NativeDeclarationResult { diagnostic <- 0u8; node <- no_node(); };
+        ref checked = make NativeDeclarationResult { diagnostic <- 0u8; node <- no_node(); source_interface_rows <- no_node() };
         if (!check_module_interfaces(
             nodes, names, selected, published_interfaces, interface_count, work, views,
             progress[0u64].identity, used, revision, native_body_evidence, checked)) {
@@ -1803,7 +1814,11 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
         ordinary_past == no_node() || module == 0u64) return ScratchFailed;
     reserve_exports(exports, export_first, export_past);
     reserve_defaults(defaults, default_first, default_past);
-    reserve_interfaces(interfaces, interface_first, interface_past);
+    val current_interfaces <- intrinsic (len)(interfaces);
+    if (interface_past > current_interfaces) {
+        reserve_interfaces(interfaces, interface_first, growth_capacity(current_interfaces, interface_past))
+    };
+
     reserve_keys(pool, spellings, spelling_first, spelling_past);
     reserve_commands(commands, command_first, command_past);
     reserve_literals(literals, literal_first, literal_past);
@@ -2088,8 +2103,8 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         val default_capacity <- add_span(publication_capacity, 0u64, extra_defaults, no_node());
         if (default_capacity == no_node()) return ScratchFailed;
         val interface_extra <- if (purpose == (NativeObject:GraphPurpose)) { publication_capacity } else { 0u64 };
-        val staged_interface_capacity <- add_span(capacity, 0u64, interface_extra, no_node());
-        if (staged_interface_capacity == no_node()) return ScratchFailed;
+        val interface_allowance <- add_span(capacity, 0u64, interface_extra, no_node());
+        if (interface_allowance == no_node()) return ScratchFailed;
         const val view_capacity <- if (purpose == (NativeObject:GraphPurpose)) { selection_capacity } else { 0u64 };
         ref object_prefixes = make ObjectPrefixes {
             visits <- visit_count; exports <- export_count; interfaces <- interface_count;
@@ -2168,7 +2183,10 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         ref callable_uses = make CallableUseProofs(view_capacity, make UnselectedCallable {});
         ref export_uses = make StagedExportUses(publication_capacity, no_node());
         ref checked_selections = make CheckedSelections(selection_capacity, make UnpublishedSelection {});
-        ref staged_interfaces = make ModuleInterfaces(staged_interface_capacity, make ModuleInterfaceRow {
+        const val initial_interface_capacity <- if (purpose == (NativeObject:GraphPurpose)) {
+            interface_allowance
+        } else { 0u64 };
+        ref staged_interfaces = make ModuleInterfaces(initial_interface_capacity, make ModuleInterfaceRow {
             object_words <- 0u64; object_offset <- 0u64; declared_c <- false;
             defining_module <- 0u64; declaration <- 0u64; entry_count <- 0u64; owner_count <- 0u64;
             interface_kind <- 0u8; result_kind <- 0u8; element_kind <- 0u8; array_index_kind <- 0u8; value_kind <- 0u8;
@@ -2227,14 +2245,14 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             nodes = nodes; selected = selected; names = names; work = work;
             staged = staged; export_names = export_names; export_uses = export_uses; defaults = staged_defaults;
             checked_selections = checked_selections; callable_uses = callable_uses; object_prefixes = object_prefixes;
-            progress = progress; staged_interfaces = staged_interfaces; facts = facts;
+            progress = progress; interface_allowance <- interface_allowance; facts = facts;
             owners = owners; sites = sites;
         };
         const ref checked_methods = method_entries;
         const val method_count <- method_used;
         val bound <- with_source(opened) (source, lines) => {
             continue bind_graph_module(source, lines, diagnostic, binding_workspace, staged_commands, command_allowance,
-                generic_bodies, generic_operations, generic_counts, generic_units, checked_methods, method_count,
+                staged_interfaces, generic_bodies, generic_operations, generic_counts, generic_units, checked_methods, method_count,
                 builtin_spellings, builtins, spellings, exports, spelling_size, export_count,
                 visits, visit_count, units, defaults, default_count, interfaces, interface_count,
                 keys, key_first, key_past, diagnostic_key_used, dependency_target, run)
