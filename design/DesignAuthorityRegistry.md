@@ -4,6 +4,8 @@ Registry revision: 1452 · Audit date: 2026-12-01 (America/Los_Angeles)
 
 ## Design authority
 
+At r1452 [D-28-SCOPE](#d-28-scope) selects whole-span lexical growth and carries forward owner-relative selection and the original backing on failure. [D-28-RESERVATION-PROFILE](#d-28-reservation-profile) records the future production tuning interface. [User decisions and evidence](../CHANGELOG.md#h-lexical-vm-growth-20261201)
+
 At r1451 [D-14-REUSE-PLAN r3](#d-14-reuse-plan) sets functional acceptance for opt-in Reuse and puts workload-specific settings on the concrete manager. P-806/P-807 and the r2 pre-publication handoff continue. [User decision and scope](../CHANGELOG.md#h-reuse-functional-acceptance-20261201)
 
 At r1450 [D-14-REUSE-PLAN r2](#d-14-reuse-plan) specifies pre-publication capacity for the vector’s handoff and workload-level acceptance. P-806/P-807 continue. [User review and scope](../CHANGELOG.md#h-reuse-vector-handoff-20261201)
