@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-01 — Graph backing failure and visit publication
+
+<a id="k-graph-backing-and-visit-publication-20261201"></a>
+**K-GRAPH-BACKING-AND-VISIT-PUBLICATION-20261201.** The [PR #105 review](https://github.com/complyue/cod-project/pull/105) continues [module graph r103](https://github.com/complyue/cod-project/blob/cd26cf043e7017293245d8ee27abefa2d6ff6938/applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options) at r104 under P-680/P-681. The graph provider applies the existing [allocation failure categories](design/ExceptionControl.md#selected-direction) at acquisition and later placement. A failed in-budget activation preserves a live owner’s used offset. A failed initial root activation releases the newly acquired owner before propagation. A visit miss publishes its new canonical path and visit association after preparation succeeds. Registry r1439→1440. [Capacity and failure](applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options) · [Visit publication](applications/cod-booter/docs/ModuleGraph.md#module-index-and-visit-policy)
+
 ## 2026-12-01 — Graph spellings and formatter source revisions
 
 <a id="h-graph-strings-and-formatter-source-20261201"></a>
