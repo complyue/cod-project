@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-01 — Hosted environment, executable and source-entry paths
+
+<a id="h-host-environment-and-paths-20261201"></a>
+**H-HOST-ENVIRONMENT-AND-PATHS-20261201.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) the project user requested environment reads, `pwd()`, canonical executable paths and practical OS queries. Asked which executable to expose for a cached run, they chose “各自用不同变量名都只读提供出来呗” and added “包括入口模块所在路径”. [D-15 r110](design/ModuleWorlds.md#host-environment-and-paths) gives the running image and CoD launcher distinct readonly names, and identifies the selected source file, containing directory, logical namespace, project root and launch directory. The delegated everyday query set also covers target kind, canonicalization, home and temporary directories, and OS process ID. [R109](https://github.com/complyue/cod-project/blob/5a75b4c66fd07c390e5fc224dde697f183d07731/design/ModuleWorlds.md#command-body-and-host-modules) had ordinary host modules but left cached launch identity open. Acceptance distinguishes these paths from the working directory and checks absent, empty and retained environment values. Registry r1445→1446 continues P-452–P-454 and P-674/P-675.
+
 ## 2026-12-01 — Ordinary host modules and direct OS exit
 
 <a id="h-ordinary-host-modules-20261201"></a>
