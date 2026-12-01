@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01 — Group package resolution behind its namespace
+
+<a id="k-booter-package-namespace-20261201"></a>
+**K-BOOTER-PACKAGE-NAMESPACE-20261201.** [The package namespace](https://github.com/complyue/cod-project/commit/2a4209c0a3426b0f4dd3553807d910e20622380b) publishes the graph's logical dependency entry and its diagnostic results. The resolver, root loader, path helpers and reporting implementation live under `cod/packages`. The source checker applies the defining array-slot contract through a source-preserving re-export after validating the selected export row and its shape.
+
+The specialized seed builds the full booter. Both booter generations check the complete source, match the pre-move C provider pair byte for byte and reproduce self-object SHA-256 `0307e1979b10fb5710bbce3312e1394b248601e15ef6bd6bd991ad868e2b6f5d`. Both link the selected package and bundled fallback at 42. All three commands retain the shadow warning at the importing child, report the dangling winner and ambiguous UTF-8 claims, and preserve prior artifacts on rejection. Both source commands accept a renamed slot call through two namespace selections and reject the wrong nominal edge and conflicting owner. The relocated lexer and dense fixture meet their existing memory budgets.
+
 ## 2026-12-01 — Group the booter syntax reader and its implementation
 
 <a id="k-booter-syntax-namespace-20261201"></a>
