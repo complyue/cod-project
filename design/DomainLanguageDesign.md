@@ -1,12 +1,14 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 245
+Discussion revision: 246
 
 Recorded: 2026-11-30
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+At r246 [D-07](DesignAuthorityRegistry.md#d-07) records the confirmed permission for abstract types to have multiple nominal abstract parents. Concrete data's explicit multiple conformance remains distinct. The [Series container decision](../CHANGELOG.md#h-series-container-interface-20261201) places Series in the CoD container-interface plan. [Abstract inheritance decision](../CHANGELOG.md#h-multiple-abstract-parents-20261201)
 
 At r245 the entry-composition summary follows [entry procedure family defaults](AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults) and P-339. All other r244 language decisions continue. [Entry default decision](../CHANGELOG.md#h-entry-procedure-defaults-20261130)
 
@@ -270,7 +272,7 @@ The abstract NodeStore <: RegionStore edge is nominal and inherits methods. Data
 | Sum data | Declares the fixed alternatives and payloads described under [named sum constructors](#named-sum-constructors). The physical tag representation remains open. |
 | Intrinsic type | Primitive bits, region ownership and intrinsic owner-bearing outcomes retain their language-defined rules; a user data declaration cannot manufacture those privileges. |
 
-Abstract-to-abstract <: stays nominal; similar method signatures do not make abstract declarations parent/child or identical. Multiple abstract parents remain deferred. A concrete data identity may explicitly conform to several abstractions through separate declarations; this is not concrete-layout inheritance or a second data representation.
+Abstract-to-abstract <: stays nominal; similar method signatures do not make abstract declarations parent/child or identical. An abstract type may have multiple abstract parents. Each declared parent contributes its nominal inherited methods and applicable abstract-method obligations; ordinary visibility, declaration compatibility and unique-best method selection continue to govern their use. This is not concrete-layout inheritance or a second data representation. A concrete data identity may independently conform to several abstractions through explicit declarations.
 
 H-218 requires a declared relation for data applicability to an abstract constraint. Matching method signatures or fields cannot manufacture that relation. With an available declaration, the compiler can select methods constrained by the abstraction and then validate each demanded call's signature, access, effects, lifetime and visible implementation. An uncalled missing implementation does not invalidate the declaration. There is no Interface body, eager complete-body inventory or structural-conformance inference.
 
