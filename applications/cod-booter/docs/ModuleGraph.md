@@ -2,6 +2,8 @@
 
 ## Design authority
 
+At r102 the [graph capacity decision](../../../CHANGELOG.md#h-booter-graph-capacity-20261201) qualifies the [two booter resource limits](#graph-and-stringtable-capacity-options). P-680/P-681 continue for graph ownership, checked publication and existing failure delivery. The limits and initial defaults apply to all three commands.
+
 At r101 the [OS path decision](../../../CHANGELOG.md#h-os-path-utf8-20261201) applies the [UTF-8 path precondition](../../../design/Utf8Strings.md#operating-system-paths) to source and package resolution, diagnostics, generated C names, and object and provider output paths. P-680/P-681 continue for canonical identity, byte positions, owner lifetime and publication. Acceptance uses non-ASCII UTF-8 directory and file names through the real commands.
 
 [Editorial continuity](../../../CHANGELOG.md#k-hygiene-link-repairs-20261130) covers D-20-MODULE-GRAPH r100, native-result review and interop links. The scoped contract continues.
@@ -192,6 +194,23 @@ CoD selects the root, recurses into each child, interprets source escapes, assig
 A suspended parent may keep its F and S. Across a child call it retains IDs and spans for graph data and reacquires views before use. An ID requires the graph it belongs to. Publish the required bytes or typed rows in G before their source owner ends. Growth must preserve actual-owner evidence. In particular, [consuming region resize](../../../design/RegionalAndLexicalStorageRefactor.md) requires accounting for the owner and all live dependent uses, including handler and cleanup bindings. A stable module ID alone cannot keep a borrow valid across replacement. The design permits storage strategies that avoid replacing a borrowed region.
 
 Use named sum alternatives for states and syntax nodes with differing payloads. For example, a literal has its value, a call has its callee and argument indices, and a return has its applicable return payload. Keep the common half-open source span, the applicable operator anchor, and the association with the owning syntax revision. A consumer matches the constructor before accessing the variant fields. Child indices retain their meaning when the backing relocates. Use enums for simple closed codes. Project initialized native command rows at the LLVM boundary; the CoD AST layout is private to the compiler.
+
+### Graph and StringTable capacity options
+
+The planned booter accepts both limits for `--check-declarations`, `--emit-c-provider` and `--compile-object`. Each invocation applies them to its compilation graph.
+
+| Option | Unit of a bare integer | Initial default |
+| --- | --- | --- |
+| `--graph-capacity N` | Bytes available to the graph region | `2G` (2 GiB) |
+| `--string-table-cap N` | Distinct entries in the graph’s StringTable | `1M` (1,048,576 entries) |
+
+Write a positive decimal integer, optionally followed immediately by one case-insensitive suffix. `k/K`, `m/M`, `g/G` and `t/T` multiply the integer by 1024, 1024², 1024³ and 1024⁴ respectively. For example, `--graph-capacity 512m --string-table-cap 64K` allows 512 MiB of graph storage and 65,536 distinct strings. A bare `1000000` sets exactly one million in the option’s base unit. Reject a missing, malformed, zero or overflowing value as a command-line error before starting the compilation. Check the multiplication before converting to the host representation.
+
+Both limits are hard. Look up an interned spelling before reserving space for an insertion. A hit returns its existing ID even at the entry cap. If a new entry would exceed either limit, fail the compilation through its existing scratch failure path. Keep published entries, IDs and previous artifact outputs intact. The graph budget includes directory storage, text and other graph tables. A large entry cap grants no additional graph space. For example, `1T` denotes 1,099,511,627,776 entries. A direct directory with eight-byte slots for that count would require 8 TiB of address space for the slots alone. Check extent arithmetic and report an unsatisfied reservation before publishing a table.
+
+Native graph backing reserves a stable virtual address range and makes backing available as the graph grows. Only published directory slots are readable. Avoid initializing the unused directory merely to establish its capacity. A host-reported failure to reserve or make backing available must preserve the previous published state and release through the acquiring provider. Keep reserved address space, host commitment and resident pages distinct in acceptance. Apply the existing process-memory budgets to the same workloads and measurements.
+
+Exercise both options on the three commands, including a scaled value, invalid input, an exact-capacity hit and a failed new insertion with prior output preserved. The defaults are provisional. After implementation, use real compiler workloads to review peak graph bytes, the number of distinct strings and resident memory before tuning the defaults.
 
 ## First indexed AST path
 
