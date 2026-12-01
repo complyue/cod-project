@@ -55,6 +55,11 @@
 <a id="k-booter-object-lexical-handle-capture-20261130"></a>
 **K-BOOTER-OBJECT-LEXICAL-HANDLE-CAPTURE-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/0b8c592ff5258c6201b7ead16f650aba7832f113) lowers the direct lexical procedure profile used by `ObjectCompiler.write_object` for `report_failure`. Each call supplies the existing handle pair from the defining activation after written argument preparation. The linked recursive control observes 17, 29 and 17 and returns 172917. Its failing later argument never reaches the native operation. Both source commands accept the control. A capture of an unsupported local scalar keeps the preceding object intact. Full self-object emission still needs the object writer's native array and remaining call profiles. [Lexical helper](applications/cod-booter/docs/ModuleGraph.md#checking-the-object-writers-lexical-helper)
 
+## 2026-11-30 — Share plotting series with Julia arrays and own GPU data per figure
+
+<a id="h-plot-series-and-gpu-regions-20261130"></a>
+**H-PLOT-SERIES-AND-GPU-REGIONS-20261130.** In the CoD project conversation on 2026-11-30 the project user stated “BUI.cod不需要忠于原BUI渲染语义，Bokeh.js 的WebGL渲染效果是目标，也不需要忠于原始语义” and specified “定义 abstract series 接口代表column，以及相应的 ColumnarDataSource 抽象，每张图可以转换为 own region 承载的 GPU 数组，随着图的释放一起释放；julia.cod 数组实现同样的 series 接口”. The user selected CoD's DCG for the data model. [Plotting r2](design/BUIAndBokehPortability.md) and [Julia r9](design/JuliaPackagePortability.md#julia-arrays-as-plotting-series) apply this to shared columns, native rendering and per-figure disposal. The [initial study](https://github.com/complyue/cod-project/blob/f181d97bb5c9400e86d10e5e2239386891ff1ec8/design/BUIAndBokehPortability.md) had left the common Julia interface optional. The numerical workloads continue. Method signatures, package placement and graphics implementation remain open. [Registry](design/DesignAuthorityRegistry.md#d-bui-bokeh-research), P-802–P-804.
+
 ## 2026-11-30 — Investigate BUI and Bokeh rendering alongside julia.cod
 
 <a id="h-bui-bokeh-research-20261130"></a>

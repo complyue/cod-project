@@ -244,11 +244,15 @@ ForInvoice<Consumer> ≡ Consumer<Invoice>
 
 用一个单样本 t 检验打通 CoD 调用 Rmath 的浮点结果，再让另一个智能体移植按列计算的距离矩阵，观察数组 API 还需要多少适配和人工纠正。对于 Julia 和 CoD 都用得上的操作，优先研究在 CoD 本身采用一致语义。首例是显式 `x : f64`：用不能精确表示的整数区分舍入结果，并单独决定精度警告。矩阵按列遍历、视图写回和底层存储的实际 owner 则决定数组包能复用到什么程度。[预研 WIP 与对照用例](../design/JuliaPackagePortability.md) · [现有数值转换契约](../design/ScalarUnitsAndIndexTypes.md#explicit-numeric-conversion-and-loss-warnings)
 
+`julia.cod` 数组实现绘图库使用的同一个抽象 `series`。一个向量或明确选取的矩阵切片都能作为类型化的一列交给绘图包。具体数组操作的拼写沿用原讨论安排。[Julia 数组作为绘图列](../design/JuliaPackagePortability.md#julia-arrays-as-plotting-series)
+
 <a id="bui-bokeh-portability"></a>
 
 ## 10. 将 BUI 和 Bokeh 的 WebGL 绘制能力移植到 CoD
 
-与 `julia.cod` 并列预研。用 `BUI.cod` 承载原生窗口、输入和有序绘制，在其上用纯 CoD 实现 `Bokeh.cod` 的数据源、坐标映射、图元和交互。先让两个视图共享数据源，验证框选后两图都选中原表的同一行。再用一条半透明折线检验绘制语义。BUI 在软件光栅与无窗口 OpenGL 上均把重叠接头从 128 画到 192，这个差异可以用来判断现有网格是否足够，或是否需要覆盖率合成。物理 GPU 上的性能和 Bokeh 参考图仍待验证。[预研、实测与对照用例](../design/BUIAndBokehPortability.md)
+以 BokehJS WebGL 的可见效果为绘图目标。BUI.cod 可以调整或替换原 BUI 的绘制操作，纯 CoD 的 Bokeh.cod 可按 CoD 的 DCG 组织数据与交互。`series` 表示一列，`ColumnarDataSource` 按名提供列并描述它们对应的数据行。普通 CoD 列和 `julia.cod` 数组实现同一个 `series`。[预研与接口边界](../design/BUIAndBokehPortability.md#shared-series-and-columnar-data-sources)
+
+两张图可以共享同一列，各自在自己的 `own region` 中物化所需的 GPU 数组。用步长为 2 的 Julia 行视图画两张图，选中值 21，再关闭左图。左图的 GPU 数组随图释放，右图仍能重绘，原矩阵仍能读出 21。半透明折线接头的对照用于检验视觉效果，具体混合算法由实现选择。[两图用例与资源归属](../design/BUIAndBokehPortability.md#a-julia-view-used-by-two-figures)
 
 ## 生产阶段的包管理
 

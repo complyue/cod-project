@@ -1,10 +1,12 @@
 # Porting Julia packages to CoD with `julia.cod`
 
-Research WIP · revision 8 · 2026-11-30
+Research WIP · revision 9 · 2026-11-30
 
 An agent porting a one-sample t-test should be able to recognize the sample, compute the same statistic and ask for the same tail probability in CoD. A second agent porting a distance function should be able to reuse those array operations without learning which C library supplies a probability. These two ports test whether a small CoD package can make important Julia algorithms economical to bring over and maintain.
 
 ## Design authority
+
+At r9 the project user selected the same abstract `series` for plotting columns and `julia.cod` arrays. A one-dimensional array or an explicitly selected matrix slice supplies a logical column to `ColumnarDataSource`. P-804 connects this requirement to the native plotting study. The r8 numerical and array contracts and the two original port workloads continue. The r7 schedule still governs detailed array and operator declarations. [User decision](../CHANGELOG.md#h-plot-series-and-gpu-regions-20261130) · [Registry](DesignAuthorityRegistry.md#d-julia-pkg-research)
 
 At r8 the [postfix typing decision](../CHANGELOG.md#h-postfix-literal-types-20261130) supersedes r5’s compact numeric suffix spelling. Its builtin names and opt-in synonyms continue.
 
@@ -51,6 +53,12 @@ Publish the bundled native-interoperability array vocabulary in `CArray.cod`, un
 The booter's named regional arrays and native byte loans use the existing bootstrap representation. Migrate these as actual C-facing or internal consumers require. Preserve distinct nominal arrays, half-open source spans, generated C interfaces, bounds failures and cleanup across the cutover. A universal replacement of `Visits` and `SourceBytes` by one type would lose overload and access information. Acceptance must distinguish a program importing neither library, either one, and both. With both selected, write through a Julia view, mutate a detached numeric slice and hand a compatible C span to a real provider. [Booter’s current array use](https://github.com/complyue/cod-project/blob/5b0c4c5fb88d8857c16d82b12fd79a83f51cf238/applications/cod-booter/src/ModuleIndex.cod#L54-L65)
 
 For a port of an array indexing method, first identify its intended callers. A `julia.cod` matrix that must control `m[i]` can publish a fixed indexed read method for that index shape. A fixed free operator can handle a shape for which the matrix type and its abstractions offer only variadic methods. Within the fixed group a matching abstract default takes priority over a free method. For a ported algorithm written as a named free call, keeping that form preserves lexical family lookup. Changing it mechanically to a dotted call can select an adapter’s receiver method. [OO lookup by call form](DomainLanguageDesign.md#how-receiver-dispatch-works)
+
+### Julia arrays as plotting series
+
+A Julia array used as a column implements the same nominal `series` abstraction consumed by `ColumnarDataSource`. Its operations expose typed values in logical order. A vector can participate directly. For a matrix, selecting an axis and slice identifies the series and its element order. The Julia array or view keeps its existing axes, storage layout and actual backing owner. Both packages select the same abstract declaration, so a plot can read a Julia-backed column with its ordinary column operations. [Shared series and columnar data sources](BUIAndBokehPortability.md#shared-series-and-columnar-data-sources)
+
+For a one-based, column-major matrix with mathematical rows `[10, 20, 30]` and `[11, 21, 31]`, a view of row two traverses the backing with stride two and yields `11, 21, 31`. Give this view and an ordinary CoD column with the same values to the same plotting call. Both should associate value 21 with the same logical source row. Two figures may materialize their own GPU arrays from either source. Releasing one figure's `own region` leaves the original Julia owner and the second figure usable. This connects the portability workloads without prescribing a new multidimensional indexing or operator spelling. [Worked two-figure case](BUIAndBokehPortability.md#a-julia-view-used-by-two-figures)
 
 ### Stepped subscripts
 
