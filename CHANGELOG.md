@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Consume mixed holders and branded literal results from imports
+
+<a id="k-booter-imported-array-holder-20261201"></a>
+**K-BOOTER-IMPORTED-ARRAY-HOLDER-20261201.** The [published schemas](https://github.com/complyue/cod-project/commit/48e53e292fa91059d956f455a14880e001c5c26b) support imported regional holders with admitted named-array loans and scalar fields. Imported construction consumes the checked defining rows and requires one initializer per field in this profile. Numeric literal results retain their defining brands. Literal-call publication reads the completed type prefix. Both source commands and the object command check the imported holder and link the focused probe with result 42. A duplicate scalar initializer, a different brand with the same backing, and a wrong-owner field preserve earlier outputs.
+
+The unchanged split-module StringTable links and returns 42 through both object compilers, including growth, duplicate lookup at the cap and UTF-8 storage. The two source commands still stop at the ordinary signature for the first imported `intern_string` call. The linked probe uses the generated adapter for its equivalent `proc "C" probe() -> UInt64` entry. Its own provider output remains pending on that source signature.
+
+The default specialized seed builds the full booter. Both compiler generations check the full unchanged booter source closure, reproduce the prior provider pair and emit self-object SHA-256 `14e897112017e69bf0235c68528390c690a4b562a5429339445c469b9876c33e`. Across three serial object-built runs, dense declarations, providers and object emission peak at 72,576/73,304/95,764 KiB. The lexer peaks at 69,400/69,936 KiB in the two source modes.
+
 ## 2026-12-01 — Check regional holders with replaceable array fields
 
 <a id="k-booter-regional-array-holder-20261201"></a>
