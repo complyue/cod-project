@@ -1,8 +1,10 @@
 # Module worlds and flat TLS bindings
 
-Design revision: 107 · Recorded: 2026-12-01 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
+Design revision: 108 · Recorded: 2026-12-01 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
 
 ## Design authority
+
+Revision 108 settles [nested exit delegation](#command-body-and-exit-handlers) under [D-15-ENTRY](DesignAuthorityRegistry.md#d-15-entry). The direct `perform @exit` spelling of r107 calls the displaced installation, once per delegation. [User decision](../CHANGELOG.md#h-exit-predecessor-20261201)
 
 Revision 107 corrects the [exit delegation example](#command-body-and-exit-handlers) under [D-15-ENTRY](DesignAuthorityRegistry.md#d-15-entry). Ordinary program code uses `behave @exit(ec)` and the replacement itself delegates with `perform @exit(ec)`. The r106 command body and explicit bottom result continue. [User clarification](../CHANGELOG.md#h-exit-delegation-spelling-20261201)
 
@@ -805,19 +807,23 @@ The selected `__main__.cod` runs its ordinary top-level code as the command body
 
 The hosted command supplies a standard symbolic procedure with contract `proc @exit(ec:Int32) -> ⊥`. A module that selects the symbol can invoke the current handler with `behave @exit(ec)` wherever a procedure call is permitted. The standard handler receives the requested status. An application may replace it with any implementation that satisfies the signature, including its [bottom result](CallableResultInference.md#the-bottom-result), and the usual effect and owner rules. A test may record the status and throw an unchecked exception to its harness. Reaching the statement following the call by normal return is impossible.
 
-Suppose the standard host handler is active. A command can record the requested status in a replacement and then delegate:
+An application calls `behave @exit(ec)` to enter the active handler. Inside a replacement, `perform @exit(ec)` delegates one level outward to the handler that was active when **that replacement** was installed. For example, suppose the host supplies the initial handler, an outer scope installs an audit handler and an inner scope wants to record its own diagnostic:
 
 ```cod
 effect @exit(ec:Int32) -> ⊥ {
-    record_status(ec)
+    audit_status(ec)
     perform @exit(ec)
 }
-behave @exit(-1)
+{{
+    effect @exit(ec:Int32) -> ⊥ {
+        record_status(ec)
+        perform @exit(ec)
+    }
+    behave @exit(-1)
+}}
 ```
 
-Here `behave @exit(-1)` enters the active replacement. It records `-1` once. Its final `perform @exit(ec)` delivers that status to the host handler. These two source calls suffice for the example.
-
-With two nested replacements, the choice between delegating first to the displaced replacement and going directly to the host remains pending. The general [handler invocation rule](SymbolicDynamicScope.md#lexical-selection-installation-and-invocation) selects the current installation before replaying its captures. The single-replacement example establishes the required behavior for `@exit`; nested target selection and any generalization to other symbols need their own decision.
+The ordinary call enters the inner replacement. It records `-1` and delegates to the audit handler. The audit handler records `-1` and delegates to the host, which receives `-1` once. If the inner handler throws to a harness before delegating, its call ends abruptly there. Only an actual delegation enters the next handler. [Target selection and capture replay](SymbolicDynamicScope.md#captured-values-and-call-behavior)
 
 The target of a host exit from a child `go`, host status encoding and disposition of competing exits or failures during shutdown are separate host-contract decisions.
 
