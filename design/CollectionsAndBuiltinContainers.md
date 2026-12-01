@@ -4,7 +4,7 @@ Design revision 27 · 2026-12-01 · Source design draft
 
 ## Design authority
 
-At r27 [Series as a container abstraction](#series-as-a-container-abstraction) applies the user's [H-606 decision](../CHANGELOG.md#h-series-container-interface-20261201). Series is a CoD abstract type, not a builtin collection; concrete collections conform where appropriate. The one-dimensional builtin array boundary and library-defined higher-dimensional arrays continue.
+At r27 [Series as a container abstraction](#series-as-a-container-abstraction) applies the user's [H-606 decision](../CHANGELOG.md#h-series-container-interface-20261201). `series` is a CoD abstract type, not a builtin collection; concrete collections conform where appropriate. The one-dimensional builtin array boundary and library-defined higher-dimensional arrays continue.
 
 At r26 the [map key decision](../CHANGELOG.md#h-interned-map-keys-20261130) specifies key storage, access and insertion order under [D-30-MAP-KEYS](DesignAuthorityRegistry.md#d-30-map-keys). The r25 item, lookup and reuse guarantees continue.
 
@@ -293,8 +293,8 @@ For an empty sequence, visit and drain make zero handoffs. For a three-element i
 
 ## Series as a container abstraction
 
-`Series` is a CoD abstract type in the general container-interface vocabulary. It is not a new builtin collection and does not require every collection to conform. A concrete collection conforms explicitly when its semantics provide a typed logical sequence suitable for Series operations. The exact method set and any specialized bulk-access operations remain to be designed against real consumers.
+`Series` is a CoD abstract type in the general container-interface vocabulary. It is not a new builtin collection and does not require every collection to conform. A concrete collection conforms explicitly when its semantics provide a typed logical sequence suitable for `series` operations. The exact method set and any specialized bulk-access operations remain to be designed against real consumers.
 
-The CoD builtin array remains one-dimensional. CoD collection implementations can expose Series where appropriate; `julia.cod` can make its arrays and views conform, including a strided view of a matrix row. Matrix and Tensor remain library-level abstractions supplied by `julia.cod`, not CoD builtin collection types. Tuple is not added to the container inventory by this decision.
+The CoD builtin array remains one-dimensional. CoD collection implementations can conform to `series` where appropriate; `julia.cod` can make its arrays and views conform, including a strided view of a matrix row. Matrix and Tensor remain library-level abstractions supplied by `julia.cod`, not CoD builtin collection types. Tuple is not added to the container inventory by this decision.
 
-Plotting's `ColumnarDataSource` consumes the shared Series abstraction to resolve named columns and relate their logical positions to source rows. That plotting-specific structure does not define or own the general container interface. [BUI/Bokeh shared series design](BUIAndBokehPortability.md#shared-series-and-columnar-data-sources) · [Julia arrays as plotting series](JuliaPackagePortability.md#julia-arrays-as-plotting-series) · [Abstract type semantics](DomainLanguageDesign.md#abstract-types-and-data-declarations)
+Plotting's `ColumnarDataSource` consumes the shared `series` abstraction to resolve named columns and relate their logical positions to source rows. That plotting-specific structure does not define the general container interface. [BUI/Bokeh shared series design](BUIAndBokehPortability.md#shared-series-and-columnar-data-sources) · [Julia arrays as plotting series](JuliaPackagePortability.md#julia-arrays-as-plotting-series) · [Abstract type semantics](DomainLanguageDesign.md#abstract-types-and-data-declarations)
