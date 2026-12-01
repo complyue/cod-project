@@ -59,7 +59,7 @@ export enum FamilyMembership:UInt8 { UnprovedMembership, PromiseOnly, FixedMetho
 export data CallableObjectView =
     NoCallableObjectView {} |
     PublishedObjectView {
-        public_row:ExportRow,
+        selection_row:ExportRow,
         publisher:UInt64,
         defining_module:UInt64,
         declaration:UInt64,
@@ -80,7 +80,7 @@ export data CallableUseProof =
     CheckedCallableUse {
         site:AstRow,
         revision:UInt64,
-        public_row:ExportRow,
+        selection_row:ExportRow,
         publisher:UInt64,
         defining_module:UInt64,
         declaration:UInt64,
@@ -102,15 +102,15 @@ export func checked_callable_context(proof:const CallableUseProofs in F, row:UIn
 }
 
 export func matches_object_call(proof:const CallableUseProofs in F, row:UInt64, revision:UInt64,
-    site:AstRow, public_row:ExportRow, publisher:UInt64, module:UInt64, declaration:UInt64, native_function:UInt64)
+    site:AstRow, selection_row:ExportRow, publisher:UInt64, module:UInt64, declaration:UInt64, native_function:UInt64)
     -> bool where {const owner F} {
     if (row >= intrinsic (len)(proof) || native_function == no_node()) return false;
     return case proof[row] of {
         CheckedCallableUse {
             val checked_revision <- revision, val definition_module <- defining_module,
             val method <- declaration, val context <- selected_context, val ordinal <- ordinal,
-            val source_site <- site, val published_row <- public_row, val upstream <- publisher,
-        } -> checked_revision == revision && source_site == site && published_row == public_row &&
+            val source_site <- site, val published_row <- selection_row, val upstream <- publisher,
+        } -> checked_revision == revision && source_site == site && published_row == selection_row &&
             upstream == publisher && definition_module == module && method == declaration &&
             (if (ordinal == no_node()) { context == module } else { ordinal == native_function });
         _ -> false

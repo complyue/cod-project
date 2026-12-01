@@ -4910,7 +4910,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             selected[site:AstRow].dependency_module != origin_module ||
             !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision) ||
             !matches_object_call(views, selected[site:AstRow].checked_resource, revision, selected[site:AstRow].selection_site,
-                selected[site:AstRow].selection_public_row, origin_module, origin_module, identity, ordinal) ||
+                selected[site:AstRow].selection_row, origin_module, origin_module, identity, ordinal) ||
             !contains_checked_object_function(visits, visit_count, origin_module, identity, ordinal) ||
             !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
             !contains_checked_interface(visits, visit_count, origin_module,
@@ -4959,7 +4959,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             header_index, origin_module, source_only);
         if (!source_only && (length_past == no_node() ||
             !matches_object_call(views, selected[site:AstRow].checked_resource, revision, selected[site:AstRow].selection_site,
-                selected[site:AstRow].selection_public_row, origin_module, origin_module, selected[site:AstRow].identity,
+                selected[site:AstRow].selection_row, origin_module, origin_module, selected[site:AstRow].identity,
                 contracts[header + 1:UInt64].native_function)))
             return operand_problem(report, at, unproved_call_target());
         ref length_entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
@@ -4987,7 +4987,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             return operand_problem(report, at, unsupported_imported_call());
         val text_family_end <- header_index + count + 1:UInt64;
         if (!source_only && !matches_object_call(views, selected[site:AstRow].checked_resource, revision,
-            selected[site:AstRow].selection_site, selected[site:AstRow].selection_public_row, origin_module,
+            selected[site:AstRow].selection_site, selected[site:AstRow].selection_row, origin_module,
             origin_module, selected[site:AstRow].identity, contracts[header + 1:UInt64].native_function))
             return operand_problem(report, at, unproved_call_target());
         supplied[at] <- make ImportedTextWriterCall { family <- header_index; past <- text_family_end };
@@ -5001,7 +5001,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         val text_family_past <- source_text_family_past(contracts, interface_count, visits, visit_count, header_index, origin_module);
         if (!source_only && (text_family_past == no_node() ||
             !matches_object_call(views, selected[site:AstRow].checked_resource, revision,
-                selected[site:AstRow].selection_site, selected[site:AstRow].selection_public_row, origin_module,
+                selected[site:AstRow].selection_site, selected[site:AstRow].selection_row, origin_module,
                 origin_module, selected[site:AstRow].identity, contracts[header + 1:UInt64].native_function)))
             return operand_problem(report, at, unproved_call_target());
         if (text_family_past != no_node()) {
@@ -5341,7 +5341,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
          contracts[header].failure_checked != 0:UInt8))
         return operand_problem(report, at, unsupported_imported_call());
     if (!source_only && !matches_object_call(views, selected[site:AstRow].checked_resource,
-        revision, selected[site:AstRow].selection_site, selected[site:AstRow].selection_public_row,
+        revision, selected[site:AstRow].selection_site, selected[site:AstRow].selection_row,
         selected[site:AstRow].dependency_module, origin_module, selected[site:AstRow].identity,
         contracts[header].native_function)) return operand_problem(report, at, unproved_call_target());
     if (!source_only && contracts[header].result_kind == sum_type() &&

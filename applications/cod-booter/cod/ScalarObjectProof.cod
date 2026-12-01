@@ -278,7 +278,7 @@ func published_callable_context(visits:const Visits in G, interfaces:const Modul
                 return no_node();
             case interfaces[header:InterfaceRow].object_view of {
                 PublishedObjectView {
-                    val row <- public_row, val publisher <- publisher,
+                    val row <- selection_row, val publisher <- publisher,
                     val defining_module <- defining_module, val declaration <- declaration,
                     val incoming <- incoming_context, val selected <- selected_context,
                 } -> {
@@ -300,7 +300,7 @@ func published_callable_context(visits:const Visits in G, interfaces:const Modul
     return if (header == past) { (found) } else { no_node() }
 }
 
-export func incoming_callable_context(visits:const Visits in G, exports:const ModuleExports in G,
+func incoming_callable_context(visits:const Visits in G, exports:const ModuleExports in G,
     interfaces:const ModuleInterfaces in G, limits:const ObjectPrefixes in L,
     site:const ObjectExportSite in E) -> UInt64
     where {const owner G, const owner L, const owner E} {
@@ -314,10 +314,10 @@ export func incoming_callable_context(visits:const Visits in G, exports:const Mo
         exports[site.row].shape != ordinary_callable_shape()) return no_node();
     return case visits[site.publisher - 1:UInt64] of {
         Checked {
-            val export_first <- exports_first, val export_past <- exports_past,
+            val export_first <- exports_first, val named_past <- private_past,
             val first <- interfaces_first, val past <- interfaces_past,
         } -> {
-            if (site.row < export_first || site.row >= export_past || export_past > limits.exports)
+            if (site.row < export_first || site.row >= named_past || named_past > limits.exports)
                 return no_node();
             if (site.publisher == site.defining_module) return site.defining_module;
             return published_callable_context(visits, interfaces, first, past, limits.interfaces,
@@ -385,7 +385,7 @@ func prepare_object_callable(view:const ObjectExportSite in E, mode:ModuleSelect
         if (ordinal == no_node()) return false
     };
     proof[row] <- make CheckedCallableUse {
-        site <- site; revision <- revision; public_row <- view.row; publisher <- view.publisher;
+        site <- site; revision <- revision; selection_row <- view.row; publisher <- view.publisher;
         defining_module <- view.defining_module;
         declaration <- view.declaration; incoming_context <- incoming; selected_context <- selected;
         ordinal <- ordinal
@@ -425,11 +425,11 @@ export func prepare_object_callables(source:const SourceBytes in S, catalog:cons
             SelectedResource {
                 val site <- site, val selected_revision <- revision, val mode <- mode,
                 val kind <- export_kind, val shape <- shape, val publisher <- publishing_module,
-                val defining_module <- defining_module, val declaration <- identity, val public_row <- public_row,
+                val defining_module <- defining_module, val declaration <- identity, val selection_row <- selection_row,
             } -> {
                 if (selected_revision != revision || site >= used) return false;
                 if (kind == callable_export() && shape == ordinary_callable_shape()) {
-                    view.row <- public_row;
+                    view.row <- selection_row;
                     view.publisher <- publisher;
                     view.defining_module <- defining_module;
                     view.declaration <- declaration;
@@ -462,7 +462,7 @@ export func prepare_object_callables(source:const SourceBytes in S, catalog:cons
 }
 
 func publish_callable_view(proof:const CallableUseProofs in P, use:UInt64, revision:UInt64,
-    interfaces:ModuleInterfaces in F, header:UInt64, public_row:ExportRow, publisher:UInt64,
+    interfaces:ModuleInterfaces in F, header:UInt64, selection_row:ExportRow, publisher:UInt64,
     defining_module:UInt64, declaration:UInt64) -> bool where {const owner P, owner F} {
     if (use >= intrinsic (len)(proof)) return false;
     case proof[use] of {
@@ -472,7 +472,7 @@ func publish_callable_view(proof:const CallableUseProofs in P, use:UInt64, revis
         } -> {
             if (chosen_revision != revision || origin != defining_module || method != declaration) return false;
             write_object_view(interfaces, header, publisher, make PublishedObjectView {
-                public_row <- public_row; publisher <- publisher; defining_module <- origin;
+                selection_row <- selection_row; publisher <- publisher; defining_module <- origin;
                 declaration <- method; incoming_context <- incoming; selected_context <- selected
             });
             return true

@@ -20,6 +20,26 @@ export func entry_target(path:const SourceBytes in P, first:UInt64, past:UInt64)
         path[name + 6:UInt64] == 95:UInt8 && path[name + 7:UInt64] == 95:UInt8
 }
 
+export func namespace_descendant(keys:const SourceBytes in P, parent_first:UInt64, parent_past:UInt64,
+                                 target_first:UInt64, target_past:UInt64) -> bool where {const owner P} {
+    val limit <- intrinsic (len)(keys);
+    if (parent_first >= parent_past || parent_past > limit || parent_past - parent_first <= 12:UInt64 ||
+        target_first >= target_past || target_past > limit) return false;
+    val name <- parent_past - 12:UInt64;
+    if (keys[name - 1:UInt64] != 47:UInt8 || !cod_suffix(keys, name, parent_past) ||
+        keys[name] != 95:UInt8 || keys[name + 1:UInt64] != 95:UInt8 ||
+        keys[name + 2:UInt64] != 109:UInt8 || keys[name + 3:UInt64] != 111:UInt8 ||
+        keys[name + 4:UInt64] != 100:UInt8 || keys[name + 5:UInt64] != 117:UInt8 ||
+        keys[name + 6:UInt64] != 95:UInt8 || keys[name + 7:UInt64] != 95:UInt8) return false;
+    # The prefix ends at the directory separator.
+    val prefix <- name - parent_first;
+    if (prefix >= target_past - target_first) return false;
+    for (i in 0:UInt64 .. prefix) {
+        if (keys[parent_first + i] != keys[target_first + i]) return false
+    };
+    return true
+}
+
 # Both callers classify the decoded span before sizing and writing its target.
 export func module_target_length(path:const SourceBytes in P, first:UInt64, past:UInt64)
     -> UInt64 where {const owner P} {

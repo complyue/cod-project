@@ -14,6 +14,7 @@ export data VariadicProfileStop {
 export data ModuleSelectionRanges {
     exports_first:UInt64,
     exports_past:UInt64,
+    private_past:UInt64,
     defaults_first:UInt64,
     defaults_past:UInt64,
 }
@@ -38,6 +39,7 @@ export data VisitSlot =
         revision:UInt64,
         exports_first:UInt64,
         exports_past:UInt64,
+        private_past:UInt64,
         defaults_first:UInt64,
         defaults_past:UInt64,
         interfaces_first:UInt64,
@@ -47,7 +49,7 @@ export data VisitSlot =
         inherited_structural:bool,
     } |
     StructuralOnly {
-        key_first:UInt64, key_past:UInt64, revision:UInt64, exports_first:UInt64, exports_past:UInt64,
+        key_first:UInt64, key_past:UInt64, revision:UInt64, exports_first:UInt64, exports_past:UInt64, private_past:UInt64,
         defaults_first:UInt64, defaults_past:UInt64,
         interfaces_first:UInt64, interfaces_past:UInt64, stop:VariadicProfileStop,
     };
@@ -281,12 +283,13 @@ export func published_module_key(visits:const Visits in G, used:UInt64, key_used
 }
 
 func record_selection_ranges(ranges:ModuleSelectionRanges in R, export_used:UInt64, default_used:UInt64,
-    first_export:UInt64, past_export:UInt64, first_default:UInt64, past_default:UInt64)
+    first_export:UInt64, past_export:UInt64, past_private:UInt64, first_default:UInt64, past_default:UInt64)
     -> bool where {owner R} {
-    if (first_export > past_export || past_export > export_used ||
+    if (first_export > past_export || past_export > past_private || past_private > export_used ||
         first_default > past_default || past_default > default_used) return false;
     ranges.exports_first <- first_export;
     ranges.exports_past <- past_export;
+    ranges.private_past <- past_private;
     ranges.defaults_first <- first_default;
     ranges.defaults_past <- past_default;
     return true
@@ -299,17 +302,17 @@ export func checked_module_selections(
     return case visits[module - 1:UInt64] of {
         (Checked {
             val first_export <- exports_first,
-            val past_export <- exports_past,
+            val past_export <- exports_past, val past_private <- private_past,
             val first_default <- defaults_first,
             val past_default <- defaults_past,
         }) -> { record_selection_ranges(ranges, export_used, default_used,
-                                        first_export, past_export, first_default, past_default) };
+                                        first_export, past_export, past_private, first_default, past_default) };
         StructuralOnly {
-            val first_export <- exports_first, val past_export <- exports_past,
+            val first_export <- exports_first, val past_export <- exports_past, val past_private <- private_past,
             val first_default <- defaults_first, val past_default <- defaults_past,
         } -> {
             record_selection_ranges(ranges, export_used, default_used,
-                                    first_export, past_export, first_default, past_default)
+                                    first_export, past_export, past_private, first_default, past_default)
         };
         _ -> false
     }
@@ -348,7 +351,7 @@ export proc mark_checked(visits:Visits in G, id:UInt64, ranges:const ModuleSelec
     interfaces_first:UInt64, interfaces_past:UInt64, inherited:bool,
     primitive_namespace:bool, object:const VisitObject in O) -> bool
     where {owner G, const owner R, const owner O} {
-    if (id >= intrinsic (len)(visits) || ranges.exports_first > ranges.exports_past ||
+    if (id >= intrinsic (len)(visits) || ranges.exports_first > ranges.exports_past || ranges.exports_past > ranges.private_past ||
         ranges.defaults_first > ranges.defaults_past || interfaces_first > interfaces_past) return false;
     case visits[id] of {
         (Visiting { val first <- key_first, val past <- key_past, val opening <- revision, }) -> {
@@ -358,6 +361,7 @@ export proc mark_checked(visits:Visits in G, id:UInt64, ranges:const ModuleSelec
                 revision <- opening;
                 exports_first <- ranges.exports_first;
                 exports_past <- ranges.exports_past;
+                private_past <- ranges.private_past;
                 defaults_first <- ranges.defaults_first;
                 defaults_past <- ranges.defaults_past;
                 interfaces_first <- interfaces_first;
@@ -377,7 +381,7 @@ export proc mark_structural_only(visits:Visits in G, id:UInt64, ranges:const Mod
                                  interfaces_first:UInt64, interfaces_past:UInt64,
                                      stop:const VariadicProfileStop in F)
     -> bool where {owner G, const owner F, const owner R} {
-    if (id >= intrinsic (len)(visits) || ranges.exports_first > ranges.exports_past ||
+    if (id >= intrinsic (len)(visits) || ranges.exports_first > ranges.exports_past || ranges.exports_past > ranges.private_past ||
         ranges.defaults_first > ranges.defaults_past ||
         interfaces_first >= interfaces_past ||
         stop.first_byte >= stop.past_byte || stop.first.line == 0:UInt64) return false;
@@ -386,6 +390,7 @@ export proc mark_structural_only(visits:Visits in G, id:UInt64, ranges:const Mod
             visits[id] <- make StructuralOnly {
                 key_first <- first; key_past <- past; revision <- opening;
                 exports_first <- ranges.exports_first; exports_past <- ranges.exports_past;
+                private_past <- ranges.private_past;
                 defaults_first <- ranges.defaults_first; defaults_past <- ranges.defaults_past;
                 interfaces_first <- interfaces_first; interfaces_past <- interfaces_past;
                 stop <- stop

@@ -66,6 +66,7 @@ using "./ParserStorage.cod" ExprPayload {
 };
 using "./ParserStorage.cod" NameSyntax { OrdinaryName, SymbolicName };
 using "./ParserStorage.cod" ModuleSelectionMode { UseResource, ImportResource, ReexportResource };
+using "./ParserStorage.cod" module_tail;
 using "./ParserStorage.cod" SelectionSyntax { SelectionReady, InvalidSelection, OtherSelectionSyntax };
 using "./ParserStorage.cod" TextLiteralSyntax { NotTextLiteral, NulFreeLiteral, InteriorNulLiteral };
 using "./ParserStorage.cod" text_literal_syntax;
@@ -3763,6 +3764,9 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
             publication_signature <- (scalar_loans == 2:UInt64 && result_kind == builtin_bool() && reads_record &&
                 readonly_bytes && readonly_arrays > 1:UInt64 && writable_records == 0:UInt64 &&
                 writable_arrays == 3:UInt64 && writable_record_arrays != 0:UInt64) ||
+                (scalar_loans == 1:UInt64 && result_kind == builtin_bool() && reads_record && value_parameters &&
+                readonly_arrays == 4:UInt64 && writable_records == 0:UInt64 && writable_arrays == 3:UInt64 &&
+                writable_record_arrays == 1:UInt64 && writable_sum_array) ||
                 (scalar_loans == 1:UInt64 && result_kind == builtin_bool() && reads_record && readonly_arrays > 1:UInt64 &&
                 ((writable_records == 1:UInt64 && (writable_arrays == 0:UInt64 ||
                   (readonly_bytes && writable_arrays == 1:UInt64 && writable_sum_array))) ||
@@ -8276,6 +8280,60 @@ export func publish_module_exports(source:const SourceBytes in S, nodes:const Ex
     };
     count <- next;
     return true;
+}
+
+# The module-list cursor excludes locals, implicit candidates and bulk selections.
+export func publish_namespace_bindings(source_size:UInt64, nodes:const ExprNodes in N,
+    names:const NameBindings in B, selected:const SelectedExports in E, facts:const AggregateFacts in F,
+    publication:const ModulePublication in P, used:UInt64, revision:UInt64, exports:ModuleExports in X,
+    spellings:StagedExportNames in X, uses:StagedExportUses in X, count:UInt64 in C)
+    -> bool where {const owner N, const owner B, const owner E, const owner F, const owner P, owner X, owner C} {
+    if (publication.module_identity == 1:UInt64) return true;
+    ref item = make UInt64 { no_node() };
+    if (used == 0:UInt64 || !module_tail(nodes, revision, used, used - 1:UInt64, item)) return false;
+    ref item_sites = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref selection = make ModuleSelectionSites {
+        path <- no_node(); resource <- no_node(); local <- no_node(); members <- no_node();
+        symbolic <- false; mode <- UseResource; nature <- OrdinaryResource
+    };
+    val next <- count;
+    val name <- no_node();
+    val form <- no_node();
+    val first <- 0:UInt64;
+    val past <- 0:UInt64;
+    for (unused in 0:UInt64 .. used) {
+        if (item == no_node()) {
+            count <- next;
+            return true
+        };
+        if (inspect_sequence_entry(nodes, revision, used, item, item_sites) != ModuleSequence) return false;
+        form <- item_sites.item;
+        if (!module_item_publication(nodes, used, item)) {
+            name <- if (inspect_module_selection(nodes, revision, used, form, selection) == SelectionReady &&
+                        (selection.mode == UseResource || selection.mode == ImportResource)) {
+                (selection.local)
+            } else { definition_name(nodes, revision, used, form) };
+            if (name < used && names[name].declaration == form) {
+                if (next >= intrinsic (len)(exports)) return false;
+                if (publish_declaration(nodes, names, selected, facts, publication, name, exports, next, used, revision)) {
+                    first <- syntax_first(nodes, used, name) +
+                        if (name_syntax(nodes, used, name) == SymbolicName) { 1:UInt64 } else { 0:UInt64 };
+                    past <- syntax_past(nodes, used, name);
+                    if (first >= past || past > source_size) return false;
+                    exports[next:ExportRow].publishing_module <- publication.module_identity;
+                    exports[next:ExportRow].module_first <- 0:UInt64;
+                    exports[next:ExportRow].module_past <- 0:UInt64;
+                    exports[next:ExportRow].name_first <- first;
+                    exports[next:ExportRow].name_past <- past;
+                    remember_source_export_name(spellings, next, first, past);
+                    uses[next] <- selected[form:AstRow].checked_resource;
+                    (next <- next + 1:UInt64):void
+                }
+            }
+        };
+        (item <- item_sites.previous):void
+    };
+    return false
 }
 
 func remember_source_export_name(spellings:StagedExportNames in R, at:UInt64, first:UInt64, past:UInt64)
