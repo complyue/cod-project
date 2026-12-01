@@ -1,3 +1,4 @@
+using "./ModuleExportStorage.cod" ExportRow;
 using "./NativeProviderLayout.cod" { ProviderLayout, ProviderLayoutException };
 using "./providers/ProviderTargetLayout.cod" { ABITypeLayouts, ABITypeLayout, host_layout_entries, host_record_alignment, measure_provider_types };
 using "./ObjectRecordLayouts.cod" first_c_storage_operation;
@@ -289,7 +290,7 @@ proc reserve_exports(ref var rows:ModuleExports in G, used:UInt64, required:UInt
         identity <- 0:UInt64; kind <- 0:UInt8; checked <- 0:UInt8; publishing_module <- 0:UInt64; origin_module <- 0:UInt64;
         owner_module <- 0:UInt64; owner_identity <- 0:UInt64; shape <- 0:UInt8;
     }) in G;
-    for (i in 0:UInt64 .. used) { next[i] <- rows[i]; };
+    for (i in 0:UInt64 .. used) { next[i:ExportRow] <- rows[i:ExportRow]; };
     rows = next;
     return;
 }
@@ -399,16 +400,16 @@ func measure_publication(source:const SourceBytes in S, exports:const ModuleExpo
     val spelling_bytes <- 0:UInt64;
     val remaining_members <- 0:UInt64;
     for (i in 0:UInt64 .. export_count) {
-        if (exports[i].publishing_module != module) return false;
+        if (exports[i:ExportRow].publishing_module != module) return false;
         case names[i] of {
             SourceSpelling { val range <- span, } -> {
-                if (range.first != exports[i].name_first || range.past != exports[i].name_past ||
+                if (range.first != exports[i:ExportRow].name_first || range.past != exports[i:ExportRow].name_past ||
                     range.first >= range.past) return false;
                 spelling_bytes <- add_span(spelling_bytes, range.first, range.past, limit);
                 if (spelling_bytes == no_node()) return false
             };
             GraphSpelling { val range <- span, } -> {
-                if (range.first != exports[i].name_first || range.past != exports[i].name_past ||
+                if (range.first != exports[i:ExportRow].name_first || range.past != exports[i:ExportRow].name_past ||
                     range.first >= range.past || range.past > graph_used) return false
             };
             _ -> { return false }
@@ -579,12 +580,12 @@ func copy_publication(source:const SourceBytes in S, exports:const ModuleExports
     val start <- spelling_first;
     val past <- spelling_first;
     for (i in 0:UInt64 .. export_count) {
-        published[export_first + i] <- exports[i];
+        published[(export_first + i):ExportRow] <- exports[i:ExportRow];
         case names[i] of {
             SourceSpelling { val range <- span, } -> {
                 past <- copy_span(source, range.first, range.past, spellings, start);
-                published[export_first + i].name_first <- start;
-                published[export_first + i].name_past <- past;
+                published[(export_first + i):ExportRow].name_first <- start;
+                published[(export_first + i):ExportRow].name_past <- past;
                 (start <- past):void
             };
             _ -> {}
@@ -1168,8 +1169,8 @@ proc report_symbol_binder(source:const SourceBytes in S, lines:const SourceLines
                     identity, intrinsic (len)(catalog));
                 if (builtin_row == no_node()) return ScratchFailed;
                 return report_symbol_rejection(source, lines, diagnostic, stage, code, first, past,
-                    keys, key_first, key_past, catalog, builtins[builtin_row].module_first, builtins[builtin_row].module_past,
-                    catalog, builtins[builtin_row].name_first, builtins[builtin_row].name_past, run)
+                    keys, key_first, key_past, catalog, builtins[builtin_row:ExportRow].module_first, builtins[builtin_row:ExportRow].module_past,
+                    catalog, builtins[builtin_row:ExportRow].name_first, builtins[builtin_row:ExportRow].name_past, run)
             };
             ref ranges = make ModuleSelectionRanges {
                 exports_first <- 0:UInt64; exports_past <- 0:UInt64; defaults_first <- 0:UInt64; defaults_past <- 0:UInt64
@@ -1182,7 +1183,7 @@ proc report_symbol_binder(source:const SourceBytes in S, lines:const SourceLines
             if (defining_row == no_node()) return ScratchFailed;
             return report_symbol_rejection(source, lines, diagnostic, stage, code, first, past,
                 keys, key_first, key_past, keys, key.first, key.past,
-                spellings, published[defining_row].name_first, published[defining_row].name_past, run)
+                spellings, published[defining_row:ExportRow].name_first, published[defining_row:ExportRow].name_past, run)
         }};
         _ -> ScratchFailed
     }

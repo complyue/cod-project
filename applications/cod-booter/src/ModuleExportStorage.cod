@@ -18,7 +18,8 @@ export data "C" ModuleExport {
     owner_identity:UInt64,
     shape:UInt8,
 }
-export array ModuleExports[UInt64]:ModuleExport;
+export type ExportRow =: UInt64
+export array ModuleExports[ExportRow]:ModuleExport;
 
 export data DefaultMemberRange {
     first_ordinal:UInt64,

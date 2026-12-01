@@ -45,6 +45,7 @@ using "./NativeDeclarations.cod" {
         ObjectTextRelay, CheckedObjectTextRelay, BoundReferenceSymbol }
 };
 using "./OperandChecking.cod" { OperandFacts, scalar_bool, ScopedTextOutcomes };
+using "./OperandChecking.cod" { scalar_representation, IntegerConversion { NoIntegerCheck } };
 using "./CompletionChecking.cod" { CompletionSites, can_continue };
 using "./ModuleExportStorage.cod" {
     enum_type, ModuleInterfaces, ScopedRoutineExits, ScopedRoutineExit, ScopedRoutineContracts,
@@ -620,7 +621,10 @@ func checked_function_operation(nodes:const ExprNodes in N, names:const NameBind
                 (facts[at].allocation_owner == no_node() &&
                 ((at < intrinsic (len)(cases) && (case cases[at] of { BitsConstruction -> true; _ -> false })) ||
                  completed_lexical_bits_target(facts, at, names[at].scope)));
-            CheckedTypeAssertion -> facts[at].constant_value != 0:UInt8 || facts[at].kind == declared_scalar(enum_type());
+            CheckedTypeAssertion -> facts[at].constant_value != 0:UInt8 ||
+                facts[at].kind == declared_scalar(enum_type()) || facts[at].kind == never_result() ||
+                (facts[at].reception == independent_value() && facts[at].integer_conversion == NoIntegerCheck &&
+                 checked_unsigned_arithmetic_kind(scalar_representation(facts, at)));
             BracedInitializer -> true;
             ReserveStorage -> true;
             InitializerTransfer -> names[at].kind == 0:UInt8;

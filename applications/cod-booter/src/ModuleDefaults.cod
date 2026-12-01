@@ -1,3 +1,4 @@
+using "./ModuleExportStorage.cod" ExportRow;
 using "./SourceStorage.cod" SourceBytes;
 using "./ModuleExportStorage.cod" {
     ModuleExports, ModuleInterfaces, DefaultMemberRange, DefaultExportRef, DefaultExportRefs, find_interface, enum_type
@@ -80,7 +81,7 @@ func default_public_row(
     val past <- syntax_past(nodes, used, name);
     if (first >= past || past > intrinsic (len)(source)) return no_node();
     for (row in first_row .. past_row) {
-        if (exports[row].kind != 0:UInt8 && exports[row].publishing_module == module &&
+        if (exports[row:ExportRow].kind != 0:UInt8 && exports[row:ExportRow].publishing_module == module &&
             selected_spelling_matches(names[row], source, catalog, graph, graph_used,
                                       source, first, past))
             return row
@@ -246,16 +247,16 @@ export func stage_module_defaults(
                     return WrongDefaultKind:DefaultPublicationStatus
                 };
                 if (mark.members != no_node()) {
-                    if (exports[row].kind != enum_export()) {
+                    if (exports[row:ExportRow].kind != enum_export()) {
                         problem <- mark.members;
                         return WrongDefaultKind:DefaultPublicationStatus
                     };
-                    if (exports[row].origin_module == module) {
-                        head <- find_interface(local_interfaces, local_count, module, exports[row].identity);
+                    if (exports[row:ExportRow].origin_module == module) {
+                        head <- find_interface(local_interfaces, local_count, module, exports[row:ExportRow].identity);
                         nested <- stage_enum_defaults(source, nodes, used, revision, mark.members, source,
                             intrinsic (len)(source), local_interfaces, local_count, head, row, defaults, count, next, problem)
                     } else {
-                        head <- find_interface(published, published_count, exports[row].origin_module, exports[row].identity);
+                        head <- find_interface(published, published_count, exports[row:ExportRow].origin_module, exports[row:ExportRow].identity);
                         nested <- stage_enum_defaults(source, nodes, used, revision, mark.members, graph,
                             graph_used, published, published_count, head, row, defaults, count, next, problem)
                     };
@@ -281,7 +282,7 @@ export func stage_module_defaults(
                 problem <- at;
                 return UnknownDefaultName:DefaultPublicationStatus
             };
-            kind <- if (exports[row].kind == symbol_export()) {
+            kind <- if (exports[row:ExportRow].kind == symbol_export()) {
                 if (matches_export_nature(exports, row, VariableResource)) { VariableResource }
                 else { ProcedureResource }
             } else { OrdinaryResource };
@@ -327,7 +328,7 @@ export func copy_module_defaults(
     val row <- no_node();
     for (offset in 0:UInt64 .. count) {
         row <- staged[offset].local_row;
-        if (row >= export_past - export_first || staged_exports[row].publishing_module != module ||
+        if (row >= export_past - export_first || staged_exports[row:ExportRow].publishing_module != module ||
             !matches_export_nature(staged_exports, row, staged[offset].nature)) return false;
         defaults[first + offset].public_row <- export_first + row;
         defaults[first + offset].nature <- staged[offset].nature;

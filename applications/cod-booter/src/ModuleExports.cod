@@ -1,3 +1,4 @@
+using "./ModuleExportStorage.cod" ExportRow;
 using "./ParserStorage.cod" {
     ResourceNature, ResourceNature { OrdinaryResource, VariableResource, ProcedureResource },
 };
@@ -269,7 +270,7 @@ export func text_slice_export() -> UInt8 { return 17:UInt8; }
 func first_source_export_kind() -> UInt8 { return 128:UInt8; }
 func valid_builtin_catalog(exports:const ModuleExports in B) -> bool where {const owner B} {
     for (at in 0:UInt64 .. intrinsic (len)(exports)) {
-        if (exports[at].kind == 0:UInt8 || exports[at].kind >= first_source_export_kind())
+        if (exports[at:ExportRow].kind == 0:UInt8 || exports[at:ExportRow].kind >= first_source_export_kind())
             return false
     };
     return true
@@ -303,16 +304,16 @@ export func print_export_identity() -> UInt64 { return 0:UInt64; }
 
 func export_nature(exports:const ModuleExports in E, row:UInt64, nature:ResourceNature in R)
     -> bool where {const owner E, owner R} {
-    if (row >= intrinsic (len)(exports) || exports[row].kind == 0:UInt8) return false;
-    if (exports[row].kind != symbol_export()) {
+    if (row >= intrinsic (len)(exports) || exports[row:ExportRow].kind == 0:UInt8) return false;
+    if (exports[row:ExportRow].kind != symbol_export()) {
         nature <- OrdinaryResource;
         return true
     };
-    if (exports[row].origin_module == 0:UInt64 && exports[row].identity == print_export_identity()) {
+    if (exports[row:ExportRow].origin_module == 0:UInt64 && exports[row:ExportRow].identity == print_export_identity()) {
         nature <- ProcedureResource;
         return true
     };
-    val shape <- exports[row].shape;
+    val shape <- exports[row:ExportRow].shape;
     if (shape != 1:UInt8 && (shape < 3:UInt8 || shape > 6:UInt8)) return false;
     nature <- VariableResource;
     return true
@@ -367,8 +368,8 @@ func valid_graph_public_row(
     exports:const ModuleExports in G, first:UInt64, past:UInt64, row:UInt64, module:UInt64, spelling_used:UInt64)
     -> bool where {const owner G} {
     return row >= first && row < past && row < intrinsic (len)(exports) &&
-        exports[row].publishing_module == module && exports[row].kind != 0:UInt8 &&
-        exports[row].name_first < exports[row].name_past && exports[row].name_past <= spelling_used
+        exports[row:ExportRow].publishing_module == module && exports[row:ExportRow].kind != 0:UInt8 &&
+        exports[row:ExportRow].name_first < exports[row:ExportRow].name_past && exports[row:ExportRow].name_past <= spelling_used
 }
 
 func selected_bulk_row(defaults:const DefaultExportRefs in G, view:PublicView, at:UInt64)
@@ -413,12 +414,12 @@ func stage_selection(
         revision <- revision; site <- site; mode <- mode; nature <- nature;
         members <- members; local <- local; published <- published;
         default_member_first <- member_first; default_member_past <- member_past;
-        public_row <- if (exports[row].publishing_module == 0:UInt64) { no_node() } else { row };
-        export_kind <- exports[row].kind; checked <- exports[row].checked;
-        publishing_module <- exports[row].publishing_module;
-        defining_module <- exports[row].origin_module;
-        identity <- exports[row].identity; owner_module <- exports[row].owner_module;
-        owner_identity <- exports[row].owner_identity; shape <- exports[row].shape
+        public_row <- if (exports[row:ExportRow].publishing_module == 0:UInt64) { no_node() } else { row };
+        export_kind <- exports[row:ExportRow].kind; checked <- exports[row:ExportRow].checked;
+        publishing_module <- exports[row:ExportRow].publishing_module;
+        defining_module <- exports[row:ExportRow].origin_module;
+        identity <- exports[row:ExportRow].identity; owner_module <- exports[row:ExportRow].owner_module;
+        owner_identity <- exports[row:ExportRow].owner_identity; shape <- exports[row:ExportRow].shape
     };
     return
 }
@@ -428,7 +429,7 @@ func stage_graph_selection(
     revision:UInt64, site:UInt64, member_first:UInt64, member_past:UInt64, selected:CheckedSelections in F, at:UInt64)
     -> void where {const owner G, owner F} {
     ref spelling = make GraphSpelling { span <- make SourceSpan {
-        first <- exports[row].name_first; past <- exports[row].name_past
+        first <- exports[row:ExportRow].name_first; past <- exports[row:ExportRow].name_past
     } };
     stage_selection(exports, row, mode, nature,
                     revision, site, no_node(), member_first, member_past, spelling, spelling,
@@ -456,7 +457,7 @@ export func append_bulk_selections(
     val member_past <- 0:UInt64;
     for (ordinal in first .. first + (past - used)) {
         row <- selected_bulk_row(defaults, view, ordinal);
-        diagnostic <- selection_profile(mode, exports[row].kind, exports[row].shape,
+        diagnostic <- selection_profile(mode, exports[row:ExportRow].kind, exports[row:ExportRow].shape,
                                         no_node(), declarations_only);
         if (diagnostic != 0:UInt8) return diagnostic;
         if (!export_nature(exports, row, nature)) return wrong_export_kind();
@@ -464,7 +465,7 @@ export func append_bulk_selections(
             member_first <- defaults[ordinal].members.first_ordinal;
             member_past <- defaults[ordinal].members.past_ordinal;
             if ((member_first != 0:UInt64 || member_past != 0:UInt64) &&
-                (member_first >= member_past || exports[row].kind != enum_export() ||
+                (member_first >= member_past || exports[row:ExportRow].kind != enum_export() ||
                  defaults[ordinal].members.first_byte >= defaults[ordinal].members.past_byte))
                 return invalid_member_selection()
         };
@@ -565,17 +566,17 @@ func resolve_selection_row(
     val diagnostic <- if (dependency == 0:UInt64) { unproved_module_exports() } else { missing_module_export() };
     val profile <- 0:UInt8;
     for (at in export_first .. export_past) {
-        if (exports[at].kind != 0:UInt8 && exports[at].publishing_module == dependency &&
-            exports[at].name_first <= exports[at].name_past && exports[at].name_past <= spelling_size &&
+        if (exports[at:ExportRow].kind != 0:UInt8 && exports[at:ExportRow].publishing_module == dependency &&
+            exports[at:ExportRow].name_first <= exports[at:ExportRow].name_past && exports[at:ExportRow].name_past <= spelling_size &&
             (dependency != 0:UInt64 ||
-             (exports[at].module_first <= exports[at].module_past && exports[at].module_past <= spelling_size &&
-              same_module_path(source, path_first, path_past, spellings, exports[at].module_first, exports[at].module_past)))) {
-            if (same_bytes(source, name_first, name_past, spellings, exports[at].name_first, exports[at].name_past)) {
-                if (syntax.symbolic == (exports[at].kind == symbol_export())) {
+             (exports[at:ExportRow].module_first <= exports[at:ExportRow].module_past && exports[at:ExportRow].module_past <= spelling_size &&
+              same_module_path(source, path_first, path_past, spellings, exports[at:ExportRow].module_first, exports[at:ExportRow].module_past)))) {
+            if (same_bytes(source, name_first, name_past, spellings, exports[at:ExportRow].name_first, exports[at:ExportRow].name_past)) {
+                if (syntax.symbolic == (exports[at:ExportRow].kind == symbol_export())) {
                     if (syntax.nature != OrdinaryResource &&
                         !matches_export_nature(exports, at, syntax.nature)) return wrong_export_kind();
                     profile <- selection_profile(
-                        syntax.mode, exports[at].kind, exports[at].shape, syntax.members,
+                        syntax.mode, exports[at:ExportRow].kind, exports[at:ExportRow].shape, syntax.members,
                         declarations_only);
                     if (profile != 0:UInt8) return profile;
                     row <- at;
@@ -618,13 +619,13 @@ export func append_named_selection(
     # Installation and extension have their own checks.
     if (dependency == 0:UInt64) {
         ref catalog_name = make CatalogSpelling { span <- make SourceSpan {
-            first <- exports[row].name_first; past <- exports[row].name_past
+            first <- exports[row:ExportRow].name_first; past <- exports[row:ExportRow].name_past
         } };
         stage_selection(exports, row, syntax.mode, nature, revision, site,
                         syntax.members, 0:UInt64, 0:UInt64, local, catalog_name, selected, next)
     } else {
         ref graph_name = make GraphSpelling { span <- make SourceSpan {
-            first <- exports[row].name_first; past <- exports[row].name_past
+            first <- exports[row:ExportRow].name_first; past <- exports[row:ExportRow].name_past
         } };
         stage_selection(exports, row, syntax.mode, nature, revision, site,
                         syntax.members, 0:UInt64, 0:UInt64, local, graph_name, selected, next)
@@ -778,10 +779,10 @@ export func defining_symbol_row(exports:const ModuleExports in E, first:UInt64, 
         identity == no_node()) return no_node();
     val selected <- no_node();
     for (at in first .. past) {
-        if (exports[at].kind == symbol_export() && exports[at].publishing_module == module &&
-            exports[at].origin_module == module && exports[at].identity == identity) {
-            if (selected != no_node() || exports[at].name_first >= exports[at].name_past ||
-                exports[at].name_past > spelling_used) return no_node();
+        if (exports[at:ExportRow].kind == symbol_export() && exports[at:ExportRow].publishing_module == module &&
+            exports[at:ExportRow].origin_module == module && exports[at:ExportRow].identity == identity) {
+            if (selected != no_node() || exports[at:ExportRow].name_first >= exports[at:ExportRow].name_past ||
+                exports[at:ExportRow].name_past > spelling_used) return no_node();
             (selected <- at):void
         }
     };
@@ -862,7 +863,7 @@ export func project_public_import(selections:const CheckedSelections in F, used:
             return case local of {
                 GraphSpelling { val span <- span, } -> {
                     if (span.first >= span.past || span.past > graph_used) return false;
-                    output[output_row] <- make ModuleExport {
+                    output[output_row:ExportRow] <- make ModuleExport {
                         module_first <- 0:UInt64; module_past <- 0:UInt64;
                         name_first <- span.first; name_past <- span.past;
                         identity <- identity; kind <- kind; checked <- checked;

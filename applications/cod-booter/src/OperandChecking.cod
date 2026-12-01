@@ -1,3 +1,4 @@
+using "./ModuleExportStorage.cod" ExportRow;
 using "./ParserStorage.cod" HandleBindingSyntax { OwnHandleBinding, BorrowHandleBinding };
 using "./GenericBodyChecking.cod" {
     complete_generic_field_body, plan_generic_field_body, GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
@@ -17,6 +18,7 @@ using "./NameResolution.cod" { named_region_schema, owned_region_binding, unsupp
 using "./NameResolution.cod" { brand_type, numeric_brand_type, opaque_brand_type };
 using "./NativeDeclarations.cod" {
     checked_source_array_call, published_sum_array, prepared_text_writer, prepared_formatting_method, independent_formal_type,
+    ArrayIndexDomain, read_published_array_index,
 };
 using "./NameResolution.cod" direct_source_using;
 using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter, ProductWriter, AggregateWriter, ParserWriter, ArrayInspector, WorkspaceWriter };
@@ -3820,9 +3822,9 @@ func valid_imported_failure(contracts:const ModuleInterfaces in I, published:UIn
     if (declaration == no_node() || checked > 1:UInt8) return false;
     if (module == 0:UInt64) {
         for (row in 0:UInt64 .. intrinsic (len)(catalog)) {
-            if (catalog[row].origin_module == 0:UInt64 && catalog[row].kind == exception_type_export()
+            if (catalog[row:ExportRow].origin_module == 0:UInt64 && catalog[row:ExportRow].kind == exception_type_export()
                 &&
-                catalog[row].identity == declaration && catalog[row].checked == checked) return true
+                catalog[row:ExportRow].identity == declaration && catalog[row:ExportRow].checked == checked) return true
         };
         return false
     };
@@ -4295,10 +4297,17 @@ func published_workspace_array(contracts:const ModuleInterfaces in I, published:
     val module <- contracts[row].type_module;
     val identity <- contracts[row].type_identity;
     val head <- find_interface(contracts, published, module, identity);
-    if (head >= published || contracts[head].interface_kind != array_type() ||
-        contracts[head].entry_count != 0:UInt64 || contracts[head].array_index_kind != builtin_u64()) return false;
+    ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
+    if (!read_published_array_index(contracts, published, head, index)) return false;
     val element <- contracts[head].element_kind;
     if (element == builtin_u8() || element == builtin_u64() || element == builtin_bool()) return true;
+    if (index.identity != no_node()) {
+        val branded_storage <- checked_aggregate_storage(contracts, published,
+            contracts[head].type_module, contracts[head].type_identity, element);
+        return if (element == record_type()) {
+            branded_storage == CoDBitsAggregate || branded_storage == CLayoutBitsRecord
+        } else { element == sum_type() && branded_storage == CoDBitsAggregate }
+    };
     val storage <- published_record_array_storage(contracts, published, module, identity);
     return storage == CLayoutBitsRecord || storage == CoDBitsAggregate ||
         published_sum_array(contracts, published, module, identity) ||
@@ -4638,10 +4647,10 @@ export func mark_literal_source_bodies(views:const SuppliedViews in V, exports:c
     val kind <- 0:UInt8;
     val header <- no_node();
     for (row in 0:UInt64 .. export_count) {
-        if (exports[row].publishing_module == module && exports[row].origin_module == module &&
-            exports[row].kind == callable_export() && exports[row].shape == ordinary_callable_shape() &&
-            exports[row].checked == 0:UInt8) {
-            definition <- exports[row].identity;
+        if (exports[row:ExportRow].publishing_module == module && exports[row:ExportRow].origin_module == module &&
+            exports[row:ExportRow].kind == callable_export() && exports[row:ExportRow].shape == ordinary_callable_shape() &&
+            exports[row:ExportRow].checked == 0:UInt8) {
+            definition <- exports[row:ExportRow].identity;
             if (definition >= used) return false;
             kind <- completed_niladic_source_kind(views, definition);
             if (kind != 0:UInt8) {
@@ -5492,15 +5501,15 @@ export func first_declared_failure(nodes:const ExprNodes in N, used:UInt64,
 
 func ordinary_callable_export(exports:const ModuleExports in E, row:UInt64, module_id:UInt64,
     definition:UInt64) -> bool where {const owner E} {
-    return exports[row].origin_module == module_id && exports[row].identity == definition &&
-        exports[row].kind == callable_export() && exports[row].shape == ordinary_callable_shape()
+    return exports[row:ExportRow].origin_module == module_id && exports[row:ExportRow].identity == definition &&
+        exports[row:ExportRow].kind == callable_export() && exports[row:ExportRow].shape == ordinary_callable_shape()
 }
 
 func publishes_ordinary_call(exports:const ModuleExports in E, count:UInt64, module_id:UInt64,
     definition:UInt64, needs_declared_failure:bool) -> bool where {const owner E} {
     for (row in 0:UInt64 .. count) {
         if (ordinary_callable_export(exports, row, module_id, definition) &&
-            (!needs_declared_failure || exports[row].checked != 0:UInt8)) return true
+            (!needs_declared_failure || exports[row:ExportRow].checked != 0:UInt8)) return true
     };
     return false
 }
@@ -5684,7 +5693,7 @@ export func append_array_slot_interfaces(nodes:const ExprNodes in N, names:const
                         contracts[count].array_slot_checked <- true;
                         for (row in 0:UInt64 .. export_count) {
                             if (ordinary_callable_export(exports, row, module, definition)) {
-                                (exports[row].shape <- array_slot_callable_shape()):void
+                                (exports[row:ExportRow].shape <- array_slot_callable_shape()):void
                             }
                         };
                         (count <- past):void
@@ -5718,7 +5727,7 @@ func exported_c_record_formal(nodes:const ExprNodes in N, links:const NameWork i
     val definition <- no_node();
     val restricted <- no_node();
     for (row in 0:UInt64 .. count) {
-        definition <- exports[row].identity;
+        definition <- exports[row:ExportRow].identity;
         if (definition < used && ordinary_callable_export(exports, row, module, definition) &&
             callable_formals(nodes, revision, used, definition, formal)) {
             restricted <- first_c_record_formal(links, facts, formal, used);
@@ -9212,13 +9221,21 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             };
             StoredArrayField {
                 val receiver <-, val owner_site <-, val record <-, val array_module <-, val array_identity <-,
-                val element <-, val target_readonly <-, val formal_owner <-,
+                val element <-, val index <-, val c_record <-, val target_readonly <-, val formal_owner <-,
             } -> {
                 if (receiver >= at) return unsupported_product_layout();
                 if (facts[receiver].kind == never_result()) { copy_fact(facts, at, receiver); return 0:UInt8 };
                 if (!checked_stored_reference(facts, receiver, owner_site, record)) return unproved_owner();
                 set_fact(facts, at, source_array_loan(), borrowed_ref(), facts[receiver].owner, array_identity, 0:UInt8);
                 facts[at].identity_module <- array_module;
+                facts[at].array_index_module <- index.defining_module;
+                facts[at].array_index_identity <- index.identity;
+                facts[at].array_index_backing <- index.backing;
+                facts[at].c_record_storage <- !source_only && c_record;
+                if (element.kind == sum_type() || facts[at].c_record_storage) {
+                    facts[at].array_element_module <- element.defining_module;
+                    (facts[at].array_element_identity <- element.identity):void
+                };
                 if (element.kind == builtin_u8() || element.kind == builtin_u64() || element.kind == builtin_bool()) {
                     (facts[at].array_scalar <- declared_scalar(element.kind)):void
                 };

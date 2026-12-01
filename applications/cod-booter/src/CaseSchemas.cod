@@ -1,10 +1,12 @@
 using "./NativeDeclarations.cod" {
     SuppliedViews, prepared_writable_product_formal, describe_byte_array, ArraySlotType, branded_aggregate_array_formal,
     published_array_field_header, published_array_field_record, declared_c_layout,
+    ArrayIndexDomain, read_published_array_index,
     SuppliedView { PreparedArrayConstruction, ArraySlotFormal, IndexedArrayDestination, IndexedArraySource, ObjectScalarIndex,
         ImportedWorkspaceSumWriterCandidate }, ArraySlotElement { ProductArrayElement, SumArrayElement },
     unsupported_owning_region_result
 };
+using "./NameResolution.cod" numeric_brand_type;
 using "./SourceStorage.cod" SourceBytes;
 using "./SourceAccess.cod" same_bytes;
 using "./ParserStorage.cod" {
@@ -64,7 +66,8 @@ export data ConstructorCaseFact =
     ArrayFieldRecordFormal { definition:UInt64, owner_site:UInt64, value_type:DeclaredType, readonly:bool, } |
     StoredArrayField {
         receiver:UInt64, owner_site:UInt64, field:UInt64, record:DeclaredType, array_module:UInt64, array_identity:UInt64,
-        element:DeclaredType, fixed:bool, target_readonly:bool, readonly_receiver:bool, formal_owner:bool,
+        element:DeclaredType, index:ArrayIndexDomain, c_record:bool,
+        fixed:bool, target_readonly:bool, readonly_receiver:bool, formal_owner:bool,
     } |
     WritableLocalProductFormal { definition:UInt64, owner_site:UInt64, value_type:DeclaredType, } |
     WritableFieldUse {} |
@@ -341,24 +344,37 @@ data StoredReferenceType {
     element_kind:UInt8,
     element_module:UInt64,
     element_identity:UInt64,
+    index:ArrayIndexDomain,
+    c_record:bool,
     fixed:bool,
     readonly:bool,
 }
 
-func read_published_array_field(interfaces:const ModuleInterfaces in I, published:UInt64,
-    field:UInt64, array:StoredReferenceType in R) -> bool where {const owner I, owner R} {
-    val header <- published_array_field_header(interfaces, published, field);
-    if (header == no_node()) return false;
+func remember_published_array(interfaces:const ModuleInterfaces in I, published:UInt64, header:UInt64,
+    readonly:bool, array:StoredReferenceType in R) -> void
+    where {const owner I, owner R} {
     array.target_kind <- array_type();
-    array.target_module <- interfaces[field].type_module;
-    array.target_identity <- interfaces[field].type_identity;
+    array.target_module <- interfaces[header].defining_module;
+    array.target_identity <- interfaces[header].declaration;
     array.element_kind <- interfaces[header].element_kind;
     array.element_module <- interfaces[header].type_module;
     array.element_identity <- interfaces[header].type_identity;
+    val record <- if (array.element_kind == record_type()) {
+        find_interface(interfaces, published, array.element_module, array.element_identity)
+    } else { no_node() };
+    array.c_record <- record != no_node() && interfaces[record].declared_c &&
+        interfaces[record].aggregate_storage == CLayoutBitsRecord;
+    array.fixed <- true;
+    (array.readonly <- readonly):void
+}
+
+func read_published_array_field(interfaces:const ModuleInterfaces in I, published:UInt64,
+    field:UInt64, array:StoredReferenceType in R) -> bool where {const owner I, owner R} {
+    val header <- published_array_field_header(interfaces, published, field, array.index);
+    if (header == no_node()) return false;
     # Published rows expose a ready target. Slot writes need a separate
     # writable-slot contract, which this view does not supply.
-    array.fixed <- true;
-    (array.readonly <- interfaces[field].target_readonly != 0:UInt8):void;
+    remember_published_array(interfaces, published, header, interfaces[field].target_readonly != 0:UInt8, array);
     return true
 }
 
@@ -375,6 +391,24 @@ func read_local_reference_field(nodes:const ExprNodes in N, names:const NameBind
         binding.owner_name != no_node() || binding.target_type >= used) return false;
     val marker <- binding.target_type;
     val fixed <- formal_binding_is_fixed(nodes, revision, used, field);
+    val module <- type_module(names, selected, marker, 0:UInt64);
+    val identity <- type_identity(names, selected, marker);
+    if (fixed && module != 0:UInt64) {
+        val head <- find_interface(interfaces, published, module, identity);
+        if (head < published && interfaces[head].array_index_kind == numeric_brand_type() &&
+            read_published_array_index(interfaces, published, head, array.index)) {
+            val kind <- interfaces[head].element_kind;
+            if (kind != builtin_u8() && kind != builtin_u64() && kind != builtin_bool()) {
+                val element_module <- interfaces[head].type_module;
+                val element_identity <- interfaces[head].type_identity;
+                val storage <- checked_aggregate_storage(interfaces, published, element_module, element_identity, kind);
+                if (storage != CoDBitsAggregate && !(kind == record_type() && storage == CLayoutBitsRecord))
+                    return false
+            }
+            remember_published_array(interfaces, published, head, binding.readonly, array);
+            return true
+        };
+    };
     ref bytes = make ArraySlotType {
         owner_site <- no_node(); type_module <- 0:UInt64; type_identity <- no_node(); element_module <- 0:UInt64; element_identity <- no_node()
     };
@@ -407,11 +441,16 @@ func read_local_reference_field(nodes:const ExprNodes in N, names:const NameBind
         }
     };
     array.target_kind <- array_type();
-    array.target_module <- type_module(names, selected, marker, 0:UInt64);
-    array.target_identity <- type_identity(names, selected, marker);
+    array.target_module <- module;
+    array.target_identity <- identity;
     array.element_kind <- element.kind;
     array.element_module <- element.defining_module;
     array.element_identity <- element.identity;
+    array.index.defining_module <- 0:UInt64;
+    array.index.identity <- no_node();
+    array.index.backing <- 0:UInt8;
+    array.c_record <- element.kind == record_type() &&
+        declared_c_layout(aggregate, interfaces, published, element.defining_module, element.identity);
     array.fixed <- fixed;
     (array.readonly <- binding.readonly):void;
     return true
@@ -442,6 +481,8 @@ func local_reference_field_record(nodes:const ExprNodes in N, names:const NameBi
     ref array = make StoredReferenceType {
         target_kind <- 0:UInt8; target_module <- 0:UInt64; target_identity <- no_node();
         element_kind <- 0:UInt8; element_module <- 0:UInt64; element_identity <- no_node();
+        index <- make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
+        c_record <- false;
         fixed <- false; readonly <- false
     };
     ref field_type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
@@ -1498,6 +1539,8 @@ func remember_stored_reference_field(facts:ConstructorCaseFacts in F, site:UInt6
         element <- make DeclaredType {
             kind <- array.element_kind; defining_module <- array.element_module; identity <- array.element_identity
         };
+        index <- array.index;
+        c_record <- array.c_record;
         fixed <- array.fixed; target_readonly <- array.readonly;
         readonly_receiver <- readonly; formal_owner <- formal_owner
     }):void
@@ -1546,6 +1589,8 @@ func prepare_stored_reference_field(source:const SourceBytes in S, nodes:const E
     ref array = make StoredReferenceType {
         target_kind <- 0:UInt8; target_module <- 0:UInt64; target_identity <- no_node();
         element_kind <- 0:UInt8; element_module <- 0:UInt64; element_identity <- no_node();
+        index <- make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
+        c_record <- false;
         fixed <- false; readonly <- false
     };
     ref field = make UInt64 { no_node() };
@@ -2348,6 +2393,8 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
     ref array = make StoredReferenceType {
         target_kind <- 0:UInt8; target_module <- 0:UInt64; target_identity <- no_node();
         element_kind <- 0:UInt8; element_module <- 0:UInt64; element_identity <- no_node();
+        index <- make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
+        c_record <- false;
         fixed <- false; readonly <- false
     };
     ref target = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
