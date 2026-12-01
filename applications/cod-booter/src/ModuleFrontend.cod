@@ -40,7 +40,7 @@ using "./ParserStorage.cod" FormalMode {
 };
 using "./CaseSchemas.cod" ConstructorCaseFacts;
 using "./ParserStorage.cod" {
-    ExprNodes, no_node, integer_type_first, integer_type_past, ConstructionSites, inspect_construction, syntax_first, syntax_past,
+    AstRow, ExprNodes, no_node, integer_type_first, integer_type_past, ConstructionSites, inspect_construction, syntax_first, syntax_past,
     first_module_item, first_sequence_entry, SequenceEntry, inspect_sequence_entry, module_item_publication,
     DeclarationSites, inspect_declaration, CallableSites, inspect_callable, ModuleSelectionSites, inspect_module_selection,
     SignatureSites, inspect_signature, BindingSites, inspect_binding, inspect_type_annotation, CatchSites, inspect_catch_binding,
@@ -205,7 +205,7 @@ func uses_native_boundary(nodes:const ExprNodes in N, used:UInt64) -> bool where
 }
 
 func native_boundary_form(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
-    return case nodes[at] of {
+    return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
@@ -226,7 +226,7 @@ func native_boundary_form(nodes:const ExprNodes in N, at:UInt64) -> bool where {
 
 func construction_query_supported(nodes:const ExprNodes in N, revision:UInt64, operand:UInt64) -> bool where {const owner N} {
     if (operand == no_node()) return true;
-    return case nodes[operand] of {
+    return case nodes[operand:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
@@ -234,7 +234,7 @@ func construction_query_supported(nodes:const ExprNodes in N, revision:UInt64, o
                 TypedIntegerLiteral -> true;
                 CheckedTypeAssertion { val input <- operand, } -> {
                     if (!published_syntax_id(nodes, revision, operand, input)) return false;
-                    case nodes[input.index] of {
+                    case nodes[input.index:AstRow] of {
                         Occupied { val literal <- node, } -> case literal.payload of {
                             IntegerLiteral -> true;
                             _ -> false
@@ -288,7 +288,7 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
     ref caught = make CatchSites { name <- no_node(); annotation <- no_node(); readonly <- false; };
     if (emit_object && inspect_catch_binding(nodes, revision, used, at, caught) && !caught.readonly &&
         caught.annotation != no_node()) return 36:UInt8;
-    return case nodes[at] of {
+    return case nodes[at:AstRow] of {
         (Vacant) -> { unsupported_module_declaration() };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
@@ -389,9 +389,9 @@ func generic_application_diagnostic(nodes:const ExprNodes in N, bindings:const N
     if (bindings[sites.name].kind == generic_product_binding()) return 0:UInt8;
     val chosen <- bindings[sites.name].declaration;
     if (bindings[sites.name].kind != ordinary_selection() || chosen >= used ||
-        selected[chosen].kind != generic_product_export()) return invalid_module_tree();
-    val arity <- generic_product_arity(interfaces, published, selected[chosen].origin_module,
-        selected[chosen].identity);
+        selected[chosen:AstRow].kind != generic_product_export()) return invalid_module_tree();
+    val arity <- generic_product_arity(interfaces, published, selected[chosen:AstRow].origin_module,
+        selected[chosen:AstRow].identity);
     if (arity == no_node()) return unsupported_generic_export();
     return if (arity == type_list_count(nodes, sites.arguments)) { 0:UInt8 } else { wrong_type_argument_count() }
 }
@@ -523,7 +523,7 @@ func check_scoped_signature(nodes:const ExprNodes in N, bindings:const NameBindi
 
 func scoped_use_site(nodes:const ExprNodes in N, bindings:const NameBindings in B, revision:UInt64, at:UInt64)
     -> UInt64 where {const owner N, const owner B} {
-    return case nodes[at] of {
+    return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             ScopedProcedureDefinition -> at;
             SymbolicInvocation { val callee <-, } -> {
@@ -621,7 +621,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
                 (result.requires_operand_checks <- true):void
             }
         };
-        if (!product_application_binding(bindings[at].kind) && (case nodes[at] of {
+        if (!product_application_binding(bindings[at].kind) && (case nodes[at:AstRow] of {
             Occupied { val syntax <- node, } -> case syntax.payload of {
                 AppliedType -> true; _ -> false
             };
@@ -664,7 +664,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
             };
             if (emit_object && bindings[annotation].kind == ordinary_selection()) {
                 selection <- bindings[annotation].declaration;
-                if (selected[selection].kind == exception_type_export() && selected[selection].identity == error_root_identity()) {
+                if (selected[selection:AstRow].kind == exception_type_export() && selected[selection:AstRow].identity == error_root_identity()) {
                     binding_diagnostic(nodes, result, module_binding_failed(), unsupported_module_declaration(), annotation);
                     return false;
                 };

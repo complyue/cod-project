@@ -8,7 +8,7 @@ using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter, ProductWriter, 
 using "./ModuleExportStorage.cod" { ByteArrayFailures, ArrayReadCompletion { NoArrayRead } };
 using "./SourceAccess.cod" same_bytes;
 using "./SourceStorage.cod" SourceBytes;
-using "./ParserStorage.cod" { boolean_literal, BooleanSyntax { OtherBooleanSyntax, LiteralTrue, LiteralFalse } };
+using "./ParserStorage.cod" { AstRow, boolean_literal, BooleanSyntax { OtherBooleanSyntax, LiteralTrue, LiteralFalse } };
 using "./ParserStorage.cod" ResourceNature { OrdinaryResource };
 using "./ParserStorage.cod" { SourceSpan, BulkSelectionSites, inspect_bulk_selection,
     PublicView { DefaultPublic } };
@@ -199,7 +199,7 @@ export func native_declaration_first(nodes:const ExprNodes in N, used:UInt64,
                                      report:const NativeDeclarationResult in R) -> UInt64 where {const owner N, const owner R} {
     val first <- syntax_first(nodes, used, report.node);
     if (first == no_node() || report.diagnostic != invalid_array_shape()) return first;
-    case nodes[report.node] of {
+    case nodes[report.node:AstRow] of {
         (Vacant) -> {};
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
@@ -246,7 +246,7 @@ func scalar_exception() -> UInt8 { return 1:UInt8; }
 func imported_kind(names:const NameBindings in B, selected:const SelectedExports in E, at:UInt64) -> UInt8
     where {const owner B, const owner E} {
     if (names[at].kind != ordinary_selection()) return 0:UInt8;
-    return selected[names[at].declaration].kind;
+    return selected[names[at].declaration:AstRow].kind;
 }
 
 func exception_selection(names:const NameBindings in B, selected:const SelectedExports in E, at:UInt64) -> bool
@@ -279,7 +279,7 @@ func is_owning_handle(nodes:const ExprNodes in N, names:const NameBindings in B,
         return inspect_declaration(nodes, revision, used, target, declaration) == HandleTypeDeclaration &&
             declaration.parent_type == no_node();
     };
-    return imported_kind(names, selected, at) == native_handle_export() && selected[target].shape == owning_handle();
+    return imported_kind(names, selected, at) == native_handle_export() && selected[target:AstRow].shape == owning_handle();
 }
 
 func native_handle_marker(names:const NameBindings in B, selected:const SelectedExports in E, marker:UInt64) -> bool
@@ -293,8 +293,8 @@ func same_native_type(names:const NameBindings in B, selected:const SelectedExpo
     val supplied <- names[second].declaration;
     if (names[first].kind != ordinary_selection() || names[second].kind != ordinary_selection())
         return names[first].kind == names[second].kind && declared == supplied;
-    return selected[declared].origin_module == selected[supplied].origin_module &&
-        selected[declared].identity == selected[supplied].identity;
+    return selected[declared:AstRow].origin_module == selected[supplied:AstRow].origin_module &&
+        selected[declared:AstRow].identity == selected[supplied:AstRow].identity;
 }
 
 func uses_direct_scalars(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -329,7 +329,7 @@ func scalar_failure(nodes:const ExprNodes in N, names:const NameBindings in B, s
             has_exception_parent(nodes, names, target, revision, used) &&
             uses_direct_scalars(nodes, names, declaration.entries, false, used, revision);
     };
-    return imported_kind(names, selected, at) == nominal_exception_export() && selected[target].shape == scalar_exception();
+    return imported_kind(names, selected, at) == nominal_exception_export() && selected[target:AstRow].shape == scalar_exception();
 }
 
 func check_nominal_parent(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -360,7 +360,7 @@ func check_nominal_parent(nodes:const ExprNodes in N, names:const NameBindings i
         } else {
             if (imported_kind(names, selected, parent) == abstract_type_export()) return;
             if (!abstract && exception_selection(names, selected, parent)) {
-                identity <- selected[names[parent].declaration].identity;
+                identity <- selected[names[parent].declaration:AstRow].identity;
                 if (identity == exception_root_identity() || identity == error_root_identity()) return;
             };
             reject_declaration(report, parent, invalid_nominal_parent());
@@ -440,7 +440,7 @@ func array_shape(nodes:const ExprNodes in N, names:const NameBindings in B, sele
             uses_direct_scalars(nodes, names, declaration.entries, true, used, revision)) return numeric_record_array();
     };
     if (imported_kind(names, selected, element) == record_export() &&
-        selected[record].shape == numeric_record_shape()) return numeric_record_array();
+        selected[record:AstRow].shape == numeric_record_shape()) return numeric_record_array();
     return 0:UInt8;
 }
 
@@ -451,7 +451,7 @@ func native_array_view(nodes:const ExprNodes in N, names:const NameBindings in B
     if (names[at].kind == array_type()) {
         (shape <- array_shape(nodes, names, selected, target, used, revision)):void;
     } else {
-        if (imported_kind(names, selected, at) == array_export()) { (shape <- selected[target].shape):void; } else {};
+        if (imported_kind(names, selected, at) == array_export()) { (shape <- selected[target:AstRow].shape):void; } else {};
     };
     return shape == numeric_record_array() || (readonly && shape == readonly_numeric_array());
 }
@@ -484,13 +484,13 @@ func handle_owner(nodes:const ExprNodes in N, names:const NameBindings in B, sel
             root.origin <- 0:UInt64;
             root.identity <- owner_target;
         } else {
-            root.origin <- selected[owner_target].owner_module;
-            root.identity <- selected[owner_target].owner_identity;
+            root.origin <- selected[owner_target:AstRow].owner_module;
+            root.identity <- selected[owner_target:AstRow].owner_identity;
         };
         return true;
     } else {};
-    root.origin <- selected[target].owner_module;
-    root.identity <- selected[target].owner_identity;
+    root.origin <- selected[target:AstRow].owner_module;
+    root.identity <- selected[target:AstRow].owner_identity;
     return true;
 }
 
@@ -863,7 +863,7 @@ func scalar_operand_kind(nodes:const ExprNodes in N, names:const NameBindings in
                           value:UInt64, used:UInt64, revision:UInt64) -> UInt8 where {const owner N, const owner B, const owner W} {
     if (value >= used) return 0:UInt8;
     if (work[value].value_kind != 0:UInt8) return work[value].value_kind;
-    case nodes[value] of {
+    case nodes[value:AstRow] of {
         (Vacant) -> { return 0:UInt8; };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
@@ -1243,9 +1243,9 @@ func native_symbol_matches(nodes:const ExprNodes in N, names:const NameBindings 
         return inspect_declaration(nodes, revision, used, declaration, effect_name) == NativeSymbolDeclaration &&
             same_native_type(names, selected, effect_name.value_type, marker);
     };
-    return names[name].kind == symbolic_selection() && selected[declaration].kind == symbol_export() &&
-        selected[declaration].shape == owning_handle() && selected[declaration].owner_module == type_module(names, selected, marker, 0:UInt64) &&
-        selected[declaration].owner_identity == type_identity(names, selected, marker);
+    return names[name].kind == symbolic_selection() && selected[declaration:AstRow].kind == symbol_export() &&
+        selected[declaration:AstRow].shape == owning_handle() && selected[declaration:AstRow].owner_module == type_module(names, selected, marker, 0:UInt64) &&
+        selected[declaration:AstRow].owner_identity == type_identity(names, selected, marker);
 }
 
 func remember_object_handle_symbol(names:const NameBindings in B, selected:const SelectedExports in E,
@@ -1254,8 +1254,8 @@ func remember_object_handle_symbol(names:const NameBindings in B, selected:const
     -> void where {const owner B, const owner E, owner V} {
     val binding <- names[name].declaration;
     val imported <- names[name].kind == symbolic_selection();
-    val module <- if (imported) { (selected[binding].origin_module) } else { 0:UInt64 };
-    val identity <- if (imported) { (selected[binding].identity) } else { binding };
+    val module <- if (imported) { (selected[binding:AstRow].origin_module) } else { 0:UInt64 };
+    val identity <- if (imported) { (selected[binding:AstRow].identity) } else { binding };
     if (acquisition == no_node()) {
         (views[site] <- make ObjectHandleSymbolRead {
             symbol_module <- module; symbol_identity <- identity;
@@ -1273,8 +1273,8 @@ func reference_symbol(names:const NameBindings in B, selected:const SelectedExpo
     if (names[name].kind == reference_symbol_binding()) return true;
     if (names[name].kind != symbolic_selection()) return false;
     val imported <- names[name].declaration;
-    if (selected[imported].kind != symbol_export()) return false;
-    val shape <- selected[imported].shape;
+    if (selected[imported:AstRow].kind != symbol_export()) return false;
+    val shape <- selected[imported:AstRow].shape;
     return shape >= reference_symbol_shape(false, false) && shape <= reference_symbol_shape(true, true);
 }
 
@@ -1306,9 +1306,9 @@ func same_native_symbol(names:const NameBindings in B, selected:const SelectedEx
     if (left_kind == native_symbol_binding()) return a == b && a != no_node();
     return left_kind == symbolic_selection() &&
         a < intrinsic (len)(selected) && b < intrinsic (len)(selected) &&
-        selected[a].kind == symbol_export() && selected[b].kind == symbol_export() &&
-        selected[a].origin_module == selected[b].origin_module &&
-        selected[a].identity == selected[b].identity
+        selected[a:AstRow].kind == symbol_export() && selected[b:AstRow].kind == symbol_export() &&
+        selected[a:AstRow].origin_module == selected[b:AstRow].origin_module &&
+        selected[a:AstRow].identity == selected[b:AstRow].identity
 }
 
 # The selected installation belongs to the current lexical activation. A
@@ -1324,7 +1324,7 @@ func trace_installed_handle(nodes:const ExprNodes in N, names:const NameBindings
     };
     for (unused in 0:UInt64 .. used) {
         if (install >= used) return false;
-        case nodes[install] of {
+        case nodes[install:AstRow] of {
             Vacant -> { return false; };
             Occupied { val syntax <- node, } -> {
                 case syntax.payload of {
@@ -1362,7 +1362,7 @@ func check_effect_installation(nodes:const ExprNodes in N, names:const NameBindi
                                views:SuppliedViews in V, emit_object:bool,
                                at:UInt64, used:UInt64, revision:UInt64, report:NativeDeclarationResult in R) -> bool
     where {const owner N, const owner B, const owner E, owner W, owner V, owner R} {
-    return case nodes[at] of {
+    return case nodes[at:AstRow] of {
         (Vacant) -> { return false; };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
@@ -1764,8 +1764,8 @@ export func describe_byte_array(nodes:const ExprNodes in N, names:const NameBind
             element.kind != builtin_u8()) return false
     } else {
         if (names[marker].kind != ordinary_selection() || names[marker].declaration >= used ||
-            selected[names[marker].declaration].kind != array_export() ||
-            selected[names[marker].declaration].shape != readonly_numeric_array() || module == 0:UInt64) return false;
+            selected[names[marker].declaration:AstRow].kind != array_export() ||
+            selected[names[marker].declaration:AstRow].shape != readonly_numeric_array() || module == 0:UInt64) return false;
         val row <- published_u64_indexed_array(contracts, published, module, declaration);
         if (row == no_node() || contracts[row].element_kind != builtin_u8()) return false
     };
@@ -1793,8 +1793,9 @@ export func published_record_array(contracts:const ModuleInterfaces in C, publis
 
 func published_sum_array_header(contracts:const ModuleInterfaces in C, published:UInt64,
     module:UInt64, declaration:UInt64) -> UInt64 where {const owner C} {
-    val header <- published_u64_indexed_array(contracts, published, module, declaration);
-    if (header == no_node() || contracts[header].element_kind != sum_type() ||
+    val header <- find_interface(contracts, published, module, declaration);
+    ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
+    if (!read_published_array_index(contracts, published, header, index) || contracts[header].element_kind != sum_type() ||
         checked_aggregate_storage(contracts, published, contracts[header].type_module,
             contracts[header].type_identity, sum_type()) != CoDBitsAggregate) return no_node();
     return header
@@ -1857,8 +1858,8 @@ func checked_sum_array_type(nodes:const ExprNodes in N, names:const NameBindings
     };
     val selection <- names[marker].declaration;
     return names[marker].kind == ordinary_selection() && selection < intrinsic (len)(selected) &&
-        selected[selection].kind == array_export() &&
-        published_sum_array(contracts, published, selected[selection].origin_module, selected[selection].identity)
+        selected[selection:AstRow].kind == array_export() &&
+        published_sum_array(contracts, published, selected[selection:AstRow].origin_module, selected[selection:AstRow].identity)
 }
 
 func readonly_record_array_storage(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -1879,9 +1880,9 @@ func readonly_record_array_storage(nodes:const ExprNodes in N, names:const NameB
     };
     val selection <- names[marker].declaration;
     if (names[marker].kind != ordinary_selection() || selection >= used ||
-        selected[selection].kind != array_export()) return UnprovedAggregate;
-    return published_record_array_storage(contracts, published, selected[selection].origin_module,
-        selected[selection].identity)
+        selected[selection:AstRow].kind != array_export()) return UnprovedAggregate;
+    return published_record_array_storage(contracts, published, selected[selection:AstRow].origin_module,
+        selected[selection:AstRow].identity)
 }
 
 func readonly_record_array(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -1904,8 +1905,8 @@ func describe_product_array_element(nodes:const ExprNodes in N, names:const Name
     } else {
         val selection <- names[marker].declaration;
         if (names[marker].kind != ordinary_selection() || selection >= used ||
-            selected[selection].kind != array_export()) return false;
-        val row <- find_interface(contracts, published, selected[selection].origin_module, selected[selection].identity);
+            selected[selection:AstRow].kind != array_export()) return false;
+        val row <- find_interface(contracts, published, selected[selection:AstRow].origin_module, selected[selection:AstRow].identity);
         if (row >= published || contracts[row].interface_kind != array_type() ||
             contracts[row].entry_count != 0:UInt64 || contracts[row].array_index_kind != builtin_u64() ||
             contracts[row].element_kind != record_type()) return false;
@@ -1931,9 +1932,9 @@ func describe_slot_array(nodes:const ExprNodes in N, names:const NameBindings in
     if (names[marker].kind != array_type()) {
         val selection <- names[marker].declaration;
         if (names[marker].kind != ordinary_selection() || selection >= used ||
-            selected[selection].kind != array_export()) return 0:UInt8;
-        val module <- selected[selection].origin_module;
-        val identity <- selected[selection].identity;
+            selected[selection:AstRow].kind != array_export()) return 0:UInt8;
+        val module <- selected[selection:AstRow].origin_module;
+        val identity <- selected[selection:AstRow].identity;
         val head <- published_u64_indexed_array(contracts, published, module, identity);
         if (head == no_node()) return 0:UInt8;
         val kind <- contracts[head].element_kind;
@@ -1953,7 +1954,7 @@ func describe_slot_array(nodes:const ExprNodes in N, names:const NameBindings in
             # storage independently of the native numeric loan shape.
             if (module == 0:UInt64 || (kind != builtin_bool() &&
                 ((kind != builtin_u8() && kind != builtin_u64()) ||
-                 selected[selection].shape != readonly_numeric_array()))) return 0:UInt8;
+                 selected[selection:AstRow].shape != readonly_numeric_array()))) return 0:UInt8;
             proof.element_module <- 0:UInt64;
             (proof.element_identity <- no_node()):void
         };
@@ -2031,9 +2032,9 @@ func describe_branded_array(nodes:const ExprNodes in N, names:const NameBindings
             index.defining_module, index.identity)):void
     } else {
         if (names[marker].kind != ordinary_selection() || bound >= used ||
-            selected[bound].kind != array_export()) return 0:UInt8;
-        module <- selected[bound].origin_module;
-        declaration <- selected[bound].identity;
+            selected[bound:AstRow].kind != array_export()) return 0:UInt8;
+        module <- selected[bound:AstRow].origin_module;
+        declaration <- selected[bound:AstRow].identity;
         if (module == 0:UInt64) return 0:UInt8;
         val head <- find_interface(contracts, published, module, declaration);
         if (head == no_node() || contracts[head].array_index_kind != numeric_brand_type() ||
@@ -2511,7 +2512,7 @@ func prepare_scalar_predicate(nodes:const ExprNodes in N, names:const NameBindin
         first != signature.parameter_tail) return;
     val operand <- single_return_value(nodes, callable.body, used, revision);
     if (operand >= used) return;
-    if (case nodes[operand] of {
+    if (case nodes[operand:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             ComparisonExpression -> true;
             Conjunction -> true;
@@ -2540,7 +2541,7 @@ func scalar_return_body(nodes:const ExprNodes in N, body:UInt64, used:UInt64, re
     if (item.previous == no_node()) {
         val operand <- ungrouped(nodes, revision, used, result);
         if (operand >= used) return false;
-        return case nodes[operand] of {
+        return case nodes[operand:AstRow] of {
             Occupied { val syntax <- node, } -> case syntax.payload of {
                 Conditional -> true;
                 ArithmeticExpression -> true;
@@ -2649,7 +2650,7 @@ func returns_formal_length(nodes:const ExprNodes in N, names:const NameBindings 
     where {const owner N, const owner B} {
     val value <- single_return_value(nodes, body, used, revision);
     if (value >= used) return false;
-    return case nodes[value] of {
+    return case nodes[value:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             ArrayLength { val target <-, } -> published_syntax_id(nodes, revision, value, target) &&
                 names[target.index].kind == formal_binding() && names[target.index].declaration == formal;
@@ -2746,7 +2747,7 @@ func forwarded_read(nodes:const ExprNodes in N, names:const NameBindings in B,
             return no_node();
         if (position < 3:UInt64) {
             if (names[entry.item].kind != formal_binding() || names[entry.item].declaration != formal ||
-                !(case nodes[entry.item] of {
+                !(case nodes[entry.item:AstRow] of {
                     Occupied { val syntax <- node, } -> case syntax.payload of {
                         NameReference -> true; _ -> false
                     };
@@ -2997,8 +2998,9 @@ export func readonly_indexed_byte_reader(views:const SuppliedViews in V, site:UI
 # by owner-clause order. Check the two lists from their tails.
 func readonly_query_inputs(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, contracts:const ModuleInterfaces in C, published:UInt64,
-    aggregate:const AggregateFacts in A, signature:UInt64, used:UInt64, revision:UInt64) -> bool
-    where {const owner N, const owner B, const owner E, const owner C, const owner A} {
+    aggregate:const AggregateFacts in A, views:const SuppliedViews in V,
+    signature:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner E, const owner C, const owner A, const owner V} {
     ref clause = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
     };
@@ -3010,15 +3012,16 @@ func readonly_query_inputs(nodes:const ExprNodes in N, names:const NameBindings 
     if (!source_call_scalar(kind) && kind != enum_type())
         return false;
     if (inspect_signature(nodes, revision, used, clause.previous, clause) != SignatureHead) return false;
-    return check_readonly_input_parameters(nodes, names, selected, contracts, published, aggregate,
+    return check_readonly_input_parameters(nodes, names, selected, contracts, published, aggregate, views,
         clause.parameter_tail, signature, result, used, revision, false, false)
 }
 
 func check_readonly_input_parameters(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, contracts:const ModuleInterfaces in C, published:UInt64,
-    aggregate:const AggregateFacts in A, tail:UInt64, last_owner:UInt64, result:UInt64, used:UInt64,
+    aggregate:const AggregateFacts in A, views:const SuppliedViews in V,
+    tail:UInt64, last_owner:UInt64, result:UInt64, used:UInt64,
     revision:UInt64, only_arrays:bool, require_record:bool) -> bool
-    where {const owner N, const owner B, const owner E, const owner C, const owner A} {
+    where {const owner N, const owner B, const owner E, const owner C, const owner A, const owner V} {
     ref clause = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
     };
@@ -3055,10 +3058,13 @@ func check_readonly_input_parameters(nodes:const ExprNodes in N, names:const Nam
                 (marker <- readonly_formal_marker(nodes, names, formal, role, used, revision)):void
             };
             if (marker >= used) return false;
-            array_kind <- describe_slot_array(nodes, names, selected, contracts, published, aggregate,
-                marker, used, revision, bytes);
+            array_kind <- branded_formal_element(views, formal);
+            if (array_kind == 0:UInt8) {
+                (array_kind <- describe_slot_array(nodes, names, selected, contracts, published, aggregate,
+                    marker, used, revision, bytes)):void
+            };
             if (array_kind != builtin_u8() && array_kind != builtin_bool() &&
-                array_kind != enum_type() && array_kind != sum_type() &&
+                array_kind != enum_type() && array_kind != sum_type() && array_kind != record_type() &&
                 !checked_sum_array_type(nodes, names, selected, contracts, published, aggregate, marker, used, revision)) {
                 storage <- readonly_record_array_storage(nodes, names, selected, contracts, published,
                     aggregate, marker, used, revision);
@@ -3089,7 +3095,8 @@ func prepare_readonly_query(nodes:const ExprNodes in N, names:const NameBindings
         !(case views[at] of { NoSuppliedView -> true; _ -> false })) return;
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     if (inspect_callable(nodes, revision, used, at, callable) != ModuleCallable || !callable.function_form) return;
-    if (readonly_query_inputs(nodes, names, selected, contracts, published, aggregate, callable.signature, used, revision)) {
+    if (readonly_query_inputs(nodes, names, selected, contracts, published, aggregate, views,
+        callable.signature, used, revision)) {
         (views[at] <- make PreparedReadonlyQuery {}):void;
         return
     };
@@ -3552,7 +3559,7 @@ func prepare_parser_writer(nodes:const ExprNodes in N, names:const NameBindings 
     };
     if ((extents && token_parser_inputs(nodes, names, selected, contracts, published, aggregate, work,
              tail, input_owner, result, output, used, revision)) ||
-        check_readonly_input_parameters(nodes, names, selected, contracts, published, aggregate,
+        check_readonly_input_parameters(nodes, names, selected, contracts, published, aggregate, views,
             entry.previous, input_owner, result, used, revision, false, true)) {
         (views[at] <- make PreparedParserWriter {}):void
     }
@@ -3573,6 +3580,15 @@ func workspace_array_element(nodes:const ExprNodes in N, names:const NameBinding
     val storage <- readonly_record_array_storage(nodes, names, selected, contracts, published,
         aggregate, marker, used, revision);
     return if (storage == CLayoutBitsRecord || storage == CoDBitsAggregate) { record_type() } else { 0:UInt8 }
+}
+
+func branded_formal_element(views:const SuppliedViews in V, formal:UInt64) -> UInt8
+    where {const owner V} {
+    return case views[formal] of {
+        ArraySlotFormal { val index_identity <-, val kind <- element, } ->
+            if (index_identity == no_node()) { 0:UInt8 } else { workspace_slot_element(kind) };
+        _ -> 0:UInt8
+    }
 }
 
 # Mutating several compiler workspaces requires their complete initialized
@@ -3788,7 +3804,8 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
         };
         marker <- independent_formal_type(nodes, formal, used, revision);
         kind <- if (marker < used) { native_value_kind(names, selected, marker) } else { 0:UInt8 };
-        if (!source_call_scalar(kind) && kind != enum_type()) {
+        if (!source_call_scalar(kind) && kind != enum_type() &&
+            (marker >= used || selected_brand_kind(names, selected, marker) == 0:UInt8)) {
             if (formal_variadic_at(nodes, revision, used, formal) != no_node() ||
                 !typed_formal(nodes, revision, used, formal, shape, binding) ||
                 shape.mode != ReferenceFormal || binding.owner_name >= used ||
@@ -3799,11 +3816,7 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
                 clause.readonly != binding.readonly) return;
             marker <- binding.target_type;
             if (names[marker].kind == array_type() || imported_kind(names, selected, marker) == array_export()) {
-                element <- case views[formal] of {
-                    ArraySlotFormal { val index_identity <-, val kind <- element, } ->
-                        if (index_identity == no_node()) { 0:UInt8 } else { workspace_slot_element(kind) };
-                    _ -> 0:UInt8
-                };
+                element <- branded_formal_element(views, formal);
                 if (element == 0:UInt8) {
                     (element <- workspace_array_element(nodes, names, selected, contracts, published,
                         aggregate, marker, used, revision)):void
@@ -3892,15 +3905,15 @@ export func prepared_workspace_loans(views:const SuppliedViews in V, site:UInt64
 # array. Its owner clause follows the readonly inputs' owner clauses.
 func array_inspector_inputs(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, contracts:const ModuleInterfaces in C, published:UInt64,
-    aggregate:const AggregateFacts in A, tail:UInt64, last_owner:UInt64, result:UInt64,
+    aggregate:const AggregateFacts in A, views:const SuppliedViews in V, tail:UInt64, last_owner:UInt64, result:UInt64,
     used:UInt64, revision:UInt64, sum_output:bool) -> bool
-    where {const owner N, const owner B, const owner E, const owner C, const owner A} {
+    where {const owner N, const owner B, const owner E, const owner C, const owner A, const owner V} {
     ref clause = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
     };
     if (inspect_signature(nodes, revision, used, last_owner, clause) != OwnerSignatureClause) return false;
     if (clause.readonly)
-        return !sum_output && check_readonly_input_parameters(nodes, names, selected, contracts, published, aggregate,
+        return !sum_output && check_readonly_input_parameters(nodes, names, selected, contracts, published, aggregate, views,
             tail, last_owner, result, used, revision, true, false);
 
     val input_owner <- clause.previous;
@@ -3926,7 +3939,7 @@ func array_inspector_inputs(nodes:const ExprNodes in N, names:const NameBindings
                 describe_slot_array(nodes, names, selected, contracts, published, aggregate,
                     marker, used, revision, output) == enum_type()
             }) &&
-                check_readonly_input_parameters(nodes, names, selected, contracts, published, aggregate,
+                check_readonly_input_parameters(nodes, names, selected, contracts, published, aggregate, views,
                     entry.previous, input_owner, result, used, revision, true, false)
         };
         (formal <- entry.previous):void
@@ -3977,7 +3990,7 @@ func prepare_array_inspector(nodes:const ExprNodes in N, names:const NameBinding
     if (inspect_signature(nodes, revision, used, clause.previous, clause) != SignatureHead) return;
     val tail <- clause.parameter_tail;
     if (kind == builtin_void()) {
-        if (array_inspector_inputs(nodes, names, selected, contracts, published, aggregate,
+        if (array_inspector_inputs(nodes, names, selected, contracts, published, aggregate, views,
             tail, output_owner, result, used, revision, true)) {
             (views[at] <- make PreparedArrayInspector { inline_product <- false }):void
         };
@@ -3990,7 +4003,7 @@ func prepare_array_inspector(nodes:const ExprNodes in N, names:const NameBinding
     val output <- reference_formal_marker(nodes, names, tail, output_owner, false, used, revision);
     if (output >= used) return;
     val scalar_output <- source_place_scalar(names[output].kind);
-    if (scalar_output && array_inspector_inputs(nodes, names, selected, contracts, published, aggregate,
+    if (scalar_output && array_inspector_inputs(nodes, names, selected, contracts, published, aggregate, views,
         entry.previous, last_input_owner, result, used, revision, false)) {
         (views[at] <- make PreparedArrayInspector { inline_product <- false }):void;
         return
@@ -4003,7 +4016,7 @@ func prepare_array_inspector(nodes:const ExprNodes in N, names:const NameBinding
         (output <- inspector_product_after_scalars(nodes, names, entry.previous, product_owner,
             output_owner, used, revision, entry)):void
     };
-    if (output >= used || !array_inspector_inputs(nodes, names, selected, contracts, published, aggregate,
+    if (output >= used || !array_inspector_inputs(nodes, names, selected, contracts, published, aggregate, views,
         entry.previous, last_input_owner, result, used, revision, false)) return;
     ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     if (!describe_type(nodes, names, selected, output, 0:UInt64, revision, used, type) ||
@@ -5237,7 +5250,7 @@ func prepare_local_calls(nodes:const ExprNodes in N, names:const NameBindings in
                 };
                 callee <- invocation.callee;
                 if (names[callee].kind == ordinary_selection() &&
-                    selected[names[callee].declaration].kind == callable_export()) {
+                    selected[names[callee].declaration:AstRow].kind == callable_export()) {
                     if (emit_object) {
                         check_selected_here(nodes, names, selected, contracts, work, views, at,
                             selected_call_interface(names, selected, contracts, published, callee), published,
@@ -5402,8 +5415,8 @@ func selected_call_interface(names:const NameBindings in B, selected:const Selec
     where {const owner B, const owner E, const owner C} {
     if (names[callee].kind != ordinary_selection()) return no_node();
     val site <- names[callee].declaration;
-    if (selected[site].kind != callable_export()) return no_node();
-    return find_interface(contracts, interface_count, selected[site].origin_module, selected[site].identity);
+    if (selected[site:AstRow].kind != callable_export()) return no_node();
+    return find_interface(contracts, interface_count, selected[site:AstRow].origin_module, selected[site:AstRow].identity);
 }
 
 func selected_c_callable(names:const NameBindings in B, selected:const SelectedExports in E,
@@ -5411,8 +5424,8 @@ func selected_c_callable(names:const NameBindings in B, selected:const SelectedE
     where {const owner B, const owner E} {
     if (names[callee].kind != ordinary_selection()) return false;
     val site <- names[callee].declaration;
-    return selected[site].origin_module != 0:UInt64 && selected[site].kind == callable_export() &&
-        selected[site].shape != ordinary_callable_shape() && selected[site].shape != array_slot_callable_shape()
+    return selected[site:AstRow].origin_module != 0:UInt64 && selected[site:AstRow].kind == callable_export() &&
+        selected[site:AstRow].shape != ordinary_callable_shape() && selected[site:AstRow].shape != array_slot_callable_shape()
 }
 
 func check_text_argument(nodes:const ExprNodes in N, work:const NameWork in W,
@@ -6183,7 +6196,7 @@ export func prepare_module_calls(nodes:const ExprNodes in N, names:const NameBin
             if ((case views[site] of { NoSuppliedView -> true; _ -> false }) &&
                 direct_invocation(nodes, revision, used, site, object_call) == DirectInvocationReady &&
                 object_call.arguments < site && names[object_call.callee].kind == ordinary_selection() &&
-                selected[names[object_call.callee].declaration].shape == ordinary_callable_shape()) {
+                selected[(names[object_call.callee].declaration):AstRow].shape == ordinary_callable_shape()) {
                 object_head <- selected_call_interface(names, selected, contracts, interface_count, object_call.callee);
                 if (has_object_sum_output(contracts, interface_count, object_head) &&
                     inspect_sequence_entry(nodes, revision, used, object_call.arguments, object_output) == ArgumentSequence &&
@@ -6317,9 +6330,9 @@ export func prepare_module_calls(nodes:const ExprNodes in N, names:const NameBin
                 };
                 if (workspace_sum_output(contracts, interface_count, head) != no_node()) {
                     selection <- names[call.callee].declaration;
-                    if (selected[selection].shape == ordinary_callable_shape() && selected[selection].checked == 0:UInt8 &&
-                        selected[selection].dependency_module == selected[selection].origin_module &&
-                        direct_source_using(nodes, selected[selection].selection_site, used, revision) &&
+                    if (selected[selection:AstRow].shape == ordinary_callable_shape() && selected[selection:AstRow].checked == 0:UInt8 &&
+                        selected[selection:AstRow].dependency_module == selected[selection:AstRow].origin_module &&
+                        direct_source_using(nodes, selected[selection:AstRow].selection_site, used, revision) &&
                         call.arguments < at &&
                         inspect_sequence_entry(nodes, revision, used, call.arguments, sum_output) == ArgumentSequence &&
                         sum_output.item < call.arguments && !checked_ref_argument(nodes, call.arguments)) {
@@ -6426,10 +6439,10 @@ func bind_reference_symbol(nodes:const ExprNodes in N, names:const NameBindings 
     if (!reference_symbol(names, selected, site) || name_syntax(nodes, used, site) != SymbolicName) return;
     val definition <- names[site].declaration;
     if (names[site].kind == symbolic_selection()) {
-        val shape <- selected[definition].shape;
+        val shape <- selected[definition:AstRow].shape;
         views[site] <- make BoundReferenceSymbol {
-            symbol_module <- selected[definition].origin_module; symbol_identity <- selected[definition].identity;
-            target_module <- selected[definition].owner_module; target_identity <- selected[definition].owner_identity;
+            symbol_module <- selected[definition:AstRow].origin_module; symbol_identity <- selected[definition:AstRow].identity;
+            target_module <- selected[definition:AstRow].owner_module; target_identity <- selected[definition:AstRow].owner_identity;
             readonly <- shape == reference_symbol_shape(false, true) || shape == reference_symbol_shape(true, true);
             nullable <- shape == reference_symbol_shape(true, false) || shape == reference_symbol_shape(true, true)
         };
@@ -6597,7 +6610,7 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
             (ordinary_here_work <- true):void
         };
         if (!ordinary_here_work) {
-            ordinary_here_work <- case nodes[at] of {
+            ordinary_here_work <- case nodes[at:AstRow] of {
                 Occupied { val syntax <- node, } -> case syntax.payload of {
                     HereSupply -> true;
                     NamedArgument -> true;
@@ -7329,7 +7342,7 @@ func prepare_object_text_operations(nodes:const ExprNodes in N, names:const Name
                 }):void
             }
         };
-        case nodes[site] of {
+        case nodes[site:AstRow] of {
             Occupied { val syntax <- node, } -> case syntax.payload of {
                 BindSymbolEffect { val name <-, val input <-, } -> {
                     if (published_syntax_id(nodes, revision, site, name) &&
@@ -7537,8 +7550,8 @@ export func has_object_native_interface(names:const NameBindings in B, selected:
         if (names[at].kind == c_operation() || names[at].kind == c_entry() || names[at].kind == c_handle_type() ||
             names[at].kind == handle_binding()) return true;
         if (names[at].kind == ordinary_selection() && names[at].declaration < used &&
-            selected[names[at].declaration].kind == callable_export() &&
-            selected[names[at].declaration].shape == 0:UInt8) return true
+            selected[names[at].declaration:AstRow].kind == callable_export() &&
+            selected[names[at].declaration:AstRow].shape == 0:UInt8) return true
     };
     return false
 }
@@ -7989,14 +8002,14 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
 func publish_selection(selected:const SelectedExports in E, site:UInt64,
                        exports:ModuleExports in X, at:UInt64) -> bool
     where {const owner E, owner X} {
-    exports[at:ExportRow].origin_module <- selected[site].origin_module;
-    exports[at:ExportRow].identity <- selected[site].identity;
-    exports[at:ExportRow].kind <- selected[site].kind;
-    exports[at:ExportRow].checked <- selected[site].checked;
-    exports[at:ExportRow].owner_module <- selected[site].owner_module;
-    exports[at:ExportRow].owner_identity <- selected[site].owner_identity;
-    exports[at:ExportRow].shape <- selected[site].shape;
-    return selected[site].kind != 0:UInt8;
+    exports[at:ExportRow].origin_module <- selected[site:AstRow].origin_module;
+    exports[at:ExportRow].identity <- selected[site:AstRow].identity;
+    exports[at:ExportRow].kind <- selected[site:AstRow].kind;
+    exports[at:ExportRow].checked <- selected[site:AstRow].checked;
+    exports[at:ExportRow].owner_module <- selected[site:AstRow].owner_module;
+    exports[at:ExportRow].owner_identity <- selected[site:AstRow].owner_identity;
+    exports[at:ExportRow].shape <- selected[site:AstRow].shape;
+    return selected[site:AstRow].kind != 0:UInt8;
 }
 
 func publish_declaration(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
@@ -8092,7 +8105,7 @@ func publish_declaration(nodes:const ExprNodes in N, names:const NameBindings in
         if (has_exception_parent(nodes, names, target, revision, used)) {
             exports[at:ExportRow].kind <- nominal_exception_export();
             val parent <- declaration.parent_type;
-            exports[at:ExportRow].checked <- if (selected[names[parent].declaration].identity == error_root_identity()) { 0:UInt8 } else { 1:UInt8 };
+            exports[at:ExportRow].checked <- if (selected[names[parent].declaration:AstRow].identity == error_root_identity()) { 0:UInt8 } else { 1:UInt8 };
             if (scalar_failure(nodes, names, selected, name, used, revision)) { (exports[at:ExportRow].shape <- scalar_exception()):void; } else {};
         } else {
             exports[at:ExportRow].kind <- record_export();
@@ -8218,12 +8231,12 @@ export func publish_module_exports(source:const SourceBytes in S, nodes:const Ex
             if (next == intrinsic (len)(exports) || past > intrinsic (len)(source)) return false;
             if (selection) {
                 if (!publish_selection(selected, at, exports, next)) return false;
-                (uses[next] <- selected[at].checked_resource):void
+                (uses[next] <- selected[at:AstRow].checked_resource):void
             } else {
                 if (!publish_declaration(nodes, names, selected, facts, publication, name, exports, next, used, revision)) return false;
                 if (names[name].kind == ordinary_selection() || names[name].kind == symbolic_selection()) {
                     if (names[name].declaration >= used) return false;
-                    (uses[next] <- selected[names[name].declaration].checked_resource):void
+                    (uses[next] <- selected[names[name].declaration:AstRow].checked_resource):void
                 } else { (uses[next] <- no_node()):void }
             };
             first <- syntax_first(nodes, used, name) + if (name_syntax(nodes, used, name) == SymbolicName) { 1:UInt64 } else { 0:UInt64 };
@@ -8297,7 +8310,7 @@ func append_public_imports(source:const SourceBytes in S, catalog:const SourceBy
         if (site == no_node()) return false;
         if (site == directive) {
             if (!project_public_import(selections, publication.selection_count, row, revision,
-                    directive, publication.graph_spelling_count, publication.module_identity,
+                    directive:AstRow, publication.graph_spelling_count, publication.module_identity,
                     exports, next)) return false;
             remember_graph_export_name(spellings, next, exports[next:ExportRow].name_first, exports[next:ExportRow].name_past);
             uses[next] <- row;

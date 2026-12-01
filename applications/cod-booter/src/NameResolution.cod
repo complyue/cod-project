@@ -1,4 +1,4 @@
-using "./ParserStorage.cod" { integer_type_first, integer_type_past };
+using "./ParserStorage.cod" { AstRow, integer_type_first, integer_type_past };
 using "./ModuleExportStorage.cod" { ExportRow, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord }, SourceWriter { AggregateWriter } };
 using "./ParserStorage.cod" ResourceNature { OrdinaryResource };
 using "./SourceStorage.cod" SourceBytes;
@@ -470,9 +470,9 @@ export func apply_module_name_uses(selections:const CheckedSelections in F, sele
         if (bindings[at].module_use != (LexicalName:ModuleNameUse)) {
             report.node <- at;
             report.diagnostic <- project_bound_name_use(selections, selected_used, tree.revision, tree.used,
-                work, bindings, at, selected[at], interfaces, interface_used);
+                work, bindings, at, selected[at:AstRow], interfaces, interface_used);
             if (report.diagnostic != 0:UInt8) return false;
-            (bindings[at].imported_kind <- selected[at].kind):void
+            (bindings[at].imported_kind <- selected[at:AstRow].kind):void
         }
     };
     report.node <- no_node();
@@ -1152,7 +1152,7 @@ func mark_contextual_integer(nodes:const ExprNodes in N, work:NameWork in W,
     at:UInt64, used:UInt64, revision:UInt64) -> void where {const owner N, owner W} {
     val literal <- ungrouped(nodes, revision, used, at);
     if (literal >= used) return;
-    if (case nodes[literal] of {
+    if (case nodes[literal:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of { IntegerLiteral -> true; _ -> false };
         _ -> false
     }) { (work[literal].contextual_integer <- true):void };
@@ -2423,7 +2423,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
         reject_name(state, no_node(), invalid_module_tree());
         return;
     };
-    case nodes[at] of {
+    case nodes[at:AstRow] of {
         (Vacant) -> { reject_name(state, no_node(), invalid_module_tree()); return; };
         (Occupied { val syntax <- node, }) -> {
             bindings[at].scope <- state.scope_node;
@@ -2791,7 +2791,7 @@ export func definition_name(nodes:const ExprNodes in N, revision:UInt64, used:UI
 
 func same_selection(nodes:const ExprNodes in N, selected:const SelectedExports in E,
                     left:UInt64, right:UInt64, revision:UInt64, used:UInt64) -> bool where {const owner N, const owner E} {
-    if (selected[left].kind == callable_export()) {
+    if (selected[left:AstRow].kind == callable_export()) {
         ref left_selection = make ModuleSelectionSites {
             path <- no_node(); resource <- no_node(); local <- no_node(); members <- no_node();
             symbolic <- false; mode <- UseResource;
@@ -2804,11 +2804,11 @@ func same_selection(nodes:const ExprNodes in N, selected:const SelectedExports i
         };
         if (inspect_module_selection(nodes, revision, used, left, left_selection) != SelectionReady ||
             inspect_module_selection(nodes, revision, used, right, right_selection) != SelectionReady ||
-            left_selection.mode != right_selection.mode || selected[left].dependency_module != selected[right].dependency_module)
+            left_selection.mode != right_selection.mode || selected[left:AstRow].dependency_module != selected[right:AstRow].dependency_module)
             return false;
     };
-    return selected[left].kind == selected[right].kind &&
-        selected[left].origin_module == selected[right].origin_module && selected[left].identity == selected[right].identity;
+    return selected[left:AstRow].kind == selected[right:AstRow].kind &&
+        selected[left:AstRow].origin_module == selected[right:AstRow].origin_module && selected[left:AstRow].identity == selected[right:AstRow].identity;
 }
 
 func register_selection(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
@@ -2816,9 +2816,9 @@ func register_selection(source:const SourceBytes in S, nodes:const ExprNodes in 
                          form:UInt64, selection:const ModuleSelectionSites in Q) -> void
     where {const owner S, const owner N, owner B, const owner E, owner W, owner R, const owner Q} {
     if (selection.mode == ReexportResource) return;
-    work[form].module_kind <- selected[form].kind;
-    work[form].module_scalar <- if (selected[form].kind == scalar_type_export()) {
-        (selected[form].shape)
+    work[form].module_kind <- selected[form:AstRow].kind;
+    work[form].module_scalar <- if (selected[form:AstRow].kind == scalar_type_export()) {
+        (selected[form:AstRow].shape)
     } else { 0:UInt8 };
     val name <- selection.local;
     val kind <- if (selection.symbolic) { symbolic_selection() } else { ordinary_selection() };
@@ -3141,7 +3141,7 @@ func resolve_brand_heads(source:const SourceBytes in S, nodes:const ExprNodes in
 
 func extensible_selection(nodes:const ExprNodes in N, selected:const SelectedExports in E,
                           site:UInt64, revision:UInt64, used:UInt64) -> bool where {const owner N, const owner E} {
-    if (selected[site].kind != callable_export() || selected[site].shape != ordinary_callable_shape()) return false;
+    if (selected[site:AstRow].kind != callable_export() || selected[site:AstRow].shape != ordinary_callable_shape()) return false;
     ref selection = make ModuleSelectionSites {
         path <- no_node(); resource <- no_node(); local <- no_node(); members <- no_node();
         symbolic <- false; mode <- UseResource;
@@ -3157,16 +3157,16 @@ export func transfer_name(source:const SourceBytes in S, nodes:const ExprNodes i
     return syntax_past(nodes, syntax_len(nodes), name) == first + 2:UInt64 && source[first] == 60:UInt8 && source[first + 1:UInt64] == 45:UInt8;
 }
 
-export func direct_source_using(nodes:const ExprNodes in N, selection:UInt64, used:UInt64, revision:UInt64)
+export func direct_source_using(nodes:const ExprNodes in N, selection:AstRow, used:UInt64, revision:UInt64)
     -> bool where {const owner N} {
     ref named = make ModuleSelectionSites {
         path <- no_node(); resource <- no_node(); local <- no_node(); members <- no_node();
         symbolic <- false; mode <- UseResource; nature <- OrdinaryResource
     };
-    if (inspect_module_selection(nodes, revision, used, selection, named) == SelectionReady)
+    if (inspect_module_selection(nodes, revision, used, selection:UInt64, named) == SelectionReady)
         return named.mode == UseResource && !named.symbolic;
     ref bulk = make BulkSelectionSites { path <- no_node(); mode <- UseResource; view <- DefaultPublic };
-    return inspect_bulk_selection(nodes, revision, used, selection, bulk) == SelectionReady &&
+    return inspect_bulk_selection(nodes, revision, used, selection:UInt64, bulk) == SelectionReady &&
         bulk.mode == UseResource
 }
 
@@ -3237,7 +3237,11 @@ func selected_sum_argument_header(nodes:const ExprNodes in N, interfaces:const M
             interfaces[payload].type_identity, sum_type()) != CoDBitsAggregate) return no_node();
     val array_header <- find_interface(interfaces, published, interfaces[array].type_module, interfaces[array].type_identity);
     if (array_header == no_node() || interfaces[array_header].interface_kind != array_type() ||
-        interfaces[array_header].array_index_kind != builtin_u64()) return no_node();
+        interfaces[array_header].entry_count != 0:UInt64) return no_node();
+    # Select the construction argument from the published array header.
+    # The selected body uses the completed domain when it indexes its loan.
+    val index_kind <- interfaces[array_header].array_index_kind;
+    if (index_kind != builtin_u64() && index_kind != numeric_brand_type()) return no_node();
     val second <- array + 1:UInt64;
     if (owners == 3:UInt64) {
         if (!source_aggregate_formal(interfaces, second, record_type(), 1:UInt64, 0:UInt8) ||
@@ -3278,8 +3282,8 @@ func selected_family_membership(selected:const SelectedExports in E, site:UInt64
     interfaces:const ModuleInterfaces in I, published:UInt64) -> FamilyMembership
     where {const owner E, const owner I} {
     if (site >= intrinsic (len)(selected)) return (UnprovedMembership:FamilyMembership);
-    return published_family_membership(interfaces, published, selected[site].kind, selected[site].shape,
-        selected[site].origin_module, selected[site].identity)
+    return published_family_membership(interfaces, published, selected[site:AstRow].kind, selected[site:AstRow].shape,
+        selected[site:AstRow].origin_module, selected[site:AstRow].identity)
 }
 
 func checked_selection_membership(selections:const CheckedSelections in C, used:UInt64, at:UInt64,
@@ -3344,7 +3348,7 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
                 remember(bindings, form, product, generic_constructor_binding());
             } else {
                 if ((found != no_node() && bindings[found].kind == constructor_type()) ||
-                    (found == no_node() && selected[name].constructor_selection != no_node())) {
+                    (found == no_node() && selected[name:AstRow].constructor_selection != no_node())) {
                     reject_name(state, form, unsupported_constructor_initializer());
                     return;
                 };
@@ -4211,7 +4215,7 @@ func resolve_plain_product(source:const SourceBytes in S, nodes:const ExprNodes 
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
     ref projected = make SelectedExport {
-        checked_resource <- no_node(); selection_site <- no_node(); selection_public_row <- (no_node()):ExportRow;
+        checked_resource <- no_node(); selection_site <- (no_node()):AstRow; selection_public_row <- (no_node()):ExportRow;
         dependency_module <- 0:UInt64; identity <- 0:UInt64; kind <- 0:UInt8; checked <- 0:UInt8;
         origin_module <- 0:UInt64; owner_module <- 0:UInt64; owner_identity <- 0:UInt64; shape <- 0:UInt8;
         enum_head <- no_node(); enum_code <- 0:UInt64;
@@ -4587,18 +4591,18 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
     };
     ref candidate = make SelectedExport {
         dependency_module <- 0:UInt64; origin_module <- 0:UInt64; identity <- no_node();
-        checked_resource <- no_node(); selection_site <- no_node(); selection_public_row <- (no_node()):ExportRow;
+        checked_resource <- no_node(); selection_site <- (no_node()):AstRow; selection_public_row <- (no_node()):ExportRow;
         kind <- 0:UInt8; checked <- 0:UInt8; shape <- 0:UInt8; owner_module <- 0:UInt64; owner_identity <- no_node();
         enum_head <- no_node(); enum_code <- 0:UInt64; sum_head <- no_node();
         constructor_selection <- no_node(); constructor_row <- no_node();
     };
     for (at in 0:UInt64 .. tree.used) {
-        if (selected[at].kind == enum_member_export()) {
+        if (selected[at:AstRow].kind == enum_member_export()) {
             remember(bindings, at, at, enum_value());
         } else { remember(bindings, at, no_node(), 0:UInt8); };
         bindings[at].imported_kind <- if (
             inspect_module_selection(nodes, tree.revision, tree.used, at, selection) == SelectionReady &&
-            selection.mode != ReexportResource) { (selected[at].kind) } else { 0:UInt8 };
+            selection.mode != ReexportResource) { (selected[at:AstRow].kind) } else { 0:UInt8 };
         bindings[at].guarded_local <- 0:UInt8;
         bindings[at].object_body_deferred <- false;
         bindings[at].scope <- no_node();
@@ -4610,11 +4614,11 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         work[at].contextual_integer <- false;
         work[at].branded_formals <- false;
         work[at].repeated_indexed_initializer <- false;
-        work[at].selected_constructor <- selected[at].constructor_selection != no_node();
+        work[at].selected_constructor <- selected[at:AstRow].constructor_selection != no_node();
         work[at].selected_sum_argument_call <- no_node();
-        if (selected[at].kind == callable_export()) {
+        if (selected[at:AstRow].kind == callable_export()) {
             (work[at].selected_sum_argument_call <- selected_sum_argument_header(nodes, interfaces,
-                published, selected[at], tree.used, tree.revision, declarations_only)):void
+                published, selected[at:AstRow], tree.used, tree.revision, declarations_only)):void
         } else {
             if (work[at].module_kind == callable_export() &&
                 project_checked_resource(selections, selected_used, work[at].module_selection,
@@ -4658,7 +4662,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         first); } else {};
     if (state.diagnostic == 0:UInt8) {
         for (slot in 0:UInt64 .. state.used) {
-            if (selected[work[slot].active].kind == enum_member_export()) {
+            if (selected[work[slot].active:AstRow].kind == enum_member_export()) {
                 reject_name(state, work[slot].active, conflicting_enum_selection());
             } else {};
         };

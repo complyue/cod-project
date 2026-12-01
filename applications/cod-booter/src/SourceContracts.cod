@@ -2,7 +2,7 @@ using "./Deque.cod" { deque, push_back, pop_back };
 using "./CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { BitsConstruction, ReferenceRecordConstruction,
     ConstructedProductReference, LexicalSumReference, LexicalSumRebind, StoredArrayElementReference } };
 using "./ParserStorage.cod" {
-    CallableSites, inspect_callable, is_function, is_scope_block, inspect_invocation, DirectCallSites,
+    AstRow, CallableSites, inspect_callable, is_function, is_scope_block, inspect_invocation, DirectCallSites,
     InvocationSyntax { OrdinaryInvocation }, CallableSyntax { ModuleCallable }, LocalMode { ValueLocal, ReferenceLocal },
     SignatureSites, inspect_signature, find_signature_clause, SignatureSyntax { SignatureHead },
     first_sequence_entry, inspect_sequence_entry, SequenceEntry, SequenceSyntax { ArgumentSequence, FormalSequence },
@@ -563,7 +563,7 @@ func lexical_text_acquisition(nodes:const ExprNodes in N, facts:const OperandFac
     val kind <- facts[at].kind;
     if (kind != source_builder_loan() &&
         (!immutable_text_kind(kind) || facts[at].target_readonly == 0:UInt8)) return false;
-    return case nodes[at] of {
+    return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of { NamedConstruction -> true; _ -> false };
         _ -> false
     }
@@ -595,7 +595,7 @@ func checked_function_operation(nodes:const ExprNodes in N, names:const NameBind
             ReferenceRecordConstruction { val owner_site <-, } -> owner_site == names[at].scope;
             _ -> false
         })) return true;
-    return case nodes[at] of {
+    return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             NameReference -> true;
             BooleanLiteral -> true;
@@ -806,7 +806,7 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
                     (ordinary && checked_call && !text_operation && !imported_effects &&
                         (native_call ||
                          (work[at].imported_interface != no_node() && work[at].imported_array_read_completion == NoArrayRead))) ||
-                    (case nodes[at] of {
+                    (case nodes[at:AstRow] of {
                         Occupied { val syntax <- node, } -> case syntax.payload of {
                             ProtectedBlock -> true;
                             HereSupply -> true;
@@ -843,7 +843,7 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
                 if (can_continue(sites, at)) {
                     if ((imported_effects && work[at].imported_numeric_fault) ||
                         (checked_unsigned_arithmetic_kind(scalar_representation(facts, at)) &&
-                         (case nodes[at] of {
+                         (case nodes[at:AstRow] of {
                             Occupied { val syntax <- node, } -> case syntax.payload of {
                                 ArithmeticExpression -> true;
                                 AugmentedTransfer -> true;

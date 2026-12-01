@@ -7,7 +7,7 @@ using "./ModuleExportStorage.cod" ExceptionSchema {
     OrdinarySchema, CheckedExceptionSchema, UncheckedExceptionSchema
 };
 using "./ParserStorage.cod" {
-    ExprNodes, DeclarationSites, inspect_declaration, no_node, DeclarationSyntax { NominalRecord },
+    AstRow, ExprNodes, DeclarationSites, inspect_declaration, no_node, DeclarationSyntax { NominalRecord },
 };
 
 # Module zero identifies the builtin exception catalog. User definitions keep
@@ -33,9 +33,9 @@ export func selected_exception_parent(names:const NameBindings in B, selected:co
     if (parent_site >= intrinsic (len)(names) || names[parent_site].kind != ordinary_selection())
         return OrdinarySchema;
     val parent <- names[parent_site].declaration;
-    if (parent >= intrinsic (len)(selected) || selected[parent].kind != exception_type_export() ||
-        selected[parent].origin_module != 0:UInt64) return OrdinarySchema;
-    val root <- selected[parent].identity;
+    if (parent >= intrinsic (len)(selected) || selected[parent:AstRow].kind != exception_type_export() ||
+        selected[parent:AstRow].origin_module != 0:UInt64) return OrdinarySchema;
+    val root <- selected[parent:AstRow].identity;
     if (root == exception_root_identity()) return CheckedExceptionSchema;
     if (root == error_root_identity()) return UncheckedExceptionSchema;
     return OrdinarySchema
@@ -71,14 +71,14 @@ export func resolve_exception_type(nodes:const ExprNodes in N, names:const NameB
             revision, result);
     if (names[marker].kind != ordinary_selection() || identity >= intrinsic (len)(selected))
         return false;
-    val row <- selected[identity].kind;
-    val origin <- selected[identity].origin_module;
-    if (origin == no_node() || selected[identity].identity == no_node() ||
+    val row <- selected[identity:AstRow].kind;
+    val origin <- selected[identity:AstRow].origin_module;
+    if (origin == no_node() || selected[identity:AstRow].identity == no_node() ||
         (row != exception_type_export() && row != nominal_exception_export()) ||
         ((row == exception_type_export()) != (origin == 0:UInt64))) return false;
     result.defining_module <- origin;
-    result.declaration <- selected[identity].identity;
-    result.checked <- selected[identity].checked != 0:UInt8;
+    result.declaration <- selected[identity:AstRow].identity;
+    result.checked <- selected[identity:AstRow].checked != 0:UInt8;
     return true;
 }
 

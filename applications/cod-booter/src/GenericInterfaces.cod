@@ -1,6 +1,6 @@
 using "./SourceStorage.cod" SourceBytes;
 using "./ParserStorage.cod" {
-    ExprNodes, no_node, block_tail, ungrouped, published_syntax_id, completion_operand, completion_syntax,
+    AstRow, ExprNodes, no_node, block_tail, ungrouped, published_syntax_id, completion_operand, completion_syntax,
     CompletionSyntax { ReturnCompletion }, syntax_first, syntax_past, SequenceEntry, inspect_sequence_entry, first_sequence_entry,
     GenericProductSites, inspect_generic_product, TypeApplicationSites, inspect_type_application, type_list_count,
     BindingSites, inspect_binding, inspect_type_annotation, FormalSites, inspect_formal, formal_binding_is_fixed,
@@ -186,7 +186,7 @@ func written_null_owner(nodes:const ExprNodes in N, names:const NameBindings in 
     writer:const RecipeWriter in W, site:UInt64, role:UInt64 in R) -> bool
     where {const owner N, const owner B, const owner W, owner R} {
     if (site >= writer.used) return false;
-    return case nodes[site] of {
+    return case nodes[site:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             NullLiteral { val owner_name <-, } -> case owner_name of {
                 NoLink -> { (role <- no_node()):void; true };
@@ -206,7 +206,7 @@ func written_null_owner(nodes:const ExprNodes in N, names:const NameBindings in 
 func discarded_operand(nodes:const ExprNodes in N, writer:const RecipeWriter in W, site:UInt64) -> UInt64
     where {const owner N, const owner W} {
     if (site >= writer.used) return no_node();
-    return case nodes[site] of {
+    return case nodes[site:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             DiscardedExpression { val operand <-, } | published_syntax_id(nodes, writer.revision, site, operand) ->
                 ungrouped(nodes, writer.revision, writer.used, operand.index);

@@ -1,5 +1,5 @@
 using "./ParserStorage.cod" {
-    ExprNodes, no_node, DeclarationSites, inspect_declaration, FormalSites, inspect_formal, BindingSites, inspect_binding,
+    AstRow, ExprNodes, no_node, DeclarationSites, inspect_declaration, FormalSites, inspect_formal, BindingSites, inspect_binding,
     SumArmSites, inspect_sum_arm, first_sequence_entry, SequenceEntry, inspect_sequence_entry,
     formal_binding_is_fixed, DeclarationSyntax { NominalRecord, NativeRecord, NominalSum, NamedRegion },
     SequenceSyntax { FormalSequence, SumSequence },
@@ -55,23 +55,23 @@ func imported_storage(interfaces:const ModuleInterfaces in I, interface_used:UIn
                        selected:const SelectedExports in E, selection:UInt64) -> AggregateStorage
     where {const owner I, const owner E} {
     if (selection >= intrinsic (len)(selected)) return UnprovedAggregate;
-    val kind <- selected[selection].kind;
+    val kind <- selected[selection:AstRow].kind;
     if (kind == enum_export()) return CoDBitsAggregate;
     val type_kind <- 0:UInt8;
     if (kind == record_export()) { (type_kind <- record_type()):void; };
     if (kind == sum_export()) { (type_kind <- sum_type()):void; };
-    if (type_kind == 0:UInt8 || selected[selection].origin_module == 0:UInt64) return UnprovedAggregate;
-    return checked_aggregate_storage(interfaces, interface_used, selected[selection].origin_module,
-                                     selected[selection].identity, type_kind);
+    if (type_kind == 0:UInt8 || selected[selection:AstRow].origin_module == 0:UInt64) return UnprovedAggregate;
+    return checked_aggregate_storage(interfaces, interface_used, selected[selection:AstRow].origin_module,
+                                     selected[selection:AstRow].identity, type_kind);
 }
 
 func imported_array_referent(interfaces:const ModuleInterfaces in I, interface_used:UInt64,
                              selected:const SelectedExports in E, selection:UInt64) -> bool
     where {const owner I, const owner E} {
-    if (selection >= intrinsic (len)(selected) || selected[selection].kind != array_export() ||
-        selected[selection].origin_module == 0:UInt64) return false;
-    val head <- find_interface(interfaces, interface_used, selected[selection].origin_module,
-        selected[selection].identity);
+    if (selection >= intrinsic (len)(selected) || selected[selection:AstRow].kind != array_export() ||
+        selected[selection:AstRow].origin_module == 0:UInt64) return false;
+    val head <- find_interface(interfaces, interface_used, selected[selection:AstRow].origin_module,
+        selected[selection:AstRow].identity);
     return head < interface_used && interfaces[head].interface_kind == array_type() &&
         interfaces[head].entry_count == 0:UInt64;
 }
@@ -79,10 +79,10 @@ func imported_array_referent(interfaces:const ModuleInterfaces in I, interface_u
 func imported_word_extent(interfaces:const ModuleInterfaces in I, used:UInt64,
     selected:const SelectedExports in E, selection:UInt64) -> UInt64 where {const owner I, const owner E} {
     if (selection >= intrinsic (len)(selected)) return 0:UInt64;
-    val kind <- selected[selection].kind;
+    val kind <- selected[selection:AstRow].kind;
     if (kind == enum_export()) return 1:UInt64;
     if (kind != sum_export() && kind != record_export()) return 0:UInt64;
-    val header <- find_interface(interfaces, used, selected[selection].origin_module, selected[selection].identity);
+    val header <- find_interface(interfaces, used, selected[selection:AstRow].origin_module, selected[selection:AstRow].identity);
     if (header == no_node()) return 0:UInt64;
     if (interfaces[header].interface_kind != (if (kind == sum_export()) { sum_type() } else { record_type() }))
         return 0:UInt64;
@@ -166,10 +166,10 @@ func private_brand_field(work:const NameWork in W, interfaces:const ModuleInterf
         (backing <- work[identity].scalar_backing):void
     } else {
         if (kind != ordinary_selection() || identity >= intrinsic (len)(selected) ||
-            selected[identity].kind != brand_export() || !brand_type(selected[identity].shape)) return false;
-        val header <- find_interface(interfaces, published, selected[identity].origin_module,
-            selected[identity].identity);
-        if (header == no_node() || interfaces[header].interface_kind != selected[identity].shape ||
+            selected[identity:AstRow].kind != brand_export() || !brand_type(selected[identity:AstRow].shape)) return false;
+        val header <- find_interface(interfaces, published, selected[identity:AstRow].origin_module,
+            selected[identity:AstRow].identity);
+        if (header == no_node() || interfaces[header].interface_kind != selected[identity:AstRow].shape ||
             interfaces[header].entry_count != 0:UInt64) return false;
         (backing <- interfaces[header].element_kind):void
     };
@@ -231,7 +231,7 @@ func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in
         # A fixed readonly product edge occupies one word independently of the referent layout.
         if (object_layout && formal.mode == ReferenceFormal && binding.readonly &&
             (kind == record_type() || (kind == ordinary_selection() && target < intrinsic (len)(selected) &&
-                selected[target].kind == record_export())) &&
+                selected[target:AstRow].kind == record_export())) &&
             formal_binding_is_fixed(nodes, revision, used, field)) { (receipt.words <- 1:UInt64):void };
     };
     receipt.storage <- storage;

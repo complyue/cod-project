@@ -1,6 +1,6 @@
 using "./ModuleExportStorage.cod" ExportRow;
 using "./ParserStorage.cod" {
-    ExprNodes, AstSlot { Occupied }, ExprPayload { NameReference, ReturnValue },
+    AstRow, ExprNodes, AstSlot { Occupied }, ExprPayload { NameReference, ReturnValue },
     block_tail, is_scope_block, no_node, published_syntax_id,
     SequenceEntry, inspect_sequence_entry, SequenceSyntax { BlockSequence },
     CallableSites, inspect_callable, CallableSyntax { ModuleCallable, ModuleCallablePromise, InvalidCallable },
@@ -97,13 +97,13 @@ export func primitive_receiver_namespace(source:const SourceBytes in S, nodes:co
         if (selection == InvalidSelection) return false;
         if (selection == SelectionReady) {
             if (named.members != no_node() || named.symbolic ||
-                !completed_primitive_namespace(visits, visit_used, dependencies[at].dependency_module))
+                !completed_primitive_namespace(visits, visit_used, dependencies[at:AstRow].dependency_module))
                 return false
         } else {
             selection <- inspect_bulk_selection(nodes, revision, used, at, expanded);
             if (selection == InvalidSelection ||
                 (selection == SelectionReady &&
-                 !completed_primitive_namespace(visits, visit_used, dependencies[at].dependency_module)))
+                 !completed_primitive_namespace(visits, visit_used, dependencies[at:AstRow].dependency_module)))
                 return false
         };
         form <- inspect_callable(nodes, revision, used, at, callable);
@@ -134,7 +134,7 @@ func scalar_expression(nodes:const ExprNodes in N, names:const NameBindings in B
             scalar_expression(nodes, names, operands, definition, operation.left_operand, used, revision) &&
             scalar_expression(nodes, names, operands, definition, operation.right_operand, used, revision)
     };
-    return case nodes[at] of {
+    return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> {
             case syntax.payload of {
                 NameReference ->
@@ -167,7 +167,7 @@ export func checked_scalar_body(nodes:const ExprNodes in N, names:const NameBind
         inspect_sequence_entry(nodes, revision, used, tail, entry) != BlockSequence ||
         entry.previous != no_node() || entry.item >= tail) return false;
     ref expression = make UInt64 { entry.item };
-    case nodes[entry.item] of {
+    case nodes[entry.item:AstRow] of {
         Occupied { val syntax <- node, } -> {
             case syntax.payload of {
                 ReturnValue { val value <- value, } -> {
@@ -371,7 +371,7 @@ export func completed_scalar_ordinal(visits:const Visits in G, interfaces:const 
 func prepare_object_callable(view:const ObjectExportSite in E, mode:ModuleSelectionMode,
     native_scope:UInt64, primitive_receiver:bool, visits:const Visits in G, exports:const ModuleExports in G,
     interfaces:const ModuleInterfaces in G, units:const NativeUnitRows in G, limits:const ObjectPrefixes in L,
-    proof:CallableUseProofs in P, row:UInt64, site:UInt64, revision:UInt64)
+    proof:CallableUseProofs in P, row:UInt64, site:AstRow, revision:UInt64)
     -> bool where {const owner E, const owner G, const owner L, owner P} {
     val incoming <- incoming_callable_context(visits, exports, interfaces, limits, view);
     if (incoming == no_node()) return false;
@@ -434,7 +434,7 @@ export func prepare_object_callables(source:const SourceBytes in S, catalog:cons
                     view.declaration <- declaration;
                     if (!prepare_object_callable(view, mode, module, primitive_receiver, visits, exports,
                         interfaces, units, limits, proof, row, site, revision)) {
-                        problem <- site;
+                        problem <- site:UInt64;
                         return false
                     };
                     # A repeated local spelling can name several rows of one
@@ -443,15 +443,15 @@ export func prepare_object_callables(source:const SourceBytes in S, catalog:cons
                         if (compare_selected_bindings(selections, selected_used, revision, earlier, row,
                             source, catalog, spellings, spelling_used) == RepeatedSelection &&
                             !same_callable_contexts(proof, earlier, row)) {
-                            problem <- site;
+                            problem <- site:UInt64;
                             return false
                         }
                     };
-                    if (mode == ImportResource && work[site].receiver_import != OtherReceiverResource) {
-                        (work[site].receiver_import <- ReceiverCallablesReady):void
+                    if (mode == ImportResource && work[site:UInt64].receiver_import != OtherReceiverResource) {
+                        (work[site:UInt64].receiver_import <- ReceiverCallablesReady):void
                     };
                 } else {
-                    if (mode == ImportResource) { (work[site].receiver_import <- OtherReceiverResource):void }
+                    if (mode == ImportResource) { (work[site:UInt64].receiver_import <- OtherReceiverResource):void }
                 }
             };
             _ -> { return false }

@@ -7,7 +7,7 @@ using "./Lexer.cod" {
     reserved_lexical_binder, reserved_module_name,
 };
 using "./ParserStorage.cod" {
-    ExprNodes, ExprNode, ExprPayload, SourceSpan, NodeId, Tokens, len, no_node, syntax_first, syntax_past, parse_report_code,
+    AstRow, ExprNodes, ExprNode, ExprPayload, SourceSpan, NodeId, Tokens, len, no_node, syntax_first, syntax_past, parse_report_code,
 };
 using "./ParserStorage.cod" NodeLink { NoLink, LinkTo };
 using "./ParserStorage.cod" ExprPayload {
@@ -75,7 +75,7 @@ export func append_syntax_node(nodes:ExprNodes in A, result:ParseResult in R,
         result.diagnostic <- node_storage_exhausted();
         return
     };
-    nodes[id] <- make Occupied {
+    nodes[id:AstRow] <- make Occupied {
         node <- make ExprNode {
             span <- make SourceSpan { first <- first; past <- past; };
             payload <- payload;

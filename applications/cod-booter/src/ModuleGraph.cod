@@ -27,7 +27,7 @@ using "./SourceStorage.cod" DelimiterLink { OrdinaryToken };
 using "./SourceStorage.cod" { SourceBytes, SourceLines, SourcePosition, Token };
 using "./SourceAccess.cod" locate_source_position;
 using "./ParserStorage.cod" {
-    Tokens, ExprNodes, no_node, syntax_first, syntax_past, ModuleSelectionSites, inspect_module_selection,
+    AstRow, Tokens, ExprNodes, no_node, syntax_first, syntax_past, ModuleSelectionSites, inspect_module_selection,
     BulkSelectionSites, inspect_bulk_selection, PublicView { DefaultPublic },
     first_module_item, module_tail, SequenceEntry, inspect_sequence_entry, CallableSites, inspect_callable, inspect_default_set,
     DeclarationSites, inspect_declaration, module_item_publication, SourceSpan,
@@ -1985,7 +1985,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         ref tokens = make Tokens(workspaces[0:UInt64].plan.source.token_count, make Token { kind <- 0:UInt8; first <- 0:UInt64; past <- 0:UInt64; delimiter <- make OrdinaryToken {}; });
         ref nodes = make ExprNodes(workspaces[0:UInt64].plan.source.syntax_capacity, make Vacant {});
         ref selected = make SelectedExports(capacity, make SelectedExport {
-            checked_resource <- no_node(); selection_site <- no_node(); selection_public_row <- (no_node()):ExportRow;
+            checked_resource <- no_node(); selection_site <- (no_node()):AstRow; selection_public_row <- (no_node()):ExportRow;
             dependency_module <- 0:UInt64; identity <- 0:UInt64; kind <- 0:UInt8; checked <- 0:UInt8;
             origin_module <- 0:UInt64; owner_module <- 0:UInt64; owner_identity <- 0:UInt64; shape <- 0:UInt8;
             enum_head <- no_node(); enum_code <- 0:UInt64;
@@ -2065,7 +2065,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
                         (rejected <- outcome):void
                     };
                 } else {
-                    dependency <- selected[edges[edge].site].dependency_module;
+                    dependency <- selected[edges[edge].site:AstRow].dependency_module;
                     if (dependency > used) return ScratchFailed;
                     if (dependency != 0:UInt64 && structural_visit_dependency(visits, dependency - 1:UInt64)) {
                         (progress[0:UInt64].structural_dependency <- true):void
@@ -2475,7 +2475,7 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
                 return child_failure.rejection
             };
         };
-        selected[edges[edge].site].dependency_module <- child_id + 1:UInt64;
+        selected[edges[edge].site:AstRow].dependency_module <- child_id + 1:UInt64;
         return 0:UInt8;
     } catch (error:const SourceOpenException) {
         return 7:UInt8;

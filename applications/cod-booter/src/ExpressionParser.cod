@@ -14,7 +14,7 @@ using "./ParserInput.cod" {
 using "./CallableSyntax.cod" { parse_callable_signature, parse_scoped_procedure_signature };
 using "./Lexer.cod" { and_word, or_word };
 using "./ParserStorage.cod" {
-    AssignmentOperands, ungrouped, is_invocation, name_syntax,
+    AstRow, AssignmentOperands, ungrouped, is_invocation, name_syntax,
     function_definition,
     procedure_definition,
     continue_node,
@@ -239,7 +239,7 @@ func follows_braced_if(source:const SourceBytes in S, tokens:const Tokens in T,
         kind != real_literal() && kind != quoted_text() &&
         punct != LEFT_BRACE && punct != LEFT_PAREN && punct != MINUS && punct != EXCLAMATION) return false;
     # A postfix or binary operation wrapping the conditional still needs a separator.
-    return case nodes[expression] of {
+    return case nodes[expression:AstRow] of {
         Occupied { val syntax <- node, } -> {
             case syntax.payload of { Conditional -> true; _ -> false }
         };
@@ -2494,7 +2494,7 @@ enum HereSuffix:UInt8 { Unavailable, CanAttach, AlreadyAttached, }
 
 func here_suffix(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> HereSuffix where {const owner N} {
     if (at >= used) return (Unavailable:HereSuffix);
-    return case nodes[at] of {
+    return case nodes[at:AstRow] of {
         (Vacant) -> { (Unavailable:HereSuffix) };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {

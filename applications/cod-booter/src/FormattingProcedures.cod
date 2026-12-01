@@ -1,5 +1,5 @@
 using "./ParserStorage.cod" {
-    ExprNodes, no_node, direct_invocation, DirectCallSites, DirectInvocationSyntax { DirectInvocationReady },
+    AstRow, ExprNodes, no_node, direct_invocation, DirectCallSites, DirectInvocationSyntax { DirectInvocationReady },
     CallableSites, inspect_callable, CallableSyntax { ModuleCallable },
     SignatureSites, inspect_signature, find_signature_clause, SignatureSyntax { ValueResultClause },
 };
@@ -35,7 +35,7 @@ array FormatFlags[UInt64]:bool;
 array MethodOrder[UInt64]:UInt64;
 
 func format_expression(nodes:const ExprNodes in N, at:UInt64, executable:bool) -> bool where {const owner N} {
-    return case nodes[at] of {
+    return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             NameReference -> true;
             IntegerLiteral -> true;
@@ -157,8 +157,8 @@ func collect_format_plans(nodes:const ExprNodes in N, names:const NameBindings i
                     (plans[target].first_use <- at):void
                 } else {
                     if (names[call.callee].kind != ordinary_selection() || target >= used ||
-                        (selected[target].kind != text_slice_export() && !(executable &&
-                         (selected[target].kind == text_size_export() || selected[target].kind == text_byte_export())))) {
+                        (selected[target:AstRow].kind != text_slice_export() && !(executable &&
+                         (selected[target:AstRow].kind == text_size_export() || selected[target:AstRow].kind == text_byte_export())))) {
                         (plans[head].missing <- true):void
                     }
                 }
@@ -311,7 +311,7 @@ func collect_format_bodies(nodes:const ExprNodes in N, names:const NameBindings 
             if (facts[at].text_intrinsic == text_byte_export() && sites[at].event == possible_failure()) {
                 (bodies[method].bounds <- true):void
             };
-            if (facts[at].kind == scalar_u64() && (case nodes[at] of {
+            if (facts[at].kind == scalar_u64() && (case nodes[at:AstRow] of {
                 Occupied { val syntax <- node, } -> case syntax.payload of { ArithmeticExpression -> true; _ -> false };
                 _ -> false
             })) { (bodies[method].numeric_fault <- true):void };

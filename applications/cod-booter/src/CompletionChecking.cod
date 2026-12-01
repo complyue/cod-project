@@ -1,4 +1,4 @@
-using "./ParserStorage.cod" { region_holder_access, RegionHolderAccess { NotRegionHolder } };
+using "./ParserStorage.cod" { AstRow, region_holder_access, RegionHolderAccess { NotRegionHolder } };
 using "./ParserStorage.cod" AssignmentSyntax { AugmentedPlaceTransfer };
 using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./ParserStorage.cod" ExprPayload {
@@ -469,7 +469,7 @@ func direct_operand(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at
         child <- field.receiver;
         return true;
     };
-    return case nodes[at] of {
+    return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
@@ -1138,7 +1138,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         };
         return check_case_transfer(nodes, names, facts, sites, at, used, revision, true)
     };
-    case nodes[at] of {
+    case nodes[at:AstRow] of {
         (Vacant) -> { return invalid_completion_tree(); };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
@@ -1234,7 +1234,7 @@ func array_reader_operation(nodes:const ExprNodes in N, facts:const OperandFacts
     val literal_kind <- if (numeric_reader) { builtin_u8() } else { builtin_u64() };
     val literal_call <- result == builtin_u8() && checked_literal_call(views, at);
     if (target != no_node() && source_literal_kind(views, target) != literal_kind) return false;
-    return case nodes[at] of {
+    return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             NameReference -> true;
             IntegerLiteral -> true;
@@ -1312,7 +1312,7 @@ func has_terminal_defer(nodes:const ExprNodes in N, links:const NameWork in L, f
 }
 
 func is_failure_statement(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
-    return case nodes[at] of {
+    return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {

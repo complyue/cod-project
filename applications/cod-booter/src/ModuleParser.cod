@@ -21,7 +21,7 @@ using "./CallableSyntax.cod" {
     expected_owner_clause, parse_constraints, parse_parameter, parse_procedure_symbol_type
 };
 using "./ParserStorage.cod" {
-    Tokens, ExprNodes, NodeId, len as token_len, no_node, syntax_first, syntax_past, ModuleSelectionMode,
+    AstRow, Tokens, ExprNodes, NodeId, len as token_len, no_node, syntax_first, syntax_past, ModuleSelectionMode,
     BindingSites, FormalSites, SignatureSites, inspect_binding, inspect_formal, inspect_signature, braced_reference_group,
 };
 using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
@@ -873,7 +873,7 @@ func module_doclet_target(source:const SourceBytes in S, tokens:const Tokens in 
 
 func braced_callable_definition(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> bool where {const owner N} {
     if (at >= used) return false;
-    return case nodes[at] of {
+    return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {

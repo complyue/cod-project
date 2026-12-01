@@ -1,6 +1,6 @@
 using "./Deque.cod" { deque, push_back, pop_back };
 using "./ParserStorage.cod" {
-    ExprNodes, no_node, published_syntax_id, CallableSites, inspect_callable,
+    AstRow, ExprNodes, no_node, published_syntax_id, CallableSites, inspect_callable,
     ScopedProcedureSites, inspect_scoped_procedure, ungrouped,
     LogicalSites, inspect_logical, LogicalSyntax { LogicalAnd, LogicalOr, LogicalNot, OtherLogicalSyntax },
     RhsEvaluation { ConditionalRhs, SkipsRhs }, boolean_literal, BooleanSyntax { LiteralFalse, LiteralTrue, OtherBooleanSyntax },
@@ -191,7 +191,7 @@ func record_text_statement(nodes:const ExprNodes in N, names:const NameBindings 
     if (sites[item].event == skipped_operand()) return true;
     val expression <- ungrouped(nodes, revision, used, item);
     if (expression >= used) return false;
-    case nodes[expression] of {
+    case nodes[expression:AstRow] of {
         Occupied { val syntax <- node, } -> {
             case syntax.payload of {
                 DiscardedExpression { val inner <- operand, } -> {
@@ -371,7 +371,7 @@ func collect_text_uses(nodes:const ExprNodes in N, names:const NameBindings in B
         };
         if (needs_body_check(demand, at) && sites[at].event != skipped_operand()) {
             scope <- names[at].scope;
-            case nodes[at] of {
+            case nodes[at:AstRow] of {
                 Occupied { val syntax <- node, } -> {
                     case syntax.payload of {
                         BindSymbolEffect { val name <-, } -> {

@@ -32,7 +32,7 @@ using "./ParserStorage.cod" ExprPayload {
     BreakValue, BreakVoid, ContinueValue, ContinueVoid, CaseFallthrough, CaseFailure, RaiseValue, RaisePending, NamedThrow,
 };
 using "./ParserStorage.cod" {
-    ExprNodes, len as syntax_len, published_syntax_id, no_node,
+    AstRow, ExprNodes, len as syntax_len, published_syntax_id, no_node,
     inspect_assignment, AssignmentSites, inspect_augmented_transfer, AugmentedTransferSites,
     inspect_construction, ConstructionSites,
     syntax_first, SequenceEntry, inspect_sequence_entry, first_sequence_entry, signature_formals, block_tail,
@@ -3760,7 +3760,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             _ -> {}
         };
     };
-    case nodes[at] of {
+    case nodes[at:AstRow] of {
         (Vacant) -> { plan.diagnostic <- invalid_native_module(); return; };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {

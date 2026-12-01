@@ -34,7 +34,7 @@ using "./ParserStorage.cod" AssignmentSyntax { PlaceRebind };
 using "./SourceStorage.cod" SourceBytes;
 using "./SourceAccess.cod" same_bytes;
 using "./ParserStorage.cod" {
-    ExprNodes, no_node, ungrouped, name_syntax,
+    AstRow, ExprNodes, no_node, ungrouped, name_syntax,
     inspect_logical, LogicalSites, is_scope_block,
     inspect_group, direct_invocation, DirectCallSites, inspect_here_invocation, HereSites, block_tail, SequenceEntry,
     first_sequence_entry, inspect_sequence_entry, ConstructionSites, inspect_construction, AssignmentSites, inspect_assignment,
@@ -67,14 +67,14 @@ using "./ExceptionTypes.cod" { selected_exception_parent, exception_payload_widt
 
 export func type_module(names:const NameBindings in B, selected:const SelectedExports in E,
                         marker:UInt64, current_module:UInt64) -> UInt64 where {const owner B, const owner E} {
-    if (names[marker].kind == ordinary_selection()) return selected[names[marker].declaration].origin_module;
+    if (names[marker].kind == ordinary_selection()) return selected[names[marker].declaration:AstRow].origin_module;
     return current_module;
 }
 
 export func type_identity(names:const NameBindings in B, selected:const SelectedExports in E,
                           marker:UInt64) -> UInt64 where {const owner B, const owner E} {
     val declaration <- names[marker].declaration;
-    if (names[marker].kind == ordinary_selection()) return selected[declaration].identity;
+    if (names[marker].kind == ordinary_selection()) return selected[declaration:AstRow].identity;
     return declaration;
 }
 
@@ -131,13 +131,13 @@ export func describe_type(nodes:const ExprNodes in N, names:const NameBindings i
     };
     if (kind == ordinary_selection()) {
         val selection <- names[marker].declaration;
-        val exported <- selected[selection].kind;
+        val exported <- selected[selection:AstRow].kind;
         nominal <- 0:UInt8;
         if (exported == record_export()) { (nominal <- record_type()):void; };
         if (exported == enum_export()) { (nominal <- enum_type()):void; };
         if (exported == sum_export()) { (nominal <- sum_type()):void; };
-        if (exported == brand_export() && brand_type(selected[selection].shape)) {
-            (nominal <- selected[selection].shape):void
+        if (exported == brand_export() && brand_type(selected[selection:AstRow].shape)) {
+            (nominal <- selected[selection:AstRow].shape):void
         };
     } else {};
     if (nominal != record_type() && nominal != enum_type() && nominal != sum_type() && !brand_type(nominal)) return false;
@@ -260,8 +260,8 @@ func trace_imported_enum_result(names:const NameBindings in B, selected:const Se
     -> bool where {const owner B, const owner E, const owner I, owner R} {
     if (names[callee].kind != ordinary_selection()) return false;
     val selection <- names[callee].declaration;
-    if (selected[selection].kind != callable_export() || selected[selection].shape != ordinary_callable_shape()) return false;
-    val header <- find_interface(interfaces, published, selected[selection].origin_module, selected[selection].identity);
+    if (selected[selection:AstRow].kind != callable_export() || selected[selection:AstRow].shape != ordinary_callable_shape()) return false;
+    val header <- find_interface(interfaces, published, selected[selection:AstRow].origin_module, selected[selection:AstRow].identity);
     if (header == no_node() || interfaces[header].interface_kind != callable_binding() ||
         interfaces[header].membership != FixedMethods || interfaces[header].has_here != 0:UInt8 ||
         interfaces[header].native_function == no_node() || interfaces[header].owner_role != no_node()) return false;
@@ -288,7 +288,7 @@ func trace_type(source:const SourceBytes in S, nodes:const ExprNodes in N, names
     if (grouping == InvalidGroup) return false;
     if (grouping == ParenthesizedExpression)
         return trace_type(source, nodes, names, selected, work, spellings, interfaces, interface_count, inside, used, revision, result);
-    case nodes[at] of {
+    case nodes[at:AstRow] of {
         (Vacant) -> { return false; };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
@@ -456,7 +456,7 @@ func read_enum_operand(nodes:const ExprNodes in N, used:UInt64, revision:UInt64,
     val atom <- ungrouped(nodes, revision, used, at);
     if (atom >= used || atom >= intrinsic (len)(nodes)) return false;
     if (inspect_enum_integer(nodes, used, atom, literal)) return true;
-    return case nodes[atom] of {
+    return case nodes[atom:AstRow] of {
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
                 (IntegerLiteral { val magnitude <-, }) -> {
@@ -627,13 +627,13 @@ func prepare_selected_enum_value(names:const NameBindings in B, selected:const S
     where {const owner B, const owner E, owner W, const owner I} {
     val selected_value <- names[at].declaration;
     if (selected_value >= intrinsic (len)(selected)) return false;
-    val head <- selected[selected_value].enum_head;
+    val head <- selected[selected_value:AstRow].enum_head;
     if (head >= interface_count || interfaces[head].interface_kind != enum_type() ||
-        interfaces[head].defining_module != selected[selected_value].origin_module) return false;
+        interfaces[head].defining_module != selected[selected_value:AstRow].origin_module) return false;
     work[at].value_kind <- enum_type();
     work[at].value_module <- interfaces[head].defining_module;
     work[at].value_identity <- interfaces[head].declaration;
-    work[at].enum_code <- selected[selected_value].enum_code;
+    work[at].enum_code <- selected[selected_value:AstRow].enum_code;
     return true
 }
 
@@ -647,8 +647,8 @@ export func selected_brand_kind(names:const NameBindings in B, selected:const Se
     if (brand_type(kind)) return kind;
     if (kind != ordinary_selection()) return 0:UInt8;
     val selection <- names[marker].declaration;
-    if (selection >= intrinsic (len)(selected) || selected[selection].kind != brand_export()) return 0:UInt8;
-    return if (brand_type(selected[selection].shape)) { (selected[selection].shape) } else { 0:UInt8 }
+    if (selection >= intrinsic (len)(selected) || selected[selection:AstRow].kind != brand_export()) return 0:UInt8;
+    return if (brand_type(selected[selection:AstRow].shape)) { (selected[selection:AstRow].shape) } else { 0:UInt8 }
 }
 
 export func uses_scalar_brand(names:const NameBindings in B, selected:const SelectedExports in E,
@@ -1001,7 +1001,7 @@ func describe_schema_field(nodes:const ExprNodes in N, names:const NameBindings 
         val kind <- names[marker].kind;
         val selection <- names[marker].declaration;
         if (kind == array_type() ||
-            (kind == ordinary_selection() && selection < intrinsic (len)(selected) && selected[selection].kind == array_export())) {
+            (kind == ordinary_selection() && selection < intrinsic (len)(selected) && selected[selection:AstRow].kind == array_export())) {
             result.kind <- array_type();
             result.defining_module <- type_module(names, selected, marker, module);
             result.identity <- type_identity(names, selected, marker);
@@ -1018,7 +1018,7 @@ func builder_abstract_parent(names:const NameBindings in B, selected:const Selec
     if (marker == no_node()) return false;
     return names[marker].kind == abstract_type_binding() ||
         (names[marker].kind == ordinary_selection() &&
-            selected[names[marker].declaration].kind == abstract_type_export())
+            selected[names[marker].declaration:AstRow].kind == abstract_type_export())
 }
 
 export func lexical_builder_conforms(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -1272,7 +1272,7 @@ func stage_array_interface(names:const NameBindings in B, selected:const Selecte
     };
     val kind <- names[element].kind;
     if (kind == ordinary_selection()) {
-        val selection <- selected[names[element].declaration].kind;
+        val selection <- selected[names[element].declaration:AstRow].kind;
         if (selection == record_export()) { (kind <- record_type()):void; };
         if (selection == sum_export()) { (kind <- sum_type()):void; };
         if (selection == enum_export()) { (kind <- enum_type()):void; };

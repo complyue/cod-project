@@ -1,6 +1,6 @@
 using "./ModuleExportStorage.cod" ExportRow;
 using "./ParserStorage.cod" {
-    ResourceNature, ResourceNature { OrdinaryResource, VariableResource, ProcedureResource },
+    AstRow, ResourceNature, ResourceNature { OrdinaryResource, VariableResource, ProcedureResource },
 };
 using "./SourceStorage.cod" SourceBytes;
 using "./SourceAccess.cod" same_bytes;
@@ -40,7 +40,7 @@ export data CheckedSelection =
     UnpublishedSelection {} |
     SelectedResource {
         revision:UInt64,
-        site:UInt64,
+        site:AstRow,
         mode:ModuleSelectionMode,
         nature:ResourceNature,
         members:UInt64,
@@ -208,7 +208,7 @@ func validate_checked_selections(
                 val local <- local, val published <- published, }) -> {
                 if (revision == tree.revision &&
                     bounded_selection_spelling(local, source_size, catalog_size, graph_used) &&
-                    bounded_selection_spelling(published, source_size, catalog_size, graph_used)) { (site) }
+                    bounded_selection_spelling(published, source_size, catalog_size, graph_used)) { site:UInt64 }
                 else { no_node() }
             };
             UnpublishedSelection -> no_node()
@@ -234,7 +234,7 @@ export data SelectedExport {
     # Input from dependency discovery. Zero selects the builtin namespace.
     dependency_module:UInt64,
     checked_resource:UInt64,
-    selection_site:UInt64,
+    selection_site:AstRow,
     selection_public_row:ExportRow,
     identity:UInt64,
     kind:UInt8,
@@ -249,7 +249,7 @@ export data SelectedExport {
     constructor_selection:UInt64,
     constructor_row:UInt64,
 }
-export array SelectedExports[UInt64]:SelectedExport;
+export array SelectedExports[AstRow]:SelectedExport;
 
 export data ExportResolutionResult {
     diagnostic:UInt8,
@@ -406,7 +406,7 @@ export func measure_bulk_selection(
 
 func stage_selection(
     exports:const ModuleExports in G, row:UInt64, mode:ModuleSelectionMode, nature:ResourceNature,
-    revision:UInt64, site:UInt64, members:UInt64, member_first:UInt64, member_past:UInt64,
+    revision:UInt64, site:AstRow, members:UInt64, member_first:UInt64, member_past:UInt64,
     local:const SelectionSpelling in L,
     published:const SelectionSpelling in L, selected:CheckedSelections in F, at:UInt64)
     -> void where {const owner G, const owner L, owner F} {
@@ -426,7 +426,7 @@ func stage_selection(
 
 func stage_graph_selection(
     exports:const ModuleExports in G, row:UInt64, mode:ModuleSelectionMode, nature:ResourceNature,
-    revision:UInt64, site:UInt64, member_first:UInt64, member_past:UInt64, selected:CheckedSelections in F, at:UInt64)
+    revision:UInt64, site:AstRow, member_first:UInt64, member_past:UInt64, selected:CheckedSelections in F, at:UInt64)
     -> void where {const owner G, owner F} {
     ref spelling = make GraphSpelling { span <- make SourceSpan {
         first <- exports[row:ExportRow].name_first; past <- exports[row:ExportRow].name_past
@@ -469,7 +469,7 @@ export func append_bulk_selections(
                  defaults[ordinal].members.first_byte >= defaults[ordinal].members.past_byte))
                 return invalid_member_selection()
         };
-        stage_graph_selection(exports, row, mode, nature, revision, site, member_first, member_past, selected, next);
+        stage_graph_selection(exports, row, mode, nature, revision, site:AstRow, member_first, member_past, selected, next);
         (next <- next + 1:UInt64):void
     };
     used <- next;
@@ -522,27 +522,27 @@ export func file_dependency_path(
 
 export func prepare_module_dependencies(selected:SelectedExports in R, used:UInt64) -> bool where {owner R} {
     if (used > intrinsic (len)(selected)) return false;
-    for (at in 0:UInt64 .. used) { selected[at].dependency_module <- 0:UInt64; };
+    for (at in 0:UInt64 .. used) { selected[at:AstRow].dependency_module <- 0:UInt64; };
     return true;
 }
 
 func clear_selection(selected:SelectedExports in R, at:UInt64) -> void
     where {owner R} {
-    selected[at].checked_resource <- no_node();
-    selected[at].selection_site <- no_node();
-    selected[at].selection_public_row <- (no_node()):ExportRow;
-    selected[at].identity <- 0:UInt64;
-    selected[at].kind <- 0:UInt8;
-    selected[at].checked <- 0:UInt8;
-    selected[at].origin_module <- 0:UInt64;
-    selected[at].owner_module <- 0:UInt64;
-    selected[at].owner_identity <- 0:UInt64;
-    selected[at].shape <- 0:UInt8;
-    selected[at].enum_head <- no_node();
-    selected[at].enum_code <- 0:UInt64;
-    selected[at].sum_head <- no_node();
-    selected[at].constructor_selection <- no_node();
-    (selected[at].constructor_row <- no_node()):void;
+    selected[at:AstRow].checked_resource <- no_node();
+    selected[at:AstRow].selection_site <- (no_node()):AstRow;
+    selected[at:AstRow].selection_public_row <- (no_node()):ExportRow;
+    selected[at:AstRow].identity <- 0:UInt64;
+    selected[at:AstRow].kind <- 0:UInt8;
+    selected[at:AstRow].checked <- 0:UInt8;
+    selected[at:AstRow].origin_module <- 0:UInt64;
+    selected[at:AstRow].owner_module <- 0:UInt64;
+    selected[at:AstRow].owner_identity <- 0:UInt64;
+    selected[at:AstRow].shape <- 0:UInt8;
+    selected[at:AstRow].enum_head <- no_node();
+    selected[at:AstRow].enum_code <- 0:UInt64;
+    selected[at:AstRow].sum_head <- no_node();
+    selected[at:AstRow].constructor_selection <- no_node();
+    (selected[at:AstRow].constructor_row <- no_node()):void;
 }
 
 func resolve_selection_row(
@@ -621,13 +621,13 @@ export func append_named_selection(
         ref catalog_name = make CatalogSpelling { span <- make SourceSpan {
             first <- exports[row:ExportRow].name_first; past <- exports[row:ExportRow].name_past
         } };
-        stage_selection(exports, row, syntax.mode, nature, revision, site,
+        stage_selection(exports, row, syntax.mode, nature, revision, site:AstRow,
                         syntax.members, 0:UInt64, 0:UInt64, local, catalog_name, selected, next)
     } else {
         ref graph_name = make GraphSpelling { span <- make SourceSpan {
             first <- exports[row:ExportRow].name_first; past <- exports[row:ExportRow].name_past
         } };
-        stage_selection(exports, row, syntax.mode, nature, revision, site,
+        stage_selection(exports, row, syntax.mode, nature, revision, site:AstRow,
                         syntax.members, 0:UInt64, 0:UInt64, local, graph_name, selected, next)
     };
     next <- next + 1:UInt64;
@@ -671,7 +671,7 @@ export func measure_module_selections(
             shape <- inspect_bulk_selection(nodes, tree.revision, tree.used, at, bulk);
             if (shape == InvalidSelection) return false;
             if (shape == SelectionReady) {
-                module <- dependencies[at].dependency_module;
+                module <- dependencies[at:AstRow].dependency_module;
                 if (!checked_module_selections(visits, visit_used, module, export_used,
                                                default_used, ranges)) {
                     report.node <- bulk.path;
@@ -728,7 +728,7 @@ export func stage_module_selections(
         report.node <- at;
         shape <- inspect_module_selection(nodes, tree.revision, tree.used, at, named);
         if (shape == InvalidSelection) return false;
-        module <- dependencies[at].dependency_module;
+        module <- dependencies[at:AstRow].dependency_module;
         if (shape == SelectionReady) {
             if (module == 0:UInt64) {
                 (result <- append_named_selection(source, nodes, tree.revision, tree.used, at,
@@ -840,13 +840,13 @@ export func checked_selection_site(selections:const CheckedSelections in F, used
     if (row >= used || used > intrinsic (len)(selections)) return no_node();
     return case selections[row] of {
         SelectedResource { val origin <- revision, val directive <- site, } ->
-            if (origin == revision) { directive } else { no_node() };
+            if (origin == revision) { directive:UInt64 } else { no_node() };
         UnpublishedSelection -> no_node()
     }
 }
 
 export func project_public_import(selections:const CheckedSelections in F, used:UInt64,
-    row:UInt64, revision:UInt64, site:UInt64, graph_used:UInt64, facade:UInt64,
+    row:UInt64, revision:UInt64, site:AstRow, graph_used:UInt64, facade:UInt64,
     output:ModuleExports in R, output_row:UInt64) -> bool
     where {const owner F, owner R} {
     if (row >= used || used > intrinsic (len)(selections) || facade == 0:UInt64 ||
@@ -914,9 +914,9 @@ export func project_written_selections(
                 val verb <- mode, val member_list <- members,
                 val first <- default_member_first, val past <- default_member_past,
             }) -> {
-                report.node <- site;
+                report.node <- site:UInt64;
                 if (revision != tree.revision || site >= tree.used) return false;
-                selection <- inspect_module_selection(nodes, revision, tree.used, site, named);
+                selection <- inspect_module_selection(nodes, revision, tree.used, site:UInt64, named);
                 if (selection == InvalidSelection) return false;
                 if (selection == SelectionReady) {
                     if (sites[site].kind != 0:UInt8 || sites[site].dependency_module != publisher ||
@@ -1100,7 +1100,7 @@ export func resolve_enum_selections(source:const SourceBytes in S, nodes:const E
                 if (origin != revision || site >= used) return false;
                 if (kind == enum_export() && verb != ReexportResource &&
                     !append_enum_selection(source, nodes, used, revision, spellings, spelling_used, interfaces,
-                        interface_count, defining, identity, site, selector, first, past, selections, count, report))
+                        interface_count, defining, identity, site:UInt64, selector, first, past, selections, count, report))
                     return false
             };
             UnpublishedSelection -> { return false }
@@ -1119,7 +1119,7 @@ export func resolve_enum_selections(source:const SourceBytes in S, nodes:const E
                 past <- syntax_past(nodes, used, at);
                 member <- first_enum_member(source, nodes, used, revision, source, first, past,
                                             spellings, interfaces, selections, count, head);
-                if (member != no_node()) { bind_enum_member(interfaces, head, member, selected[at]); }
+                if (member != no_node()) { bind_enum_member(interfaces, head, member, selected[at:AstRow]); }
             }
         }
     };
@@ -1191,12 +1191,12 @@ func bind_sum_selections(nodes:const ExprNodes in N, used:UInt64, revision:UInt6
     val first <- 0:UInt64;
     val width <- 0:UInt64;
     for (site in 0:UInt64 .. used) {
-        if (selected[site].kind == sum_export() &&
+        if (selected[site:AstRow].kind == sum_export() &&
             inspect_module_selection(nodes, revision, used, site, selection) == SelectionReady) {
-            schema <- selected_sum_schema(schemas, counts.schemas, selected[site].origin_module,
-                selected[site].identity);
+            schema <- selected_sum_schema(schemas, counts.schemas, selected[site:AstRow].origin_module,
+                selected[site:AstRow].identity);
             if (schema == counts.schemas) {
-                head <- find_interface(interfaces, published, selected[site].origin_module, selected[site].identity);
+                head <- find_interface(interfaces, published, selected[site:AstRow].origin_module, selected[site:AstRow].identity);
                 first <- counts.alternatives;
                 if (head == no_node() || interfaces[head].interface_kind != sum_type() ||
                     interfaces[head].entry_count == 0:UInt64 || interfaces[head].entry_count > published - first) {
@@ -1206,7 +1206,7 @@ func bind_sum_selections(nodes:const ExprNodes in N, used:UInt64, revision:UInt6
                     (counts.alternatives <- first + width):void
                 };
                 schemas[schema] <- make SelectedSumSchema {
-                    module <- selected[site].origin_module; identity <- selected[site].identity;
+                    module <- selected[site:AstRow].origin_module; identity <- selected[site:AstRow].identity;
                     header <- head; first <- first; past <- counts.alternatives
                 };
                 (counts.schemas <- schema + 1:UInt64):void
@@ -1384,8 +1384,8 @@ func apply_constructor_names(source:const SourceBytes in S, nodes:const ExprNode
             index <- locate_exposed_constructor(source, syntax_first(nodes, used, at), syntax_past(nodes, used, at),
                 spellings, buckets, records);
             if (index != no_node()) {
-                selected[at].constructor_selection <- records[index].selection;
-                (selected[at].constructor_row <- records[index].row):void
+                selected[at:AstRow].constructor_selection <- records[index].selection;
+                (selected[at:AstRow].constructor_row <- records[index].row):void
             }
         };
     };
@@ -1397,7 +1397,7 @@ export func resolve_sum_selections(source:const SourceBytes in S, nodes:const Ex
     -> bool where {const owner S, const owner N, const owner B, const owner I, owner E, owner R} {
     val count <- 0:UInt64;
     for (site in 0:UInt64 .. used) {
-        if (selected[site].kind == sum_export()) { (count <- count + 1:UInt64):void }
+        if (selected[site:AstRow].kind == sum_export()) { (count <- count + 1:UInt64):void }
     };
     if (count == 0:UInt64) return true;
     ref plans = make SumSelectionPlans(count, make SumSelectionPlan {
@@ -1421,7 +1421,7 @@ export func resolve_sum_selections(source:const SourceBytes in S, nodes:const Ex
         counts.selections, constructors, member_sites, buckets, records, report)) return false;
     val exposed <- false;
     for (index in 0:UInt64 .. counts.selections) {
-        selected[plans[index].site].sum_head <- schemas[plans[index].schema].header;
+        selected[plans[index].site:AstRow].sum_head <- schemas[plans[index].schema].header;
         (exposed <- exposed || plans[index].selector != no_node()):void
     };
     if (exposed) { apply_constructor_names(source, nodes, used, spellings, buckets, records, selected); };
@@ -1441,14 +1441,14 @@ export func verify_aggregate_selections(nodes:const ExprNodes in N, used:UInt64,
     val derived <- 0:UInt8;
     val header <- no_node();
     for (site in 0:UInt64 .. used) {
-        kind <- selected[site].kind;
+        kind <- selected[site:AstRow].kind;
         if (kind == nominal_exception_export()) {
-            header <- find_interface(interfaces, published, selected[site].origin_module,
-                selected[site].identity);
+            header <- find_interface(interfaces, published, selected[site:AstRow].origin_module,
+                selected[site:AstRow].identity);
             if (header == no_node() || interfaces[header].interface_kind != record_interface_kind ||
-                (selected[site].checked == 0:UInt8 && interfaces[header].exception_schema !=
+                (selected[site:AstRow].checked == 0:UInt8 && interfaces[header].exception_schema !=
                     UncheckedExceptionSchema) ||
-                (selected[site].checked != 0:UInt8 && interfaces[header].exception_schema !=
+                (selected[site:AstRow].checked != 0:UInt8 && interfaces[header].exception_schema !=
                     CheckedExceptionSchema)) {
                 report.node <- selected_resource_name(nodes, revision, used, site);
                 report.diagnostic <- unproved_module_exports();
@@ -1457,9 +1457,9 @@ export func verify_aggregate_selections(nodes:const ExprNodes in N, used:UInt64,
         };
         if (kind == record_export() || kind == sum_export()) {
             expected <- if (kind == record_export()) { record_interface_kind } else { sum_type() };
-            storage <- checked_aggregate_storage(interfaces, published, selected[site].origin_module,
-                                                  selected[site].identity, expected);
-            shape <- selected[site].shape;
+            storage <- checked_aggregate_storage(interfaces, published, selected[site:AstRow].origin_module,
+                                                  selected[site:AstRow].identity, expected);
+            shape <- selected[site:AstRow].shape;
             derived <- aggregate_export_shape(storage, shape == numeric_record_shape());
             if (derived == 0:UInt8 || shape != derived) {
                 report.node <- selected_resource_name(nodes, revision, used, site);

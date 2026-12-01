@@ -10,7 +10,7 @@ using "./NameResolution.cod" { brand_type, numeric_brand_type };
 using "./SourceStorage.cod" SourceBytes;
 using "./SourceAccess.cod" same_bytes;
 using "./ParserStorage.cod" {
-    AstSlot { Occupied }, ExprPayload { ArrayLength, Formal, RegionDefinition },
+    AstRow, AstSlot { Occupied }, ExprPayload { ArrayLength, Formal, RegionDefinition },
     ExprNodes, no_node, checked_ref_argument, block_tail, ungrouped, binds_local_storage, syntax_first, syntax_past, DeclarationSites, inspect_declaration,
     SumArmSites, inspect_sum_arm, first_sequence_entry, FormalSites, inspect_formal, formal_binding_is_fixed,
     BindingSites, inspect_binding, DeclarationSyntax { ArrayTypeDeclaration, NativeRecord, NominalRecord, NominalSum, NamedRegion },
@@ -151,7 +151,7 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
             return true;
         if (inspect_field_selection(nodes, revision, used, at, field) &&
             inspect_field_selection(nodes, revision, used, field.receiver, field)) return true;
-        if (case nodes[at] of {
+        if (case nodes[at:AstRow] of {
             Occupied { val syntax <- node, } -> case syntax.payload of {
                 ArrayLength -> true;
                 RegionDefinition -> true;
@@ -168,7 +168,7 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
             (names[binding.target_type].kind == record_type() ||
              (names[binding.target_type].kind == ordinary_selection() &&
               names[binding.target_type].declaration < used &&
-              selected[names[binding.target_type].declaration].kind == record_export()))) return true;
+              selected[(names[binding.target_type].declaration):AstRow].kind == record_export()))) return true;
     };
     return false
 }
@@ -229,8 +229,8 @@ func describe_published_array_element(names:const NameBindings in B, selected:co
     where {const owner B, const owner E, const owner G, owner T} {
     val selection <- names[marker].declaration;
     if (names[marker].kind != ordinary_selection() || selection >= intrinsic (len)(selected) ||
-        selected[selection].kind != array_export()) return false;
-    val head <- find_interface(interfaces, published, selected[selection].origin_module, selected[selection].identity);
+        selected[selection:AstRow].kind != array_export()) return false;
+    val head <- find_interface(interfaces, published, selected[selection:AstRow].origin_module, selected[selection:AstRow].identity);
     if (head == no_node() || interfaces[head].interface_kind != array_type() ||
         interfaces[head].entry_count != 0:UInt64 ||
         interfaces[head].array_index_kind != builtin_u64() ||
@@ -623,11 +623,11 @@ func published_case_constructor(selected:const SelectedExports in E,
     spelling:UInt64, position:SumConstructorPosition in P) -> UInt64
     where {const owner E, const owner I, const owner T, owner P} {
     if (spelling >= intrinsic (len)(selected)) return no_node();
-    val site <- selected[spelling].constructor_selection;
+    val site <- selected[spelling:AstRow].constructor_selection;
     if (site >= intrinsic (len)(selected)) return no_node();
     val head <- find_interface(interfaces, published, sum.defining_module, sum.identity);
-    if (head == no_node() || selected[site].sum_head != head) return no_node();
-    val chosen <- selected[spelling].constructor_row;
+    if (head == no_node() || selected[site:AstRow].sum_head != head) return no_node();
+    val chosen <- selected[spelling:AstRow].constructor_row;
     if (chosen >= published) return no_node();
     for (entry in head + 1:UInt64 .. head + 1:UInt64 + interfaces[head].entry_count) {
         if (checked_sum_constructor(interfaces, published, head, entry) == chosen) {
@@ -1145,10 +1145,10 @@ func prepare_value_sum_case(source:const SourceBytes in S, nodes:const ExprNodes
             _ -> { return true }
         }
     } else {
-        if (names[callee].kind != ordinary_selection() || selected[site].kind != callable_export() ||
-            selected[site].shape != ordinary_callable_shape() ||
-            selected[site].dependency_module != selected[site].origin_module) return true;
-        val header <- find_interface(interfaces, published, selected[site].origin_module, selected[site].identity);
+        if (names[callee].kind != ordinary_selection() || selected[site:AstRow].kind != callable_export() ||
+            selected[site:AstRow].shape != ordinary_callable_shape() ||
+            selected[site:AstRow].dependency_module != selected[site:AstRow].origin_module) return true;
+        val header <- find_interface(interfaces, published, selected[site:AstRow].origin_module, selected[site:AstRow].identity);
         # This supplies the declared result domain. The checked invocation
         # must still produce its independent value.
         if (header >= published || interfaces[header].result_kind != sum_type() ||
@@ -2235,9 +2235,9 @@ func published_bits_schema(names:const NameBindings in B, selected:const Selecte
     };
     if (expected.kind != record_type() || names[requested].kind != ordinary_selection()) return no_node();
     val declaration <- names[requested].declaration;
-    if (declaration >= intrinsic (len)(selected) || selected[declaration].kind != record_export() ||
-        selected[declaration].origin_module != expected.defining_module ||
-        selected[declaration].identity != expected.identity) return no_node();
+    if (declaration >= intrinsic (len)(selected) || selected[declaration:AstRow].kind != record_export() ||
+        selected[declaration:AstRow].origin_module != expected.defining_module ||
+        selected[declaration:AstRow].identity != expected.identity) return no_node();
     val head <- find_interface(interfaces, published, expected.defining_module, expected.identity);
     return if (head != no_node() && interfaces[head].interface_kind == record_type()) { head } else { no_node() }
 }
@@ -2310,9 +2310,9 @@ func prepare_lexical_sum_reference(nodes:const ExprNodes in N, names:const NameB
     if (arm < used) {
         (type.identity <- work[arm].declaring_sum):void
     } else {
-        val chosen <- selected[syntax.requested].constructor_selection;
+        val chosen <- selected[syntax.requested:AstRow].constructor_selection;
         if (chosen >= used) return case_problem(report, syntax.requested, unselected_case_constructor());
-        val head <- selected[chosen].sum_head;
+        val head <- selected[chosen:AstRow].sum_head;
         if (head >= published || interfaces[head].interface_kind != sum_type())
             return case_problem(report, syntax.requested, unselected_case_constructor());
         type.defining_module <- interfaces[head].defining_module;
@@ -2604,7 +2604,7 @@ func prepare_indexed_bits_write(nodes:const ExprNodes in N, names:const NameBind
     val chosen <- names[requested].declaration;
     val sum_initializer <- names[requested].kind == constructor_type();
     val imported_record <- names[requested].kind == ordinary_selection() && chosen < used &&
-        selected[chosen].kind == record_export();
+        selected[chosen:AstRow].kind == record_export();
     val builtin_transfer <- names[transfer].kind == 0:UInt8 && names[assignment.destination].kind == 0:UInt8;
     val local_product <- names[requested].kind == record_type() && chosen < used && builtin_transfer;
     val local_bits_product <- local_product && aggregate[chosen].storage == CoDBitsAggregate;
@@ -3002,7 +3002,7 @@ export func needs_constructor_case_plan(nodes:const ExprNodes in N, names:const 
             (!binding.readonly || !is_function(nodes, names[at].scope)) &&
             (names[binding.target_type].kind == record_type() ||
                 (names[binding.target_type].kind == ordinary_selection() &&
-                 selected[names[binding.target_type].declaration].kind == record_export()))) return true;
+                 selected[(names[binding.target_type].declaration):AstRow].kind == record_export()))) return true;
         if (inspect_local_binding(nodes, revision, used, at, local) &&
             ((local.mode == ReferenceLocal &&
               aggregate_initializer_syntax(nodes, names, local.initializer, used, revision, construction)) ||
