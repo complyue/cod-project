@@ -1010,7 +1010,7 @@ Quoted assertion messages and reference-identity predicates such as `p is not nu
 
 ### Fixed-width scalars and transparent type synonyms
 
-The seed and booter recognize `Int64`, `UInt8`, `UInt32`, `UInt64`, `Float32` and `Float64` as builtin type names. The pre-migration bootstrap uses suffixes such as `255u8`. The [postfix typing decision](../../design/NumericLiterals.md#postfix-type-annotations) replaces them with source forms such as `255:UInt8`, `1:UInt64` and `1.5:Float32`. Numbered names such as `i64` are ordinary identifiers. Select `Int` and `UInt` with `using "julia.cod" { Int, UInt };` for the bundled 64-bit bootstrap targets. Short type names require a declared synonym in scope.
+The seed and booter recognize `Int64`, `UInt8`, `UInt32`, `UInt64`, `Float32` and `Float64` as builtin type names. The pre-migration bootstrap uses suffixes such as `255u8`. The [postfix typing decision](../../design/NumericLiterals.md#postfix-type-annotations) replaces them with source forms such as `255:UInt8`, `1:UInt64` and `1.5:Float32`. Numbered names such as `i64` are ordinary identifiers. Booter source uses the fixed-width names directly. Projects that want the Julia aliases `Int` and `UInt` obtain them from the independent `julia.cod` package.
 
 A first-order synonym such as `export type Sample = Float64` resolves its target in the defining module before signatures or layouts use it. Chains can refer forward to local declarations and through selected exports. A chain containing only synonyms and no defining type is rejected.
 
@@ -1022,7 +1022,7 @@ Apply the [name rules](../../design/SymbolicDynamicScope.md#clause-words-and-lex
 
 ## Build and run on Linux
 
-The standalone build uses GNU Make 4.3 or newer, a prepared CoD seed and its language library, and a compatible LLVM SDK with shared libraries. The current prefix has `bin/cod-seed` and the flat `lib/cod/string.cod` and `lib/cod/ASCII.cod` build inputs. Stage the same library beside a distributed `bin/cod-booter` so it can resolve logical imports from any working directory. Include `julia.cod` for explicit selection of `Int` and `UInt`. The [planned library cutover](../../design/NamespaceModules.md#booter-cutover) stages each bundled module at `lib/cod/Name/__modu__.cod` and moves the deque within the booter source tree in the same change. Use the following commands from the repository root with your ready seed prefix and the existing LLVM SDK in `build`.
+The standalone build uses GNU Make 4.3 or newer, a prepared CoD seed and its language library, and a compatible LLVM SDK with shared libraries. The current prefix has `bin/cod-seed` and the flat `lib/cod/string.cod` and `lib/cod/ASCII.cod` build inputs. Stage the same library beside a distributed `bin/cod-booter` so it can resolve logical imports from any working directory. The [planned library cutover](../../design/NamespaceModules.md#booter-cutover) stages each bundled module at `lib/cod/Name/__modu__.cod` and moves the deque within the booter source tree in the same change. Use the following commands from the repository root with your ready seed prefix and the existing LLVM SDK in `build`.
 
 ```sh
 make -C cod/runtime

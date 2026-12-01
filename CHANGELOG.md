@@ -5,6 +5,11 @@
 <a id="k-seed-tested-exits-20261130"></a>
 **K-SEED-TESTED-EXITS-20261130.** The [completion index](https://github.com/complyue/cod-project/commit/e5e4a74490eb94bc3c58dc089ca387fe4b9c2e72) links a guarded result only when its exact subject and exit have a test after binding receivers. Exit rule collection and the completed guard interface retain their existing form. A focused C++ control agrees with the previous implementation for a seeded recursive cycle, a disconnected cycle, a forwarded two-slot return and differing captured application and input identities. This checks the completion operation directly.
 
+## 2026-11-30 — Keep Julia compatibility in its own repository
+
+<a id="h-julia-external-package-20261130"></a>
+**H-JULIA-EXTERNAL-PACKAGE-20261130.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) the project user decided “CoD内置还是不带 julia兼容模块吧，都留给独立的 julia.cod repo”. This supersedes the Julia row of the [previous cutover](https://github.com/complyue/cod-project/blob/51e2a2497f562357536730ebe6ee03eea43de158/design/NamespaceModules.md#booter-cutover). The stock library drops its two alias declarations. The external repository owns Julia compatibility, including the target-word aliases and proposed array vocabulary. With the revised library tree, the relocated booter checked stock text and ASCII imports, reported the missing Julia module, then accepted the same Julia caller after the two aliases were supplied as a project dependency. [Portability r10](design/JuliaPackagePortability.md#design-authority) · [Namespace r5](design/NamespaceModules.md#booter-cutover) · [Registry r1428](design/DesignAuthorityRegistry.md#d-julia-pkg-research)
+
 ## 2026-11-30 — Apply namespace layout to the booter’s other libraries
 
 <a id="h-booter-library-namespaces-20261130"></a>

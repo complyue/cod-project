@@ -1,12 +1,12 @@
 # Porting Julia packages to CoD with the `julia` vocabulary
 
-Research WIP · revision 9 · 2026-11-30
+Research WIP · revision 10 · 2026-11-30
 
 An agent porting a one-sample t-test should be able to recognize the sample, compute the same statistic and ask for the same tail probability in CoD. A second agent porting a distance function should be able to reuse those array operations without learning which C library supplies a probability. These two ports test whether a small CoD package can make important Julia algorithms economical to bring over and maintain.
 
 ## Design authority
 
-At r9 the [booter library decision](../CHANGELOG.md#h-booter-library-namespaces-20261130) applies the namespace spelling to the bundled Julia aliases. After cutover, select `using "julia" { Int, UInt }`. The r8 type identities and the research schedule continue. [Booter cutover](NamespaceModules.md#booter-cutover)
+At r10 the independent `julia.cod` repository owns the Julia compatibility package, including the target-word aliases, Julia array conventions and porting APIs. A project that needs them supplies that dependency. This supersedes r9’s bundled alias module. The fixed-width CoD types, transparent synonym rules and two research workloads continue. [Packaging decision](../CHANGELOG.md#h-julia-external-package-20261130)
 
 At r8 the [postfix typing decision](../CHANGELOG.md#h-postfix-literal-types-20261130) supersedes r5’s compact numeric suffix spelling. Its builtin names and opt-in synonyms continue.
 
@@ -72,7 +72,7 @@ Keep CoD’s colon grammar, including `value:Type`. When porting Julia, rewrite 
 
 ## Scalar names and transparent type synonyms
 
-CoD’s default vocabulary names each supported fixed-width numeric type with Julia’s spelling. The existing signed 64-bit, unsigned 8/32/64-bit and binary32/64 types are `Int64`, `UInt8`, `UInt32`, `UInt64`, `Float32` and `Float64`. Apply the same convention when another width is supported, for example `Int32`. A name in Julia’s catalog alone does not add a width to CoD. The target-word aliases `Int` and `UInt` belong to the explicitly selected `julia` vocabulary. [Julia’s numeric types](https://docs.julialang.org/en/v1/manual/integers-and-floating-point-numbers/)
+CoD’s default vocabulary names each supported fixed-width numeric type with Julia’s spelling. The existing signed 64-bit, unsigned 8/32/64-bit and binary32/64 types are `Int64`, `UInt8`, `UInt32`, `UInt64`, `Float32` and `Float64`. Apply the same convention when another width is supported, for example `Int32`. A name in Julia’s catalog alone does not add a width to CoD. Projects that want Julia’s target-word aliases `Int` and `UInt` select them from the independent `julia.cod` package. [Julia’s numeric types](https://docs.julialang.org/en/v1/manual/integers-and-floating-point-numbers/)
 
 An identifier consisting of `i` followed by decimal digits is an ordinary identifier at every width. Adding a width cannot invalidate an existing parameter name. This signature takes two signed 64-bit arguments:
 

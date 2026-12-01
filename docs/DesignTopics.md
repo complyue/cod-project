@@ -240,7 +240,7 @@ ForInvoice<Consumer> ≡ Consumer<Invoice>
 
 ## 9. 用 julia.cod 降低 Julia 包的移植成本
 
-`julia.cod` 的具体数组接口与步进列视图的移植讨论，等 `e-wrks/cod` 仓库建立后再展开。
+Julia 兼容模块归独立的 `julia.cod` 仓库维护，使用者按需引入。具体数组接口与步进列视图的移植讨论，等 `e-wrks/cod` 仓库建立后再展开。
 
 用一个单样本 t 检验打通 CoD 调用 Rmath 的浮点结果，再让另一个智能体移植按列计算的距离矩阵，观察数组 API 还需要多少适配和人工纠正。对于 Julia 和 CoD 都用得上的操作，优先研究在 CoD 本身采用一致语义。首例是显式 `x : f64`：用不能精确表示的整数区分舍入结果，并单独决定精度警告。矩阵按列遍历、视图写回和底层存储的实际 owner 则决定数组包能复用到什么程度。[预研 WIP 与对照用例](../design/JuliaPackagePortability.md) · [现有数值转换契约](../design/ScalarUnitsAndIndexTypes.md#explicit-numeric-conversion-and-loss-warnings)
 
