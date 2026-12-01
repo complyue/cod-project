@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-01 — Whole-span lexical growth and reservation tuning
+
+<a id="h-lexical-vm-growth-20261201"></a>
+**H-LEXICAL-VM-GROWTH-20261201.** In the [lexical-backing discussion](codex://threads/01a23278-6606-70b3-8d18-93d495c16b96) on 2026-12-01, the project user directed “已经确定可以寄存器和栈分配的优化照旧，额外不确定的动态分配，使用单一连续块” and “采用每次扩容翻倍的策略扩展地址空间”. [D-28 r50→51](design/RegionalAndLexicalStorageRefactor.md#growth-transfer-and-failure), C-92/P-809, selects page-aligned whole-span remapping without copying the existing payload. It supersedes the copy-based candidate in `d00b450b6b060af2b876224f52d4d352200790dc:design/RegionalAndLexicalStorageRefactor.md`. The [backing rationale](#h-lexical-backing-rationale-20261201) is in `b2713bc1d37ec929fbe3ab6eaec88bb840585345:CHANGELOG.md`. H-435/H-436’s register/stack optimization, owner-relative identity, access and ordinary cleanup are **continued**. The design covers forced relocation and preservation of the live backing on failure. The originating discussion reports a standalone Linux forced move. The macOS and Windows proposals have API evidence. Compiler integration and platform qualification remain open.
+
+<a id="h-lexical-reservation-profiling-20261201"></a>
+**H-LEXICAL-RESERVATION-PROFILING-20261201.** In the same side conversation, the project user requested “每个这种初始预留空间的程序位置，分配稳定槽编号” and “cmdl 可以下次覆盖运行调优，不必重新编译”, with opt-in business-run profiling, effective initial sizes and growth-informed suggestions tied to source locations and pragma guidance. [D-28’s production plan](design/RegionalAndLexicalStorageRefactor.md#future-e-wrkscod-reservation-profiling), P-810, records this future `e-wrks/cod` feature and same-artifact acceptance. Exact CLI, pragma and report formats remain open. Registry r1451→1452.
+
+## 2026-12-01 — Rationale for coarse-grained lexical backing
+
+<a id="h-lexical-backing-rationale-20261201"></a>
+**H-LEXICAL-BACKING-RATIONALE-20261201.** Revisiting [H-434](#h-434) and [H-435](#h-435) in a side conversation, the project user identified a likely additional motivation for owner-level backing. The current linked list of individually allocated extents groups their lifetime under one owner while retaining small native allocations and individual frees. Coarse-grained backing aims to reduce allocator traffic and fragmentation and provides contiguous space within which a same-owner Reuse manager can fit allocations and combine adjacent surrendered extents. This is a rationale to investigate, with no measured benefit claimed. The user does not expect compaction or relocation of individual live objects to be in scope. [D-28's owner identity and backing growth](design/RegionalAndLexicalStorageRefactor.md#growth-transfer-and-failure) and [D-14's same-owner reuse constraints](design/RegionalOwnership.md#fitting-and-reusing-storage) continue. Backing layout and operating-system mechanism remain implementation questions.
+
 ## 2026-12-01 — Functional acceptance and workload tuning for opt-in Reuse
 
 <a id="h-reuse-functional-acceptance-20261201"></a>
