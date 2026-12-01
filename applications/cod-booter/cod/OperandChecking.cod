@@ -7154,7 +7154,8 @@ func check_group(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
     };
     if (kind == product_kind()) return unsupported_product_layout();
     if (kind == void_result() || kind == never_result() || kind == exception_type() || immutable_text_kind(kind) ||
-        has_slot_array(facts, inner) || facts[inner].reception == nullable_ptr()) {
+        (kind == source_array_loan() && facts[inner].reception == borrowed_ref()) ||
+        facts[inner].reception == nullable_ptr()) {
         copy_fact(facts, at, inner);
         return 0:UInt8;
     };
@@ -7291,7 +7292,10 @@ func check_range_result(nodes:const ExprNodes in N, facts:OperandFacts in F, at:
 
 func check_explicit_discard(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64, operand:UInt64) -> UInt8
     where {const owner N, owner F} {
-    if (has_slot_array(facts, operand)) { only_void(facts, at); return 0:UInt8 };
+    if (facts[operand].kind == source_array_loan() && facts[operand].reception == borrowed_ref()) {
+        only_void(facts, at);
+        return 0:UInt8
+    };
     if (facts[operand].reception == nullable_ptr() &&
         (facts[operand].kind == source_product_loan() || facts[operand].kind == source_sum_target())) {
         only_void(facts, at);
@@ -9406,11 +9410,12 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 facts[at].array_index_identity <- index.identity;
                 facts[at].array_index_backing <- index.backing;
                 facts[at].c_record_storage <- !source_only && c_record;
-                if (element.kind == sum_type() || facts[at].c_record_storage) {
+                if (element.kind == numeric_brand_type() || element.kind == sum_type() || facts[at].c_record_storage) {
                     facts[at].array_element_module <- element.defining_module;
                     (facts[at].array_element_identity <- element.identity):void
                 };
-                if (element.kind == builtin_u8() || element.kind == builtin_u64() || element.kind == builtin_bool()) {
+                if (element.kind == builtin_u8() || element.kind == builtin_u64() || element.kind == builtin_bool() ||
+                    element.kind == numeric_brand_type()) {
                     (facts[at].array_scalar <- declared_scalar(element.kind)):void
                 };
                 facts[at].target_readonly <- if (target_readonly) { 1:UInt8 } else { (facts[receiver].target_readonly) };

@@ -1557,6 +1557,7 @@ export enum ArraySlotElement:UInt8 {
 
 export data SuppliedView =
     NoSuppliedView {} |
+    BrandedArraySchema { element:DeclaredType, index:ArrayIndexDomain, } |
     PreparedGenericConstruction { owner_site:UInt64, member:UInt64, null_fields:UInt64, } |
     BoundGenericCall { header:UInt64, past:UInt64, arguments:UInt64, } |
     SuppliedArrayView { type_module:UInt64, type_identity:UInt64, owner_role:UInt64, body:UInt64, readonly:bool,
@@ -2090,6 +2091,50 @@ func describe_branded_array(nodes:const ExprNodes in N, names:const NameBindings
     proof.type_module <- module;
     proof.type_identity <- declaration;
     return kind
+}
+
+# The declaration and its aggregate dependencies have already been checked.
+# The view describes layout and index identity, without choosing a target.
+func prepare_branded_array_schema(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, contracts:const ModuleInterfaces in I, published:UInt64,
+    work:const NameWork in W, aggregate:const AggregateFacts in A, views:SuppliedViews in V,
+    declaration:UInt64, used:UInt64, revision:UInt64) -> void
+    where {const owner N, const owner B, const owner E, const owner I, const owner W, const owner A, owner V} {
+    ref sites = make DeclarationSites {
+        name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
+        index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
+    };
+    if (inspect_declaration(nodes, revision, used, declaration, sites) != ArrayTypeDeclaration) return;
+    val branded_index <- selected_brand_kind(names, selected, sites.index_type) == numeric_brand_type();
+    if (!branded_index && (names[sites.index_type].kind != builtin_u64() ||
+        selected_brand_kind(names, selected, sites.value_type) != numeric_brand_type())) return;
+    ref element = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+    if (!describe_type(nodes, names, selected, sites.value_type, 0:UInt64, revision, used, element)) return;
+    val kind <- element.kind;
+    if (kind == numeric_brand_type()) {
+        if (brand_backing(work, contracts, published, kind, element.defining_module, element.identity) != builtin_u64())
+            return
+    } else {
+        if (kind == record_type() || kind == sum_type()) {
+            if (!checked_bits_record(contracts, published, aggregate, element) &&
+                !checked_bits_sum(contracts, published, aggregate, element)) return
+        } else {
+            if (kind != builtin_u8() && kind != builtin_u64() && kind != builtin_bool()) return
+        }
+    };
+    val index_module <- 0:UInt64;
+    val index_identity <- no_node();
+    val index_backing <- builtin_u64();
+    if (branded_index) {
+        index_module <- type_module(names, selected, sites.index_type, 0:UInt64);
+        index_identity <- type_identity(names, selected, sites.index_type);
+        index_backing <- brand_backing(work, contracts, published, numeric_brand_type(), index_module, index_identity);
+        if (index_backing != builtin_u8() && index_backing != builtin_u32() && index_backing != builtin_u64()) return
+    };
+    (views[declaration] <- make BrandedArraySchema {
+        element <- element;
+        index <- make ArrayIndexDomain { defining_module <- index_module; identity <- index_identity; backing <- index_backing }
+    }):void
 }
 
 func source_slot_parameter(nodes:const ExprNodes in N, work:const NameWork in W,
@@ -6642,6 +6687,10 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
         shape <- check_type_declaration(nodes, names, selected, work, interfaces, interface_used,
             facts, at, used, revision, report);
         if (report.diagnostic != 0:UInt8) return false;
+        if (shape == ArrayTypeDeclaration) {
+            prepare_branded_array_schema(nodes, names, selected, interfaces, interface_used, work,
+                facts, views, at, used, revision)
+        };
         if (rows != no_node()) {
             if (shape == ArrayTypeDeclaration || shape == NumericBrandDeclaration || shape == OpaqueBrandDeclaration) {
                 (rows <- rows + 1:UInt64):void
