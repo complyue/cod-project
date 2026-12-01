@@ -10,6 +10,9 @@ The default seed builds the full booter. Both linked generations check the full 
 <a id="k-booter-branded-fields-20261130"></a>
 **K-BOOTER-BRANDED-FIELDS-20261130.** [Private aggregate fields backed by `UInt8`, `UInt32` or `UInt64`](https://github.com/complyue/cod-project/commit/03b2dabe828761aa59fa051559bcac2b03063b03) retain the declared brand through initialization, field reads and case reception. Linked local and imported product reads and a local sum reception each use the received brand to index its matching table and return 61. Same-width backing and sibling brands reject with prior files intact. The existing C field profile still rejects these fields. The default seed rebuilds the booter, both source commands pass on its full source, and the object-built successor reproduces the fixture objects and provider files byte for byte.
 
+<a id="k-booter-export-row-provenance-20261130"></a>
+**K-BOOTER-EXPORT-ROW-PROVENANCE-20261130.** [Default references, checked selections and callable receipts](https://github.com/complyue/cod-project/commit/53d8825447683657dd8a907080760b2f9b3caad7) preserve `ExportRow`, including its absent value. Fixed ordinary imported calls preserve the identity of an explicitly typed unsigned branded value formal in source checking and object emission. The linked renamed reader and default and explicit selection clients return 61. A backing or sibling brand passed to the reader rejects in all three commands with prior artifacts intact. A bare integer at that imported formal remains a located limit. The seed builds the full booter, the source commands match its provider pair, and the booter links a self-object that reproduces the focused provider and object files.
+
 ## 2026-11-30 — Switch bootstrap numeric literals to postfix types
 
 <a id="k-booter-postfix-numeric-20261130"></a>
