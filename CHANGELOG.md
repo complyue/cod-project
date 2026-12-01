@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Check and emit fixed bottom-result calls in the booter
+
+<a id="k-booter-explicit-bottom-result-20261201"></a>
+**K-BOOTER-EXPLICIT-BOTTOM-RESULT-20261201.** [The booter change](https://github.com/complyue/cod-project/commit/9e3114152aa2de3d1489b2a00293d69b58a3c0b6) reads `⊥` in result contracts, checks fixed bottom bodies and publishes their checked ordinary signatures. A selected call transfers escaping failures through the existing private outcome. Its normal continuation is unreachable after successful operand preparation. A fixed local scoped handler uses the same continuation boundary for `behave`.
+
+Linked local, renamed-import, checked-exception and scoped-handler probes agree with the seed. They distinguish failed preparation, entered failure, cleanup and the other arm's scalar result. All three commands reject a missing checked-failure contract, including through the renamed import, as well as misplaced bottom syntax and unsupported normal exits. Earlier provider files and objects survive these rejections.
+
+The specialized seed builds the full booter. Both booter generations check their source, reproduce the previous C provider pair and emit the same self-object SHA-256 `a19d8475536d8ed68b7f63e0585907f8a94c5e7dd55710616d49aaf566933819`. The self-built booter passes the linked probes and the existing dense-module and Lexer memory budgets. Bottom bodies whose normal return or fallthrough can be canceled by cleanup, broader symbolic dispatch and hosted `os.exit` remain open.
+
 ## 2026-12-01 — Translate fixed bottom-result calls in the seed
 
 <a id="k-seed-explicit-bottom-result-20261201"></a>
