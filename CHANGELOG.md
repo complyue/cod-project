@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-30 — Retire superseded booter pipeline code
+
+<a id="k-booter-pipeline-cleanup-20261130"></a>
+**K-BOOTER-PIPELINE-CLEANUP-20261130.** The [cleanup](https://github.com/complyue/cod-project/commit/d7cc9d06a3d9ce9d836534324bba91d7a32aff39) retires the standalone expression pilot and superseded dependency, name and provider helpers. The shipped paths use the shared module scratch planner. The fresh scan covers CLI dispatch, callers, obsolete names, unused parameters and locals, and written-only or forwarded state. It retains the independent expression reader and both deque ends as supported source interfaces. The enum and module-world examples continue their prior contracts under D-07-ENUM r9→10 and D-15 r95→96. The default seed builds the full source, and the object-built compiler checks the full source, reproduces the C provider pair and emits a second-generation object with the identical SHA-256 `4790d1a7da0520602261e8fa9c57ea498ab437c79a5d3e1312632e70f9a1e98f`. Linked deferred initialization, counted range and enum controls print 3/4, 9/4/0/20 and 22/11. The missing writer still rejects at 6:27 in object mode, and both syntax errors in the double-colon control still report. Rejections preserve prior artifacts.
+
+On the 512-export, 32,209-byte dense control, the seed-linked compiler peaks at 64,504/64,884/81,508 KiB and the object-built compiler at 83,204/83,848/98,684 KiB across declaration, provider and object commands. A prior object-built comparator on the same input already exceeded the source budgets. These are separate linked profiles. The [established budgets](applications/cod-booter/README.md#compiler-memory-acceptance) remain in force.
+
 ## 2026-11-30 — Plan catch tags from checked exception headers
 
 <a id="k-booter-catch-category-20261130"></a>
