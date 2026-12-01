@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-01 — Whole-span lexical growth and reservation tuning
+
+<a id="h-lexical-vm-growth-20261201"></a>
+**H-LEXICAL-VM-GROWTH-20261201.** In the lexical-backing side conversation on 2026-12-01, the project user directed “已经确定可以寄存器和栈分配的优化照旧，额外不确定的动态分配，使用单一连续块” and “采用每次扩容翻倍的策略扩展地址空间”. The excerpts preserve the instruction where a durable transcript locator was unavailable. [D-28 r50→51](design/RegionalAndLexicalStorageRefactor.md#growth-transfer-and-failure), C-92/P-809, selects page-aligned whole-span remapping without copying the existing payload. It supersedes the copy-based candidate in `d00b450b6b060af2b876224f52d4d352200790dc:design/RegionalAndLexicalStorageRefactor.md`. The [backing rationale](#h-lexical-backing-rationale-20261201) is in `b2713bc1d37ec929fbe3ab6eaec88bb840585345:CHANGELOG.md`. H-435/H-436’s register/stack optimization, owner-relative identity, access and ordinary cleanup are **continued**. The design covers forced relocation and failed growth. Compiler implementation and platform validation remain open.
+
+<a id="h-lexical-reservation-profiling-20261201"></a>
+**H-LEXICAL-RESERVATION-PROFILING-20261201.** In the same side conversation, the project user requested “每个这种初始预留空间的程序位置，分配稳定槽编号” and “cmdl 可以下次覆盖运行调优，不必重新编译”, with opt-in business-run profiling, effective initial sizes and growth-informed suggestions tied to source locations and pragma guidance. [D-28’s production plan](design/RegionalAndLexicalStorageRefactor.md#future-e-wrkscod-reservation-profiling), P-810, records this future `e-wrks/cod` feature and same-artifact acceptance. Exact CLI, pragma and report formats remain open. Registry r1451→1452.
+
 ## 2026-12-01 — Rationale for coarse-grained lexical backing
 
 <a id="h-lexical-backing-rationale-20261201"></a>
