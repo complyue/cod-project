@@ -1,6 +1,6 @@
 using "./Deque" { deque, push_back, pop_back };
 using "./ParserStorage.cod" {
-    ExprNodes, no_node, CallableSites, module_item_publication,
+    ExprNodes, no_node, CallableSites, module_item_publication, signature_formals, SignatureSites, inspect_signature,
     DeclarationSites, inspect_declaration, DeclarationSyntax { LocalPublication }, inspect_callable, find_signature_clause, omits_callable_result,
     DirectCallSites, inspect_invocation, InvocationSyntax { InvalidCallSyntax, OrdinaryInvocation, EffectfulInvocation },
     ScopedProcedureSites, inspect_scoped_procedure, NamedThrowSites, inspect_named_throw,
@@ -11,10 +11,11 @@ using "./ParserStorage.cod" {
     AssignmentSyntax { PlaceTransfer, FieldTransfer, InvalidAssignment },
 };
 using "./ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CEntry };
-using "./ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause };
+using "./ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause, ValueResultClause };
 using "./ParserStorage.cod" { case_pattern, CasePatternSyntax { ReferenceCaseTarget } };
 using "./NameResolution.cod" {
     NameBindings, NameWork, enclosing_callable, callable_binding, local_binding, formal_binding, record_type,
+    builtin_bool, numeric_brand_type,
     uninstantiated_method, procedure_symbol_binding, selected_scoped_handler
 };
 using "./ExceptionPayload.cod" { CaughtFieldUses, CaughtFieldUse { CaughtField } };
@@ -33,7 +34,7 @@ using "./AggregateSchemas.cod" AggregateFacts;
 using "./ModuleExportStorage.cod" ArrayReadCompletion { NoArrayRead };
 using "./CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { CaseFieldReceipt, CaseProductField, InlineProductFormal, ArrayFieldRecordFormal, InlineProductField, BitsConstruction, BitsPlaceTransfer, IndexedAggregateDestination, IndexedAggregateLoan, ConstructedProductReference, LexicalSumReference, FreshSumInvocation, AggregateLoanInvocation, ImportedFreshSumInvocation, SumValueResult } };
 using "./CaseSchemas.cod" ConstructorCaseFact { DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField };
-using "./DeclarationTypes.cod" uses_scalar_brand;
+using "./DeclarationTypes.cod" { uses_scalar_brand, selected_brand_kind };
 
 export data DeclarationDemand {
     scope:UInt64,
@@ -344,6 +345,30 @@ export func published_local_family(nodes:const ExprNodes in N, names:const NameB
     return no_node()
 }
 
+# A fixed published method on a checked array holder can use the same
+# escaping-allocation and bounds summary as an explicit array slot method.
+# The formal itself still lends the initialized product.
+func array_holder_contract(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in W, selected:const SelectedExports in E, cases:const ConstructorCaseFacts in C,
+    definition:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner W, const owner E, const owner C} {
+    if (definition >= used || links[definition].next_method != no_node()) return false;
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    ref first = make UInt64 { no_node() };
+    if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable ||
+        !signature_formals(nodes, revision, used, callable.signature, first) || first >= intrinsic (len)(cases) ||
+        !(case cases[first] of { ArrayFieldRecordFormal -> true; _ -> false })) return false;
+    ref result = make UInt64 { no_node() };
+    ref clause = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node();
+        parameter_tail <- no_node(); readonly <- false
+    };
+    return find_signature_clause(nodes, revision, used, callable.signature, ValueResultClause, result) &&
+        result < used && inspect_signature(nodes, revision, used, result, clause) == ValueResultClause &&
+        clause.annotation < used && (names[clause.annotation].kind == builtin_bool() ||
+            selected_brand_kind(names, selected, clause.annotation) == numeric_brand_type())
+}
+
 # Demand the ordinary callers of prepared text calls so published routines
 # can describe their completion. Only bound direct family edges participate.
 func require_text_callers(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -499,6 +524,16 @@ export func discover_declaration_demand(
     for (site in 0:UInt64 .. used) {
         scope <- enclosing_callable(nodes, names, names[site].scope);
         demand[site].scope <- scope;
+        if (intrinsic (len)(cases) != 0:UInt64) {
+            definition <- published_local_family(nodes, names, site, used, revision);
+            if (array_holder_contract(nodes, names, links, selected, cases, definition, used, revision)) {
+                demand[definition].slot_body <- true;
+                if (!require_receipt_body(demand, definition, count, receipt_count, used)) {
+                    problem <- definition;
+                    return false
+                }
+            }
+        };
         if (inspect_scoped_procedure(nodes, revision, used, site, handler) &&
             (!require_body(demand, site, count, used, true) ||
              !require_capture_context(nodes, names, demand, scope, root, used, count))) {

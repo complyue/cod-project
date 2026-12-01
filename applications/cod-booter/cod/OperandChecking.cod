@@ -3539,7 +3539,7 @@ func lend_imported_fresh_sum(names:const NameBindings in B, facts:OperandFacts i
 
 func scoped_imported_product_actual(names:const NameBindings in B, facts:const OperandFacts in F,
     cases:const ConstructorCaseFacts in C, at:UInt64, value:UInt64, argument:UInt64, writable:bool,
-    case_field_loan:bool, inline_product_loan:bool, inline_output:bool)
+    case_field_loan:bool, inline_product_loan:bool, inline_output:bool, checked_array_contract:bool)
     -> bool where {const owner B, const owner F, const owner C} {
     if (facts[value].c_record_storage) return false;
     if (names[value].kind == local_binding()) {
@@ -3547,7 +3547,7 @@ func scoped_imported_product_actual(names:const NameBindings in B, facts:const O
         return declaration < value && declaration < intrinsic (len)(cases) &&
             (case cases[declaration] of {
                 ConstructedProductReference { val owner_site <-, } ->
-                    owner_site == facts[value].owner && owner_site == names[at].scope;
+                    owner_site == facts[value].owner && (checked_array_contract || owner_site == names[at].scope);
                 # The checked fixed field loan already carries its actual owner.
                 StoredProductAlias { val formal <-, } -> formal != no_node() || (inline_product_loan && !writable);
                 _ -> false
@@ -3700,7 +3700,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
             };
             if (source_only && expected == source_product_loan() && value != argument && names[value].kind != formal_binding() &&
                 !scoped_imported_product_actual(names, facts, cases, at, value, argument,
-                    links[argument].imported_target_readonly == 0:UInt8, case_field_loan, inline_product_loan, inline_output))
+                    links[argument].imported_target_readonly == 0:UInt8, case_field_loan, inline_product_loan, inline_output, slot_call))
                 return unproved_owner();
             if (value != argument) { copy_fact(facts, argument, value) };
             if (links[argument].imported_ref_slot) {
@@ -4862,16 +4862,21 @@ func checked_array_slot_call_past(contracts:const ModuleInterfaces in I, publish
     if (result == enum_type()) {
         if (!published_enum_domain(contracts, published, header)) return no_node()
     } else {
-        if (result != builtin_void() && !source_call_scalar(result)) return no_node()
+        if (result == numeric_brand_type()) {
+            if (published_brand_backing(contracts, published, header:InterfaceRow, result) == 0:UInt8) return no_node()
+        } else {
+            if (result != builtin_void() && !source_call_scalar(result)) return no_node()
+        }
     };
     val count <- 0:UInt64;
-    val has_slot <- false;
+    val has_array_contract <- false;
     val first <- header + 1:UInt64;
     val row <- first;
     val mode <- ValueFormal;
     val role <- no_node();
     val kind <- 0:UInt8;
     val writable_record <- false;
+    val array_holder <- false;
     for (position in 0:UInt64 .. arity) {
         row <- first + position;
         mode <- contracts[row:InterfaceRow].field_mode;
@@ -4893,7 +4898,7 @@ func checked_array_slot_call_past(contracts:const ModuleInterfaces in I, publish
             if (mode == ReferenceSlotFormal) {
                 if (kind != array_type() || contracts[row:InterfaceRow].target_readonly != 0:UInt8 ||
                     !has_nominal_identity(contracts[row:InterfaceRow])) return no_node();
-                (has_slot <- true):void
+                (has_array_contract <- true):void
             } else {
                 if (mode == HandleFormal) {
                     if (kind != c_handle_type() || !has_nominal_identity(contracts[row:InterfaceRow])) return no_node()
@@ -4905,10 +4910,14 @@ func checked_array_slot_call_past(contracts:const ModuleInterfaces in I, publish
                         if (kind == record_type()) {
                             writable_record <- result == builtin_bool() && contracts[row:InterfaceRow].target_readonly == 0:UInt8 &&
                                 contracts[row:InterfaceRow].owner_readonly == 0:UInt8;
-                            if (!published_array_field_record(contracts, published,
-                                    contracts[row:InterfaceRow].type_module, contracts[row:InterfaceRow].type_identity) &&
-                                ((!writable_record && !checked_readonly_loan_row(contracts[row:InterfaceRow], kind, role)) ||
-                                 !published_bits_record(contracts, published, row))) return no_node()
+                            array_holder <- published_array_field_record(contracts, published,
+                                contracts[row:InterfaceRow].type_module, contracts[row:InterfaceRow].type_identity);
+                            if (array_holder) {
+                                (has_array_contract <- true):void
+                            } else {
+                                if ((!writable_record && !checked_readonly_loan_row(contracts[row:InterfaceRow], kind, role)) ||
+                                    !published_bits_record(contracts, published, row)) return no_node()
+                            }
                         } else {
                             if (kind != builtin_u64() && kind != builtin_u8() && kind != builtin_bool())
                                 return no_node()
@@ -4918,7 +4927,7 @@ func checked_array_slot_call_past(contracts:const ModuleInterfaces in I, publish
             }
         }
     };
-    return if (has_slot && count == contracts[header:InterfaceRow].owner_count) { first + arity } else { no_node() }
+    return if (has_array_contract && count == contracts[header:InterfaceRow].owner_count) { first + arity } else { no_node() }
 }
 
 func source_text_family_past(contracts:const ModuleInterfaces in I, published:UInt64,
@@ -5697,14 +5706,14 @@ func stage_array_slot_parameters(nodes:const ExprNodes in N, links:const NameWor
     ref syntax = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
     val formal <- first;
     val row <- header + 1:UInt64;
-    val has_slot <- false;
+    val has_array_contract <- false;
     val kind <- 0:UInt8;
     val loan <- 0:UInt8;
     val owner_site <- no_node();
     val role <- no_node();
     val next <- no_node();
     for (position in 0:UInt64 .. used) {
-        if (formal == no_node()) return if (has_slot) { row } else { no_node() };
+        if (formal == no_node()) return if (has_array_contract) { row } else { no_node() };
         if (formal >= used || row >= intrinsic (len)(contracts) ||
             inspect_formal(nodes, revision, used, formal, syntax) != OrdinaryFormal) return no_node();
         write_interface_header(contracts[row:InterfaceRow], module, definition, 0:UInt8, 0:UInt8, 0:UInt64);
@@ -5716,6 +5725,10 @@ func stage_array_slot_parameters(nodes:const ExprNodes in N, links:const NameWor
                 if (facts[formal].identity == no_node()) return no_node();
                 publish_nominal_identity(facts, formal, module, contracts[row:InterfaceRow]);
                 (kind <- enum_type()):void
+            };
+            if (facts[formal].kind == numeric_brand_type() && facts[formal].identity != no_node()) {
+                publish_nominal_identity(facts, formal, module, contracts[row:InterfaceRow]);
+                (kind <- numeric_brand_type()):void
             };
             if (kind == 0:UInt8) return no_node();
             (contracts[row:InterfaceRow].value_kind <- kind):void
@@ -5730,7 +5743,7 @@ func stage_array_slot_parameters(nodes:const ExprNodes in N, links:const NameWor
                     if (loan != source_array_loan() || facts[formal].array_slot != formal ||
                         facts[formal].target_readonly != 0:UInt8) return no_node();
                     contracts[row:InterfaceRow].slot_target_invariant <- true;
-                    has_slot <- true;
+                    has_array_contract <- true;
                     (kind <- array_type()):void
                 } else {
                     if (syntax.mode != ReferenceFormal) return no_node();
@@ -5750,6 +5763,10 @@ func stage_array_slot_parameters(nodes:const ExprNodes in N, links:const NameWor
                                 (facts[formal].target_readonly == 0:UInt8 ||
                                  owner_constraint_syntax(nodes, facts[formal].owner) != ReadonlyOwnerConstraint))
                                 return no_node();
+                            if (formal < intrinsic (len)(cases) &&
+                                (case cases[formal] of { ArrayFieldRecordFormal -> true; _ -> false })) {
+                                (has_array_contract <- true):void
+                            };
                             (kind <- record_type()):void
                         } else {
                             if (kind == 0:UInt8 || kind == builtin_u32()) return no_node();
@@ -5807,8 +5824,11 @@ export func append_array_slot_interfaces(nodes:const ExprNodes in N, names:const
                     if (publishes_ordinary_call(exports, export_count, module, definition, false)) {
                         kind <- facts[definition].kind;
                         result <- if (kind == void_result()) { builtin_void() }
-                            else { if (kind == scalar_enum()) { enum_type() } else { interface_scalar(kind) } };
-                        if (result == 0:UInt8 || (kind == scalar_enum() && facts[definition].identity == no_node()) ||
+                            else { if (kind == scalar_enum()) { enum_type() } else {
+                                if (kind == numeric_brand_type()) { kind } else { interface_scalar(kind) }
+                            } };
+                        if (result == 0:UInt8 || ((kind == scalar_enum() || kind == numeric_brand_type()) &&
+                            facts[definition].identity == no_node()) ||
                             facts[definition].reception == borrowed_ref() ||
                             names[definition].declaration != definition || links[definition].next_method != no_node() ||
                             count >= intrinsic (len)(contracts) ||
@@ -5826,7 +5846,7 @@ export func append_array_slot_interfaces(nodes:const ExprNodes in N, names:const
                         };
                         write_interface_header(contracts[count:InterfaceRow], module, definition, callable_binding(),
                             result, past - count - 1:UInt64);
-                        if (kind == scalar_enum()) {
+                        if (kind == scalar_enum() || kind == numeric_brand_type()) {
                             publish_nominal_identity(facts, definition, module, contracts[count:InterfaceRow])
                         };
                         contracts[count:InterfaceRow].owner_count <- owner_count;
