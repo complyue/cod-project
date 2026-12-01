@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-01 — Co-owned reuse metadata, multiple policy roots and validation plan
+
+<a id="h-reuse-metadata-roots-20261201"></a>
+**H-REUSE-METADATA-ROOTS-20261201.** In the allocator-research side conversation, the project user required: “metadata 同 owner 作为必选，且要求自然支持一个region配多个owner root，分别按不同策略管理内存重用。” This is an excerpt of the user message on 2026-12-01; a durable transcript locator was not exposed to this task. [D-14 r146→147](design/RegionalOwnership.md#reuse-managers-and-owner-roots), P-806/P-807, records all persistent management metadata in the managed storage's actual owner and multiple named roots selecting reuse strategies within one region. The [prior owner, fit and field-policy contract](https://github.com/complyue/cod-project/blob/70f1499470f8da4c0731603fc98fafe963c1bc84/design/RegionalOwnership.md#fitting-and-reusing-storage), P-791–P-796, is **continued**. No extra actual owner, fixed per-root partition, concurrency guarantee or final allocator choice is selected.
+
+<a id="h-reuse-validation-plan-20261201"></a>
+**H-REUSE-VALIDATION-PLAN-20261201.** The same conversation's project user requested: “信息调研差不多了吧？ 包含实操验证的推进计划，形成新PR”. This excerpt authorizes the [Reuse implementation and practical validation plan, r1](design/ReuseImplementationPlan.md), and publication in a new PR. [D-14-REUSE-PLAN](design/DesignAuthorityRegistry.md#d-14-reuse-plan), P-808, links the confirmed constraints to native extraction, bounded-extent and representation experiments, and the real generic growable vector workload already named by the [booter roadmap](https://github.com/complyue/cod-project/blob/70f1499470f8da4c0731603fc98fafe963c1bc84/applications/cod-booter/README.md). TLSF is the first proposed experiment, with an adoption decision based on the results. The plan distinguishes source inspection from executed native, model and CoD evidence. Registry r1448→1449. This change records requirements and the plan; it delivers no allocator implementation or experimental result and does not authorize merging this PR.
+
 ## 2026-12-01 — Actor completion and module-local startup and shutdown handling
 
 <a id="h-actor-and-module-completion-20261201"></a>
