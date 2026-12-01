@@ -1,12 +1,12 @@
-using "./SourceStorage.cod" SourceBytes;
-using "./NativeSource.cod" { PathOwner, PathNotReadyException, path_key };
-using "./CompilerStatus.cod" CompilerStatus { Complete, Rejected, OpenFailed, ScratchFailed };
-using "./NativeModuleInputs.cod" {
+using "./../SourceStorage.cod" SourceBytes;
+using "./../NativeSource.cod" { PathOwner, PathNotReadyException, path_key };
+using "./../CompilerStatus.cod" CompilerStatus { Complete, Rejected, OpenFailed, ScratchFailed };
+using "./../NativeModuleInputs.cod" {
     DirectorySnapshot, DirectoryStorageException, probe_directory, read_directory,
     directory_name_count, directory_name_size, select_directory_name, use_directory_name,
 };
 using "./PackageInputs.cod" { PackageInputs, PackageSourceRoot, PackageSourceRoots };
-using "./StringTable.cod" { StringTable, StringSpan, intern_string, no_string, string_span };
+using "./../StringTable.cod" { StringTable, StringSpan, intern_string, no_string, string_span };
 using "std:text-storage" utf8_byte;
 
 func parent_path_end(path:const SourceBytes in P, past:UInt64) -> UInt64 where {const owner P} {

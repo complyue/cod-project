@@ -1,13 +1,13 @@
-using "./CompilerStatus.cod" CompilerStatus { Complete, OpenFailed, Rejected, ScratchFailed, DiagnosticsIncomplete };
+using "./../CompilerStatus.cod" CompilerStatus { Complete, OpenFailed, Rejected, ScratchFailed, DiagnosticsIncomplete };
 using "std:exceptions" OutOfMemoryError;
-using "./NativeSource.cod" {
+using "./../NativeSource.cod" {
     PathOwner, SourceRevision,
 };
-using "./NativeModuleInputs.cod" {
+using "./../NativeModuleInputs.cod" {
     DirectoryStorageException, BundledDirectory, BundledDirectoryException, bundled_directory_use,
     probe_package_module, prepare_package_module,
 };
-using "./NativeDiagnostics.cod" {
+using "./../NativeDiagnostics.cod" {
     DiagnosticDestination, DiagnosticRuns, diagnostic_budget_full, PackageDiagnosticKind,
     PackageDiagnosticKind {
         PackageShadow, PackageAmbiguity, PackageMissing, PackageLookupFailure,
@@ -17,11 +17,11 @@ using "./NativeDiagnostics.cod" {
 using "./PackageDiagnostics.cod" {
     report_package_path, package_issue, package_delivery_failure, dependency_diagnostics_incomplete,
 };
-using "./SourceStorage.cod" SourceBytes;
+using "./../SourceStorage.cod" SourceBytes;
 using "./ModulePaths.cod" { module_target_length, write_module_target };
-using "./syntax/ParserStorage.cod" no_node;
+using "./../syntax/ParserStorage.cod" no_node;
 using "./PackageInputs.cod" { PackageInputs, PackageSourceRoots };
-using "./StringTable.cod" StringTable;
+using "./../StringTable.cod" StringTable;
 using "./LoadPackageInputs.cod" load_package_inputs;
 using "./PackageModuleResolution.cod" {
     probe_package_roots, absent_module,

@@ -1,7 +1,7 @@
 using "./ModulePaths.cod" { classify_module_path, ModulePathKind { PackagePath } };
-using "./NativeModuleInputs.cod" probe_package_module;
+using "./../NativeModuleInputs.cod" probe_package_module;
 using "./PackageInputs.cod" PackageSourceRoots;
-using "./SourceStorage.cod" SourceBytes;
+using "./../SourceStorage.cod" SourceBytes;
 
 export data PackageResolution =
     MissingModule {} |

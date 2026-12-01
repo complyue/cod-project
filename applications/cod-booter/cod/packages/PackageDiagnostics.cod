@@ -1,13 +1,13 @@
-using "./CompilerStatus.cod" CompilerStatus { Complete, ScratchFailed, DiagnosticsIncomplete };
-using "./NativeSource.cod" SourceRevision;
-using "./NativeSourceUse.cod" with_source;
-using "./NativeDiagnostics.cod" {
+using "./../CompilerStatus.cod" CompilerStatus { Complete, ScratchFailed, DiagnosticsIncomplete };
+using "./../NativeSource.cod" SourceRevision;
+using "./../NativeSourceUse.cod" with_source;
+using "./../NativeDiagnostics.cod" {
     DiagnosticDestination, PackageDiagnosticKind { PackageShadow }, PackageDiagnosticKind,
     append_package_diagnostic, report_rejection, DiagnosticRuns, diagnostic_budget_full,
 };
-using "./SourceStorage.cod" { SourceBytes, SourceLines, SourcePosition };
-using "./SourceAccess.cod" locate_source_position;
-using "./syntax/ParserStorage.cod" no_node;
+using "./../SourceStorage.cod" { SourceBytes, SourceLines, SourcePosition };
+using "./../SourceAccess.cod" locate_source_position;
+using "./../syntax/ParserStorage.cod" no_node;
 
 export func package_issue() -> UInt8 { return 19:UInt8 }
 export func package_delivery_failure() -> UInt8 { return 20:UInt8 }

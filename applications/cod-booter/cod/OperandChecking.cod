@@ -5017,8 +5017,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         return true
     };
     if (slot_call) {
-        if (!source_only || selected[site:AstRow].dependency_module != origin_module ||
-            !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision))
+        if (!source_only || !defining_view || !direct_source_using(nodes, selection, used, revision))
             return operand_problem(report, at, unsupported_imported_slot_call());
         val slot_past <- checked_array_slot_call_past(contracts, interface_count, header_index,
             origin_module, selected[site:AstRow].identity);

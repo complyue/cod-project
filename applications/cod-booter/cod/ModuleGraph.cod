@@ -15,14 +15,15 @@ using "./NativeSource.cod" {
     Path, PathOwner, PathNotReadyException, PathStorageException, SourceRevision, SourceOpenException, prepare_root, prepare_child,
 };
 using "./NativeSourceUse.cod" with_source;
-using "./ModulePaths.cod" {
+using "./packages/ModulePaths.cod" {
     classify_module_path, module_target_length, write_module_target, entry_target, namespace_descendant,
     ModulePathKind { InvalidPath, SourceRelative },
 };
 using "./NativeDiagnostics.cod" PackageDiagnosticKind { InvalidModulePath };
-using "./PackageInputs.cod" PackageInputs;
-using "./PackageGraphPaths.cod" { PackageEdge, prepare_logical_dependency, report_package_issue };
-using "./PackageDiagnostics.cod" { package_issue, package_delivery_failure, dependency_diagnostics_incomplete };
+using "./packages" {
+    PackageInputs, PackageEdge, prepare_logical_dependency, report_package_issue,
+    package_issue, package_delivery_failure, dependency_diagnostics_incomplete,
+}
 using "./NativeDiagnostics.cod" {
     DiagnosticDestination, DiagnosticRuns, diagnostic_budget_full, ReportIndices, report_indexed_rejections,
         report_rejection, report_parse_rejection, report_stored_rejection, report_graph_rejection, report_dependency_note,

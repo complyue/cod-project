@@ -1,4 +1,4 @@
-using "./SourceStorage.cod" SourceBytes;
+using "./../SourceStorage.cod" SourceBytes;
 
 export enum ModulePathKind:UInt8 { InvalidPath, SourceRelative, PackagePath, }
 

@@ -46,7 +46,7 @@ using "./CompilerStatus.cod" CompilerStatus {
 using "./ModuleExportStorage.cod" { DefaultExportRef, DefaultExportRefs, DefaultMemberRange, ExportRow };
 using "./syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
 
-using "./PackageInputs.cod" { PackageInputs, PackageSourceRoots, PackageSourceRoot }
+using "./packages/PackageInputs.cod" { PackageInputs, PackageSourceRoots, PackageSourceRoot }
 using "./GenericTypes.cod" { GenericMethodEntries, GenericMethodEntry, GenericMethodKey, TypeKey, TypeCategory { UnknownType } }
 
 region GraphRoot {

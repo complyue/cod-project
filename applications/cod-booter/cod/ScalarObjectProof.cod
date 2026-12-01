@@ -26,7 +26,7 @@ using "./ModuleExportStorage.cod" {
 using "./ModuleIndex.cod" { Visits, VisitId, VisitSlot { Checked }, VisitObject { CompletedVisitObject } }
 using "./ModuleExports.cod" {
     SelectedExports, CheckedSelections, CheckedSelection { SelectedResource }, StagedExportUses,
-    callable_export, ordinary_callable_shape, compare_selected_bindings,
+    callable_export, ordinary_callable_shape, array_slot_callable_shape, compare_selected_bindings,
     SelectionComparison { RepeatedSelection }
 }
 using "./NativeCommands.cod" { NativeCommands, NativeUnitRows, declare_function, begin_function };
@@ -251,6 +251,7 @@ export data ObjectPrefixes {
 
 export data ObjectExportSite {
     row:ExportRow,
+    shape:UInt8,
     publisher:UInt64,
     defining_module:UInt64,
     declaration:UInt64,
@@ -311,7 +312,7 @@ func incoming_callable_context(visits:const Visits in G, exports:const ModuleExp
     if (exports[site.row].publishing_module != site.publisher ||
         exports[site.row].origin_module != site.defining_module ||
         exports[site.row].identity != site.declaration || exports[site.row].kind != callable_export() ||
-        exports[site.row].shape != ordinary_callable_shape()) return no_node();
+        exports[site.row].shape != site.shape) return no_node();
     return case visits[(site.publisher - 1:UInt64):VisitId] of {
         Checked {
             val export_first <- exports_first, val named_past <- private_past,
@@ -369,6 +370,10 @@ export func completed_scalar_ordinal(visits:const Visits in G, interfaces:const 
     }
 }
 
+func callable_view_shape(shape:UInt8, executable:bool) -> bool {
+    return shape == ordinary_callable_shape() || (!executable && shape == array_slot_callable_shape())
+}
+
 func prepare_callable_use(view:const ObjectExportSite in E, mode:ModuleSelectionMode,
     executable:bool, native_scope:UInt64, primitive_receiver:bool, visits:const Visits in G, exports:const ModuleExports in G,
     interfaces:const ModuleInterfaces in G, units:const NativeUnitRows in G, limits:const ObjectPrefixes in L,
@@ -420,7 +425,8 @@ export func prepare_callable_uses(source:const SourceBytes in S, catalog:const S
     if (selected_used > intrinsic (len)(selections) || selected_used > intrinsic (len)(proof) ||
         module == 0:UInt64 || module > limits.visits || used > intrinsic (len)(work)) return false;
     ref view = make ObjectExportSite {
-        row <- (no_node()):ExportRow; publisher <- 0:UInt64; defining_module <- 0:UInt64; declaration <- no_node()
+        row <- (no_node()):ExportRow; shape <- 0:UInt8; publisher <- 0:UInt64;
+        defining_module <- 0:UInt64; declaration <- no_node()
     };
     for (row in 0:UInt64 .. selected_used) {
         case selections[row] of {
@@ -430,8 +436,9 @@ export func prepare_callable_uses(source:const SourceBytes in S, catalog:const S
                 val defining_module <- defining_module, val declaration <- identity, val selection_row <- selection_row,
             } -> {
                 if (selected_revision != revision || site >= used) return false;
-                if (kind == callable_export() && shape == ordinary_callable_shape()) {
+                if (kind == callable_export() && callable_view_shape(shape, executable)) {
                     view.row <- selection_row;
+                    view.shape <- shape;
                     view.publisher <- publisher;
                     view.defining_module <- defining_module;
                     view.declaration <- declaration;
@@ -490,7 +497,7 @@ func needs_callable_view(exports:const ModuleExports in E, uses:const StagedExpo
     -> bool where {const owner E, const owner P} {
     val origin <- exports[at:ExportRow].origin_module;
     return exports[at:ExportRow].kind == callable_export() &&
-        exports[at:ExportRow].shape == ordinary_callable_shape() && origin != publisher &&
+        callable_view_shape(exports[at:ExportRow].shape, executable) && origin != publisher &&
         (executable || checked_callable_context(proof, uses[at], revision) == origin)
 }
 
