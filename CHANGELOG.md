@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-30 — Return void expressions through their cleanup
+
+<a id="k-booter-void-expression-return-20261130"></a>
+**K-BOOTER-VOID-EXPRESSION-RETURN-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/665fe3bf86e3105357c89ef463f6add82f4c470b) lets the seed translate `return flush()` and `return {{ return; }}` under [D-24](design/CallableResultInference.md#explicit-return-of-a-void-expression). A normally completing void operand contributes independent void evidence. A child with only a throwing path supplies no normal exit. The booter evaluates the operand before routing the existing void return. Its single-brace callback lowering skips the payload copy that previously crashed after the operand ran. The numeric and quoted-token branches of [`scan_token`](applications/cod-booter/cod/Lexer.cod) now use explicit void returns.
+
+Linked direct-call, nested-scope and supplied-callback controls observe operand effects once, then the applicable cleanup. A failure from the operand's finalizer runs receiver cleanup, bypasses the receiver catch for a protected supplier exit and reaches the supplier's caller. The seed's deferred return-state observation sees a pending return only after successful operand cleanup. The booter's body-checking paths reject a void operand in a required-value return and preserve existing artifacts. A minimal C entry without a source body demand still exposes the separate source-checking coverage gap.
+
+The default seed builds the migrated lexer and full booter. Both linked generations pass both full-source commands and produce the same C provider pair as the seed and the previous baseline. Both full self-objects have SHA-256 `757a0fcdfaad8d469040333bdda8c0d8a01dc92182242ba6a983d90c6af0cc4e`.
+
 ## 2026-11-30 — Cut over the booter and bundled libraries to namespaces
 
 <a id="k-booter-namespace-cutover-20261130"></a>
