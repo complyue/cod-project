@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Share scalar capture words within an ordinary here outline
+
+<a id="k-booter-here-capture-words-20261130"></a>
+**K-BOOTER-HERE-CAPTURE-WORDS-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/a58154b4d0094e2fedc29935fcb9560d71472e8f) assigns one private descriptor word per captured scalar slot in an outline. Each use retains its own live load or write. A compiler-side observer sees two five-word descriptors for two closures that each repeatedly capture the same two slots. The linked object returns 189118 and 354220 from two supplier activations, including slots that start with equal values. The observer and normal command produce identical probe objects. Both source commands accept the probe and the changed planning module. The default seed rebuild and full normal booter self-object command succeed.
+
 ## 2026-11-30 — Complete scoped writer contracts before checking entries
 
 <a id="k-booter-scoped-writer-closure-20261130"></a>
