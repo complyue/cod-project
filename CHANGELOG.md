@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-01 — Reserve bookkeeping before publishing vector growth
+
+<a id="h-reuse-vector-handoff-20261201"></a>
+**H-REUSE-VECTOR-HANDOFF-20261201.** Reviewing [PR #114](https://github.com/complyue/cod-project/pull/114), the [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) approved reserving the old backing’s handoff metadata before vector publication, asked for reasonable workload performance without a forced external-extent choice, and approved fail-fast recipes. [Plan r2](design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload) continues [r1’s](https://github.com/complyue/cod-project/blob/19c1c6bceaa8eac878e96ff1322170f8c3c31494/design/ReuseImplementationPlan.md) same-owner bounds and multiple-manager scope. Acceptance separates metadata exhaustion from payload exhaustion and observes actual reuse over repeated growth. Registry r1449→1450.
+
 ## 2026-12-01 — Co-owned reuse metadata, multiple policy roots and validation plan
 
 <a id="h-reuse-metadata-roots-20261201"></a>

@@ -1,8 +1,10 @@
 # Reuse implementation and practical validation plan
 
-Plan revision: 1 · Recorded: 2026-12-01 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
+Plan revision: 2 · Recorded: 2026-12-01 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
 
 ## Design authority
+
+Revision 2 records the [project user’s review of vector growth and acceptance](../CHANGELOG.md#h-reuse-vector-handoff-20261201). Under D-14-REUSE-PLAN/P-808, the selected manager secures the bookkeeping capacity for the old backing before the vector publishes its replacement. The workload evaluates the strategy across repeated growth. Each manager chooses which eligible extent to use. The r1 ownership, extent bounds, initialization and multiple-root requirements continue.
 
 [D-14-REUSE-MANAGERS](DesignAuthorityRegistry.md#d-14-reuse-managers), P-806/P-807, records the [project user's requirements](../CHANGELOG.md#h-reuse-metadata-roots-20261201): all persistent management metadata has the same actual owner as the managed storage, and one region naturally supports multiple named owner roots selecting different reuse strategies. [D-14-REUSE-PLAN](DesignAuthorityRegistry.md#d-14-reuse-plan), P-808, records the [request for this plan and a new PR](../CHANGELOG.md#h-reuse-validation-plan-20261201). The request authorizes plan publication; it is not evidence that an allocator has been implemented or that TLSF is the final algorithm choice.
 
@@ -79,7 +81,7 @@ After the planned `native_tlsf_probe.c` exists in the experiment workspace, use 
 "${REUSE_CC:-cc}" -std=c11 -O0 -g -fsanitize=address,undefined \
   -I "$REUSE_TLSF_SOURCE" "$REUSE_TLSF_SOURCE/tlsf.c" \
   "$REUSE_WORK/native_tlsf_probe.c" \
-  -o "$REUSE_WORK/native_tlsf_probe"
+  -o "$REUSE_WORK/native_tlsf_probe" &&
 "$REUSE_WORK/native_tlsf_probe"
 ```
 
@@ -105,18 +107,20 @@ If native persistent locators are retained, build nontrivial free structures in 
 
 Use the generic growable vector as the first general Reuse consumer, following the [booter roadmap](../applications/cod-booter/README.md). Write the intended CoD source first and identify the smallest coherent seed/booter increment needed by its confirmed contracts. Keep an explicit unsupported diagnostic for missing paths; a native-only replacement does not count as source delivery. Start with the vector backing's applicable shallow field policy through the common offer path; stage 4 adds recursive field policies and their diagnostic combinations.
 
-The workload has one region and the three roots above. Interleave vector growth and reuse through one variable-size manager with activity through the fixed-slot manager and the second variable-size instance. Include storage initially obtained by ordinary `make` and a selected-field offer, rather than exercising only blocks produced by the same manager. Check values, initialized replacement tails, root selection and independent instance state. After warming up a fixed repetition, demonstrate successful reuse without fresh backing or continuing metadata growth for that bounded trace.
+The workload has one region and the three roots above. Interleave vector growth and reuse through one variable-size manager with activity through the fixed-slot manager and the second variable-size instance. Include storage initially obtained by ordinary `make` and a selected-field offer, rather than exercising only blocks produced by the same manager. Check values, initialized replacement tails, root selection and independent instance state. Repeat a representative growth trace and record observed reuse, fresh backing and metadata growth over the run. Judge space use and performance for that workload as a whole. A manager may choose another eligible extent or allocate fresh backing on an individual request.
 
-Exercise payload-capacity and metadata-allocation failure before publication. For this allocate-and-initialize-before-publication replacement path, preserve the caller's original binding and initialized data when replacement is not published. Earlier completed effects and permitted capacity reservations are not required to roll back. This does not give destructive reuse a general rollback guarantee. Metadata failure must not escape to another owner. Check wrong-owner pairing and insufficient access through the ordinary checker.
+Before rebinding the vector, secure enough same-owner bookkeeping capacity to register its old backing with the selected manager. The implementation can use a standing reserve or prepare the needed records during growth. The old backing remains live and unavailable for reuse while the replacement is being prepared. After initialization succeeds, publish the replacement and hand off the old backing using the reserved capacity. This final handoff must complete without allocation or another fallible step.
+
+Exercise payload exhaustion and, separately, force the bookkeeping reservation to fail while payload space is available. In both cases verify that the original vector still selects its initialized backing and the manager cannot reissue that backing. On success, check that the published replacement is initialized and the old backing is offered once. Earlier effects and permitted capacity reservations retain their ordinary disposition. Check wrong-owner pairing and insufficient access through the ordinary checker.
 
 The following workload path is **planned**. Set `REUSE_BOOTER`, `REUSE_CLANG` and `REUSE_RUNTIME_ARCHIVE` to a ready, compatible toolchain and archive, and use an existing `REUSE_WORK` output directory:
 
 ```sh
 COD_RUNTIME_ARCHIVE="$REUSE_RUNTIME_ARCHIVE" "$REUSE_BOOTER" \
   applications/cod-booter/workloads/reuse-multiple-roots.cod \
-  "$REUSE_WORK/reuse-multiple-roots.o"
+  "$REUSE_WORK/reuse-multiple-roots.o" &&
 "$REUSE_CLANG" "$REUSE_WORK/reuse-multiple-roots.o" \
-  "$REUSE_RUNTIME_ARCHIVE" -o "$REUSE_WORK/reuse-multiple-roots"
+  "$REUSE_RUNTIME_ARCHIVE" -o "$REUSE_WORK/reuse-multiple-roots" &&
 "$REUSE_WORK/reuse-multiple-roots"
 ```
 
@@ -144,8 +148,8 @@ Unsupported broader operations remain explicitly open under their existing contr
 | Multiple named roots and instances | Different strategies and two instances of one strategy coexist in one region; operations reach the selected state | Native probe in stage 1; actual CoD roots in stage 3 |
 | External `make` and field offers | Supported cases register within bounds without an upstream allocation header; surrounding fields remain unchanged; small/unsupported offers and metadata failure have an explicit disposition | Representation experiment in stage 2; source execution in stage 3 |
 | Fit and initialization | Failed non-destructive fit preserves the old object; successful placement is read only after initialization | Stages 2 and 3; no expected stale typed read |
-| Bounded repeated reuse | A fixed warmed-up trace reuses storage without fresh backing or unbounded metadata growth | Stage 3; this is a functional space-reuse observation, not a throughput claim |
-| Failure and cleanup | Old publication stays valid where required; completed effects/offers remain; unfinished parent is unavailable | Stage 3 replacement failures and stage 4 traversal failures |
+| Repeated vector growth | Demonstrate actual reuse and assess backing and metadata growth across the representative trace. Extent selection follows the manager’s strategy. | Stage 3 workload observations |
+| Failure and cleanup | Failure to reserve handoff metadata leaves the original vector live and its backing unoffered. Publication and handoff then use prepared capacity on the success path. Completed child offers survive a later traversal failure. | Stage 3 reservation failure and publication, stage 4 traversal failures |
 | Location representation | Metadata and data remain usable at the second permitted base, with explicit owner/access handling | Model result in stage 2; actual supported region path in stage 4 |
 
 ## Reporting and completion
