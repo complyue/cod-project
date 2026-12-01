@@ -394,11 +394,3 @@ export proc mark_structural_only(visits:Visits in G, id:UInt64, ranges:const Mod
     };
     return false
 }
-
-export proc retire_visit(visits:Visits in G, id:UInt64) -> void where {owner G} {
-    case visits[id] of {
-        (Visiting) -> { visits[id] <- make Vacant {}; return; };
-        _ -> {}
-    };
-    return;
-}

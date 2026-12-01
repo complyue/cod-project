@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 145 · Recorded: 2026-11-30 · Status: design draft with scoped confirmed requirements.
+Design revision: 146 · Recorded: 2026-11-30 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+At r146 [H-605](../CHANGELOG.md#h-multiple-abstract-parents-20261201) applies the D-07 nominal abstract-parent rule to regional root interfaces. Root layout, owner identity and access follow r145.
 
 At r145 [reuse traversal warnings](#reuse-traversal-diagnostics) use the [symbolic runtime logging contract](SymbolicDynamicScope.md#runtime-logging). The two r144 categories, default severity and completed-offer rules continue. [User decision](../CHANGELOG.md#h-runtime-logging-20261130)
 

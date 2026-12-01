@@ -181,6 +181,69 @@ func capture_here_owner(cases:const ConstructorCaseFacts in I, facts:const Opera
     return true
 }
 
+data ScalarCapture { outline:UInt64, offset:UInt64, }
+array ScalarCaptures[UInt64]:ScalarCapture;
+
+# Read the bound uses in one outline's capture list. Each use keeps its own
+# operation. Only representatives carry a descriptor initialization.
+func complete_capture_layout(facts:const OperandFacts in F, here:HereObjectSites in H,
+    scalars:ScalarCaptures in S, outline:UInt64) -> UInt64
+    where {const owner F, owner H, owner S} {
+    val occurrences <- here[outline].captures;
+    val use <- here[outline].first_capture;
+    val next <- no_node();
+    val last <- no_node();
+    val offset <- no_node();
+    val is_scalar <- false;
+    here[outline].first_capture <- no_node();
+    here[outline].captures <- 0u64;
+    for (index in 0u64 .. occurrences) {
+        next <- here[use].next;
+        case here[use].operation of {
+            HereCaptureUse { val place <-, val requires_binding <-, val indirect <-, } -> {
+                is_scalar <- scalar_kind(facts[place].kind);
+                if (is_scalar && scalars[place].outline == outline) {
+                    (offset <- scalars[place].offset):void
+                } else {
+                    offset <- 3u64 + here[outline].captures;
+                    here[outline].captures <- here[outline].captures + 1u64;
+                    if (is_scalar) {
+                        (scalars[place] <- make ScalarCapture { outline <- outline; offset <- offset }):void
+                    };
+                    if (last == no_node()) {
+                        (here[outline].first_capture <- use):void
+                    } else {
+                        (here[last].next <- use):void
+                    };
+                    here[use].next <- no_node();
+                    (last <- use):void
+                };
+                (here[use].operation <- make HereCaptureUse {
+                    place <- place; offset <- offset; requires_binding <- requires_binding; indirect <- indirect
+                }):void
+            };
+            _ -> { return use }
+        };
+        (use <- next):void
+    };
+    return no_node()
+}
+
+func complete_here_capture_layouts(facts:const OperandFacts in F, here:HereObjectSites in H,
+    first_outline:UInt64, used:UInt64) -> UInt64 where {const owner F, owner H} {
+    if (first_outline == no_node()) return no_node();
+    ref scalars = make ScalarCaptures(used, make ScalarCapture { outline <- no_node(); offset <- no_node() });
+    val outline <- first_outline;
+    val problem <- no_node();
+    for (index in 0u64 .. used) {
+        if (outline == no_node()) return no_node();
+        problem <- complete_capture_layout(facts, here, scalars, outline);
+        if (problem != no_node()) return problem;
+        (outline <- here[outline].next):void
+    };
+    return no_node()
+}
+
 export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseResult in T,
     names:const NameBindings in B, links:const NameWork in L, facts:const OperandFacts in F,
     completes:const CompletionSites in S, views:const SuppliedViews in V, cases:const ConstructorCaseFacts in C,
@@ -196,7 +259,7 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
     val outline <- no_node();
     val binding <- 0u8;
     val place <- no_node();
-    val offset <- no_node();
+    val first_capture_outline <- no_node();
     val trailing <- no_node();
     val wrapper <- no_node();
     val deferred <- false;
@@ -321,9 +384,12 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                             return at;
                         requires_binding <- names[place].guarded_local != 0u8;
                         if (requires_binding && !imported) return at;
-                        offset <- 3u64 + here[outline].captures;
+                        if (here[outline].first_capture == no_node()) {
+                            here[outline].next <- first_capture_outline;
+                            (first_capture_outline <- outline):void
+                        };
                         here[at].operation <- make HereCaptureUse {
-                            place <- place; offset <- offset; requires_binding <- requires_binding;
+                            place <- place; offset <- no_node(); requires_binding <- requires_binding;
                             indirect <- facts[place].aliases_array_slot
                         };
                         here[at].next <- here[outline].first_capture;
@@ -334,5 +400,5 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
             };
         };
     };
-    return no_node()
+    return complete_here_capture_layouts(facts, here, first_capture_outline, used)
 }

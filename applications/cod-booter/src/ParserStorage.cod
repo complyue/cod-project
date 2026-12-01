@@ -4,7 +4,6 @@ export array Tokens[UInt64]:Token;
 
 export data SourceSpan { first:UInt64, past:UInt64, }
 export data NodeId { revision:UInt64, index:UInt64, }
-export data SyntaxRevisions { last:UInt64, }
 export data NodeLink = NoLink {} | LinkTo { node:NodeId, };
 export data AssignmentOperands { destination:NodeId, input:NodeId, operator_at:UInt64, }
 export enum ModuleSelectionMode:UInt8 { UseResource, ImportResource, ReexportResource, MixinResource,
@@ -65,12 +64,12 @@ export data ExprPayload =
     | SumDefinition { heading:NodeId, last_arm:NodeId, }
     | SumArm { name:NodeId, previous:NodeLink, fields:NodeLink, }
     | RegionDefinition { name:NodeId, fields:NodeLink, }
-    | OwningRegionBinding { name:NodeId, schema:NodeId, input:NodeId, readonly:bool, transfer_at:UInt64, }
-    | RegionConstruction { schema:NodeId, capacity:NodeId, initializers:NodeId, capacity_at:UInt64, }
+    | OwningRegionBinding { name:NodeId, schema:NodeId, input:NodeId, readonly:bool, }
+    | RegionConstruction { schema:NodeId, capacity:NodeId, initializers:NodeId, }
     | AbstractType { heading:NodeId, }
     | TypeSynonym { name:NodeId, target:NodeId, }
     | HandleSymbol { name:NodeId, marker:NodeId, }
-    | ValueSymbol { name:NodeId, annotation:NodeId, explicit_value:bool, }
+    | ValueSymbol { name:NodeId, annotation:NodeId, }
     | ReferenceSymbol { name:NodeId, target:NodeId, owner_name:NodeId, readonly:bool, nullable:bool, }
     | Publication { name:NodeId, nature:ResourceNature, }
     | ArrayDefinition { name:NodeId, index_type:NodeId, element_type:NodeId, dimension_at:UInt64, }
@@ -184,20 +183,12 @@ export data ExprPayload =
     | AllMembers { opening:UInt64, }
     | ChosenMembers { items:NodeId, opening:UInt64, }
     | ChosenMember { previous:NodeLink, member:NodeId, }
-    | RangeHeader { index_binding:NodeId, lower:NodeId, upper:NodeId, separator:UInt64, }
+    | RangeHeader { index_binding:NodeId, lower:NodeId, upper:NodeId, }
     | RangeLoop { header:NodeId, body:NodeId, empty:NodeLink, };
 
 export data ExprNode { span:SourceSpan, payload:ExprPayload, }
 export data AstSlot = Vacant {} | Occupied { node:ExprNode, };
 export array ExprNodes[UInt64]:AstSlot;
-
-export func issue_syntax_revision(sequence:SyntaxRevisions in G, revision:UInt64 in F) -> bool
-    where {owner G, owner F} {
-    if (sequence.last == 18446744073709551615u64) return false;
-    sequence.last <- sequence.last + 1u64;
-    revision <- sequence.last;
-    return true;
-}
 
 export func published_syntax_id(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
                                 id:const NodeId in I) -> bool where {const owner N, const owner I} {
@@ -765,10 +756,6 @@ export func direct_invocation(nodes:const ExprNodes in N, revision:UInt64, used:
     };
 }
 
-export func literal_node() -> UInt8 { return 1u8; }
-export func add_node() -> UInt8 { return 2u8; }
-export func multiply_node() -> UInt8 { return 3u8; }
-export func group_node() -> UInt8 { return 4u8; }
 export func checked_ref_argument(nodes:const ExprNodes in N, argument:UInt64) -> bool where {const owner N} {
     if (argument >= intrinsic (len)(nodes)) return false;
     return case nodes[argument] of {
@@ -785,12 +772,6 @@ export func throw_node() -> UInt8 { return 19u8; }
 export func return_node() -> UInt8 { return 25u8; }
 export func result_clause_node() -> UInt8 { return 37u8; }
 export func throws_clause_node() -> UInt8 { return 38u8; }
-export func compare_node() -> UInt8 { return 43u8; }
-export func logical_and_node() -> UInt8 { return 46u8; }
-export func logical_or_node() -> UInt8 { return 47u8; }
-export func subtract_node() -> UInt8 { return 48u8; }
-export func divide_node() -> UInt8 { return 49u8; }
-export func remainder_node() -> UInt8 { return 50u8; }
 
 export func exception_result_node() -> UInt8 { return 63u8; }
 export func ref_result_node() -> UInt8 { return 65u8; }
@@ -799,7 +780,6 @@ export func pointer_result_node() -> UInt8 { return 66u8; }
 export func continue_node() -> UInt8 { return 91u8; }
 export func break_node() -> UInt8 { return 92u8; }
 
-export func concat_node() -> UInt8 { return 114u8; }
 
 export enum SelectionSyntax:UInt8 { OtherSelectionSyntax, InvalidSelection, SelectionReady, }
 export enum NameSyntax:UInt8 { NotAName, OrdinaryName, SymbolicName, }
@@ -1084,7 +1064,7 @@ export func local_resource_name(nodes:const ExprNodes in N, revision:UInt64, use
     return selection.local;
 }
 
-export data RangeBounds { index_binding:UInt64, lower:UInt64, upper:UInt64, separator:UInt64, }
+export data RangeBounds { index_binding:UInt64, lower:UInt64, upper:UInt64, }
 export data RangeSites { header:UInt64, body:UInt64, empty:UInt64, }
 export enum LiteralRange:UInt8 { InvalidRange, DynamicRange, EmptyLiteralRange, NonemptyLiteralRange, }
 
@@ -1095,15 +1075,13 @@ export func inspect_range_header(nodes:const ExprNodes in N, revision:UInt64, us
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
-                (RangeHeader { val binding <- index_binding, val lower <- lower, val upper <- upper,
-                               val separator <- separator, }) -> {
+                (RangeHeader { val binding <- index_binding, val lower <-, val upper <-, }) -> {
                     if (!published_syntax_id(nodes, revision, at, binding) ||
                         !published_syntax_id(nodes, revision, at, lower) ||
                         !published_syntax_id(nodes, revision, at, upper)) return false;
                     bounds.index_binding <- binding.index;
                     bounds.lower <- lower.index;
                     bounds.upper <- upper.index;
-                    bounds.separator <- separator;
                     return true;
                 };
                 (_) -> { false };
@@ -1160,7 +1138,7 @@ func range_integer_literal(nodes:const ExprNodes in N, at:UInt64, value:UInt64 i
 
 export func classify_literal_range(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64) -> LiteralRange
     where {const owner N} {
-    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); separator <- 0u64; };
+    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); };
     if (!inspect_range_header(nodes, revision, used, at, bounds)) return InvalidRange:LiteralRange;
     ref lower = make UInt64 { 0u64 };
     ref upper = make UInt64 { 0u64 };
@@ -1722,25 +1700,6 @@ export func inspect_scoped_procedure(nodes:const ExprNodes in N, revision:UInt64
     };
 }
 
-export func inspect_procedure_activation(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
-                                         selected:UInt64 in R) -> bool where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
-    return case nodes[at] of {
-        Occupied { val syntax <- node, } -> {
-            case syntax.payload of {
-                ProcedureActivation { val name <- name, } -> {
-                    if (!published_syntax_id(nodes, revision, at, name) ||
-                        name_syntax(nodes, at, name.index) != (SymbolicName:NameSyntax)) return false;
-                    selected <- name.index;
-                    true
-                };
-                _ -> false
-            }
-        };
-        Vacant -> false
-    }
-}
-
 export enum CallableSyntax:UInt8 {
     OtherCallableSyntax, InvalidCallable, ModuleCallable, LexicalCallable, CProvider, CEntry,
         ModuleCallablePromise,
@@ -1978,8 +1937,6 @@ func nominal_heading(nodes:const ExprNodes in N, revision:UInt64, at:UInt64, hea
     };
 }
 
-export data ValueSymbolSites { name:UInt64, annotation:UInt64, explicit_value:bool, }
-
 func valid_value_symbol(nodes:const ExprNodes in N, revision:UInt64, at:UInt64,
     name:const NodeId in I, annotation:const NodeId in A) -> bool
     where {const owner N, const owner I, const owner A} {
@@ -1987,26 +1944,6 @@ func valid_value_symbol(nodes:const ExprNodes in N, revision:UInt64, at:UInt64,
         published_syntax_id(nodes, revision, at, annotation) &&
         name_syntax(nodes, at, name.index) == (SymbolicName:NameSyntax) &&
         name_syntax(nodes, at, annotation.index) == (OrdinaryName:NameSyntax)
-}
-
-export func inspect_value_symbol(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
-    sites:ValueSymbolSites in R) -> bool where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
-    return case nodes[at] of {
-        Occupied { val expression <- node, } -> {
-            case expression.payload of {
-                ValueSymbol { val name <-, val annotation <-, val explicit_value <-, } -> {
-                    if (!valid_value_symbol(nodes, revision, at, name, annotation)) return false;
-                    sites.name <- name.index;
-                    sites.annotation <- annotation.index;
-                    sites.explicit_value <- explicit_value;
-                    true
-                };
-                _ -> false
-            }
-        };
-        _ -> false
-    }
 }
 
 export func inspect_declaration(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
@@ -2118,7 +2055,6 @@ export data RegionBindingSites {
     schema:UInt64,
     input:UInt64,
     readonly:bool,
-    transfer_at:UInt64,
 }
 
 export func inspect_region_binding(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
@@ -2129,14 +2065,13 @@ export func inspect_region_binding(nodes:const ExprNodes in N, revision:UInt64, 
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
                 (OwningRegionBinding { val name <- name, val schema <- schema, val input <- input,
-                                       val readonly <- readonly, val transfer_at <- transfer_at, }) -> {
+                                       val readonly <-, }) -> {
                     if (!published_syntax_id(nodes, revision, at, name) || !published_syntax_id(nodes, revision, at, schema) ||
                         !published_syntax_id(nodes, revision, at, input)) return false;
                     sites.name <- name.index;
                     sites.schema <- schema.index;
                     sites.input <- input.index;
                     sites.readonly <- readonly;
-                    sites.transfer_at <- transfer_at;
                     return true;
                 };
                 (_) -> { false };
@@ -2167,7 +2102,6 @@ export data RegionConstructionSites {
     schema:UInt64,
     capacity:UInt64,
     initializers:UInt64,
-    capacity_at:UInt64,
 }
 
 export func inspect_region_construction(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
@@ -2178,13 +2112,12 @@ export func inspect_region_construction(nodes:const ExprNodes in N, revision:UIn
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
                 (RegionConstruction { val schema <- schema, val capacity <- capacity,
-                                        val initializers <- initializers, val capacity_at <- capacity_at, }) -> {
+                                        val initializers <-, }) -> {
                     if (!published_syntax_id(nodes, revision, at, schema) || !published_syntax_id(nodes, revision, at, capacity) ||
                         !published_syntax_id(nodes, revision, at, initializers)) return false;
                     sites.schema <- schema.index;
                     sites.capacity <- capacity.index;
                     sites.initializers <- initializers.index;
-                    sites.capacity_at <- capacity_at;
                     return true;
                 };
                 (_) -> { false };
@@ -2328,7 +2261,7 @@ export func inspect_case_arm(nodes:const ExprNodes in N, revision:UInt64, used:U
     };
 }
 
-export data CaseReceiverSites { previous:UInt64, destination:UInt64, selected_field:UInt64, transfer_at:UInt64, }
+export data CaseReceiverSites { previous:UInt64, destination:UInt64, selected_field:UInt64, }
 
 func is_case_value_receiver(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
     return case nodes[at] of {
@@ -2366,7 +2299,6 @@ export func inspect_case_value_receiver(nodes:const ExprNodes in N, revision:UIn
                         (syntax_first(nodes, at, sites.selected_field) < transfer_at + 2u64 ||
                          syntax_past(nodes, at, sites.selected_field) > syntax.span.past)) return false;
                     sites.destination <- destination.index;
-                    sites.transfer_at <- transfer_at;
                     true
                 };
                 (_) -> { false };
@@ -2382,7 +2314,7 @@ func valid_case_receiver_sequence(nodes:const ExprNodes in N, revision:UInt64, p
     val past <- end;
     val current <- tail;
     ref item = make CaseReceiverSites {
-        previous <- no_node(); destination <- no_node(); selected_field <- no_node(); transfer_at <- no_node();
+        previous <- no_node(); destination <- no_node(); selected_field <- no_node();
     };
     for (unused in 0u64 .. pattern) {
         if (current == no_node()) return true;
@@ -2841,7 +2773,7 @@ export func predicate_operand(nodes:const ExprNodes in N, revision:UInt64, used:
     }
 }
 
-export data AssertionSites { operand:UInt64, annotation:UInt64, colon:UInt64, }
+export data AssertionSites { operand:UInt64, annotation:UInt64, }
 
 export func inspect_type_assertion(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                    sites:AssertionSites in R) -> bool where {const owner N, owner R} {
@@ -2850,12 +2782,11 @@ export func inspect_type_assertion(nodes:const ExprNodes in N, revision:UInt64, 
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
-                (CheckedTypeAssertion { val operand <- operand, val annotation <- annotation, val colon <- colon, }) -> {
+                (CheckedTypeAssertion { val operand <-, val annotation <-, }) -> {
                     if (!published_syntax_id(nodes, revision, at, operand) ||
                         !published_syntax_id(nodes, revision, at, annotation)) return false;
                     sites.operand <- operand.index;
                     sites.annotation <- annotation.index;
-                    sites.colon <- colon;
                     true
                 };
                 (_) -> { false };

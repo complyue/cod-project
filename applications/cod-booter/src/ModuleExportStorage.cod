@@ -156,11 +156,12 @@ export data InterfacePayload =
     RecipeOwner { readonly:bool, } |
     RecipeField { mode:FormalMode, readonly:bool, fixed:bool, } |
     RecipeFormal { mode:FormalMode, owner_role:UInt64, readonly:bool, fixed:bool, } |
-    RecipeResult { mode:RecipeResultMode, owner_role:UInt64, readonly:bool, explicit_value:bool, } |
+    RecipeResult { mode:RecipeResultMode, owner_role:UInt64, readonly:bool, } |
     RecipeBuiltin { kind:UInt8, } |
     RecipeNominal { defining_module:UInt64, declaration:UInt64, } |
     RecipeTypeParameter { binder:UInt64, } |
-    RecipeApplication { defining_module:UInt64, declaration:UInt64, arguments:UInt64, };
+    RecipeApplication { defining_module:UInt64, declaration:UInt64, arguments:UInt64, } |
+    CheckedExceptionFields {};
 
 # An interface header has value_kind zero and precedes its entries. A here
 # operation lists its supplier, then receivers. A record lists its fields.

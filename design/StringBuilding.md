@@ -1,8 +1,10 @@
-# Building and rendering UTF-8 text with string.cod
+# Building and rendering UTF-8 text
 
 ## Design authority
 
-[D-07-STRING-BUILD](DesignAuthorityRegistry.md#d-07-string-build), revision 9. The project user requested one lexical working type, common formatting for immutable strings and UTF-8 streams, a scoped output for deep helpers, and user-defined display and diagnostic representations. They delegated library and intrinsic design and asked mainline to validate it in the booter. [H-STRING-BUILD-20261121](../CHANGELOG.md#h-string-build-20261121) identifies that prototype authority. The API choices below are the design review’s decisions within it. P-678 derives this scope from C-36, C-55 and C-80. P-679 identifies its borrowing, text, module-world and scoped-output dependencies. Existing [UTF-8, CString and field semantics](Utf8Strings.md) govern every output. Acceptance ends at the [booter workload](#booter-prototype). Public API stability, terminal encoding for arbitrary bytes, persistence formats, and a permanent intrinsic or C ABI have separate scope.
+At revision 10 the [namespace decision](../CHANGELOG.md#h-namespace-private-selection-20261130) moves the bundled text library and its booter consumers together. The source examples below use the post-cutover spelling. The revision 9 formatting, ownership, dispatch and output contracts continue. [Cutover and acceptance](NamespaceModules.md#booter-cutover)
+
+The [D-07-STRING-BUILD](DesignAuthorityRegistry.md#d-07-string-build) contract at revision 9 established one lexical working type, common formatting for immutable strings and UTF-8 streams, a scoped output for deep helpers, and user-defined display and diagnostic representations. The project user delegated library and intrinsic design and asked mainline to validate it in the booter. [H-STRING-BUILD-20261121](../CHANGELOG.md#h-string-build-20261121) identifies that prototype authority. The API choices below are the design review’s decisions within it. P-678 derives this scope from C-36, C-55 and C-80. P-679 identifies its borrowing, text, module-world and scoped-output dependencies. Existing [UTF-8, CString and field semantics](Utf8Strings.md) govern every output. Acceptance ends at the [booter workload](#booter-prototype). Public API stability, terminal encoding for arbitrary bytes, persistence formats, and a permanent intrinsic or C ABI have separate scope.
 
 [H-STRING-SOUT-20261121](../CHANGELOG.md#h-string-sout-20261121) covers the user’s direction to omit the destination from public type formatters and name the scoped output `@sout`. The streaming and collecting family names below implement that direction under the delegated prototype scope. P-678/P-679 still apply. Verify direct output, nested collection without output leakage, and restoration after failure under the existing [reference-symbol contract](SymbolicDynamicScope.md#owner-parameter-reference-symbols-and-implementation-cost).
 
@@ -12,9 +14,9 @@
 
 [K-STRING-CONCAT-OPERANDS-20261121](../CHANGELOG.md#k-string-concat-operands-20261121) continues r5 for the standard display method’s [operand preparation](#preparing-display-operands). The caller uses existing reference-initialization and reference-argument rules to preserve a selected target or materialize independent bits. Acceptance compares a live scalar with its explicitly projected value across the same right-hand write. The delegation covers the bundled prototype and its private compiler support.
 
-The [module selection decision](../CHANGELOG.md#h-module-paths-and-default-exports-20261123) covers the public entry point at r7. `using "string.cod"` selects the library's default public families, including `str`, `repr` and `(++)`. An application extending a formatter family still selects it with `import`. The project package namespace takes precedence over the active toolchain's bundled library. Compiler privileges attached to a bundled method follow its defining identity. [Module path resolution](ModuleWorlds.md#resolving-source-module-paths) · [Default public selection](ModuleWorlds.md#default-and-complete-public-selections)
+The [module selection decision](../CHANGELOG.md#h-module-paths-and-default-exports-20261123) covers the public entry point at r7. At that revision `using "string.cod"` selected the library's default public families, including `str`, `repr` and `(++)`. An application extending a formatter family still selects it with `import`. The project package namespace takes precedence over the active toolchain's bundled library. Compiler privileges attached to a bundled method follow its defining identity. [Module path resolution](ModuleWorlds.md#resolving-source-module-paths) · [Default public selection](ModuleWorlds.md#default-and-complete-public-selections)
 
-At r9 the [symbolic variable decision](../CHANGELOG.md#h-using-symbolic-variable-identity-20261123) applies to the output protocol. Either `using "string.cod" { var @sout }` or `symbol from "string.cod" { @sout }` names the writer symbol before installation. Each installed writer lends its target under its actual owner. [Variable selector contract](ModuleWorlds.md#selecting-a-symbolic-variable)
+At r9 the [symbolic variable decision](../CHANGELOG.md#h-using-symbolic-variable-identity-20261123) applied to the output protocol. Either `using "string.cod" { var @sout }` or `symbol from "string.cod" { @sout }` named the writer symbol before installation. Each installed writer lends its target under its actual owner. [Variable selector contract](ModuleWorlds.md#selecting-a-symbolic-variable)
 
 The bundled module exposes one working type, `StringBuilder`. It builds a valid UTF-8 sequence in a full lexical scope. An immutable result belongs to the owner chosen for construction. A streaming consumer can write each piece while the producer is live. Standard operations are brought into scope through ordinary module selection.
 
@@ -34,7 +36,7 @@ The working owner comes from the use site; a lowering can pass its scratch desti
 
 ### Concatenating displayable values
 
-Selecting `string.cod`’s `(++)` gives the operator a text meaning even when both operands have other types. Its general library method builds the concatenation of their display forms. A String (including a widened CString) or StringBuilder contributes its existing bytes. Each other operand must support an applicable, unambiguous `emitStr` in the selected interpretation. A `repr` spelling is requested explicitly when wanted. Use of `++` grants no general conversion for assignment, argument passing or another operator.
+Selecting the text namespace’s `(++)` gives the operator a text meaning even when both operands have other types. Its general library method builds the concatenation of their display forms. A String (including a widened CString) or StringBuilder contributes its existing bytes. Each other operand must support an applicable, unambiguous `emitStr` in the selected interpretation. A `repr` spelling is requested explicitly when wanted. Use of `++` grants no general conversion for assignment, argument passing or another operator.
 
 ```cod
 # In a proc with the standard operator and the position adapter’s display hooks.
@@ -78,7 +80,7 @@ Verify the two results above, literal/literal and product/literal pairs, a later
 The public output protocol is `Utf8StreamOut`. The module exports one borrowed symbol for **the current UTF-8 output**. Its installer can choose a memory builder, file writer, socket writer or another implementation. No default process stream is implied.
 
 ```cod
-# string.cod
+# string/__modu__.cod
 export type Utf8StreamOut;
 export ref symbol @sout:Utf8StreamOut in O where {owner O};
 ```
@@ -137,8 +139,8 @@ The type author implements the first two ordinary proc families. A method takes 
 For example, the [booter adapter](../applications/cod-booter/src/DiagnosticFormatting.cod) represents a [SourcePosition](../applications/cod-booter/src/SourceStorage.cod) using a one-based line and byte column. Both coordinates are zero for an unavailable position. A receiving module can export its adapted collectors and renderers together.
 
 ```cod
-export import "string.cod" { str, repr, emitStr, emitRepr };
-import "string.cod" emit;
+export import "string" { str, repr, emitStr, emitRepr };
+import "string" emit;
 using "./SourceStorage.cod" SourcePosition;
 
 proc emitStr(p:const SourcePosition in P) -> void
@@ -193,7 +195,7 @@ A new intrinsic is warranted only for an operation that genuinely needs compiler
 The library defines its own nominal `export data Utf8WriteError <: Error { code:u64 }` with the ordinary `Error` identity from `std:exceptions`. A terminal UTF-8 output failure raises that type. Calls to `writeUtf8`, `emit`, the streaming hooks and the collecting adapters can propagate it without a catch or a `throws` clause. A formatter usually cannot recover from losing its destination. The application boundary that knows how to abandon a report, handle a closed pipe or fail an export can catch the concrete error there. A higher-level operation promising durable publication can translate it into its own checked failure under its normal contract.
 
 ```cod
-using "string.cod" Utf8WriteError;
+using "string" Utf8WriteError;
 
 # The caller has installed the stream. The recovery helper records the code
 # through an independent channel.

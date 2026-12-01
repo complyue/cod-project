@@ -738,7 +738,7 @@ func prepare_case_fields(source:const SourceBytes in S, nodes:const ExprNodes in
     if (!first_sequence_entry(nodes, revision, used, tail, CaseReceiverSequence, item))
         return case_problem(report, pattern, 94u8);
     ref receive = make CaseReceiverSites {
-        previous <- no_node(); destination <- no_node(); selected_field <- no_node(); transfer_at <- 0u64
+        previous <- no_node(); destination <- no_node(); selected_field <- no_node();
     };
     ref received = make DeclaredType { kind <- 0u8; defining_module <- 0u64; identity <- 0u64 };
     val selector <- no_node();
@@ -937,7 +937,7 @@ func prepare_received_sum_case(source:const SourceBytes in S, nodes:const ExprNo
     val arm <- work[receipt].enclosing_case_arm;
     if (arm == no_node()) return true;
     ref receiver = make CaseReceiverSites {
-        previous <- no_node(); destination <- no_node(); selected_field <- no_node(); transfer_at <- 0u64
+        previous <- no_node(); destination <- no_node(); selected_field <- no_node();
     };
     if (!inspect_case_value_receiver(nodes, revision, used, receipt, receiver))
         return case_problem(report, subject, unproved_sum_subject());
@@ -2001,7 +2001,7 @@ func prepare_region_roots(nodes:const ExprNodes in N, names:const NameBindings i
     report:DeclaredExpressionResult in R)
     -> bool where {const owner N, const owner B, const owner W, const owner A, owner F, owner R} {
     ref acquisition = make RegionConstructionSites {
-        schema <- no_node(); capacity <- no_node(); initializers <- no_node(); capacity_at <- 0u64;
+        schema <- no_node(); capacity <- no_node(); initializers <- no_node();
     };
     ref declaration = make DeclarationSites {
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
@@ -2896,7 +2896,7 @@ export func needs_constructor_case_plan(nodes:const ExprNodes in N, names:const 
         initializer <- no_node(); contents <- no_node()
     };
     ref acquisition_site = make RegionBindingSites {
-        name <- no_node(); schema <- no_node(); input <- no_node(); readonly <- false; transfer_at <- 0u64;
+        name <- no_node(); schema <- no_node(); input <- no_node(); readonly <- false;
     };
     ref signature = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
@@ -3023,7 +3023,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
     val sum <- false;
     ref returned = make UInt64 { no_node() };
     ref acquisition_site = make RegionBindingSites {
-        name <- no_node(); schema <- no_node(); input <- no_node(); readonly <- false; transfer_at <- 0u64;
+        name <- no_node(); schema <- no_node(); input <- no_node(); readonly <- false;
     };
     val scope <- no_node();
     for (at in 0u64 .. used) {
