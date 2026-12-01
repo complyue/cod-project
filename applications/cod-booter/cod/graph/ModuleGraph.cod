@@ -2585,7 +2585,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
                 bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
             };
             forwarded_operand <- 0:UInt8; delayed_action <- no_node(); supplied_body <- no_node();
-            case_break <- 0:UInt8; case_scan <- 0:UInt8;
+            case_break <- 0:UInt8; cleanup_flags <- 0:UInt8;
             guarded_by <- no_node(); incoming_handler <- no_node(); throws_clause <- no_node(); category <- 0:UInt64;
             category_module <- 0:UInt64;
             destination <- no_node(); registration <- no_node();

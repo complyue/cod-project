@@ -339,7 +339,7 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                     if (mode == ExceptionFormal) { 29:UInt8 } else { 0:UInt8 }
                 };
                 (ExceptionResult) -> { 30:UInt8 };
-                (DeferredClauses) -> { 40:UInt8 };
+                DeferredClauses -> { (requires_operand_checks <- true):void; 0:UInt8 };
                 (LocalCallableSlot) -> { 41:UInt8 };
                 (RaiseWithCause) -> { 42:UInt8 };
                 (NamedThrow) -> { constructing_throw_profile(nodes, revision, used, at) };

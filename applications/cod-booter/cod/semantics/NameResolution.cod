@@ -19,7 +19,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
         CaseArm,
     LocalBinding, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction, BorrowHandleConstruction,
     OwningRegionBinding, RegionConstruction,
-    BindSymbolEffect, InstallSymbolEffect, CheckedTypeAssertion, PredicateAssertion, ProtectedBlock, DeferredBlock, DeferredInvocation,
+    BindSymbolEffect, InstallSymbolEffect, CheckedTypeAssertion, PredicateAssertion, ProtectedBlock, DeferredBlock, DeferredInvocation, DeferredClauses,
     CallableDefinition, ScopedProcedureDefinition,
 };
 using "./../syntax/ParserStorage.cod" NodeLink { NoLink, LinkTo };
@@ -52,6 +52,7 @@ using "./../syntax/ParserStorage.cod" FormalMode { ValueFormal, ExplicitValueFor
 using "./../syntax/ParserStorage.cod" FormalSyntax { InvalidFormal, OrdinaryFormal, HereFormalSyntax };
 using "./../syntax/ParserStorage.cod" HandleBindingSyntax { OwnHandleBinding, BorrowHandleBinding };
 using "./../syntax/ParserStorage.cod" HandleConstructionSyntax { OwnHandleMake, BorrowHandleMake };
+using "./../syntax/ParserStorage.cod" DeferSyntax { DeferCall, DeferBody, DeferFallback };
 using "./../syntax/ParserStorage.cod" GuardClauseSyntax { InvalidGuardClause, HandlerClause, CleanupClause };
 using "./../syntax/ParserStorage.cod" CompletionSyntax { ReturnCompletion };
 using "./../syntax/ParserStorage.cod" GroupSyntax { InvalidGroup, ParenthesizedExpression };
@@ -1512,7 +1513,7 @@ func resolve_effect_initializer(source:const SourceBytes in S, nodes:const ExprN
 }
 
 func resolve_defer(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
-                   work:NameWork in W, state:NameState in R, at:UInt64, action:const NodeId in I, block:bool) -> void
+                   work:NameWork in W, state:NameState in R, at:UInt64, action:const NodeId in I, mode:DeferSyntax) -> void
     where {const owner S, const owner N, owner B, owner W, owner R, const owner I} {
     if (state.delayed != no_node()) {
         reject_name(state, at, nested_defer_in_drain());
@@ -1524,14 +1525,25 @@ func resolve_defer(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     val case_target <- state.case_target;
     val case_arm <- state.case_arm;
     val effect_prefix <- state.effect_prefix;
+    val guard <- state.guard;
+    val finalizer <- state.finalizer;
     state.effect_prefix <- state.syntax_used;
-    if (block) {
+    if (mode != DeferCall) {
         state.delayed <- at;
         state.case_target <- no_node();
         (state.case_arm <- no_node()):void;
-    } else {};
-    resolve_child_expression(source, nodes, bindings, work, state, at, action);
-    state.effect_prefix <- if (block) { effect_prefix } else { (state.syntax_used) };
+    };
+    if (mode == DeferFallback) {
+        if (published_syntax_id(nodes, state.syntax_revision, at, action)) {
+            state.finalizer <- no_node();
+            resolve_clauses(source, nodes, bindings, work, state, action.index, no_node())
+        } else { reject_name(state, at, invalid_module_tree()) }
+    } else {
+        resolve_child_expression(source, nodes, bindings, work, state, at, action)
+    };
+    state.guard <- guard;
+    state.finalizer <- finalizer;
+    state.effect_prefix <- if (mode != DeferCall) { effect_prefix } else { (state.syntax_used) };
     state.delayed <- no_node();
     state.case_target <- case_target;
     state.case_arm <- case_arm;
@@ -2536,7 +2548,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                 };
                 (ProtectedBlock) -> { resolve_try(source, nodes, bindings, work, state, at); return; };
                 (DeferredBlock { val body <- body, }) -> {
-                    resolve_defer(source, nodes, bindings, work, state, at, body, true);
+                    resolve_defer(source, nodes, bindings, work, state, at, body, DeferBody);
                     return;
                 };
                 (DeferredInvocation { val operand <- operand, val invocation <- invocation, }) -> {
@@ -2544,8 +2556,12 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                         reject_name(state, at, invalid_module_tree());
                         return;
                     };
-                    resolve_defer(source, nodes, bindings, work, state, at, operand, false);
+                    resolve_defer(source, nodes, bindings, work, state, at, operand, DeferCall);
                     return;
+                };
+                DeferredClauses { val clause_tail <-, } -> {
+                    resolve_defer(source, nodes, bindings, work, state, at, clause_tail, DeferFallback);
+                    return
                 };
                 (Conditional { val condition <- condition, val yes <- consequent, val no <- alternative, }) -> {
                     resolve_conditional(source, nodes, bindings, work, state, at, condition, yes, no);

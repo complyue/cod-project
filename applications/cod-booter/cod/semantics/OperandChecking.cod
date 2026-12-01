@@ -95,7 +95,7 @@ using "./../syntax/ParserStorage.cod" {
     BoundHandleSites, inspect_handle_binding,
     SumArmSites, inspect_sum_arm,
 };
-using "./../syntax/ParserStorage.cod" DeferSyntax { DeferBody };
+using "./../syntax/ParserStorage.cod" DeferSyntax { DeferBody, DeferFallback };
 using "./../syntax/ParserStorage.cod" LogicalSyntax { LogicalNot, LogicalAnd, LogicalOr, InvalidLogical };
 using "./../syntax/ParserStorage.cod" RhsEvaluation { ConditionalRhs, TakesRhs };
 using "./../syntax/ParserStorage.cod" BooleanSyntax { LiteralTrue, LiteralFalse, OtherBooleanSyntax };
@@ -9931,7 +9931,17 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     val registration <- inspect_defer(nodes, revision, used, at, deferred);
     if (registration == InvalidDefer) return invalid_operand_tree();
     if (registration == DeferCall && facts[deferred.invocation].text_intrinsic != 0:UInt8) return unsupported_text_operation();
-    if (registration == DeferCall || registration == DeferBody) { only_void(facts, at); return 0:UInt8; };
+    if (registration == DeferFallback) {
+        if (!first_sequence_entry(nodes, revision, used, deferred.clauses, ClauseSequence, tail) ||
+            inspect_guard_clause(nodes, revision, used, tail, clause) != HandlerClause) return invalid_operand_tree();
+        if (inspect_guard_clause(nodes, revision, used, deferred.clauses, clause) == CleanupClause &&
+            facts[clause.target].kind != void_result() && facts[clause.target].kind != never_result())
+            return wrong_finally_result()
+    };
+    if (registration == DeferCall || registration == DeferBody || registration == DeferFallback) {
+        only_void(facts, at);
+        return 0:UInt8
+    };
     return 0:UInt8;
 }
 
