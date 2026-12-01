@@ -7,6 +7,9 @@
 
 The default seed builds the full booter. Both linked generations check the full source and emit the seed's C provider pair byte for byte. Their self-objects have SHA-256 `cef89439d381c88b7f13fcbbcfa6e449c4f4b07b4651e09ee68d2c30378e0f16`. The object-built compiler also reproduces the grouped-literal and branded-native-catalog artifacts. A fixed workspace field supplies a branded C-record array to an ordinary reader. The reader obtains 61 from the second row and the caller catches the one-past bounds error. A `UInt64` supplied in place of the same branded argument is rejected in all three commands with prior artifacts intact.
 
+<a id="k-booter-branded-fields-20261130"></a>
+**K-BOOTER-BRANDED-FIELDS-20261130.** [Private aggregate fields backed by `UInt8`, `UInt32` or `UInt64`](https://github.com/complyue/cod-project/commit/03b2dabe828761aa59fa051559bcac2b03063b03) retain the declared brand through initialization, field reads and case reception. Linked local and imported product reads and a local sum reception each use the received brand to index its matching table and return 61. Same-width backing and sibling brands reject with prior files intact. The existing C field profile still rejects these fields. The default seed rebuilds the booter, both source commands pass on its full source, and the object-built successor reproduces the fixture objects and provider files byte for byte.
+
 ## 2026-11-30 — Switch bootstrap numeric literals to postfix types
 
 <a id="k-booter-postfix-numeric-20261130"></a>
