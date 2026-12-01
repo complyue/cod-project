@@ -293,7 +293,7 @@ For an empty sequence, visit and drain make zero handoffs. For a three-element i
 
 ## Series as a container abstraction
 
-`Series` is a CoD abstract type in the general container-interface vocabulary. It is not a new builtin collection and does not require every collection to conform. A concrete collection conforms explicitly when its semantics provide a typed logical sequence suitable for `series` operations. The exact method set and any specialized bulk-access operations remain to be designed against real consumers.
+`series` is a CoD abstract type in the general container-interface vocabulary. It is not a new builtin collection and does not require every collection to conform. A concrete collection conforms explicitly when its semantics provide a typed logical sequence suitable for `series` operations. The exact method set and any specialized bulk-access operations remain to be designed against real consumers.
 
 The CoD builtin array remains one-dimensional. CoD collection implementations can conform to `series` where appropriate; `julia.cod` can make its arrays and views conform, including a strided view of a matrix row. Matrix and Tensor remain library-level abstractions supplied by `julia.cod`, not CoD builtin collection types. Tuple is not added to the container inventory by this decision.
 
