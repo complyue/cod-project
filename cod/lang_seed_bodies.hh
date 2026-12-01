@@ -6200,11 +6200,16 @@ class BodyExtraction {
     }
 
     void collect_prepared_deferred_exit(const Expression &site, const CheckedOperation &call) {
-      if (!prepared_deferred_here(call)) return;
+      const bool here = prepared_deferred_here(call);
+      const bool ordinary = tracks_deferred_exit() && call.callee && call.here_arguments.empty();
+      if (!here && !ordinary) return;
+      const auto &invocation = *site.children.front();
       auto entry = replay_paths_;
       auto body_exits = std::exchange(replay_departures_, ReplayDepartures{});
-      if (record_direct_here_completion(call) || record_relay_completion(*site.children.front(), call)) {
-        record_replay_departure({ReplayCompletion::normal}, replay_paths_);
+      if (here ? record_direct_here_completion(call) || record_relay_completion(invocation, call)
+               : record_ordinary_completion(invocation, call)) {
+        if (call.type != Type::never)
+          record_replay_departure({ReplayCompletion::normal}, replay_paths_);
         body_.deferred_completions.emplace(&site, std::move(*replay_departures_));
       }
       replay_departures_ = std::move(body_exits);

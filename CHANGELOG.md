@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01 — Drain checked ordinary deferred calls in the booter
+
+<a id="k-booter-direct-defer-drains-20261201"></a>
+**K-BOOTER-DIRECT-DEFER-DRAINS-20261201.** A selected ordinary local call with a checked body and no declared checked obligation can contribute to its owning fixed drain. The body runs after successful argument preparation and registration, while invocation waits for cleanup. The booter retains the callee's unchecked failure as a queue member and retains an inner aggregate as one member. A catch around registration handles preparation failures. The later invocation follows the owning drain's failure route.
+
+Both compilers use a definite direct registration of a fixed local bottom callable to prove abrupt fallthrough. The seed reuses the exact prepared call's ordinary completion at drain. Linked controls distinguish ordinary completion, failed preparation, an unchecked declared exit, nested ownership and forced refusal of the outer aggregate. An optional bottom registration gives no such proof. A declared checked obligation, even on an empty callee, and an invalid selected callee both reject with prior outputs intact. [D-17 drain and publication](design/ExceptionControl.md#when-a-defer-pass-cannot-publish-its-aggregate)
+
 ## 2026-12-01 — Aggregate fixed deferred failures in the booter
 
 <a id="k-booter-deferred-aggregate-20261201"></a>

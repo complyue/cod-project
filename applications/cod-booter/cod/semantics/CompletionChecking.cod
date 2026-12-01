@@ -16,7 +16,7 @@ using "./../syntax/ParserStorage.cod" BinarySyntax { ArithmeticBinary, Compariso
 using "./../syntax/ParserStorage.cod" ArithmeticOperation { Addition };
 using "./../syntax/ParserStorage.cod" ComparisonRelation { Equal };
 using "./../syntax/ParserStorage.cod" InvocationSyntax { OrdinaryInvocation, EffectfulInvocation };
-using "./../syntax/ParserStorage.cod" DeferSyntax { DeferCall, DeferBody };
+using "./../syntax/ParserStorage.cod" DeferSyntax { NotADefer, DeferCall, DeferBody };
 using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, ExceptionLocal };
 using "./../syntax/ParserStorage.cod" NameSyntax { OrdinaryName };
 using "./../syntax/ParserStorage.cod" CompletionSyntax { ReturnCompletion, BreakCompletion };
@@ -226,6 +226,7 @@ func case_scan_resume() -> UInt8 { return 5:UInt8; }
 # from the original failure event in the delayed operand.
 export func collects_deferred_failure() -> UInt8 { return 6:UInt8 }
 export func publishes_deferred_failures() -> UInt8 { return 7:UInt8 }
+func enters_collecting_deferred_call() -> UInt8 { return 8:UInt8 }
 
 export func uncovered_checked_failure() -> UInt8 { return 1:UInt8; }
 export func uncovered_deferred_failure() -> UInt8 { return 2:UInt8; }
@@ -648,6 +649,45 @@ func record_exit(sites:CompletionSites in X, at:UInt64, event:UInt8, category:UI
     return;
 }
 
+func collecting_scope(nodes:const ExprNodes in N, names:const NameBindings in B, facts:const OperandFacts in F,
+    sites:const CompletionSites in X, at:UInt64, action:UInt64, used:UInt64, revision:UInt64) -> UInt64
+    where {const owner N, const owner B, const owner F, const owner X} {
+    val scope <- names[action].scope;
+    if (scope >= used || names[at].scope != scope || sites[action].supplied_body != no_node() ||
+        facts[scope].kind == owned_region_value()) return no_node();
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    val form <- inspect_callable(nodes, revision, used, scope, callable);
+    if (form == ModuleCallable || form == LexicalCallable || form == CEntry) return scope;
+    return no_node()
+}
+
+func record_collecting_action(sites:CompletionSites in X, action:UInt64, scope:UInt64) -> void where {owner X} {
+    sites[action].event <- collects_deferred_failure();
+    (sites[scope].event <- publishes_deferred_failures()):void
+}
+
+func admit_collecting_call(nodes:const ExprNodes in N, names:const NameBindings in B, facts:const OperandFacts in F,
+    demand:const DeclarationDemands in D, sites:CompletionSites in X, at:UInt64, definition:UInt64,
+    used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B, const owner F, const owner D, owner X} {
+    val action <- if (sites[at].registration != no_node()) { sites[at].registration } else { sites[at].delayed_action };
+    if (action == no_node() || names[definition].object_body_deferred || !needs_body_check(demand, definition))
+        return false;
+    val scope <- collecting_scope(nodes, names, facts, sites, at, action, used, revision);
+    if (scope == no_node()) return false;
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    val form <- inspect_callable(nodes, revision, used, definition, callable);
+    if ((form != ModuleCallable && form != LexicalCallable) || callable.body == no_node()) return false;
+    val declaration <- sites[definition].throws_clause;
+    # On a successful visit the selected body has discharged its checked
+    # obligations. Its declared bound must also admit application at this site.
+    if (declaration != no_node() && (facts[declaration].checked_exception != 0:UInt8 ||
+        (facts[declaration].identity_module == 0:UInt64 && facts[declaration].identity == exception_root_identity())))
+        return false;
+    record_collecting_action(sites, action, scope);
+    sites[at].event <- enters_collecting_deferred_call();
+    return true
+}
+
 # Concrete failures can use this destination directly. A root contract
 # still dispatches by runtime type from guarded_by, preserving catch order.
 func route_exception(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -675,14 +715,9 @@ func route_exception(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (action != no_node()) {
         if (checked != 0:UInt8 || (module == 0:UInt64 && category == exception_root_identity()))
             return uncovered_deferred_failure();
-        val owner_scope <- names[action].scope;
-        ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
-        val form <- inspect_callable(nodes, revision, used, owner_scope, callable);
-        if ((form != ModuleCallable && form != LexicalCallable && form != CEntry) ||
-            scope != owner_scope || sites[action].supplied_body != no_node() ||
-            facts[owner_scope].kind == owned_region_value()) return unproved_deferred_error();
-        sites[action].event <- collects_deferred_failure();
-        sites[owner_scope].event <- publishes_deferred_failures();
+        val owner_scope <- collecting_scope(nodes, names, facts, sites, at, action, used, revision);
+        if (owner_scope == no_node()) return unproved_deferred_error();
+        record_collecting_action(sites, action, owner_scope);
         record_exit(sites, at, event, category, action);
         return 0:UInt8
     };
@@ -1187,7 +1222,8 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     };
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
     val invocation <- inspect_invocation(nodes, revision, used, at, call);
-    if ((invocation == OrdinaryInvocation || invocation == EffectfulInvocation) && facts[at].kind == never_result()) {
+    if ((invocation == OrdinaryInvocation || invocation == EffectfulInvocation) &&
+        sites[at].registration == no_node() && facts[at].kind == never_result()) {
         (sites[at].can_continue <- 0:UInt8):void
     };
     if (invocation == OrdinaryInvocation) {
@@ -1277,6 +1313,9 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
                     index_out_of_bounds_identity(), 0:UInt8, possible_failure());
             return 0:UInt8
         };
+        if (invocation == OrdinaryInvocation &&
+            admit_collecting_call(nodes, names, facts, demand, sites, at, definition, used, revision))
+            return 0:UInt8;
         if (declaration == no_node()) return 0:UInt8;
         return check_call_completion(nodes, names, links, facts, sites, at,
             facts[declaration].identity_module, facts[declaration].identity,
@@ -1483,11 +1522,11 @@ func has_terminal_defer(nodes:const ExprNodes in N, links:const NameWork in L, f
         has_terminal_defer_before(nodes, links, facts, tail, no_node(), revision, used);
 }
 
-# A direct registration dominates fallthrough. For this proof the action
-# itself must have exactly one direct operation with a definite drain exit.
-func has_definite_deferred_arrival(nodes:const ExprNodes in N, links:const NameWork in L,
+# A direct registration dominates fallthrough. Use either a checked bottom
+# call or one direct operation with a definite exit into this drain.
+func has_definite_deferred_arrival(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
     sites:const CompletionSites in X, body:UInt64, revision:UInt64, used:UInt64)
-    -> bool where {const owner N, const owner L, const owner X} {
+    -> bool where {const owner N, const owner L, const owner F, const owner X} {
     ref tail = make UInt64 { no_node() };
     ref item = make UInt64 { no_node() };
     if (is_scope_block(nodes, body) || !block_tail(nodes, revision, used, body, tail) ||
@@ -1496,16 +1535,20 @@ func has_definite_deferred_arrival(nodes:const ExprNodes in N, links:const NameW
     ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
     ref operation = make SequenceEntry { previous <- no_node(); item <- no_node() };
     val action <- no_node();
+    val shape <- NotADefer;
     for (unused in 0:UInt64 .. used) {
         if (item == no_node() || inspect_sequence_entry(nodes, revision, used, item, entry) != BlockSequence)
             return false;
         action <- entry.item;
-        if (sites[action].event == collects_deferred_failure() &&
-            inspect_defer(nodes, revision, used, action, deferred) == DeferBody &&
-            block_tail(nodes, revision, used, deferred.operand, tail) &&
-            inspect_sequence_entry(nodes, revision, used, tail, operation) == BlockSequence &&
-            operation.previous == no_node() && sites[operation.item].event == definite_failure() &&
-            sites[operation.item].destination == action) return true;
+        if (sites[action].event == collects_deferred_failure()) {
+            shape <- inspect_defer(nodes, revision, used, action, deferred);
+            if (shape == DeferCall && sites[deferred.invocation].event == enters_collecting_deferred_call() &&
+                facts[deferred.invocation].kind == never_result()) return true;
+            if (shape == DeferBody && block_tail(nodes, revision, used, deferred.operand, tail) &&
+                inspect_sequence_entry(nodes, revision, used, tail, operation) == BlockSequence &&
+                operation.previous == no_node() && sites[operation.item].event == definite_failure() &&
+                sites[operation.item].destination == action) return true
+        };
         item <- links[item].next
     };
     return false
@@ -1792,7 +1835,7 @@ func collect_failure_edges(nodes:const ExprNodes in N, names:const NameBindings 
                  matching_handler(nodes, links, facts, sites, at, 0:UInt64, category, 0:UInt8, used,
                      revision) == no_node()))) {
                 if (sites[at].registration != no_node() || sites[at].delayed_action != no_node()) {
-                    link_delayed_use(edges, base, definition, at)
+                    if (sites[at].event != enters_collecting_deferred_call()) { link_delayed_use(edges, base, definition, at) }
                 } else {
                     caller <- enclosing_callable(nodes, names, names[at].scope);
                     if (completion_body(nodes, caller, revision, used) != no_node()) {
@@ -2280,7 +2323,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
                     bottom <- bottom_body(nodes, facts, at, tree.revision, tree.used);
                     if (bottom != no_node() && can_continue(sites, bottom) &&
                         (sites[at].event != publishes_deferred_failures() ||
-                            !has_definite_deferred_arrival(nodes, links, sites, bottom, tree.revision, tree.used))) {
+                            !has_definite_deferred_arrival(nodes, links, facts, sites, bottom, tree.revision, tree.used))) {
                         (report.diagnostic <- bottom_may_complete()):void
                     };
                 };
@@ -2335,8 +2378,9 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
             }
         };
         if (!delayed_calls && facts[at].call_definition != no_node() &&
-            recovery_body_available(recovery, at) && invocation_reached(nodes, sites, at, tree.used, tree.revision) &&
-            (sites[at].registration != no_node() || sites[at].delayed_action != no_node())) {
+            sites[at].event != enters_collecting_deferred_call() &&
+            (sites[at].registration != no_node() || sites[at].delayed_action != no_node()) &&
+            recovery_body_available(recovery, at) && invocation_reached(nodes, sites, at, tree.used, tree.revision)) {
             (delayed_calls <- true):void
         }
     };
