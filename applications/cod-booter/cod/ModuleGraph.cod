@@ -688,6 +688,7 @@ data ModuleProgress {
     slots:UInt64,
     variadic_stop:VariadicProfileStop,
     structural_dependency:bool,
+    completion_pending:bool,
 }
 array ModuleProgressRows[UInt64]:ModuleProgress;
 
@@ -1851,7 +1852,10 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                 if (delivered != Complete) return delivered;
                 if (returns.budget_stopped) return DiagnosticsIncomplete;
             };
-            if (returns.outstanding || completion.outstanding) { (run[0:UInt64].outstanding <- true):void };
+            if (returns.outstanding || completion.outstanding) {
+                progress[0:UInt64].completion_pending <- true;
+                (run[0:UInt64].outstanding <- true):void
+            };
             if ((returns.rejected == 0:UInt64 && completion.findings == 0:UInt64 && completion.summary_findings == 0:UInt64
                     && result.stage != 0:UInt8) || operands.diagnostic != 0:UInt8) {
                 delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic,
@@ -2225,6 +2229,9 @@ proc plan_opened_workspace(source:const SourceBytes in S,
 
 symbol @followDependency:proc(UInt64) -> UInt8;
 
+# A private edge result. It blocks selection without consuming a diagnostic slot.
+func dependency_proof_pending() -> UInt8 { return 23:UInt8 }
+
 proc report_dependency_rejection(source:const SourceBytes in S, lines:const SourceLines in S,
     handle diagnostic:DiagnosticDestination in D, code:UInt8, first:UInt64, past:UInt64, finding:UInt64,
     keys:const SourceBytes in G, key_first:UInt64, key_past:UInt64, run:DiagnosticRuns in G)
@@ -2254,6 +2261,7 @@ proc reject_dependency(handle opened:SourceRevision in S, handle diagnostic:Diag
     -> CompilerStatus where {const owner S, owner D, owner G} {
     if (code == package_delivery_failure()) return ScratchFailed;
     if (owns_finding) return if (code == package_issue() && finding != no_node()) { Rejected } else { ScratchFailed };
+    if (code == dependency_proof_pending() && finding == no_node()) return Rejected;
     return with_source(opened) (source, lines) => {
         continue report_dependency_rejection(source, lines, diagnostic, code, first, past,
             finding, keys, key_first, key_past, run)
@@ -2334,7 +2342,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
                 first <- make SourcePosition { line <- 0:UInt64; column <- 0:UInt64; };
                 past <- make SourcePosition { line <- 0:UInt64; column <- 0:UInt64; };
             };
-            structural_dependency <- false
+            structural_dependency <- false; completion_pending <- false
         });
         allocating <- false;
         const val parse_finding <- run[0:UInt64].retained;
@@ -2379,7 +2387,8 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
                         }
                     };
                     if (outcome == ScratchFailed || outcome == DiagnosticsIncomplete) return outcome;
-                    blocked <- edge_finding < run[0:UInt64].retained || run[0:UInt64].retained > report_start;
+                    blocked <- edge_code == dependency_proof_pending() ||
+                        edge_finding < run[0:UInt64].retained || run[0:UInt64].retained > report_start;
                     if (rejected == Complete || (rejected == FormUnsupported && outcome != FormUnsupported)) {
                         failure.rejection <- edge_code;
                         (rejected <- outcome):void
@@ -2603,7 +2612,12 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
                 keys, key_first, key_past, diagnostic_key_used, dependency_target, run)
         };
         if (bound != Complete) {
-            if (run[0:UInt64].retained > binding_finding) { (failure.finding <- binding_finding):void };
+            if (run[0:UInt64].retained > binding_finding) { (failure.finding <- binding_finding):void }
+            else {
+                if (bound == Rejected && progress[0:UInt64].completion_pending) {
+                    (failure.rejection <- dependency_proof_pending()):void
+                }
+            };
             return bound
         };
         return publish_visit(opened, progress, staged, export_names, staged_defaults, staged_interfaces,
@@ -2802,7 +2816,8 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
                 edges[edge].finding <- child_failure.finding;
                 if (compiled == DiagnosticsIncomplete) return dependency_diagnostics_incomplete();
                 if (child_failure.rejection != 6:UInt8 && child_failure.rejection != 9:UInt8 &&
-                    child_failure.rejection != package_issue()) {
+                    child_failure.rejection != package_issue() &&
+                    child_failure.rejection != dependency_proof_pending()) {
                     (child_failure.rejection <- if (compiled == FormUnsupported) { 16:UInt8 } else { 7:UInt8 }):void
                 };
                 if (!mark_failed_visit(visits, child_id, child_failure)) return 8:UInt8;
