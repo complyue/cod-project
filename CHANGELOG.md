@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-01 — Actor completion and module-local startup and shutdown handling
+
+<a id="h-actor-and-module-completion-20261201"></a>
+**H-ACTOR-AND-MODULE-COMPLETION-20261201.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the project user confirmed successful root completion after a successful drain and answered “两点都同意” to two choices: a module’s successful `postpon catch` can establish a failed block’s obligations and continue at the next scheduled block, and only the registering module can handle a failure escaping its shutdown action. [D-32 r14](design/ActorChannels.md#finishing-the-current-actor) specifies ordinary `runtime` procedure `actor_done() -> ⊥`, without an implicit reply. [D-15 r112](design/ModuleWorlds.md#recovering-a-module-initializer) and [D-17 r155](design/ExceptionControl.md#module-level-deferred-actions) supersede the [prior cross-module matching and startup-error exclusion](https://github.com/complyue/cod-project/blob/f4f7ea1c770adc7e08d3dab9e0ea5204e8f6d94d/design/ModuleWorlds.md#cross-module-shutdown-order). Application-wide reverse registration, callable defer semantics, ownership and distinct original/deferred failures are **continued**. Acceptance distinguishes ready and unready fallbacks, cleanup of two interleaved modules and successful completion before the entry body runs. Registry r1447→1448. Design delivery.
+
 ## 2026-12-01 — Source selection and the deployed command environment
 
 <a id="h-hosted-cfe-launch-20261201"></a>
