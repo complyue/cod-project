@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Check imported StringTable operations
+
+<a id="k-booter-string-table-imports-20261201"></a>
+**K-BOOTER-STRING-TABLE-IMPORTS-20261201.** The [source call contract](https://github.com/complyue/cod-project/commit/cfb01dd96c5fb343c2af05c8a50f36a097175a47) describes fixed methods on checked array holders using the existing prepared-formal and entered-call completion facts. Holder formals lend their initialized products, and explicit ref-var formals retain their slot semantics. Importers check the selected nominal result, actual owner, access and required allocation capability against the completed interface. Bounds and regional failures follow the represented callee exits.
+
+Both generations check, generate providers for, and link the unchanged split-module StringTable probe. It returns 42 after growth, a duplicate lookup at the cap and UTF-8 retention. A failed growth returns through the capacity catch with the earlier entry visible. A readonly holder, a wrong brand and an invalid return in the exporter preserve the earlier outputs. The compiler graph still uses its existing separate path and spelling storage.
+
+The default specialized seed builds the full booter. Both generations check the full unchanged compiler closure, match the earlier provider pair and reproduce self-object SHA-256 `b033f8209de9e47cc89708737f5bc25dc0b0671b91a4af02dfd6852f317fe6d8`. Across three serial object-built runs, dense declarations, providers and object emission peak at 72,604/73,412/95,980 KiB. The lexer peaks at 69,620/69,876 KiB in the two source modes.
+
 ## 2026-12-01 — Consume mixed holders and branded literal results from imports
 
 <a id="k-booter-imported-array-holder-20261201"></a>
