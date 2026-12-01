@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01 — Keep bound here capture links stable during layout
+
+<a id="k-booter-stable-here-captures-20261201"></a>
+**K-BOOTER-STABLE-HERE-CAPTURES-20261201.** [Here capture completion](https://github.com/complyue/cod-project/commit/93ec705dbb52740aad77adb464d328748a05dc19) walks the collected occurrence links and records per-use offsets, which occurrences initialize a descriptor word, and the descriptor word count. Lowering keeps their initialization order and uses the completed count to place owner words at both ends of the call.
+
+The specialized seed builds the full booter. Both generations check its complete source, match the previous C provider pair, and reproduce self-object SHA-256 `ad98b26f5f35e5a9e9d1dadfaa83c382dc15118e5b4bf15c2f7dab2a5ceaeba3`. A linked repeated-capture probe emits the same object as the previous compiler and returns 1151144 and 2807204 from separate supplier activations. The unbound capture is rejected at the same site with prior output intact. The native package lookup cases and the dense and lexer memory checks pass.
+
 ## 2026-12-01 — Group package resolution behind its namespace
 
 <a id="k-booter-package-namespace-20261201"></a>
