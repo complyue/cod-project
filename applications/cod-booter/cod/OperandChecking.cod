@@ -96,7 +96,7 @@ using "./ParserStorage.cod" {
 using "./ParserStorage.cod" DeferSyntax { DeferBody };
 using "./ParserStorage.cod" LogicalSyntax { LogicalNot, LogicalAnd, LogicalOr, InvalidLogical };
 using "./ParserStorage.cod" RhsEvaluation { ConditionalRhs, TakesRhs };
-using "./ParserStorage.cod" BooleanSyntax { LiteralTrue, LiteralFalse };
+using "./ParserStorage.cod" BooleanSyntax { LiteralTrue, LiteralFalse, OtherBooleanSyntax };
 using "./ParserStorage.cod" ConstructionSyntax {
     StorageReservation, PositionalConstruction, BracedConstruction, InvalidConstruction
 };
@@ -9836,14 +9836,19 @@ func failed_return_body(nodes:const ExprNodes in N, names:const NameBindings in 
     return scope
 }
 
-# A lone literal return has no other operand or completion check to lose.
-func isolated_return_failure(nodes:const ExprNodes in N, callable:const CallableSites in S,
-    at:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner S} {
+func sole_block_item(nodes:const ExprNodes in N, body:UInt64, used:UInt64, revision:UInt64)
+    -> UInt64 where {const owner N} {
     ref tail = make UInt64 { no_node() };
-    ref item = make SequenceEntry { previous <- no_node(); item <- no_node() };
-    if (!block_tail(nodes, revision, used, callable.body, tail) ||
-        inspect_sequence_entry(nodes, revision, used, tail, item) != BlockSequence ||
-        item.item != at || item.previous != no_node()) return false;
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (is_scope_block(nodes, body) || !block_tail(nodes, revision, used, body, tail) ||
+        inspect_sequence_entry(nodes, revision, used, tail, entry) != BlockSequence ||
+        entry.previous != no_node()) return no_node();
+    return entry.item
+}
+
+# A literal or bare return has no independent operand completion to lose.
+func total_return_operand(nodes:const ExprNodes in N, at:UInt64, used:UInt64, revision:UInt64)
+    -> bool where {const owner N} {
     ref value = make UInt64 { no_node() };
     if (!completion_operand(nodes, revision, used, at, value)) return false;
     if (value == no_node()) return true;
@@ -9856,6 +9861,36 @@ func isolated_return_failure(nodes:const ExprNodes in N, callable:const Callable
         };
         _ -> false
     }
+}
+
+data ReturnArmContinuation { next:UInt64, outstanding:bool, }
+
+# Each arm is one explicit return, with or without a grouping block.
+# Their operand checks share a prepared Boolean guard and the declared result;
+# the conditional's joined result depends on both arms.
+func terminal_return_continuation(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    item:UInt64, at:UInt64, used:UInt64, revision:UInt64, continuation:ReturnArmContinuation in C)
+    -> bool where {const owner N, const owner F, owner C} {
+    ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node() };
+    if (!inspect_conditional(nodes, revision, used, item, branch) ||
+        branch.test >= branch.consequent || branch.consequent >= branch.alternative) return false;
+    val test <- branch.test;
+    if (facts[test].kind != scalar_bool() ||
+        (facts[test].reception != local_place() && facts[test].reception != independent_value()) ||
+        (name_syntax(nodes, used, test) != OrdinaryName &&
+         boolean_literal(nodes, used, test) == OtherBooleanSyntax)) return false;
+    val first <- if (completion_syntax(nodes, branch.consequent) == ReturnCompletion) {
+        branch.consequent
+    } else { sole_block_item(nodes, branch.consequent, used, revision) };
+    val second <- sole_block_item(nodes, branch.alternative, used, revision);
+    if (first >= used || second >= used || test >= first || first > branch.consequent ||
+        branch.consequent >= second || second >= branch.alternative ||
+        (at != first && at != second) || completion_syntax(nodes, first) != ReturnCompletion ||
+        completion_syntax(nodes, second) != ReturnCompletion) return false;
+    continuation.next <- if (at == first) { branch.consequent + 1:UInt64 } else { no_node() };
+    continuation.outstanding <- !total_return_operand(nodes, first, used, revision) ||
+        !total_return_operand(nodes, second, used, revision);
+    return true
 }
 
 # Ordinary nodes are checked in postorder. Once a case subject is ready,
@@ -9874,9 +9909,19 @@ func check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
     val at <- first;
     val diagnostic <- 0:UInt8;
     val enclosing_case <- no_node();
+    val resume <- no_node();
+    val dependent_join <- no_node();
+    val after_join <- no_node();
     val failed_body <- no_node();
+    val item <- no_node();
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    ref continuation = make ReturnArmContinuation { next <- no_node(); outstanding <- false };
     for (unused in first .. past) {
+        if (at == dependent_join) {
+            at <- after_join;
+            dependent_join <- no_node();
+            (enclosing_case <- no_node()):void
+        };
         if (at == past) return true;
         if (!names[at].object_body_deferred && needs_body_check(demand, at)) {
             if (recovery.maximum != 0:UInt64 && recovery.rejected >= recovery.maximum) {
@@ -9902,24 +9947,44 @@ func check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
                     if (failed_body == no_node()) return operand_problem(report, at, diagnostic);
                     facts[at].kind <- rejected_return_result();
                     recovery.rejected <- recovery.rejected + 1:UInt64;
-                    if (!isolated_return_failure(nodes, callable, at, used, revision)) {
-                        (recovery.outstanding <- true):void
+                    resume <- failed_body + 1:UInt64;
+                    if (dependent_join != no_node()) {
+                        # The second arm has finished its independent check.
+                        (dependent_join <- no_node()):void
+                    } else {
+                        item <- sole_block_item(nodes, callable.body, used, revision);
+                        if (item == at) {
+                            if (!total_return_operand(nodes, at, used, revision)) {
+                                (recovery.outstanding <- true):void
+                            }
+                        } else {
+                            if (terminal_return_continuation(nodes, facts, item, at, used, revision, continuation)) {
+                                recovery.outstanding <- recovery.outstanding || continuation.outstanding;
+                                if (continuation.next != no_node()) {
+                                    after_join <- resume;
+                                    dependent_join <- item;
+                                    (resume <- continuation.next):void
+                                }
+                            } else {
+                                (recovery.outstanding <- true):void
+                            }
+                        }
                     }
                 }
             };
-            if (failed_body == no_node()) {
+            if (resume == no_node()) {
                 if (recovery.maximum != 0:UInt64 && demand[at].body) {
                     (recovery.checked_body <- true):void
                 };
                 complete_nominal_scalar_backing(links, interfaces, published, facts, at, used)
             }
         };
-        if (failed_body == no_node()) {
+        if (resume == no_node()) {
             enclosing_case <- facts[at].case_after_subject;
             at <- if (enclosing_case != no_node() && enclosing_case < past) { enclosing_case } else { at + 1:UInt64 }
         } else {
-            at <- failed_body + 1:UInt64;
-            failed_body <- no_node();
+            at <- resume;
+            resume <- no_node();
             (enclosing_case <- no_node()):void
         }
     };
