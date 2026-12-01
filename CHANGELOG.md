@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Visit queued failures in bodyless deferred catches
+
+<a id="k-booter-bodyless-defer-20261201"></a>
+**K-BOOTER-BODYLESS-DEFER-20261201.** [The booter](https://github.com/complyue/cod-project/commit/2ec5bc158a99f496a060e9d111c66d04c050f32e) supports bodyless catches for fixed local registrations and unchecked arrivals in ordinary callables. Each visit processes its incoming FIFO once and leaves nonmatches ahead of handler outputs. A matched occurrence transfers custody to its catch. A forwarded or replacement failure can reuse its queue record. Finally runs once, including on empty input. The active return or body exception remains separate from the queue. [D-17 defer dispatch](design/ExceptionControl.md#exceptions-between-deferred-actions)
+
+The linked controls cover selective forwarding and a fresh append after consuming an earlier record, successive return replacements, empty visits, and exact disposal on aggregate refusal. A receiver's cleanup return preserves a suspended supplier return. Fatal arithmetic still drains and bypasses ordinary catches. Inputs with an unresolved checked deferred arrival or a bottom proof invalidated by a possible consuming handler reject with prior files intact.
+
+The specialized seed builds the full booter. Both booter generations check the complete source, match the previous C provider pair, and reproduce self-object SHA-256 `36065ae7999d6b0bd2e176f14ddef7b4a8abe427a235839ad26ac0a63bec69be`. Dense providers peak at 73,076 KiB and the dense object at 95,720 KiB, within the existing budgets. The Lexer and prior direct-registration controls also pass.
+
 ## 2026-12-01 — Prove bottom drains across conditional branches
 
 <a id="k-booter-branch-bottom-drains-20261201"></a>
