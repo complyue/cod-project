@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-01 — Graph backing failure and visit publication
+
+<a id="k-graph-backing-and-visit-publication-20261201"></a>
+**K-GRAPH-BACKING-AND-VISIT-PUBLICATION-20261201.** The [PR #105 review](https://github.com/complyue/cod-project/pull/105) continues [module graph r103](https://github.com/complyue/cod-project/blob/cd26cf043e7017293245d8ee27abefa2d6ff6938/applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options) at r104 under P-680/P-681. The graph provider applies the existing [allocation failure categories](design/ExceptionControl.md#selected-direction) at acquisition and later placement. A failed in-budget activation preserves a live owner’s used offset. A failed initial root activation releases the newly acquired owner before propagation. A visit miss publishes its new canonical path and visit association after preparation succeeds. Registry r1439→1440. [Capacity and failure](applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options) · [Visit publication](applications/cod-booter/docs/ModuleGraph.md#module-index-and-visit-policy)
+
+## 2026-12-01 — Graph spellings and formatter source revisions
+
+<a id="h-graph-strings-and-formatter-source-20261201"></a>
+**H-GRAPH-STRINGS-AND-FORMATTER-SOURCE-20261201.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) the project user approved one graph-owned StringTable, retained quoted spellings, graph-local string and visit IDs, transient native path loans and direct unit-name borrowing. They specified that the future formatter emits canonical source from the parse result and “必然需要保留原始用户源码文本”, with parser alignment where practical and formatter support outside the booter. [Module graph r102→103](applications/cod-booter/docs/ModuleGraph.md#graph-owned-tables-and-retained-spellings) and [idiomatics r9→10](docs/IdiomaticsGuideline.md#canonical-code-style) cover the two lifetimes. Registry r1438→1439 continues P-680/P-681 and P-696/P-697/P-723. The [previous graph contract](https://github.com/complyue/cod-project/blob/ecf1fbf43fa1e299a985b7f58d07746a52be8ea7/applications/cod-booter/docs/ModuleGraph.md#module-index-and-visit-policy) used path handles and lexical backing slots. Acceptance includes canonical visit reuse, exact quoted bytes after source close, and formatting from the matching source after an edit.
+
+## 2026-12-01 — Booter graph and StringTable limits
+
+<a id="h-booter-graph-capacity-20261201"></a>
+**H-BOOTER-GRAPH-CAPACITY-20261201.** Following the [booter storage discussion](codex://threads/01a230b4-4e22-71e1-9539-789e8713fb8b), the project user chose `--graph-capacity N` and `--string-table-cap N` in the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), requested case-insensitive scaled integers and hard limits, and delegated suffix selection and provisional defaults for later tuning. [Module graph r101→102](applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options) follows the user’s clarification “字节单位用 G，个数单位用 B，说成 T了”. Graph bytes use binary K/M/G and entry counts use decimal K/M/B. The initial settings are 2 GiB and 1,000,000 entries. The user also directed “Reuse机制推后让 generic vector 去蹚路吧。” [Roadmap r59→60](applications/cod-booter/README.md#design-authority) assigns the first general Reuse workload accordingly. Registry r1437→1438 continues P-680/P-681 and P-643 for checked publication and typed backing. The [prior graph](https://github.com/complyue/cod-project/blob/0fa0633bbd66f00d5e2779c8f3315e1b473a33c1/applications/cod-booter/src/ObjectCompiler.cod) uses fixed per-command byte capacities. These are planned CLI changes.
+
+## 2026-12-01 — UTF-8 precondition for OS paths
+
+<a id="h-os-path-utf8-20261201"></a>
+**H-OS-PATH-UTF8-20261201.** In the [booter storage discussion](codex://threads/01a230b4-4e22-71e1-9539-789e8713fb8b), the project user specified “非utf-8认为是用户os运行环境配置失责造成的UB” and explicitly applied that rule to provider directories. [UTF-8 text r6→7](design/Utf8Strings.md#operating-system-paths) and [module graph r100→101](applications/cod-booter/docs/ModuleGraph.md#generating-and-publishing-the-provider-pair) supersede the [previous package, generated-name and provider output path cases](https://github.com/complyue/cod-project/blob/0fa0633bbd66f00d5e2779c8f3315e1b473a33c1/applications/cod-booter/docs/ModuleGraph.md). Acceptance now exercises exact non-ASCII UTF-8 spellings. Registry r1436→1437 continues P-674/P-675 and P-680/P-681 for text, owner, identity and publication. Memory backing, interning and ABI changes are separate decisions.
+
 ## 2026-12-01 — Evaluate Conda-forge for CoD release dependencies
 
 <a id="h-codup-conda-forge-20261201"></a>
