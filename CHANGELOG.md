@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-30 — Cut over the booter and bundled libraries to namespaces
+
+<a id="k-booter-namespace-cutover-20261130"></a>
+**K-BOOTER-NAMESPACE-CUTOVER-20261130.** The [coordinated layout and loader migration](https://github.com/complyue/cod-project/commit/566a567398a0d3fd9373e0eba5f6a3e3c5bb679b) moves the entry to `applications/cod-booter/cod/__main__.cod`, groups the provider sources, and moves string, ASCII and Deque to `__modu__.cod`. Both frontends accept extensionless namespace operands and explicit ordinary `.cod` operands. The standalone build, library packaging and current examples use these paths under the [existing namespace contract](design/NamespaceModules.md#booter-cutover).
+
+The [booter's checked module visits](https://github.com/complyue/cod-project/commit/c35df6c195d75d276b6accadc56a4721616880aa) publish public and private ranges together. A named relative selection from a parent `__modu__.cod` can reach the canonical descendant's own private binding on a public miss. Bulk and default selections remain public. Both linked booter generations verify a public-first visit, public precedence, private aliases and types, and two nested carriers. Rejected unrelated, escaping, logical and stale private selections preserve the previous object and provider pair.
+
+The default seed builds the migrated booter. Both linked generations check the entire source closure with `--check-declarations` and `--emit-c-provider`. The provider pair matches the seed and the pre-move baseline byte for byte. Both full self-objects have SHA-256 `a4c3e764972c78c76ed02c880616eca91d3673d72e6a68ba12637e19235cbd42`.
+
 ## 2026-11-30 — Brand published booter interface rows
 
 <a id="k-booter-interface-row-20261130"></a>
