@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30 — Complete scoped writer contracts before checking entries
+
+<a id="k-booter-scoped-writer-closure-20261130"></a>
+**K-BOOTER-SCOPED-WRITER-CLOSURE-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/949a8348f88cbb7bcf929fe393c914e12771e5d7) binds imported writer requirements and installation facts once, completes residual requirements over frozen reverse edges, and checks the resulting obligations at closed uses. Availability follows the visible family and concrete receiver requirements follow the selected method. Both source commands accept the recursive helper, the failed pre-entry operand and the two-symbol family with both symbols supplied. The unsupplied second call and the unselected overload's missing symbol retain their diagnostic sites and prior provider pair. The renamed ProviderViews client links and produces the expected eight-byte scalar spelling. The guarded writer's two destinations produce 70 and 82, and a missing writer preserves the prior object. The default seed rebuilds the full booter, which checks its full source and generates the identical C provider pair. The first and second normal self-compiled objects have SHA-256 `99e3d60a68ff103cd7c4336f0449a3b28f2592cdfa43b54a01e6e5e4e70d6d9b`. [Checking and linking](applications/cod-booter/docs/ModuleGraph.md#linking-fixed-scoped-writer-calls)
+
 ## 2026-11-30 — Verify the booter's full second-generation build
 
 <a id="k-booter-second-generation-20261130"></a>
