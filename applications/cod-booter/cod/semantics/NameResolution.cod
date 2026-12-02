@@ -5385,19 +5385,19 @@ func private_extent_formal(nodes:const ExprNodes in N, work:const NameWork in W,
     val method <- definition;
     val parameter <- no_node();
     for (unused in 0:UInt64 .. used) {
-        if (method == no_node()) return no_node();
-        if (inspect_callable(nodes, revision, used, method, callable) == ModuleCallable &&
-            signature_formals(nodes, revision, used, callable.signature, first)) {
-            parameter <- first;
-            for (item in 0:UInt64 .. used) {
-                if (parameter == no_node()) { break };
-                if (inspect_formal(nodes, revision, used, parameter, syntax) == OrdinaryFormal &&
-                    syntax.mode == PointerFormal && formal_raw_target(nodes, revision, used, parameter))
-                    return parameter;
-                (parameter <- work[parameter].next):void
-            }
-        };
-        (method <- work[method].next_method):void
+        if (parameter != no_node()) {
+            if (inspect_formal(nodes, revision, used, parameter, syntax) == OrdinaryFormal &&
+                syntax.mode == PointerFormal && formal_raw_target(nodes, revision, used, parameter))
+                return parameter;
+            (parameter <- work[parameter].next):void
+        } else {
+            if (method == no_node()) return no_node();
+            if (inspect_callable(nodes, revision, used, method, callable) == ModuleCallable &&
+                signature_formals(nodes, revision, used, callable.signature, first)) {
+                (parameter <- first):void
+            };
+            (method <- work[method].next_method):void
+        }
     };
     return no_node()
 }
