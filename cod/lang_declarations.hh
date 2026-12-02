@@ -483,6 +483,7 @@ class ModuleBinder {
   bool indexed_product(const Type &type, const Location &at) const {
     if (type.kind != Type::product) return false;
     const auto &schema = product_schema(type, at);
+    if (schema.owner_root_schema) return false;
     // These initialized fields can change bits without changing reference or predicate facts.
     return std::ranges::all_of(schema.fields, [](const auto &field) {
       return field.storage == PlaceKind::value && numeric(field.type) && !branded(field.type);
@@ -1263,6 +1264,12 @@ class ModuleBinder {
 
   bool bind_product_template(ProductTemplate &recipe, CompilationDiagnostics *diagnostics) const {
     const auto &definition = *recipe.source;
+    if (const auto &owner = definition.placement_owner) {
+      const auto required = resolve_type(*owner->root);
+      if (required.kind != Type::region_schema)
+        fail(owner->at, "an owner root requirement needs a named structural region schema");
+      recipe.owner_root_schema = required.identity;
+    }
     std::set<std::string> names;
     std::vector<CheckedSchema::Field> fields;
     bool valid = true;
@@ -1330,6 +1337,9 @@ class ModuleBinder {
     const auto first_array = program_.arrays.size();
     const auto first_sum = program_.sums.size();
     for (const auto &form : source.forms()) {
+      if (form->placement_owner && (form->kind != Form::Kind::data || form->type_parameters.empty() ||
+                                   form->c_data || form->parent_type))
+        implementation_gap(form->placement_owner->at, "structural owner requirements outside ordinary generic products");
       if (form->kind == Form::Kind::sum_data) {
         register_sum_type(*form);
         continue;
@@ -1865,8 +1875,16 @@ class ModuleBinder {
           implementation_gap(form->at, "eager operator method arity");
       }
       std::set<std::string> owners;
+      const OwnerParameter *structural_owner = nullptr;
       for (const auto &owner : form->owner_parameters) {
-        if (owner.root || owner.explicit_parameter) implementation_gap(owner.at, "region-specific owner parameters");
+        if (owner.structural_root) {
+          if (structural_owner || form->c_linkage || form->symbolic || !operation.empty() || here || constructor ||
+              !form->type_parameters.empty() || !form->body || form->implicit_scope || form->supplied_scope)
+            implementation_gap(owner.at, "a structural owner outside a fixed ordinary callable");
+          structural_owner = &owner;
+        } else if (owner.root || owner.explicit_parameter) {
+          implementation_gap(owner.at, "region-specific owner parameters");
+        }
         owners.insert(owner.name);
       }
       if (!form->result_owner.empty() && !owners.contains(form->result_owner)) fail(form->at, "unknown result owner '" + form->result_owner + "'");
@@ -2073,6 +2091,31 @@ class ModuleBinder {
              (inline_aggregate_type(input) && program_.bits_payload(input)));
         if (!aggregate_value) signature_type(prepared, input, parameter.at, false, mode != ArgumentMode::value);
       }
+      if (structural_owner) {
+        if (prepared.result.borrowed()) implementation_gap(structural_owner->at, "a borrowed structural-owner result");
+        const auto required = resolve_signature(*structural_owner->root, structural_owner->at);
+        if (required.kind != Type::region_schema)
+          fail(structural_owner->at, "a structural receiving owner needs a named region schema");
+        const auto inputs = prepared.input_parameters();
+        std::optional<size_t> receiver;
+        size_t matches = 0;
+        for (size_t i = 0; i < inputs.size(); ++i) {
+          if (inputs[i].owner != structural_owner->name) continue;
+          const auto &type = prepared.parameters[i];
+          if (type.kind != Type::product) continue;
+          const auto &schema = program_.schemas.at(type.identity);
+          if (!schema.owner_root_schema) continue;
+          if (*schema.owner_root_schema != required.identity)
+            fail(inputs[i].at, "the input's instance root requirement must match its structural receiving owner");
+          if (argument_mode(inputs[i]) != ArgumentMode::borrowed_ref || inputs[i].selects_caller_place())
+            implementation_gap(inputs[i].at, "a structural receiver outside an ordinary non-null reference input");
+          ++matches;
+          receiver = i;
+        }
+        if (!matches) fail(structural_owner->at, "a structural receiving owner needs an instance-bound input");
+        const auto role = static_cast<size_t>(structural_owner - form->owner_parameters.data());
+        prepared.structural_owner = CheckedMethod::StructuralOwner{role, required.identity, matches == 1 ? receiver : std::nullopt};
+      }
       if (operation == "<-") {
         const auto inputs = prepared.input_parameters();
         if (prepared.parameters.size() != 2 || !form->result_type || *form->result_type != Type::void_type ||
@@ -2097,6 +2140,8 @@ class ModuleBinder {
       const auto nominal = module_names().types.find(form->name);
       if (nominal != module_names().types.end() && nominal->second.kind == Type::product_template) {
         auto &product = program_.product_templates.at(nominal->second.identity);
+        if (product.owner_root_schema)
+          implementation_gap(form->at, "a generic constructor for a product with an instance-bound root");
         if (product.initializer) fail(form->at, "duplicate generic product initializer");
         if (product.module != module_ || !form->body || form->exporting ||
             form->c_linkage || form->symbolic || form->operation ||
