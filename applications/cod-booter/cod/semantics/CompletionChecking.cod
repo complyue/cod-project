@@ -92,6 +92,7 @@ using "./OperandChecking.cod" {
     OperandFacts, ScopedTextOutcomes, source_handle_loan, nullable_ptr, borrowed_ref, never_result, void_result, scalar_u64, scalar_u8, declared_scalar, has_value_tail, allocated_source_array,
     unreachable_case_item, misses_case_arm, has_terminal_defer_before, present_target, absent_target, selected_target_presence,
     owned_region_value, owning_exception, scalar_kind, independent_value, function_value_result, ordinary_argument_value, prepared_product_argument,
+    OmittedVoidNeeds,
 };
 using "./../graph/ModuleExports.cod" {
     exception_root_identity, null_pointer_identity, missing_return_identity, unexpected_case_identity, unhandled_defer_identity,
@@ -1229,6 +1230,25 @@ func ready_repeated_defer(nodes:const ExprNodes in N, names:const NameBindings i
 
 export func can_continue(sites:const CompletionSites in X, child:UInt64) -> bool where {const owner X} {
     return child == no_node() || sites[child].can_continue != 0:UInt8;
+}
+
+# The operand receipt establishes an unconditional prefix and a
+# particular false arm that needs no other operation or cleanup. The
+# completed rows establish which return and registered body own that path.
+export func unproved_omitted_void_head(pending:const OmittedVoidNeeds in P, sites:const CompletionSites in X,
+    demand:const DeclarationDemands in D) -> UInt64 where {const owner P, const owner X, const owner D} {
+    for (at in 0:UInt64 .. pending.size) {
+        if (pending[at].definition != no_node() &&
+            (pending[at].normal_test == no_node() || !needs_body_check(demand, pending[at].normal_test) ||
+            sites[pending[at].outer_return].event != callable_return() || sites[pending[at].outer_return].destination != pending[at].definition ||
+            sites[pending[at].child_return].event != callable_return() || sites[pending[at].child_return].destination != pending[at].child ||
+            sites[pending[at].child].last_defer != pending[at].action || sites[pending[at].action].previous_defer != no_node() ||
+            !can_continue(sites, pending[at].action) || sites[pending[at].action_body].delayed_action != pending[at].action ||
+            !can_continue(sites, pending[at].action_body) || !can_continue(sites, pending[at].normal_test))) {
+            return pending[at].head
+        }
+    };
+    return no_node()
 }
 
 func completion_body(nodes:const ExprNodes in N, definition:UInt64, revision:UInt64, used:UInt64)

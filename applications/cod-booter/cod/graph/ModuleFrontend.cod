@@ -79,7 +79,7 @@ using "./ModuleExportStorage.cod" {
 using "./../semantics/ExceptionPayload.cod" { CaughtFieldUses, CaughtFieldUse { NoCaughtField } };
 using "./../semantics/ExceptionConstructionFacts.cod" ExceptionConstructionFacts;
 using "./../semantics/OperandChecking.cod" {
-    OperandFacts, ScopedTextOutcomes, CallOwners, OperandCheckResult, ReturnRecovery,
+    OperandFacts, ScopedTextOutcomes, CallOwners, OperandCheckResult, ReturnRecovery, OmittedVoidNeeds,
     unsupported_case_subject, unsupported_case_pattern, unsupported_product_layout, unsupported_text_operation,
     unsupported_transfer_signature, unproved_transfer_owner, unsupported_imported_call,
 };
@@ -716,9 +716,10 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
                                    entries:const GenericMethodEntries in G, method_count:UInt64,
                                    ref var bodies:GenericObjectBodies in P, ref var operations:GenericBodyOperations in P,
                                    counts:GenericObjectCounts in P, method_base:UInt64,
+                                   ref var omitted_void:OmittedVoidNeeds in U,
                                    result:ModuleBindingResult in R) -> bool
     where {const owner S, const owner N, const owner X, const owner Y, const owner W, const owner I,
-           owner F, owner O, const owner H, const owner M, const owner G, owner P, owner R} {
+           owner F, owner O, const owner H, const owner M, const owner G, owner P, owner U, owner R} {
     val declaration <- first_extended_declaration(nodes, work, result.frontend.tree, true);
     if (declaration != no_node()) {
         binding_diagnostic(nodes, result, module_binding_failed(), unsupported_module_declaration(), declaration);
@@ -739,7 +740,7 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
     if (!check_module_operands(source, nodes, result.frontend.tree, bindings, work, selected, module,
         facts, interfaces, interface_count, spellings, spelling_used, owners, fields, views,
         members.products, members.arguments, members.fields, cases, executable,
-        entries, method_count, bodies, operations, counts, method_base, operands, recovery)) {
+        entries, method_count, bodies, operations, counts, method_base, omitted_void, operands, recovery)) {
         binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node);
         return false;
     } else {};
