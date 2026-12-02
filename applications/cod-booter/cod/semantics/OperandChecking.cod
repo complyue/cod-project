@@ -8745,6 +8745,11 @@ func check_group(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
         return 0:UInt8
     };
     if (kind == product_kind()) return unsupported_product_layout();
+    if (kind == source_product_loan() && facts[inner].reception == borrowed_ref() &&
+        facts[at].discarded_result == explicit_discard()) {
+        only_void(facts, at);
+        return 0:UInt8
+    };
     if (kind == void_result() || kind == never_result() || kind == exception_type() || immutable_text_kind(kind) ||
         kind == null_literal() || kind == fitted_extent() || kind == fit_residual() ||
         (kind == source_array_loan() && facts[inner].reception == borrowed_ref()) ||
