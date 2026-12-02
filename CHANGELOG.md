@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Check required regional record references in closed products
+
+<a id="k-booter-closed-product-record-fields-20261202"></a>
+**K-BOOTER-CLOSED-PRODUCT-RECORD-FIELDS-20261202.** The completed generic product can carry required regional record references to a local declaration or a sealed imported nominal type. The actual `Offers` and `SavedExtent` fields link with the same owner, access and initializer order as the seed. A fixed reference permits writes through its writable target. A same-owner rebind preserves an already borrowed old target. Wrong owners and nominal types, readonly or fixed destinations and unsupported value layout preserve existing outputs. Both generations reproduce the full self-object and C providers and meet the existing Dense512 budgets. [Regional ownership](design/RegionalOwnership.md#construction-and-conversion-review) · [Source](https://github.com/complyue/cod-project/commit/450daea5d0e95334c0974735035209f155abc46d)
+
 ## 2026-12-02 — Resume fixed lexical module startup after recovery
 
 <a id="k-booter-lexical-startup-recovery-20261202"></a>
