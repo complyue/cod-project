@@ -219,6 +219,7 @@ export data CompletionRecoverySite {
 export array CompletionRecoverySites[UInt64]:CompletionRecoverySite;
 
 export data CompletionRecovery {
+    entry:bool,
     remaining:UInt64,
     findings:UInt64,
     summary_findings:UInt64,
@@ -3230,7 +3231,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
         if (!prepare_completion_context(nodes, tree, names, links, facts, views, demand, constructions,
             sites, prefixes, recovery, report)) return false;
         ref tail = make UInt64 { no_node() };
-        if (module_postpon_tail(nodes, tree.revision, tree.used, tree.root, tail) && tail != no_node() &&
+        if (state.entry && module_postpon_tail(nodes, tree.revision, tree.used, tree.root, tail) && tail != no_node() &&
             module_tail(nodes, tree.revision, tree.used, tree.root, tail) && tail != no_node()) {
             (state.root_postpon_first <- tail + 1:UInt64):void
         }

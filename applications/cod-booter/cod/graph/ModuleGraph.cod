@@ -48,7 +48,8 @@ using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     AbstractTypeDeclaration, GenericProductDeclaration, GenericArrayDeclaration, LocalPublication,
     NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration, HandleTypeDeclaration, NamedRegion
 };
-using "./../syntax/ParserStorage.cod" AstSlot { Vacant };
+using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
+using "./../syntax/ParserStorage.cod" ExprPayload { BindSymbolEffect, InstallSymbolEffect, ScopedProcedureDefinition };
 using "./../syntax/ParserStorage.cod" { name_syntax, NameSyntax { SymbolicName } };
 using "./../syntax/ParserStorage.cod" { NamedThrowSites, inspect_named_throw, first_named_throw };
 using "./../syntax" { ScanResult, ParseResult, FrontendResult, node_storage_exhausted, read_module };
@@ -160,7 +161,7 @@ using "./../semantics/ExceptionConstructionFacts.cod" { ExceptionConstructionFac
 using "./../semantics/ExceptionConstruction.cod" { ExceptionConstructionResult, check_exception_construction };
 using "./ModuleCompiler.cod" write_bound_commands;
 using "./../object/NativeCommands.cod" {
-    NativeCommand, NativeCommands, NativePlan, NativeUnitRow, NativeUnitRows,
+    NativeCommand, NativeCommands, NativePlan, NativeUnitRow, NativeUnitRows, NativeInitializers,
     NativeLiteralRange, NativeLiteralRanges, text_literal, exception_name, has_native_adapter_name,
 };
 using "./../StringTable.cod" { StringTable, StringSpan, intern_string, string_span, no_string };
@@ -197,10 +198,12 @@ export data ObjectPublications {
     ref units:NativeUnitRows,
     ref literals:NativeLiteralRanges,
     ref methods:GenericMethodEntries,
+    ref initializers:NativeInitializers,
     command_used:UInt64,
     unit_used:UInt64,
     literal_used:UInt64,
     function_used:UInt64,
+    initializer_used:UInt64,
     method_used:UInt64,
 }
 
@@ -393,6 +396,15 @@ proc reserve_units(objects:ObjectPublications in G, required:UInt64) -> void whe
     }) in G;
     for (i in 0:UInt64 .. objects.unit_used) { next[i] <- rows[i]; };
     objects.units = next
+}
+
+proc reserve_initializers(objects:ObjectPublications in G, required:UInt64) -> void where {owner G} {
+    const ref rows = objects.initializers;
+    val capacity <- rows.size;
+    if (required <= capacity) return;
+    ref next = make NativeInitializers(growth_capacity(capacity, required), no_node()) in G;
+    for (i in 0:UInt64 .. objects.initializer_used) { next[i] <- rows[i]; };
+    objects.initializers = next
 }
 
 proc reserve_literals(objects:ObjectPublications in G, required:UInt64) -> void where {owner G} {
@@ -737,6 +749,7 @@ data ModuleProgress {
     entry:UInt8,
     function_base:UInt64,
     functions:UInt64,
+    initializer:UInt64,
     command_count:UInt64,
     exception_names:UInt64,
     primitive_namespace:bool,
@@ -968,10 +981,32 @@ func finish_graph_omitted_void(nodes:const ExprNodes in N, pending:const Omitted
     return true
 }
 
+# Object startup can close this activation at the end of its suffix only
+# when it has no application-lifetime registration, storage or installation.
+func retained_initializer_site(nodes:const ExprNodes in N, names:const NameBindings in B,
+    facts:const OperandFacts in F, sites:const CompletionSites in C, root:UInt64) -> UInt64
+    where {const owner N, const owner B, const owner F, const owner C} {
+    if (sites[root].last_defer != no_node()) return sites[root].last_defer;
+    for (at in 0:UInt64 .. root) {
+        if (facts[at].allocation_owner == root) return at;
+        if (names[at].scope == root && (case nodes[at:AstRow] of {
+            Occupied { val syntax <- node, } -> case syntax.payload of {
+                BindSymbolEffect -> true;
+                InstallSymbolEffect -> true;
+                ScopedProcedureDefinition -> true;
+                _ -> false
+            };
+            _ -> false
+        })) return at
+    };
+    return no_node()
+}
+
 proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines in S,
                         handle diagnostic:DiagnosticDestination in D, nodes:const ExprNodes in W,
                         selected:const SelectedExports in W, names:const NameBindings in W, work:NameWork in W,
                         interfaces:const ModuleInterfaces in G, interface_count:UInt64,
+                        initializers:const NativeInitializers in G, initializer_used:UInt64,
                         spellings:const SourceBytes in G, spelling_used:UInt64,
                         progress:ModuleProgressRows in W, facts:OperandFacts in W,
                             owners:CallOwners in W,
@@ -995,16 +1030,14 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
             result.frontend.tree.root, suffix)) return Rejected;
         (initializer <- suffix):void
     };
-    if (progress[0:UInt64].entry == 0:UInt8) {
-        if (initializer != no_node()) {
-            delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(), 111:UInt8,
-                             syntax_first(nodes, result.frontend.tree.used, initializer), syntax_past(nodes, result.frontend.tree.used, initializer), no_node(), keys, key_first, key_past, run);
-            if (delivered != Complete) return delivered;
-            return FormUnsupported;
-        };
-    };
-    val program <- progress[0:UInt64].entry != 0:UInt8 &&
+    val program <- result.entry &&
         (initializer != no_node() || !has_native_entry(local_types, type_prefix));
+    val startup <- !result.entry && initializer != no_node();
+    if (result.entry && !program && initializer_used != 0:UInt64) {
+        delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(), 209:UInt8,
+            0:UInt64, 0:UInt64, no_node(), keys, key_first, key_past, run);
+        return if (delivered != Complete) { delivered } else { FormUnsupported }
+    };
     ref plan = make NativePlan {
         here_outcomes <- false; exception_names <- 0:UInt64;
         used <- 0:UInt64; functions <- 0:UInt64; function_base <- 0:UInt64; labels <- 0:UInt64; slots <- 0:UInt64; diagnostic <- 0:UInt8; node <- no_node();
@@ -1052,6 +1085,14 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         };
         if (checked && routines.size != 0:UInt64) { publish_object_call_exits(nodes, names, exits, routines, used, revision) }
     };
+    if (checked && startup) {
+        val retained <- retained_initializer_site(nodes, names, facts, sites, result.frontend.tree.root);
+        if (retained != no_node()) {
+            delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(), 208:UInt8,
+                syntax_first(nodes, used, retained), syntax_past(nodes, used, retained), no_node(), keys, key_first, key_past, run);
+            return if (delivered != Complete) { delivered } else { FormUnsupported }
+        }
+    };
     val storage <- if (checked) {
         first_c_storage_operation(views, facts, result.frontend.tree.used)
     } else { no_node() };
@@ -1075,7 +1116,8 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         constructions, fields, commands, ordinary_capacity, views, cases, aggregate, local_types, type_prefix,
         target, storage, progress[0:UInt64].identity, generic_bodies, generic_operations,
         generic_counts.count, generic_counts.used, generic_units, plan, result,
-        progress[0:UInt64].function_base, program)) {
+        progress[0:UInt64].function_base, program, startup, initializers,
+        if (program) { initializer_used } else { 0:UInt64 })) {
         if (result.stage != 0:UInt8) {
             delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic, result.frontend.diagnostic_first,
                              result.frontend.diagnostic_past, result.related_first, keys, key_first, key_past, run);
@@ -1097,6 +1139,9 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
     progress[0:UInt64].command_count <- plan.used;
     progress[0:UInt64].exception_names <- plan.exception_names;
     progress[0:UInt64].functions <- plan.functions;
+    if (startup) {
+        (progress[0:UInt64].initializer <- progress[0:UInt64].function_base + result.frontend.tree.root):void
+    };
     progress[0:UInt64].labels <- plan.labels;
     progress[0:UInt64].slots <- plan.slots;
     return Complete;
@@ -1665,6 +1710,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                        catalog_spellings:const SourceBytes in B, catalog_exports:const ModuleExports in B,
                        spellings:const SourceBytes in G, published:const ModuleExports in G, spelling_size:UInt64, export_count:UInt64,
                        visits:const Visits in G, visit_count:UInt64, units:const NativeUnitRows in G,
+                       initializers:const NativeInitializers in G, initializer_used:UInt64,
                        published_defaults:const DefaultExportRefs in G, published_default_count:UInt64,
                        published_interfaces:const ModuleInterfaces in G, interface_count:UInt64,
                        keys:const SourceBytes in G, const val key_first:UInt64,
@@ -1696,6 +1742,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             diagnostic_first <- no_node(); diagnostic_past <- no_node();
         };
         stage <- 0:UInt8; diagnostic <- 0:UInt8; related_first <- no_node(); symbol_binder <- no_node(); first_scoped <- no_node();
+        entry <- progress[0:UInt64].entry != 0:UInt8;
         requires_operand_checks <- false; has_deferred_catch <- false; has_source_bodies <- false;
         has_closed_application <- false; source_interface_rows <- no_node();
     };
@@ -1972,6 +2019,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             body <- no_node(); unavailable <- false; diagnostic <- 0:UInt8; construction <- false; deferred_checks <- false
         });
         ref completion = make CompletionRecovery {
+            entry <- result.entry;
             remaining <- if (native) { 0:UInt64 } else { maximum }; findings <- 0:UInt64; summary_findings <- 0:UInt64;
             outstanding <- false;
             resume_after <- no_node(); slot_bodies <- false; builder_append <- false; deferred_aggregates <- false;
@@ -2028,7 +2076,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     if (native) {
         val checked_unit <- compile_graph_unit(source, lines, diagnostic, nodes, selected, names,
-            work, published_interfaces, interface_count, spellings, spelling_size,
+            work, published_interfaces, interface_count, initializers, initializer_used, spellings, spelling_size,
             progress, facts, owners, sites, commands, ordinary_capacity,
             views, routines, text, ambient_handles, cases, aggregate_facts,
             constructions, fields, staged_interfaces, native_prefix, members, entries, method_count,
@@ -2316,10 +2364,15 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     val function_past <- add_span(progress[0:UInt64].function_base, 0:UInt64, progress[0:UInt64].functions, no_node());
     val next_function <- add_span(function_past, 0:UInt64, generic_count, no_node());
     val next_method <- add_span(objects.method_used, 0:UInt64, generic_count, no_node());
+    val initializer <- progress[0:UInt64].initializer;
+    val next_initializer <- if (initializer == no_node()) { (objects.initializer_used) }
+        else { add_span(objects.initializer_used, 0:UInt64, 1:UInt64, no_node()) };
     if (export_past > named_past || named_past == no_node() || default_past == no_node() ||
         interface_past == no_node() ||
         command_past == no_node() || literal_past == no_node() || unit_past == no_node() ||
         function_past == no_node() || next_function == no_node() || next_method == no_node() ||
+        next_initializer == no_node() || (initializer != no_node() &&
+            (!has_commands || initializer < progress[0:UInt64].function_base || initializer >= function_past)) ||
         ordinary_past == no_node() || module == 0:UInt64) return ScratchFailed;
     reserve_exports(published, named_past);
     reserve_defaults(published, default_past);
@@ -2333,6 +2386,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     reserve_literals(objects, literal_past);
     reserve_units(objects, unit_past);
     reserve_generic_entries(objects, next_method);
+    reserve_initializers(objects, next_initializer);
 
     const ref exports = published.exports;
     const ref commands = objects.commands;
@@ -2385,6 +2439,10 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     objects.literal_used <- literal_past;
     objects.function_used <- next_function;
     objects.method_used <- next_method;
+    if (initializer != no_node()) {
+        objects.initializers[objects.initializer_used] <- initializer;
+        (objects.initializer_used <- next_initializer):void
+    };
     return Complete;
 }
 
@@ -2492,7 +2550,8 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             read_rejected <- false;
             count <- 0:UInt64; named_count <- 0:UInt64; default_count <- 0:UInt64; interface_count <- 0:UInt64;
             purpose <- purpose; entry <- if (depth == 0:UInt64) { 1:UInt8 } else { 0:UInt8 };
-            function_base <- 0:UInt64; functions <- 0:UInt64; command_count <- 0:UInt64; exception_names <- 0:UInt64; primitive_namespace <- false;
+            function_base <- 0:UInt64; functions <- 0:UInt64; initializer <- no_node();
+            command_count <- 0:UInt64; exception_names <- 0:UInt64; primitive_namespace <- false;
             labels <- 0:UInt64; slots <- 0:UInt64;
             variadic_stop <- make VariadicProfileStop {
                 first_byte <- 0:UInt64; past_byte <- 0:UInt64;
@@ -2783,11 +2842,13 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         };
         const ref checked_methods = objects.methods;
         const val method_count <- objects.method_used;
+        const ref initializers = objects.initializers;
+        const val initializer_used <- objects.initializer_used;
         val bound <- with_source(opened) (source, lines) => {
             continue bind_graph_module(source, lines, diagnostic, binding_workspace, staged_commands, command_allowance,
                 staged_interfaces, generic_bodies, generic_operations, generic_counts, generic_units, checked_methods, method_count,
                 builtin_spellings, builtins, graph_bytes, exports, spelling_size, export_count,
-                visits, visit_count, units, defaults, default_count, interfaces, interface_count,
+                visits, visit_count, units, initializers, initializer_used, defaults, default_count, interfaces, interface_count,
                 graph_bytes, key_first, key_past, spelling_size, dependency_target, run)
         };
         if (bound != Complete) {

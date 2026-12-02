@@ -100,6 +100,7 @@ export data ModuleBindingResult {
     related_first:UInt64,
     symbol_binder:UInt64,
     first_scoped:UInt64,
+    entry:bool,
     requires_operand_checks:bool,
     has_deferred_catch:bool,
     has_source_bodies:bool,
@@ -563,7 +564,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
     };
     if (!resolve_module_names_recovering(source, nodes, result.frontend.tree, selected, bindings, work,
         interfaces, interface_used,
-        !emit_object, allow_structural, selections, selected_used, names, recovery) ||
+        !emit_object, allow_structural, result.entry, selections, selected_used, names, recovery) ||
         !apply_module_name_uses(selections, selected_used, result.frontend.tree, work, bindings,
             selected, interfaces, interface_used, names)) {
         binding_diagnostic(nodes, result, module_binding_failed(), names.diagnostic, names.node);
@@ -767,6 +768,7 @@ export func analyze_bound_declaration_completion(nodes:const ExprNodes in N,
         body <- no_node(); unavailable <- false; diagnostic <- 0:UInt8; construction <- false; deferred_checks <- false
     });
     ref state = make CompletionRecovery {
+        entry <- result.entry;
         remaining <- 0:UInt64; findings <- 0:UInt64; summary_findings <- 0:UInt64; outstanding <- false;
         resume_after <- no_node(); slot_bodies <- false; builder_append <- false; deferred_aggregates <- false;
         text_slice <- false; text_bounds <- false; deferred_checks <- false; delayed_calls <- false;

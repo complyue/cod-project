@@ -5540,7 +5540,7 @@ func complete_object_body_scope(nodes:const ExprNodes in N, bindings:NameBinding
 
 export func resolve_module_names_recovering(source:const SourceBytes in S, nodes:const ExprNodes in N,
     tree:const ParseResult in T, selected:const SelectedExports in E, bindings:NameBindings in B, work:NameWork in W,
-    interfaces:const ModuleInterfaces in I, published:UInt64, declarations_only:bool, allow_structural:bool,
+    interfaces:const ModuleInterfaces in I, published:UInt64, declarations_only:bool, allow_structural:bool, entry:bool,
     selections:const CheckedSelections in C, selected_used:UInt64, report:NameResolutionResult in R,
     recovery:ProductTypeRecovery in P) -> bool
     where {const owner S, const owner N, const owner T, const owner E, const owner C, owner B, owner W,
@@ -5674,8 +5674,10 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
                 reject_name(state, tree.root, invalid_module_tree())
             } else {
                 if (suffix != no_node()) {
-                    state.effect_prefix <- startup_effects;
-                    state.postpon_start <- syntax_first(nodes, tree.used, suffix);
+                    if (entry) {
+                        state.effect_prefix <- startup_effects;
+                        (state.postpon_start <- syntax_first(nodes, tree.used, suffix)):void
+                    };
                     resolve_module_bodies(source, nodes, bindings, work, state, suffix, false)
                 }
             }

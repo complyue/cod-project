@@ -26,7 +26,7 @@ using "./graph/ModuleIndex.cod" { Visits, ModuleIndex, PathVisits, no_visit };
 using "./StringTable.cod" { StringTable, StringEntries, StringBuckets, no_string };
 using "./graph/ModuleIndex.cod" VisitSlot { Vacant };
 using "./object/NativeCommands.cod" {
-    NativeCommand, NativeCommands, NativeUnitRow, NativeUnitRows, NativeLiteralRange, NativeLiteralRanges,
+    NativeCommand, NativeCommands, NativeUnitRow, NativeUnitRows, NativeLiteralRange, NativeLiteralRanges, NativeInitializers,
 };
 using "./graph" {
     compile_graph, complete_graph_profile, ModulePublications, ObjectPublications, GraphPurpose { Declarations, NativeObject }
@@ -211,6 +211,7 @@ func fresh_graph(capacity:UInt64, string_limit:UInt64) -> own region :GraphRoot 
                 name_first <- 0:UInt64; name_past <- 0:UInt64; source_size <- 0:UInt64; labels <- 0:UInt64; slots <- 0:UInt64;
             });
             literals = make NativeLiteralRanges(0:UInt64, make NativeLiteralRange { first <- 0:UInt64; past <- 0:UInt64; });
+            initializers = make NativeInitializers(0:UInt64, no_node());
             methods = make GenericMethodEntries(0:UInt64, make GenericMethodEntry {
                 key <- make GenericMethodKey {
                     interface_row <- no_node();
@@ -224,6 +225,7 @@ func fresh_graph(capacity:UInt64, string_limit:UInt64) -> own region :GraphRoot 
             unit_used <- 0:UInt64;
             literal_used <- 0:UInt64;
             function_used <- 0:UInt64;
+            initializer_used <- 0:UInt64;
             method_used <- 0:UInt64;
         }
     };

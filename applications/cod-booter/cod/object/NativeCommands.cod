@@ -50,6 +50,9 @@ export data "C" NativeUnitRow {
 }
 export array NativeUnitRows[UInt64]:NativeUnitRow;
 
+# Private initializer ordinals in checked graph publication order.
+export array NativeInitializers[UInt64]:UInt64;
+
 export data NativePlan {
     here_outcomes:bool,
     exception_names:UInt64,
