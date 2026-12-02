@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-02 — Preserve nullable regional publication across constructor argument failure
+
+<a id="k-booter-relative-regional-pointer-20261202"></a>
+**K-BOOTER-RELATIVE-REGIONAL-POINTER-20261202.** [The combined compiler](https://github.com/complyue/cod-project/commit/6ff081f3930eee4d53402360c2697b4f9aad7753) binds a typed pointer and qualified null to the actual regional owner. A private nullable product field stores a displacement relative to the field, with zero reserved for absence. The admitted projection under an adjacent successful guard reads the selected live payload. Placed fixed bits products consume the checked destination allocator. [Regional ownership](design/RegionalOwnership.md) · [Construction order](#h-ctor-reservation-order-20261130)
+
+All three commands and the linked observer cover targets on both sides of the field and reject wrong owners and absent or invalidated guards with prior outputs intact. The readonly observing constructor case keeps published 71 after its argument fails. Its refused retry skips marker 55, while the control with capacity remaining reaches 55 and returns 57. The unchanged source still has independent scalar native observer and writable owning catch requirements.
+
+## 2026-12-02 — Preserve a live native session at closed typed catches
+
+<a id="k-booter-native-session-catch-20261202"></a>
+**K-BOOTER-NATIVE-SESSION-CATCH-20261202.** [The booter](https://github.com/complyue/cod-project/commit/052b295f5f16818686cbdb16a419c9ef0149f018) reads completed exception destinations to establish ambient session availability for a demanded closed ordinary catch. The selected live installation comes from the preserved prefix at the actual failure, including failure to publish a shadow. [Native handle effects](applications/cod-booter/docs/LLVMInterop.md#owning-native-handle-effects)
+
+Both exact catch witnesses check and link in the combined compiler. The failed acquisition catch reads session 17 before child and parent disposal and returns 7317. Divergent origins, an open exception root and a later catch-local join keep their located diagnostics and prior outputs.
+
 ## 2026-12-02 — Retain the selected native parent through child destruction
 
 <a id="k-booter-retained-native-parent-20261202"></a>
