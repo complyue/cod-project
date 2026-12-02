@@ -14,6 +14,8 @@ All three commands and the linked observer cover targets on both sides of the fi
 
 Both exact catch witnesses check and link in the combined compiler. The failed acquisition catch reads session 17 before child and parent disposal and returns 7317. Divergent origins, an open exception root and a later catch-local join keep their located diagnostics and prior outputs.
 
+The object-built compiler repeats the linked pointer, catch and initialization controls, checks the full source, matches both seed-generated C provider files and reproduces the self-object byte for byte (`f9d4bb3b7645b0b314c29f21adcc257eddbb679cd605b45d19a70ac5118d7809`). The Dense512 declaration and object commands fit their existing limits. Provider generation peaks at 73,892 KiB against the 73,728 KiB limit, leaving the footprint correction open.
+
 ## 2026-12-02 — Retain the selected native parent through child destruction
 
 <a id="k-booter-retained-native-parent-20261202"></a>
