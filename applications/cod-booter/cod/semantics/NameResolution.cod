@@ -254,11 +254,11 @@ export array NameWork[UInt64]:NameWorkSlot;
 # and repetition independently.
 export func raw_operand_use(flags:UInt64) -> RawOperandUse {
     return case flags % 8:UInt64 of {
-        1:UInt64 -> RawArrayReceiver;
-        2:UInt64 -> RawArrayRefBinding;
-        3:UInt64 -> RawSlotAssertion;
-        4:UInt64 -> RawSlotTransfer;
-        _ -> NoRawOperandUse;
+        1:UInt64 -> RawArrayReceiver:RawOperandUse;
+        2:UInt64 -> RawArrayRefBinding:RawOperandUse;
+        3:UInt64 -> RawSlotAssertion:RawOperandUse;
+        4:UInt64 -> RawSlotTransfer:RawOperandUse;
+        _ -> NoRawOperandUse:RawOperandUse;
     }
 }
 
