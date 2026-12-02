@@ -33,6 +33,7 @@ array Samples[T][UInt64]:T
 ref samples:Samples[UInt64] in arena = make Samples[UInt64](16, 0) in arena
 samples[3] <- counter.total
 val first_sample <- samples[0]
+val sample_count <- samples.size
 
 region Stock { remaining:UInt64 }
 
@@ -78,6 +79,13 @@ default { Priority {..} }
 
 ref sent:Shipment = make Dispatched { cartons <- 3 }
 val carton_count <- cartons_sent(sent)
+
+## Record the lookup before matching its result.
+case lookup(tally, sheet) of {
+    _ -> { audit_lookup(sheet); fallthrough }
+    null -> { put(tally, sheet, 1:UInt64) }
+    ref count -> { count <-:+ 1 }
+}
 
 
 # 04 — Object-Oriented CoD
@@ -263,3 +271,46 @@ data Page {
     checksum:UInt64,
 }
 reuse Page { bytes }
+
+## The caller has established that the slot contains an initialized entry.
+func ready_entry(raw ref slot:Entry in O) -> ref Entry in O where {owner O} {
+    return slot : ref Entry in O
+}
+
+
+# 11 — Collection Type Families and Operator Delegation
+
+array FieldSlots[(val | ref) E][UInt64]:E
+data ReportField[(val | ref) E] {
+    size:UInt64,
+    ptr slots:FieldSlots[E],
+}
+data HistogramFields {
+    ptr counts:ReportField[UInt64],
+    ptr examples:ReportField[ref Exemplar],
+}
+
+func snapshot(reading:const T in O) -> val T where {bits T, const owner O} {
+    return reading
+}
+
+export data Points { count:UInt64 }
+export func (+)(a:Points, b:Points) -> val Points {
+    val count <- default (+)(a.count, b.count)
+    return make Points { count <- if (count > 100) { 100 } else { count } }
+}
+
+
+# 12 — Command Exit and Module Initialization
+
+using "os" exit
+
+proc usage_error() -> ⊥ {
+    report_usage()
+    exit(64)
+}
+
+symbol @port:UInt64
+postpon { effect @port <- read_port() }
+postpon catch (failure:const ConfigError) { effect @port <- 8080 }
+postpon { prepare_listener(@port) }

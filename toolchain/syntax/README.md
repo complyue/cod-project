@@ -8,16 +8,19 @@
 | 04 | Object-oriented CoD: storage inheritance, member interfaces, functors, and indexed methods |
 | 05–06 | Function values, inline callbacks, method patterns, symbolic storage, handlers and replay |
 | 07–08 | Range and slice patterns, generators, pipelines, and deferred catches |
-| 09–10 | Native handles, brands, postfix annotations, and storage reuse |
+| 09–10 | Native handles, brands, postfix annotations, raw places, and storage reuse |
+| 11–12 | Collection type families, operator delegation, bottom results, and module initialization |
 
-The previews follow the language design, including forms that bootstrap compilers may not accept yet. The released names `fold` and `len` and the former `local` modifier are ordinary identifiers. `touch` remains special, and ordinary construction is written `make`.
+The previews follow the language design, including forms that bootstrap compilers may not accept yet. The names `fold`, `len`, `local`, and `intrinsic` are ordinary identifiers. `default (+)(a, b)` [delegates to the preceding operator family](../../design/SymbolicDynamicScope.md#delegating-to-the-preceding-operator-family); `default { … }` and `default export` still select module exports. `touch` remains special, and ordinary construction is written `make`.
 
 - [`CoD.tmLanguage.json`](CoD.tmLanguage.json) is a TextMate grammar with scope `source.cod`, available for future Linguist submission. It is not registered with GitHub.
 - [`zed/`](zed/) contains the Tree-sitter grammar, extension metadata, and Zed queries for `.cod`. The grammar recognizes tokens and balanced groups for highlighting and bracket matching. It does not validate declarations, infer operator roles, or establish CoD source compatibility.
 
-`own`, `from`, `throws`, `enum`, `default`, `extends`, `by`, and `reuse` are highlighted in recognizable syntax positions, not merely by spelling. The previews still style `data`, `type`, `unit`, and `array` by spelling, including positions where the [lexical name rules](../../design/DesignAuthorityRegistry.md#d-10-contextual-names) allow them as names.
+`own`, `from`, `throws`, `enum`, `default`, `extends`, `by`, `reuse`, `raw`, `bits`, and `postpon` are highlighted in recognizable syntax positions, not merely by spelling. The previews still style `data`, `type`, `unit`, and `array` by spelling, including positions where the [lexical name rules](../../design/DesignAuthorityRegistry.md#d-10-contextual-names) allow them as names.
 
 Both previews distinguish the ancestor type in `super(Ancestor).method()` from the ordinary argument in `super(raw)`. They recognize explicit OO declaration heads (including indexing) and give grouped-method arrows and inline callback arrows separate scopes.
+
+Both previews style [short case heads](../../design/DomainLanguageDesign.md#short-case-heads-and-arm-separators) with the existing literal and receiver scopes. `showcase.cod` shows an explicit wildcard arm with `fallthrough`; `weirdo.cod` shows leading semicolons. The previews do not diagnose [misplaced direct case items](../../design/DomainLanguageDesign.md#case-body-items).
 
 The range and slice examples follow the [selector design](../../design/RangedForAndGenerators.md#concrete-types-of-range-and-slice-literals). Both previews highlight `..` and `..=` as operators and recognize `by` in common step clauses, including mirrored slice patterns. These are token patterns, not full expression parsing; in a complex range, `by` may keep identifier styling.
 

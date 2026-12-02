@@ -52,11 +52,23 @@
   . (comment)*
   . (delimiter ":"))
 
-; Both forms of a module's default export selection.
+; Module publication and predecessor delegation are separate uses of `default`.
 (source_file
   (identifier "default") @keyword.module.cod
   . (comment)*
   . [(block) (keyword "export")])
+
+((identifier "default") @keyword.control.cod
+  . (comment)* . (parenthesized
+    "(" . (comment)*
+    . [(operator) (operator_run) (pipeline_operator) (keyword "not") (identifier ["and" "or"])
+       ((bracketed "[" . "]") . (operator ["<-" "="])?)]
+    . (comment)* . ")")
+  . (comment)* . (parenthesized))
+
+(source_file
+  (identifier "postpon") @keyword.control.cod
+  . (comment)* . [(block) (keyword "catch")])
 
 ; Only the module-level field policy head uses `reuse` as a keyword.
 (source_file
@@ -116,17 +128,41 @@
 ; `q[i]` and `(x:T)[i]` remain ordinary indexed expressions.
 ((delimiter ":")
   . (comment)*
-  . (keyword "const")?
-  . (comment)*
+  . ((keyword ["const" "ref" "ptr"]) . (comment)*)*
   . (identifier) @type.cod
   . ((comment)* . (bracketed [(identifier) @type.cod (bracketed (identifier) @type.cod)]))?)
 
 (source_file
-  (keyword ["data" "array"])
+  (keyword ["data" "array" "type"])
   . (comment)*
   . (identifier)
   . (comment)*
   . (bracketed [(identifier) @type.cod (bracketed (identifier) @type.cod)]))
+
+(source_file
+  (keyword ["data" "array" "type"])
+  . (comment)* . (identifier)
+  . (comment)* . (bracketed
+    (identifier "bits") @keyword.declaration.cod
+    . (comment)* . (identifier) @type.cod))
+
+((keyword "where")
+  . (comment)* . (block
+    (identifier "bits") @keyword.declaration.cod
+    . (comment)* . (identifier) @type.cod))
+
+; A nominal bound names both a type parameter and an applied type.
+((keyword "where")
+  . (comment)* . (block
+    (identifier) @type.cod . (comment)* . (operator "<:")
+    . (comment)* . (identifier) @type.cod
+    . ((comment)* . (bracketed (identifier) @type.cod))?))
+
+(source_file
+  (keyword "type")
+  . (comment)* . (identifier) . (comment)* . (bracketed)
+  . (comment)* . (operator "<:") . (comment)* . (identifier) @type.cod
+  . ((comment)* . (bracketed (identifier) @type.cod))?)
 
 ; With two bracket groups, the second names the index domain.
 (source_file
@@ -203,6 +239,10 @@
   . (keyword "units")
   . (string)
   . (block (identifier) @type.cod))
+
+; `raw` qualifies a typed place. A bare name or a call named `raw` stays ordinary.
+((identifier "raw") @keyword.declaration.cod
+  . (comment)* . (keyword ["ref" "ptr" "val"]))
 
 ; Recognize written ownership and native-resource heads, not bare names.
 ((identifier "own") @keyword.declaration.cod

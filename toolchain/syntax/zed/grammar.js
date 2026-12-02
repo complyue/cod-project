@@ -21,8 +21,9 @@ module.exports = grammar({
     // These spellings stay identifiers; exposing the exact token lets queries
     // select the context without starting a match at every ordinary name.
     identifier: $ => choice(
-      $._word, '_', 'and', 'by', 'default', 'enum', 'exception', 'extends',
-      'fallthrough', 'from', 'handle', 'init', 'or', 'own', 'rethrow', 'reuse', 'throws',
+      $._word, '_', 'and', 'bits', 'by', 'default', 'enum', 'exception', 'extends',
+      'fallthrough', 'from', 'handle', 'init', 'or', 'own', 'postpon', 'raw', 'rethrow',
+      'reuse', 'throws',
     ),
     symbol: _ => /@[a-zA-Z_][a-zA-Z_0-9]*/,
     comment: _ => /#[^\r\n]*/,
@@ -40,13 +41,14 @@ module.exports = grammar({
     boolean: _ => choice('true', 'false'),
     null_literal: _ => 'null',
     builtin_type: _ => choice(
-      'bool', 'void', 'Int64', 'UInt8', 'UInt32', 'UInt64', 'Float32', 'Float64', 'String', 'CString',
+      'bool', 'void', '⊥', 'Int32', 'Int64', 'UInt8', 'UInt32', 'UInt64', 'Float32', 'Float64',
+      'String', 'CString',
     ),
     keyword: _ => choice(
       'array', 'as', 'assert', 'behave', 'break', 'capacity', 'case', 'catch',
       'const', 'continue', 'conversion', 'data', 'defer', 'effect', 'else',
       'export', 'fallback', 'finally', 'for', 'func', 'function',
-      'global', 'here', 'if', 'import', 'in', 'intrinsic', 'is', 'isa', 'make',
+      'global', 'here', 'if', 'import', 'in', 'is', 'isa', 'make',
       'mixin', 'not', 'of', 'owner', 'perform', 'proc', 'procedure',
       'ptr', 'ref', 'region', 'return', 'returning', 'self', 'super', 'symbol', 'throw',
       'touch', 'try', 'type', 'typeof', 'unit', 'units', 'using',

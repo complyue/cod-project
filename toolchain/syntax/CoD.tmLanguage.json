@@ -7,6 +7,7 @@
     { "include": "#doclets" },
     { "include": "#default-head" },
     { "include": "#reuse-head" },
+    { "include": "#postpon-head" },
     { "include": "#code" }
   ],
   "repository": {
@@ -110,7 +111,7 @@
         { "match": "\\\\(?:[^\\r\\n]|(?=\\r?$))", "name": "invalid.illegal.escape.cod" }
       ]
     },
-    "primitive-types": { "match": "\\b(?:Int64|UInt8|UInt32|UInt64|Float32|Float64|bool|void)\\b", "name": "storage.type.primitive.cod" },
+    "primitive-types": { "match": "\\b(?:Int32|Int64|UInt8|UInt32|UInt64|Float32|Float64|bool|void)\\b|⊥", "name": "storage.type.primitive.cod" },
     "builtin-text-types": { "match": "\\b(?:String|CString)\\b", "name": "support.type.builtin.cod" },
     "type-name": {
       "patterns": [
@@ -134,11 +135,20 @@
         { "include": "#comments" },
         { "include": "#generic-type" },
         { "include": "#type-argument-list" },
+        { "include": "#element-mode" },
         { "include": "#type-name" },
         { "include": "#parens" },
         { "include": "#operators" },
         { "include": "#delimiters" }
       ]
+    },
+    "element-mode": {
+      "match": "\\b(?:val|ref|ptr)\\b(?=[ \\t]+[A-Za-z_]|[ \\t]*(?:[|)]|#|$))",
+      "name": "storage.modifier.cod"
+    },
+    "bits-constraint": {
+      "match": "\\bbits\\b(?=[ \\t]+[A-Za-z_])",
+      "name": "storage.modifier.cod"
     },
     "type-modes": {
       "patterns": [
@@ -233,6 +243,8 @@
       "endCaptures": {"0": {"name": "punctuation.section.brackets.end.cod"}},
       "patterns": [
         { "include": "#comments" },
+        { "include": "#bits-constraint" },
+        { "include": "#element-mode" },
         { "include": "#type-name" },
         { "include": "#operators" },
         { "include": "#delimiters" }
@@ -240,12 +252,15 @@
     },
     "array-type-parameters": {
       "name": "meta.type.parameters.cod",
-      "begin": "\\[(?=[ \\t]*[A-Za-z_][A-Za-z_0-9]*(?:[ \\t]*,[ \\t]*[A-Za-z_][A-Za-z_0-9]*)*[ \\t]*,?[ \\t]*\\][ \\t]*\\[)",
+      "begin": "\\[(?=[^\\[\\]#\\r\\n]*\\][ \\t]*\\[)",
       "end": "\\]",
       "beginCaptures": {"0": {"name": "punctuation.section.brackets.begin.cod"}},
       "endCaptures": {"0": {"name": "punctuation.section.brackets.end.cod"}},
       "patterns": [
+        { "include": "#bits-constraint" },
+        { "include": "#element-mode" },
         { "include": "#type-name" },
+        { "include": "#operators" },
         { "include": "#delimiters" }
       ]
     },
@@ -376,6 +391,10 @@
       "match": "(?:^|(?<=[;}]))[ \\t]*(reuse)[ \\t]+([A-Za-z_][A-Za-z_0-9]*)\\b(?=[ \\t]*(?:\\{|#|$))",
       "captures": {"1": {"name": "storage.type.declaration.cod"}, "2": {"name": "entity.name.type.cod"}}
     },
+    "postpon-head": {
+      "match": "(?:^|(?<=[;}]))[ \\t]*(postpon)\\b(?=[ \\t]*(?:\\{|catch\\b))",
+      "captures": {"1": {"name": "keyword.control.flow.cod"}}
+    },
     "default-head": {
       "comment": "With no visible selection or export, require an explicit module-item boundary rather than treating every line-leading default as a keyword.",
       "patterns": [
@@ -408,6 +427,14 @@
     },
     "contextual-words": {
       "patterns": [
+        {
+          "match": "(?<![.@])\\bdefault\\b(?=[ \\t]*\\([ \\t]*(?:[!$%&*+\\-./:<=>|]+|\\[\\](?:<-|=)?|(?:not|and|or)\\b)[ \\t]*\\)[ \\t]*\\()",
+          "name": "keyword.control.flow.cod"
+        },
+        {
+          "match": "(?<![.@])\\braw\\b(?=[ \\t]+(?:ref|ptr|val)\\b)",
+          "name": "storage.modifier.cod"
+        },
         {
           "match": "(?<![.@])\\b(own)[ \\t]+(handle)(?=[ \\t]+[A-Za-z_][A-Za-z_0-9]*[ \\t]*(?<![!$%&*+\\-./:<=>|])(?::)(?![!$%&*+\\-./:<=>|]))",
           "captures": {"1": {"name": "storage.modifier.cod"}, "2": {"name": "storage.type.declaration.cod"}}
@@ -502,6 +529,9 @@
               "match": "\\b(?:(const)[ \\t]+)?(owner|region)[ \\t]+[A-Za-z_][A-Za-z_0-9]*",
               "captures": {"1": {"name": "storage.modifier.cod"}, "2": {"name": "storage.modifier.cod"}}
             },
+            { "include": "#bits-constraint" },
+            { "include": "#element-mode" },
+            { "include": "#generic-type" },
             { "include": "#type-name" },
             { "include": "#operators" },
             { "include": "#delimiters" }
@@ -534,7 +564,7 @@
         {
           "name": "meta.type.result.cod",
           "begin": "(?<![!$%&*+\\-./:<=>|])(?:->)(?![!$%&*+\\-./:<=>|])",
-          "end": "(?<=\\])|([A-Za-z_][A-Za-z_0-9]*)|(?=\\S)",
+          "end": "(?<=\\])|([A-Za-z_][A-Za-z_0-9]*|⊥)|(?=\\S)",
           "applyEndPatternLast": 1,
           "beginCaptures": {"0": {"name": "keyword.operator.arrow.cod"}},
           "endCaptures": {"1": {"patterns": [{"include": "#type-name"}]}},
@@ -852,7 +882,7 @@
         { "match": "\\b(?:try|catch|finally|throw|defer)\\b", "name": "keyword.control.exception.cod" },
         { "match": "\\b(?:func|function|proc|procedure)\\b", "name": "storage.type.function.cod" },
         { "match": "\\b(?:val|var|ref|ptr|data|type|unit|array|global|symbol|here)\\b", "name": "storage.type.declaration.cod" },
-        { "match": "\\b(?:const|owner|in|where|with|conversion|intrinsic)\\b", "name": "storage.modifier.cod" },
+        { "match": "\\b(?:const|owner|in|where|with|conversion)\\b", "name": "storage.modifier.cod" },
         { "match": "\\b(?:effect|perform|behave|touch)\\b", "name": "keyword.other.effect.cod" },
         { "match": "\\b(?:capacity|typeof)\\b", "name": "keyword.other.allocation.cod" },
         { "match": "\\b(?:is|not)\\b", "name": "keyword.operator.word.cod" },
