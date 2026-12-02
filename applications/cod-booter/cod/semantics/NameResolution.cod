@@ -202,6 +202,8 @@ export data NameWorkSlot {
     imported_interface:InterfaceRow,
     imported_type_module:UInt64,
     imported_type_identity:UInt64,
+    imported_named_array:bool,
+    imported_array_member:UInt64,
     imported_function:UInt64,
     imported_owner_argument:UInt64,
     imported_failure:UInt64,
@@ -1164,6 +1166,8 @@ func link_entries(nodes:const ExprNodes in N, work:NameWork in W, revision:UInt6
         work[at].imported_interface <- (no_node()):InterfaceRow;
         work[at].imported_type_module <- 0:UInt64;
         work[at].imported_type_identity <- 0:UInt64;
+        work[at].imported_named_array <- false;
+        work[at].imported_array_member <- no_node();
         work[at].imported_function <- no_node();
         work[at].imported_owner_argument <- no_node();
         work[at].imported_failure <- no_node();

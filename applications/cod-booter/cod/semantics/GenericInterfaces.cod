@@ -15,14 +15,15 @@ using "./../syntax/ParserStorage.cod" {
     ExprPayload { NullLiteral, DiscardedExpression },
     CallableSites, inspect_callable, SignatureSites, inspect_signature, find_signature_clause,
     SequenceSyntax { TypeSequence, FormalSequence, BlockSequence }, BindingSyntax { TypedBinding, BareBinding },
-    FormalSyntax { OrdinaryFormal }, FormalMode { ValueFormal },
+    FormalSyntax { OrdinaryFormal }, FormalMode { ValueFormal, ReferenceFormal },
     CallableSyntax { ModuleCallable },
     SignatureSyntax { SignatureHead, TypeSignatureClause, OwnerSignatureClause, ValueResultClause, BorrowedResultClause,
         PointerResultClause },
 };
 using "./NameResolution.cod" {
     NameBindings, NameWork, builtin_type_kind, type_parameter_binding, type_application_binding, product_application_binding,
-    generic_product_binding, generic_array_binding, generic_method_binding, generic_constructor_binding, owner_binding,
+    generic_product_binding, generic_array_binding, closed_array_binding,
+    generic_method_binding, generic_constructor_binding, owner_binding,
     unsupported_generic_export, formal_binding, lexical_owner, local_binding, find_named_field,
 };
 using "./../graph/ModuleExports.cod" SelectedExports;
@@ -30,10 +31,11 @@ using "./DeclarationTypes.cod" { type_module, type_identity };
 using "./NativeDeclarations.cod" NativeDeclarationResult;
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
-    ModuleInterfaces, write_payload_row, recipe_entry, generic_product_interface, generic_array_interface, generic_callable_interface,
+    ModuleInterfaces, write_payload_row, recipe_entry, generic_product_interface, generic_array_interface,
+    generic_callable_interface, closed_array_term_interface,
     RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe },
     GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
-    InterfacePayload { NoInterfacePayload, GenericProduct, GenericArray, GenericCallable, RecipeParameter, RecipeOwner,
+    InterfacePayload { NoInterfacePayload, GenericProduct, GenericArray, GenericCallable, ClosedArrayTerm, RecipeParameter, RecipeOwner,
         RecipeFormal, RecipeField, RecipeResult, RecipeBuiltin, RecipeNominal, RecipeTypeParameter, RecipeApplication,
         RecipeNullInitializer, RecipeReturnNull,
         RecipeBodyOperand, RecipeBodyMake, RecipeBodyInitialize, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyRefArm, RecipeBodyEnd },
@@ -190,6 +192,26 @@ func stage_array_recipe(nodes:const ExprNodes in N, names:const NameBindings in 
         !append_type_recipe(nodes, names, selected, work, interfaces, writer, array.value_type)) return false;
     write_payload_row(interfaces, start, writer.module, site, generic_array_interface(), writer.next - start - 1:UInt64,
         syntax_first(nodes, site, array.name), syntax_past(nodes, site, array.name), make GenericArray { parameters <- count });
+    return true
+}
+
+func stage_closed_array_formal(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, site:UInt64) -> bool
+    where {const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
+    ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
+    if (inspect_formal(nodes, writer.revision, writer.used, site, formal) != OrdinaryFormal ||
+        formal.mode != ReferenceFormal) return true;
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (inspect_binding(nodes, writer.revision, writer.used, formal.binding, binding) != TypedBinding ||
+        binding.target_type >= site || names[binding.target_type].kind != closed_array_binding()) return true;
+    val start <- writer.next;
+    if (!append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64, make NoInterfacePayload {}) ||
+        !append_type_recipe(nodes, names, selected, work, interfaces, writer, binding.target_type)) return false;
+    write_payload_row(interfaces, start, writer.module, site, closed_array_term_interface(), writer.next - start - 1:UInt64,
+        syntax_first(nodes, site, binding.name), syntax_past(nodes, site, binding.name),
+        make ClosedArrayTerm { marker <- binding.target_type });
     return true
 }
 
@@ -601,7 +623,7 @@ func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes 
 # revision. The graph publishes the staged prefix only after success.
 export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
     work:const NameWork in L, interfaces:ModuleInterfaces in I, report:NativeDeclarationResult in R,
-    used:UInt64, revision:UInt64, module:UInt64, start:UInt64) -> UInt64
+    used:UInt64, revision:UInt64, module:UInt64, start:UInt64, closed_applications:bool) -> UInt64
     where {const owner S, const owner N, const owner B, const owner E, const owner L, owner I, owner R} {
     ref writer = make RecipeWriter { revision <- revision; used <- used; module <- module; next <- start; exhausted <- false };
     val kind <- 0:UInt8;
@@ -618,7 +640,11 @@ export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const 
             if ((kind == generic_constructor_binding() || kind == generic_method_binding()) &&
                 names[site].declaration != no_node()) {
                 stage_callable_recipe(source, nodes, names, selected, work, interfaces, writer, site)
-            } else { true }
+            } else {
+                if (closed_applications) {
+                    stage_closed_array_formal(nodes, names, selected, work, interfaces, writer, site)
+                } else { true }
+            }
         } };
         if (!ready) {
             if (writer.exhausted) return no_node();

@@ -444,7 +444,7 @@ export func complete_generic_constructions(local:const ModuleInterfaces in L, lo
     requests:const GenericConstructionRequests in Q, members:ConcreteMembers in M, object_layout:bool, views:SuppliedViews in V,
     report:NativeDeclarationResult in R) -> bool
     where {const owner L, const owner G, const owner Q, owner M, owner V, owner R} {
-    if (local_count >= term_past || term_past > local.size ||
+    if (local_count > term_past || term_past > local.size ||
         imported_count > imported.size || term_past > no_node() - imported_count) return false;
     val capacity <- term_past + imported_count;
     if (members.products.size < capacity || members.arrays.size < capacity || members.arguments.size < capacity ||
