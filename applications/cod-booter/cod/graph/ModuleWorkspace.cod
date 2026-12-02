@@ -1,7 +1,8 @@
+using "ASCII" ASCII { COMMA };
 using "./../SourceStorage.cod" { SourceBytes, Token };
 using "./../SourceStorage.cod" DelimiterLink { OrdinaryToken };
 using "./../SourceAccess.cod" len;
-using "./../syntax/Lexer.cod" { scan_token, end_of_source };
+using "./../syntax/Lexer.cod" { scan_token, end_of_source, quoted_text, punctuation };
 using "./../syntax/ParserStorage.cod" no_node;
 using "./../CompilerStatus.cod" CompilerStatus { Complete, ScratchFailed };
 
@@ -9,6 +10,7 @@ export data SourceScratchPlan {
     token_count:UInt64,
     node_capacity:UInt64,
     syntax_capacity:UInt64,
+    dependency_capacity:UInt64,
 }
 
 export data ModuleWorkspacePlan {
@@ -16,14 +18,19 @@ export data ModuleWorkspacePlan {
     commands:UInt64,
 }
 
-func count_tokens(source:const SourceBytes in S, token:Token in T) -> UInt64
-    where {const owner S, owner T} {
+func count_tokens(source:const SourceBytes in S, token:Token in T, dependency_capacity:UInt64 in P)
+    -> UInt64 where {const owner S, owner T, owner P} {
     val next <- 0:UInt64;
     val bytes <- len(source);
     # Each non-EOF token advances by at least one byte.
     for (index in 0:UInt64 .. bytes) {
         scan_token(source, next, token);
         if (token.kind == end_of_source()) return index;
+        # Each directive spends one quoted path token. Each additional
+        # grouped item spends one comma, including during parser recovery.
+        if (token.kind == quoted_text() || (token.kind == punctuation() && source[token.first] == COMMA)) {
+            dependency_capacity <- dependency_capacity + 1:UInt64
+        };
         next <- token.past;
     };
     return bytes;
@@ -37,8 +44,9 @@ export func plan_module_source(source:const SourceBytes in S, plan:SourceScratch
     plan.token_count <- 0:UInt64;
     plan.node_capacity <- 0:UInt64;
     plan.syntax_capacity <- 0:UInt64;
+    plan.dependency_capacity <- 0:UInt64;
     ref token = make Token { kind <- end_of_source(); first <- 0:UInt64; past <- 0:UInt64; delimiter <- make OrdinaryToken {}; };
-    val count <- count_tokens(source, token);
+    val count <- count_tokens(source, token, plan.dependency_capacity);
     if (count > (no_node() - 1:UInt64) / 3:UInt64) return false;
     plan.token_count <- count + 1:UInt64;
     plan.node_capacity <- count;

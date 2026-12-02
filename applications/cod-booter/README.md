@@ -480,6 +480,8 @@ The release comparison on x86-64 Linux uses the largest peak RSS from three seri
 
 The dense-source budget also covers the successful declaration and provider commands on the real lexer. Apply the corresponding budget to comparable damaged inputs and verify their diagnostics and previous artifacts. Record the number of files actually opened when a compiler source input stops early. The normal object command uses a 384 MiB graph, and the declaration and provider commands use 64 MiB graphs. The object-built compiler’s full self-check, provider generation and second-generation object peaked at 607,376, 608,664 and 1,470,888 KiB RSS on x86-64 Linux. [Fixture baseline](../../CHANGELOG.md#k-booter-memory-baseline-20261124) · [Full second-generation build](../../CHANGELOG.md#k-booter-second-generation-20261130)
 
+The existing token scan sizes the visit's dependency-edge table. A quoted token allows the first row of a directive, and a comma allows each additional item in a group. Traversal uses the actual dependency prefix collected from the parsed module.
+
 On the hosted POSIX runtime, a region reserves its virtual address range at acquisition and enables pages as aligned extents are reserved. Synchronous host refusal produces scratch out of memory on the compiler graph path. An extent that exceeds the logical capacity still follows the capacity check. Failed activation leaves the published regional prefix usable. [Graph backing contract](https://github.com/complyue/cod-project/blob/6de509fde64ae66920c598cb8dfcfcb8ed8fa926/applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options)
 
 ### Exception syntax in both frontends

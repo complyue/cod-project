@@ -2358,7 +2358,10 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
     failure.finding <- no_node();
     ref workspaces = make VisitWorkspacePlans(1:UInt64, make VisitWorkspacePlan {
         plan <- make ModuleWorkspacePlan {
-            source <- make SourceScratchPlan { token_count <- 0:UInt64; node_capacity <- 0:UInt64; syntax_capacity <- 0:UInt64; };
+            source <- make SourceScratchPlan {
+                token_count <- 0:UInt64; node_capacity <- 0:UInt64; syntax_capacity <- 0:UInt64;
+                dependency_capacity <- 0:UInt64
+            };
             commands <- 0:UInt64;
         };
         source_size <- 0:UInt64;
@@ -2384,7 +2387,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             opcode <- 0:UInt8; a <- 0:UInt64; b <- 0:UInt64; c <- 0:UInt64; d <- 0:UInt64;
         });
         const val command_allowance <- workspaces[0:UInt64].plan.commands;
-        ref edges = make DependencyEdges(capacity, make DependencyEdge {
+        ref edges = make DependencyEdges(workspaces[0:UInt64].plan.source.dependency_capacity, make DependencyEdge {
             finding <- no_node(); owns_finding <- false;
             site <- 0:UInt64; path <- no_node(); mode <- UseResource;
             first <- 0:UInt64; past <- 0:UInt64; decoded_first <- 0:UInt64; decoded_past <- 0:UInt64;
