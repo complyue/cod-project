@@ -32,7 +32,7 @@ CoD prioritizes engineering efficiency for a heavy task that draws on multiple O
 2. Start with how that source should read and work. Include the smallest coherent seed increment for any missing confirmed capability it needs. Defer convenience only when the source stays clear and faithful. Isolate temporary substitutes and use the intended source for delivery acceptance. [Booter delivery](applications/cod-booter/README.md#initial-seed-delivery) · [AST counterexample](CHANGELOG.md#h-booter-work-method-20261122)
 3. Justify each compiler proof, snapshot, traversal, precision requirement and regression gate by tracing it to a concrete safety decision, emitted or runtime behavior, required diagnostic or other qualified obligation. Use the cheapest sound evidence sufficient for that consumer. Omit work with no such consumer. [Examples](design/ImplementationArchitecture.md#justifying-compiler-work-before-coding)
 
-In syntax and semantics discussions, choose a motivating example from the original business workload. Use a general-purpose collection such as `vector` only when that workload itself calls for it.
+In syntax and semantics discussions, choose a motivating example from the original business workload. Use a general-purpose collection such as `vector` only when that workload itself calls for it. For delegated syntax choices with comparable implementation cost, choose the form that states the author’s intent concisely. Keep a written distinction when it changes the contract.
 
 ### Semantic fidelity and implementation obstacles
 

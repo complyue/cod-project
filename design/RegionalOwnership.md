@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 151 · Recorded: 2026-12-02 · Status: design draft with scoped confirmed requirements.
+Design revision: 152 · Recorded: 2026-12-02 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+R152 specifies the [bounded typed raw pointer](#fitting-and-reusing-storage) under D-14-STORAGE-REUSE, P-824. It continues r142's actual owner, access, relocation and destructive-reuse rules and settles the source interface for selecting the fit and its residual pieces. [User decision and 33-byte acceptance](../CHANGELOG.md#h-fitted-place-catalog-20261202)
 
 At r151 [D-14](DesignAuthorityRegistry.md#d-14) applies [predecessor-family lookup](#delegating-from-a-storage-operator) to storage operators. P-263 continues for access, owner, ordered preparation and result safeguards. P-818 revises how delegation selects its checked target. [User decision](../CHANGELOG.md#h-array-size-operator-default-20261202)
 
@@ -789,7 +791,28 @@ The typed slot in this example continues to hold the same type of object. A libr
 
 A `reuse.cod` reuser can live in an outer full lexical scope. An inner block or synchronous `here` body with direct lexical access can use that same reuser. A region can instead supply one through a structural root such as `ref reuser:Reuse`. In either case the backing keeps its actual owner. If an inner call needs fresh backing for the outer scope, its ordinary `make` must select that outer owner with allocation access. Retaining a pointer in the reuser follows the ordinary outlives rule. [Direct lexical access](CallableViewsAndCaptures.md#here-callables-and-direct-lexical-access) · [Root-policy access](#region-owners-with-root-policy-access)
 
-Erasing an ordinary ref or ptr to `ptr p:void` preserves nullness, access, the actual owner and the bounds of the selected storage. Erasing a field supplies that field's extent. The proposed intrinsic fits a requested type and, for an array, its capacity into that extent. It may advance the start for alignment and must include the padding, array header and element storage in the size check. Null input or insufficient space yields null. A successful fit supplies a location. Reading it as the requested type requires a valid object there. The intrinsic spelling and physical representation remain open.
+Erasing a selected ref or ptr for reuse yields a bounded `raw ptr void`. It keeps the selected target's extent, nullness, access and actual owner. Erasing a field covers only that field. On that operand, `extent:SheetCounts(n)` requests a bounded layout for the named array at the supplied count. The fixed-layout form uses the target type alone. Evaluate the extent and written shape inputs once in order. A fit accounts for alignment padding, header and elements with checked size arithmetic. Null input, an unrepresentable extent for the requested layout, or insufficient room yields null before any initialization. An exception evaluating an input propagates normally.
+
+On success the result is a `raw ptr SheetCounts` to the fitted span with its captured shape. The following example uses one evaluated count on both paths. This provider promises raw element storage. A provider promising initialized counts can supply the same fill on both paths.
+
+```cod
+array SheetCounts[UInt64]:UInt64
+
+# Inside a provider with a writable extent and allocation access to R.
+val n <- requested_count()
+case extent:SheetCounts(n) of {
+    (null) -> { return make SheetCounts(n, raw) in R }
+    (raw ptr candi) -> {
+        raw ptr residue = candi.leftover
+        keep_if_useful(residue)
+        return init candi(n, raw)
+    }
+}
+```
+
+The intrinsic observations describe geometry without loading an object. `.nbytes` gives the number of bytes in the selected span. `.alignment` gives usable alignment at its start under the owner's storage guarantee. On a fit, `.prefix` covers the alignment padding preceding the fitted target and `.leftover` covers the contiguous suffix immediately following it. Both are bounded `raw ptr void` in the original owner, retaining its access. Each piece can be fitted independently within its own bounds. For an unfitted erased span the whole offer is described by its extent, and its residual projections are empty. An empty piece supplies zero bytes. These observations impose no pointer ABI or manager splitting policy.
+
+The [33-byte model](../experiments/reuse/representation/README.md#external-offers-and-bounded-construction) fits a 16-aligned, 24-byte array into an 8-aligned selected field. Relative to that field, `prefix` is [0, 8), the target is [8, 32), and `leftover` is [32, 33). The suffix can supply at most one byte. A larger count misses without touching the field or its neighbors. Mere selection or subdivision neither writes payload nor grants readiness. A manager publishing a residual must withdraw the original whole offer from circulation. That earlier publication survives a later initializer failure.
 
 On a miss the library can use ordinary `make`. On a hit the caller is responsible for [initialization in the fitted storage](ConstructionAndAcquisition.md#initialization-in-reused-storage). Recording a spare in separate metadata, or checking its fit, leaves the current object in place. Once destructive reuse begins, reading or writing the displaced object through an old typed reference is **author-responsibility undefined behavior**. If a free list overwrites the object header with its own link, that write already repurposes the storage, even if the next allocation comes later. Keeping the reference does not itself perform such an access. CoD requires no per-item owner, generation check or scan for older references.
 

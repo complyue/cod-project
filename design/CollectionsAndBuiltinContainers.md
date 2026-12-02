@@ -1,10 +1,22 @@
-# Collections and builtin containers
+# Collection interfaces and bundled collections
 
-Design revision 37 · 2026-12-02 · Source design draft
+<a id="collections-and-builtin-containers"></a>
+
+Design revision 39 · 2026-12-02 · Source design draft
 
 ## Design authority
 
+R39 records the [first-edition interfaces and providers](#first-edition-scope) under P-814/P-825. The user delegated the ordinary library choices, assigned conflicting structural mutation during ordinary traversal to the author, and permitted in-place updates of existing map values. This supersedes the earlier indirect-mutation rejection proposal. The r38 optional modes, r26 const keys, detached deque items, single-dimensional arrays and D-17's dedicated aggregate continue. [Human decision, design scope and acceptance](../CHANGELOG.md#h-fitted-place-catalog-20261202)
+
+R38 confirms [optional item modes and snapshot eligibility](#optional-items-and-independent-snapshots), P-823. It supersedes the r22 value-only restriction for `Maybe`. The existing value member, deque and map item storage, owner/access rules and P-814’s first-edition scope are **continued**. [User decision](../CHANGELOG.md#h-family-storage-and-bounds-20261202)
+
 R37 specifies the [readonly builtin array size](#builtin-array-size), P-819. One-dimensional indexing, ordinary `len` dispatch and library control over dimensions continue. [User decision](../CHANGELOG.md#h-array-size-operator-default-20261202)
+
+R36 records the [full first-edition deliverable and review order](#first-edition-scope). P-814 continues. The project user will settle the type family questions before the collection interfaces and bundled providers are developed further. [User direction](../CHANGELOG.md#h-collection-v1-scope-20261202)
+
+R35 includes the bundled insertion-ordered map and set in the [catalog review](#insertion-ordered-map-and-set). P-814 continues. The map’s existing key and iteration contract applies. Set ordering and the implementation comparison are under review. [Review request](../CHANGELOG.md#h-ordered-map-set-review-20261202)
+
+R34 uses the term *bundled collections* and opens the [fulfillment catalog review](#first-interface-review-the-fulfillment-catalog) under P-814. The r33 array, ownership, map-key and raw readiness contracts are **continued**. The operations in the review are candidates. [Design discussion](../CHANGELOG.md#h-bundled-collections-20261202)
 
 R33 adopts the [raw readiness assertion](ConstructionAndAcquisition.md#raw-places-and-explicit-readiness-assertions) for the StringTable example. P-814 continues for the collection design work. P-816 specifies the author’s responsibility. [User decision](../CHANGELOG.md#h-raw-readiness-assertion-20261202)
 
@@ -71,11 +83,37 @@ At r7 [D-30-ARRAY-POLICY](DesignAuthorityRegistry.md#d-30-array-policy) assigns 
 - [D-30](DesignAuthorityRegistry.md#d-30) covers the CoD builtin container inventory and the proposed collection operations for read-only visitation, indexed removal and consuming traversal. The user placed these operations at collection scope. The names, method contracts and general owning loop header are proposals. [Scope and evidence](../CHANGELOG.md#k-collection-interfaces-20261118)
 - Candidate P-589 derives from C-10/C-54/C-65. A caller can tell when it is inspecting an element and when it takes responsibility for that element. P-590 depends on CoD’s existing index domains, target access, owner and generator rules. [Charter §§3.3, 4.1, 4.3 and 8.1](RegionalSemanticPlatformCharter.md)
 - The confirmed instance is the exception aggregate’s independently owned members and read-only enumeration. Its confirmation covers that instance. General collection conformance, operation names, storage layout, native lowering and ABI remain unqualified. [H-DEFER-MEMBER-TAKE-20261118](../CHANGELOG.md#h-defer-member-take-20261118)
-- The visitor mutation rule applies to indirect calls. Acceptance checks owner identity after compaction. The wider visitor contract remains pending. [Engineering review](../CHANGELOG.md#k-collection-visitor-proof-20261118)
+- R39 supersedes the earlier proposal for indirect-mutation rejection. The member-owner observation after compaction continues. [Engineering review](../CHANGELOG.md#k-collection-visitor-proof-20261118)
+
+## First edition scope
+
+A catalog reader needs three different answers about A, F, B, F. Traversing the occurrences produces the packing slip. Looking up F in the tally gives two. Visiting the checklist gives A, F, B. The table pairs ordinary CoD library interfaces with the builtin storage they can use. The call shapes use the actual provider's element type `T`, index type `I`, key `K` and value `V`. `len` yields an independent `UInt64` logical count. Require a nominal abstract type where a consumer takes several providers, as plotting does for `series`. A caller needing one ordinary method can select that method directly.
+
+| Caller and provider | First-edition calls | Item, access and outcome |
+| --- | --- | --- |
+| Packing slip or editor reading a pinned sequence of sheet keys | `len(xs)`, `visit(xs) (index, item) => { … }`, `xs[i]` for an indexed provider | The index is in the provider's declared domain. Visit all occurrences in order, including duplicates. A read in bits context returns the value. A borrow requires an addressable element and follows the provider's actual owner and access. An editor constructs the next revision in the chosen order. |
+| Stock reservation with bundled `map[K,V]` | `lookup(tally, key)`, `put(tally, key, value)`, `remove(tally, key)`, `len(tally)`, `visit(tally) (key, value) => { … }` | Lookup yields a nullable loan of the stored V, readonly through a readonly map. Put returns void on successful insertion or update. Remove returns a Boolean indicating whether a member was removed. Visit yields const K and, for a writable receiver, writable V. Enumeration follows insertion order. |
+| First-seen sheet checklist with bundled `set[K]` | `contains(seen, key)`, `add(seen, key)`, `remove(seen, key)`, `len(seen)`, `visit(seen) (key) => { … }` | Add and remove return true on a membership change. Equal keys share one position. Insertion stores K under the same equality, hash, transfer and const-access rules as a map key. A readonly set permits membership and traversal. Failed key preparation or growth preserves the previous members and order. |
+| FIFO packing station and LIFO declaration walk with bundled `deque[T]` | `push_back(q, item)` with `pop_front(q)` for FIFO. `push_back(s, item)` with `pop_back(s)` for LIFO. The deque also provides `push_front`. | A push prepares the value in the deque owner before linking the node. Failure leaves both endpoints intact. Pop on a writable deque yields a nullable pointer to a detached item slot, including for the last item. A later push cannot recycle that slot. |
+| Availability bins backed by a builtin named array | `bins.size`, `bins[row]`, `bins[row] <- count` | One fixed declared index domain. Reading and writing the last row succeeds. A same-width index of a different strict domain rejects. A checked out-of-range destination fails before evaluating the RHS. |
+| Two figures reading a column through abstract `series` | `len(column)`, `column[i]` in value context for a logical ordinal, ordered `visit` derived from those reads | For the first numeric consumer the value is an independent sample. An ordinary column and a strided or computed view can serve the same read. The data source supplies row correspondence. See [series](#series-as-a-container-abstraction). |
+| Totals, removal and optional results | `fold(xs, seed) (acc, item) => { … }`; provider-specific `take_at(xs, i)` and `drain(xs)`; bundled `Maybe` for a tagged optional payload | Fold follows visitation order and returns the seed on empty input. Removal requires structural write access. A consuming handoff commits one removal and leaves the suffix on early exit. Select a pointer result for a slot loan, and `Maybe` when absence must be distinguished from a present nullable item. |
+
+The tally operations have different access requirements. In a map owned by `O`, a writable lookup can yield `ptr V in O`, while a readonly lookup yields `ptr const V in O`. The lookup key is read under its own actual owner. Probing grants no write access to it. Creating an entry needs storage in the map owner, and hash equality can require inspecting a complex key before insertion. The set uses the same key rules. Deque pushes likewise need the destination owner's allocation permission. The [existing deque signatures](../applications/cod-booter/src/Deque.cod) admit pop with structural write access and no fresh allocation.
+
+The growable vector remains the planned bundled provider for append, logical length and indexed access under its existing element-mode and instance-bound reuser contract. Growth prepares replacement backing and publishes it on success. Neither the catalog nor the plotting API requires a specific backing strategy. A fixed column needs no reuser. [Vector workload and publication](ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload)
+
+Separate list, queue and stack representations would duplicate operations already served here. The editor needs an occurrence's position in a pinned revision. A stable handle across unrelated edits or constant-time splicing would need another consumer. Call-scoped variadic packs support their declared item modes and ordered forwarding, with their existing call lifetime. They acquire no independent storage or structural mutation API. Matrix shapes, slicing rules and origins belong to the defining library. The dedicated exception batch retains its owning handoff. This edition introduces no general collection of independently owned elements. The telemetry example motivates a codec-specific experiment, with no additional bundled type.
+
+## Collection vocabulary
+
+A **bundled collection** is an ordinary CoD library implementation distributed with CoD. A **collection interface** describes the operations its callers can rely on. A bundled module, another library or an application can provide an implementation. For example, a linked deque can implement push and pop entirely in CoD using ordinary links, owner-scoped allocation and references. Its name and operations need no deque-specific compiler or runtime intrinsic. The booter already contains a linked deque written in CoD. [Deque source](../applications/cod-booter/src/Deque.cod)
+
+Use **builtin** for forms whose semantics CoD defines directly, such as the one-dimensional named array. A bundled collection may use that array or a general language facility such as `raw` storage. Bundling describes how the module is distributed. It implies neither pre-import into a module nor a particular implementation of the underlying storage. [Language-defined forms](#language-defined-forms-used-by-collections)
 
 ## Workloads for the collection design
 
-Design the collection interfaces and their builtin or library providers together. Start each focused design PR with a consumer, a call it needs to make, and an observable result that distinguishes two plausible contracts. The table is a work plan. Several of its consumers already appear in the project; the operations proposed for them still need design.
+Design the interfaces alongside their bundled and application-provided implementations. For each candidate, identify a consumer, a call it needs to make, and an observable result that distinguishes two plausible contracts. The table identifies the distinguishing workloads for the edition. The operation and provider choices are recorded above.
 
 | Interface or collection | Consumer and distinguishing observation |
 | --- | --- |
@@ -86,13 +124,53 @@ Design the collection interfaces and their builtin or library providers together
 | Readable `series`, slice/view | Two figures consume the same three logical samples, once through a contiguous column and once through a strided row view. Selecting the first visible point in the filtered figure must identify original row B, value 21, in both. This exercises logical order, index translation and the live owner without requiring contiguous data from every provider. [Linked figures](BUIAndBokehPortability.md#a-julia-view-used-by-two-figures) |
 | Traversal and fold, call-scoped variadic packs | A packing report totals a sequence of sheet occurrences, counts both foldouts and returns its seed for an empty edition. A report writer forwarding zero or several selected column names must preserve argument order and the receiving modes. Decide which read operations a pack can share under its call lifetime. [Fold](#fold-and-array-access) · [Pack forwarding](SymbolicDynamicScope.md#runtime-array-expansion-and-one-variadic-parameter) |
 
-**Necessity comes first in the next focused PR.** For each candidate, identify the actual caller, what it must accomplish, and what the simplest existing operation fails to deliver. Keep the narrower solution when it serves the business need. Omitting an interface is a valid outcome. A worked example that merely exercises a proposed API does not establish demand for it.
+**Workload criterion for this edition.** For each candidate, identify the actual caller, what it must accomplish, and what the simplest existing operation fails to deliver. Keep the narrower solution when it serves the business need. Omitting an interface is a valid outcome. A worked example that merely exercises a proposed API does not establish demand for it.
 
-Apply this explicitly to cleanup failures. The [existing exception aggregate](ExceptionControl.md#region-and-members-of-unhandleddefererror) preserves errors raised by separate cleanup actions, with their payloads and traces, until they can be reported or individually extracted. That explains the aggregate’s custody rule. It does not establish demand for a general collection of independently owned elements. The next PR should compare ordinary reporting and the dedicated inspection/extraction API with an identified business operation that needs something more. Defer generalization if no such operation is found.
+For cleanup failures the dedicated [exception aggregate](ExceptionControl.md#region-and-members-of-unhandleddefererror) already retains the payloads and traces for reporting or individual extraction. Its independently owned members justify that specific custody contract. The packing, reporting and plotting callers above all work without generalizing it.
 
-For each interface, write the smallest signatures that serve its consumer and identify which concrete collections supply them. Specify element and index domains, mutation and observation, order, owner and access of a returned item, and what survives failure or early exit where those affect the example. Keep explicit the distinction between a language builtin, a bundled CoD collection and an application or other library provider. Use element-mode specialization or a structural owner requirement where two callers actually need different behavior. For example, an ordinary fixed-size read-only column has no reason to require a reuse manager.
+### First interface review: the fulfillment catalog
 
-After the family-head PR merges, develop these workloads in focused design PRs. Start with the shared fulfillment catalog so that the sequence, set and map answer different questions about the very same records. Assess the proposed observation/removal and logical-series operations against their own consumers. Record each remaining interface or builtin and its outstanding consumer or operation here as the design progresses.
+Take edition E42 with sheet occurrences A, F, B, F in packing order. Fulfillment and editorial open the same revision read-only under distinct owners. A reservation needs quantities by sheet key, while an editor preparing the next revision may move just the second F. [Source workload](../docs/BuildingADatabaseServiceInCoD.md#1-publish-the-catalog-that-both-readers-need)
+
+| Caller | Smallest operation that serves it | Observation |
+| --- | --- | --- |
+| Packing slip | Traverse occurrences in order. | Emit A, F, B, F. The same sheet key can occur at two positions. |
+| Stock reservation | Look up and update a count for each key in writable scratch. | The tally is A → 1, F → 2, B → 1. A lookup for absent K yields null. A stored zero is a present value. |
+| Distinct-sheet report | Where the tally exists, enumerate its keys. An editorial reader preparing the first-seen sheet checklist without quantities can build an insertion-ordered set directly. | Both emit A, F, B, in order of first appearance. |
+| Editor | Address the occurrence by its position in the pinned revision. | Moving the last F to the front gives F, A, F, B. Identifying it only by sheet key would also match the earlier F. |
+
+For the two read-only openings, resolve an occurrence through its own catalog owner. Count by sheet key across openings. A pointer to a sheet in the fulfillment opening cannot stand in for a pointer in the editorial opening. The tally stores its key under the existing [map key contract](#interned-map-keys-and-iteration). Enumeration lends a const key even where the count is writable.
+
+An editor traverses edition E42 in catalog revision 17, builds revision 18 separately, then publishes the completed replacement. At zero-based position 3 in revision 17 a reader still finds the second F, even when revision 18 puts it first. A failed build leaves revision 17 published. An old reader finishes against its own live opening. Retire the old backing when the application's reader and owner contract allows it. A manager bound at placement governs eligible private storage. Publishing revision 18 or replacing the manager root grants no permission to recycle storage promised to a revision 17 reader.
+
+Here `slip` supplies occurrences, `seen` and `tally` are writable under their respective owners. `lookup` selects the value slot once. The existing-value branch publishes a new count without changing key order.
+
+```cod
+visit(slip) (position, sheet) => {
+    add(seen, sheet):void
+    case lookup(tally, sheet) of {
+        (null) -> { put(tally, sheet, 1:UInt64) }
+        (ref count) -> { (count <- count + 1):void }
+    }
+}
+visit(tally) (sheet, count) => { write_quantity(sheet, count) }
+```
+
+Preparing a new map entry completes the key transfer, value initialization and any growth needed before publishing membership or an order position. Failure leaves earlier entries, their order and successful caller effects intact. Updating an existing entry keeps its selected value slot. Removing an absent key returns false. Removing a present key ends membership. Existing loans keep their ordinary owner, type and access rules. A client needing the count it saw before an update copies it. The same prepare-before-publication rule applies to set insertion.
+
+### Insertion-ordered map and set
+
+The [bundled map](#interned-map-keys-and-iteration) already specifies insertion order. The bundled set provides the same iteration order. A successful insertion of a new key or member appends it. Updating an equal map key or adding an equal set member again preserves its first position. Deletion removes that position. Reinsertion appends at the end. Rehashing preserves the visible order. A membership query consumes only equality and hashing.
+
+For the catalog, add A, F, B, F. Both the map’s keys and the set iterate A, F, B. The tally for F is two. Remove F, then insert F again: both iterate A, B, F. Exercise distinct keys with identical hashes and a growth that rebuilds the index between insertions. A failed insertion must preserve every previously published member and its position. The editorial checklist can store keys alone. The packing report can enumerate its existing tally.
+
+**What Python established.** Python 3.7 guaranteed insertion order for `dict`. Its builtin `set` remains unordered. CPython 3.6 separately reported that its compact dict used 20–25% less memory than the 3.5 implementation. The 2017 discussion also compared a prototype `OrderedDict` built on the compact dict with the existing `OrderedDict`: the prototype used about half the memory and iterated about twice as fast. Construction improved, while `move_to_end` and comparison were slower. These figures have different baselines. [Python 3.7 decision](https://docs.python.org/3/whatsnew/3.7.html#summary-release-highlights) · [Python set contract](https://docs.python.org/3/library/stdtypes.html#set-types-set-frozenset) · [CPython 3.6 memory result](https://docs.python.org/3/whatsnew/3.6.html#new-dict-implementation) · [Prototype results and decision](https://mail.python.org/pipermail/python-dev/2017-December/151283.html)
+
+**Which properties could transfer to CoD?** CPython’s combined table separates small sparse hash indices from entries appended in insertion order. A probe follows an index to an entry. Iteration walks the entries, skipping deleted positions, so it can avoid both empty hash buckets and a separate link per entry. In ordinary CoD the same arrangement could support expected constant-time lookup and amortized constant-time insertion in the number of entries, given well-distributed hashes, bounded load and fixed-cost key operations. Interning a variable-length key has its own hash, comparison and transfer costs. A set can omit the value field altogether. [CPython 3.7 table layout and order](https://github.com/python/cpython/blob/v3.7.17/Objects/dictobject.c#L17-L93) · [Original layout proposal](https://mail.python.org/pipermail/python-dev/2012-December/123028.html)
+
+The choice for CoD turns on what storage the caller can already observe. A map lookup can lend its live value slot. One candidate keeps such slots in stable owner-backed storage and puts relocatable locators in the insertion-order entries. Rebuilding the hash index or compacting the order entries then preserves the selected slot. The locator and its extra access consume some of the space and locality savings. A set returning only membership can use a denser key-only layout where its iteration loans permit it. Consider a comparison with a table with a doubly linked insertion order. The links cost space and add traversal indirection, but an already located entry can be unlinked without leaving a hole in the iteration order.
+
+The catalog tally is mostly inserts and updates followed by a full scan. That workload favors compact indices and sequential iteration. With frequent deletion and reinsertion, holes increase the number of entries scanned per live member. Compaction and growth can also leave old backing in the region. When an actual provider choice needs measurements, compare these layouts on the same input and ownership contract: lookup and full-report time, bytes per live key, and peak owner storage including old backing. Include a held value slot through growth and a failed insertion. Python’s percentages supply historical evidence. CoD throughput and memory savings remain unmeasured.
 
 <a id="open-question-about-slot-initialization"></a>
 
@@ -106,7 +184,7 @@ An intern hit returns the existing ID and may leave the next raw slot untouched.
 
 A metrics exporter gives a concrete use for different element operations. In OpenTelemetry a histogram data point includes both `bucket_counts` (repeated unsigned counts) and `exemplars` (repeated messages). The C++ Protobuf API for a repeated number takes its value on append. For a repeated message it can create a new element and return a mutable pointer for the caller to populate. No null element is required by either operation. [OpenTelemetry histogram schema](https://github.com/open-telemetry/opentelemetry-proto/blob/9bff3f876f1eac8ea1171789acb50032260f6a49/opentelemetry/proto/metrics/v1/metrics.proto#L483-L505) · [Repeated numeric fields](https://protobuf.dev/reference/cpp/cpp-generated/#repeatednumeric) · [Repeated message fields](https://protobuf.dev/reference/cpp/cpp-generated/#repeatedmessage)
 
-A CoD codec could model the first operation with value slots and the second with required references to report-owned entries. A repeated-field family could share length and ordering while giving the two groups distinct construction APIs. This is a candidate library design. Protobuf itself uses distinct C++ container types. The focused review should compare an ordinary count sequence plus an exemplar builder against a single family and identify a caller that benefits from the common family identity. Encoding a nested message alone does not require a CoD reference element.
+A CoD codec could model the first operation with value slots and the second with required references to report-owned entries. A repeated-field family could share length and ordering while giving the two groups distinct construction APIs. This is a candidate library design. Protobuf itself uses distinct C++ container types. The first edition leaves that choice to the codec. An ordinary count sequence and an exemplar builder already serve these two callers. Encoding a nested message alone does not require a CoD reference element.
 
 The fulfillment catalog demonstrates ordered occurrences, membership and tallying. The plotting workload demonstrates reading a contiguous column and a strided view through `series`. Both already have useful interfaces without selecting field layouts by element mode. The nullable measurement column in the language discussion is a syntax illustration. The planned growable vector exercises [backing growth and Reuse](ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload); none of these example API shapes is a prerequisite for delivering it.
 
@@ -122,9 +200,28 @@ ref queue = make deque[UInt64]() in r
 
 Omitting `in r` selects the ordinary lexical destination. The ctor establishes the empty endpoints and bookkeeping in the supplied destination. A caller-written `make deque[UInt64] { ... }` requests make by init and is rejected by the public deque contract. The library can declare its ctor as `func deque() -> ref deque[T] in R where {T, owner R}`. The construction head determines `T` even with zero explicit arguments. The result annotation identifies the supplied destination. Popping the newly constructed deque yields null.
 
+### Optional items and independent snapshots
+
+The bundled [`Maybe` family](DomainLanguageDesign.md#positional-and-labeled-sum-payloads) has one pair of alternatives for all three element modes. In a telemetry patch, omitting the selection preserves the previously reported exemplar. Supplying a null explicitly clears it. Supplying a live exemplar selects that target. Here `replacement` already belongs to the writable owner `report`.
+
+```cod
+ref keep:Maybe[ptr Exemplar] in report = make Nothing in report
+ref clear:Maybe[ptr Exemplar] in report = make Just in report { null in report }
+ref change:Maybe[ptr Exemplar] in report = make Just in report { replacement }
+```
+
+`clear isa Just` and `change isa Just` both succeed. The active tag on `keep` is `Nothing`. A `Just` with a required-reference item must select a present target. For an exporter whose `Exemplar` contains only finite bits, a snapshot of its trace key at 901 remains 901 after the live exemplar changes to 902. A readonly loan of that exemplar sees 902.
+
+```cod
+data Span { trace_key:UInt64, ptr parent:Span, }
+ref empty:Maybe[val Span] in report = make Nothing in report
+```
+
+This placed empty member is valid. An independent `-> val Maybe[val Span]` result fails the bits requirement even for `return make Nothing`, since the other alternative contains a reference-bearing `Span`. The same [whole-sum transfer rule](ConstructionAndAcquisition.md#sum-instances-and-independent-bits) applies to reference-mode and nullable-mode members.
+
 ### Container pointer results
 
-An ordinary type parameter takes a type argument. Each field, parameter or result declaration determines how it uses that type. For example, a private link can store an item of type `T` by value and declare its next link as a `ptr`. The generic deque and map store value items. The [optional container `Maybe[T]`](DomainLanguageDesign.md#positional-and-labeled-sum-payloads) uses the same rule for the item in `Just`. Its `Nothing` alternative holds zero items. These type-only declarations reject a binding mode such as `ref Node` or `ptr Node` as their argument. A family can expressly [declare the modes of an element parameter](DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head). Using a type argument grants only the [construction and transfer operations](ConstructionAndAcquisition.md#storage-eligibility-and-payload-transfer) available for that type. A finite-bits sum such as the booter’s `PackageResolution` transfers its tag and active payload.
+The generic deque and map store value items. Their ordinary type-only parameters take types, and each field declaration chooses its storage mode. A family can expressly [declare the modes of an element parameter](DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head). Using a type argument grants only the [construction and transfer operations](ConstructionAndAcquisition.md#storage-eligibility-and-payload-transfer) available for that type. A finite-bits sum such as the booter’s `PackageResolution` transfers its tag and active payload.
 
 Deque pop and map lookup return a nullable pointer to **item storage**. Empty or missing gives null. On success the caller receives the item slot with its actual owner and permitted access and may match the result once in a [case](DomainLanguageDesign.md#case-expressions-and-branch-local-variables).
 
@@ -149,7 +246,9 @@ An equal-key update replaces only the value and keeps the original key payload a
 
 For example, let a key compare ASCII case-insensitively and preserve its input spelling. Insert `"Ada" → 1`, then `"Bob" → 2`. Updating with `"ADA" → 3` from a temporary owner leaves iteration at `"Ada" → 3`, `"Bob" → 2`, including after that owner exits. Delete using `"ada"` and reinsert `"ADA" → 4`. Iteration now yields `"Bob" → 2`, `"ADA" → 4`. A client of writable iteration can update the 4. A write to the stored spelling through the yielded key rejects.
 
-## Builtin containers and related forms
+<a id="builtin-containers-and-related-forms"></a>
+
+## Language-defined forms used by collections
 
 CoD’s only builtin array is one-dimensional. A named regional array declares one index domain and one element type. Libraries and applications define higher-dimensional arrays, including each axis’s origin (zero, one or a custom origin), how coordinates select elements, and whether slicing copies elements or borrows a view. The bundled native interop vocabulary is explicitly selected as `CArray`. The `julia.cod` library can export `Array`. [Library-defined arrays and the native C boundary](JuliaPackagePortability.md#library-defined-arrays-and-the-native-c-boundary) · [Stepped subscripts](JuliaPackagePortability.md#stepped-subscripts)
 
@@ -169,30 +268,30 @@ A telemetry batch may have sixteen sample slots and three occupied readings. In 
 | Form | Element and owner model | Design and source status |
 | --- | --- | --- |
 | Named regional array, e.g. `array Rates[u32(Neuron)]:f32;` | The declaration fixes the index domain and element type. An allocated array has a runtime length and an actual region owner. A view of an addressable element depends on that owner. | The seed fixture exercises the scalar array, length, indexed bits and a borrowed element using its current source spellings. A runtime length alone says nothing about support for insert, removal or growth. [Parser](../cod/lang_syntax.hh) · [Regional array fixture](https://github.com/complyue/cod-project/blob/b7fd6327984f537e2256ca14383bbeedd7e833bd/tests/cod/language/region-arrays.cod) |
-| `UnhandledDeferError.exceptions` | Ordered builtin collection with one independently owning `exception` holder per residual error. The aggregate owns the collection. Each element owns its own region. | D-17 confirms the specialized collection, read-only enumeration and single-member transfer. Generic method spellings and native implementation remain open. [Exception contract](ExceptionControl.md#region-and-members-of-unhandleddefererror) |
+| `UnhandledDeferError.exceptions` | Language-defined ordered exception batch with one independently owning `exception` holder per residual error. The aggregate owns the collection. Each element owns its own region. | D-17 confirms the specialized collection, read-only enumeration and single-member transfer. Generic method spellings and native implementation remain open. [Exception contract](ExceptionControl.md#region-and-members-of-unhandleddefererror) |
 | Variadic parameter `rest:T...` | A call supplies one logical pack. The element passing mode and owner constraints come from the parameter. | D-10 owns argument expansion and forwarding. An array can supply the pack through `values...`. Pack indexing or expansion grants no structural mutation of the source. [Runtime-array expansion](SymbolicDynamicScope.md#runtime-array-expansion-and-one-variadic-parameter) |
 
-The concrete map implementation and the set, list, queue and general resizable-sequence interfaces remain open for CoD. A collection needs defined element modes, ownership, access, order, operations and failure behavior. Prefer a CoD library for collection policy. [Regional storage and library policy](RegionalOwnership.md#intrinsic-region-ownership-versus-intra-region-library-policy)
+The [first edition](#first-edition-scope) assigns these operations to bundled and application providers. The implementation can use the general operations available to other CoD libraries. [Regional storage and library policy](RegionalOwnership.md#intrinsic-region-ownership-versus-intra-region-library-policy)
 
 ## Fold and array access
 
 An ordinary library `fold` takes a synchronous `here` step as its first parameter. A half-open range overload can be written entirely in CoD.
 
 ```cod
-func fold(here step(acc:u64, item:u64) -> u64,
-          first:u64, past:u64, seed:u64) -> u64 {
+func fold(here step(acc:UInt64, item:UInt64) -> UInt64,
+          first:UInt64, past:UInt64, seed:UInt64) -> UInt64 {
     val acc <- seed;
     for (i in first .. past) { acc <- step(acc, i); };
     return acc;
 }
 
-val total <- fold(0u64, 4u64, 10u64) (acc, i) => { acc + i };
-val empty <- fold(4u64, 4u64, 10u64) (acc, i) => { acc + i };
+val total <- fold(0:UInt64, 4:UInt64, 10:UInt64) (acc, i) => { acc + i };
+val empty <- fold(4:UInt64, 4:UInt64, 10:UInt64) (acc, i) => { acc + i };
 ```
 
 The results are 16 and 10. The written bounds and seed are evaluated once in that order. An empty input performs no step and still type-checks the supplied body. The step result must satisfy the accumulator contract, including applicable lossless conversions and owner/access evidence for a borrowed accumulator. An overload accepting a compatible producer visits in that producer’s order and honors its feedback contract. A single-brace step can `continue value` to deliver the next accumulator, `break value` to complete the fold call or `return value` from its lexical supplier. A double-brace callback has its own return target. All exits retain the applicable cleanup obligations.
 
-For a writable `array Counts[u32]:u64` in a live owner, the builtin selection in `ref cell = counts[i]` borrows that element. After `counts[i] <- 9u64`, `cell` reads 9. In contrast, `val saved <- counts[i]` retains the bits read at reception. A readonly array supplies at most a readonly view. Preserve bounds checks, nominal index domains and once-only evaluation. An indexed read with a by-value result grants no borrow of the element’s storage. A packed collection can provide indexed value transfer without exposing a borrow of its internal storage. A library needing a specifically named borrow can publish an ordinary function returning `ref T in O`. A visible `len` method for the array can return `counts.size`.
+For a writable `array Counts[UInt32]:UInt64` in a live owner, the builtin selection in `ref cell = counts[i]` borrows that element. After `counts[i] <- 9:UInt64`, `cell` reads 9. In contrast, `val saved <- counts[i]` retains the bits read at reception. A readonly array supplies at most a readonly view. Preserve bounds checks, nominal index domains and once-only evaluation. An indexed read with a by-value result grants no borrow of the element’s storage. A packed collection can provide indexed value transfer without exposing a borrow of its internal storage. A library needing a specifically named borrow can publish an ordinary function returning `ref T in O`. A visible `len` method for the array can return `counts.size`.
 
 ## Multidimensional subscript overloads
 
@@ -280,11 +379,13 @@ Range endpoints belong to compatible coordinate domains. The step is an advance,
 
 Acceptance compares the ordered values observed by user-defined indexed read and indexed value transfer methods for a unitless matrix and a nominal grid. Cover a scalar versus a range, swapped units, open and negative steps, and a selector producer that fails before a later selector or the RHS. A numeric `1 ..= 6 by 2` visits 1, 3 and 5. An inclusive singleton at the largest coordinate visits it exactly once. Check a write observed through a borrowed strided view and an empty selection with no backing dereference.
 
-## Proposed common operations
+<a id="proposed-common-operations"></a>
 
-The first profile is an ordered, indexed collection. A collection supplies the operations its representation and access contract support. A read-only sequence can provide visitation. A collection with an appropriate index domain and structural write access can also provide removal. This draft leaves map keys, set traversal order and the conformance mechanism open.
+## Traversal and removal
 
-| Proposed call | Effect on membership | What the caller receives |
+The indexed visit below serves ordered indexed providers. The map and set use the key and value forms in the [edition table](#first-edition-scope). A fixed-size array permits visits without offering deletion. An explicitly consuming traversal can release one item per handoff under its provider's contract.
+
+| Call | Effect on membership | What the caller receives |
 | --- | --- | --- |
 | `visit(xs) (index, item) => { ... }` | Visits the current elements in collection order. Membership stays intact, including when the callback throws. | The collection’s index and its declared read access to the element. For an owning element this is a readonly target view covered for the callback invocation. |
 | `take_at(xs, i)` | Removes the selected element from a writable collection. | An independent bits result for a bits element, or the original owning holder for an independently owned resource. |
@@ -301,9 +402,9 @@ for val remaining <- drain(samples) {
 
 ### Observation and owner scope
 
-A visit passes the callback as the first parameter under the ordinary trailing-callback rules. Each callback call that borrows an owning element binds the actual owner of that element for that call. This permits one visit to inspect objects from several regions. A reference derived from the callback argument requires a live, statically provable owner at every later use. The proposed visitation contract excludes conflicting structural mutation during the traversal. Retaining a reference to an item adds no outlives check at a later mutation. A callback failure preserves completed user effects. [Trailing callback arguments](SymbolicDynamicScope.md#trailing-callback-arguments)
+A visit passes the callback as the first parameter under the ordinary trailing-callback rules. Each callback call that borrows an owning element binds the actual owner of that element for that call. This permits one visit to inspect objects from several regions. A reference derived from the callback argument requires a live, statically provable owner at every later use. Conflicting structural mutation of this same collection during ordinary traversal is author-responsibility undefined behavior. Retaining a reference to an item adds no outlives check at a later mutation. A callback failure preserves completed user effects. [Trailing callback arguments](SymbolicDynamicScope.md#trailing-callback-arguments)
 
-For this draft, `visit` and each observer invocation finish void. Assume `is_noise`, `report` and `requires_attention` accept a readonly member. The caller can express filtering and short-circuiting without adding a stop flag to the collection API:
+`visit` and its observer normally finish void. Assume `is_noise`, `report` and `requires_attention` accept a readonly member. The caller can express filtering and short-circuiting without adding a stop flag to the collection API:
 
 ```cod
 visit(batch.exceptions) (index, member) => {
@@ -315,7 +416,7 @@ visit(batch.exceptions) (index, member) => {
 
 A skipped member stays in the batch. The first member requiring attention is reported, then the visit ends and the caller resumes after it. Later members are untouched. An empty batch invokes no observer. A search written in an enclosing bool-returning procedure could instead `return true;` on a match, and return false after a visit that finds none. Double braces remain available when the author wants a local callback return and ordinary callback exception handling.
 
-For independent member regions A and B, the same observer can borrow A on its first invocation and B on its second. Each invocation needs its own actual owner proof. The proposed `visit` needs this even if the callback never exits early. Expressing this as a single ref-yield component with owner O would require O to denote both A and B during one generator invocation, which violates the fixed-owner rule.
+For independent member regions A and B, the same observer can borrow A on its first invocation and B on its second. Each invocation needs its own actual owner proof. Visiting the dedicated batch needs this even if the callback never exits early. Expressing this as a single ref-yield component with owner O would require O to denote both A and B during one generator invocation, which violates the fixed-owner rule.
 
 For a generator-compatible visiting overload on a regional array, suppose each handoff supplies the labels `index` and `item`, with a readonly u64 item in the array’s owner. Both call sites select these labels explicitly. Swapping their order in the declared schema leaves each receiving operation unchanged. The second spelling uses the same spec in its parenthesized header. [Shared receiving header](RangedForAndGenerators.md#one-receiving-header-for-both-call-forms)
 
@@ -326,16 +427,7 @@ visit(xs) ({ val index <-, ref item:const u64 = }) => { report(index, item); };
 
 A visit relies on three facts. The collection remains available for traversal, the selected entry retains its release responsibility, and the observer may read the selected target while its actual owner is live. Each callback entry binds the owner of that particular target, including when one compiled callback body visits several regions. An index selects the entry at that step. Compaction can change a surviving element’s index while preserving its owner.
 
-The structural mutation exclusion follows the collection wherever the callback can reach it. For example, suppose `remove_first()` can call `take_at` on the same collection through a second handle:
-
-```cod
-visit(batch.exceptions) (index, member) => {{
-    remove_first();          # Reject while this collection is being visited.
-    report(index, member);
-}};
-```
-
-The same rule applies to a helper or a forwarded here body that can drain this collection. Removing from a provably distinct collection is compatible with this visit, subject to its ordinary access rules.
+The author is responsible for indirect structural mutation as well. A helper that removes the first item through another handle to the collection being visited violates the contract. No alias analysis, dynamic guard or particular result is required for that execution. Ordinary readonly, access and owner checks still apply. Through a writable map iterator the author can update an existing V in its slot, including the current one. The key remains const. Inserting, deleting, or reordering entries conflicts with the visit. Building a distinct collection during the scan is ordinary supported use.
 
 A borrowed generator yield requires one fixed owner for that output over the invocation. Per-call binding in a visitor preserves that rule. The generator contract separately governs a consuming loop’s body, early return and required cleanup. [Borrowed yields](RangedForAndGenerators.md#one-fixed-owner-per-borrowed-yield-component) · [For headers](RangedForAndGenerators.md#for-headers)
 
@@ -343,7 +435,7 @@ A borrowed generator yield requires one fixed owner for that output over the inv
 
 `take_at` evaluates the collection and index once, in written order. The index must belong to the collection’s declared domain. With bounds checking enabled, an out-of-range index raises `IndexOutOfBoundsError` before removal. In a densely indexed sequence the length decreases by one and later indices shift down. The surviving elements keep their relative order. A successful owning handoff preserves the selected target, its region and its access permissions. Ordinary consumption and cleanup apply even when a subsequent consumer throws. [Index domains](ScalarUnitsAndIndexTypes.md#the-requirement) · [Bounds policy](DesignAuthorityRegistry.md#d-17-bounds)
 
-A consuming traversal (proposed name `drain`) requires structural write access. Each successful handoff removes exactly one member. An owning member passes to the receiver with its release obligation. A bits member supplies its independent value. Until the next handoff, the collection owns the entire unvisited suffix in its original order. Early exit by `break`, outward `return` or `throw` preserves that suffix. Failure while preparing the next member leaves it in the collection. The matching single-brace call commits the same removals. The draft interface excludes separate structural mutations during traversal.
+A consuming traversal (`drain`) requires structural write access. Each successful handoff removes exactly one member. An owning member passes to the receiver with its release obligation. A bits member supplies its independent value. Until the next handoff, the collection owns the entire unvisited suffix in its original order. Early exit by `break`, outward `return` or `throw` preserves that suffix. Failure while preparing the next member leaves it in the collection. The matching single-brace call commits the same removals. The drain’s own prescribed removal is valid. A separate conflicting structural mutation through any path during that traversal is author-responsibility UB.
 
 For a batch containing A, B and C, a body that inspects A and breaks leaves B and C in the batch. Loop cleanup releases A if the control still owns it. If the body instead throws A itself, the exception propagates with its owner. If the body continues, the producer can observe that A is still live while preparing B. Overwriting the control with B releases A at that assignment. [Owning loop controls](RangedForAndGenerators.md#owning-loop-controls)
 
@@ -359,7 +451,7 @@ For an empty sequence, visit and drain make zero handoffs. For a three-element i
 
 ## Series as a container abstraction
 
-`series` is a CoD abstract type in the general container-interface vocabulary. It is not a new builtin collection and does not require every collection to conform. A concrete collection conforms explicitly when its semantics provide a typed logical sequence suitable for `series` operations. The exact method set and any specialized bulk-access operations remain to be designed against real consumers.
+`series` is a CoD abstract type in the general container-interface vocabulary. It is not a new builtin collection and does not require every collection to conform. A concrete collection conforms explicitly when its semantics provide a typed logical sequence suitable for `series` operations. The first readable numeric profile supplies `len(column) -> UInt64` and an indexed value read for each logical ordinal in the half-open interval from zero to that length. The provider translates this ordinal to its own axis and checks the access. `visit(column)` can use those two operations. A caller requiring an addressable native element or a writable projection must use a provider that explicitly grants it. A view retains its actual backing owner. For computed samples there need be no borrowed sample slot. An independent bulk-upload protocol needs a consumer that these ordinary operations cannot serve.
 
 The CoD builtin array remains one-dimensional. CoD collection implementations can conform to `series` where appropriate; `julia.cod` can make its arrays and views conform, including a strided view of a matrix row. Matrix and Tensor remain library-level abstractions supplied by `julia.cod`, not CoD builtin collection types. Tuple is not added to the container inventory by this decision.
 
