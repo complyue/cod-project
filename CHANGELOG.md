@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Complete scalar scope results through ordinary here transfers
+
+<a id="k-booter-scope-here-result-20261201"></a>
+**K-BOOTER-SCOPE-HERE-RESULT-20261201.** [The booter](https://github.com/complyue/cod-project/commit/92e8030cfc05db4c0e53325b3654a954a0800ca7) joins an independent unsigned return from an ordinary single-brace here group with the other returns and value tail of its explicit supplying scope. Following uses see the completed type. A separate completion obligation checks a syntactic void suffix against the selected single-slot receiver and the bound actual. The ordinary return carrier delivers the scalar after receiver and supplier cleanup. [D-24 result join](design/CallableResultInference.md#unique-least-common-results) · [D-18 return destination](design/CallableStorageAndHereAccess.md#single-brace-bodies-for-a-here-callable)
+
+The linked controls cover trailing and named inline attachments, a receiver written later, and cleanup that cancels the outward return. The result selects the `UInt64` overload even when the receiver skips the callback. A `UInt32` addition still overflows at its own width. Skipped handoff and feedback that can reach a void suffix produce the missing-value diagnostic. A nested callback during receiver operand preparation retains a located completion limit. Rejections preserve both prior provider files and the prior object.
+
+Both booter generations check the full source, reproduce the C provider pair, and emit identical self-objects with SHA-256 `a196cb7867b705f058fd78e27b5a344665bdb6a9b8c66149e18886e0c7f49907`. The defer regressions and Lexer checks pass. Dense provider and object peak RSS are 73,724 and 96,148 KiB within their established budgets.
+
 ## 2026-12-01 — Infer full-scope results from ordinary here returns
 
 <a id="k-seed-scope-here-return-20261201"></a>
