@@ -45,7 +45,7 @@ using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCal
 using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, EnumTypeDeclaration, TypeSynonymDeclaration,
     NumericBrandDeclaration, OpaqueBrandDeclaration,
-    AbstractTypeDeclaration, GenericProductDeclaration, LocalPublication,
+    AbstractTypeDeclaration, GenericProductDeclaration, GenericArrayDeclaration, LocalPublication,
     NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration, HandleTypeDeclaration, NamedRegion
 };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant };
@@ -107,6 +107,7 @@ using "./../semantics/NativeDeclarations.cod" { forwarded_array_reader, finish_a
 using "./../semantics/SourceContracts.cod" { finish_text_predicates, finish_closed_source_functions, object_exit_exports, complete_object_scoped_exits, publish_object_call_exits, finish_text_writer_contracts };
 using "./../semantics/NativeDeclarations.cod" {
     ModulePublication, NativeDeclarationResult, prepare_module_calls, prepare_object_array_operands, check_module_interfaces,
+    complete_named_array_operands,
     publish_interfaces, first_source_handle_callable, first_byte_function, finish_byte_function, first_array_slot_work,
     finish_array_slot_body, first_source_call_profile, readonly_indexed_byte_reader, prepared_formatting_method,
     publish_module_exports, publish_namespace_bindings, has_object_native_interface, stage_object_native_interfaces, prepare_object_native_calls, SuppliedViews, SuppliedView { NoSuppliedView, CheckedReadonlyReader },
@@ -122,13 +123,14 @@ using "./../semantics/GenericTypes.cod" { GenericMethodEntries, GenericMethodEnt
 using "./ModuleExportStorage.cod" InterfacePayload { GenericCallable };
 using "./../semantics/OperandChecking.cod" GenericOperand { NoGenericOperand, PendingSourceGeneric };
 using "./../semantics/GenericTypes.cod" {
-    ConcreteMembers, Products, Product, TypeKeys, TypeKey, MemberFields, MemberField, TypeCategory { UnknownType }
+    ConcreteMembers, Products, Product, ArrayMembers, ArrayMember, TypeKeys, TypeKey, MemberFields, MemberField,
+    TypeCategory { UnknownType }
 };
 using "./../semantics/GenericLayouts.cod" {
     complete_generic_constructions, GenericConstructionRequests, GenericConstructionRequest,
     GenericConstructionForm { NoConstruction, ByInitializer, ByConstructor },
 };
-using "./../semantics/NameResolution.cod" { closed_product_binding, lexical_owner };
+using "./../semantics/NameResolution.cod" { closed_product_binding, closed_array_binding, lexical_owner };
 using "./../syntax/ParserStorage.cod" { ConstructionSites, inspect_construction,
     ConstructionSyntax { PositionalConstruction, BracedConstruction } };
 using "./../semantics/DeclarationTypes.cod" {
@@ -928,7 +930,8 @@ func library_declaration(nodes:const ExprNodes in N, tree:const ParseResult in T
     };
     val shape <- inspect_declaration(nodes, tree.revision, tree.used, at, declaration);
     return shape == NominalRecord || shape == NativeRecord || shape == NominalSum || shape == ArrayTypeDeclaration ||
-        shape == AbstractTypeDeclaration || shape == GenericProductDeclaration || shape == EnumTypeDeclaration ||
+        shape == AbstractTypeDeclaration || shape == GenericProductDeclaration || shape == GenericArrayDeclaration ||
+        shape == EnumTypeDeclaration ||
         shape == TypeSynonymDeclaration || shape == NumericBrandDeclaration || shape == OpaqueBrandDeclaration ||
         shape == NativeSymbolDeclaration || shape == ReferenceSymbolDeclaration ||
         shape == ProcedureSymbolDeclaration || shape == LocalPublication || shape == HandleTypeDeclaration ||
@@ -1575,7 +1578,7 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
     };
     val next <- prefix;
     for (at in 0:UInt64 .. used) {
-        if (names[at].kind == closed_product_binding()) {
+        if (names[at].kind == closed_product_binding() || names[at].kind == closed_array_binding()) {
             requests[at].first <- next;
             next <- stage_closed_type(nodes, names, selected, work, staged, revision, used, module, next, at);
             if (next == no_node()) return false;
@@ -1722,6 +1725,11 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         module <- 0:UInt64; declaration <- no_node(); arguments <- no_node(); arity <- 0:UInt64;
         complete <- false; bits <- true; constructor <- no_node(); first_field <- no_node(); field_count <- 0:UInt64; object_words <- 0:UInt64
     });
+    ref array_members = make ArrayMembers(member_capacity, make ArrayMember {
+        module <- 0:UInt64; declaration <- no_node(); arguments <- no_node(); arity <- 0:UInt64; complete <- false;
+        index <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
+        element <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node() }
+    });
     ref member_arguments = make TypeKeys(member_capacity, make TypeKey {
         category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
     });
@@ -1731,14 +1739,18 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         mode <- ValueFormal; readonly <- false; fixed <- false; next <- no_node(); ordinal <- no_node();
         object_offset <- no_node(); object_words <- no_node()
     });
-    ref members = make ConcreteMembers { products = member_products; arguments = member_arguments; fields = member_fields };
+    ref members = make ConcreteMembers {
+        products = member_products; arrays = array_members; arguments = member_arguments; fields = member_fields
+    };
     val generic_prefix <- stage_generic_interfaces(source, nodes, names, selected, work, staged_interfaces, interface_report,
         used, revision, progress[0:UInt64].identity, 0:UInt64);
     if (generic_prefix == no_node() ||
         (result.has_closed_application &&
          !prepare_generic_constructions(nodes, names, selected, work, staged_interfaces,
              published_interfaces, interface_count, progress[0:UInt64].identity, generic_prefix,
-             members, views, interface_report, used, revision, native))) {
+             members, views, interface_report, used, revision, native)) ||
+        (result.has_closed_application && !complete_named_array_operands(members, aggregate_facts, work,
+            published_interfaces, interface_count, views, used, interface_report))) {
         if (interface_report.diagnostic == 0:UInt8) {
             report_scratch_error(diagnostic, 1:UInt32);
             return ScratchFailed
@@ -2569,6 +2581,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
                 target_readonly <- 0:UInt8; needs_target <- 0:UInt8;
             loans_local_handle <- false; checks_array_bounds <- false;
             byte_place <- false; c_record_storage <- false; array_scalar <- 0:UInt8; array_element_module <- 0:UInt64; array_element_identity <- no_node();
+            array_member <- no_node();
             array_index_module <- 0:UInt64; array_index_identity <- no_node(); array_index_backing <- 0:UInt8;
             loans_array_slot <- false; array_slot <- no_node(); aliases_array_slot <- false;
             loans_scoped_aggregate <- false; case_receipt <- no_node();

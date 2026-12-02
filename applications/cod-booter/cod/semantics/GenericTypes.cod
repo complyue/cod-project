@@ -5,7 +5,7 @@ using "./../graph/ModuleExportStorage.cod" {
 };
 
 # Concrete product IDs index Products. Ordinary nominal IDs retain their defining declaration.
-export enum TypeCategory:UInt8 { UnknownType, ScalarType, BitsNominal, ConcreteProductType, }
+export enum TypeCategory:UInt8 { UnknownType, ScalarType, BitsNominal, ConcreteProductType, ConcreteArrayType, }
 export data TypeKey { category:TypeCategory, type_kind:UInt8, module:UInt64, identity:UInt64, }
 export array TypeKeys[UInt64]:TypeKey;
 
@@ -59,8 +59,19 @@ export data MemberField {
     object_words:UInt64,
 }
 export array MemberFields[UInt64]:MemberField;
+export data ArrayMember {
+    module:UInt64,
+    declaration:UInt64,
+    arguments:UInt64,
+    arity:UInt64,
+    complete:bool,
+    index:TypeKey,
+    element:TypeKey,
+}
+export array ArrayMembers[UInt64]:ArrayMember;
 export data ConcreteMembers {
     const ref products:Products,
+    const ref arrays:ArrayMembers,
     const ref arguments:TypeKeys,
     const ref fields:MemberFields,
 }

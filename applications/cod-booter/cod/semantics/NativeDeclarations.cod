@@ -1,6 +1,7 @@
 using "./../graph/ModuleExportStorage.cod" ExportRow;
 using "./NameResolution.cod" TypeAssertionSelection { ConstantNumericAssertion };
 using "./NameResolution.cod" { owned_region_binding, size_member_spelling };
+using "./GenericTypes.cod" { ConcreteMembers, TypeCategory { ScalarType, BitsNominal } };
 using "./../syntax/ParserStorage.cod" { FieldSelectionSites, inspect_field_selection };
 using "./NameResolution.cod" { brand_type, numeric_brand_type, builtin_bottom };
 using "./../syntax/ParserStorage.cod" BindingSyntax { InvalidBindingSyntax };
@@ -89,7 +90,7 @@ using "./NameResolution.cod" { source_call_scalar, source_place_scalar, declares
     builtin_u8, builtin_u32, builtin_u64, builtin_i64, builtin_void, builtin_string, builtin_c_string, text_type,
     variadic_method_formal, unprovided_callable_promise, unsupported_ordinary_construction, unsupported_reference_slot_formal,
     local_sum_value_type,
-    generic_product_binding, generic_constructor_binding, generic_method_binding,
+    generic_type_binding, generic_array_binding, array_application_binding, generic_constructor_binding, generic_method_binding,
 };
 using "./../graph/ModuleExports.cod" {
     SelectedExports, ModuleExports, exception_type_export, exception_root_identity, error_root_identity,
@@ -98,7 +99,7 @@ using "./../graph/ModuleExports.cod" {
     symbol_export, abstract_type_export, lexical_builder_export, scalar_type_export, aggregate_export_shape, numeric_record_shape,
     CheckedSelections, StagedExportNames, StagedExportUses, SelectionSpelling { SourceSpelling, GraphSpelling },
     checked_selection_site, project_public_import, same_selection_spelling,
-    generic_product_export, generic_callable_export, brand_export,
+    generic_product_export, generic_array_export, generic_callable_export, brand_export,
 };
 using "./../graph/ModuleExportStorage.cod" FamilyMembership {
     UnprovedMembership, PromiseOnly, FixedMethods, VariadicMethod
@@ -1558,10 +1559,25 @@ export enum ArraySlotElement:UInt8 {
     BrandedWordArrayElement,
 }
 
+export data ArrayConstructionInputs {
+    requested:UInt64, placement:UInt64, length:UInt64, fill:UInt64, owner_site:UInt64,
+}
+
+export data NamedArraySchema {
+    element:ArraySlotElement,
+    element_module:UInt64,
+    element_identity:UInt64,
+    c_record:bool,
+    index:ArrayIndexDomain,
+}
+
 export data SuppliedView =
     NoSuppliedView {} |
     BrandedArraySchema { element:DeclaredType, index:ArrayIndexDomain, } |
     PreparedGenericConstruction { owner_site:UInt64, member:UInt64, null_fields:UInt64, } |
+    CompletedArrayMember { member:UInt64, } |
+    CheckedArrayMember { member:UInt64, schema:NamedArraySchema, } |
+    PendingArrayConstruction { inputs:ArrayConstructionInputs, } |
     BoundGenericCall { header:UInt64, past:UInt64, arguments:UInt64, } |
     SuppliedArrayView { type_module:UInt64, type_identity:UInt64, owner_role:UInt64, body:UInt64, readonly:bool,
         index_module:UInt64, index_identity:UInt64, index_backing:UInt8,
@@ -1615,6 +1631,7 @@ export data SuppliedView =
     IndexedArraySource { assignment:UInt64, target:UInt64, index:UInt64, } |
     PreparedArrayConstruction { requested:UInt64, placement:UInt64, length:UInt64, fill:UInt64,
         owner_site:UInt64, type_module:UInt64, type_identity:UInt64, element:ArraySlotElement,
+        array_member:UInt64,
         element_module:UInt64, element_identity:UInt64, c_record:bool,
         index_module:UInt64, index_identity:UInt64, index_backing:UInt8, } |
     EmptySumArrayFill { construction:UInt64, sum:UInt64, arm:UInt64, } |
@@ -2364,13 +2381,10 @@ func prepare_empty_sum_array_fill(nodes:const ExprNodes in N, names:const NameBi
     return true
 }
 
-func prepare_source_array_construction(nodes:const ExprNodes in N, names:const NameBindings in B,
-    selected:const SelectedExports in E, contracts:const ModuleInterfaces in C, published:UInt64,
-    aggregate:const AggregateFacts in A, work:const NameWork in W,
-    views:SuppliedViews in V, at:UInt64, used:UInt64, revision:UInt64,
-    construction:const ConstructionSites in S, report:NativeDeclarationResult in R) -> bool
-    where {const owner N, const owner B, const owner E, const owner C, const owner A, const owner W,
-           owner V, const owner S, owner R} {
+func bind_array_construction_inputs(nodes:const ExprNodes in N, names:const NameBindings in B,
+    at:UInt64, used:UInt64, revision:UInt64, construction:const ConstructionSites in S,
+    inputs:ArrayConstructionInputs in A, report:NativeDeclarationResult in R) -> bool
+    where {const owner N, const owner B, const owner S, owner A, owner R} {
     val requested <- construction.requested;
     if (requested >= at || construction.queried_operand != no_node()) {
         reject_declaration(report, at, unsupported_ordinary_construction());
@@ -2393,6 +2407,34 @@ func prepare_source_array_construction(nodes:const ExprNodes in N, names:const N
             return false
         }
     };
+    ref count = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref fill = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (construction.contents >= at ||
+        inspect_sequence_entry(nodes, revision, used, construction.contents, fill) != ArgumentSequence ||
+        fill.previous >= construction.contents ||
+        inspect_sequence_entry(nodes, revision, used, fill.previous, count) != ArgumentSequence ||
+        count.previous != no_node() || count.item >= fill.previous || fill.item >= construction.contents) {
+        reject_declaration(report, at, unsupported_ordinary_construction());
+        return false
+    };
+    inputs.requested <- requested;
+    inputs.placement <- placement;
+    inputs.length <- count.item;
+    inputs.fill <- fill.item;
+    (inputs.owner_site <- owner_site):void;
+    return true
+}
+
+func prepare_ordinary_array_construction(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, contracts:const ModuleInterfaces in C, published:UInt64,
+    aggregate:const AggregateFacts in A, work:const NameWork in W, views:SuppliedViews in V,
+    at:UInt64, used:UInt64, revision:UInt64, inputs:const ArrayConstructionInputs in S,
+    report:NativeDeclarationResult in R) -> bool
+    where {const owner N, const owner B, const owner E, const owner C, const owner A, const owner W,
+           owner V, const owner S, owner R} {
+    val requested <- inputs.requested;
+    val placement <- inputs.placement;
+    val owner_site <- inputs.owner_site;
     ref proof = make ArraySlotType {
         owner_site <- no_node(); type_module <- 0:UInt64; type_identity <- no_node(); element_module <- 0:UInt64; element_identity <- no_node()
     };
@@ -2425,29 +2467,133 @@ func prepare_source_array_construction(nodes:const ExprNodes in N, names:const N
         reject_declaration(report, requested, unsupported_ordinary_construction());
         return false
     };
-    ref count = make SequenceEntry { previous <- no_node(); item <- no_node() };
-    ref fill = make SequenceEntry { previous <- no_node(); item <- no_node() };
-    if (construction.contents >= at ||
-        inspect_sequence_entry(nodes, revision, used, construction.contents, fill) != ArgumentSequence ||
-        fill.previous >= construction.contents ||
-        inspect_sequence_entry(nodes, revision, used, fill.previous, count) != ArgumentSequence ||
-        count.previous != no_node() || count.item >= fill.previous || fill.item >= construction.contents) {
-        reject_declaration(report, at, unsupported_ordinary_construction());
-        return false
-    };
     if (kind == sum_type() && !imported_sum && !prepare_empty_sum_array_fill(nodes, names, work, views, at,
-        fill.item, proof.element_identity, used, revision)) {
-        reject_declaration(report, fill.item, unsupported_ordinary_construction());
+        inputs.fill, proof.element_identity, used, revision)) {
+        reject_declaration(report, inputs.fill, unsupported_ordinary_construction());
         return false
     };
     views[at] <- make PreparedArrayConstruction {
-        requested <- requested; placement <- placement; length <- count.item; fill <- fill.item;
+        requested <- requested; placement <- placement; length <- inputs.length; fill <- inputs.fill;
         owner_site <- owner_site; type_module <- proof.type_module; type_identity <- proof.type_identity;
+        array_member <- no_node();
         element <- slot_element(kind); element_module <- element_module; element_identity <- element_identity;
         c_record <- kind == record_type() && declared_c_layout(aggregate, contracts, published, element_module, element_identity);
         index_module <- index.defining_module;
         index_identity <- index.identity;
         index_backing <- index.backing
+    };
+    return true
+}
+
+func prepare_source_array_construction(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, contracts:const ModuleInterfaces in C, published:UInt64,
+    aggregate:const AggregateFacts in A, work:const NameWork in W,
+    views:SuppliedViews in V, at:UInt64, used:UInt64, revision:UInt64,
+    construction:const ConstructionSites in S, report:NativeDeclarationResult in R) -> bool
+    where {const owner N, const owner B, const owner E, const owner C, const owner A, const owner W,
+           owner V, const owner S, owner R} {
+    ref inputs = make ArrayConstructionInputs {
+        requested <- no_node(); placement <- no_node(); length <- no_node(); fill <- no_node(); owner_site <- no_node()
+    };
+    if (!bind_array_construction_inputs(nodes, names, at, used, revision, construction, inputs, report))
+        return false;
+    val requested <- inputs.requested;
+    if (array_application_binding(names[requested].kind)) {
+        (views[at] <- make PendingArrayConstruction { inputs <- inputs }):void;
+        return true
+    };
+    return prepare_ordinary_array_construction(nodes, names, selected, contracts, published,
+        aggregate, work, views, at, used, revision, inputs, report)
+}
+
+func completed_array_index(members:const ConcreteMembers in M, member:UInt64, work:const NameWork in W,
+    contracts:const ModuleInterfaces in C, published:UInt64, index:ArrayIndexDomain in D) -> bool
+    where {const owner M, const owner W, const owner C, owner D} {
+    const ref type = members.arrays[member].index;
+    if (type.category == ScalarType && type.type_kind == builtin_u64()) {
+        (index.backing <- builtin_u64()):void;
+        return true
+    };
+    if (type.category != BitsNominal || type.type_kind != numeric_brand_type()) return false;
+    index.defining_module <- type.module;
+    index.identity <- type.identity;
+    val backing <- brand_backing(work, contracts, published, numeric_brand_type(), type.module, type.identity);
+    (index.backing <- backing):void;
+    return backing == builtin_u8() || backing == builtin_u32() || backing == builtin_u64()
+}
+
+func seal_named_array_schema(members:const ConcreteMembers in M, aggregate:const AggregateFacts in A,
+    work:const NameWork in W, contracts:const ModuleInterfaces in C, published:UInt64,
+    views:SuppliedViews in V, at:UInt64, member:UInt64, report:NativeDeclarationResult in R) -> bool
+    where {const owner M, const owner A, const owner W, const owner C, owner V, owner R} {
+    if (member >= members.arrays.size || !members.arrays[member].complete) {
+        reject_declaration(report, at, unsupported_ordinary_construction());
+        return false
+    };
+    const ref element = members.arrays[member].element;
+    val kind <- element.type_kind;
+    val scalars <- element.category == ScalarType &&
+        (kind == builtin_u8() || kind == builtin_u64() || kind == builtin_bool());
+    val nominal <- element.category == BitsNominal &&
+        (kind == sum_type() || kind == record_type() || kind == enum_type() ||
+         (kind == numeric_brand_type() && brand_backing(work, contracts, published,
+             kind, element.module, element.identity) == builtin_u64()));
+    ref index = make ArrayIndexDomain {
+        defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8
+    };
+    if ((!scalars && !nominal) || !completed_array_index(members, member, work, contracts, published, index)) {
+        reject_declaration(report, at, unsupported_ordinary_construction());
+        return false
+    };
+    val module <- if (nominal) { (element.module) } else { 0:UInt64 };
+    val identity <- if (nominal) { (element.identity) } else { no_node() };
+    (views[at] <- make CheckedArrayMember {
+        member <- member;
+        schema <- make NamedArraySchema {
+            element <- slot_element(kind); element_module <- module; element_identity <- identity;
+            c_record <- kind == record_type() && declared_c_layout(aggregate, contracts, published, module, identity);
+            index <- index
+        }
+    }):void;
+    return true
+}
+
+func prepare_completed_array_construction(views:SuppliedViews in V, at:UInt64,
+    inputs:const ArrayConstructionInputs in S, report:NativeDeclarationResult in R) -> bool
+    where {owner V, const owner S, owner R} {
+    return case views[inputs.requested] of {
+        CheckedArrayMember { val member <-, val schema <-, } -> {
+            (views[at] <- make PreparedArrayConstruction {
+                requested <- inputs.requested; placement <- inputs.placement; length <- inputs.length; fill <- inputs.fill;
+                owner_site <- inputs.owner_site; type_module <- 0:UInt64; type_identity <- no_node(); array_member <- member;
+                element <- schema.element; element_module <- schema.element_module; element_identity <- schema.element_identity;
+                c_record <- schema.c_record; index_module <- schema.index.defining_module;
+                index_identity <- schema.index.identity; index_backing <- schema.index.backing
+            }):void;
+            true
+        };
+        _ -> {
+            reject_declaration(report, inputs.requested, unsupported_ordinary_construction());
+            false
+        }
+    }
+}
+
+export func complete_named_array_operands(members:const ConcreteMembers in M, aggregate:const AggregateFacts in A,
+    work:const NameWork in W, contracts:const ModuleInterfaces in C, published:UInt64,
+    views:SuppliedViews in V, used:UInt64, report:NativeDeclarationResult in R) -> bool
+    where {const owner M, const owner A, const owner W, const owner C, owner V, owner R} {
+    for (at in 0:UInt64 .. used) {
+        case views[at] of {
+            CompletedArrayMember { val member <-, } -> {
+                if (!seal_named_array_schema(members, aggregate, work, contracts, published, views, at, member, report))
+                    return false
+            };
+            PendingArrayConstruction { val inputs <-, } -> {
+                if (!prepare_completed_array_construction(views, at, inputs, report)) return false
+            };
+            _ -> {}
+        }
     };
     return true
 }
@@ -6286,6 +6432,10 @@ export func prepare_object_array_operands(nodes:const ExprNodes in N, names:cons
     ref transfer = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64 };
     for (at in 0:UInt64 .. used) {
         if (work[at].array_construction &&
+            !(case views[at] of {
+                PreparedArrayConstruction { val member <- array_member, } -> member != no_node();
+                _ -> false
+            }) &&
             (inspect_construction(nodes, revision, used, at, construction) != PositionalConstruction ||
              !prepare_source_array_construction(nodes, names, selected, contracts, published, aggregate,
                 work, views, at, used, revision, construction, report))) return false;
@@ -6342,8 +6492,17 @@ export func prepare_module_calls(nodes:const ExprNodes in N, names:const NameBin
     if (emit_object) {
         ref object_call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
         ref object_output = make SequenceEntry { previous <- no_node(); item <- no_node() };
+        ref object_array = make ConstructionSites {
+            requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
+            initializer <- no_node(); contents <- no_node()
+        };
         val object_head <- no_node();
         for (site in 0:UInt64 .. used) {
+            if (work[site].array_construction &&
+                inspect_construction(nodes, revision, used, site, object_array) == PositionalConstruction &&
+                object_array.requested < site && array_application_binding(names[object_array.requested].kind) &&
+                !prepare_source_array_construction(nodes, names, selected, contracts, interface_count,
+                    aggregate, work, views, site, used, revision, object_array, report)) return false;
             if (case views[site] of { NoSuppliedView -> true; _ -> false }) {
                 prepare_niladic_scalar_source(nodes, names, work, views, site, used, revision)
             };
@@ -6792,7 +6951,7 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
         # family entries. Larger recipes use the general stage allowance.
         if (rows != no_node()) {
             kind <- names[at].kind;
-            if (kind == generic_product_binding() || kind == generic_constructor_binding() ||
+            if (generic_type_binding(kind) || kind == generic_constructor_binding() ||
                 kind == generic_method_binding() || form == CProvider || form == CEntry ||
                 formal_shape == HereFormalSyntax ||
                 (formal_shape == OrdinaryFormal && formal.mode != ValueFormal && formal.mode != ExplicitValueFormal)) {
@@ -8139,8 +8298,8 @@ func publish_declaration(nodes:const ExprNodes in N, names:const NameBindings in
     (exports[at:ExportRow].shape <- 0:UInt8):void;
     if (kind == ordinary_selection() || kind == symbolic_selection())
         return publish_selection(selected, target, exports, at);
-    if (kind == generic_product_binding()) {
-        exports[at:ExportRow].kind <- generic_product_export();
+    if (generic_type_binding(kind)) {
+        exports[at:ExportRow].kind <- if (kind == generic_array_binding()) { generic_array_export() } else { generic_product_export() };
         return true
     };
     if (kind == callable_binding() && target < used &&

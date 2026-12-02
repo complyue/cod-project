@@ -27,7 +27,8 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     ModuleSelection, BulkModuleSelection, DefaultPublicSet, CallableDefinition, CEntryDefinition, CProviderDeclaration,
     HandleType, EnumDefinition, TypeSynonym,
     OwningHandleBinding, BorrowedHandleBinding,
-    RecordDefinition, GenericRecordDefinition, SumDefinition, ArrayDefinition, RegionDefinition, Publication, ProcedureSymbol, TextLiteral, NullLiteral,
+    RecordDefinition, GenericRecordDefinition, SumDefinition, ArrayDefinition, GenericArrayDefinition,
+    RegionDefinition, Publication, ProcedureSymbol, TextLiteral, NullLiteral,
     BlockSyntax, ScopeSyntax, DiscardedExpression, CheckedTypeAssertion, PredicateAssertion, ProtectedBlock, CaseExpression,
     ReturningCondition,
     BreakValue, BreakVoid, ContinueValue, ContinueVoid, CaseFallthrough, CaseFailure, RaiseValue, RaisePending, NamedThrow,
@@ -4268,6 +4269,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 GenericRecordDefinition -> { return; };
                 SumDefinition -> { return; };
                 ArrayDefinition -> { return; };
+                GenericArrayDefinition -> { return; };
                 (Publication) -> { return; };
                 (TextLiteral) -> {
                     command(code, plan, text_literal(), slot(at), syntax.span.first, syntax.span.past, 0:UInt64);

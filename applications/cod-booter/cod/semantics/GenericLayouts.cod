@@ -1,21 +1,21 @@
 using "./../syntax/ParserStorage.cod" { no_node, FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal } };
-using "./NameResolution.cod" { native_scalar, record_type };
+using "./NameResolution.cod" { native_scalar, record_type, array_type, numeric_brand_type, builtin_u64 };
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
-    ModuleInterfaces, find_interface, generic_product_interface, generic_callable_interface, enum_type, sum_type,
-    InterfacePayload { GenericProduct, GenericCallable, RecipeParameter, RecipeField, RecipeBuiltin, RecipeNominal,
+    ModuleInterfaces, find_interface, generic_product_interface, generic_array_interface, generic_callable_interface, enum_type, sum_type,
+    InterfacePayload { GenericProduct, GenericArray, GenericCallable, RecipeParameter, RecipeField, RecipeBuiltin, RecipeNominal,
         RecipeTypeParameter, RecipeApplication, RecipeFormal, RecipeOwner, RecipeResult, RecipeNullInitializer },
     RecipeResultMode { ReferenceRecipe },
     AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord },
 };
 
 using "./NativeDeclarations.cod" {
-    NativeDeclarationResult, SuppliedViews, SuppliedView { PreparedGenericConstruction }
+    NativeDeclarationResult, SuppliedViews, SuppliedView { PreparedGenericConstruction, CompletedArrayMember }
 };
 
 using "./GenericTypes.cod" {
     ConcreteMembers, Product, TypeKey, TypeKeys, MemberField,
-    TypeCategory { UnknownType, ScalarType, BitsNominal, ConcreteProductType },
+    TypeCategory { UnknownType, ScalarType, BitsNominal, ConcreteProductType, ConcreteArrayType },
     matches_member_application, find_member_field,
 };
 
@@ -24,11 +24,14 @@ array ConstructorChecks[UInt64]:bool;
 array RequestMembers[UInt64]:UInt64;
 data Layouts {
     product_count:UInt64,
+    array_count:UInt64,
     argument_count:UInt64,
     field_count:UInt64,
     exhausted:bool,
 }
-data TypeCursor { next:UInt64, past:UInt64, parameters:UInt64, substitution:UInt64, }
+data TypeCursor {
+    next:UInt64, past:UInt64, parameters:UInt64, arguments:UInt64, arity:UInt64,
+}
 data RecipeRanges {
     local_count:UInt64,
     imported_count:UInt64,
@@ -53,8 +56,8 @@ func read_nominal(imported:const ModuleInterfaces in G, published:UInt64, module
     val row <- (find_interface(imported, published, module, declaration)):UInt64;
     if (row == no_node()) return false;
     val kind <- imported[row:InterfaceRow].interface_kind;
-    if (kind != enum_type() && kind != sum_type() && kind != record_type()) return false;
-    if (kind != enum_type() && imported[row:InterfaceRow].aggregate_storage != CoDBitsAggregate &&
+    if (kind != enum_type() && kind != numeric_brand_type() && kind != sum_type() && kind != record_type()) return false;
+    if ((kind == sum_type() || kind == record_type()) && imported[row:InterfaceRow].aggregate_storage != CoDBitsAggregate &&
         imported[row:InterfaceRow].aggregate_storage != CLayoutBitsRecord) return false;
     result.category <- (BitsNominal:TypeCategory);
     result.type_kind <- kind;
@@ -132,7 +135,7 @@ func fill_product(rows:const ModuleInterfaces in I, published:UInt64, local:cons
     };
     ref cursor = make TypeCursor {
         next <- parameter + arity; past <- past; parameters <- parameter;
-        substitution <- product
+        arguments <- members.products[product].arguments; arity <- arity
     };
     ref field_type = make TypeKey { category <- (UnknownType:TypeCategory); type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
     val recipe <- no_node();
@@ -198,6 +201,54 @@ func complete_application(local:const ModuleInterfaces in L, imported:const Modu
     return if (complete) { product } else { no_node() }
 }
 
+func complete_array(rows:const ModuleInterfaces in I, published:UInt64, header:UInt64,
+    local:const ModuleInterfaces in L, imported:const ModuleInterfaces in G,
+    ranges:const RecipeRanges in C, members:ConcreteMembers in M, layouts:Layouts in W,
+    arguments:UInt64, arity:UInt64, depth:UInt64) -> UInt64
+    where {const owner I, const owner L, const owner G, const owner C, owner M, owner W} {
+    val module <- rows[header:InterfaceRow].defining_module;
+    val declaration <- rows[header:InterfaceRow].declaration;
+    for (candidate in 0:UInt64 .. layouts.array_count) {
+        if (members.arrays[candidate].module == module && members.arrays[candidate].declaration == declaration) {
+            if (!members.arrays[candidate].complete) return no_node();
+            if (members.arrays[candidate].arity == arity &&
+                equal_arguments(members.arguments, members.arrays[candidate].arguments, arguments, arity)) return candidate;
+        }
+    };
+    val count <- rows[header:InterfaceRow].entry_count;
+    if (count > published - header - 1:UInt64 || arity > count) return no_node();
+    if (!(case rows[header:InterfaceRow].payload of {
+        GenericArray { val parameters <-, } -> parameters == arity;
+        _ -> false
+    })) return no_node();
+    val parameter <- header + 1:UInt64;
+    for (ordinal in 0:UInt64 .. arity) {
+        if (!(case rows[(parameter + ordinal):InterfaceRow].payload of { RecipeParameter -> true; _ -> false }))
+            return no_node()
+    };
+    val member <- layouts.array_count;
+    if (member >= members.arrays.size) {
+        (layouts.exhausted <- true):void;
+        return no_node()
+    };
+    members.arrays[member].module <- module;
+    members.arrays[member].declaration <- declaration;
+    members.arrays[member].arguments <- arguments;
+    members.arrays[member].arity <- arity;
+    layouts.array_count <- member + 1:UInt64;
+    ref cursor = make TypeCursor {
+        next <- parameter + arity; past <- parameter + count; parameters <- parameter;
+        arguments <- arguments; arity <- arity
+    };
+    if (!read_type(rows, local, imported, ranges, members, layouts, cursor, members.arrays[member].index, depth + 1:UInt64) ||
+        !read_type(rows, local, imported, ranges, members, layouts, cursor, members.arrays[member].element, depth + 1:UInt64) ||
+        cursor.next != cursor.past) return no_node();
+    val index <- members.arrays[member].index.type_kind;
+    if (index != builtin_u64() && index != numeric_brand_type()) return no_node();
+    (members.arrays[member].complete <- true):void;
+    return member
+}
+
 func read_type(rows:const ModuleInterfaces in I, local:const ModuleInterfaces in L,
     imported:const ModuleInterfaces in G, ranges:const RecipeRanges in C, members:ConcreteMembers in M, layouts:Layouts in W,
     cursor:TypeCursor in U, result:TypeKey in R, depth:UInt64) -> bool
@@ -207,6 +258,10 @@ func read_type(rows:const ModuleInterfaces in I, local:const ModuleInterfaces in
     cursor.next <- row + 1:UInt64;
     val product <- no_node();
     val first <- no_node();
+    val local_family <- false;
+    val header <- no_node();
+    val family <- 0:UInt8;
+    val member <- no_node();
     case rows[row:InterfaceRow].payload of {
         RecipeBuiltin { val kind <-, } -> {
             if (!native_scalar(kind)) return false;
@@ -220,11 +275,9 @@ func read_type(rows:const ModuleInterfaces in I, local:const ModuleInterfaces in
             return read_nominal(imported, ranges.imported_count, defining_module, declaration, result)
         };
         RecipeTypeParameter { val binder <-, } -> {
-            product <- cursor.substitution;
-            if (product >= layouts.product_count) return false;
-            for (ordinal in 0:UInt64 .. members.products[product].arity) {
+            for (ordinal in 0:UInt64 .. cursor.arity) {
                 if (rows[(cursor.parameters + ordinal):InterfaceRow].declaration == binder) {
-                    (result <- members.arguments[members.products[product].arguments + ordinal]):void;
+                    (result <- members.arguments[cursor.arguments + ordinal]):void;
                     return true
                 }
             };
@@ -240,6 +293,29 @@ func read_type(rows:const ModuleInterfaces in I, local:const ModuleInterfaces in
             for (ordinal in 0:UInt64 .. arguments) {
                 if (!read_type(rows, local, imported, ranges, members, layouts, cursor, members.arguments[first + ordinal], depth + 1:UInt64)) return false
             };
+            local_family <- defining_module == ranges.module;
+            header <- if (local_family) {
+                (find_interface(local, ranges.local_count, defining_module, declaration)):UInt64
+            } else {
+                (find_interface(imported, ranges.imported_count, defining_module, declaration)):UInt64
+            };
+            if (header == no_node()) return false;
+            family <- if (local_family) { (local[header:InterfaceRow].interface_kind) }
+                else { (imported[header:InterfaceRow].interface_kind) };
+            if (family == generic_array_interface()) {
+                member <- if (local_family) {
+                    complete_array(local, ranges.local_count, header, local, imported, ranges, members, layouts, first, arguments, depth)
+                } else {
+                    complete_array(imported, ranges.imported_count, header, local, imported, ranges, members, layouts, first, arguments, depth)
+                };
+                if (member == no_node()) return false;
+                result.category <- (ConcreteArrayType:TypeCategory);
+                result.type_kind <- array_type();
+                result.module <- ranges.module;
+                (result.identity <- member):void;
+                return true
+            };
+            if (family != generic_product_interface()) return false;
             product <- complete_application(local, imported, ranges, members, layouts, defining_module, declaration, first, arguments, depth);
             if (product == no_node()) return false;
             result.category <- (ConcreteProductType:TypeCategory);
@@ -371,15 +447,17 @@ export func complete_generic_constructions(local:const ModuleInterfaces in L, lo
     if (local_count >= term_past || term_past > local.size ||
         imported_count > imported.size || term_past > no_node() - imported_count) return false;
     val capacity <- term_past + imported_count;
-    if (members.products.size < capacity || members.arguments.size < capacity ||
+    if (members.products.size < capacity || members.arrays.size < capacity || members.arguments.size < capacity ||
         members.fields.size < capacity) return false;
     ref layouts = make Layouts {
-        product_count <- 0:UInt64; argument_count <- 0:UInt64; field_count <- 0:UInt64; exhausted <- false
+        product_count <- 0:UInt64; array_count <- 0:UInt64; argument_count <- 0:UInt64; field_count <- 0:UInt64; exhausted <- false
     };
     const ref ranges = make RecipeRanges {
         local_count <- local_count; imported_count <- imported_count; module <- module; object_layout <- object_layout
     };
-    ref cursor = make TypeCursor { next <- no_node(); past <- no_node(); parameters <- no_node(); substitution <- no_node() };
+    ref cursor = make TypeCursor {
+        next <- no_node(); past <- no_node(); parameters <- no_node(); arguments <- no_node(); arity <- 0:UInt64
+    };
     ref result = make TypeKey { category <- (UnknownType:TypeCategory); type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
     ref selected = make RequestMembers(requests.size, no_node());
     for (at in 0:UInt64 .. requests.size) {
@@ -387,14 +465,19 @@ export func complete_generic_constructions(local:const ModuleInterfaces in L, lo
             cursor.next <- requests[at].first;
             cursor.past <- requests[at].past;
             if (!read_type(local, local, imported, ranges, members, layouts, cursor, result, 0:UInt64) ||
-                cursor.next != cursor.past || result.category != (ConcreteProductType:TypeCategory) ||
-                !members.products[result.identity].complete) {
+                cursor.next != cursor.past ||
+                (result.category != ConcreteArrayType &&
+                 (result.category != ConcreteProductType || !members.products[result.identity].complete))) {
                 if (layouts.exhausted) return false;
                 report.diagnostic <- 159:UInt8;
                 (report.node <- at):void;
                 return false
             };
-            (selected[at] <- result.identity):void
+            if (result.category == ConcreteArrayType) {
+                (views[at] <- make CompletedArrayMember { member <- result.identity }):void
+            } else {
+                (selected[at] <- result.identity):void
+            }
         }
     };
     return apply_constructor_requests(local, local_count, imported, imported_count, module,
