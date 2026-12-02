@@ -19,7 +19,7 @@ using "./../syntax/ParserStorage.cod" ConstructionSyntax {
 using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, LocalPublication, EnumTypeDeclaration,
     TypeSynonymDeclaration, NumericBrandDeclaration, OpaqueBrandDeclaration, AbstractTypeDeclaration,
-    NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration,
+    NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration, ValueSymbolDeclaration,
     OtherDeclaration, GenericProductDeclaration, GenericArrayDeclaration, HandleTypeDeclaration, NamedRegion
 };
 using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CProvider, CEntry };
@@ -102,6 +102,7 @@ export data ModuleBindingResult {
     first_scoped:UInt64,
     entry:bool,
     requires_operand_checks:bool,
+    has_scalar_symbols:bool,
     has_deferred_catch:bool,
     has_source_bodies:bool,
     has_closed_application:bool,
@@ -198,7 +199,7 @@ func extended_declaration(nodes:const ExprNodes in N, revision:UInt64, used:UInt
         selected.mode == ReexportResource;
     if (emit_object && (shape == NominalRecord || shape == NativeRecord || shape == NominalSum || shape == ArrayTypeDeclaration || shape == NamedRegion ||
         shape == AbstractTypeDeclaration || shape == NativeSymbolDeclaration ||
-        shape == ReferenceSymbolDeclaration || shape == ProcedureSymbolDeclaration ||
+        shape == ReferenceSymbolDeclaration || shape == ProcedureSymbolDeclaration || shape == ValueSymbolDeclaration ||
         shape == LocalPublication ||
         shape == HandleTypeDeclaration || mode == ModuleCallable || mode == CProvider || mode == CEntry || reexport))
         return false;
@@ -310,7 +311,7 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                     0:UInt8
                 };
                 ProcedureSymbol -> 0:UInt8;
-                ValueSymbol -> unsupported_module_declaration();
+                ValueSymbol -> { result.has_scalar_symbols <- true; (result.requires_operand_checks <- true):void; 0:UInt8 };
                 ScopedProcedureDefinition -> 0:UInt8;
                 (ProcedureActivation) -> { unsupported_scoped_procedure() };
                 RegionDefinition -> 0:UInt8;
@@ -384,6 +385,7 @@ export func check_parsed_module_profile(nodes:const ExprNodes in N, emit_object:
     result.diagnostic <- 0:UInt8;
     result.related_first <- no_node();
     result.requires_operand_checks <- false;
+    result.has_scalar_symbols <- false;
     result.has_deferred_catch <- false;
     result.has_source_bodies <- false;
     result.first_scoped <- no_node();

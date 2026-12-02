@@ -182,6 +182,10 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: this module binding is unproved on a recovering startup path\n", stderr);
     else if (diagnostic->stage == 5 && diagnostic->code == 211)
         fputs(": error: module cleanup registration from a startup catch is outside the supported compiler profile\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 212)
+        fputs(": error: this value symbol type is outside the supported scalar symbol profile\n", stderr);
+    else if (diagnostic->stage == 5 && diagnostic->code == 213)
+        fputs(": error: this scalar symbol supply is unproved at its use\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 50)
         fputs(": error: expected ref after not init\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 51)

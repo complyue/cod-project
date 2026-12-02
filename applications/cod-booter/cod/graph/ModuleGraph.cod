@@ -7,6 +7,7 @@ using "./../providers" {
 using "ASCII" ASCII { SPACE, LEFT_PAREN, RIGHT_PAREN, COLON };
 using "./../semantics/FormattingProcedures.cod" { prepare_formatting_procedures, finish_formatting_procedures };
 using "./../semantics/ScopedTextChecking.cod" { check_scoped_effect_requirements, needs_ambient_handle_requirements };
+using "./../semantics/ScalarSymbolChecking.cod" unproved_scalar_symbol;
 using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter };
 using "./ModuleExportStorage.cod" { InterfaceRow, ScopedRoutineContracts, ScopedRoutineExit, ScopedRoutineExits, ByteArrayFailures, ArrayReadCompletion { NoArrayRead } };
 using "./../syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
@@ -53,7 +54,7 @@ using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, EnumTypeDeclaration, TypeSynonymDeclaration,
     NumericBrandDeclaration, OpaqueBrandDeclaration,
     AbstractTypeDeclaration, GenericProductDeclaration, GenericArrayDeclaration, LocalPublication,
-    NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration, HandleTypeDeclaration, NamedRegion
+    NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration, ValueSymbolDeclaration, HandleTypeDeclaration, NamedRegion
 };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ExprPayload {
@@ -125,7 +126,8 @@ using "./../semantics/NativeDeclarations.cod" {
     publish_module_exports, publish_namespace_bindings, has_object_native_interface, stage_object_native_interfaces, prepare_object_native_calls, SuppliedViews, SuppliedView { NoSuppliedView, CheckedReadonlyReader },
     prepared_native_scalars_only,
 };
-using "./../semantics/NativeDeclarations.cod" SuppliedView { PreparedSourceLoanProcedure, CheckedSourceLoanProcedure };
+using "./../semantics/NativeDeclarations.cod" SuppliedView { PreparedSourceLoanProcedure, CheckedSourceLoanProcedure,
+    ScalarSymbolRead, ScalarSymbolInstallation };
 using "./../semantics/NameResolution.cod" { TypeAssertionSelection { NoTypeSelection }, IntegerContext { NoIntegerContext } };
 using "./../semantics/GenericInterfaces.cod" { stage_generic_interfaces, stage_closed_type };
 using "./../semantics/GenericBodyChecking.cod" {
@@ -968,7 +970,7 @@ func library_declaration(nodes:const ExprNodes in N, tree:const ParseResult in T
         shape == EnumTypeDeclaration ||
         shape == TypeSynonymDeclaration || shape == NumericBrandDeclaration || shape == OpaqueBrandDeclaration ||
         shape == NativeSymbolDeclaration || shape == ReferenceSymbolDeclaration ||
-        shape == ProcedureSymbolDeclaration || shape == LocalPublication || shape == HandleTypeDeclaration ||
+        shape == ProcedureSymbolDeclaration || shape == ValueSymbolDeclaration || shape == LocalPublication || shape == HandleTypeDeclaration ||
         shape == NamedRegion
 }
 
@@ -1120,6 +1122,17 @@ func check_startup_places(nodes:const ExprNodes in N, names:const NameBindings i
     return true
 }
 
+func check_scalar_symbols(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
+    views:const SuppliedViews in V, sites:const CompletionSites in C, result:ModuleBindingResult in R) -> bool
+    where {const owner N, const owner B, const owner W, const owner V, const owner C, owner R} {
+    if (!result.has_scalar_symbols) return true;
+    val problem <- unproved_scalar_symbol(nodes, names, work, views, sites, result.frontend.tree.root,
+        result.frontend.tree.revision, result.entry);
+    if (problem == no_node()) return true;
+    binding_diagnostic(nodes, result, module_completion_failed(), 213:UInt8, problem);
+    return false
+}
+
 func has_native_entry(rows:const ModuleInterfaces in I, prefix:UInt64) -> bool where {const owner I} {
     if (prefix > rows.size) return false;
     for (row in 0:UInt64 .. prefix) {
@@ -1180,6 +1193,7 @@ func supported_startup_defer(nodes:const ExprNodes in N, names:const NameBinding
             };
             _ -> false
         };
+        if (case views[value] of { ScalarSymbolRead -> true; _ -> false }) { (bits <- true):void };
         if (!bits && (names[value].kind != local_binding() || facts[value].reception != local_place() ||
             names[value].declaration >= action || names[names[value].declaration].scope != root)) return false;
         (argument <- item.previous):void
@@ -1213,7 +1227,7 @@ func retained_initializer_site(nodes:const ExprNodes in N, names:const NameBindi
         if (names[at].scope == root && (case nodes[at:AstRow] of {
             Occupied { val syntax <- node, } -> case syntax.payload of {
                 BindSymbolEffect -> true;
-                InstallSymbolEffect -> true;
+                InstallSymbolEffect -> !(case views[at] of { ScalarSymbolInstallation -> true; _ -> false });
                 ScopedProcedureDefinition -> true;
                 _ -> false
             };
@@ -1308,6 +1322,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         };
         if (checked && routines.size != 0:UInt64) { publish_object_call_exits(nodes, names, exits, routines, used, revision) }
     };
+    checked <- checked && check_scalar_symbols(nodes, names, work, views, sites, result);
     if (checked && startup) {
         val root <- result.frontend.tree.root;
         val retained <- retained_initializer_site(nodes, names, facts, sites, views, root, revision);
@@ -1622,6 +1637,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         return false
     };
     if (!check_startup_places(nodes, names, work, facts, sites, result) ||
+        !check_scalar_symbols(nodes, names, work, views, sites, result) ||
         !finish_graph_omitted_void(nodes, omitted_void, sites, demand, facts, result, used)) return false;
     if (!executable) {
         if (result.first_scoped != no_node()) {
@@ -1978,7 +1994,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         };
         stage <- 0:UInt8; diagnostic <- 0:UInt8; related_first <- no_node(); symbol_binder <- no_node(); first_scoped <- no_node();
         entry <- progress[0:UInt64].entry != 0:UInt8;
-        requires_operand_checks <- false; has_deferred_catch <- false; has_source_bodies <- false;
+        requires_operand_checks <- false; has_scalar_symbols <- false; has_deferred_catch <- false; has_source_bodies <- false;
         has_closed_application <- false; source_interface_rows <- no_node();
     };
     val used <- result.frontend.tree.used;

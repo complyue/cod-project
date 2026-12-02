@@ -166,7 +166,8 @@ using "./../syntax/ParserStorage.cod" ExprPayload { PrecedingAddition };
 using "./../syntax/ParserStorage.cod" { completion_syntax, CompletionSyntax { ReturnCompletion, ContinueCompletion } };
 using "./ExceptionTypes.cod" { ExceptionType, resolve_exception_type };
 using "./DeclarationDemand.cod" { DeclarationDemands, needs_body_check, needs_signature_check, published_local_family };
-using "./NativeDeclarations.cod" SuppliedView { BoundHandleSymbolRead, AmbientHandleSymbolRead, BoundHandleSymbolInstallation };
+using "./NativeDeclarations.cod" SuppliedView { BoundHandleSymbolRead, AmbientHandleSymbolRead, BoundHandleSymbolInstallation,
+    ScalarSymbolRead, ScalarSymbolInstallation };
 using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, ConstantEnumAssertion, ValueEnumAssertion, ConstantNumericAssertion, UnsignedValueAssertion, FittedArrayHead };
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, describe_type, describe_record_member, lexical_builder_conforms,
@@ -11618,6 +11619,19 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             PreparedSumConstruction { val definition <-, val first_argument <-, val owner_site <-, } -> {
                 return check_sum_constructor_use(nodes, names, links, facts, views, at, definition, first_argument,
                     owner_site, used, revision)
+            };
+            ScalarSymbolRead -> { set_result(facts, at, scalar_u64()); return 0:UInt8 };
+            ScalarSymbolInstallation { val input <-, } -> {
+                if (input >= at) return invalid_operand_tree();
+                if (facts[input].kind == never_result()) {
+                    set_result(facts, at, never_result());
+                    return 0:UInt8
+                };
+                if (!compatible_operand_nominal(facts, input, scalar_u64(), 0:UInt64, 0:UInt64))
+                    return wrong_operand_type();
+                array_problem <- require_value_bits(nodes, facts, input, scalar_u64());
+                if (array_problem == 0:UInt8) { only_void(facts, at) };
+                return array_problem
             };
             BoundHandleSymbolRead { val type_module <-, val type_identity <-, val owner_site <-, } -> {
                 if (owner_site >= at || type_identity == no_node()) return unproved_owner();

@@ -43,7 +43,7 @@ using "./../syntax/ParserStorage.cod" { ReadinessAssertionSites, inspect_ref_rea
 using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     OtherDeclaration, InvalidDeclaration, NominalRecord, NativeRecord, HandleTypeDeclaration, ArrayTypeDeclaration,
     EnumTypeDeclaration, AbstractTypeDeclaration, TypeSynonymDeclaration, NumericBrandDeclaration,
-    OpaqueBrandDeclaration, NativeSymbolDeclaration, ReferenceSymbolDeclaration,
+    OpaqueBrandDeclaration, NativeSymbolDeclaration, ReferenceSymbolDeclaration, ValueSymbolDeclaration,
     LocalPublication, NominalSum, GenericProductDeclaration, GenericArrayDeclaration, ProcedureSymbolDeclaration, NamedRegion,
 };
 using "./../syntax/ParserStorage.cod" {
@@ -426,6 +426,7 @@ export func closed_array_binding() -> UInt8 { return 60:UInt8 }
 export func sum_constructor_binding() -> UInt8 { return 61:UInt8 }
 export func builtin_i32() -> UInt8 { return 62:UInt8 }
 export func raw_array_fill() -> UInt8 { return 63:UInt8 }
+export func value_symbol_binding() -> UInt8 { return 64:UInt8 }
 export func brand_type(kind:UInt8) -> bool {
     return kind == numeric_brand_type() || kind == opaque_brand_type()
 }
@@ -468,7 +469,7 @@ export func text_type(kind:UInt8) -> bool {
 
 func symbol_binding(kind:UInt8) -> bool {
     return kind == symbolic_selection() || kind == native_symbol_binding() || kind == reference_symbol_binding() ||
-        kind == procedure_symbol_binding();
+        kind == procedure_symbol_binding() || kind == value_symbol_binding();
 }
 
 export func native_scalar(kind:UInt8) -> bool {
@@ -915,7 +916,7 @@ func resolve_value(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
             return;
         } else {};
     } else {
-        if (kind == native_symbol_binding() || kind == reference_symbol_binding() || kind == procedure_symbol_binding()) {
+        if (kind != symbolic_selection() && symbol_binding(kind)) {
             reject_name(state, name, expected_symbol_binding());
             return;
         };
@@ -3705,6 +3706,10 @@ func register_module(source:const SourceBytes in S, nodes:const ExprNodes in N, 
                 reject_name(state, form, unsupported_named_region());
                 return
             };
+            if (kind == value_symbol_binding() && module_item_publication(nodes, state.syntax_used, item)) {
+                reject_name(state, form, unsupported_module_declaration());
+                return
+            };
             if (kind == procedure_symbol_binding() && module_item_publication(nodes, state.syntax_used, item)) {
                 reject_name(state, form, unsupported_procedure_symbol());
                 return
@@ -3741,6 +3746,7 @@ func declaration_binding_kind(shape:DeclarationSyntax) -> UInt8 {
         NumericBrandDeclaration -> numeric_brand_type();
         OpaqueBrandDeclaration -> opaque_brand_type();
         (NativeSymbolDeclaration) -> { native_symbol_binding() };
+        ValueSymbolDeclaration -> value_symbol_binding();
         (ReferenceSymbolDeclaration) -> { reference_symbol_binding() };
         ProcedureSymbolDeclaration -> procedure_symbol_binding();
         (_) -> { 0:UInt8 };
@@ -5566,7 +5572,7 @@ func resolve_module_form(source:const SourceBytes in S, nodes:const ExprNodes in
         };
         return;
     };
-    if (shape == NativeSymbolDeclaration || shape == ReferenceSymbolDeclaration) {
+    if (shape == NativeSymbolDeclaration || shape == ReferenceSymbolDeclaration || shape == ValueSymbolDeclaration) {
         resolve_type_name(source, nodes, bindings, work, state, declaration.value_type);
         return;
     };
