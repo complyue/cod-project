@@ -39,6 +39,8 @@ The linked placed `VectorCells[UInt8]` example returns 0 and a fill/read of the 
 
 The [integrated port](https://github.com/complyue/cod-project/commit/1f0965c6859ce117184c28c9af9f6f91f77cffa6) passes all three commands and links the same native observer. It reproduces the selection checkpoint's C providers and linked package, array and Points controls.
 
+Both generations check the full booter source, reproduce the seed's C provider pair, and emit the same self-object with SHA-256 `28f8c43a32e093ee449b48fb89f19583b2726b543dd0b3d6ce28e87d419e6161`. The linked second generation repeats the 17/29 session observer, the failed acquisition and output-retention controls, and the stored function-value cleanup and fatal native adapter traces. Dense512 peak RSS over three runs per command is 72,824 KiB for declarations, 73,608 KiB for providers and 96,236 KiB for objects. The lexer and damaged dense controls also pass their existing budgets.
+
 ## 2026-12-02 — Refine readonly nullable sum formals
 
 <a id="k-booter-nullable-sum-formals-20261202"></a>
