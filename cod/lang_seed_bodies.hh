@@ -462,6 +462,7 @@ class BodyExtraction {
     const Expression *site;
     CasePattern pattern;
     std::vector<size_t> payload_fields;
+    bool has_continuing_input = false;
   };
   struct CaseArm {
     CaseHeader header;
@@ -7582,8 +7583,8 @@ class BodyExtraction {
       input.nullable_subject = subject.targets.contains(null_target);
       input.regional_subject = placement == OwnerPlacement::region;
       if (expr.case_resumes)
-        expect(scalar_type(subject.type) && !subject.view, expr.at,
-               "seed case fallthrough needs an independent scalar subject");
+        expect(scalar_type(subject.type) && (!subject.view || (borrowed && !subject.nullable_view)), expr.at,
+               "seed case fallthrough needs scalar bits or a live non-null scalar place");
       CaseScan scan{std::move(input), subject.type, subject.view ? &subject : nullptr, supplied_, borrowed, sum, allow_scope};
       scan.result_context = result_context;
       if ((enumeration || subject.type == Type::boolean || (sum && declarations().bits_payload(subject.type))) &&
@@ -7804,6 +7805,16 @@ class BodyExtraction {
     }
 
     void finish_case_body(CaseScan &scan, CaseArm arm, const CheckedOperation *result = nullptr) {
+      const auto &site = *arm.header.site;
+      if (site.case_resumes && arm.header.has_continuing_input) {
+        const auto *terminal = site.children.back()->children.back().get();
+        if (body_.instance.operations.contains(terminal)) {
+          // A later test reads the selected place after the arm's effects.
+          if (scan.view) scan.covered.clear();
+        } else if (site.children.size() == 1) {
+          cover_case_pattern(scan, arm.header.pattern);
+        }
+      }
       if (scan.replay && result && result->type != Type::never) {
         // A scalar returned as a nullable view can still need a checked load
         // during value projection. Retain its conservative failure edge.
@@ -7857,9 +7868,11 @@ class BodyExtraction {
           }
         }
         if (guarded) finish_case_guard(scan, *arm.children.front(), abrupt);
+        header.has_continuing_input = !abrupt && (arm.case_resumes || (guarded && scan.view)) &&
+                                      case_arm_has_input(scan, header.pattern);
         if (abrupt || (!guarded && !arm.case_resumes)) {
           cover_case_pattern(scan, header.pattern);
-        } else if (guarded && scan.view) {
+        } else if (guarded && scan.view && header.has_continuing_input) {
           // A declining guard can change the selected borrowed tag before
           // the next header. Retain coverage only from following tests.
           scan.covered.clear();
