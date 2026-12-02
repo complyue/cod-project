@@ -133,7 +133,6 @@ func field_words(schemas:const AggregateFacts in A, imported:const ModuleInterfa
 func finish_product(members:ConcreteMembers in M, product:UInt64) -> bool where {owner M} {
     if (members.products[product].root_schema != no_node()) {
         val words <- members.products[product].object_words;
-        (members.fields[members.products[product].root_field].object_offset <- words):void;
         if (words != no_node()) {
             (members.products[product].object_words <- if (words < 1152921504606846975:UInt64) {
                 words + 1:UInt64
