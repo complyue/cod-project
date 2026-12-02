@@ -13634,7 +13634,7 @@ func check_regional_owner_actuals(nodes:const ExprNodes in N, names:const NameBi
     for (unused in 0:UInt64 .. used) {
         if (argument == no_node()) return true;
         actual <- facts[argument].owner;
-        if (actual >= used || facts[actual].owner_requirement == LexicalAllocator)
+        if (actual >= used || facts[actual].owner_requirement == (LexicalAllocator:OwnerRequirement))
             return operand_problem(report, argument, unproved_owner());
         if (region_holder_access(nodes, actual) == NotRegionHolder && !requires_regional_owner(facts, actual)) {
             operand <- ordinary_argument_value(nodes, used, revision, argument);
@@ -13656,7 +13656,7 @@ func close_regional_owner_requirements(nodes:const ExprNodes in N, names:const N
     ref pending = make UInt64 { no_node() };
     for (role in 0:UInt64 .. used) {
         if (requires_regional_owner(facts, role)) {
-            if (facts[role].owner_requirement == LexicalAllocator) return operand_problem(report, role, unproved_owner());
+            if (facts[role].owner_requirement == (LexicalAllocator:OwnerRequirement)) return operand_problem(report, role, unproved_owner());
             if (owners[role].uses != no_node()) {
                 owners[role].call_site <- pending;
                 (pending <- role):void
