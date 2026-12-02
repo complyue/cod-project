@@ -10,7 +10,7 @@ using "./../semantics/OperandChecking.cod" { erased_extent, fitted_extent, fit_r
 using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
-        ErasePlacedField,
+        ErasePlacedField, EraseRegionalByteArray, InitializeStoredExtent, ProjectStoredExtent,
         NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, BindRegion, ProjectRegionRoot,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
@@ -1807,6 +1807,11 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
     if (rebind && place < state.aggregates.size) {
         case state.aggregates[place] of {
+            ProjectStoredExtent { val receiver <-, val owner_site <-, val offset <-, } -> {
+                lower_stored_extent_rebind(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                    at, receiver, owner_site, offset, input);
+                return
+            };
             ProjectStoredReference { val receiver <-, val owner_site <-, val offset <-, val extent <-, val nullable <-, } -> {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
                 if (!state.live || plan.diagnostic != 0:UInt8) return;
@@ -3141,6 +3146,106 @@ func access_reference_field(facts:const OperandFacts in F, code:NativeCommands i
     position(code, plan, state, ready)
 }
 
+func extent_region_controller(facts:const OperandFacts in F, code:NativeCommands in C,
+    plan:NativePlan in P, state:const LoweringState in R, owner_site:UInt64) -> UInt64
+    where {const owner F, owner C, owner P, const owner R} {
+    val controller <- region_controller(state, owner_site);
+    if (controller != no_node()) return controller;
+    val view <- incoming_storage_view(facts, owner_site);
+    if (view == no_node()) { plan.diagnostic <- invalid_native_module(); return no_node() };
+    return descriptor_load(code, plan, view, 0:UInt64)
+}
+
+func assemble_extent(code:NativeCommands in C, plan:NativePlan in P,
+    descriptor:UInt64, offset:UInt64, bytes:UInt64) -> void where {owner C, owner P} {
+    emit(code, plan, allocate_words(), descriptor, 2:UInt64);
+    emit(code, plan, store_target(), descriptor, offset);
+    emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, extent_bytes_word()), bytes)
+}
+
+# The selected field stores no lexical descriptor address. Both words
+# are ready before either is written, including the null representation.
+func store_regional_extent(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    cell:UInt64, controller:UInt64, descriptor:UInt64, result:UInt64) -> void where {owner C, owner P, owner R} {
+    val displacement <- new_slot(plan);
+    val bytes <- new_slot(plan);
+    val present <- new_block(plan);
+    val nonzero <- new_block(plan);
+    val commit <- new_block(plan);
+    emit(code, plan, word_constant(), displacement, 0:UInt64);
+    emit(code, plan, word_constant(), bytes, 0:UInt64);
+    if (result != no_node()) { emit(code, plan, word_constant(), result, 0:UInt64) };
+    command(code, plan, branch_equal(), descriptor, 0:UInt64, commit, present);
+    position(code, plan, state, present);
+    val offset <- descriptor_load(code, plan, descriptor, extent_offset_word());
+    val length <- descriptor_load(code, plan, descriptor, extent_bytes_word());
+    val address <- new_slot(plan);
+    command(code, plan, region_address(), address, controller, offset, length);
+    command(code, plan, region_locator(), displacement, controller, address, cell);
+    command(code, plan, branch_equal(), displacement, 0:UInt64, commit, nonzero);
+    position(code, plan, state, nonzero);
+    emit(code, plan, copy_word(), bytes, length);
+    if (result != no_node()) { emit(code, plan, copy_word(), result, descriptor) };
+    finish_block(code, plan, state, commit);
+    position(code, plan, state, commit);
+    emit(code, plan, store_target(), cell, displacement);
+    emit(code, plan, store_target(), descriptor_word(code, plan, cell, 1:UInt64), bytes)
+}
+
+func load_regional_extent(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    result:UInt64, controller:UInt64, cell:UInt64) -> void where {owner C, owner P, owner R} {
+    val displacement <- new_slot(plan);
+    val present <- new_block(plan);
+    val done <- new_block(plan);
+    emit(code, plan, load_target(), displacement, cell);
+    emit(code, plan, word_constant(), result, 0:UInt64);
+    command(code, plan, branch_equal(), displacement, 0:UInt64, done, present);
+    position(code, plan, state, present);
+    val target <- new_slot(plan);
+    val offset <- new_slot(plan);
+    val bytes <- descriptor_load(code, plan, cell, 1:UInt64);
+    command(code, plan, advance_bytes(), target, cell, displacement, 1:UInt64);
+    command(code, plan, region_locator(), offset, controller, target, 0:UInt64);
+    assemble_extent(code, plan, result, offset, bytes);
+    finish_block(code, plan, state, done);
+    position(code, plan, state, done)
+}
+
+func lower_stored_extent_read(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    at:UInt64, receiver:UInt64, owner_site:UInt64, offset:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S, owner C, owner P, owner R} {
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val controller <- extent_region_controller(facts, code, plan, state, owner_site);
+    if (plan.diagnostic != 0:UInt8) return;
+    val cell <- new_slot(plan);
+    command(code, plan, offset_address(), cell, slot(receiver), offset, 0:UInt64);
+    load_regional_extent(code, plan, state, slot(at), controller, cell)
+}
+
+func lower_stored_extent_rebind(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    at:UInt64, receiver:UInt64, owner_site:UInt64, offset:UInt64, input:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S, owner C, owner P, owner R} {
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val controller <- extent_region_controller(facts, code, plan, state, owner_site);
+    if (plan.diagnostic != 0:UInt8) return;
+    val cell <- new_slot(plan);
+    val locator <- new_slot(plan);
+    command(code, plan, offset_address(), cell, slot(receiver), offset, 0:UInt64);
+    command(code, plan, region_locator(), locator, controller, cell, 0:UInt64);
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val extent <- new_slot(plan);
+    emit(code, plan, word_constant(), extent, 16:UInt64);
+    command(code, plan, region_address(), cell, controller, locator, extent);
+    store_regional_extent(code, plan, state, cell, controller, slot(input), slot(at))
+}
+
 func guard_region_backing(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     offset:UInt64, first:UInt64) -> void where {owner C, owner P, owner R} {
     val unavailable <- new_slot(plan);
@@ -3375,9 +3480,27 @@ func lower_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings i
     val length <- new_slot(plan);
     command(code, plan, region_locator(), offset, controller, slot(operand), 0:UInt64);
     emit(code, plan, word_constant(), length, bytes);
-    emit(code, plan, allocate_words(), slot(at), 2:UInt64);
-    emit(code, plan, store_target(), slot(at), offset);
-    emit(code, plan, store_target(), descriptor_word(code, plan, slot(at), extent_bytes_word()), length)
+    assemble_extent(code, plan, slot(at), offset, length)
+}
+
+func lower_byte_array_erasure(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64, operand:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S, owner C, owner P, owner R} {
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val controller <- extent_region_controller(facts, code, plan, state, facts[at].owner);
+    if (plan.diagnostic != 0:UInt8) return;
+    val offset <- new_slot(plan);
+    val count <- new_slot(plan);
+    val header <- new_slot(plan);
+    val bytes <- new_slot(plan);
+    command(code, plan, region_locator(), offset, controller, slot(operand), 0:UInt64);
+    emit(code, plan, load_target(), count, slot(operand));
+    emit(code, plan, word_constant(), header, 16:UInt64);
+    # Construction proved this count fits the original contiguous allocation.
+    command(code, plan, checked_add(), bytes, count, header, arithmetic_fault());
+    assemble_extent(code, plan, slot(at), offset, bytes)
 }
 
 # Placed CoD bits fields and the selected UInt64 array layout share
@@ -3589,6 +3712,15 @@ func initialize_aggregate_fields(nodes:const ExprNodes in N, names:const NameBin
                 } else {
                     copy_active_bits(code, plan, state, address, slot(operand), layout)
                 };
+                (item <- next):void
+            };
+            InitializeStoredExtent { val operand <-, val offset <-, val next <-, } -> {
+                if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+                lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
+                if (!state.live || plan.diagnostic != 0:UInt8) return;
+                address <- new_slot(plan);
+                command(code, plan, offset_address(), address, target, offset, 0:UInt64);
+                store_regional_extent(code, plan, state, address, controller, slot(operand), no_node());
                 (item <- next):void
             };
             InitializeStoredReference { val operand <-, val offset <-, val next <-, val nullable <-, } -> {
@@ -4716,6 +4848,11 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                     at, owner_site, words, first);
                 return
             };
+            ProjectStoredExtent { val receiver <-, val owner_site <-, val offset <-, } -> {
+                lower_stored_extent_read(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                    at, receiver, owner_site, offset);
+                return
+            };
             ProjectStoredReference { val receiver <-, val owner_site <-, val offset <-, val extent <-, val nullable <-, } -> {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
                 if (!state.live || plan.diagnostic != 0:UInt8) return;
@@ -4734,6 +4871,10 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             };
             IndexArray { val array <-, val index <-, val stride <-, val byte_stride <-, } -> {
                 lower_array_index(nodes, names, links, interfaces, facts, sites, code, plan, state, at, array, index, stride, byte_stride);
+                return
+            };
+            EraseRegionalByteArray { val operand <-, } -> {
+                lower_byte_array_erasure(nodes, names, links, interfaces, facts, sites, code, plan, state, at, operand);
                 return
             };
             ErasePlacedField { val operand <-, val bytes <-, } -> {

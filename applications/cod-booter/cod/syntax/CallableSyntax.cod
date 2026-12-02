@@ -67,16 +67,18 @@ export func parse_parameter(source:const SourceBytes in S, tokens:const Tokens i
     val field_head <- if (field && const_prefix) { at + 1:UInt64 } else { at };
     val raw_target <- field && field_head + 1:UInt64 < past &&
         raw_word(source, tokens[field_head]) && ref_word(source, tokens[field_head + 1:UInt64]);
-    val raw_extent <- !field && at + 1:UInt64 < past &&
-        raw_word(source, tokens[at]) && ptr_word(source, tokens[at + 1:UInt64]);
+    val extent_head <- if (field) { field_head } else { at };
+    val raw_extent <- extent_head + 1:UInt64 < past &&
+        raw_word(source, tokens[extent_head]) && ptr_word(source, tokens[extent_head + 1:UInt64]);
     val fixed_field <- field && const_prefix &&
         (ref_word(source, tokens[at + 1:UInt64]) || ptr_word(source, tokens[at + 1:UInt64]));
     val fixed_value <- !field && const_prefix && val_word(source, tokens[at + 1:UInt64]);
     val fixed_reference <- !field && const_prefix && !fixed_value && punct_at(source, tokens, at + 2:UInt64, past) == COLON;
-    val binding_const <- fixed_value || fixed_reference || fixed_field || (raw_target && const_prefix);
+    val binding_const <- fixed_value || fixed_reference || fixed_field ||
+        (field && const_prefix && (raw_target || raw_extent));
     if (raw_extent) {
         kind <- PointerFormal;
-        (result.next <- at + 2:UInt64):void
+        (result.next <- extent_head + 2:UInt64):void
     } else { if (identity_only || reference_slot || binding_const || raw_target) {
         if (identity_only) {
             result.next <- at + 2:UInt64;
@@ -130,7 +132,7 @@ export func parse_parameter(source:const SourceBytes in S, tokens:const Tokens i
         return false;
     };
     val qualified <- sites.owner_name != no_node();
-    if ((fixed_reference || raw_extent) && !qualified) {
+    if ((fixed_reference || (raw_extent && !field)) && !qualified) {
         result.diagnostic <- expected_owner_clause();
         return false;
     };
