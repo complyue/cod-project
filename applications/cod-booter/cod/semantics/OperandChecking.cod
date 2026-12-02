@@ -7821,7 +7821,9 @@ func check_ordinary_here_body(nodes:const ExprNodes in N, facts:OperandFacts in 
         call <- no_node(); supplied <- no_node(); receivers <- no_node(); body <- no_node(); full_scope <- false
     };
     if (!inspect_here_actual(nodes, revision, used, at, actual)) return invalid_operand_tree();
-    if (actual.full_scope || kind != builtin_void()) {
+    # A supplier pattern can leave the body join pending. The selected
+    # here contract is available now; the driver will apply the body check.
+    if (actual.full_scope || (kind != builtin_void() && facts[actual.body].kind != pending_return_operand())) {
         val diagnostic <- check_here_result(nodes, facts, actual.body, kind, module, identity);
         if (diagnostic != 0:UInt8) return diagnostic
     };
@@ -10401,10 +10403,12 @@ func return_operand_dependency(nodes:const ExprNodes in N, names:const NameBindi
     }
 }
 
-func returning_action_body(nodes:const ExprNodes in N, names:const NameBindings in B,
-    conditional:UInt64, used:UInt64, revision:UInt64) -> UInt64 where {const owner N, const owner B} {
+func returning_action_body(nodes:const ExprNodes in N, site:UInt64, used:UInt64, revision:UInt64,
+    here:HereSites in H) -> UInt64 where {const owner N, owner H} {
     ref action = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
-    if (inspect_defer(nodes, revision, used, names[conditional].guard_site, action) == DeferBody) return action.operand;
+    if (inspect_defer(nodes, revision, used, site, action) == DeferBody) return action.operand;
+    if (inspect_here_invocation(nodes, revision, used, site, here) == HereReady ||
+        inspect_here_actual(nodes, revision, used, site, here)) return here.body;
     return no_node()
 }
 
@@ -10442,7 +10446,7 @@ func pending_consequent(nodes:const ExprNodes in N, names:const NameBindings in 
     val conditional <- names[test].guard_site;
     ref tail = make SequenceEntry { previous <- no_node(); item <- no_node() };
     if (!inspect_conditional(nodes, revision, used, conditional, branch) ||
-        returning_action_body(nodes, names, conditional, used, revision) == no_node() ||
+        names[conditional].guard_site == no_node() ||
         !returning_arm_tail(nodes, branch.consequent, used, revision, tail)) return no_node();
     ref value = make UInt64 { no_node() };
     val binding <- names[test].declaration;
@@ -10465,8 +10469,8 @@ func pending_consequent(nodes:const ExprNodes in N, names:const NameBindings in 
     return no_node()
 }
 
-# An action's deferred sequence joins have no effect on its registration's
-# void type. Their children are ready by the time these joins are applied.
+# A pending block joins its checked sequence after the untouched pattern
+# arms have been bound. No registration or call operand needs to run again.
 func finish_pending_block(nodes:const ExprNodes in N, links:const NameWork in L, facts:OperandFacts in F,
     body:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner L, owner F} {
     if (facts[body].kind != pending_return_operand()) return true;
@@ -10491,18 +10495,30 @@ func finish_pending_block(nodes:const ExprNodes in N, links:const NameWork in L,
 }
 
 func finish_returning_actions(nodes:const ExprNodes in N, names:const NameBindings in B,
-    links:const NameWork in L, facts:OperandFacts in F, report:OperandCheckResult in R,
+    links:const NameWork in L, facts:OperandFacts in F, views:const SuppliedViews in H, report:OperandCheckResult in R,
     first:UInt64, used:UInt64, revision:UInt64) -> bool
-    where {const owner N, const owner B, const owner L, owner F, owner R} {
+    where {const owner N, const owner B, const owner L, owner F, const owner H, owner R} {
+    ref here = make HereSites {
+        call <- no_node(); supplied <- no_node(); receivers <- no_node(); body <- no_node(); full_scope <- false
+    };
     val test <- first;
     val body <- no_node();
+    val diagnostic <- 0:UInt8;
     for (unused in 0:UInt64 .. used) {
         if (test == no_node()) return true;
         if (names[test].runtime_state == ReadsObservedValue) {
-            body <- returning_action_body(nodes, names, names[test].guard_site, used, revision);
-            if (body == no_node() || !finish_pending_block(nodes, links, facts, body, used, revision))
-                return operand_problem(report, test, invalid_operand_tree())
-        };
+            here.supplied <- no_node();
+            body <- returning_action_body(nodes, names[names[test].guard_site].guard_site, used, revision, here);
+            if (body == no_node()) return operand_problem(report, test, invalid_operand_tree());
+            if (facts[body].kind == pending_return_operand()) {
+                if (!finish_pending_block(nodes, links, facts, body, used, revision))
+                    return operand_problem(report, test, invalid_operand_tree());
+                if (here.supplied != no_node()) {
+                    diagnostic <- check_ordinary_here_body(nodes, facts, views, here.supplied, used, revision);
+                    if (diagnostic != 0:UInt8) return operand_problem(report, here.supplied, diagnostic)
+                }
+            }
+        }
         test <- names[test].guarded_local_link
     };
     return false
@@ -10524,7 +10540,7 @@ proc finish_inferred_return_patterns(source:const SourceBytes in S, nodes:const 
     val conditional <- no_node();
     val last <- no_node();
     for (unused in 0:UInt64 .. used) {
-        if (test == no_node()) return finish_returning_actions(nodes, names, links, facts, report, first, used, revision);
+        if (test == no_node()) return finish_returning_actions(nodes, names, links, facts, views, report, first, used, revision);
         diagnostic <- apply_return_pattern(nodes, names, selected, facts, test, used, revision, true);
         if (diagnostic != 0:UInt8) return operand_problem(report, test, diagnostic);
         if (names[test].runtime_state == ReadsObservedValue) {

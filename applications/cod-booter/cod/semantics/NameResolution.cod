@@ -1227,6 +1227,18 @@ func mark_returning_action(nodes:const ExprNodes in N, bindings:NameBindings in 
     state:const NameState in R, item:UInt64, tail:UInt64) -> void where {const owner N, owner B, const owner R} {
     ref defer_sites = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
     ref body_tail = make UInt64 { no_node() };
+    if (state.here_group && state.delayed != no_node()) {
+        ref here = make HereSites {
+            call <- no_node(); supplied <- no_node(); receivers <- no_node(); body <- no_node(); full_scope <- false
+        };
+        val site <- state.handoff;
+        if ((inspect_here_invocation(nodes, state.syntax_revision, state.syntax_used, site, here) == HereReady ||
+            inspect_here_actual(nodes, state.syntax_revision, state.syntax_used, site, here)) &&
+            block_tail(nodes, state.syntax_revision, state.syntax_used, here.body, body_tail) && body_tail == tail) {
+            (bindings[item].guard_site <- site):void
+        }
+        return
+    }
     val action <- state.delayed;
     if (inspect_defer(nodes, state.syntax_revision, state.syntax_used, action, defer_sites) == DeferBody &&
         block_tail(nodes, state.syntax_revision, state.syntax_used, defer_sites.operand, body_tail) &&

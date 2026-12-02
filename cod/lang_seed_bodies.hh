@@ -699,6 +699,7 @@ class BodyExtraction {
     bool result_guarded_ = false;
     const Expression *return_operand_ = nullptr;
     const ResultContract *sealed_result_ = nullptr;
+    const ResultContract *sealed_supplier_result_ = nullptr;
   };
   struct OperandRecipe;
   struct CaseOperand {
@@ -1589,7 +1590,7 @@ class BodyExtraction {
       std::vector<ActiveCatch> catches;
       std::optional<SymbolBindings> before_iterations;
       size_t protected_depth;
-      size_t deferred_binding_limit;
+      std::optional<size_t> deferred_binding_limit;
       bool discarded;
       const Expression *prepared_return = nullptr;
       const Expression *continuation = nullptr;
@@ -1770,6 +1771,23 @@ class BodyExtraction {
     bool direct_scope_body() const { return body_.outline && body_.outline->direct_scope(); }
     bool open_scope_result() const {
       return !result_contract().type && (direct_scope_body() || delayed_supplier_body());
+    }
+
+    const ResultContract &supplier_result() const {
+      return sealed_supplier_result_ ? *sealed_supplier_result_
+                                    : extraction_.bodies_.at(body_.outline->supplier).instance.result;
+    }
+
+    bool inspects_supplier_return() const {
+      return supplied_group() && body_.outline->deferred_binding_limit.has_value();
+    }
+
+    bool awaits_return_pattern(const Expression &test) const {
+      if (test.kind != Kind::return_test || test.binding.empty()) return false;
+      if (deferred_binding_limit_ && open_scope_result()) return true;
+      if (!inspects_supplier_return() || supplier_result().type) return false;
+      const auto &supplier = extraction_.bodies_.at(body_.outline->supplier);
+      return supplier.outline && supplier.outline->direct_scope();
     }
 
     static bool forwards_outer_inputs(const Outline &outline) {
@@ -5849,14 +5867,14 @@ class BodyExtraction {
     }
 
     CheckedOperation bind_return_test(const Expression &test) {
-      const bool in_supplier_group = supplied_group() && body_.outline->deferred_binding_limit;
+      const bool in_supplier_group = inspects_supplier_return();
       expect(deferred_binding_limit_ || in_supplier_group, test.at,
              "'if returning' requires deferred execution in a lexical return destination");
       auto &returned_from = in_supplier_group ? extraction_.bodies_.at(body_.outline->supplier).instance : body_.instance;
       CheckedOperation op;
       op.type = Type::boolean;
       auto &plan = op.return_test.emplace();
-      const auto &result = in_supplier_group ? returned_from.result : result_contract();
+      const auto &result = in_supplier_group ? supplier_result() : result_contract();
       const bool borrowed = result.mode == ResultMode::borrowed_ref || result.mode == ResultMode::borrowed_ptr;
       expect(test.declaration_kind != "val" || test.owner_name.empty(), test.at, "a val return pattern cannot name an owner");
       if (in_supplier_group && !test.owner_name.empty() && find(test.owner_name))
@@ -5873,7 +5891,8 @@ class BodyExtraction {
         const auto type = test.annotation ? resolve_annotation(*test.annotation, test.at) : *result.type;
         expect(!test.annotation || type != Type::void_type, test.at, "a return pattern cannot bind an explicitly void result");
         expect(!type.owned && type.kind != Type::exception_holder, test.at, "a return pattern cannot bind ownership");
-        if (delayed_supplier_body() && sealed_result_ && test.annotation && type != *result.type)
+        if (test.annotation && type != *result.type &&
+            ((delayed_supplier_body() && sealed_result_) || (in_supplier_group && sealed_supplier_result_)))
           fail(test.at, "return pattern type cannot match the supplier's result");
         plan.possible = *result.type != Type::void_type && mode == result.mode && type == *result.type;
         if (!plan.possible) return op;
@@ -7698,8 +7717,12 @@ class BodyExtraction {
       // The independent literal supplies its type now. The ordinary prefix
       // and any dependent operand bind on the first visit to the sealed arm.
       const auto &returned = *arm.children.back();
+      const auto add_return = [&](Type type) {
+        if (inspects_supplier_return()) body_.supplier_returns.push_back({&returned, type});
+        else body_.value_returns.push_back({&returned, type, true});
+      };
       if (returned.children.empty()) {
-        body_.value_returns.push_back({&returned, Type{Type::void_type}, true});
+        add_return(Type::void_type);
         return nullptr;
       }
       const auto &written = *returned.children.front();
@@ -7710,7 +7733,7 @@ class BodyExtraction {
       const auto &atom = ungrouped_expression(written);
       expect(atom.kind != Kind::typed_expression || value.scalar_literal || value.enum_literal,
              written.at, "seed needs a literal type annotation without a value conversion in this return pattern");
-      body_.value_returns.push_back({&returned, value.type, true});
+      add_return(value.type);
       return &returned;
     }
 
@@ -7725,9 +7748,13 @@ class BodyExtraction {
       }
       const auto ordinal = pending_patterns_.size();
       pending_patterns_.push_back({&expr, std::move(visible), supplied_, catches_, before_iterations_,
-                                   protected_depth_, *deferred_binding_limit_, discarded});
-      if (delayed_supplier_body())
+                                   protected_depth_, deferred_binding_limit_, discarded});
+      const bool observing_supplier = inspects_supplier_return();
+      if (delayed_supplier_body() || observing_supplier)
         pending_patterns_[ordinal].prepared_return = collect_delayed_pattern_return(expr);
+      // The postponed arm is in the active drain. Its independent result
+      // evidence is ready, while its entered exits still depend on the match.
+      if (observing_supplier) record_unrepresented_completion();
 
       // The false arm cannot refer to the binder, so its operations can
       // be collected now. An inferred supplier takes its independent returns.
@@ -8879,8 +8906,7 @@ class BodyExtraction {
         return false;
       const auto &test = *expr.children.front();
       // An inferred payload match has its own continuation after result sealing.
-      return test.kind != Kind::return_test || test.binding.empty() || !deferred_binding_limit_ ||
-          !open_scope_result();
+      return !awaits_return_pattern(test);
     }
 
     const ProtectedBlock *protected_result_arm() const {
@@ -8899,7 +8925,15 @@ class BodyExtraction {
         if (return_patterns_ && !return_patterns_->in_suffix &&
             return_patterns_->patterns[return_patterns_->next - 1].prepared_return == &item) {
           const auto &value = body_.instance.operations.at(item.children.front().get());
-          op.type = bind_ready_scalar_return({&item, false}, value.type);
+          if (inspects_supplier_return()) {
+            const auto type = *supplier_result().type;
+            takes_complete_value(*item.children.front(), value, type);
+            auto returned = value_return(type);
+            returned.here_exit = HereExit::return_supplier;
+            op.type = remember(item, std::move(returned)).type;
+          } else {
+            op.type = bind_ready_scalar_return({&item, false}, value.type);
+          }
           break;
         }
         const auto &statement = item.kind == Kind::return_tail ? *item.children.front() : item;
@@ -9565,7 +9599,7 @@ class BodyExtraction {
       case Kind::conditional: {
         const auto &test = *expr.children.front();
         const bool returning = test.kind == Kind::return_test;
-        if (returning && !test.binding.empty() && deferred_binding_limit_ && open_scope_result())
+        if (awaits_return_pattern(test))
           return postpone_return_pattern(expr, discard_iteration_result || discard_statement_guard);
         if (!returning) {
           const auto &input = operand(expr, 0);
@@ -9618,9 +9652,9 @@ class BodyExtraction {
           const auto &outline = *body_.outline;
           const bool returns = expr.kind == Kind::return_value;
           const auto &supplier = extraction_.bodies_.at(outline.supplier);
-          const auto &result = returns ? supplier.instance.result : outline.here->break_result;
+          const auto &result = returns ? supplier_result() : outline.here->break_result;
           if (returns && !result.type && supplier.outline && supplier.outline->direct_scope()) {
-            expect(outline.here->completes_relay_exits, expr.at,
+            expect(inspects_supplier_return() || outline.here->completes_relay_exits, expr.at,
                    "seed needs a represented direct-scope here transfer");
             const auto type = expr.children.empty() ? Type{Type::void_type} : operand(expr, 0).type;
             if (type == Type::never) return abrupt_place();
@@ -10606,15 +10640,17 @@ class BodyExtraction {
     }
 
     static BodyBinding collect_return_patterns(BodyExtraction &extraction, size_t id, PendingReturnBindings pending,
-                                               const CompletedResult &result) {
+                                               const CompletedResult &result, size_t destination) {
       expect(result.may_complete_normally, pending.patterns.front().conditional->children.front()->at,
              "seed needs independent result evidence before a bound return pattern");
-      publish_guarded_returns(extraction.bodies_.at(id).instance, pending.guarded_returns, result.contract);
+      if (destination == id)
+        publish_guarded_returns(extraction.bodies_.at(id).instance, pending.guarded_returns, result.contract);
       Frame fragment(extraction, id, true);
       fragment.scopes_.front() = std::move(pending.inputs);
       fragment.here_ = std::move(pending.here);
       fragment.exception_holders_ = std::move(pending.exception_holders);
-      fragment.sealed_result_ = &result.contract;
+      if (destination == id) fragment.sealed_result_ = &result.contract;
+      else fragment.sealed_supplier_result_ = &result.contract;
       fragment.return_patterns_.emplace(ReturnPatternCursor{std::move(pending.patterns)});
       if (fragment.enter_return_pattern()) return fragment.collect_blocks();
       return {};
@@ -12231,8 +12267,17 @@ class BodyExtraction {
       return binding;
     }
 
+    size_t pattern_destination(size_t id) const {
+      const auto &outline = extraction_.bodies_[id].outline;
+      if (outline && outline->here && outline->source->supplied_group && outline->deferred_binding_limit)
+        return outline->supplier;
+      return id;
+    }
+
     void collect_patterns(size_t id, Frame::PendingReturnBindings pending) {
-      auto binding = resume_values(id, Frame::collect_return_patterns(extraction_, id, std::move(pending), result(id)));
+      const auto destination = pattern_destination(id);
+      auto binding = resume_values(id, Frame::collect_return_patterns(
+          extraction_, id, std::move(pending), result(destination), destination));
       if (!std::holds_alternative<std::monostate>(binding))
         throw std::logic_error("a sealed result left an unbound return pattern");
     }
@@ -12242,7 +12287,8 @@ class BodyExtraction {
       auto *patterns = std::get_if<Frame::PendingReturnBindings>(&binding);
       if (!patterns) return;
       const auto &body = extraction_.bodies_[id];
-      if ((body.outline && body.outline->delayed_defer && !body.instance.result.type) ||
+      if (pattern_destination(id) != id ||
+          (body.outline && body.outline->delayed_defer && !body.instance.result.type) ||
           !body.result_groups.empty() || std::ranges::any_of(body.value_returns, [](const ValueReturn &returned) {
             return std::holds_alternative<ScopeResultUse>(returned.source);
           })) {
@@ -12287,7 +12333,7 @@ class BodyExtraction {
         for (; next_ < extraction_.bodies_.size(); ++next_)
           if (!visited_ahead_.erase(next_)) collect(next_);
         auto patterns = std::exchange(pending_patterns_, {});
-        for (const auto &row : patterns) extraction_.complete_result(row.first, results_);
+        for (const auto &row : patterns) extraction_.complete_result(pattern_destination(row.first), results_);
         for (auto &[id, pending] : patterns) collect_patterns(id, std::move(pending));
       }
       return std::move(results_);
