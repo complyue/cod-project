@@ -46,7 +46,7 @@ using "./NativeDeclarations.cod" {
 };
 using "./OperandChecking.cod" { OperandFacts, scalar_bool, ScopedTextOutcomes };
 using "./OperandChecking.cod" { scalar_representation, integer_conversion, IntegerConversion { NoIntegerCheck } };
-using "./CompletionChecking.cod" { CompletionSites, can_continue };
+using "./CompletionChecking.cod" { CompletionSites, can_continue, completed_numeric_fault, has_case_break };
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow,
     enum_type, ModuleInterfaces, ScopedRoutineExits, ScopedRoutineExit, ScopedRoutineContracts,
     InterfacePayload { NoInterfacePayload, CheckedObjectCallExit }, InterfaceCallableKind { CheckedProcedure },
@@ -236,7 +236,7 @@ func apply_predicate_operation(operation:const ContractOperation in P, sites:con
         outcomes[at].can_true <- true;
         outcomes[at].can_false <- true;
         outcomes[at].bounds <- sites[at].array_read_completion == ArrayReadMayFailBounds;
-        (outcomes[at].numeric <- sites[at].numeric_fault):void;
+        (outcomes[at].numeric <- completed_numeric_fault(sites, at)):void;
         return
     };
     if (kind == (TrueValue:ContractOperationKind) || kind == (FalseValue:ContractOperationKind)) {
@@ -574,7 +574,7 @@ func completed_local_case_break(names:const NameBindings in B, sites:const Compl
     val target <- names[at].declaration;
     return target < sites.size && names[at].scope == names[target].scope &&
         names[at].finalizer == names[target].finalizer &&
-        !can_continue(sites, at) && sites[target].case_break != 0:UInt8
+        !can_continue(sites, at) && has_case_break(sites, target)
 }
 
 func checked_function_operation(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -728,7 +728,7 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
                     if (sites[definition].array_read_completion != NoArrayRead) {
                         local[definition].available <- true;
                         local[definition].bounds <- sites[definition].array_read_completion == ArrayReadMayFailBounds;
-                        (local[definition].numeric <- sites[definition].numeric_fault):void
+                        (local[definition].numeric <- completed_numeric_fault(sites, definition)):void
                     }
                 } else {
                     (local[definition].available <- true):void

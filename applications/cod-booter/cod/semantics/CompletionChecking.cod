@@ -87,7 +87,7 @@ using "./../syntax/ParserInput.cod" ParseResult;
 using "./NameResolution.cod" {
     NameBindings, NameWork, enclosing_callable, exception_binding, procedure_symbol_binding, formal_binding, local_binding,
 };
-using "./OperandChecking.cod" { integer_conversion, enum_assertion_check, predicate_assertion_check, IntegerConversion { NoIntegerCheck, InexactInteger } };
+using "./OperandChecking.cod" { integer_conversion, enum_assertion_check, predicate_assertion_check, allocation_before_initializers, IntegerConversion { NoIntegerCheck, InexactInteger } };
 using "./OperandChecking.cod" GenericOperand { NoGenericOperand };
 using "./OperandChecking.cod" {
     OperandFacts, ScopedTextOutcomes, source_handle_loan, nullable_ptr, borrowed_ref, never_result, void_result, scalar_u64, scalar_u8, declared_scalar, has_value_tail, allocated_source_array,
@@ -114,23 +114,23 @@ func local_return_flag() -> UInt64 { 1:UInt64 }
 func caught_holder_flag() -> UInt64 { 2:UInt64 }
 func forwarded_operand_flag() -> UInt64 { 4:UInt64 }
 func slot_summary_flag() -> UInt64 { 8:UInt64 }
+func numeric_fault_flag() -> UInt64 { 64:UInt64 }
+func delayed_failure_flag() -> UInt64 { 128:UInt64 }
+func case_break_flag() -> UInt64 { 256:UInt64 }
 
 export data CompletionSite {
     event:UInt8,
     presence:UInt8,
     can_continue:UInt8,
-    # The four independent flags use the low bits. The quotient by 16 is
-    # the checked route, including open arrivals hidden by the current exit.
+    # Bits 4 and 5 hold the checked route, including open arrivals hidden
+    # by the current exit. The other bits hold independent completion facts.
     flags:UInt64,
     # The registration owning this delayed body, if any.
     delayed_action:UInt64,
     # The innermost supplying syntax site for this invoked body.
     supplied_body:UInt64,
     array_read_completion:ArrayReadCompletion,
-    numeric_fault:bool,
-    delayed_failure:bool,
     array_failures:ByteArrayFailures,
-    case_break:UInt8,
     # Case scan on a protected operation, queued catch on its owning
     # callable, or a checked arrival at an individual failure site.
     cleanup_flags:UInt8,
@@ -161,6 +161,21 @@ func mark_completion_flag(sites:CompletionSites in X, at:UInt64, flag:UInt64)
     if (!completion_flag_set(flags, flag)) { (sites[at].flags <- flags + flag):void }
 }
 
+export func completed_numeric_fault(sites:const CompletionSites in X, at:UInt64)
+    -> bool where {const owner X} {
+    return completion_flag_set(sites[at].flags, numeric_fault_flag())
+}
+
+export func unproved_delayed_failure(sites:const CompletionSites in X, at:UInt64)
+    -> bool where {const owner X} {
+    return completion_flag_set(sites[at].flags, delayed_failure_flag())
+}
+
+export func has_case_break(sites:const CompletionSites in X, at:UInt64)
+    -> bool where {const owner X} {
+    return completion_flag_set(sites[at].flags, case_break_flag())
+}
+
 export func caught_holder_retained(sites:const CompletionSites in X, at:UInt64)
     -> bool where {const owner X} {
     return completion_flag_set(sites[at].flags, caught_holder_flag())
@@ -173,7 +188,7 @@ export func caught_operand_forwarded(sites:const CompletionSites in X, at:UInt64
 
 export func checked_route(sites:const CompletionSites in X, at:UInt64)
     -> CheckedRoute where {const owner X} {
-    val route <- sites[at].flags / 16:UInt64;
+    val route <- (sites[at].flags / 16:UInt64) % 4:UInt64;
     if (route == 0:UInt64) return NoCheckedRoute:CheckedRoute;
     if (route == 1:UInt64) return ExactCheckedRoute:CheckedRoute;
     return OpenCheckedRoute:CheckedRoute
@@ -186,7 +201,9 @@ func set_checked_route(sites:CompletionSites in X, at:UInt64, route:CheckedRoute
         ExactCheckedRoute -> 16:UInt64;
         OpenCheckedRoute -> 32:UInt64;
     };
-    (sites[at].flags <- sites[at].flags % 16:UInt64 + encoded):void
+    val flags <- sites[at].flags;
+    val previous <- flags % 64:UInt64 - flags % 16:UInt64;
+    (sites[at].flags <- flags - previous + encoded):void
 }
 
 # The context walk freezes the ordinary continuation and the earlier
@@ -516,14 +533,11 @@ func initialize_site(sites:CompletionSites in X, at:UInt64) -> void where {owner
     sites[at].delayed_action <- no_node();
     sites[at].supplied_body <- no_node();
     sites[at].array_read_completion <- NoArrayRead;
-    sites[at].numeric_fault <- false;
-    sites[at].delayed_failure <- false;
     sites[at].array_failures.bounds <- false;
     sites[at].array_failures.out_of_memory <- false;
     sites[at].array_failures.region_capacity <- false;
     sites[at].array_failures.invalid_capacity <- false;
 
-    sites[at].case_break <- 0:UInt8;
     sites[at].cleanup_flags <- 0:UInt8;
     sites[at].guarded_by <- no_node();
     sites[at].incoming_handler <- no_node();
@@ -1537,7 +1551,7 @@ func case_can_complete(nodes:const ExprNodes in N, links:const NameWork in L, fa
                        choice:const CaseSites in I) -> bool
     where {const owner N, const owner L, const owner F, const owner X, const owner I} {
     if (!can_continue(sites, choice.subject)) return false;
-    if (facts[at].case_end != 0:UInt8 || sites[at].case_break != 0:UInt8) return true;
+    if (facts[at].case_end != 0:UInt8 || has_case_break(sites, at)) return true;
     ref item = make UInt64 { no_node() };
     if (!first_sequence_entry(nodes, revision, used, choice.items, BlockSequence, item)) return false;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
@@ -1571,11 +1585,11 @@ func check_case_transfer(nodes:const ExprNodes in N, names:const NameBindings in
     ref clause = make GuardClauseSites { target <- no_node(); previous <- no_node(); };
     for (unused in 0:UInt64 .. syntax_len(nodes)) {
         if (cleanup == boundary) {
-            if (breaking) { (sites[target].case_break <- 1:UInt8):void; } else {};
+            if (breaking) { mark_completion_flag(sites, target, case_break_flag()); } else {};
             return 0:UInt8;
         } else {};
         if (cleanup == no_node()) return invalid_completion_tree();
-        if (breaking) { (sites[cleanup].case_break <- 1:UInt8):void; }
+        if (breaking) { mark_completion_flag(sites, cleanup, case_break_flag()); }
         else { (sites[cleanup].cleanup_flags <- 1:UInt8):void; };
         if (!inspect_protected(nodes, revision, used, cleanup, protected) ||
             inspect_guard_clause(nodes, revision, used, protected.clauses, clause) != CleanupClause)
@@ -1701,10 +1715,10 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     };
     val delayed <- sites[at].registration != no_node() || sites[at].delayed_action != no_node() ||
         sites[at].supplied_body != no_node();
-    if (facts[at].allocation_before_initializers && delayed) return unproved_deferred_error();
+    if (allocation_before_initializers(facts, at) && delayed) return unproved_deferred_error();
     if (!operands_can_complete(nodes, sites, at, used, revision, facts[at].range_shape)) {
         sites[at].can_continue <- 0:UInt8;
-        if (facts[at].allocation_before_initializers)
+        if (allocation_before_initializers(facts, at))
             return route_failure(nodes, names, links, facts, sites, at, used, revision,
                 region_capacity_identity(), 0:UInt8, possible_failure());
         return 0:UInt8
@@ -2134,7 +2148,7 @@ func record_array_reader_completion(nodes:const ExprNodes in N, facts:const Oper
         if (facts[at].addition_call == builtin_addition_call() ||
             (inspect_binary(nodes, revision, used, at, binary) == ArithmeticBinary &&
              facts[at].addition_call != selected_addition_call())) {
-            (sites[definition].numeric_fault <- true):void
+            mark_completion_flag(sites, definition, numeric_fault_flag())
         };
     };
     if (sites[at].event == possible_failure() || sites[at].event == definite_failure()) {
@@ -3025,8 +3039,8 @@ func retain_delayed_uses(edges:const EscapingFailureEdges in E, sites:Completion
     val use <- first;
     for (unused in 0:UInt64 .. used) {
         if (use == no_node()) return;
-        if (!sites[use].delayed_failure) {
-            sites[use].delayed_failure <- true;
+        if (!unproved_delayed_failure(sites, use)) {
+            mark_completion_flag(sites, use, delayed_failure_flag());
             (state.summary_findings <- state.summary_findings + 1:UInt64):void
         };
         (use <- edges[base + use].next_use):void
@@ -3138,7 +3152,7 @@ func collect_source_delayed_failures(nodes:const ExprNodes in N, names:const Nam
         retain_independent_delayed_uses(edges, reached, sites, state, base, count, used)
     };
     for (at in 0:UInt64 .. used) {
-        if (proofs[at].candidate && !sites[at].delayed_failure) {
+        if (proofs[at].candidate && !unproved_delayed_failure(sites, at)) {
             (state.outstanding <- true):void
         }
     };

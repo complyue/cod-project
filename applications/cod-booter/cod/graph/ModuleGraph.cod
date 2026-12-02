@@ -149,6 +149,7 @@ using "./../semantics/OperandChecking.cod" {
 };
 using "./../semantics/CompletionChecking.cod" {
     CompletionSite, CompletionSites, CompletionCheckResult, CompletionRecovery, CompletionRecoverySite,
+    completed_numeric_fault, unproved_delayed_failure,
     DrainPrefix, DrainPrefixes,
     CompletionRecoverySites, recovery_body_available,
     first_unresolved_source_handler, unproved_deferred_error, unproved_omitted_void_head
@@ -1381,7 +1382,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         if (sites[at].array_read_completion != NoArrayRead) {
             if (!executable && readonly_indexed_byte_reader(views, at)) {
                 (views[at] <- make CheckedReadonlyReader {
-                    completion <- sites[at].array_read_completion; numeric_fault <- sites[at].numeric_fault
+                    completion <- sites[at].array_read_completion; numeric_fault <- completed_numeric_fault(sites, at)
                 }):void
             } else {
                 finish_byte_function(views, at, sites[at].array_read_completion)
@@ -1445,7 +1446,7 @@ proc report_delayed_failures(source:const SourceBytes in S, lines:const SourceLi
         ref order = make ReportIndices(count, no_node());
         val written <- 0:UInt64;
         for (at in 0:UInt64 .. used) {
-            if (sites[at].delayed_failure) {
+            if (unproved_delayed_failure(sites, at)) {
                 if (written >= count) return ScratchFailed;
                 order[written] <- at;
                 (written <- written + 1:UInt64):void
@@ -1460,7 +1461,7 @@ proc report_delayed_failures(source:const SourceBytes in S, lines:const SourceLi
         val first_byte <- no_node();
         val written_byte <- no_node();
         for (at in 0:UInt64 .. used) {
-            if (sites[at].delayed_failure) {
+            if (unproved_delayed_failure(sites, at)) {
                 written_byte <- syntax_first(nodes, used, at);
                 if (first == no_node() || written_byte < first_byte) {
                     first <- at;
@@ -2691,10 +2692,10 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             word_offset <- 0:UInt64; last_initializer <- no_node(); writable_text_place <- 0:UInt8; call_definition <- no_node(); object_callee <- no_node();
             addition_call <- 0:UInt8; addition_copies <- 0:UInt8; addition_fixed_context <- false;
             generic_operand <- NoGenericOperand;
-            text_nul <- 0:UInt8; allocation_owner <- no_node(); allocation_before_initializers <- false; here_owner <- no_node();
+            text_nul <- 0:UInt8; allocation_owner <- no_node(); here_owner <- no_node();
             owner_requirement <- NoOwnerRequirement; owner_chain <- no_node(); owner_use_next <- no_node();
             passes_owner <- 0:UInt8; text_assertion <- 0:UInt8; membership <- KnownNonmember;
-            assertion_checks <- 0:UInt64; text_intrinsic <- 0:UInt8;
+            operation_checks <- 0:UInt64; text_intrinsic <- 0:UInt8;
             omitted_result <- false; fixed_value_signature <- false; statement_operand <- false;
             text_method <- no_node(); text_call <- false; scope_void_suffix <- false
         });
@@ -2703,11 +2704,11 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         });
         ref sites = make CompletionSites(parsed_tree.used, make CompletionSite {
             event <- 0:UInt8; presence <- 0:UInt8; can_continue <- 0:UInt8; flags <- 0:UInt64;
-            array_read_completion <- NoArrayRead; numeric_fault <- false; delayed_failure <- false; array_failures <- make ByteArrayFailures {
+            array_read_completion <- NoArrayRead; array_failures <- make ByteArrayFailures {
                 bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
             };
             delayed_action <- no_node(); supplied_body <- no_node();
-            case_break <- 0:UInt8; cleanup_flags <- 0:UInt8;
+            cleanup_flags <- 0:UInt8;
             guarded_by <- no_node(); incoming_handler <- no_node(); throws_clause <- no_node(); category <- 0:UInt64;
             category_module <- 0:UInt64;
             destination <- no_node(); registration <- no_node();

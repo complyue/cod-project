@@ -299,7 +299,6 @@ export data OperandFact {
     generic_operand:GenericOperand,
     text_nul:UInt8,
     allocation_owner:UInt64,
-    allocation_before_initializers:bool,
     here_owner:UInt64,
     owner_requirement:OwnerRequirement,
     owner_chain:UInt64,
@@ -307,7 +306,7 @@ export data OperandFact {
     passes_owner:UInt8,
     text_assertion:UInt8,
     membership:MembershipPlan,
-    assertion_checks:UInt64,
+    operation_checks:UInt64,
     text_intrinsic:UInt8,
     omitted_result:bool,
     fixed_value_signature:bool,
@@ -319,10 +318,11 @@ export data OperandFact {
 export array OperandFacts[UInt64]:OperandFact;
 
 # The conversion occupies the low two bits. Bits 2 and 3 independently
-# record an enum assertion and a predicate assertion.
+# record an enum assertion and a predicate assertion. Bit 4 marks
+# allocation before construction initializer effects.
 export func integer_conversion(facts:const OperandFacts in F, at:UInt64)
     -> IntegerConversion where {const owner F} {
-    val code <- facts[at].assertion_checks % 4:UInt64;
+    val code <- facts[at].operation_checks % 4:UInt64;
     if (code == 1:UInt64) return CheckIntegerRange:IntegerConversion;
     if (code == 2:UInt64) return InexactInteger:IntegerConversion;
     return NoIntegerCheck:IntegerConversion
@@ -339,13 +339,13 @@ func with_integer_conversion(checks:UInt64, selected:IntegerConversion) -> UInt6
 
 export func enum_assertion_check(facts:const OperandFacts in F, at:UInt64)
     -> bool where {const owner F} {
-    val checks <- facts[at].assertion_checks;
+    val checks <- facts[at].operation_checks;
     return (checks / 4:UInt64) % 2:UInt64 != 0:UInt64
 }
 
 export func predicate_assertion_check(facts:const OperandFacts in F, at:UInt64)
     -> bool where {const owner F} {
-    val checks <- facts[at].assertion_checks;
+    val checks <- facts[at].operation_checks;
     return (checks / 8:UInt64) % 2:UInt64 != 0:UInt64
 }
 
@@ -391,6 +391,16 @@ export func array_slot_alias(facts:const OperandFacts in F, at:UInt64)
 func with_operand_flag(flags:UInt64, bit:UInt64, enabled:bool) -> UInt64 {
     val old <- (flags / bit) % 2:UInt64 * bit;
     return flags - old + (if (enabled) { bit } else { 0:UInt64 })
+}
+
+export func allocation_before_initializers(facts:const OperandFacts in F, at:UInt64)
+    -> bool where {const owner F} {
+    return (facts[at].operation_checks / 16:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+func mark_allocation_before_initializers(facts:OperandFacts in F, at:UInt64)
+    -> void where {owner F} {
+    (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 16:UInt64, true)):void
 }
 
 func with_array_slot_loan(flags:UInt64, enabled:bool) -> UInt64 {
@@ -7527,7 +7537,7 @@ func check_predicate_assertion(nodes:const ExprNodes in N, facts:OperandFacts in
     val truth <- boolean_literal(nodes, used, ungrouped(nodes, revision, used, predicate));
     if (truth == LiteralFalse) return false_predicate_assertion();
     only_void(facts, at);
-    (facts[at].assertion_checks <- with_operand_flag(facts[at].assertion_checks, 8:UInt64, truth != LiteralTrue)):void;
+    (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 8:UInt64, truth != LiteralTrue)):void;
     return 0:UInt8
 }
 
@@ -9155,10 +9165,10 @@ func check_bound_assertion(nodes:const ExprNodes in N, links:const NameWork in L
             val limit <- unsigned_conversion_extent(target_backing);
             if (facts[operand].constant_value != 0:UInt8) {
                 if (facts[operand].value_bits >= limit) {
-                    (facts[at].assertion_checks <- with_integer_conversion(facts[at].assertion_checks, InexactInteger:IntegerConversion)):void
+                    (facts[at].operation_checks <- with_integer_conversion(facts[at].operation_checks, InexactInteger:IntegerConversion)):void
                 }
             } else {
-                (facts[at].assertion_checks <- with_integer_conversion(facts[at].assertion_checks,
+                (facts[at].operation_checks <- with_integer_conversion(facts[at].operation_checks,
                     CheckIntegerRange:IntegerConversion)):void
             }
         };
@@ -9178,7 +9188,7 @@ func check_bound_assertion(nodes:const ExprNodes in N, links:const NameWork in L
     if (issue != 0:UInt8) return issue;
     set_fact(facts, at, scalar_enum(), independent_value(), no_node(), links[at].value_identity, 0:UInt8);
     facts[at].identity_module <- links[at].value_module;
-    facts[at].assertion_checks <- with_operand_flag(facts[at].assertion_checks, 4:UInt64, true);
+    facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 4:UInt64, true);
     return 0:UInt8
 }
 
@@ -11300,7 +11310,7 @@ func check_sum_constructor_use(nodes:const ExprNodes in N, names:const NameBindi
     if (arm >= used || links[arm].declaring_sum >= used) return invalid_operand_tree();
     if (regional) {
         facts[at].allocation_owner <- owner_site;
-        (facts[at].allocation_before_initializers <- true):void
+        mark_allocation_before_initializers(facts, at)
     };
     val argument <- first;
     val kind <- 0:UInt8;
@@ -11557,7 +11567,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                         }
                     };
                     facts[at].allocation_owner <- owner_site;
-                    facts[at].allocation_before_initializers <- true
+                    mark_allocation_before_initializers(facts, at)
                 };
                 return check_reference_record(nodes, facts, links, cases, at, record, owner_site, count, begin, last, used)
             };
@@ -13257,7 +13267,6 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].addition_fixed_context <- links[at].addition_method;
         facts[at].allocation_owner <- no_node();
         facts[at].generic_operand <- (NoGenericOperand:GenericOperand);
-        facts[at].allocation_before_initializers <- false;
         facts[at].here_owner <- no_node();
         facts[at].owner_chain <- no_node();
         facts[at].owner_requirement <- (NoOwnerRequirement:OwnerRequirement);
@@ -13265,7 +13274,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].passes_owner <- 0:UInt8;
         facts[at].text_assertion <- 0:UInt8;
         facts[at].membership <- (KnownNonmember:MembershipPlan);
-        facts[at].assertion_checks <- 0:UInt64;
+        facts[at].operation_checks <- 0:UInt64;
         facts[at].text_intrinsic <- 0:UInt8;
         facts[at].omitted_result <- false;
         facts[at].statement_operand <- false;
