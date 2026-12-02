@@ -1851,7 +1851,8 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     if (rebind && (scalar_kind(facts[place].kind) || facts[place].kind == source_sum_target() ||
         facts[place].kind == product_kind() ||
-        (facts[place].kind == source_product_loan() && facts[place].reception == nullable_ptr()))) {
+        ((facts[place].kind == source_product_loan() || facts[place].kind == generic_member_loan()) &&
+         facts[place].reception == nullable_ptr()))) {
         val declaration <- names[place].declaration;
         if (names[declaration].runtime_state == GuardsInitialization && !prepared_scoped_capture(state, place)) {
             storage_operation(code, plan, use_local(), 0:UInt64, 0:UInt64, declaration, place)

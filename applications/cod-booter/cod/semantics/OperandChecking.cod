@@ -1642,6 +1642,13 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
         return 0:UInt8
     };
     if (pointer && type_name != no_node()) {
+        if (type_name < views.size) {
+            case views[type_name] of {
+                CompletedProductMember { val member <-, } ->
+                    { return check_member_pointer(nodes, facts, at, initializer, required_owner, readonly, member) };
+                _ -> {}
+            }
+        };
         ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
         if (describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, type) &&
             (type.kind == sum_type() ||
@@ -1854,19 +1861,17 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
     return 0:UInt8;
 }
 
-func check_aggregate_pointer(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
-    input:UInt64, required_owner:UInt64, readonly:UInt8, type:const DeclaredType in T) -> UInt8
-    where {const owner N, owner F, const owner T} {
+func check_typed_pointer(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
+    input:UInt64, required_owner:UInt64, readonly:UInt8, kind:UInt8, identity:UInt64, module:UInt64) -> UInt8
+    where {const owner N, owner F} {
     if (facts[input].kind == never_result()) {
         set_result(facts, at, never_result());
         return 0:UInt8
     };
     val absent <- facts[input].kind == null_literal();
-    val kind <- if (type.kind == sum_type()) { source_sum_target() } else { source_product_loan() };
     if (!absent) {
         if ((facts[input].kind != kind && !(kind == source_product_loan() && facts[input].kind == product_kind())) ||
-            facts[input].identity != type.identity ||
-            facts[input].identity_module != type.defining_module) return wrong_operand_type();
+            facts[input].identity != identity || facts[input].identity_module != module) return wrong_operand_type();
         if (!borrowed_reception(facts[input].reception) || facts[input].reservation != no_node())
             return unproved_owner();
         if (readonly == 0:UInt8 && facts[input].target_readonly != 0:UInt8) return expected_writable_place()
@@ -1876,12 +1881,31 @@ func check_aggregate_pointer(nodes:const ExprNodes in N, facts:OperandFacts in F
     if (owner_site == no_node()) return unproved_owner();
     if (required_owner != no_node() && required_owner != owner_site)
         return owner_conflict(nodes, owner_site, required_owner);
-    set_fact(facts, at, kind, nullable_ptr(), owner_site, type.identity, 0:UInt8);
-    facts[at].identity_module <- type.defining_module;
+    set_fact(facts, at, kind, nullable_ptr(), owner_site, identity, 0:UInt8);
+    facts[at].identity_module <- module;
     facts[at].target_readonly <- readonly;
     facts[at].target_presence <- if (absent) { absent_target() } else { (facts[input].target_presence) };
     facts[at].selection <- at;
     return 0:UInt8
+}
+
+func check_aggregate_pointer(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
+    input:UInt64, required_owner:UInt64, readonly:UInt8, type:const DeclaredType in T) -> UInt8
+    where {const owner N, owner F, const owner T} {
+    val kind <- if (type.kind == sum_type()) { source_sum_target() } else { source_product_loan() };
+    return check_typed_pointer(nodes, facts, at, input, required_owner, readonly, kind, type.identity, type.defining_module)
+}
+
+func check_member_pointer(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
+    input:UInt64, owner_site:UInt64, readonly:UInt8, member:UInt64) -> UInt8 where {const owner N, owner F} {
+    if (region_holder_access(nodes, owner_site) == NotRegionHolder) return unproved_owner();
+    val diagnostic <- check_typed_pointer(nodes, facts, at, input, owner_site, readonly, generic_member_loan(), member, 0:UInt64);
+    if (diagnostic == 0:UInt8 && facts[at].reception == nullable_ptr()) {
+        # A later read of the local may select a different target.
+        facts[at].target_presence <- unknown_target();
+        (facts[at].selection <- no_node()):void
+    };
+    return diagnostic
 }
 
 func require_widening_u64(nodes:const ExprNodes in N, facts:OperandFacts in F, operand:UInt64) -> UInt8
@@ -2779,7 +2803,8 @@ func check_local_rebind(nodes:const ExprNodes in N, names:const NameBindings in 
             return expected_writable_place()
     } else {
         val aggregate_pointer <- pointer &&
-            (facts[destination].kind == source_sum_target() || facts[destination].kind == source_product_loan());
+            (facts[destination].kind == source_sum_target() || facts[destination].kind == source_product_loan() ||
+             facts[destination].kind == generic_member_loan());
         val required_mode <- if (aggregate_pointer) { PointerLocal:LocalMode } else { ReferenceLocal:LocalMode };
         if ((pointer && !aggregate_pointer) || facts[destination].kind == product_kind() ||
             !inspect_local_binding(nodes, revision, used, declaration, local) ||
@@ -7885,7 +7910,8 @@ func initialize_case_coverage(nodes:const ExprNodes in N, names:const NameBindin
         coverage.remaining <- count;
         return true
     };
-    if ((kind == source_sum_target() || kind == source_product_loan() || kind == fitted_extent() || kind == erased_extent()) &&
+    if ((kind == source_sum_target() || kind == source_product_loan() || kind == generic_member_loan() ||
+         kind == fitted_extent() || kind == erased_extent()) &&
         facts[subject].reception == nullable_ptr()) {
         coverage.total <- 1:UInt64;
         coverage.remaining <- 1:UInt64;
@@ -8087,9 +8113,10 @@ func prepare_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B,
 }
 
 func prepare_reference_case(nodes:const ExprNodes in N, names:const NameBindings in B,
-                            selected:const SelectedExports in E, facts:OperandFacts in F, cases:const ConstructorCaseFacts in C,
+                            selected:const SelectedExports in E, facts:OperandFacts in F,
+                            views:const SuppliedViews in V, cases:const ConstructorCaseFacts in C,
                             subject:UInt64, pattern:UInt64, used:UInt64, revision:UInt64) -> UInt8
-    where {const owner N, const owner B, const owner E, owner F, const owner C} {
+    where {const owner N, const owner B, const owner E, owner F, const owner V, const owner C} {
     ref binding = make UInt64 { no_node() };
     ref receiver = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
@@ -8103,7 +8130,8 @@ func prepare_reference_case(nodes:const ExprNodes in N, names:const NameBindings
     val mode <- facts[subject].reception;
     val identity <- 0:UInt64;
     val module <- 0:UInt64;
-    if ((kind == source_sum_target() || kind == source_product_loan()) && mode == nullable_ptr()) {
+    val member_pointer <- kind == generic_member_loan();
+    if ((kind == source_sum_target() || kind == source_product_loan() || member_pointer) && mode == nullable_ptr()) {
         identity <- facts[subject].identity;
         module <- facts[subject].identity_module;
         if (kind == source_product_loan()) {
@@ -8116,7 +8144,12 @@ func prepare_reference_case(nodes:const ExprNodes in N, names:const NameBindings
                 _ -> { return unsupported_case_pattern() }
             }
         };
-        if (typed) {
+        if (member_pointer) {
+            if (!typed || target >= views.size) return unsupported_case_pattern();
+            if (!(case views[target] of { CompletedProductMember { val member <-, } -> member == identity; _ -> false }))
+                return impossible_case_type()
+        };
+        if (typed && !member_pointer) {
             val required_identity <- type_identity(names, selected, target);
             if (required_identity == no_node()) return unsupported_case_pattern();
             if (identity != required_identity || module != type_module(names, selected, target, 0:UInt64))
@@ -8189,13 +8222,14 @@ func prepare_integer_case(nodes:const ExprNodes in N, names:const NameBindings i
 
 func prepare_case_pattern(source:const SourceBytes in S, nodes:const ExprNodes in N,
                           names:const NameBindings in B, links:const NameWork in L,
-                          selected:const SelectedExports in E, facts:OperandFacts in F, cases:const ConstructorCaseFacts in C,
+                          selected:const SelectedExports in E, facts:OperandFacts in F,
+                          views:const SuppliedViews in V, cases:const ConstructorCaseFacts in C,
                           at:UInt64, subject:UInt64, pattern:UInt64, mode:CasePatternSyntax, member:UInt64 in M,
                           used:UInt64, revision:UInt64) -> UInt8
-    where {const owner S, const owner N, const owner B, const owner L, const owner E, owner F, const owner C, owner M} {
+    where {const owner S, const owner N, const owner B, const owner L, const owner E, owner F, const owner V, const owner C, owner M} {
     member <- no_node();
     if (mode == AnyCaseTarget || mode == NullCaseTarget) return 0:UInt8;
-    if (mode == ReferenceCaseTarget) return prepare_reference_case(nodes, names, selected, facts, cases, subject, pattern, used, revision);
+    if (mode == ReferenceCaseTarget) return prepare_reference_case(nodes, names, selected, facts, views, cases, subject, pattern, used, revision);
     if (mode == RawExtentCaseTarget) {
         if ((facts[subject].kind != fitted_extent() && facts[subject].kind != erased_extent()) ||
             facts[subject].reception != nullable_ptr())
@@ -8441,6 +8475,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
         kind != fitted_extent() && kind != erased_extent() &&
         !(kind == source_product_loan() && facts[subject].reception == nullable_ptr() && subject < cases.size &&
           (case cases[subject] of { StoredProductReference { val nullable <-, } -> nullable; _ -> false })) &&
+        !(kind == generic_member_loan() && facts[subject].reception == nullable_ptr()) &&
         !fixed_integer_kind(kind))
         return operand_problem(report, at, unsupported_case_subject());
     val imported_enum <- kind == scalar_enum() && facts[subject].identity_module != 0:UInt64;
@@ -8542,7 +8577,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
         if (!reached) { (facts[item].case_item <- unreachable_case_item()):void; } else {};
         if (inspect_case_arm(nodes, revision, used, expression, arm)) {
             mode <- case_pattern(nodes, used, arm.pattern);
-            diagnostic <- prepare_case_pattern(source, nodes, names, links, selected, facts, cases,
+            diagnostic <- prepare_case_pattern(source, nodes, names, links, selected, facts, views, cases,
                 at, subject, arm.pattern, mode, member, used, revision);
             if (diagnostic != 0:UInt8)
                 return operand_problem(report,
@@ -9390,7 +9425,7 @@ func check_explicit_discard(nodes:const ExprNodes in N, facts:OperandFacts in F,
     };
     if (facts[operand].reception == nullable_ptr() &&
         (facts[operand].kind == source_product_loan() || facts[operand].kind == source_sum_target() ||
-         facts[operand].kind == erased_extent())) {
+         facts[operand].kind == generic_member_loan() || facts[operand].kind == erased_extent())) {
         only_void(facts, at);
         return 0:UInt8
     };

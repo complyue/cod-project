@@ -37,7 +37,7 @@ using "./../syntax/ParserStorage.cod" SequenceSyntax {
 };
 using "./../syntax/ParserStorage.cod" {
     inspect_case_receiver, direct_case_receiver, inspect_integer_case, IntegerCaseSites,
-    CasePatternSyntax { NamedCaseMember, ConstructorCaseTarget, ValueCaseTarget, IntegerCaseTarget }
+    CasePatternSyntax { NamedCaseMember, ConstructorCaseTarget, ReferenceCaseTarget, ValueCaseTarget, IntegerCaseTarget }
 };
 using "./../syntax/ParserStorage.cod" { ReadinessAssertionSites, inspect_ref_readiness_assertion, checked_ref_argument };
 using "./../syntax/ParserStorage.cod" DeclarationSyntax {
@@ -1261,7 +1261,7 @@ func resolve_type_annotation(source:const SourceBytes in S, nodes:const ExprNode
     if (state.diagnostic == 0:UInt8 && sites.owner_name != no_node()) {
         val kind <- bindings[sites.target_type].kind;
         val placed_reference <- local_reference && (readiness_reference || kind == sum_type() || kind == record_type() ||
-            kind == array_type() || array_application_binding(kind) ||
+            kind == array_type() || type_application_binding(kind) ||
             (kind == ordinary_selection() && bindings[bindings[sites.target_type].declaration].imported_kind == array_export()));
         resolve_owner(source, nodes, bindings, work, state, sites.owner_name, owner_past, placed_reference);
     };
@@ -2660,7 +2660,8 @@ func resolve_case_arm_body(source:const SourceBytes in S, nodes:const ExprNodes 
             return
         };
         if (receiver_form == TypedBinding) {
-            resolve_type_annotation(source, nodes, bindings, work, state, receiver.annotation, state.used, false, false);
+            resolve_type_annotation(source, nodes, bindings, work, state, receiver.annotation, state.used,
+                mode == ReferenceCaseTarget, false);
             if (state.diagnostic != 0:UInt8) return
         };
         declare_name(source, nodes, bindings, work, state, receiver.name, arm.pattern, local_binding(), duplicate_binding());
