@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-02 — Run delayed blocks and handlers in the supplier's drain
+
+<a id="k-booter-supplier-delayed-defer-20261202"></a>
+**K-BOOTER-SUPPLIER-DELAYED-DEFER-20261202.** [The booter](https://github.com/complyue/cod-project/commit/2cbb45234a770b855e3631315e1572e224da4aff) checks and emits delayed blocks and bodyless deferred handlers registered from an ordinarily attached single-brace here group. Each successful occurrence links to its actual supplier's registration head. The supplier runs the bound action against its live places, with fresh local and caught bindings on each invocation. [D-18 supplier scope](design/CallableStorageAndHereAccess.md#single-brace-bodies-for-a-here-callable) · [D-17 deferred failure visits](design/ExceptionControl.md#exceptions-between-deferred-actions)
+
+Linked controls cover mutable values and ref slots read at drain, shared ordering with eager actions, forwarding during receiver cleanup, and repeated registration into an explicit full scope. Acquisition refusal drains only the successful prefix. An older handler visits two nominal failures in FIFO order, runs its finally once even on empty input, and forwards an unmatched member. Both source commands and object emission reject a missing checked handler and unsupported captures before replacing prior artifacts. A delayed action in an inferred explicit supplier scope still reaches a located seed result limit.
+
+The specialized seed builds the booter. Both generations check the full source and reproduce the C provider pair and self-object with SHA-256 `95d894873add21908f62da740dda82cd391377d22c2208207c5368bd5e900178`. On x86-64 Linux the three-run dense peaks are 72,880, 73,712 and 96,112 KiB for declarations, providers and object. Lexer peaks are 69,932 and 70,948 KiB for the source commands. The dense provider also exceeded 72 MiB in earlier runs of both this and the predecessor executable. Budget stability remains open.
+
 ## 2026-12-01 — Complete scalar scope results through ordinary here transfers
 
 <a id="k-booter-scope-here-result-20261201"></a>
