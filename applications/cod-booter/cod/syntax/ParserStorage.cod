@@ -126,6 +126,7 @@ export data ExprPayload =
     | CheckedTypeAssertion { operand:NodeId, annotation:NodeId, colon:UInt64, }
     | DiscardedExpression { operand:NodeId, colon:UInt64, }
     | TextLiteral { interior_zero:bool, }
+    | PrecedingAddition { operator_at:UInt64, }
     | ArithmeticExpression { operands:BinaryOperands, operation:ArithmeticOperation, }
     | ComparisonExpression { operands:BinaryOperands, relation:ComparisonRelation, }
     | ReferenceIdentity { operands:BinaryOperands, operator_past:UInt64, negated:bool, }
@@ -1238,6 +1239,10 @@ export func named_operator_at(nodes:const ExprNodes in N, at:UInt64) -> UInt64 w
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
                 (Concatenation { val operands <- operands, }) -> { (operands.operator_at) };
+                (ArithmeticExpression { val operands <- operands, val arithmetic <- operation, }) -> {
+                    if (arithmetic == (Addition:ArithmeticOperation)) { operands.operator_at } else { no_node() }
+                };
+                (PrecedingAddition { val operator <- operator_at, }) -> { operator };
                 (Transfer { val operands <- operands, }) -> { (operands.operator_at) };
                 (InitializerTransfer { val operands <- operands, }) -> { (operands.operator_at) };
                 (_) -> { no_node() };

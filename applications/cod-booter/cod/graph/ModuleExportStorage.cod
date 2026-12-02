@@ -74,8 +74,9 @@ export func generic_callable_interface() -> UInt8 { return 44:UInt8 }
 export func recipe_entry() -> UInt8 { return 45:UInt8 }
 export func source_text_family_interface() -> UInt8 { return 46:UInt8 }
 export func text_writer_family_interface() -> UInt8 { return 47:UInt8 }
-export func generic_array_interface() -> UInt8 { return 48:UInt8 }
+export func addition_family_interface() -> UInt8 { return 48:UInt8 }
 export func closed_array_term_interface() -> UInt8 { return 49:UInt8 }
+export func generic_array_interface() -> UInt8 { return 50:UInt8 }
 
 export data CallableUseProof =
     UnselectedCallable {} |
@@ -139,6 +140,10 @@ export enum GenericMethodExit:UInt8 { UnprovedMethodBody, EmptyMethodBody, NullM
 
 export enum RecipeResultMode:UInt8 { ValueRecipe, ReferenceRecipe, PointerRecipe, }
 
+export data OperatorOperand {
+    kind:UInt8, module:UInt64, identity:UInt64,
+}
+
 export data InterfacePayload =
     NoInterfacePayload {} |
     CheckedTextReceiver {
@@ -150,6 +155,8 @@ export data InterfacePayload =
     CheckedObjectCallExit { out_of_memory:bool, invalid_slice:bool, numeric_fault:bool, bounds:bool, } |
     CheckedTextWriter { target_module:UInt64, target_identity:UInt64, out_of_memory:bool, } |
     SumInterface {} |
+    AdditionFamily { predecessor:InterfaceRow, } |
+    AdditionMethod { left:OperatorOperand, right:OperatorOperand, fixed_context:bool, entry_admitted:bool, } |
     ConstructorReference { defining_module:UInt64, declaration:UInt64, } |
     ConstructorInterface { sum_module:UInt64, sum_declaration:UInt64, } |
     ConstructorField { field_kind:UInt8, field_module:UInt64, field_identity:UInt64, mode:FormalMode, readonly:bool, } |

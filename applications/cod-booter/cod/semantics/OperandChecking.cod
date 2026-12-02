@@ -1,3 +1,7 @@
+using "./../syntax/ParserStorage.cod" {
+    ModuleSelectionSites, inspect_module_selection, SelectionSyntax { SelectionReady },
+    ModuleSelectionMode { UseResource, ImportResource }, ResourceNature { OrdinaryResource },
+};
 using "./../graph/ModuleExportStorage.cod" ExportRow;
 using "std:exceptions" OutOfMemoryError;
 using "./../syntax/ParserStorage.cod" HandleBindingSyntax { OwnHandleBinding, BorrowHandleBinding };
@@ -143,7 +147,13 @@ using "./../graph/ModuleExportStorage.cod" ArrayReadCompletion {
     NoArrayRead, CheckedArrayRead, ArrayReadMayFailBounds
 };
 using "./../graph/ModuleIndex.cod" { Visits, contains_checked_interface, contains_checked_object_function };
-using "./../graph/ModuleExportStorage.cod" { array_length_family_interface, source_text_family_interface, text_writer_family_interface };
+using "./../graph/ModuleExportStorage.cod" {
+    array_length_family_interface, source_text_family_interface, text_writer_family_interface,
+    addition_family_interface, OperatorOperand, InterfacePayload { AdditionFamily, AdditionMethod },
+};
+using "./../graph/ModuleExports.cod" addition_family_shape;
+using "./NameResolution.cod" addition_name;
+using "./../syntax/ParserStorage.cod" ExprPayload { PrecedingAddition };
 using "./../syntax/ParserStorage.cod" { completion_syntax, CompletionSyntax { ReturnCompletion, ContinueCompletion } };
 using "./ExceptionTypes.cod" { ExceptionType, resolve_exception_type };
 using "./DeclarationDemand.cod" { DeclarationDemands, needs_body_check, needs_signature_check, published_local_family };
@@ -274,6 +284,9 @@ export data OperandFact {
     writable_text_place:UInt8,
     call_definition:UInt64,
     object_callee:UInt64,
+    addition_call:UInt8,
+    addition_copies:UInt8,
+    addition_fixed_context:bool,
     generic_operand:GenericOperand,
     text_nul:UInt8,
     allocation_owner:UInt64,
@@ -431,6 +444,8 @@ func incomplete_value_case() -> UInt8 { return 25:UInt8; }
 func unsupported_scalar_assertion() -> UInt8 { return 27:UInt8; }
 func missing_enum_member() -> UInt8 { return 28:UInt8; }
 func incompatible_enum_type() -> UInt8 { return 29:UInt8; }
+export func missing_preceding_operator() -> UInt8 { return 187:UInt8 }
+func unresolved_operator_context() -> UInt8 { return 188:UInt8 }
 export func unsupported_product_layout() -> UInt8 { return 30:UInt8; }
 func unknown_product_field() -> UInt8 { return 31:UInt8; }
 func repeated_readonly_initializer() -> UInt8 { return 32:UInt8; }
@@ -3256,7 +3271,7 @@ export func check_source_value_families(source:const SourceBytes in S, nodes:con
         const owner C, owner F, owner R} {
     for (head in 0:UInt64 .. used) {
         if (names[head].kind == callable_binding() && names[head].declaration == head &&
-            links[head].next_method != no_node() &&
+            links[head].next_method != no_node() && !links[head].addition_method &&
             !transfer_name(source, nodes, definition_name(nodes, revision, used, head)) &&
             source_value_family(nodes, names, links, selected, head, used, revision)) {
             if (!collect_source_value_signatures(nodes, names, links, selected, views, cases, facts, head,
@@ -5314,6 +5329,11 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
     if (names[callee].kind != ordinary_selection()) return true;
     val site <- names[callee].declaration;
     if (selected[site:AstRow].kind != callable_export()) return true;
+    if (selected[site:AstRow].shape == addition_family_shape()) {
+        links[at].addition_use <- true;
+        if (required == no_node()) { (required <- at):void };
+        return true
+    };
     val slot_call <- selected[site:AstRow].shape == array_slot_callable_shape();
     if (!slot_call && selected[site:AstRow].shape != ordinary_callable_shape()) return true;
     val obligation <- selected[site:AstRow].checked != 0:UInt8;
@@ -5924,6 +5944,9 @@ export func prepare_imported_calls(nodes:const ExprNodes in N, names:const NameB
     required <- no_node();
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
     for (at in 0:UInt64 .. used) {
+        if (required == no_node() && (links[at].addition_method || links[at].addition_use)) {
+            (required <- at):void
+        };
         if (!names[at].object_body_deferred) {
             prepare_text_installation(nodes, supplied, at, used, revision);
             if (direct_invocation(nodes, revision, used, at, call) == DirectInvocationReady &&
@@ -6299,6 +6322,112 @@ func exported_c_record_formal(nodes:const ExprNodes in N, links:const NameWork i
     return no_node()
 }
 
+export func addition_interface_capacity(names:const NameBindings in B, links:const NameWork in L,
+    imported:const ModuleInterfaces in P, published:UInt64, used:UInt64) -> UInt64
+    where {const owner B, const owner L, const owner P} {
+    val rows <- 0:UInt64;
+    val prior <- (no_node()):InterfaceRow;
+    val entries <- 0:UInt64;
+    for (site in 0:UInt64 .. used) {
+        if (links[site].addition_method) {
+            if (rows == no_node()) return no_node();
+            rows <- rows + 1:UInt64;
+            if (names[site].declaration == site) {
+                prior <- links[site].preceding_addition;
+                entries <- 1:UInt64;
+                if (prior != (no_node()):InterfaceRow) {
+                    if ((prior:UInt64) >= published || imported[prior].interface_kind != addition_family_interface() ||
+                        imported[prior].entry_count >= published - (prior:UInt64)) return no_node();
+                    (entries <- entries + imported[prior].entry_count):void
+                };
+                if (entries >= no_node() - rows) return no_node();
+                (rows <- rows + entries):void
+            }
+        }
+    };
+    return rows
+}
+
+export func append_addition_interfaces(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, facts:const OperandFacts in F, imported:const ModuleInterfaces in P,
+    published:UInt64, interfaces:ModuleInterfaces in I, start:UInt64, module:UInt64,
+    base:UInt64, used:UInt64, revision:UInt64) -> UInt64
+    where {const owner N, const owner B, const owner L, const owner F, const owner P, owner I} {
+    val next <- start;
+    val header <- start;
+    val method <- no_node();
+    val prior <- (no_node()):InterfaceRow;
+    val row <- (no_node()):InterfaceRow;
+    val previous <- 0:UInt64;
+    ref parts = make AdditionSignature {
+        left <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+        right <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+    };
+    for (family in 0:UInt64 .. used) {
+        if (links[family].addition_method && names[family].declaration == family) {
+            prior <- links[family].preceding_addition;
+            header <- next;
+            if (next >= interfaces.size) return no_node();
+            next <- next + 1:UInt64;
+            method <- family;
+            for (unused in 0:UInt64 .. used) {
+                if (method < used) {
+                    if (next >= interfaces.size ||
+                        !addition_signature(nodes, links, facts, method, used, revision, parts)) return no_node();
+                    if (parts.left.kind == prepared_product_argument() && parts.left.module == 0:UInt64) {
+                        (parts.left.module <- module):void
+                    };
+                    if (parts.right.kind == prepared_product_argument() && parts.right.module == 0:UInt64) {
+                        (parts.right.module <- module):void
+                    };
+                    row <- next:InterfaceRow;
+                    write_interface_header(interfaces[row], module, method, 0:UInt8, facts[method].kind, 0:UInt64);
+                    if (facts[method].kind == independent_product_bits()) {
+                        publish_nominal_identity(facts, method, module, interfaces[row])
+                    };
+                    interfaces[row].native_function <- if (base == no_node()) { no_node() } else { base + method };
+                    interfaces[row].payload <- make AdditionMethod {
+                        left <- parts.left; right <- parts.right;
+                        fixed_context <- facts[method].addition_fixed_context; entry_admitted <- true
+                    };
+                    next <- next + 1:UInt64;
+                    (method <- links[method].next_method):void
+                }
+            };
+            if (prior != (no_node()):InterfaceRow) {
+                previous <- prior:UInt64;
+                if (previous >= published || imported[prior].entry_count >= published - previous) return no_node();
+                for (inherited in previous + 1:UInt64 .. previous + 1:UInt64 + imported[prior].entry_count) {
+                    case imported[inherited:InterfaceRow].payload of {
+                        AdditionMethod { val left <-, val right <-, val fixed_context <-, val entry_admitted <-, } -> {
+                            if (!has_addition_signature(nodes, links, facts, family, left, right, used, used, revision)) {
+                                if (next >= interfaces.size) return no_node();
+                                interfaces[next:InterfaceRow] <- imported[inherited:InterfaceRow];
+                                # A later source-preserving selection keeps this layer's limit.
+                                if (!fixed_context || !entry_admitted) {
+                                    interfaces[next:InterfaceRow].native_function <- no_node();
+                                    (interfaces[next:InterfaceRow].payload <- make AdditionMethod {
+                                        left <- left; right <- right; fixed_context <- fixed_context; entry_admitted <- false
+                                    }):void
+                                };
+                                (next <- next + 1:UInt64):void
+                            }
+                        };
+                        _ -> { return no_node() }
+                    }
+                }
+            };
+            row <- header:InterfaceRow;
+            write_interface_header(interfaces[row], module, family, addition_family_interface(),
+                0:UInt8, next - header - 1:UInt64);
+            interfaces[row].membership <- (FixedMethods:FamilyMembership);
+            interfaces[row].callable_kind <- (CheckedFunction:InterfaceCallableKind);
+            (interfaces[row].payload <- make AdditionFamily { predecessor <- prior }):void
+        }
+    };
+    return next
+}
+
 export func append_callable_interfaces(nodes:const ExprNodes in N, names:const NameBindings in B,
                                    links:const NameWork in L, facts:const OperandFacts in F, views:const SuppliedViews in V,
                                        routines:const ScopedRoutineContracts in H, exports:const ModuleExports in E, export_count:UInt64,
@@ -6331,7 +6460,7 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     for (at in 0:UInt64 .. used) {
         if (inspect_callable(nodes, revision, used, at,
-            callable) == ModuleCallable && names[at].declaration == at &&
+            callable) == ModuleCallable && names[at].declaration == at && !links[at].addition_method &&
             (!source_only || ((!product_only || links[at].value_product_signature) &&
                 publishes_ordinary_call(exports, export_count, module_id, at,
                     facts[at].kind != never_result() && !scalar_loan_result(facts, at) &&
@@ -6600,7 +6729,7 @@ func check_sequence_item(nodes:const ExprNodes in N, facts:OperandFacts in F, at
     if (!binds_local_storage(nodes, expression)) {
         if (facts[at].arm_result != 0:UInt8 &&
             (scalar_kind(facts[expression].kind) || facts[expression].kind == null_literal() ||
-             static_string(facts, expression))) {
+             facts[expression].kind == unresolved_integer() || static_string(facts, expression))) {
             copy_fact(facts, at, expression);
             return;
         } else {};
@@ -6701,8 +6830,24 @@ func check_conditional_guard(nodes:const ExprNodes in N, facts:OperandFacts in F
     return 0:UInt8
 }
 
+func complete_conditional_integer(nodes:const ExprNodes in N, facts:OperandFacts in F,
+    branch:UInt64, peer:UInt64, used:UInt64, revision:UInt64) -> UInt8 where {const owner N, owner F} {
+    if (facts[branch].kind != unresolved_integer()) return 0:UInt8;
+    ref tail = make UInt64 { no_node() };
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
+    if (!block_tail(nodes, revision, used, branch, tail) || tail >= used ||
+        inspect_sequence_entry(nodes, revision, used, tail, entry) != BlockSequence)
+        return unproved_result_contract();
+    val issue <- complete_numeric_peer(facts, entry.item, peer);
+    if (issue != 0:UInt8) return issue;
+    if (facts[entry.item].kind == unresolved_integer()) return unproved_result_contract();
+    set_bits_result(facts, tail, entry.item);
+    set_bits_result(facts, branch, entry.item);
+    return 0:UInt8
+}
+
 func check_conditional(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
-    branch:const ConditionalSites in C) -> UInt8
+    branch:const ConditionalSites in C, used:UInt64, revision:UInt64) -> UInt8
     where {const owner N, owner F, const owner C} {
     val condition <- branch.test;
     val guard_problem <- check_conditional_guard(nodes, facts, condition);
@@ -6729,7 +6874,11 @@ func check_conditional(nodes:const ExprNodes in N, facts:OperandFacts in F, at:U
         };
         return 0:UInt8
     }
-    val diagnostic <- merge_arm_result(nodes, facts, at, branch.consequent, true);
+    val diagnostic <- complete_conditional_integer(nodes, facts, yes, other, used, revision);
+    if (diagnostic != 0:UInt8) return diagnostic;
+    diagnostic <- complete_conditional_integer(nodes, facts, other, yes, used, revision);
+    if (diagnostic != 0:UInt8) return diagnostic;
+    diagnostic <- merge_arm_result(nodes, facts, at, branch.consequent, true);
     if (diagnostic != 0:UInt8) return diagnostic;
     diagnostic <- merge_arm_result(nodes, facts, at, branch.alternative, true);
     if (diagnostic == 0:UInt8 && facts[at].kind == 0:UInt8) { set_result(facts, at, never_result()); } else {};
@@ -7698,11 +7847,364 @@ func numeric_rank(facts:const OperandFacts in F, at:UInt64) -> UInt8 where {cons
     else { unsigned_rank(scalar_representation(facts, at)) }
 }
 
+data AdditionSignature {
+    left:OperatorOperand,
+    right:OperatorOperand,
+}
+
+data AdditionChoice {
+    definition:UInt64,
+    interface:InterfaceRow,
+    ambiguous:bool,
+}
+array AdditionChoices[UInt64]:AdditionChoice;
+
+func addition_formal(facts:const OperandFacts in F, formal:UInt64, output:OperatorOperand in O)
+    -> bool where {const owner F, owner O} {
+    if (facts[formal].value_product) {
+        output.kind <- prepared_product_argument();
+        output.module <- facts[formal].identity_module;
+        output.identity <- facts[formal].identity;
+        return true
+    };
+    val kind <- facts[formal].kind;
+    if (unsigned_rank(kind) == 0:UInt8 || facts[formal].reception != local_place()) return false;
+    output.kind <- kind;
+    output.module <- 0:UInt64;
+    output.identity <- 0:UInt64;
+    return true
+}
+
+func addition_signature(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
+    definition:UInt64, used:UInt64, revision:UInt64, signature:AdditionSignature in D) -> bool
+    where {const owner N, const owner L, const owner F, owner D} {
+    ref first = make UInt64 { no_node() };
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
+    ref failure = make UInt64 { no_node() };
+    if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable || !callable.function_form ||
+        !find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, failure) ||
+        failure != no_node() || !fixed_value_clauses(nodes, callable.signature, used, revision) ||
+        !callable_formals(nodes, revision, used, definition, first) || first >= used) return false;
+    val second <- links[first].next;
+    if (second >= used || links[second].next != no_node() || facts[definition].reception != independent_value())
+        return false;
+    val result <- facts[definition].kind;
+    return (unsigned_rank(result) != 0:UInt8 || result == independent_product_bits()) &&
+        addition_formal(facts, first, signature.left) && addition_formal(facts, second, signature.right)
+}
+
+func same_operator_operand(left:const OperatorOperand in L, right:const OperatorOperand in R) -> bool
+    where {const owner L, const owner R} {
+    return left.kind == right.kind && left.module == right.module && left.identity == right.identity
+}
+
+func has_addition_signature(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
+    family:UInt64, left:const OperatorOperand in A, right:const OperatorOperand in B,
+    before:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner L, const owner F, const owner A, const owner B} {
+    val method <- family;
+    ref parts = make AdditionSignature {
+        left <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+        right <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+    };
+    for (unused in 0:UInt64 .. used) {
+        if (method >= used) return false;
+        if (method < before && addition_signature(nodes, links, facts, method, used, revision, parts) &&
+            same_operator_operand(left, parts.left) && same_operator_operand(right, parts.right)) return true;
+        method <- links[method].next_method
+    };
+    return false
+}
+
+func check_addition_signatures(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
+    family:UInt64, used:UInt64, revision:UInt64, report:OperandCheckResult in R) -> bool
+    where {const owner N, const owner L, const owner F, owner R} {
+    val method <- family;
+    ref parts = make AdditionSignature {
+        left <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+        right <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+    };
+    for (unused in 0:UInt64 .. used) {
+        if (method == no_node()) return true;
+        if (!addition_signature(nodes, links, facts, method, used, revision, parts))
+            return operand_problem(report, method, unsupported_value_family());
+        if (has_addition_signature(nodes, links, facts, family, parts.left, parts.right, method, used, revision))
+            return operand_problem(report, method, duplicate_value_signature());
+        method <- links[method].next_method
+    };
+    return operand_problem(report, family, invalid_operand_tree())
+}
+
+func addition_applicability(facts:const OperandFacts in F, at:UInt64, formal:const OperatorOperand in P)
+    -> UInt8 where {const owner F, const owner P} {
+    val kind <- facts[at].kind;
+    if (formal.kind == prepared_product_argument()) {
+        return if ((kind == independent_product_bits() || kind == source_product_loan() || kind == product_kind() ||
+            kind == received_product()) && facts[at].identity_module == formal.module &&
+            facts[at].identity == formal.identity) { 2:UInt8 } else { 0:UInt8 }
+    };
+    if (kind == formal.kind) return 2:UInt8;
+    if (kind == unresolved_integer() && positive_integer_fits(facts[at].value_bits, interface_scalar(formal.kind))) return 2:UInt8;
+    if (widens_unsigned(kind, formal.kind)) return 1:UInt8;
+    return 0:UInt8
+}
+
+func consider_addition(facts:const OperandFacts in F, left:UInt64, right:UInt64,
+    first:const OperatorOperand in A, second:const OperatorOperand in B, definition:UInt64, row:InterfaceRow,
+    choices:AdditionChoices in R) -> void where {const owner F, const owner A, const owner B, owner R} {
+    val left_match <- addition_applicability(facts, left, first);
+    val right_match <- addition_applicability(facts, right, second);
+    if (left_match == 0:UInt8 || right_match == 0:UInt8) return;
+    val position <- 2:UInt64 * ((left_match - 1:UInt8):UInt64) + ((right_match - 1:UInt8):UInt64);
+    if (choices[position].definition != no_node() || choices[position].interface != (no_node()):InterfaceRow) {
+        choices[position].ambiguous <- true;
+        return
+    };
+    choices[position].definition <- definition;
+    choices[position].interface <- row;
+    return
+}
+
+func has_addition_choice(choices:const AdditionChoices in C, at:UInt64) -> bool where {const owner C} {
+    return choices[at].definition != no_node() || choices[at].interface != (no_node()):InterfaceRow
+}
+
+func consider_local_additions(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
+    left:UInt64, right:UInt64, family:UInt64, used:UInt64, revision:UInt64, choices:AdditionChoices in R) -> bool
+    where {const owner N, const owner L, const owner F, owner R} {
+    ref parts = make AdditionSignature {
+        left <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+        right <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+    };
+    val method <- family;
+    for (unused in 0:UInt64 .. used) {
+        if (method == no_node()) return true;
+        if (method >= used || !addition_signature(nodes, links, facts, method, used, revision, parts)) return false;
+        consider_addition(facts, left, right, parts.left, parts.right, method, (no_node()):InterfaceRow, choices);
+        method <- links[method].next_method
+    };
+    return false
+}
+
+func select_addition(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
+    interfaces:const ModuleInterfaces in I, published:UInt64, left:UInt64, right:UInt64, local:UInt64,
+    predecessor:InterfaceRow, used:UInt64, revision:UInt64, selected:AdditionChoice in R) -> UInt8
+    where {const owner N, const owner L, const owner F, const owner I, owner R} {
+    ref choices = make AdditionChoices(4:UInt64, make AdditionChoice {
+        definition <- no_node(); interface <- (no_node()):InterfaceRow; ambiguous <- false;
+    });
+    if (!consider_local_additions(nodes, links, facts, left, right, local, used, revision, choices))
+        return invalid_operand_tree();
+    val first <- predecessor:UInt64;
+    if (predecessor != (no_node()):InterfaceRow) {
+        if (first >= published || interfaces[predecessor].interface_kind != addition_family_interface() ||
+            interfaces[predecessor].entry_count >= published - first) return invalid_operand_tree();
+        for (entry in first + 1:UInt64 .. first + 1:UInt64 + interfaces[predecessor].entry_count) {
+            case interfaces[entry:InterfaceRow].payload of {
+                AdditionMethod { val a <- left, val b <- right, } -> {
+                    if (!has_addition_signature(nodes, links, facts, local, a, b, used, used, revision)) {
+                        consider_addition(facts, left, right, a, b, no_node(), entry:InterfaceRow, choices)
+                    }
+                };
+                _ -> { return invalid_operand_tree() }
+            }
+        }
+    };
+    val choice <- 0:UInt64;
+    if (has_addition_choice(choices, 3:UInt64)) {
+        (choice <- 3:UInt64):void
+    } else {
+        val exact_right <- has_addition_choice(choices, 1:UInt64);
+        val exact_left <- has_addition_choice(choices, 2:UInt64);
+        if (exact_left && exact_right) return ambiguous_value_call();
+        (choice <- if (exact_left) { 2:UInt64 } else { if (exact_right) { 1:UInt64 } else { 0:UInt64 } }):void
+    };
+    if (choices[choice].ambiguous) return ambiguous_value_call();
+    selected.definition <- choices[choice].definition;
+    selected.interface <- choices[choice].interface;
+    return 0:UInt8
+}
+
+export func selected_addition_call() -> UInt8 { return 1:UInt8 }
+export func builtin_addition_call() -> UInt8 { return 2:UInt8 }
+
+func preceding_addition_syntax(nodes:const ExprNodes in N, at:UInt64, used:UInt64)
+    -> bool where {const owner N} {
+    if (at >= used) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of { PrecedingAddition -> true; _ -> false };
+        _ -> false
+    }
+}
+
+func bound_addition(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, selected:const SelectedExports in E, callee:UInt64, used:UInt64) -> bool
+    where {const owner S, const owner N, const owner B, const owner L, const owner E} {
+    if (callee >= used) return false;
+    if (preceding_addition_syntax(nodes, callee, used) || addition_name(source, nodes, callee)) return true;
+    val definition <- names[callee].declaration;
+    if (definition >= used) return false;
+    return (names[callee].kind == callable_binding() && links[definition].addition_method) ||
+        (names[callee].kind == ordinary_selection() && selected[definition:AstRow].kind == callable_export() &&
+         selected[definition:AstRow].shape == addition_family_shape())
+}
+
+func prepare_addition_operand(nodes:const ExprNodes in N, facts:OperandFacts in F, actual:UInt64,
+    argument:UInt64, formal:const OperatorOperand in P) -> UInt8
+    where {const owner N, owner F, const owner P} {
+    if (formal.kind == prepared_product_argument()) {
+        ref product = make DeclaredType { kind <- record_type(); defining_module <- formal.module; identity <- formal.identity; };
+        if (argument != no_node()) return prepare_value_product_argument(nodes, facts, argument, actual, product);
+        if (facts[actual].c_record_storage) return unsupported_product_layout();
+        return check_bits_field_value(facts, actual, product, binds_local_storage(nodes, actual))
+    };
+    if (facts[actual].kind == unresolved_integer()) {
+        val issue <- complete_integer_operand(facts, actual, formal.kind, 0:UInt64, 0:UInt64, interface_scalar(formal.kind));
+        if (issue != 0:UInt8) return issue
+    };
+    val diagnostic <- require_typed_bits(nodes, facts, actual, facts[actual].kind);
+    if (diagnostic != 0:UInt8) return diagnostic;
+    if (argument != no_node()) { set_result(facts, argument, formal.kind) };
+    return 0:UInt8
+}
+
+func check_addition_use(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, selected:const SelectedExports in E, facts:OperandFacts in F,
+    interfaces:const ModuleInterfaces in I, published:UInt64, at:UInt64, callee:UInt64,
+    binary:const BinarySites in P, first_argument:UInt64, second_argument:UInt64, used:UInt64, revision:UInt64)
+    -> UInt8 where {const owner N, const owner B, const owner L, const owner E, owner F, const owner I, const owner P} {
+    val left <- binary.left_operand;
+    val right <- binary.right_operand;
+    if (left >= at || right >= at) return invalid_operand_tree();
+    if (facts[left].kind == never_result() || facts[right].kind == never_result()) {
+        set_result(facts, at, never_result());
+        return 0:UInt8
+    };
+    val previous <- preceding_addition_syntax(nodes, callee, used);
+    val owner_method <- enclosing_callable(nodes, names, names[at].scope);
+    if (!previous && owner_method < used && links[owner_method].addition_method) {
+        (facts[owner_method].addition_fixed_context <- false):void
+    };
+    val definition <- names[callee].declaration;
+    val family <- no_node();
+    val predecessor <- (no_node()):InterfaceRow;
+    val receiver_change <- false;
+    if (previous) {
+        if (definition >= used || !links[definition].addition_method) return unproved_call_target();
+        (predecessor <- links[definition].preceding_addition):void
+    } else {
+        if (definition < used && names[callee].kind == callable_binding() && links[definition].addition_method) {
+            family <- definition;
+            predecessor <- links[family].preceding_addition;
+            (receiver_change <- predecessor != (no_node()):InterfaceRow):void
+        } else {
+            if (names[callee].kind == ordinary_selection()) {
+                if (definition >= used || selected[definition:AstRow].shape != addition_family_shape())
+                    return unproved_call_target();
+                predecessor <- find_interface(interfaces, published,
+                    selected[definition:AstRow].origin_module, selected[definition:AstRow].identity);
+                if (predecessor == (no_node()):InterfaceRow) return unsupported_imported_call();
+                ref selection = make ModuleSelectionSites {
+                    path <- no_node(); resource <- no_node(); local <- no_node(); members <- no_node();
+                    symbolic <- false; mode <- UseResource; nature <- OrdinaryResource;
+                };
+                receiver_change <- inspect_module_selection(nodes, revision, used,
+                    selected[definition:AstRow].selection_site:UInt64, selection) == SelectionReady &&
+                    selection.mode == ImportResource;
+                if (receiver_change) {
+                    for (method in 0:UInt64 .. used) {
+                        if (links[method].addition_method && names[method].declaration == method &&
+                            links[method].preceding_addition == predecessor) { (family <- method):void }
+                    }
+                }
+            }
+        }
+    };
+    ref choice = make AdditionChoice { definition <- no_node(); interface <- (no_node()):InterfaceRow; ambiguous <- false; };
+    val diagnostic <- select_addition(nodes, links, facts, interfaces, published, left, right, family,
+        predecessor, used, revision, choice);
+    if (diagnostic != 0:UInt8) return diagnostic;
+    if (choice.definition == no_node() && choice.interface == (no_node()):InterfaceRow) {
+        diagnostic <- check_numeric_expression(nodes, facts, at, binary);
+        if (diagnostic != 0:UInt8) return if (previous) { missing_preceding_operator() } else { diagnostic };
+        if (first_argument != no_node()) { (facts[at].addition_call <- builtin_addition_call()):void };
+        return 0:UInt8
+    };
+    ref parts = make AdditionSignature {
+        left <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+        right <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+    };
+    if (choice.definition < used) {
+        if (!addition_signature(nodes, links, facts, choice.definition, used, revision, parts))
+            return invalid_operand_tree();
+        copy_fact(facts, at, choice.definition);
+        facts[at].call_definition <- choice.definition
+    } else {
+        case interfaces[choice.interface].payload of {
+            AdditionMethod { val a <- left, val b <- right, val fixed_context <-, val entry_admitted <-, } -> {
+                if (!entry_admitted || (receiver_change && !fixed_context)) return unresolved_operator_context();
+                parts.left <- a;
+                (parts.right <- b):void
+            };
+            _ -> { return invalid_operand_tree() }
+        };
+        set_fact(facts, at, interfaces[choice.interface].result_kind, independent_value(),
+            no_node(), interfaces[choice.interface].type_identity, 0:UInt8);
+        facts[at].identity_module <- interfaces[choice.interface].type_module;
+        facts[at].object_callee <- interfaces[choice.interface].native_function
+    };
+    diagnostic <- prepare_addition_operand(nodes, facts, left, first_argument, parts.left);
+    if (diagnostic != 0:UInt8) return diagnostic;
+    diagnostic <- prepare_addition_operand(nodes, facts, right, second_argument, parts.right);
+    if (diagnostic != 0:UInt8) return diagnostic;
+    facts[at].addition_call <- selected_addition_call();
+    facts[at].addition_copies <- (if (parts.left.kind == prepared_product_argument()) { 1:UInt8 } else { 0:UInt8 }) +
+        (if (parts.right.kind == prepared_product_argument()) { 2:UInt8 } else { 0:UInt8 });
+    return 0:UInt8
+}
+
+func check_written_addition(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, selected:const SelectedExports in E, facts:OperandFacts in F,
+    interfaces:const ModuleInterfaces in I, published:UInt64, at:UInt64, callee:UInt64,
+    tail:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, const owner E, owner F, const owner I} {
+    ref first = make UInt64 { no_node() };
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
+    if (!first_sequence_entry(nodes, revision, used, tail, ArgumentSequence, first) ||
+        first >= used || links[first].next >= used || links[links[first].next].next != no_node())
+        return wrong_argument_count();
+    val second <- links[first].next;
+    val left <- ordinary_argument_value(nodes, used, revision, first);
+    val right <- ordinary_argument_value(nodes, used, revision, second);
+    if (checked_ref_argument(nodes, first) || checked_ref_argument(nodes, second) ||
+        inspect_sequence_entry(nodes, revision, used, first, entry) != ArgumentSequence || entry.item != left ||
+        inspect_sequence_entry(nodes, revision, used, second, entry) != ArgumentSequence || entry.item != right)
+        return wrong_operand_type();
+    ref binary = make BinarySites {
+        left_operand <- left; right_operand <- right; operator_at <- syntax_first(nodes, used, callee);
+        arithmetic <- Addition; relation <- Equal
+    };
+    return check_addition_use(nodes, names, links, selected, facts, interfaces, published, at, callee,
+        binary, first, second, used, revision)
+}
+
+func complete_numeric_peer(facts:OperandFacts in F, operand:UInt64, peer:UInt64)
+    -> UInt8 where {owner F} {
+    if (facts[operand].kind != unresolved_integer() || unsigned_rank(facts[peer].kind) == 0:UInt8)
+        return 0:UInt8;
+    return complete_integer_operand(facts, operand, facts[peer].kind, 0:UInt64, 0:UInt64,
+        contextual_integer_backing(facts, peer))
+}
+
 func check_numeric_expression(
     nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64, binary:const BinarySites in B
 ) -> UInt8 where {const owner N, owner F, const owner B} {
     val left <- binary.left_operand;
     val right <- binary.right_operand;
+    val literal_issue <- complete_numeric_peer(facts, left, right);
+    if (literal_issue != 0:UInt8) return literal_issue;
+    literal_issue <- complete_numeric_peer(facts, right, left);
+    if (literal_issue != 0:UInt8) return literal_issue;
     val left_kind <- facts[left].kind;
     val right_kind <- facts[right].kind;
     val left_rank <- numeric_rank(facts, left);
@@ -7739,6 +8241,10 @@ func check_comparison(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UI
     where {const owner N, owner F, const owner B} {
     val left <- binary.left_operand;
     val right <- binary.right_operand;
+    val literal_issue <- complete_numeric_peer(facts, left, right);
+    if (literal_issue != 0:UInt8) return literal_issue;
+    literal_issue <- complete_numeric_peer(facts, right, left);
+    if (literal_issue != 0:UInt8) return literal_issue;
     val equality <- binary.relation == Equal || binary.relation == Unequal;
     val left_kind <- facts[left].kind;
     val right_kind <- facts[right].kind;
@@ -9900,6 +10406,15 @@ func check_function_value_entry(nodes:const ExprNodes in N, names:const NameBind
     return 0:UInt8
 }
 
+func mark_receiving_dependency(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, facts:OperandFacts in F, at:UInt64, used:UInt64) -> void
+    where {const owner N, const owner B, const owner L, owner F} {
+    val definition <- enclosing_callable(nodes, names, names[at].scope);
+    if (definition < used && links[definition].addition_method) {
+        (facts[definition].addition_fixed_context <- false):void
+    }
+}
+
 func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
                    selected:const SelectedExports in E, facts:OperandFacts in F, owners:CallOwners in O,
                    fields:const CaughtFieldUses in X, views:const SuppliedViews in H, products:const Products in M, arguments:const TypeKeys in M,
@@ -10313,16 +10828,23 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     facts[at].value_bits <- magnitude;
                     return 0:UInt8
                 };
+                PrecedingAddition -> { return 0:UInt8 };
                 (Call { val callee <- callee, val arguments <- argument_tail, }) -> {
                     if (!published_syntax_id(nodes, revision, used, callee) ||
                         !published_syntax_id(nodes, revision, used, arguments)) return invalid_operand_tree();
                     if (names[at].scope == no_node()) return 0:UInt8;
+                    if (bound_addition(source, nodes, names, links, selected, callee.index, used))
+                        return check_written_addition(nodes, names, links, selected, facts, interfaces,
+                            published, at, callee.index, arguments.index, used, revision);
+                    mark_receiving_dependency(nodes, names, links, facts, at, used);
                     return check_direct_call(source, nodes, names, links, selected, facts, owners, views, cases,
                         at, callee.index, arguments.index, used, revision, source_only, mixed_aggregate_loan);
                 };
                 (EmptyCall { val callee <- callee, }) -> {
                     if (!published_syntax_id(nodes, revision, used, callee)) return invalid_operand_tree();
                     if (names[at].scope == no_node()) return 0:UInt8;
+                    if (bound_addition(source, nodes, names, links, selected, callee.index, used)) return wrong_argument_count();
+                    mark_receiving_dependency(nodes, names, links, facts, at, used);
                     return check_direct_call(source, nodes, names, links, selected, facts, owners, views, cases,
                         at, callee.index, no_node(), used, revision, source_only, false);
                 };
@@ -10573,7 +11095,15 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     };
     val operator <- inspect_binary(nodes, revision, used, at, binary);
     if (operator == InvalidBinary) return invalid_operand_tree();
-    if (operator == ArithmeticBinary) return check_numeric_expression(nodes, facts, at, binary);
+    if (operator == ArithmeticBinary) {
+        if (binary.arithmetic == Addition) {
+            mark_receiving_dependency(nodes, names, links, facts, at, used);
+            if (names[at].kind != 0:UInt8)
+                return check_addition_use(nodes, names, links, selected, facts, interfaces, published,
+                    at, at, binary, no_node(), no_node(), used, revision)
+        };
+        return check_numeric_expression(nodes, facts, at, binary)
+    };
     if (operator == ComparisonBinary) return check_comparison(nodes, facts, at, binary);
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
     val invocation <- inspect_invocation(nodes, revision, used, at, call);
@@ -10594,7 +11124,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     if (inspect_protected(nodes, revision, used, at, protected))
         return check_try_result(nodes, links, facts, at, used, revision, protected);
     ref branches = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node(); };
-    if (inspect_conditional(nodes, revision, used, at, branches)) return check_conditional(nodes, facts, at, branches);
+    if (inspect_conditional(nodes, revision, used, at, branches)) return check_conditional(nodes, facts, at, branches, used, revision);
     ref arm = make CaseArmSites { pattern <- no_node(); guard <- no_node(); body <- no_node(); arrow <- 0:UInt64; };
     if (inspect_case_arm(nodes, revision, used, at, arm))
         return prepare_case_arm(nodes, names, links, facts, at, used, revision, arm);
@@ -10967,7 +11497,7 @@ proc finish_inferred_return_patterns(source:const SourceBytes in S, nodes:const 
             if (!finish_pending_block(nodes, links, facts, branch.consequent, used, revision))
                 return operand_problem(report, test, invalid_operand_tree());
             facts[conditional].kind <- 0:UInt8;
-            diagnostic <- check_conditional(nodes, facts, conditional, branch);
+            diagnostic <- check_conditional(nodes, facts, conditional, branch, used, revision);
             if (diagnostic != 0:UInt8) return operand_problem(report, conditional, diagnostic)
         };
         test <- names[test].guarded_local_link
@@ -11594,6 +12124,9 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].last_initializer <- no_node();
         facts[at].call_definition <- no_node();
         facts[at].object_callee <- no_node();
+        facts[at].addition_call <- 0:UInt8;
+        facts[at].addition_copies <- 0:UInt8;
+        facts[at].addition_fixed_context <- links[at].addition_method;
         facts[at].allocation_owner <- no_node();
         facts[at].generic_operand <- (NoGenericOperand:GenericOperand);
         facts[at].allocation_before_initializers <- false;
@@ -11683,7 +12216,9 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
     };
     val text_writer <- false;
     for (at in 0:UInt64 .. tree.used) {
-        if (!names[at].object_body_deferred && !facts[at].fixed_value_signature && needs_signature_check(demand, at) && inspect_callable(nodes, tree.revision, tree.used,
+        if (links[at].addition_method && names[at].declaration == at &&
+            !check_addition_signatures(nodes, links, facts, at, tree.used, tree.revision, report)) return false;
+        if (!links[at].addition_method && !names[at].object_body_deferred && !facts[at].fixed_value_signature && needs_signature_check(demand, at) && inspect_callable(nodes, tree.revision, tree.used,
             at, callable) == ModuleCallable && links[at].next_method != no_node()) {
             text_writer <- prepared_text_writer(views, at) || (source_only && prepared_formatting_method(views, at));
             if (transfer_name(source, nodes, definition_name(nodes, tree.revision, tree.used, at))) {

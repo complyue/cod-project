@@ -9,8 +9,11 @@ using "ASCII" ASCII {
     LOWER_L, LOWER_N, LOWER_O, LOWER_R, LOWER_S, LOWER_T, LOWER_V, LOWER_Z, DIGIT_2, DIGIT_3, DIGIT_4, DIGIT_6, DIGIT_8
 };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
+using "./../syntax/ParserStorage.cod" ArithmeticOperation { Addition };
+using "./../graph/ModuleExportStorage.cod" addition_family_interface;
+using "./../graph/ModuleExports.cod" addition_family_shape;
 using "./../syntax/ParserStorage.cod" ExprPayload {
-    IntegerLiteral, TypedIntegerLiteral, NameReference, Call, EmptyCall, ReturnValue, ReturnVoid, BlockSyntax, ScopeSyntax,
+    IntegerLiteral, TypedIntegerLiteral, NameReference, Call, EmptyCall, PrecedingAddition, ReturnValue, ReturnVoid, BlockSyntax, ScopeSyntax,
     SymbolReference, SymbolicInvocation, HereInvocation, HereSupply, NamedArgument, ContinueValue, ContinueVoid, BreakValue, BreakVoid, RangeLoop,
     Parenthesized, Transfer, Rebind, InitializerTransfer, InitializerRebind, NamedConstruction,
     BooleanLiteral, EnumInteger, Negation, Conjunction, Disjunction, ArithmeticExpression, ComparisonExpression, Concatenation,
@@ -188,6 +191,9 @@ export data NameWorkSlot {
     arm_case:UInt64,
     sum_loan_formals:bool,
     value_product_signature:bool,
+    addition_method:bool,
+    addition_use:bool,
+    preceding_addition:InterfaceRow,
     array_construction:bool,
     contextual_integer:bool,
     branded_formals:bool,
@@ -254,6 +260,8 @@ data NameState {
     field_reference_initializer:UInt64,
     runtime_floor:UInt64,
     transfer_binding:UInt64,
+    addition_binding:UInt64,
+    addition_resolved:bool,
     transfer_resolved:bool,
     effect_prefix:UInt64,
     scope_node:UInt64,
@@ -1183,6 +1191,9 @@ func link_entries(nodes:const ExprNodes in N, work:NameWork in W, revision:UInt6
         work[at].arm_case <- no_node();
         work[at].sum_loan_formals <- false;
         work[at].value_product_signature <- false;
+        work[at].addition_method <- false;
+        work[at].addition_use <- false;
+        work[at].preceding_addition <- (no_node()):InterfaceRow;
         work[at].array_construction <- false;
         work[at].product_type_diagnostic <- 0:UInt8;
         work[at].product_type_site <- no_node();
@@ -1743,6 +1754,33 @@ func resolve_defer(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     state.case_target <- case_target;
     state.case_arm <- case_arm;
     return;
+}
+
+func resolve_preceding_addition(nodes:const ExprNodes in N, bindings:NameBindings in B,
+    work:const NameWork in W, state:NameState in R, at:UInt64) -> void
+    where {const owner N, owner B, const owner W, owner R} {
+    val definition <- enclosing_callable(nodes, bindings, state.scope_node);
+    if (definition >= state.syntax_used || !work[definition].addition_method) {
+        reject_name(state, at, unproved_module_binding());
+        return
+    };
+    (bindings[at].declaration <- definition):void
+}
+
+func resolve_addition_use(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, work:NameWork in W, state:NameState in R, at:UInt64) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R} {
+    if (!state.addition_resolved) {
+        state.addition_binding <- lookup(source, nodes, work, at, 0:UInt64, state.module_names);
+        (state.addition_resolved <- true):void
+    };
+    val found <- state.addition_binding;
+    if (found == no_node()) {
+        work[at].addition_use <- select_on_lexical_miss(bindings, work, state, at, (SelectedValue:ModuleNameUse), false);
+        return
+    };
+    remember(bindings, at, bindings[found].declaration, bindings[found].kind);
+    (work[at].addition_use <- true):void
 }
 
 func resolve_transfer_family(source:const SourceBytes in S, nodes:const ExprNodes in N,
@@ -2632,6 +2670,16 @@ func record_immediate_membership_read(nodes:const ExprNodes in N, bindings:const
     }
 }
 
+func mark_conditional_integer(nodes:const ExprNodes in N, work:NameWork in W,
+    block:UInt64, used:UInt64, revision:UInt64) -> void where {const owner N, owner W} {
+    ref tail = make UInt64 { no_node() };
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
+    if (block_tail(nodes, revision, used, block, tail) && tail != no_node() &&
+        inspect_sequence_entry(nodes, revision, used, tail, entry) == BlockSequence) {
+        mark_contextual_integer(nodes, work, entry.item, used, revision)
+    }
+}
+
 func resolve_conditional(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                          work:NameWork in W, state:NameState in R, at:UInt64,
                          condition:const NodeId in Q, consequent:const NodeId in C, alternative:const NodeId in A)
@@ -2654,6 +2702,7 @@ func resolve_conditional(source:const SourceBytes in S, nodes:const ExprNodes in
             (bindings[at].kind <- inferred_return_guard()):void
         }
     };
+    mark_conditional_integer(nodes, work, consequent.index, state.syntax_used, state.syntax_revision);
     state.guard <- consequent.index;
     resolve_child_expression(source, nodes, bindings, work, state, at, consequent);
     if (state.diagnostic == 0:UInt8) {
@@ -2668,6 +2717,7 @@ func resolve_conditional(source:const SourceBytes in S, nodes:const ExprNodes in
     if (state.diagnostic == 0:UInt8) {
         state.guard <- alternative.index;
         state.effect_prefix <- incoming;
+        mark_conditional_integer(nodes, work, alternative.index, state.syntax_used, state.syntax_revision);
         resolve_child_expression(source, nodes, bindings, work, state, at, alternative);
     };
     if (state.effect_prefix != yes) {
@@ -2930,11 +2980,18 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     resolve_conditional(source, nodes, bindings, work, state, at, condition, yes, no);
                     return;
                 };
-                (ArithmeticExpression { val operands <- operands, }) -> {
+                (ArithmeticExpression { val operands <- operands, val operation <-, }) -> {
+                    if (operation == Addition) {
+                        resolve_addition_use(source, nodes, bindings, work, state, at);
+                        mark_contextual_integer(nodes, work, operands.left_operand.index, state.syntax_used, state.syntax_revision);
+                        mark_contextual_integer(nodes, work, operands.right_operand.index, state.syntax_used, state.syntax_revision)
+                    };
                     resolve_binary_operands(source, nodes, bindings, work, state, at, operands);
                     return;
                 };
                 (ComparisonExpression { val operands <- operands, }) -> {
+                    mark_contextual_integer(nodes, work, operands.left_operand.index, state.syntax_used, state.syntax_revision);
+                    mark_contextual_integer(nodes, work, operands.right_operand.index, state.syntax_used, state.syntax_revision);
                     resolve_binary_operands(source, nodes, bindings, work, state, at, operands);
                     return;
                 };
@@ -3086,7 +3143,15 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     return;
                 };
 
+                (PrecedingAddition) -> {
+                    resolve_preceding_addition(nodes, bindings, work, state, at);
+                    return
+                };
                 (NameReference) -> {
+                    if (addition_name(source, nodes, at)) {
+                        resolve_addition_use(source, nodes, bindings, work, state, at);
+                        return
+                    };
                     resolve_value(source, nodes, bindings, work, state, at, false, false);
                     return;
                 };
@@ -3101,6 +3166,8 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     if (state.diagnostic != 0:UInt8) return;
                     resolve_list(source, nodes, bindings, work, state, arguments.index,
                         bindings[callee.index].kind == callable_binding() ||
+                            addition_name(source, nodes, callee.index) ||
+                            named_operator_at(nodes, callee.index) != no_node() ||
                             (bindings[callee.index].kind == ordinary_selection() &&
                              work[bindings[callee.index].declaration].selected_sum_argument_call != no_node()));
                     return;
@@ -3190,7 +3257,9 @@ func same_selection(nodes:const ExprNodes in N, selected:const SelectedExports i
         };
         if (inspect_module_selection(nodes, revision, used, left, left_selection) != SelectionReady ||
             inspect_module_selection(nodes, revision, used, right, right_selection) != SelectionReady ||
-            left_selection.mode != right_selection.mode || selected[left:AstRow].dependency_module != selected[right:AstRow].dependency_module)
+            left_selection.mode != right_selection.mode ||
+            (selected[left:AstRow].dependency_module != selected[right:AstRow].dependency_module &&
+             (selected[left:AstRow].shape != addition_family_shape() || selected[right:AstRow].shape != addition_family_shape())))
             return false;
     };
     return selected[left:AstRow].kind == selected[right:AstRow].kind &&
@@ -3538,6 +3607,13 @@ func extensible_selection(nodes:const ExprNodes in N, selected:const SelectedExp
         selection.mode == ImportResource;
 }
 
+export func addition_name(source:const SourceBytes in S, nodes:const ExprNodes in N, name:UInt64) -> bool
+    where {const owner S, const owner N} {
+    val first <- syntax_first(nodes, syntax_len(nodes), name);
+    return first < source.size && syntax_past(nodes, syntax_len(nodes), name) == first + 1:UInt64 &&
+        source[first] == 43:UInt8
+}
+
 export func transfer_name(source:const SourceBytes in S, nodes:const ExprNodes in N, name:UInt64) -> bool
     where {const owner S, const owner N} {
     val first <- syntax_first(nodes, syntax_len(nodes), name);
@@ -3689,6 +3765,70 @@ func checked_selection_membership(selections:const CheckedSelections in C, used:
     }
 }
 
+func addition_selection(selections:const CheckedSelections in C, used:UInt64, selection:UInt64,
+    revision:UInt64, interfaces:const ModuleInterfaces in I, published:UInt64) -> InterfaceRow
+    where {const owner C, const owner I} {
+    if (selection >= used || used > selections.size) return (no_node()):InterfaceRow;
+    val header <- (no_node()):InterfaceRow;
+    return case selections[selection] of {
+        SelectedResource { val origin <- revision, val kind <- export_kind, val shape <-,
+            val module <- defining_module, val declaration <- identity, } -> {
+            if (origin != revision || kind != callable_export() || shape != addition_family_shape())
+                return (no_node()):InterfaceRow;
+            header <- find_interface(interfaces, published, module, declaration);
+            if (header == (no_node()):InterfaceRow || interfaces[header].interface_kind != addition_family_interface())
+                return (no_node()):InterfaceRow;
+            header
+        };
+        _ -> (no_node()):InterfaceRow
+    }
+}
+
+func register_addition_method(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, work:NameWork in W, state:NameState in R,
+    name:UInt64, form:UInt64, found:UInt64, predecessor:InterfaceRow) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R} {
+    val family <- no_node();
+    val extends_selection <- found != no_node() && bindings[found].kind == ordinary_selection() &&
+        predecessor != (no_node()):InterfaceRow;
+    if (found != no_node() && !extends_selection) {
+        family <- bindings[found].declaration;
+        if (bindings[found].kind != callable_binding() || family >= state.syntax_used ||
+            !work[family].addition_method || work[family].preceding_addition != predecessor) {
+            reject_name(state, name, unproved_module_binding());
+            return
+        }
+    } else {
+        if (predecessor != (no_node()):InterfaceRow) {
+            val active <- no_node();
+            val definition <- no_node();
+            for (at in 0:UInt64 .. state.used) {
+                active <- work[at].active;
+                definition <- bindings[active].declaration;
+                if (bindings[active].kind == callable_binding() && definition < state.syntax_used &&
+                    work[definition].addition_method && work[definition].preceding_addition == predecessor) {
+                    (family <- definition):void
+                }
+            }
+        };
+        if (family == no_node()) { (family <- form):void };
+        if (extends_selection) {
+            append_declared_name(bindings, work, state, name, family, callable_binding())
+        } else {
+            declare_name(source, nodes, bindings, work, state, name, family, callable_binding(), unproved_module_binding())
+        };
+        if (state.diagnostic != 0:UInt8) return
+    };
+    work[form].addition_method <- true;
+    work[form].preceding_addition <- predecessor;
+    if (family != form) {
+        work[form].next_method <- work[family].next_method;
+        work[family].next_method <- form
+    };
+    remember(bindings, name, family, callable_binding());
+    remember(bindings, form, family, callable_binding())
+}
+
 func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                          selected:const SelectedExports in E, selections:const CheckedSelections in C,
                          selected_used:UInt64, work:NameWork in W, state:NameState in R,
@@ -3707,6 +3847,7 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
     val variadic <- false;
     val inherited <- (UnprovedMembership:FamilyMembership);
     val candidate <- no_node();
+    val predecessor <- (no_node()):InterfaceRow;
     for (unused in 0:UInt64 .. syntax_len(nodes)) {
         if (item == no_node()) return;
         if (inspect_sequence_entry(nodes, state.syntax_revision, state.syntax_used, item, entry) != ModuleSequence) {
@@ -3724,7 +3865,20 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
             name <- signature_name(nodes, state.syntax_revision, state.syntax_used, sites.signature);
             if (name == no_node()) { reject_name(state, form, invalid_module_tree()); return; };
             found <- lookup(source, nodes, work, name, 0:UInt64, state.used);
-            if (found != no_node() && bindings[found].kind == generic_product_binding()) {
+            candidate <- work[name].module_selection;
+            predecessor <- addition_selection(selections, selected_used, candidate, state.syntax_revision, interfaces, published);
+            if (addition_name(source, nodes, name) || predecessor != (no_node()):InterfaceRow) {
+                if (candidate != no_node() && (predecessor == (no_node()):InterfaceRow ||
+                    !permits_module_family_extension(selections, selected_used, candidate, state.syntax_revision))) {
+                    reject_name(state, name, unproved_module_binding());
+                    return
+                };
+                if (!sites.function_form) {
+                    reject_name(state, name, unproved_module_binding());
+                    return
+                };
+                register_addition_method(source, nodes, bindings, work, state, name, form, found, predecessor)
+            } else { if (found != no_node() && bindings[found].kind == generic_product_binding()) {
                 product <- bindings[found].declaration;
                 if (work[product].next_method != no_node()) {
                     reject_name(state, form, unsupported_generic_constructor());
@@ -3810,7 +3964,8 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
                 };
                 if (state.diagnostic != 0:UInt8) return;
                 remember(bindings, form, bindings[name].declaration, callable_binding());
-            };
+            } };
+            if (state.diagnostic != 0:UInt8) return
         };
         item <- work[item].next;
     };
@@ -4411,7 +4566,8 @@ func resolve_nested_callable(source:const SourceBytes in S, nodes:const ExprNode
         source_only <- state.source_only; local_sum_input <- no_node(); inline_field_input <- no_node();
         lexical_reference_initializer <- no_node(); field_reference_initializer <- no_node();
         runtime_floor <- if (is_function(nodes, definition)) { mark } else { (state.runtime_floor) };
-        transfer_binding <- no_node(); transfer_resolved <- false; effect_prefix <- no_node();
+        transfer_binding <- no_node(); transfer_resolved <- false;
+        addition_binding <- no_node(); addition_resolved <- false; effect_prefix <- no_node();
         delayed <- no_node(); supplier_delay <- no_node(); returning_tail <- no_node(); guard <- no_node(); finalizer <- no_node(); loop_arm <- false; repeated <- false;
         here_group <- false; handoff <- no_node(); case_target <- no_node(); case_arm <- no_node();
         receiving_arm <- no_node(); diagnostic <- 0:UInt8;
@@ -5068,7 +5224,8 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         module_candidates <- selected_used != 0:UInt64;
         source_only <- declarations_only; local_sum_input <- no_node(); inline_field_input <- no_node();
         lexical_reference_initializer <- no_node(); field_reference_initializer <- no_node();
-        transfer_binding <- no_node(); transfer_resolved <- false; effect_prefix <- no_node();
+        transfer_binding <- no_node(); transfer_resolved <- false;
+        addition_binding <- no_node(); addition_resolved <- false; effect_prefix <- no_node();
         delayed <- no_node(); supplier_delay <- no_node(); returning_tail <- no_node(); guard <- no_node(); finalizer <- no_node(); loop_arm <- false; repeated <- false;
         here_group <- false; handoff <- no_node(); case_target <- no_node(); case_arm <- no_node();
         receiving_arm <- no_node(); diagnostic <- 0:UInt8;
