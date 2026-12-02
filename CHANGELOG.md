@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Resume seed cases on the originally selected scalar place
+
+<a id="k-seed-live-scalar-case-resumption-20261202"></a>
+**K-SEED-LIVE-SCALAR-CASE-RESUMPTION-20261202.** The seed accepts direct terminal fallthrough on an admitted live non-null scalar place. A later literal test reads the originally selected target, including after a source slot is rebound. A reachable guard or resume can invalidate earlier literal exclusions. An arm that misses or has no incoming path preserves them. A body that exits before its terminal fallthrough does not resume. The linked mutable place returns 20 after the write, and the entry bits projection returns 10. The rebound slot keeps the first target. An uncovered value case rejects and preserves IR, bitcode and the C provider pair. The new seed reproduces the full published booter IR and both C providers byte for byte. [Seed source](https://github.com/complyue/cod-project/commit/b2792d41) · [Case entry and coverage](design/DomainLanguageDesign.md#case-expressions-and-branch-local-variables)
+
 ## 2026-12-02 — Check raw named-array elements and direct seed case resumption
 
 <a id="k-booter-raw-named-array-elements-20261202"></a>
