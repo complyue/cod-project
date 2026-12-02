@@ -3996,11 +3996,13 @@ func lower_null_fields(code:NativeCommands in C, plan:NativePlan in P, destinati
 func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
     sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P,
-    state:LoweringState in R, at:UInt64, owner_site:UInt64, words:UInt64, first:UInt64) -> void
+    state:LoweringState in R, at:UInt64, owner_site:UInt64, words:UInt64, first:UInt64, formal_region:bool) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F,
         const owner S, owner C, owner P, owner R} {
-    val controller <- region_controller(state, owner_site);
-    val view <- incoming_storage_view(facts, owner_site);
+    val controller <- if (formal_region) { extent_region_controller(facts, code, plan, state, owner_site) }
+        else { region_controller(state, owner_site) };
+    if (plan.diagnostic != 0:UInt8) return;
+    val view <- if (formal_region) { no_node() } else { incoming_storage_view(facts, owner_site) };
     if (view == no_node() && controller == no_node()) {
         emit(code, plan, allocate_words(), slot(at), words)
     } else {
@@ -4947,9 +4949,9 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 };
                 return
             };
-            ConstructReferenceRecord { val owner_site <-, val words <-, val first <-, } -> {
+            ConstructReferenceRecord { val owner_site <-, val words <-, val first <-, val formal_region <-, } -> {
                 lower_reference_record(nodes, names, links, interfaces, facts, sites, code, plan, state,
-                    at, owner_site, words, first);
+                    at, owner_site, words, first, formal_region);
                 return
             };
             ProjectStoredExtent { val receiver <-, val owner_site <-, val offset <-, } -> {

@@ -136,7 +136,7 @@ export data ConstructorCaseFact =
         readonly:bool, repeated:bool, binds_storage:bool,
     } |
     ReferenceRecordConstruction {
-        record:DeclaredType, owner_site:UInt64, root_initializer:bool, field_count:UInt64,
+        record:DeclaredType, owner_site:UInt64, root_initializer:bool, formal_region:bool, field_count:UInt64,
         first_initializer:UInt64, last_initializer:UInt64,
     } |
     ReferenceFieldInitializer {
@@ -2918,10 +2918,12 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
     val mode <- ValueFormal;
     val kind <- 0:UInt8;
     val child <- no_node();
+    val formal_region <- false;
     for (unused in 0:UInt64 .. used) {
         if (item == no_node()) {
             facts[at] <- make ReferenceRecordConstruction {
-                record <- record; owner_site <- owner_site; root_initializer <- root_initializer; field_count <- count;
+                record <- record; owner_site <- owner_site; root_initializer <- root_initializer;
+                formal_region <- formal_region; field_count <- count;
                 first_initializer <- first; last_initializer <- tail
             };
             return true
@@ -2948,8 +2950,11 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
                     field, array, used, revision) || (!array.fixed && owner_site == names[at].scope))
                     return case_problem(report, assignment.destination, unsupported_bits_construction())
             };
-            if (array.target_kind == builtin_void() && owner_site == names[at].scope)
-                return case_problem(report, assignment.destination, unsupported_bits_construction());
+            if (array.target_kind == builtin_void()) {
+                if (owner_site == names[at].scope)
+                    return case_problem(report, assignment.destination, unsupported_bits_construction());
+                (formal_region <- owner_constraint_syntax(nodes, owner_site) != NotOwnerConstraint):void
+            };
             if (root_initializer && !array.nullable) {
                 child <- assignment.input;
                 if (array.target_kind != array_type() || child >= views.size ||
@@ -3141,13 +3146,18 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
     val placed_bits <- regional && type.defining_module == 0:UInt64 && type.identity < aggregate.size &&
         !aggregate[type.identity].declared_c && case_bits_type(type, aggregate, interfaces, published);
     val reference_record <- false;
+    val offer_record <- false;
     if (type.defining_module == 0:UInt64) {
         if (type.identity >= used) return true;
         val local_storage <- aggregate[type.identity].storage;
         if (local_storage != CoDBitsAggregate && !(local_storage == CLayoutBitsRecord &&
             has_inline_aggregate_field(nodes, names, selected, work, type.identity, used, revision))) {
-            reference_record <- (local.declaration_const || regional) && local_reference_field_record(nodes, names, selected,
-                interfaces, published, aggregate, views, work, type.identity, !regional, used, revision) != (UnrepresentedReferenceRecord:ReferenceRecordSchema);
+            if (local.declaration_const || regional) {
+                val reference_shape <- local_reference_field_record(nodes, names, selected, interfaces, published,
+                    aggregate, views, work, type.identity, !regional, used, revision);
+                reference_record <- reference_shape != (UnrepresentedReferenceRecord:ReferenceRecordSchema);
+                (offer_record <- reference_shape == (RegionalOfferRecord:ReferenceRecordSchema)):void
+            };
             if (!reference_record && !placed_bits) return true
         }
     } else {
@@ -3158,7 +3168,7 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
         } else { if (storage != CLayoutBitsRecord && storage != CoDBitsAggregate) return true }
     };
     if ((regional && !reference_record && !placed_bits) ||
-        (owner_formal && !placed_bits) || (shape != BareBinding && shape != TypedBinding) ||
+        (owner_formal && !placed_bits && !offer_record) || (shape != BareBinding && shape != TypedBinding) ||
         (binding.owner_name != no_node() && names[binding.owner_name].declaration != owner_site)) return true;
     if (shape == TypedBinding) {
         ref annotation = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
