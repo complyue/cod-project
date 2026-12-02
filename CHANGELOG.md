@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-02 — Diagnose impossible concrete type tests
+
+<a id="k-concrete-match-diagnostics-20261202"></a>
+**K-CONCRETE-MATCH-DIAGNOSTICS-20261202.** [The seed and booter](https://github.com/complyue/cod-project/commit/60f6d27e811cfea4cb98cb84150b6e40c85d3f23) report disjoint concrete types at the test. The seed applies the rule to `isa`, typed reference case heads and declared and sealed inferred return patterns. The booter distinguishes a proved type mismatch in a typed case head from a pattern outside its profile. Standalone `isa` still needs a booter implementation. [D-10 membership](design/SymbolicDynamicScope.md#type-membership-and-branch-refinement) · [Decision](#h-impossible-concrete-type-matches-20261130)
+
+The linked seed preserves evaluation, failure and cleanup in the membership controls, including the imported `PackageResolution` alternatives and their nullable subject. Both compilers deliver 8 from a matching return guard after conversion and 99 or 7 from the nullable case. The declared and inferred mismatch controls reject at the original pattern. The seed also rejects the documented numeric test and names the canonical declaration when the test uses a renamed numeric brand. The three booter routes and the seed preserve prior artifacts on rejection. The seed builds the complete booter, which checks all its source and reproduces the C provider pair.
+
 ## 2026-12-02 — Defer a stored function value in the booter
 
 <a id="k-booter-stored-function-defer-20261202"></a>
