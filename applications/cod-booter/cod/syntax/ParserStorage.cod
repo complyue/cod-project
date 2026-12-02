@@ -154,7 +154,7 @@ export data ExprPayload =
     | CaseExpression { subject:NodeId, items:NodeLink, }
     | CaseFailure {}
     | CaseFallthrough {}
-    | ModuleSyntax { items:NodeLink, postpon:NodeLink, }
+    | ModuleSyntax { items:NodeLink, postpon:NodeLink, startup_catches:NodeLink, }
     | ModuleItem { previous:NodeLink, form:NodeId, published:bool, defaulted:bool, }
     | BlockSyntax { items:NodeLink, }
     | ScopeSyntax { items:NodeLink, }
@@ -681,6 +681,18 @@ export func first_module_postpon(nodes:const ExprNodes in N, revision:UInt64, us
     ref tail = make UInt64 { no_node() };
     return module_postpon_tail(nodes, revision, used, root, tail) &&
         first_sequence_entry(nodes, revision, used, tail, ModuleSequence:SequenceSyntax, first)
+}
+
+export func module_startup_catches(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, root:UInt64,
+    tail:UInt64 in R) -> bool where {const owner N, owner R} {
+    if (root >= used || root >= nodes.size) return false;
+    return case nodes[root:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            ModuleSyntax { val startup_catches <-, } -> optional_syntax_link(nodes, revision, root, startup_catches, tail);
+            _ -> false
+        };
+        _ -> false
+    }
 }
 
 export func block_tail(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64, tail:UInt64 in R) -> bool

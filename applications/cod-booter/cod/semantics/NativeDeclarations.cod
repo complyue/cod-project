@@ -44,7 +44,7 @@ using "./../syntax/ParserStorage.cod" {
 };
 using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     InvalidDeclaration, NominalRecord, NativeRecord, HandleTypeDeclaration, ArrayTypeDeclaration,
-    AbstractTypeDeclaration, NativeSymbolDeclaration, ReferenceSymbolDeclaration, LocalPublication, EnumTypeDeclaration,
+    AbstractTypeDeclaration, NativeSymbolDeclaration, ReferenceSymbolDeclaration, ValueSymbolDeclaration, LocalPublication, EnumTypeDeclaration,
     NominalSum, NamedRegion, NumericBrandDeclaration, OpaqueBrandDeclaration,
 };
 using "./../syntax/ParserStorage.cod" FormalMode {
@@ -86,7 +86,7 @@ using "./NameResolution.cod" { source_call_scalar, source_place_scalar, declares
     NameBindings, NameWork, here_receiver_binding, raw_array_fill,
     c_handle_type, handle_binding, formal_binding, local_binding, loop_index, enclosing_callable,
     record_type, array_type, c_constructor, c_operation, c_entry, callable_binding, owner_binding,
-    ordinary_selection, symbolic_selection, native_symbol_binding, reference_symbol_binding, abstract_type_binding,
+    ordinary_selection, symbolic_selection, native_symbol_binding, reference_symbol_binding, value_symbol_binding, abstract_type_binding,
     has_exception_parent, lexical_builder_record, is_lexical_builder, lexical_builder_type, definition_name, native_scalar, builtin_type_kind, builtin_bool,
     builtin_u8, builtin_u32, builtin_u64, builtin_i64, builtin_i32, builtin_void, builtin_string, builtin_c_string, text_type,
     variadic_method_formal, unprovided_callable_promise, unsupported_ordinary_construction, unsupported_reference_slot_formal,
@@ -111,7 +111,7 @@ using "./../graph/ModuleExportStorage.cod" {
     CallableUseProofs, checked_callable_context,
     ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, enum_type, sum_type, checked_aggregate_storage,
     array_length_family_interface, source_text_family_interface, text_writer_family_interface, ScopedRoutineContracts,
-    InterfacePayload { NoInterfacePayload, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedTextWriter }, constructor_type,
+    InterfacePayload { NoInterfacePayload, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedTextWriter }, constructor_type,
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate },
 };
 using "./DeclarationTypes.cod" { DeclaredType, describe_type, type_module, type_identity, interior_nul_in_c_string,
@@ -388,6 +388,11 @@ func check_type_declaration(nodes:const ExprNodes in N, names:const NameBindings
     if (shape == NamedRegion) {
         if (facts[form].storage == UnprovedAggregate)
             { reject_declaration(report, form, unsupported_named_region()); };
+        return shape
+    };
+    if (shape == ValueSymbolDeclaration) {
+        if (names[declaration.value_type].kind != builtin_u64())
+            { reject_declaration(report, declaration.value_type, 212:UInt8); };
         return shape
     };
     if (shape == NativeSymbolDeclaration) {
@@ -1444,6 +1449,12 @@ func check_effect_installation(nodes:const ExprNodes in N, names:const NameBindi
                         reject_declaration(report, at, mismatched_symbol_installation());
                         return false;
                     };
+                    if (names[name.index].kind == value_symbol_binding()) {
+                        views[at] <- make ScalarSymbolInstallation {
+                            identity <- names[name.index].declaration; input <- acquisition.index
+                        };
+                        return true
+                    };
                     if (!attach_handle_acquisition(nodes, names, selected, work, at, acquisition.index,
                         name.index, used, revision, report)) return false;
                     remember_handle_symbol(names, selected, views, at, name.index,
@@ -1471,6 +1482,11 @@ func check_handle_expressions(nodes:const ExprNodes in N, names:const NameBindin
         if (local_mode == OwnHandleBinding &&
             !attach_handle_acquisition(nodes, names, selected, work, at, local.initializer, no_node(), used, revision, report))
             return false;
+        if (names[at].kind == value_symbol_binding() && names[at].scope < used &&
+            name_syntax(nodes, used, at) == SymbolicName) {
+            views[at] <- make ScalarSymbolRead { identity <- names[at].declaration };
+            (work[at].value_kind <- builtin_u64()):void
+        };
         if (!check_effect_installation(nodes, names, selected, work, views,
             at, used, revision, report)) return false;
     };
@@ -1668,6 +1684,8 @@ export data SuppliedView =
     BoundNativeHere { supplier:UInt64, actual_owner:UInt64, offers:UInt64, } |
     PreparedObjectNativeHere { header:UInt64, supplier:UInt64, actual_owner:UInt64,
         formal:UInt64, offers:UInt64, width:UInt64, native_supplier_group:bool, } |
+    ScalarSymbolRead { identity:UInt64, } |
+    ScalarSymbolInstallation { identity:UInt64, input:UInt64, } |
     BoundHandleLoan { marker:UInt64, owner_site:UInt64, readonly:bool, } |
     BoundHandleSymbolRead {
         symbol_module:UInt64, symbol_identity:UInt64, type_module:UInt64, type_identity:UInt64, owner_site:UInt64,
@@ -1730,6 +1748,8 @@ export data SuppliedView =
     CheckedReadonlyReader { completion:ArrayReadCompletion, numeric_fault:bool, } |
     CheckedLiteralCall {} |
     CheckedScalarFunctionCall {} |
+    CheckedNiladicProcedure {} |
+    ImportedNiladicProcedure {} |
     CheckedScalarPredicateCall {} |
     CheckedReadonlyCall { aggregate_loan:bool, } |
     CheckedWriterCall {} |
@@ -8722,6 +8742,10 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                                 _ -> false
                             }, source_loan_procedure, used, revision)):void;
                         if (count != no_node()) {
+                            if (case views[at] of { CheckedNiladicProcedure -> true; _ -> false }) {
+                                contracts[first:InterfaceRow].failure_identity <- no_node();
+                                (contracts[first:InterfaceRow].payload <- make CheckedNiladicProcedureSignature {}):void
+                            };
                             if (source_loan_procedure) {
                                 (contracts[first:InterfaceRow].payload <- make CheckedSourceLoanSignature {}):void
                             };

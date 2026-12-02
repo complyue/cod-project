@@ -7,6 +7,7 @@ using "./../providers" {
 using "ASCII" ASCII { SPACE, LEFT_PAREN, RIGHT_PAREN, COLON };
 using "./../semantics/FormattingProcedures.cod" { prepare_formatting_procedures, finish_formatting_procedures };
 using "./../semantics/ScopedTextChecking.cod" { check_scoped_effect_requirements, needs_ambient_handle_requirements };
+using "./../semantics/ScalarSymbolChecking.cod" unproved_scalar_symbol;
 using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter };
 using "./ModuleExportStorage.cod" { InterfaceRow, ScopedRoutineContracts, ScopedRoutineExit, ScopedRoutineExits, ByteArrayFailures, ArrayReadCompletion { NoArrayRead } };
 using "./../syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
@@ -35,27 +36,32 @@ using "./../SourceAccess.cod" locate_source_position;
 using "./../syntax/ParserStorage.cod" {
     AstRow, Tokens, ExprNodes, no_node, syntax_first, syntax_past, ModuleSelectionSites, inspect_module_selection,
     BulkSelectionSites, inspect_bulk_selection, PublicView { DefaultPublic },
-    first_module_item, first_module_postpon, module_tail, SequenceEntry, inspect_sequence_entry, CallableSites, inspect_callable, inspect_default_set,
+    first_module_item, first_module_postpon, module_tail, module_startup_catches,
+    SequenceEntry, first_sequence_entry, inspect_sequence_entry, CallableSites, inspect_callable, inspect_default_set,
     DeclarationSites, inspect_declaration, module_item_publication, SourceSpan, block_tail, ungrouped,
-    DeferSites, inspect_defer, DirectCallSites, inspect_invocation,
+    DeferSites, inspect_defer, DirectCallSites, inspect_invocation, LocalBindingSites, inspect_local_binding,
+    GuardClauseSites, inspect_guard_clause, HandlerSites, inspect_handler,
 };
 using "./../syntax/ParserStorage.cod" ModuleSelectionMode { UseResource, ReexportResource };
 using "./../syntax/ParserStorage.cod" SelectionSyntax { SelectionReady };
-using "./../syntax/ParserStorage.cod" SequenceSyntax { ModuleSequence, BlockSequence, ArgumentSequence };
+using "./../syntax/ParserStorage.cod" SequenceSyntax { ModuleSequence, BlockSequence, ArgumentSequence, ClauseSequence };
+using "./../syntax/ParserStorage.cod" GuardClauseSyntax { HandlerClause };
 using "./../syntax/ParserStorage.cod" DeferSyntax { DeferBody };
+using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal };
 using "./../syntax/ParserStorage.cod" InvocationSyntax { OrdinaryInvocation };
 using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCallablePromise, CProvider, CEntry };
 using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, EnumTypeDeclaration, TypeSynonymDeclaration,
     NumericBrandDeclaration, OpaqueBrandDeclaration,
     AbstractTypeDeclaration, GenericProductDeclaration, GenericArrayDeclaration, LocalPublication,
-    NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration, HandleTypeDeclaration, NamedRegion
+    NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration, ValueSymbolDeclaration, HandleTypeDeclaration, NamedRegion
 };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ExprPayload {
     BindSymbolEffect, InstallSymbolEffect, ScopedProcedureDefinition, IntegerLiteral, TypedIntegerLiteral, BooleanLiteral,
+    CheckedTypeAssertion,
 };
-using "./../syntax/ParserStorage.cod" { name_syntax, NameSyntax { SymbolicName } };
+using "./../syntax/ParserStorage.cod" { name_syntax, NameSyntax { OrdinaryName, SymbolicName } };
 using "./../syntax/ParserStorage.cod" { NamedThrowSites, inspect_named_throw, first_named_throw };
 using "./../syntax" { ScanResult, ParseResult, FrontendResult, node_storage_exhausted, read_module };
 using "./ModuleExportStorage.cod" FamilyMembership { UnprovedMembership };
@@ -106,11 +112,12 @@ using "./../semantics/NameResolution.cod" LocalRuntimeState { NoLocalRuntimeStat
 using "./../semantics/NameResolution.cod" {
     protected_symbol_name, unsupported_scoped_procedure,
     NameBinding, NameBindings, NameWorkSlot, NameWork, ProductTypeRecovery, record_type, c_entry, c_operation, local_binding,
+    handle_binding, owned_region_binding,
     project_module_selection_candidates,
     ModuleNameUse { LexicalName }, first_module_variadic_formal
 };
 using "./../semantics/NativeDeclarations.cod" { forwarded_array_reader, finish_array_reader_forward };
-using "./../semantics/SourceContracts.cod" { finish_text_predicates, finish_closed_source_functions, object_exit_exports, complete_object_scoped_exits, publish_object_call_exits, finish_text_writer_contracts };
+using "./../semantics/SourceContracts.cod" { finish_text_predicates, finish_closed_source_functions, object_exit_exports, complete_object_scoped_exits, publish_object_call_exits, finish_text_writer_contracts, finish_niladic_procedure };
 using "./../semantics/NativeDeclarations.cod" {
     ModulePublication, NativeDeclarationResult, prepare_module_calls, prepare_object_array_operands, check_module_interfaces,
     complete_named_array_operands,
@@ -119,7 +126,8 @@ using "./../semantics/NativeDeclarations.cod" {
     publish_module_exports, publish_namespace_bindings, has_object_native_interface, stage_object_native_interfaces, prepare_object_native_calls, SuppliedViews, SuppliedView { NoSuppliedView, CheckedReadonlyReader },
     prepared_native_scalars_only,
 };
-using "./../semantics/NativeDeclarations.cod" SuppliedView { PreparedSourceLoanProcedure, CheckedSourceLoanProcedure };
+using "./../semantics/NativeDeclarations.cod" SuppliedView { PreparedSourceLoanProcedure, CheckedSourceLoanProcedure,
+    ScalarSymbolRead, ScalarSymbolInstallation };
 using "./../semantics/NameResolution.cod" { TypeAssertionSelection { NoTypeSelection }, IntegerContext { NoIntegerContext } };
 using "./../semantics/GenericInterfaces.cod" { stage_generic_interfaces, stage_closed_type };
 using "./../semantics/GenericBodyChecking.cod" {
@@ -156,7 +164,7 @@ using "./../semantics/OperandChecking.cod" {
 };
 using "./../semantics/CompletionChecking.cod" {
     CompletionSite, CompletionSites, CompletionCheckResult, CompletionRecovery, CompletionRecoverySite,
-    completed_numeric_fault, unproved_delayed_failure,
+    completed_numeric_fault, unproved_delayed_failure, skipped_operand, can_continue,
     DrainPrefix, DrainPrefixes,
     CompletionRecoverySites, recovery_body_available,
     first_unresolved_source_handler, unproved_deferred_error, unproved_omitted_void_head
@@ -962,8 +970,167 @@ func library_declaration(nodes:const ExprNodes in N, tree:const ParseResult in T
         shape == EnumTypeDeclaration ||
         shape == TypeSynonymDeclaration || shape == NumericBrandDeclaration || shape == OpaqueBrandDeclaration ||
         shape == NativeSymbolDeclaration || shape == ReferenceSymbolDeclaration ||
-        shape == ProcedureSymbolDeclaration || shape == LocalPublication || shape == HandleTypeDeclaration ||
+        shape == ProcedureSymbolDeclaration || shape == ValueSymbolDeclaration || shape == LocalPublication || shape == HandleTypeDeclaration ||
         shape == NamedRegion
+}
+
+func ready_startup_local(nodes:const ExprNodes in N, tree:const ParseResult in T,
+    facts:const OperandFacts in F, at:UInt64, local:LocalBindingSites in R) -> bool
+    where {const owner N, const owner T, const owner F, owner R} {
+    if (!inspect_local_binding(nodes, tree.revision, tree.used, at, local) ||
+        local.mode != ValueLocal || facts[at].reception != local_place() || !scalar_kind(facts[at].kind))
+        return false;
+    val input <- ungrouped(nodes, tree.revision, tree.used, local.initializer);
+    if (input >= at) return false;
+    return case nodes[input:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            BooleanLiteral -> true;
+            IntegerLiteral -> facts[input].constant_value != 0:UInt8;
+            TypedIntegerLiteral -> facts[input].constant_value != 0:UInt8;
+            CheckedTypeAssertion -> facts[input].constant_value != 0:UInt8;
+            _ -> false
+        };
+        _ -> false
+    }
+}
+
+# These bindings completed before any possible startup recovery bypass.
+func ready_startup_prefix(nodes:const ExprNodes in N, tree:const ParseResult in T,
+    work:const NameWork in W, facts:const OperandFacts in F) -> UInt64
+    where {const owner N, const owner T, const owner W, const owner F} {
+    ref first = make UInt64 { no_node() };
+    if (!first_module_item(nodes, tree.revision, tree.used, tree.root, first)) return 0:UInt64;
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref local = make LocalBindingSites {
+        binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
+    };
+    val item <- first;
+    val past <- 0:UInt64;
+    for (unused in 0:UInt64 .. tree.used) {
+        if (item == no_node()) return past;
+        if (inspect_sequence_entry(nodes, tree.revision, tree.used, item, entry) != ModuleSequence) return 0:UInt64;
+        if (!library_declaration(nodes, tree, entry.item) && !ready_startup_local(nodes, tree, facts, entry.item, local))
+            return entry.item;
+        past <- item + 1:UInt64;
+        (item <- work[item].next):void
+    };
+    return 0:UInt64
+}
+
+func startup_can_resume(nodes:const ExprNodes in N, work:const NameWork in W,
+    sites:const CompletionSites in S, tail:UInt64, revision:UInt64, used:UInt64) -> bool
+    where {const owner N, const owner W, const owner S} {
+    ref clause = make UInt64 { no_node() };
+    ref entry = make GuardClauseSites { target <- no_node(); previous <- no_node() };
+    ref handler = make HandlerSites { binding <- no_node(); body <- no_node() };
+    if (!first_sequence_entry(nodes, revision, used, tail, ClauseSequence, clause)) return true;
+    for (unused in 0:UInt64 .. used) {
+        if (clause == no_node()) return false;
+        if (inspect_guard_clause(nodes, revision, used, clause, entry) != HandlerClause ||
+            !inspect_handler(nodes, revision, used, entry.target, handler) || can_continue(sites, handler.body))
+            return true;
+        (clause <- work[clause].next):void
+    };
+    return true
+}
+
+func handler_registration_in(nodes:const ExprNodes in N, sites:const CompletionSites in S,
+    head:UInt64, body:UInt64, used:UInt64) -> UInt64 where {const owner N, const owner S} {
+    val first <- syntax_first(nodes, used, body);
+    val past <- syntax_past(nodes, used, body);
+    val site <- 0:UInt64;
+    val action <- head;
+    for (unused in 0:UInt64 .. used) {
+        if (action == no_node()) return no_node();
+        site <- syntax_first(nodes, used, action);
+        if (site >= first && site < past) return action;
+        (action <- sites[action].previous_defer):void
+    };
+    return no_node()
+}
+
+func startup_handler_registration(nodes:const ExprNodes in N, work:const NameWork in W,
+    sites:const CompletionSites in S, tail:UInt64, head:UInt64, revision:UInt64, used:UInt64) -> UInt64
+    where {const owner N, const owner W, const owner S} {
+    if (head == no_node()) return no_node();
+    ref clause = make UInt64 { no_node() };
+    ref entry = make GuardClauseSites { target <- no_node(); previous <- no_node() };
+    ref handler = make HandlerSites { binding <- no_node(); body <- no_node() };
+    if (!first_sequence_entry(nodes, revision, used, tail, ClauseSequence, clause)) return tail;
+    val action <- no_node();
+    for (unused in 0:UInt64 .. used) {
+        if (clause == no_node()) return no_node();
+        if (inspect_guard_clause(nodes, revision, used, clause, entry) != HandlerClause ||
+            !inspect_handler(nodes, revision, used, entry.target, handler)) return clause;
+        action <- handler_registration_in(nodes, sites, head, handler.body, used);
+        if (action != no_node()) return action;
+        (clause <- work[clause].next):void
+    };
+    return tail
+}
+
+func check_startup_places(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
+    facts:const OperandFacts in F, sites:const CompletionSites in S, result:ModuleBindingResult in R) -> bool
+    where {const owner N, const owner B, const owner W, const owner F, const owner S, owner R} {
+    val root <- result.frontend.tree.root;
+    val used <- result.frontend.tree.used;
+    val revision <- result.frontend.tree.revision;
+    ref handlers = make UInt64 { no_node() };
+    if (!module_startup_catches(nodes, revision, used, root, handlers)) return false;
+    if (handlers == no_node()) return true;
+    ref suffix = make UInt64 { no_node() };
+    ref prefix = make UInt64 { no_node() };
+    if (!first_module_postpon(nodes, revision, used, root, suffix) ||
+        !module_tail(nodes, revision, used, root, prefix)) return false;
+    if (result.entry && suffix == no_node()) return true;
+    val registered <- startup_handler_registration(nodes, work, sites, handlers, sites[root].last_defer, revision, used);
+    if (registered != no_node()) {
+        binding_diagnostic(nodes, result, module_completion_failed(), 211:UInt8, registered);
+        return false
+    };
+    val resumes <- startup_can_resume(nodes, work, sites, handlers, revision, used);
+    val start <- if (prefix == no_node()) { 0:UInt64 } else { prefix + 1:UInt64 };
+    val ready <- if (result.entry) { 0:UInt64 }
+        else { ready_startup_prefix(nodes, result.frontend.tree, work, facts) };
+    val block <- suffix;
+    val within_block <- false;
+    val block_first <- no_node();
+    val definition <- no_node();
+    val handler <- no_node();
+    val kind <- 0:UInt8;
+    for (at in start .. root) {
+        if (block != no_node() && at > block) { (block <- work[block].next):void };
+        block_first <- if (block == no_node()) { no_node() } else { syntax_first(nodes, used, block) };
+        within_block <- syntax_first(nodes, used, at) >= block_first;
+        if (sites[at].event != skipped_operand()) {
+            kind <- names[at].kind;
+            if ((!within_block || resumes) &&
+                (kind == local_binding() || kind == handle_binding() || kind == owned_region_binding()) &&
+                name_syntax(nodes, used, at) == OrdinaryName) {
+                definition <- names[at].declaration;
+                if (definition < at && names[definition].scope == root && definition >= ready) {
+                    handler <- sites[at].incoming_handler;
+                    if (!(handler != no_node() && sites[definition].incoming_handler == handler) &&
+                        !(within_block && syntax_first(nodes, used, definition) >= block_first)) {
+                        binding_diagnostic(nodes, result, module_completion_failed(), 210:UInt8, at);
+                        return false
+                    }
+                }
+            }
+        }
+    };
+    return true
+}
+
+func check_scalar_symbols(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
+    views:const SuppliedViews in V, sites:const CompletionSites in C, result:ModuleBindingResult in R) -> bool
+    where {const owner N, const owner B, const owner W, const owner V, const owner C, owner R} {
+    if (!result.has_scalar_symbols) return true;
+    val problem <- unproved_scalar_symbol(nodes, names, work, views, sites, result.frontend.tree.root,
+        result.frontend.tree.revision, result.entry);
+    if (problem == no_node()) return true;
+    binding_diagnostic(nodes, result, module_completion_failed(), 213:UInt8, problem);
+    return false
 }
 
 func has_native_entry(rows:const ModuleInterfaces in I, prefix:UInt64) -> bool where {const owner I} {
@@ -1026,6 +1193,7 @@ func supported_startup_defer(nodes:const ExprNodes in N, names:const NameBinding
             };
             _ -> false
         };
+        if (case views[value] of { ScalarSymbolRead -> true; _ -> false }) { (bits <- true):void };
         if (!bits && (names[value].kind != local_binding() || facts[value].reception != local_place() ||
             names[value].declaration >= action || names[names[value].declaration].scope != root)) return false;
         (argument <- item.previous):void
@@ -1059,7 +1227,7 @@ func retained_initializer_site(nodes:const ExprNodes in N, names:const NameBindi
         if (names[at].scope == root && (case nodes[at:AstRow] of {
             Occupied { val syntax <- node, } -> case syntax.payload of {
                 BindSymbolEffect -> true;
-                InstallSymbolEffect -> true;
+                InstallSymbolEffect -> !(case views[at] of { ScalarSymbolInstallation -> true; _ -> false });
                 ScopedProcedureDefinition -> true;
                 _ -> false
             };
@@ -1132,6 +1300,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         if (checked && text.size != 0:UInt64) { collect_text_outcomes(interfaces, facts, text, used) };
         checked <- checked && analyze_bound_declaration_completion(
             nodes, names, work, facts, views, demand, text, constructions, sites, result);
+        checked <- checked && check_startup_places(nodes, names, work, facts, sites, result);
         (checked <- checked && finish_graph_omitted_void(nodes, omitted_void, sites, demand, facts, result, used)):void
     };
     if (checked && (routines.size != 0:UInt64 || ambient_handles)) {
@@ -1153,6 +1322,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         };
         if (checked && routines.size != 0:UInt64) { publish_object_call_exits(nodes, names, exits, routines, used, revision) }
     };
+    checked <- checked && check_scalar_symbols(nodes, names, work, views, sites, result);
     if (checked && startup) {
         val root <- result.frontend.tree.root;
         val retained <- retained_initializer_site(nodes, names, facts, sites, views, root, revision);
@@ -1466,7 +1636,9 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         };
         return false
     };
-    if (!finish_graph_omitted_void(nodes, omitted_void, sites, demand, facts, result, used)) return false;
+    if (!check_startup_places(nodes, names, work, facts, sites, result) ||
+        !check_scalar_symbols(nodes, names, work, views, sites, result) ||
+        !finish_graph_omitted_void(nodes, omitted_void, sites, demand, facts, result, used)) return false;
     if (!executable) {
         if (result.first_scoped != no_node()) {
             val problem <- first_unresolved_source_handler(nodes, names, sites, demand, used, revision);
@@ -1503,6 +1675,9 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
             } else {
                 finish_byte_function(views, at, sites[at].array_read_completion)
             }
+        };
+        if (!executable) {
+            finish_niladic_procedure(nodes, names, work, views, facts, demand, sites, plans, at, used, revision)
         };
         if (!executable && demand[at].body &&
             (case views[at] of { PreparedSourceLoanProcedure -> true; _ -> false })) {
@@ -1639,7 +1814,7 @@ proc report_symbol_binder(source:const SourceBytes in S, lines:const SourceLines
             index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
         };
         val shape <- inspect_declaration(nodes, revision, used, declaration, declared);
-        if ((shape != NativeSymbolDeclaration && shape != ReferenceSymbolDeclaration) ||
+        if ((shape != NativeSymbolDeclaration && shape != ReferenceSymbolDeclaration && shape != ValueSymbolDeclaration) ||
             declared.name >= used || name_syntax(nodes, used, declared.name) != SymbolicName) return ScratchFailed;
         val definition_first <- syntax_first(nodes, used, declared.name);
         val definition_past <- syntax_past(nodes, used, declared.name);
@@ -1825,7 +2000,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         };
         stage <- 0:UInt8; diagnostic <- 0:UInt8; related_first <- no_node(); symbol_binder <- no_node(); first_scoped <- no_node();
         entry <- progress[0:UInt64].entry != 0:UInt8;
-        requires_operand_checks <- false; has_deferred_catch <- false; has_source_bodies <- false;
+        requires_operand_checks <- false; has_scalar_symbols <- false; has_deferred_catch <- false; has_source_bodies <- false;
         has_closed_application <- false; source_interface_rows <- no_node();
     };
     val used <- result.frontend.tree.used;

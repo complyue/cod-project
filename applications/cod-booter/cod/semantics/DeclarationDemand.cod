@@ -5,7 +5,7 @@ using "./../syntax/ParserStorage.cod" {
     DirectCallSites, inspect_invocation, InvocationSyntax { InvalidCallSyntax, OrdinaryInvocation, EffectfulInvocation },
     ScopedProcedureSites, inspect_scoped_procedure, NamedThrowSites, inspect_named_throw,
     first_sequence_entry, inspect_sequence_entry, SequenceEntry, SequenceSyntax { ArgumentSequence, ModuleSequence },
-    module_tail, module_postpon_tail, AssignmentSites, inspect_assignment, predicate_operand, formal_binding_is_fixed,
+    module_tail, module_postpon_tail, module_startup_catches, AssignmentSites, inspect_assignment, predicate_operand, formal_binding_is_fixed,
     FormalSites, inspect_formal, FormalSyntax { OrdinaryFormal }, FormalMode { ExplicitValueFormal, ReferenceFormal },
     LocalBindingSites, inspect_local_binding, LocalMode { ValueLocal, ReferenceLocal },
     AssignmentSyntax { PlaceTransfer, FieldTransfer, InvalidAssignment },
@@ -22,6 +22,7 @@ using "./ExceptionPayload.cod" { CaughtFieldUses, CaughtFieldUse { CaughtField }
 using "./ExceptionTypes.cod" ExceptionType;
 using "./NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { OrdinaryHereCall, OrdinaryHereInvocation, NativeHereForward, ImportedSourceTextCall, ImportedTextWriterCall, PreparedGenericConstruction, BoundGenericCall, ImportedProductWriter, CheckedImportedArraySlotCall, CheckedArrayCall, CheckedReadonlyCall, CheckedSumWriterCall, CheckedWorkspaceWriterCall, CheckedScalarFunctionCall }, read_acquisition_failure,
+    SuppliedView { ScalarSymbolRead, ScalarSymbolInstallation, ImportedNiladicProcedure },
     source_text_routine_signature, native_loan_requires_body, prepared_array_procedure,
     SourceArrayFormals { NoSourceArrayFormal, ArrayReferenceSlotFormal },
     prepared_byte_function, prepared_array_construction, prepared_array_signature, prepared_product_writer, prepared_scalar_predicate, prepared_scalar_function, prepared_aggregate_writer, prepared_readonly_query, prepared_parser_writer, prepared_workspace_writer, prepared_array_inspector,
@@ -492,7 +493,8 @@ export func discover_declaration_demand(
     ref clause = make UInt64 { no_node() };
     ref count = make UInt64 { 0:UInt64 };
     if (!module_postpon_tail(nodes, revision, used, root, tail) ||
-        (tail != no_node() && !require_body(demand, root, count, used, false))) {
+        !module_startup_catches(nodes, revision, used, root, clause) ||
+        ((tail != no_node() || clause != no_node()) && !require_body(demand, root, count, used, false))) {
         problem <- root;
         return false
     };
@@ -597,6 +599,7 @@ export func discover_declaration_demand(
                  (links[site].imported_array_read_completion != NoArrayRead && links[site].imported_kind == enum_type()) ||
                  (site < views.size && (case views[site] of {
                      CheckedScalarFunctionCall -> true;
+                     ImportedNiladicProcedure -> true;
                      SourceLoanProcedureCall -> true;
                      ImportedProductWriter -> true; CheckedArrayCall -> true; CheckedImportedArraySlotCall -> true;
                      CheckedSumWriterCall -> true;
@@ -714,6 +717,8 @@ export func discover_declaration_demand(
                     };
                     OrdinaryHereInvocation -> { (checked_call <- true):void };
                     NativeHereForward -> { (checked_call <- true):void };
+                    ScalarSymbolRead -> { (checked_call <- true):void };
+                    ScalarSymbolInstallation -> { (checked_call <- true):void };
                     _ -> {}
                 }
             };

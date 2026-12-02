@@ -21,7 +21,7 @@ using "./../syntax/ParserStorage.cod" ConstructionSyntax {
 using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, LocalPublication, EnumTypeDeclaration,
     TypeSynonymDeclaration, NumericBrandDeclaration, OpaqueBrandDeclaration, AbstractTypeDeclaration,
-    NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration,
+    NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration, ValueSymbolDeclaration,
     OtherDeclaration, GenericProductDeclaration, GenericArrayDeclaration, HandleTypeDeclaration, NamedRegion
 };
 using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CProvider, CEntry };
@@ -43,7 +43,7 @@ using "./../syntax/ParserStorage.cod" FormalMode {
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
 using "./../syntax/ParserStorage.cod" {
     AstRow, ExprNodes, no_node, integer_type_first, integer_type_past, ConstructionSites, inspect_construction, syntax_first, syntax_past,
-    first_module_item, module_postpon_tail, first_sequence_entry, SequenceEntry, inspect_sequence_entry, module_item_publication,
+    first_module_item, module_postpon_tail, module_startup_catches, first_sequence_entry, SequenceEntry, inspect_sequence_entry, module_item_publication,
     DeclarationSites, inspect_declaration, CallableSites, inspect_callable, ModuleSelectionSites, inspect_module_selection,
     SignatureSites, inspect_signature, BindingSites, inspect_binding, inspect_type_annotation, CatchSites, inspect_catch_binding,
     NamedThrowSites, inspect_named_throw, TypeApplicationSites, inspect_type_application, type_list_count,
@@ -104,6 +104,7 @@ export data ModuleBindingResult {
     first_scoped:UInt64,
     entry:bool,
     requires_operand_checks:bool,
+    has_scalar_symbols:bool,
     has_deferred_catch:bool,
     has_source_bodies:bool,
     has_closed_application:bool,
@@ -201,7 +202,7 @@ func extended_declaration(nodes:const ExprNodes in N, revision:UInt64, used:UInt
         selected.mode == ReexportResource;
     if (emit_object && (shape == NominalRecord || shape == NativeRecord || shape == NominalSum || shape == ArrayTypeDeclaration || shape == NamedRegion ||
         shape == AbstractTypeDeclaration || shape == NativeSymbolDeclaration ||
-        shape == ReferenceSymbolDeclaration || shape == ProcedureSymbolDeclaration ||
+        shape == ReferenceSymbolDeclaration || shape == ProcedureSymbolDeclaration || shape == ValueSymbolDeclaration ||
         shape == LocalPublication ||
         shape == HandleTypeDeclaration || mode == ModuleCallable || mode == CProvider || mode == CEntry || reexport))
         return false;
@@ -313,7 +314,7 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                     0:UInt8
                 };
                 ProcedureSymbol -> 0:UInt8;
-                ValueSymbol -> unsupported_module_declaration();
+                ValueSymbol -> { result.has_scalar_symbols <- true; (result.requires_operand_checks <- true):void; 0:UInt8 };
                 ScopedProcedureDefinition -> 0:UInt8;
                 (ProcedureActivation) -> { unsupported_scoped_procedure() };
                 RegionDefinition -> 0:UInt8;
@@ -387,14 +388,18 @@ export func check_parsed_module_profile(nodes:const ExprNodes in N, emit_object:
     result.diagnostic <- 0:UInt8;
     result.related_first <- no_node();
     result.requires_operand_checks <- false;
+    result.has_scalar_symbols <- false;
     result.has_deferred_catch <- false;
     result.has_source_bodies <- false;
     result.first_scoped <- no_node();
     result.source_interface_rows <- no_node();
     ref suffix = make UInt64 { no_node() };
+    ref catches = make UInt64 { no_node() };
     if (!module_postpon_tail(nodes, result.frontend.tree.revision, result.frontend.tree.used,
-        result.frontend.tree.root, suffix)) return false;
-    result.requires_operand_checks <- suffix != no_node();
+        result.frontend.tree.root, suffix) ||
+        !module_startup_catches(nodes, result.frontend.tree.revision, result.frontend.tree.used,
+            result.frontend.tree.root, catches)) return false;
+    result.requires_operand_checks <- suffix != no_node() || catches != no_node();
     return check_source_profile(nodes, result.frontend.tree.used, emit_object, result)
 }
 

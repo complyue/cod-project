@@ -4,13 +4,14 @@ using "ASCII" ASCII {
 };
 using "./Lexer.cod" {
     own_word, quoted_text, multiline_text, identifier, using_word, as_word, symbol_word, symbol_name,
-    from_word, proc_word, func_word, ref_word, ptr_word, where_word, const_word, in_word,
+    from_word, proc_word, func_word, ref_word, ptr_word, where_word, const_word, in_word, catch_word,
     data_word, array_word, export_word, handle_word, c_linkage, enum_word,
     import_word, type_word, region_word, default_word, mixin_word, var_word, val_word, valid_module_path,
         invalid_module_path_escape,
 };
 using "./ExpressionParser.cod" {
     callable_local_head, parse_symbol, parse_callable, parse_next_expression, parse_enum_integer_literal, parse_block,
+    parse_catch_clause, catch_all_must_be_last,
 };
 using "./ParserInput.cod" {
     ParseResult, punct_at, punct_pair_at, append_syntax_node, append_module_item, append_module, parse_identifier,
@@ -1145,29 +1146,46 @@ export func parse_module(source:const SourceBytes in S, tokens:const Tokens in T
     if (!seed_lexical_reports(tokens, nodes, result, 0:UInt64, past)) return;
     val last <- no_node();
     val suffix <- no_node();
+    val handlers <- no_node();
+    val catch_all <- false;
     val start <- 0:UInt64;
     val boundary <- 0:UInt64;
     val delimiter <- 0:UInt8;
     val postponed <- false;
+    val handler <- false;
     val preceding <- no_node();
     val parsed <- false;
     for (unused in 0:UInt64 .. past + 1:UInt64) {
         if (result.next >= past) {
-            append_module(nodes, result, source_len(source), last, suffix);
+            append_module(nodes, result, source_len(source), last, suffix, handlers);
             return;
         } else {};
         start <- result.next;
         postponed <- starts_postpon(source, tokens, start, past);
+        handler <- postponed && catch_word(source, tokens[start + 1:UInt64]);
         preceding <- if (postponed) { suffix } else { last };
-        if (postponed) {
-            (parsed <- parse_postpon_item(source, tokens, nodes, result, past, preceding)):void
-        } else {
-            if (suffix != no_node()) {
-                result.diagnostic <- 202:UInt8;
-                (parsed <- false):void
+        if (handler) {
+            result.next <- start + 1:UInt64;
+            if (catch_all) {
+                (result.diagnostic <- catch_all_must_be_last()):void
             } else {
-                (parsed <- parse_module_item(source, tokens, nodes, result, past, preceding)):void
-            }
+                (catch_all <- parse_catch_clause(source, tokens, nodes, result, past, handlers)):void
+            };
+            parsed <- result.diagnostic == 0:UInt8;
+            if (parsed && punct_at(source, tokens, result.next, past) == SEMICOLON) {
+                (result.next <- result.next + 1:UInt64):void
+            };
+        } else {
+            if (postponed) {
+                (parsed <- parse_postpon_item(source, tokens, nodes, result, past, preceding)):void
+            } else {
+                if (suffix != no_node() || handlers != no_node()) {
+                    result.diagnostic <- 202:UInt8;
+                    (parsed <- false):void
+                } else {
+                    (parsed <- parse_module_item(source, tokens, nodes, result, past, preceding)):void
+                }
+            };
         };
         if (!parsed) {
             result.supplied_here <- false;
@@ -1180,7 +1198,8 @@ export func parse_module(source:const SourceBytes in S, tokens:const Tokens in T
             delimiter <- punct_at(source, tokens, boundary, past);
             if (delimiter == SEMICOLON || delimiter == RIGHT_BRACE) { (result.next <- boundary + 1:UInt64):void; }
         };
-        if (postponed) { (suffix <- result.root):void } else { (last <- result.root):void };
+        if (handler && parsed) { (handlers <- result.root):void }
+        else { if (postponed) { (suffix <- result.root):void } else { (last <- result.root):void } };
     };
     (result.diagnostic <- expected_module_separator()):void;
 }

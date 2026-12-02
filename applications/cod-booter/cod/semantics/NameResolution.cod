@@ -43,7 +43,7 @@ using "./../syntax/ParserStorage.cod" { ReadinessAssertionSites, inspect_ref_rea
 using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     OtherDeclaration, InvalidDeclaration, NominalRecord, NativeRecord, HandleTypeDeclaration, ArrayTypeDeclaration,
     EnumTypeDeclaration, AbstractTypeDeclaration, TypeSynonymDeclaration, NumericBrandDeclaration,
-    OpaqueBrandDeclaration, NativeSymbolDeclaration, ReferenceSymbolDeclaration,
+    OpaqueBrandDeclaration, NativeSymbolDeclaration, ReferenceSymbolDeclaration, ValueSymbolDeclaration,
     LocalPublication, NominalSum, GenericProductDeclaration, GenericArrayDeclaration, ProcedureSymbolDeclaration, NamedRegion,
 };
 using "./../syntax/ParserStorage.cod" {
@@ -102,7 +102,7 @@ using "./../syntax/ParserStorage.cod" {
     RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction,
     ProtectedSites, inspect_protected, GuardClauseSites, inspect_guard_clause, CatchSites, inspect_catch_binding,
     HandlerSites, inspect_handler, EnumMemberSites, inspect_enum_member, EnumIntegerSyntax, inspect_enum_integer, completion_syntax, syntax_first, syntax_past, published_syntax_id,
-    NodeLink, SequenceEntry, inspect_sequence_entry, first_sequence_entry, first_module_item, first_module_postpon, block_tail,
+    NodeLink, SequenceEntry, inspect_sequence_entry, first_sequence_entry, first_module_item, first_module_postpon, module_startup_catches, block_tail,
     HereSites, inspect_here_invocation, inspect_here_actual, name_syntax, completion_operand, RangeSites, RangeBounds, inspect_range_header, inspect_range_loop, no_node,
     is_function,
     BinaryOperands, named_operator_at, inspect_assignment, AssignmentSites,
@@ -429,6 +429,7 @@ export func closed_array_binding() -> UInt8 { return 60:UInt8 }
 export func sum_constructor_binding() -> UInt8 { return 61:UInt8 }
 export func builtin_i32() -> UInt8 { return 62:UInt8 }
 export func raw_array_fill() -> UInt8 { return 63:UInt8 }
+export func value_symbol_binding() -> UInt8 { return 64:UInt8 }
 export func brand_type(kind:UInt8) -> bool {
     return kind == numeric_brand_type() || kind == opaque_brand_type()
 }
@@ -471,7 +472,7 @@ export func text_type(kind:UInt8) -> bool {
 
 func symbol_binding(kind:UInt8) -> bool {
     return kind == symbolic_selection() || kind == native_symbol_binding() || kind == reference_symbol_binding() ||
-        kind == procedure_symbol_binding();
+        kind == procedure_symbol_binding() || kind == value_symbol_binding();
 }
 
 export func native_scalar(kind:UInt8) -> bool {
@@ -919,7 +920,7 @@ func resolve_value(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
             return;
         } else {};
     } else {
-        if (kind == native_symbol_binding() || kind == reference_symbol_binding() || kind == procedure_symbol_binding()) {
+        if (kind != symbolic_selection() && symbol_binding(kind)) {
             reject_name(state, name, expected_symbol_binding());
             return;
         };
@@ -3742,6 +3743,10 @@ func register_module(source:const SourceBytes in S, nodes:const ExprNodes in N, 
                 reject_name(state, form, unsupported_named_region());
                 return
             };
+            if (kind == value_symbol_binding() && module_item_publication(nodes, state.syntax_used, item)) {
+                reject_name(state, form, unsupported_module_declaration());
+                return
+            };
             if (kind == procedure_symbol_binding() && module_item_publication(nodes, state.syntax_used, item)) {
                 reject_name(state, form, unsupported_procedure_symbol());
                 return
@@ -3779,6 +3784,7 @@ func declaration_binding_kind(shape:DeclarationSyntax) -> UInt8 {
         NumericBrandDeclaration -> numeric_brand_type();
         OpaqueBrandDeclaration -> opaque_brand_type();
         (NativeSymbolDeclaration) -> { native_symbol_binding() };
+        ValueSymbolDeclaration -> value_symbol_binding();
         (ReferenceSymbolDeclaration) -> { reference_symbol_binding() };
         ProcedureSymbolDeclaration -> procedure_symbol_binding();
         (_) -> { 0:UInt8 };
@@ -5636,7 +5642,7 @@ func resolve_module_form(source:const SourceBytes in S, nodes:const ExprNodes in
         };
         return;
     };
-    if (shape == NativeSymbolDeclaration || shape == ReferenceSymbolDeclaration) {
+    if (shape == NativeSymbolDeclaration || shape == ReferenceSymbolDeclaration || shape == ValueSymbolDeclaration) {
         resolve_type_name(source, nodes, bindings, work, state, declaration.value_type);
         return;
     };
@@ -5654,20 +5660,42 @@ func resolve_module_form(source:const SourceBytes in S, nodes:const ExprNodes in
 }
 
 func resolve_module_bodies(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
-                           work:NameWork in W, state:NameState in R, first:UInt64, definitions:bool) -> void
+                           work:NameWork in W, state:NameState in R, first:UInt64, definitions:bool,
+                           startup_handlers:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
     val item <- first;
+    val guard <- state.guard;
+    ref handler = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, state.syntax_revision, state.syntax_used, startup_handlers, ClauseSequence, handler)) {
+        reject_name(state, startup_handlers, invalid_module_tree());
+        return
+    };
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
+    ref clause = make GuardClauseSites { target <- no_node(); previous <- no_node(); };
     for (unused in 0:UInt64 .. state.syntax_used) {
-        if (item == no_node()) return;
-        if (inspect_sequence_entry(nodes, state.syntax_revision, state.syntax_used, item, entry) != ModuleSequence) {
-            reject_name(state, item, invalid_module_tree());
-            return;
+        if (startup_handlers != no_node()) {
+            # Each startup fragment reads its actual entry context.
+            (state.effect_prefix <- state.syntax_used):void
         };
-        resolve_module_form(source, nodes, bindings, work, state, entry.item, definitions,
-            definitions && module_item_publication(nodes, state.syntax_used, item));
-        if (state.diagnostic != 0:UInt8) return;
-        item <- work[item].next;
+        if (handler < item) {
+            if (inspect_guard_clause(nodes, state.syntax_revision, state.syntax_used, handler, clause) != HandlerClause) {
+                reject_name(state, handler, invalid_module_tree());
+                return
+            };
+            resolve_handler_with_installation_join(source, nodes, bindings, work, state, clause.target);
+            state.guard <- guard;
+            (handler <- work[handler].next):void
+        } else {
+            if (item == no_node()) return;
+            if (inspect_sequence_entry(nodes, state.syntax_revision, state.syntax_used, item, entry) != ModuleSequence) {
+                reject_name(state, item, invalid_module_tree());
+                return
+            };
+            resolve_module_form(source, nodes, bindings, work, state, entry.item, definitions,
+                definitions && module_item_publication(nodes, state.syntax_used, item));
+            (item <- work[item].next):void
+        };
+        if (state.diagnostic != 0:UInt8) return
     };
 }
 
@@ -5845,23 +5873,32 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
             interfaces, published, recovery);
         if (state.diagnostic == 0:UInt8 && recovery.count != 0:UInt64)
             { reject_name(state, recovery.first_site, recovery.first_diagnostic) };
-        if (state.diagnostic == 0:UInt8) { resolve_module_bodies(source, nodes, bindings, work, state, first, true); };
+        if (state.diagnostic == 0:UInt8) { resolve_module_bodies(source, nodes, bindings, work, state, first, true, no_node()); };
     } else {};
     if (state.diagnostic == 0:UInt8) {
         state.scope_node <- tree.root;
+        ref clauses = make UInt64 { no_node() };
+        if (!module_startup_catches(nodes, tree.revision, tree.used, tree.root, clauses)) {
+            reject_name(state, tree.root, invalid_module_tree())
+        };
         val startup_effects <- state.effect_prefix;
-        resolve_module_bodies(source, nodes, bindings, work, state, first, false);
+        if (state.diagnostic == 0:UInt8) {
+            if (!entry && clauses != no_node()) { (state.guard <- tree.root):void };
+            resolve_module_bodies(source, nodes, bindings, work, state, first, false, no_node())
+        };
         if (state.diagnostic == 0:UInt8) {
             ref suffix = make UInt64 { no_node() };
             if (!first_module_postpon(nodes, tree.revision, tree.used, tree.root, suffix)) {
                 reject_name(state, tree.root, invalid_module_tree())
             } else {
-                if (suffix != no_node()) {
+                if (suffix != no_node() || clauses != no_node()) {
                     if (entry) {
                         state.effect_prefix <- startup_effects;
-                        (state.postpon_start <- syntax_first(nodes, tree.used, suffix)):void
+                        state.postpon_start <- syntax_first(nodes, tree.used,
+                            if (suffix != no_node()) { suffix } else { clauses })
                     };
-                    resolve_module_bodies(source, nodes, bindings, work, state, suffix, false)
+                    if (clauses != no_node()) { (state.guard <- tree.root):void };
+                    resolve_module_bodies(source, nodes, bindings, work, state, suffix, false, clauses)
                 }
             }
         }
