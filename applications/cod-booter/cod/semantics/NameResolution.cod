@@ -110,7 +110,7 @@ using "./../graph/ModuleExports.cod" {
     find_selected_name, checked_lexical_selection_kind, project_checked_resource, symbol_export,
     array_export, enum_export, sum_export, abstract_type_export, nominal_exception_export,
     native_handle_export, scalar_type_export, brand_export, permits_module_family_extension,
-    generic_product_export,
+    generic_product_export, generic_array_export,
 };
 using "./../graph/ModuleExportStorage.cod" {
     enum_type, sum_type, constructor_type, ModuleInterfaces, find_interface, array_length_family_interface,
@@ -328,11 +328,30 @@ export func function_value_reference() -> UInt8 { return 56:UInt8 }
 # The selector spelling is settled here. The operand check still selects the
 # operation from the actual receiver type.
 export func size_member_spelling() -> UInt8 { return 57:UInt8 }
+export func generic_array_binding() -> UInt8 { return 58:UInt8 }
+export func applied_array_binding() -> UInt8 { return 59:UInt8 }
+export func closed_array_binding() -> UInt8 { return 60:UInt8 }
 export func brand_type(kind:UInt8) -> bool {
     return kind == numeric_brand_type() || kind == opaque_brand_type()
 }
 export func product_application_binding(kind:UInt8) -> bool {
     return kind == applied_product_binding() || kind == closed_product_binding()
+}
+
+export func array_application_binding(kind:UInt8) -> bool {
+    return kind == applied_array_binding() || kind == closed_array_binding()
+}
+
+export func type_application_binding(kind:UInt8) -> bool {
+    return product_application_binding(kind) || array_application_binding(kind)
+}
+
+export func generic_type_binding(kind:UInt8) -> bool {
+    return kind == generic_product_binding() || kind == generic_array_binding()
+}
+
+export func generic_type_export(kind:UInt8) -> bool {
+    return kind == generic_product_export() || kind == generic_array_export()
 }
 
 export func uninstantiated_method(kind:UInt8) -> bool {
@@ -493,9 +512,9 @@ func project_bound_name_use(selections:const CheckedSelections in F, selected_us
         return expected_symbol_binding();
     val role <- bindings[at].module_use;
     if (role == (SelectedType:ModuleNameUse) && !admits_selected_type(kind)) return expected_type_binding();
-    if (role == (SelectedGenericType:ModuleNameUse) && kind != generic_product_export()) return expected_generic_product();
+    if (role == (SelectedGenericType:ModuleNameUse) && !generic_type_export(kind)) return expected_generic_product();
     if (role == (SelectedValue:ModuleNameUse) &&
-        (admits_selected_type(kind) || kind == generic_product_export())) return expected_value_binding();
+        (admits_selected_type(kind) || generic_type_export(kind))) return expected_value_binding();
     if (kind == enum_export() || kind == sum_export()) {
         val header <- (find_interface(interfaces, interface_used, selected.origin_module, selected.identity)):UInt64;
         val expected <- if (kind == enum_export()) { enum_type() } else { sum_type() };
@@ -754,10 +773,10 @@ func resolve_value(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
         else { reject_name(state, name, unsupported_named_region()) };
         return
     };
-    if (nominal_type_kind(kind) || builtin_type_kind(kind) || kind == generic_product_binding() ||
+    if (nominal_type_kind(kind) || builtin_type_kind(kind) || generic_type_binding(kind) ||
         kind == named_region_schema() ||
         (kind == ordinary_selection() && (work[declaration].module_kind == scalar_type_export() ||
-            work[declaration].module_kind == generic_product_export()))) {
+            generic_type_export(work[declaration].module_kind)))) {
         reject_name(state, name, expected_value_binding());
         return;
     } else {};
@@ -924,7 +943,7 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
     val revision <- state.syntax_revision;
     val used <- state.syntax_used;
     val parameter <- if (state.generic_method == no_node()) {
-        if (bindings[state.scope_node].kind == generic_product_binding()) {
+        if (generic_type_binding(bindings[state.scope_node].kind)) {
             lookup(source, nodes, work, name, state.module_names, state.first)
         } else { no_node() }
     } else {
@@ -937,38 +956,54 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
     val found <- lookup(source, nodes, work, name, 0:UInt64, state.module_names);
     val declaration <- no_node();
     val count <- type_list_count(nodes, tail);
+    val array_family <- false;
     if (found == no_node()) {
-        if (work[name].module_kind != generic_product_export() ||
+        if (!generic_type_export(work[name].module_kind) ||
             !select_on_lexical_miss(bindings, work, state, name, SelectedGenericType:ModuleNameUse, false)) {
             val code <- if (work[name].module_selection != no_node()) { expected_generic_product() } else { unresolved_name() };
             reject_name(state, name, code);
             return
         };
+        array_family <- work[name].module_kind == generic_array_export();
         (declaration <- name):void;
     } else {
         declaration <- bindings[found].declaration;
-        if (bindings[found].kind == generic_product_binding()) {
-            ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node() };
-            if (!inspect_generic_product(nodes, revision, used, declaration, product)) {
-                reject_name(state, name, invalid_module_tree());
-                return
+        val kind <- bindings[found].kind;
+        if (generic_type_binding(kind)) {
+            val parameters <- no_node();
+            if (kind == generic_array_binding()) {
+                ref array = make DeclarationSites {
+                    name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
+                    index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
+                };
+                if (inspect_declaration(nodes, revision, used, declaration, array) == GenericArrayDeclaration) {
+                    array_family <- true;
+                    (parameters <- array.entries):void
+                }
+            } else {
+                ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node() };
+                if (inspect_generic_product(nodes, revision, used, declaration, product)) {
+                    (parameters <- product.parameters):void
+                }
             };
-            if (count != type_list_count(nodes, product.parameters)) {
+            if (parameters == no_node()) { reject_name(state, name, invalid_module_tree()); return };
+            if (count != type_list_count(nodes, parameters)) {
                 reject_name(state, at, wrong_type_argument_count());
                 return
             };
-            remember(bindings, name, declaration, generic_product_binding())
+            remember(bindings, name, declaration, kind)
         } else {
-            if (bindings[found].kind != ordinary_selection() || work[declaration].module_kind != generic_product_export()) {
+            if (kind != ordinary_selection() || !generic_type_export(work[declaration].module_kind)) {
                 reject_name(state, name, expected_generic_product());
                 return
             };
+            array_family <- work[declaration].module_kind == generic_array_export();
             remember(bindings, name, declaration, ordinary_selection())
         }
     };
     val nested <- state.inside_type_argument;
     val closed <- !nested && state.generic_method == no_node() &&
-        bindings[state.scope_node].kind != generic_product_binding();
+        !generic_type_binding(bindings[state.scope_node].kind);
     if (closed) {
         (state.has_closed_application <- true):void
     };
@@ -995,7 +1030,12 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
     };
     # Keep the defining template and the written arguments in this revision.
     # Concrete type identities belong to layout completion.
-    remember(bindings, at, declaration, if (closed) { closed_product_binding() } else { applied_product_binding() });
+    val application <- if (array_family) {
+        if (closed) { closed_array_binding() } else { applied_array_binding() }
+    } else {
+        if (closed) { closed_product_binding() } else { applied_product_binding() }
+    };
+    remember(bindings, at, declaration, application);
     if (state.generic_method != no_node()) {
         if (bindings[state.generic_method].kind == callable_binding()) {
             (bindings[state.generic_method].kind <- generic_method_binding()):void
@@ -1012,7 +1052,7 @@ func resolve_type_name(source:const SourceBytes in S, nodes:const ExprNodes in N
 func resolve_type_reference(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
     work:const NameWork in W, state:NameState in R, name:UInt64, accepts_constructor:bool) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
-    val template_scope <- bindings[state.scope_node].kind == generic_product_binding();
+    val template_scope <- generic_type_binding(bindings[state.scope_node].kind);
     if (name_syntax(nodes, state.syntax_used, name) != OrdinaryName) {
         ref application = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
         if (inspect_type_application(nodes, state.syntax_revision, state.syntax_used, name, application)) {
@@ -1048,7 +1088,7 @@ func resolve_type_reference(source:const SourceBytes in S, nodes:const ExprNodes
             remember(bindings, name, no_node(), constructor_type());
             return
         };
-        if (work[name].module_kind == generic_product_export()) {
+        if (generic_type_export(work[name].module_kind)) {
             reject_name(state, name, missing_type_arguments());
             return
         };
@@ -1067,8 +1107,8 @@ func resolve_type_reference(source:const SourceBytes in S, nodes:const ExprNodes
         remember(bindings, name, declaration, work[declaration].module_scalar);
         return
     };
-    if (kind == generic_product_binding() ||
-        (kind == ordinary_selection() && work[declaration].module_kind == generic_product_export())) {
+    if (generic_type_binding(kind) ||
+        (kind == ordinary_selection() && generic_type_export(work[declaration].module_kind))) {
         reject_name(state, name, missing_type_arguments());
         return
     };
@@ -1080,7 +1120,8 @@ func resolve_type_reference(source:const SourceBytes in S, nodes:const ExprNodes
 }
 
 func resolve_type_annotation(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
-                              work:const NameWork in W, state:NameState in R, annotation:UInt64, owner_past:UInt64) -> void
+                              work:const NameWork in W, state:NameState in R, annotation:UInt64, owner_past:UInt64,
+                              local_reference:bool) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
     ref sites = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
@@ -1091,12 +1132,15 @@ func resolve_type_annotation(source:const SourceBytes in S, nodes:const ExprNode
     };
     resolve_type_name(source, nodes, bindings, work, state, sites.target_type);
     if (state.diagnostic == 0:UInt8 && sites.owner_name != no_node()) {
-        resolve_owner(source, nodes, bindings, work, state, sites.owner_name, owner_past, false);
+        val kind <- bindings[sites.target_type].kind;
+        val placed_array <- local_reference && (kind == array_type() || array_application_binding(kind) ||
+            (kind == ordinary_selection() && bindings[bindings[sites.target_type].declaration].imported_kind == array_export()));
+        resolve_owner(source, nodes, bindings, work, state, sites.owner_name, owner_past, placed_array);
     };
 }
 
 func resolve_annotation(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
-                         work:const NameWork in W, state:NameState in R, binding:UInt64) -> void
+                         work:const NameWork in W, state:NameState in R, binding:UInt64, local_reference:bool) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
     ref sites = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
@@ -1104,7 +1148,7 @@ func resolve_annotation(source:const SourceBytes in S, nodes:const ExprNodes in 
     val shape <- inspect_binding(nodes, state.syntax_revision, state.syntax_used, binding, sites);
     if (shape == InvalidBindingSyntax) { reject_name(state, binding, invalid_module_tree()); return; };
     if (shape == TypedBinding) {
-        resolve_type_annotation(source, nodes, bindings, work, state, sites.annotation, state.used);
+        resolve_type_annotation(source, nodes, bindings, work, state, sites.annotation, state.used, local_reference);
     };
 }
 
@@ -1511,7 +1555,7 @@ func resolve_local(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
         reject_name(state, at, invalid_module_tree());
         return;
     };
-    resolve_annotation(source, nodes, bindings, work, state, binding.index);
+    resolve_annotation(source, nodes, bindings, work, state, binding.index, mode == ReferenceLocal);
     if (state.diagnostic != 0:UInt8) return;
     val previous_inline <- state.inline_field_input;
     if (mode == ReferenceLocal &&
@@ -1975,7 +2019,7 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
             state.lexical_reference_initializer == at || state.field_reference_initializer == at;
         array_initializer <- shape == PositionalConstruction &&
             !text_initializer && !builder_initializer && !record_initializer &&
-            ((kind == array_type() && has_array_destination) ||
+            (((kind == array_type() || array_application_binding(kind)) && has_array_destination) ||
              (kind == ordinary_selection() &&
               ((has_array_destination && bindings[definition].imported_kind == array_export()) ||
                (state.source_only && construction.placement != no_node() &&
@@ -2021,9 +2065,15 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
                 return
             };
             mark_contextual_integer(nodes, work, fill.item, at, state.syntax_revision);
+            ref count = make SequenceEntry { previous <- no_node(); item <- no_node() };
+            if (inspect_sequence_entry(nodes, state.syntax_revision, at, first, count) != ArgumentSequence) {
+                reject_name(state, first, invalid_module_tree());
+                return
+            };
+            mark_contextual_integer(nodes, work, count.item, at, state.syntax_revision);
             # Bind the constructor at the written fill expression. A later
             # phase compares its selected parent to the array element.
-            if (bindings[requested].kind == array_type()) {
+            if (bindings[requested].kind == array_type() || array_application_binding(bindings[requested].kind)) {
                 (state.local_sum_input <- fill.item):void
             };
             # Placement of the array does not change how its by-value fill binds.
@@ -2281,7 +2331,7 @@ func resolve_case_arm_body(source:const SourceBytes in S, nodes:const ExprNodes 
             reject_name(state, arm.pattern, invalid_module_tree());
             return
         };
-        resolve_type_annotation(source, nodes, bindings, work, state, receiver.annotation, state.used);
+        resolve_type_annotation(source, nodes, bindings, work, state, receiver.annotation, state.used, false);
         if (state.diagnostic != 0:UInt8) return;
         declare_name(source, nodes, bindings, work, state, receiver.name, arm.pattern, local_binding(), duplicate_binding());
         if (state.diagnostic != 0:UInt8) return;
@@ -2518,7 +2568,7 @@ func resolve_returning_pattern(source:const SourceBytes in S, nodes:const ExprNo
             reject_name(state, at, unsupported_returning_condition());
             return
         };
-        resolve_annotation(source, nodes, bindings, work, state, pattern.binding);
+        resolve_annotation(source, nodes, bindings, work, state, pattern.binding, false);
         if (state.diagnostic != 0:UInt8) return;
         remember(bindings, at, pattern.binding, return_pattern_binding());
         bindings[pattern.binding].guard_site <- at;
@@ -3212,10 +3262,6 @@ func register_module(source:const SourceBytes in S, nodes:const ExprNodes in N, 
             reject_name(state, form, invalid_module_tree());
             return;
         };
-        if (declaration_shape == GenericArrayDeclaration) {
-            reject_name(state, declaration.name, unsupported_generic_type());
-            return
-        };
         kind <- declaration_binding_kind(declaration_shape);
         if (kind != 0:UInt8) {
             if (kind == named_region_schema() && module_item_publication(nodes, state.syntax_used, item)) {
@@ -3227,7 +3273,7 @@ func register_module(source:const SourceBytes in S, nodes:const ExprNodes in N, 
                 return
             };
             declare_module_name(source, nodes, bindings, work, state, declaration.name, form, kind);
-            if (kind == generic_product_binding()) {
+            if (generic_type_binding(kind)) {
                 remember(bindings, form, form, kind)
             }
         };
@@ -3248,6 +3294,7 @@ func declaration_binding_kind(shape:DeclarationSyntax) -> UInt8 {
         (NominalRecord) -> { record_type() };
         NamedRegion -> named_region_schema();
         GenericProductDeclaration -> generic_product_binding();
+        GenericArrayDeclaration -> generic_array_binding();
         (NativeRecord) -> { record_type() };
         (ArrayTypeDeclaration) -> { array_type() };
         (EnumTypeDeclaration) -> { enum_type() };
@@ -3942,7 +3989,7 @@ func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes i
         } else {
             if (shape == ValueResultClause || shape == BorrowedResultClause || shape == PointerResultClause ||
                 shape == ThrowsSignatureClause || shape == ExceptionResultClause) {
-                resolve_type_annotation(source, nodes, bindings, work, state, signature.annotation, state.used);
+                resolve_type_annotation(source, nodes, bindings, work, state, signature.annotation, state.used, false);
                 if (state.diagnostic != 0:UInt8) return;
             } else {
                 if (shape != OwnerSignatureClause && shape != TypeSignatureClause) {
@@ -3971,7 +4018,7 @@ func resolve_ordinary_formal(source:const SourceBytes in S, nodes:const ExprNode
     # Field labels share a duplicate-check extent. An annotation borrows the
     # enclosing namespace, ending before the first label.
     val owner_past <- if (names == (AggregateFields:FormalNameRole)) { (state.first) } else { (state.used) };
-    resolve_type_annotation(source, nodes, bindings, work, state, binding.annotation, owner_past);
+    resolve_type_annotation(source, nodes, bindings, work, state, binding.annotation, owner_past, false);
     if (state.diagnostic != 0:UInt8) return;
     if ((formal.mode == PlaceFormal || formal.mode == InitializingPlaceFormal) &&
         (binding.readonly || bindings[binding.target_type].kind != builtin_string())) {
@@ -4602,37 +4649,47 @@ func resolve_plain_product(source:const SourceBytes in S, nodes:const ExprNodes 
     return false
 }
 
-func bind_generic_product_fields(source:const SourceBytes in S, nodes:const ExprNodes in N,
-    bindings:NameBindings in B, work:NameWork in W, state:NameState in R, form:UInt64) -> void
+func bind_generic_parameters(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, work:NameWork in W, state:NameState in R, form:UInt64, parameters:UInt64) -> bool
     where {const owner S, const owner N, owner B, owner W, owner R} {
     val revision <- state.syntax_revision;
-    val used <- state.syntax_used;
-    ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node() };
     val parameter <- no_node();
-    if (!inspect_generic_product(nodes, revision, used, form, product) ||
-        !first_sequence_entry(nodes, revision, form, product.parameters, TypeSequence, parameter)) {
+    if (!first_sequence_entry(nodes, revision, form, parameters, TypeSequence, parameter)) {
         reject_name(state, form, invalid_module_tree());
-        return
+        return false
     };
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
-    val count <- type_list_count(nodes, product.parameters);
+    val count <- type_list_count(nodes, parameters);
     for (ordinal in 0:UInt64 .. count) {
         if (inspect_sequence_entry(nodes, revision, form, parameter, entry) != TypeSequence ||
             name_syntax(nodes, form, entry.item) != OrdinaryName) {
             reject_name(state, form, invalid_module_tree());
-            return
+            return false
         };
         declare_name(source, nodes, bindings, work, state, entry.item, parameter,
             type_parameter_binding(), duplicate_binding());
-        if (state.diagnostic != 0:UInt8) return;
+        if (state.diagnostic != 0:UInt8) return false;
         parameter <- work[parameter].next
     };
     if (parameter != no_node()) {
         reject_name(state, form, invalid_module_tree());
-        return
+        return false
     };
     state.first <- state.used;
-    state.scope_node <- form;
+    (state.scope_node <- form):void;
+    return true
+}
+
+
+func bind_generic_product_fields(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, work:NameWork in W, state:NameState in R, form:UInt64) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R} {
+    ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node() };
+    if (!inspect_generic_product(nodes, state.syntax_revision, state.syntax_used, form, product)) {
+        reject_name(state, form, invalid_module_tree());
+        return
+    };
+    if (!bind_generic_parameters(source, nodes, bindings, work, state, form, product.parameters)) return;
     resolve_formals(source, nodes, bindings, work, state, product.fields, AggregateFields:FormalNameRole)
 }
 
@@ -4666,6 +4723,18 @@ func resolve_module_types(source:const SourceBytes in S, nodes:const ExprNodes i
         } else {
             if (shape == GenericProductDeclaration) {
                 bind_generic_product_fields(source, nodes, bindings, work, state, entry.item);
+                state.used <- state.module_names;
+                state.first <- floor;
+                state.scope_node <- enclosing;
+                if (state.diagnostic != 0:UInt8) return
+            };
+            if (shape == GenericArrayDeclaration) {
+                if (!bind_generic_parameters(source, nodes, bindings, work, state, entry.item, declaration.entries))
+                    return;
+                resolve_type_name(source, nodes, bindings, work, state, declaration.index_type);
+                if (state.diagnostic == 0:UInt8) {
+                    resolve_type_name(source, nodes, bindings, work, state, declaration.value_type)
+                };
                 state.used <- state.module_names;
                 state.first <- floor;
                 state.scope_node <- enclosing;

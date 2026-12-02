@@ -20,7 +20,7 @@ using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, LocalPublication, EnumTypeDeclaration,
     TypeSynonymDeclaration, NumericBrandDeclaration, OpaqueBrandDeclaration, AbstractTypeDeclaration,
     NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration,
-    OtherDeclaration, GenericProductDeclaration, HandleTypeDeclaration, NamedRegion
+    OtherDeclaration, GenericProductDeclaration, GenericArrayDeclaration, HandleTypeDeclaration, NamedRegion
 };
 using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CProvider, CEntry };
 using "./../syntax/ParserStorage.cod" SignatureSyntax {
@@ -54,7 +54,7 @@ using "./../SourceStorage.cod" SourceBytes;
 using "./../semantics/DeclarationDemand.cod" { DeclarationDemand, DeclarationDemands, bound_source_body };
 using "./../syntax" { FrontendResult, ParseResult };
 using "./ModuleExports.cod" {
-    SelectedExports, exception_type_export, error_root_identity, CheckedSelections, generic_product_export,
+    SelectedExports, exception_type_export, error_root_identity, CheckedSelections,
 };
 using "./../semantics/NameResolution.cod" {
     protected_symbol_name, unsupported_procedure_symbol, unsupported_scoped_procedure,
@@ -62,7 +62,8 @@ using "./../semantics/NameResolution.cod" {
     NameBindings, NameWork, NameResolutionResult, unsupported_module_declaration,
     unsupported_ordinary_construction, unsupported_generic_type, unsupported_pointer_result,
     unsupported_returning_condition,
-    unsupported_generic_constructor, unsupported_generic_export, generic_product_binding, product_application_binding,
+    unsupported_generic_constructor, unsupported_generic_export, generic_type_binding, generic_type_export,
+    product_application_binding, type_application_binding,
     generic_method_binding, wrong_type_argument_count, invalid_module_tree, enclosing_callable, uninstantiated_method,
     ProductTypeRecovery, text_type, source_place_scalar, is_lexical_builder, owner_binding, ordinary_selection, record_type,
 };
@@ -73,7 +74,7 @@ using "./../semantics/NativeDeclarations.cod" {
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./ModuleExportStorage.cod" {
     ReceiverImportCheck { ReceiverCallablesReady },
-    ModuleInterfaces, generic_product_arity,
+    ModuleInterfaces, generic_type_arity,
 };
 using "./../semantics/ExceptionPayload.cod" { CaughtFieldUses, CaughtFieldUse { NoCaughtField } };
 using "./../semantics/ExceptionConstructionFacts.cod" ExceptionConstructionFacts;
@@ -190,6 +191,7 @@ func extended_declaration(nodes:const ExprNodes in N, revision:UInt64, used:UInt
     };
     val shape <- inspect_declaration(nodes, revision, used, form, declaration);
     if (shape == EnumTypeDeclaration || shape == TypeSynonymDeclaration || shape == GenericProductDeclaration ||
+        shape == GenericArrayDeclaration ||
         shape == NumericBrandDeclaration || shape == OpaqueBrandDeclaration) return false;
     val mode <- inspect_callable(nodes, revision, used, form, callable);
     val reexport <- inspect_module_selection(nodes, revision, used, form, selected) == SelectionReady &&
@@ -397,11 +399,11 @@ func generic_application_diagnostic(nodes:const ExprNodes in N, bindings:const N
     where {const owner N, const owner B, const owner E, const owner I} {
     ref sites = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
     if (!inspect_type_application(nodes, revision, used, at, sites)) return invalid_module_tree();
-    if (bindings[sites.name].kind == generic_product_binding()) return 0:UInt8;
+    if (generic_type_binding(bindings[sites.name].kind)) return 0:UInt8;
     val chosen <- bindings[sites.name].declaration;
     if (bindings[sites.name].kind != ordinary_selection() || chosen >= used ||
-        selected[chosen:AstRow].kind != generic_product_export()) return invalid_module_tree();
-    val arity <- generic_product_arity(interfaces, published, selected[chosen:AstRow].origin_module,
+        !generic_type_export(selected[chosen:AstRow].kind)) return invalid_module_tree();
+    val arity <- generic_type_arity(interfaces, published, selected[chosen:AstRow].origin_module,
         selected[chosen:AstRow].identity);
     if (arity == no_node()) return unsupported_generic_export();
     return if (arity == type_list_count(nodes, sites.arguments)) { 0:UInt8 } else { wrong_type_argument_count() }
@@ -623,7 +625,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
             syntax_first(nodes, used, scoped_site) < syntax_first(nodes, used, first_scoped))) {
             (first_scoped <- scoped_site):void
         };
-        if (product_application_binding(bindings[at].kind)) {
+        if (type_application_binding(bindings[at].kind)) {
             generic_diagnostic <- generic_application_diagnostic(nodes, bindings, selected, interfaces, interface_used,
                 revision, used, at);
             if (generic_diagnostic != 0:UInt8) {
@@ -637,7 +639,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
                 (result.requires_operand_checks <- true):void
             }
         };
-        if (!product_application_binding(bindings[at].kind) && (case nodes[at:AstRow] of {
+        if (!type_application_binding(bindings[at].kind) && (case nodes[at:AstRow] of {
             Occupied { val syntax <- node, } -> case syntax.payload of {
                 AppliedType -> true; _ -> false
             };

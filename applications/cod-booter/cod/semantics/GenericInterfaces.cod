@@ -3,6 +3,7 @@ using "./../syntax/ParserStorage.cod" {
     AstRow, ExprNodes, no_node, block_tail, ungrouped, published_syntax_id, completion_operand, completion_syntax,
     CompletionSyntax { ReturnCompletion }, syntax_first, syntax_past, SequenceEntry, inspect_sequence_entry, first_sequence_entry,
     GenericProductSites, inspect_generic_product, TypeApplicationSites, inspect_type_application, type_list_count,
+    DeclarationSites, inspect_declaration, DeclarationSyntax { GenericArrayDeclaration },
     BindingSites, inspect_binding, inspect_type_annotation, FormalSites, inspect_formal, formal_binding_is_fixed,
     AssignmentSites, inspect_assignment,
     LocalBindingSites, inspect_local_binding, LocalMode { ReferenceLocal },
@@ -20,8 +21,8 @@ using "./../syntax/ParserStorage.cod" {
         PointerResultClause },
 };
 using "./NameResolution.cod" {
-    NameBindings, NameWork, builtin_type_kind, type_parameter_binding, product_application_binding,
-    generic_product_binding, generic_method_binding, generic_constructor_binding, owner_binding,
+    NameBindings, NameWork, builtin_type_kind, type_parameter_binding, type_application_binding, product_application_binding,
+    generic_product_binding, generic_array_binding, generic_method_binding, generic_constructor_binding, owner_binding,
     unsupported_generic_export, formal_binding, lexical_owner, local_binding, find_named_field,
 };
 using "./../graph/ModuleExports.cod" SelectedExports;
@@ -29,10 +30,10 @@ using "./DeclarationTypes.cod" { type_module, type_identity };
 using "./NativeDeclarations.cod" NativeDeclarationResult;
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
-    ModuleInterfaces, write_payload_row, recipe_entry, generic_product_interface, generic_callable_interface,
+    ModuleInterfaces, write_payload_row, recipe_entry, generic_product_interface, generic_array_interface, generic_callable_interface,
     RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe },
     GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
-    InterfacePayload { NoInterfacePayload, GenericProduct, GenericCallable, RecipeParameter, RecipeOwner,
+    InterfacePayload { NoInterfacePayload, GenericProduct, GenericArray, GenericCallable, RecipeParameter, RecipeOwner,
         RecipeFormal, RecipeField, RecipeResult, RecipeBuiltin, RecipeNominal, RecipeTypeParameter, RecipeApplication,
         RecipeNullInitializer, RecipeReturnNull,
         RecipeBodyOperand, RecipeBodyMake, RecipeBodyInitialize, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyRefArm, RecipeBodyEnd },
@@ -77,7 +78,7 @@ func append_type_recipe(nodes:const ExprNodes in N, names:const NameBindings in 
         make RecipeBuiltin { kind <- kind });
     if (kind == type_parameter_binding()) return append_recipe(interfaces, writer, marker, 0:UInt64, 0:UInt64,
         make RecipeTypeParameter { binder <- names[marker].declaration });
-    if (!product_application_binding(kind)) {
+    if (!type_application_binding(kind)) {
         if (kind == 0:UInt8 || names[marker].declaration >= writer.used) return false;
         return append_recipe(interfaces, writer, marker, 0:UInt64, 0:UInt64, make RecipeNominal {
             defining_module <- type_module(names, selected, marker, writer.module);
@@ -143,27 +144,52 @@ func append_members(nodes:const ExprNodes in N, names:const NameBindings in B, s
     return false
 }
 
-func stage_product_recipe(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
-    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, site:UInt64) -> bool
-    where {const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
-    ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node() };
+func append_type_parameters(nodes:const ExprNodes in N, work:const NameWork in L, interfaces:ModuleInterfaces in I,
+    writer:RecipeWriter in W, site:UInt64, parameters:UInt64, count:UInt64) -> bool
+    where {const owner N, const owner L, owner I, owner W} {
     val parameter <- no_node();
-    if (!inspect_generic_product(nodes, writer.revision, writer.used, site, product) ||
-        !first_sequence_entry(nodes, writer.revision, site, product.parameters, TypeSequence, parameter)) return false;
-    val start <- writer.next;
-    if (!append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64, make NoInterfacePayload {})) return false;
-    val count <- type_list_count(nodes, product.parameters);
+    if (!first_sequence_entry(nodes, writer.revision, site, parameters, TypeSequence, parameter)) return false;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     for (ordinal in 0:UInt64 .. count) {
         if (inspect_sequence_entry(nodes, writer.revision, site, parameter, entry) != TypeSequence ||
             !append_parameter(nodes, interfaces, writer, parameter, entry.item)) return false;
         parameter <- work[parameter].next
     };
-    if (parameter != no_node() ||
+    return parameter == no_node()
+}
+
+func stage_product_recipe(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, site:UInt64) -> bool
+    where {const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
+    ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node() };
+    if (!inspect_generic_product(nodes, writer.revision, writer.used, site, product)) return false;
+    val start <- writer.next;
+    if (!append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64, make NoInterfacePayload {})) return false;
+    val count <- type_list_count(nodes, product.parameters);
+    if (!append_type_parameters(nodes, work, interfaces, writer, site, product.parameters, count) ||
         !append_members(nodes, names, selected, work, interfaces, writer, product.fields, true)) return false;
     write_payload_row(interfaces, start, writer.module, site, generic_product_interface(), writer.next - start - 1:UInt64,
         syntax_first(nodes, site, product.name), syntax_past(nodes, site, product.name),
         make GenericProduct { parameters <- count; constructor <- work[site].next_method });
+    return true
+}
+
+func stage_array_recipe(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, site:UInt64) -> bool
+    where {const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
+    ref array = make DeclarationSites {
+        name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
+        index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
+    };
+    if (inspect_declaration(nodes, writer.revision, writer.used, site, array) != GenericArrayDeclaration) return false;
+    val start <- writer.next;
+    val count <- type_list_count(nodes, array.entries);
+    if (!append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64, make NoInterfacePayload {}) ||
+        !append_type_parameters(nodes, work, interfaces, writer, site, array.entries, count) ||
+        !append_type_recipe(nodes, names, selected, work, interfaces, writer, array.index_type) ||
+        !append_type_recipe(nodes, names, selected, work, interfaces, writer, array.value_type)) return false;
+    write_payload_row(interfaces, start, writer.module, site, generic_array_interface(), writer.next - start - 1:UInt64,
+        syntax_first(nodes, site, array.name), syntax_past(nodes, site, array.name), make GenericArray { parameters <- count });
     return true
 }
 
@@ -586,12 +612,14 @@ export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const 
         first <- writer.next;
         ready <- if (kind == generic_product_binding() && names[site].declaration == site) {
             stage_product_recipe(nodes, names, selected, work, interfaces, writer, site)
+        } else { if (kind == generic_array_binding() && names[site].declaration == site) {
+            stage_array_recipe(nodes, names, selected, work, interfaces, writer, site)
         } else {
             if ((kind == generic_constructor_binding() || kind == generic_method_binding()) &&
                 names[site].declaration != no_node()) {
                 stage_callable_recipe(source, nodes, names, selected, work, interfaces, writer, site)
             } else { true }
-        };
+        } };
         if (!ready) {
             if (writer.exhausted) return no_node();
             if (kind == generic_method_binding() && names[site].object_body_deferred) {

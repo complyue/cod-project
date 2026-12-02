@@ -74,6 +74,7 @@ export func generic_callable_interface() -> UInt8 { return 44:UInt8 }
 export func recipe_entry() -> UInt8 { return 45:UInt8 }
 export func source_text_family_interface() -> UInt8 { return 46:UInt8 }
 export func text_writer_family_interface() -> UInt8 { return 47:UInt8 }
+export func generic_array_interface() -> UInt8 { return 48:UInt8 }
 
 export data CallableUseProof =
     UnselectedCallable {} |
@@ -152,6 +153,7 @@ export data InterfacePayload =
     ConstructorInterface { sum_module:UInt64, sum_declaration:UInt64, } |
     ConstructorField { field_kind:UInt8, field_module:UInt64, field_identity:UInt64, mode:FormalMode, readonly:bool, } |
     GenericProduct { parameters:UInt64, constructor:UInt64, } |
+    GenericArray { parameters:UInt64, } |
     GenericCallable {
         parameters:UInt64, constructor_of:UInt64, function_form:bool, null_initialization:bool,
         method_exit:GenericMethodExit, source_bytes:UInt64,
@@ -357,12 +359,17 @@ export func find_interface(interfaces:const ModuleInterfaces in I, published:UIn
     return absent;
 }
 
-export func generic_product_arity(interfaces:const ModuleInterfaces in I, published:UInt64,
+export func generic_type_arity(interfaces:const ModuleInterfaces in I, published:UInt64,
     module:UInt64, declaration:UInt64) -> UInt64 where {const owner I} {
     val header <- (find_interface(interfaces, published, module, declaration)):UInt64;
-    if (header == no_node() || interfaces[header:InterfaceRow].interface_kind != generic_product_interface()) return no_node();
+    if (header == no_node()) return no_node();
     return case interfaces[header:InterfaceRow].payload of {
-        GenericProduct { val parameters <-, } | parameters > 0:UInt64 && parameters <= interfaces[header:InterfaceRow].entry_count -> parameters;
+        GenericProduct { val parameters <-, } |
+            interfaces[header:InterfaceRow].interface_kind == generic_product_interface() &&
+            parameters > 0:UInt64 && parameters <= interfaces[header:InterfaceRow].entry_count -> parameters;
+        GenericArray { val parameters <-, } |
+            interfaces[header:InterfaceRow].interface_kind == generic_array_interface() &&
+            parameters > 0:UInt64 && parameters <= interfaces[header:InterfaceRow].entry_count -> parameters;
         _ -> no_node()
     }
 }
