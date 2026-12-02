@@ -1,3 +1,4 @@
+using "./../semantics/OperandChecking.cod" array_slot_alias;
 using "./../syntax/ParserInput.cod" ParseResult;
 using "./../syntax/ParserStorage.cod" {
     ExprNodes, no_node, is_here_formal, direct_invocation, DirectCallSites,
@@ -442,7 +443,7 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                         };
                         here[at].operation <- make HereCaptureUse {
                             place <- place; offset <- no_node(); requires_binding <- requires_binding;
-                            indirect <- facts[place].aliases_array_slot; initializes_word <- false
+                            indirect <- array_slot_alias(facts[place].array_place); initializes_word <- false
                         };
                         here[at].next <- here[outline].first_capture;
                         here[outline].first_capture <- at;

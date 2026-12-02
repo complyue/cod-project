@@ -1,3 +1,4 @@
+using "./NameResolution.cod" is_array_construction;
 using "./../graph/ModuleExportStorage.cod" ExportRow;
 using "./NameResolution.cod" TypeAssertionSelection { ConstantNumericAssertion };
 using "./NameResolution.cod" { owned_region_binding, size_member_spelling, sum_constructor_binding };
@@ -6923,7 +6924,7 @@ export func prepare_object_array_operands(nodes:const ExprNodes in N, names:cons
     ref indexed = make IndexSites { target <- no_node(); index <- no_node() };
     ref transfer = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64 };
     for (at in 0:UInt64 .. used) {
-        if (work[at].array_construction &&
+        if (is_array_construction(work[at].array_use) &&
             !(case views[at] of {
                 PreparedArrayConstruction { val member <- array_member, } -> member != no_node();
                 _ -> false
@@ -6990,7 +6991,7 @@ export func prepare_module_calls(nodes:const ExprNodes in N, names:const NameBin
         };
         val object_head <- no_node();
         for (site in 0:UInt64 .. used) {
-            if (work[site].array_construction &&
+            if (is_array_construction(work[site].array_use) &&
                 inspect_construction(nodes, revision, used, site, object_array) == PositionalConstruction &&
                 object_array.requested < site && array_application_binding(names[object_array.requested].kind) &&
                 !prepare_source_array_construction(nodes, names, selected, contracts, interface_count,
@@ -7032,7 +7033,7 @@ export func prepare_module_calls(nodes:const ExprNodes in N, names:const NameBin
     val profile <- (NoSourceHandle:SourceHandleProfile);
     for (at in 0:UInt64 .. used) {
         prepare_niladic_scalar_source(nodes, names, work, views, at, used, revision);
-        if (work[at].array_construction) {
+        if (is_array_construction(work[at].array_use)) {
             if (inspect_construction(nodes, revision, used, at, construction) != PositionalConstruction) {
                 reject_declaration(report, at, unsupported_ordinary_construction());
                 return false

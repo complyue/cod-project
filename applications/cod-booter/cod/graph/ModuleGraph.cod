@@ -114,8 +114,6 @@ using "./../semantics/NativeDeclarations.cod" {
 };
 using "./../semantics/NativeDeclarations.cod" SuppliedView { PreparedSourceLoanProcedure, CheckedSourceLoanProcedure };
 using "./../semantics/NameResolution.cod" { TypeAssertionSelection { NoTypeSelection }, IntegerContext { NoIntegerContext } };
-using "./../semantics/NameResolution.cod" RawOperandUse { NoRawOperandUse };
-using "./../semantics/OperandChecking.cod" PayloadReadiness { ReadyPayload };
 using "./../semantics/GenericInterfaces.cod" { stage_generic_interfaces, stage_closed_type };
 using "./../semantics/GenericBodyChecking.cod" {
     GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
@@ -2616,8 +2614,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             enclosing_case_arm <- no_node(); membership_guard <- no_node(); arm_case <- no_node();
             sum_loan_formals <- false; value_product_signature <- false;
             addition_method <- false; addition_use <- false; preceding_addition <- (no_node()):InterfaceRow;
-            array_construction <- false; raw_operand_use <- NoRawOperandUse; integer_context <- NoIntegerContext; branded_formals <- false;
-            repeated_indexed_initializer <- false;
+            array_use <- 0:UInt64; integer_context <- NoIntegerContext; branded_formals <- false;
             inline_sum_initializer <- false;
             selected_constructor <- false; selected_sum_argument_call <- no_node();
             product_type_diagnostic <- 0:UInt8; product_type_site <- no_node();
@@ -2641,10 +2638,10 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             kind <- 0:UInt8; reception <- 0:UInt8; checked_exception <- 0:UInt8; identity_module <- 0:UInt64;
                 target_readonly <- 0:UInt8; needs_target <- 0:UInt8;
             loans_local_handle <- false; checks_array_bounds <- false;
-            byte_place <- false; payload_readiness <- ReadyPayload; c_record_storage <- false; array_scalar <- 0:UInt8; array_element_module <- 0:UInt64; array_element_identity <- no_node();
+            byte_place <- false; array_place <- 0:UInt64; c_record_storage <- false; array_scalar <- 0:UInt8; array_element_module <- 0:UInt64; array_element_identity <- no_node();
             array_member <- no_node();
             array_index_module <- 0:UInt64; array_index_identity <- no_node(); array_index_backing <- 0:UInt8;
-            loans_array_slot <- false; array_slot <- no_node(); aliases_array_slot <- false;
+            array_slot <- no_node();
             loans_scoped_aggregate <- false; case_receipt <- no_node();
             target_presence <- 0:UInt8; selection <- no_node(); discarded_result <- 0:UInt8; arm_result <- 0:UInt8;
             case_item <- 0:UInt8; case_match <- 0:UInt8; case_body <- 0:UInt8; case_guard <- 0:UInt8; case_resume <- 0:UInt8;

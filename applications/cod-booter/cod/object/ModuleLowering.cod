@@ -1,3 +1,4 @@
+using "./../semantics/OperandChecking.cod" { array_payload_readiness, array_slot_alias };
 using "./../semantics/OperandChecking.cod" { selected_addition_call, builtin_addition_call, ordinary_argument_value };
 using "./../providers" ABIStorageRows;
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
@@ -1779,7 +1780,7 @@ func prepare_array_slot_address(names:const NameBindings in B, facts:const Opera
     if (names[declaration].runtime_state == GuardsInitialization && !prepared_scoped_capture(state, use)) {
         storage_operation(code, plan, use_local(), 0:UInt64, 0:UInt64, declaration, use)
     };
-    emit(code, plan, if (facts[declaration].aliases_array_slot) { copy_word() } else { place_address() },
+    emit(code, plan, if (array_slot_alias(facts[declaration].array_place)) { copy_word() } else { place_address() },
         destination, slot(declaration))
 }
 
@@ -3831,7 +3832,7 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
         emit(code, plan, copy_word(), slot(at), slot(declaration));
         return
     };
-    if (facts[at].array_slot != no_node() && facts[declaration].aliases_array_slot) {
+    if (facts[at].array_slot != no_node() && array_slot_alias(facts[declaration].array_place)) {
         emit(code, plan, load_target(), slot(at), slot(declaration));
         return
     };
@@ -3866,7 +3867,7 @@ func lower_group(nodes:const ExprNodes in N, names:const NameBindings in B, link
         emit(code, plan, word_constant(), slot(at), facts[at].value_bits);
         return
     };
-    if (facts[at].payload_readiness == RawElementPlace ||
+    if (array_payload_readiness(facts[at].array_place) == RawElementPlace ||
         facts[at].kind == null_literal() || facts[at].kind == source_sum_target() || facts[at].kind == independent_sum_bits() ||
         facts[at].kind == source_product_loan() || facts[at].kind == independent_product_bits() ||
         facts[at].kind == generic_member_loan() || facts[at].kind == source_array_loan() || facts[at].kind == source_handle_loan()) {

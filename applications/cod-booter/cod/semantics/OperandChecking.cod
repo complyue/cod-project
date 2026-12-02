@@ -1,3 +1,4 @@
+using "./NameResolution.cod" raw_operand_use;
 using "./NameResolution.cod" sum_constructor_binding;
 using "./../syntax/ParserStorage.cod" {
     ModuleSelectionSites, inspect_module_selection, SelectionSyntax { SelectionReady },
@@ -240,7 +241,7 @@ export data OperandFact {
     case_receipt:UInt64,
     checks_array_bounds:bool,
     byte_place:bool,
-    payload_readiness:PayloadReadiness,
+    array_place:UInt64,
     c_record_storage:bool,
     array_scalar:UInt8,
     array_member:UInt64,
@@ -249,9 +250,7 @@ export data OperandFact {
     array_index_module:UInt64,
     array_index_identity:UInt64,
     array_index_backing:UInt8,
-    loans_array_slot:bool,
     array_slot:UInt64,
-    aliases_array_slot:bool,
     target_readonly:UInt8,
     needs_target:UInt8,
     target_presence:UInt8,
@@ -321,6 +320,45 @@ export data OperandFact {
     scope_void_suffix:bool,
 }
 export array OperandFacts[UInt64]:OperandFact;
+
+# Low two bits hold payload readiness. Bits 2 and 3 record a slot loan
+# and a slot alias independently of that payload state.
+export func array_payload_readiness(flags:UInt64) -> PayloadReadiness {
+    val readiness <- flags % 4:UInt64;
+    if (readiness == 1:UInt64) return RawArrayElements:PayloadReadiness;
+    if (readiness == 2:UInt64) return RawElementPlace:PayloadReadiness;
+    return ReadyPayload:PayloadReadiness
+}
+
+func with_array_payload_readiness(flags:UInt64, readiness:PayloadReadiness) -> UInt64 {
+    val payload <- case readiness of {
+        ReadyPayload -> 0:UInt64;
+        RawArrayElements -> 1:UInt64;
+        RawElementPlace -> 2:UInt64;
+    };
+    return flags - flags % 4:UInt64 + payload
+}
+
+export func array_slot_loan(flags:UInt64) -> bool {
+    return (flags / 4:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+export func array_slot_alias(flags:UInt64) -> bool {
+    return (flags / 8:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+func with_array_place_flag(flags:UInt64, bit:UInt64, enabled:bool) -> UInt64 {
+    val old <- (flags / bit) % 2:UInt64 * bit;
+    return flags - old + (if (enabled) { bit } else { 0:UInt64 })
+}
+
+func with_array_slot_loan(flags:UInt64, enabled:bool) -> UInt64 {
+    return with_array_place_flag(flags, 4:UInt64, enabled)
+}
+
+func with_array_slot_alias(flags:UInt64, enabled:bool) -> UInt64 {
+    return with_array_place_flag(flags, 8:UInt64, enabled)
+}
 export data ScopedTextOutcome { out_of_memory:bool, invalid_slice:bool, numeric_fault:bool, bounds:bool, }
 export array ScopedTextOutcomes[UInt64]:ScopedTextOutcome;
 
@@ -519,7 +557,7 @@ func set_fact(facts:OperandFacts in F, at:UInt64, kind:UInt8, reception:UInt8,
     facts[at].case_receipt <- no_node();
     facts[at].checks_array_bounds <- false;
     facts[at].byte_place <- false;
-    facts[at].payload_readiness <- (ReadyPayload:PayloadReadiness);
+    facts[at].array_place <- 0:UInt64;
     facts[at].c_record_storage <- false;
     facts[at].value_product <- false;
     facts[at].product_field <- no_node();
@@ -530,9 +568,7 @@ func set_fact(facts:OperandFacts in F, at:UInt64, kind:UInt8, reception:UInt8,
     facts[at].array_index_module <- 0:UInt64;
     facts[at].array_index_identity <- no_node();
     facts[at].array_index_backing <- 0:UInt8;
-    facts[at].loans_array_slot <- false;
     facts[at].array_slot <- no_node();
-    facts[at].aliases_array_slot <- false;
     facts[at].target_readonly <- 0:UInt8;
     facts[at].writable_text_place <- 0:UInt8;
     facts[at].selection <- no_node();
@@ -555,7 +591,7 @@ func copy_fact(facts:OperandFacts in F, destination:UInt64, source:UInt64) -> vo
     facts[destination].array_scalar <- facts[source].array_scalar;
     facts[destination].array_member <- facts[source].array_member;
     facts[destination].byte_place <- facts[source].byte_place;
-    facts[destination].payload_readiness <- facts[source].payload_readiness;
+    facts[destination].array_place <- with_array_payload_readiness(facts[destination].array_place, array_payload_readiness(facts[source].array_place));
     facts[destination].c_record_storage <- facts[source].c_record_storage;
     facts[destination].array_element_module <- facts[source].array_element_module;
     facts[destination].array_element_identity <- facts[source].array_element_identity;
@@ -949,7 +985,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                         # An ordinary ref formal owns a local reference binding.
                         # Ref var instead aliases the slot selected by the caller.
                         facts[formal].array_slot <- formal;
-                        (facts[formal].aliases_array_slot <- slot):void
+                        (facts[formal].array_place <- with_array_slot_alias(facts[formal].array_place, slot)):void
                     };
                     _ -> {}
                 }
@@ -1340,7 +1376,7 @@ func check_ref_readiness_assertion(nodes:const ExprNodes in N, names:const NameB
         set_result(facts, at, never_result());
         return 0:UInt8
     };
-    if (facts[input].payload_readiness != (RawElementPlace:PayloadReadiness) || facts[input].reception != borrowed_ref() ||
+    if (array_payload_readiness(facts[input].array_place) != (RawElementPlace:PayloadReadiness) || facts[input].reception != borrowed_ref() ||
         facts[input].target_presence != present_target() || facts[input].owner == no_node())
         return raw_place_use_required();
     ref annotation = make BindingSites {
@@ -1357,7 +1393,7 @@ func check_ref_readiness_assertion(nodes:const ExprNodes in N, names:const NameB
         return owner_conflict(nodes, owner_site, names[annotation.owner_name].declaration);
     if (!assertion.readonly && facts[input].target_readonly != 0:UInt8) return expected_writable_place();
     copy_fact(facts, at, input);
-    facts[at].payload_readiness <- (ReadyPayload:PayloadReadiness);
+    facts[at].array_place <- with_array_payload_readiness(facts[at].array_place, (ReadyPayload:PayloadReadiness));
     facts[at].target_readonly <- if (assertion.readonly) { 1:UInt8 } else { 0:UInt8 };
     return 0:UInt8
 }
@@ -1728,7 +1764,7 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
         }
     };
     set_fact(facts, at, source_array_loan(), borrowed_ref(), owner_site, type_identity_id, 0:UInt8);
-    if (raw) { (facts[at].payload_readiness <- (RawArrayElements:PayloadReadiness)):void };
+    if (raw) { (facts[at].array_place <- with_array_payload_readiness(facts[at].array_place, (RawArrayElements:PayloadReadiness))):void };
     facts[at].identity_module <- type_module_id;
     facts[at].array_member <- array_member;
     facts[at].array_scalar <- element_kind;
@@ -2392,7 +2428,7 @@ func check_transfer(nodes:const ExprNodes in N, facts:OperandFacts in F,
     };
     diagnostic <- require_matching_value_bits(nodes, facts, supplied, destination);
     if (diagnostic != 0:UInt8) return diagnostic;
-    if (facts[destination].payload_readiness == (RawElementPlace:PayloadReadiness)) {
+    if (array_payload_readiness(facts[destination].array_place) == (RawElementPlace:PayloadReadiness)) {
         if (!facts[at].statement_operand && facts[at].discarded_result == 0:UInt8)
             return unsupported_transfer_signature();
         only_void(facts, at);
@@ -2896,7 +2932,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
             });
         if (inline_sum && (!scoped_aggregate_call || !permits_scoped_loan || facts[actual].selection != actual))
             return unproved_owner();
-        if (facts[formal].aliases_array_slot) {
+        if (array_slot_alias(facts[formal].array_place)) {
             val slot <- bound_array_slot(nodes, names, links, facts, actual, invocation, used, revision);
             if (slot == no_node() ||
                 facts[actual].array_element_identity != facts[formal].array_element_identity ||
@@ -3933,7 +3969,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             facts[at].call_definition <- definition;
             facts[at].loans_local_handle <- loans_local_handle;
             facts[at].loans_scoped_aggregate <- loans_scoped_aggregate;
-            facts[at].loans_array_slot <- loans_array_slot;
+            facts[at].array_place <- with_array_slot_loan(facts[at].array_place, loans_array_slot);
             return 0:UInt8;
         } else {};
         if (ordinary_here) {
@@ -4100,7 +4136,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
                 };
             };
             facts[at].loans_scoped_aggregate <- scoped_call;
-            facts[at].loans_array_slot <- slot != no_node();
+            facts[at].array_place <- with_array_slot_loan(facts[at].array_place, slot != no_node());
             facts[at].loans_local_handle <- loans_local_handle;
             return diagnostic;
         };
@@ -6236,7 +6272,7 @@ func interface_parameter(nodes:const ExprNodes in N, facts:const OperandFacts in
     if (mode == borrowed_ref()) {
         if (kind == source_handle_loan()) return syntax.mode == HandleFormal;
         if (syntax.mode == ReferenceSlotFormal)
-            return !source_only && kind == source_array_loan() && facts[formal].aliases_array_slot;
+            return !source_only && kind == source_array_loan() && array_slot_alias(facts[formal].array_place);
         if (syntax.mode == ReferenceFormal) {
             if (kind == source_product_loan() ||
                 (kind == source_array_loan() && (!source_only || has_slot_array(facts, formal)))) return true;
@@ -6866,9 +6902,9 @@ func publish_callable_parameter(nodes:const ExprNodes in N, links:const NameWork
             (row.closed_array_parameter <- true):void
         } else { publish_nominal_identity(facts, formal, module_id, row) };
         row.field_mode <- if (row.value_kind == source_handle_loan()) { HandleFormal } else {
-            if (facts[formal].aliases_array_slot) { ReferenceSlotFormal } else { ReferenceFormal }
+            if (array_slot_alias(facts[formal].array_place)) { ReferenceSlotFormal } else { ReferenceFormal }
         };
-        row.slot_target_invariant <- facts[formal].aliases_array_slot;
+        row.slot_target_invariant <- array_slot_alias(facts[formal].array_place);
         (row.source_allocates <- owner_requirement_code(facts[binder].owner_requirement) >=
             owner_requirement_code((ManagedAllocator:OwnerRequirement))):void
     };
@@ -8153,7 +8189,7 @@ func check_return(nodes:const ExprNodes in N, names:const NameBindings in B, fac
 func check_group(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64, inner:UInt64) -> UInt8
     where {const owner N, owner F} {
     val kind <- facts[inner].kind;
-    if (facts[inner].payload_readiness == (RawElementPlace:PayloadReadiness)) {
+    if (array_payload_readiness(facts[inner].array_place) == (RawElementPlace:PayloadReadiness)) {
         copy_fact(facts, at, inner);
         return 0:UInt8
     };
@@ -9096,7 +9132,7 @@ func check_slot_array_index(nodes:const ExprNodes in N, facts:OperandFacts in F,
         }
     };
     if (diagnostic != 0:UInt8) return diagnostic;
-    val raw <- facts[target].payload_readiness == (RawArrayElements:PayloadReadiness);
+    val raw <- array_payload_readiness(facts[target].array_place) == (RawArrayElements:PayloadReadiness);
     if (raw && !destination && !asserting) return raw_place_use_required();
     if (destination || (raw && asserting)) {
         if (destination && facts[target].target_readonly != 0:UInt8) return expected_writable_place();
@@ -9108,7 +9144,7 @@ func check_slot_array_index(nodes:const ExprNodes in N, facts:OperandFacts in F,
             (facts[at].selection <- at):void
         };
         if (raw) {
-            facts[at].payload_readiness <- (RawElementPlace:PayloadReadiness);
+            facts[at].array_place <- with_array_payload_readiness(facts[at].array_place, (RawElementPlace:PayloadReadiness));
             facts[at].target_readonly <- facts[target].target_readonly;
             (facts[at].byte_place <- element_kind == scalar_u8()):void
         }
@@ -9428,8 +9464,8 @@ func check_indexed_aggregate_element(facts:OperandFacts in F, at:UInt64, array:U
     facts[at].identity_module <- element.defining_module;
     facts[at].selection <- at;
     facts[at].target_readonly <- if (writable) { 0:UInt8 } else { 1:UInt8 };
-    if (facts[array].payload_readiness == (RawArrayElements:PayloadReadiness)) {
-        facts[at].payload_readiness <- (RawElementPlace:PayloadReadiness);
+    if (array_payload_readiness(facts[array].array_place) == (RawArrayElements:PayloadReadiness)) {
+        facts[at].array_place <- with_array_payload_readiness(facts[at].array_place, (RawElementPlace:PayloadReadiness));
         (facts[at].target_readonly <- facts[array].target_readonly):void
     };
     facts[at].c_record_storage <- facts[array].c_record_storage;
@@ -11277,7 +11313,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             };
             if (facts[indexed.target].array_scalar != 0:UInt8)
                 return check_slot_array_index(nodes, facts, at, indexed.target, indexed.index, false,
-                    links[at].raw_operand_use == RawSlotAssertion);
+                    raw_operand_use(links[at].array_use) == RawSlotAssertion);
             return unsupported_transfer_signature()
         }
     };
@@ -11288,7 +11324,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 if (facts[target].array_scalar == 0:UInt8 && facts[target].kind != never_result())
                     return unsupported_transfer_signature();
                 diagnostic <- check_slot_array_index(nodes, facts, at, target, index, writable,
-                    links[at].raw_operand_use == RawSlotAssertion);
+                    raw_operand_use(links[at].array_use) == RawSlotAssertion);
                 if (diagnostic == 0:UInt8) {
                     (facts[at].byte_place <- facts[at].reception == borrowed_ref() && facts[at].kind == scalar_u8()):void
                 };
@@ -12073,9 +12109,9 @@ proc finish_inferred_return_patterns(source:const SourceBytes in S, nodes:const 
 # its ordered scan checks each direct item in the context that reaches it.
 func raw_operand_use_is_valid(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
     at:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner L, const owner F} {
-    val readiness <- facts[at].payload_readiness;
+    val readiness <- array_payload_readiness(facts[at].array_place);
     if (readiness == (ReadyPayload:PayloadReadiness)) return true;
-    val use <- links[at].raw_operand_use;
+    val use <- raw_operand_use(links[at].array_use);
     if (readiness == (RawElementPlace:PayloadReadiness)) return use == RawSlotTransfer || use == RawSlotAssertion;
     if (use == RawArrayReceiver || use == RawArrayRefBinding) return true;
     ref local = make LocalBindingSites {
