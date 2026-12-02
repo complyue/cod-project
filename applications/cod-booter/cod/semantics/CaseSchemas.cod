@@ -1488,6 +1488,13 @@ func remember_bits_array(facts:ConstructorCaseFacts in F, at:UInt64, owner_site:
     return
 }
 
+func remember_sum_loan(facts:ConstructorCaseFacts in F, at:UInt64, identity:UInt64) -> void where {owner F} {
+    facts[at] <- make ConstructedSumLoan {
+        value_type <- make DeclaredType { kind <- sum_type(); defining_module <- 0:UInt64; identity <- identity }
+    };
+    return
+}
+
 func prepare_lexical_bits_array(nodes:const ExprNodes in N, names:const NameBindings in B,
     views:const SuppliedViews in V, facts:ConstructorCaseFacts in F, at:UInt64,
     local:const LocalBindingSites in L, used:UInt64, revision:UInt64) -> bool
@@ -3432,9 +3439,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
                 prepare_stored_element_reference(nodes, names, selected, facts, local, at, used, revision);
                 local_sum <- prepared_sum_loan(views, work, local.initializer);
                 if (local_sum != no_node()) {
-                    facts[at] <- make ConstructedSumLoan {
-                        value_type <- make DeclaredType { kind <- sum_type(); defining_module <- 0:UInt64; identity <- local_sum }
-                    };
+                    remember_sum_loan(facts, at, local_sum);
                     if (first == no_node()) { (first <- at):void }
                 } else {
                     if (work[local.initializer].inline_sum_initializer) {
