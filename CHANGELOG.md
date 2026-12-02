@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Keep a bounded reuse offer in regional metadata
+
+<a id="k-seed-stored-reuse-offer-20261202"></a>
+**K-SEED-STORED-REUSE-OFFER-20261202.** The seed translates a nullable `raw ptr available:void` field in an ordinary regional product. The field retains the exact extent and its slot-relative displacement. `ManagerOfferSlot` reads 24 bytes after the registering call returns. The linked round trip covers both displacement directions, derived alignment, clearing, in-place initialization with the live vector prefix copied from separate backing, and a fresh allocation on miss with the original offer preserved. Owner, access and lexical-placement rejections preserve prior IR, bitcode and C providers. The actual seed-to-booter translation reproduces the previous IR and C providers byte for byte. The generic vector and checked booter support for stored offers remain open. [Regional storage contract](design/RegionalOwnership.md#fitting-and-reusing-storage) · [Source](https://github.com/complyue/cod-project/commit/89b4455ad94a9ba00e5594b818dbfdf46cf48667)
+
 ## 2026-12-02 — Erase a checked whole regional array for reuse
 
 <a id="k-seed-whole-regional-array-offer-20261202"></a>
