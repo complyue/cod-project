@@ -3,7 +3,8 @@ using "./../syntax/ParserStorage.cod" {
     AstRow, ExprNodes, no_node, block_tail, ungrouped, published_syntax_id, completion_operand, completion_syntax,
     CompletionSyntax { ReturnCompletion }, syntax_first, syntax_past, SequenceEntry, inspect_sequence_entry, first_sequence_entry,
     GenericProductSites, inspect_generic_product, TypeApplicationSites, inspect_type_application, type_list_count,
-    DeclarationSites, inspect_declaration, DeclarationSyntax { GenericArrayDeclaration },
+    DeclarationSites, inspect_declaration, DeclarationSyntax { GenericArrayDeclaration, NamedRegion },
+    StructuralOwnerSites, inspect_structural_owner,
     BindingSites, inspect_binding, inspect_type_annotation, FormalSites, inspect_formal, formal_binding_is_fixed,
     AssignmentSites, inspect_assignment,
     LocalBindingSites, inspect_local_binding, LocalMode { ReferenceLocal },
@@ -24,7 +25,7 @@ using "./NameResolution.cod" {
     NameBindings, NameWork, builtin_type_kind, type_parameter_binding, type_application_binding, product_application_binding,
     generic_product_binding, generic_array_binding, closed_array_binding,
     generic_method_binding, generic_constructor_binding, owner_binding,
-    unsupported_generic_export, formal_binding, lexical_owner, local_binding, find_named_field,
+    unsupported_generic_export, formal_binding, lexical_owner, local_binding, find_named_field, record_type,
 };
 using "./../graph/ModuleExports.cod" SelectedExports;
 using "./DeclarationTypes.cod" { type_module, type_identity };
@@ -36,6 +37,7 @@ using "./../graph/ModuleExportStorage.cod" {
     RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe },
     GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
     InterfacePayload { NoInterfacePayload, GenericProduct, GenericArray, GenericCallable, ClosedArrayTerm, RecipeParameter, RecipeOwner,
+        RecipeRequiredRoot,
         RecipeFormal, RecipeField, RecipeResult, RecipeBuiltin, RecipeNominal, RecipeTypeParameter, RecipeApplication,
         RecipeNullInitializer, RecipeReturnNull,
         RecipeBodyOperand, RecipeBodyMake, RecipeBodyInitialize, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyRefArm, RecipeBodyEnd },
@@ -160,6 +162,32 @@ func append_type_parameters(nodes:const ExprNodes in N, work:const NameWork in L
     return parameter == no_node()
 }
 
+func append_required_root(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, schema:UInt64) -> bool
+    where {const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
+    ref schema_definition = make DeclarationSites {
+        name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
+        index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
+    };
+    if (inspect_declaration(nodes, writer.revision, writer.used, schema, schema_definition) != NamedRegion) return false;
+    val field <- no_node();
+    if (!first_sequence_entry(nodes, writer.revision, writer.used, schema_definition.entries, FormalSequence, field) ||
+        field == no_node() || work[field].next != no_node()) return false;
+    ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (inspect_formal(nodes, writer.revision, writer.used, field, formal) != OrdinaryFormal ||
+        formal.mode != ReferenceFormal ||
+        inspect_binding(nodes, writer.revision, writer.used, formal.binding, binding) != TypedBinding ||
+        binding.owner_name != no_node() || names[binding.target_type].kind != record_type()) return false;
+    return append_recipe(interfaces, writer, field, syntax_first(nodes, writer.used, binding.name),
+        syntax_past(nodes, writer.used, binding.name), make RecipeRequiredRoot {
+            schema <- schema; target_module <- type_module(names, selected, binding.target_type, writer.module);
+            target_declaration <- type_identity(names, selected, binding.target_type); readonly <- binding.readonly
+        })
+}
+
 func stage_product_recipe(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
     work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, site:UInt64) -> bool
     where {const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
@@ -167,9 +195,19 @@ func stage_product_recipe(nodes:const ExprNodes in N, names:const NameBindings i
     if (!inspect_generic_product(nodes, writer.revision, writer.used, site, product)) return false;
     val start <- writer.next;
     if (!append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64, make NoInterfacePayload {})) return false;
-    val count <- type_list_count(nodes, product.parameters);
-    if (!append_type_parameters(nodes, work, interfaces, writer, site, product.parameters, count) ||
-        !append_members(nodes, names, selected, work, interfaces, writer, product.fields, true)) return false;
+    ref requirement = make StructuralOwnerSites {
+        parameters <- no_node(); name <- no_node(); schema <- no_node(); readonly <- false
+    };
+    val parameters <- product.parameters;
+    if (inspect_structural_owner(nodes, writer.revision, writer.used, parameters, requirement)) {
+        (parameters <- requirement.parameters):void
+    };
+    val count <- type_list_count(nodes, parameters);
+    if (!append_type_parameters(nodes, work, interfaces, writer, site, parameters, count)) return false;
+    if (requirement.schema != no_node() &&
+        !append_required_root(nodes, names, selected, work, interfaces, writer, names[requirement.schema].declaration))
+        return false;
+    if (!append_members(nodes, names, selected, work, interfaces, writer, product.fields, true)) return false;
     write_payload_row(interfaces, start, writer.module, site, generic_product_interface(), writer.next - start - 1:UInt64,
         syntax_first(nodes, site, product.name), syntax_past(nodes, site, product.name),
         make GenericProduct { parameters <- count; constructor <- work[site].next_method });

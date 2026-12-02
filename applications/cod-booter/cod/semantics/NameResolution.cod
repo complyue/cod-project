@@ -59,7 +59,7 @@ using "./../syntax/ParserStorage.cod" SignatureSyntax {
     TypeSignatureClause, OwnerSignatureClause, InvalidSignature, OtherSignatureSyntax, PointerResultClause, OwningRegionResultClause,
     StructuralOwnerSignatureClause,
 };
-using "./../syntax/ParserStorage.cod" { structural_owner_constraint, adapted_owner_view };
+using "./../syntax/ParserStorage.cod" { StructuralOwnerSites, inspect_structural_owner, adapted_owner_view };
 using "./../syntax/ParserStorage.cod" BindingSyntax { BareBinding, InvalidBindingSyntax, TypedBinding };
 using "./../syntax/ParserStorage.cod" FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal,
     PlaceFormal, InitializingPlaceFormal, HandleFormal, ReferenceSlotFormal };
@@ -5307,11 +5307,25 @@ func bind_generic_product_fields(source:const SourceBytes in S, nodes:const Expr
         reject_name(state, form, invalid_module_tree());
         return
     };
-    if (structural_owner_constraint(nodes, product.parameters)) {
-        reject_name(state, product.parameters, unsupported_structural_owner());
-        return
+    ref owner_requirement = make StructuralOwnerSites {
+        parameters <- no_node(); name <- no_node(); schema <- no_node(); readonly <- false
     };
-    if (!bind_generic_parameters(source, nodes, bindings, work, state, form, product.parameters)) return;
+    val parameters <- product.parameters;
+    if (inspect_structural_owner(nodes, state.syntax_revision, state.syntax_used, parameters, owner_requirement)) {
+        if (owner_requirement.parameters == no_node()) {
+            reject_name(state, parameters, unsupported_structural_owner());
+            return
+        };
+        resolve_region_schema(source, nodes, bindings, work, state, owner_requirement.schema);
+        if (state.diagnostic != 0:UInt8) return;
+        (parameters <- owner_requirement.parameters):void
+    };
+    if (!bind_generic_parameters(source, nodes, bindings, work, state, form, parameters)) return;
+    if (owner_requirement.name != no_node()) {
+        declare_name(source, nodes, bindings, work, state, owner_requirement.name, product.parameters,
+            owner_binding(), duplicate_binding());
+        if (state.diagnostic != 0:UInt8) return
+    };
     resolve_formals(source, nodes, bindings, work, state, product.fields, AggregateFields:FormalNameRole)
 }
 

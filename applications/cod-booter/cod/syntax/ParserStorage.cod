@@ -3094,6 +3094,33 @@ export func inspect_ref_readiness_assertion(nodes:const ExprNodes in N, revision
 
 export enum OwnerConstraintSyntax:UInt8 { NotOwnerConstraint, ReadonlyOwnerConstraint, WritableOwnerConstraint, }
 
+export data StructuralOwnerSites {
+    parameters:UInt64,
+    name:UInt64,
+    schema:UInt64,
+    readonly:bool,
+}
+
+export func inspect_structural_owner(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:StructuralOwnerSites in S) -> bool where {const owner N, owner S} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            StructuralOwnerConstraint { val previous <-, val declared_owner <-, val schema <-, val readonly <-, } -> {
+                if (!optional_syntax_link(nodes, revision, at, previous, sites.parameters) ||
+                    !published_syntax_id(nodes, revision, at, declared_owner) ||
+                    !published_syntax_id(nodes, revision, at, schema)) return false;
+                sites.name <- declared_owner.index;
+                sites.schema <- schema.index;
+                sites.readonly <- readonly;
+                true
+            };
+            _ -> false
+        };
+        _ -> false
+    }
+}
+
 export func structural_owner_constraint(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
     if (at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
