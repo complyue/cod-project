@@ -5060,9 +5060,10 @@ func checked_source_call(contracts:const ModuleInterfaces in I, published:UInt64
     header:UInt64, product_types_checked:bool) -> bool where {const owner I} {
     if (header >= published || published > contracts.size) return false;
     val arity <- contracts[header:InterfaceRow].entry_count;
-    val result <- if (contracts[header:InterfaceRow].scalar_source_body) {
-        declared_scalar(contracts[header:InterfaceRow].result_kind)
-    } else { (contracts[header:InterfaceRow].result_kind) };
+    val declared_result <- contracts[header:InterfaceRow].scalar_source_body ||
+        (case contracts[header:InterfaceRow].payload of { CheckedNiladicProcedureSignature -> true; _ -> false });
+    val result <- if (declared_result) { declared_scalar(contracts[header:InterfaceRow].result_kind) }
+        else { (contracts[header:InterfaceRow].result_kind) };
     if (contracts[header:InterfaceRow].interface_kind != callable_binding() || contracts[header:InterfaceRow].value_kind != 0:UInt8 ||
         contracts[header:InterfaceRow].defining_module == 0:UInt64 || contracts[header:InterfaceRow].declaration == no_node() ||
         contracts[header:InterfaceRow].native_function != no_node() || arity >= published - header ||
