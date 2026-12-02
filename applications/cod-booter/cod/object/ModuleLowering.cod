@@ -3232,7 +3232,7 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
         val anchor <- span_anchor(code, plan, state, facts, owner_site);
         reserve_array_extent(code, plan, state, slot(at), no_node(), anchor, slot(length), fits,
             factor, header, alignment, first, true);
-        storage <- resolve_span_place(code, plan, state, facts, owner_site, slot(at), data_offset)
+        (storage <- resolve_span_place(code, plan, state, facts, owner_site, slot(at), data_offset)):void
     } else { if (owner_view == no_node()) {
         val local_head <- no_node();
         if (controller == no_node()) {

@@ -117,7 +117,8 @@ func represented_span_uses(nodes:const ExprNodes in N, tree:const ParseResult in
             if (facts[at].kind == source_array_loan() &&
                 (facts[at].owner == owner_site || facts[at].owner == call.role)) return false
         } else {
-            owner <- if (scope == owner_site) { owner_site } else { call.role };
+            owner <- owner_site;
+            if (scope != owner_site) { (owner <- call.role):void };
             if (facts[at].kind == source_array_loan()) {
                 if (facts[at].owner != owner || facts[at].reception != borrowed_ref() ||
                     facts[at].target_presence != present_target() || facts[at].array_scalar == 0:UInt8) return false;
@@ -125,7 +126,7 @@ func represented_span_uses(nodes:const ExprNodes in N, tree:const ParseResult in
                     if (ready_span_array(places, at)) {
                         if (facts[at].allocation_owner != owner) return false;
                         extra <- extra + 16:UInt64;
-                        if (scope == owner_site) { outer <- true } else { inner <- true }
+                        if (scope == owner_site) { (outer <- true):void } else { (inner <- true):void }
                     } else { if (inspect_local_binding(nodes, tree.revision, tree.used, at, local)) {
                         if (local.mode != (ReferenceLocal:LocalMode) ||
                             !ready_span_array(places, local.initializer)) return false
