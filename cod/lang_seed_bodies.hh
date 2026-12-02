@@ -2126,12 +2126,12 @@ class BodyExtraction {
       return extraction_.declarations_.ordinary_family(module_, name);
     }
 
-    bool intrinsic_available(const Expression &expr, const std::string &name) const {
-      return expr.intrinsic || (!family(name) && !find(name) && !names().native_operations.contains(name));
+    bool intrinsic_available(const std::string &name) const {
+      return !family(name) && !find(name) && !names().native_operations.contains(name);
     }
 
     void confirm_intrinsic(const Expression &expr, const std::string &name) const {
-      expect(intrinsic_available(expr, name),
+      expect(intrinsic_available(name),
              expr.at, "seed needs a builtin operation without an unresolved override");
     }
 
@@ -2941,7 +2941,7 @@ class BodyExtraction {
     }
 
     std::optional<BuiltinOperation> text_operation_site(const Expression &expr) const {
-      if (expr.kind != Kind::call || expr.intrinsic) return {};
+      if (expr.kind != Kind::call) return {};
       const auto selected = selected_text_operation(expr.text);
       if (!selected || visible_local(expr.text) || visible_here_formal(expr.text)) return {};
       return selected;
@@ -3806,14 +3806,9 @@ class BodyExtraction {
         prepare_scope_value(input, op.type);
         return op;
       }
-      if (expr.intrinsic && expr.text == "len") {
-        expect(expr.children.size() == 1, expr.at, "array length requires one operand");
-        return array_size(expr, operand(expr, 0));
-      }
-      if (!expr.intrinsic)
-        if (const auto *local = std::get_if<LocalProcedure>(find(expr.text)))
-          return call_local(expr, *local, region_receiver, deferred);
-      if (!expr.intrinsic && !visible_local(expr.text)) {
+      if (const auto *local = std::get_if<LocalProcedure>(find(expr.text)))
+        return call_local(expr, *local, region_receiver, deferred);
+      if (!visible_local(expr.text)) {
         if (const auto *formal = find_here(expr)) return invoke_here(expr, *formal, deferred);
         if (const auto builtin = selected_text_operation(expr.text))
           return std::get<CheckedOperation>(bind_text_operation(expr, *builtin));
@@ -3821,7 +3816,7 @@ class BodyExtraction {
         if (native != names().native_operations.end()) return provider_call(expr, native->second, deferred);
       }
       const auto *selected = family(expr.text);
-      expect(!expr.intrinsic && !visible_local(expr.text) && selected && !selected->symbol &&
+      expect(!visible_local(expr.text) && selected && !selected->symbol &&
              !selected->methods.empty() && selected->declarations.empty(),
              expr.at, "seed needs an unambiguous ordinary source call");
       if (selected->operation == "<-") {
@@ -4281,7 +4276,7 @@ class BodyExtraction {
       }
       if (source.kind == Kind::make_region) return remember(source, fresh_region(source));
       if (source.kind == Kind::raise) return extract(source);
-      if (source.kind == Kind::call && !source.intrinsic)
+      if (source.kind == Kind::call)
         return remember(source, call(source, CallSite::region_binding).value());
       fail(source.at, "seed needs a named region, fresh construction or direct owning region factory");
     }
@@ -4986,7 +4981,7 @@ class BodyExtraction {
 
       CheckedOperation call(const Expression &expr) const {
         const auto *family = declarations.ordinary_family(module, expr.text);
-        expect(!expr.intrinsic && !lookup(expr.text) && !names().native_operations.contains(expr.text) &&
+        expect(!lookup(expr.text) && !names().native_operations.contains(expr.text) &&
                !names().text_primitives.contains(expr.text) && family && !family->symbol &&
                !family->methods.empty() && family->declarations.empty(), expr.at,
                "seed needs a selected ordinary declaration for this call type query");
@@ -5136,9 +5131,8 @@ class BodyExtraction {
           const auto first = read(*expr.children.front());
           if (first.type == Type::never) return abrupt_place();
           if (short_circuit(expr)) return logical_operation(expr, first.type, read(*expr.children.back()).type);
-          expect(eager_operation(expr.text) && (expr.intrinsic ||
-                 (!lookup(expr.text) && !declarations.ordinary_family(module, expr.text) &&
-                  !names().native_operations.contains(expr.text))),
+          expect(eager_operation(expr.text) && !lookup(expr.text) &&
+                 !declarations.ordinary_family(module, expr.text) && !names().native_operations.contains(expr.text),
                  expr.at, "seed needs a selected builtin operator for this type query");
           std::vector<Type> types{first.type};
           if (expr.kind == Kind::binary) {
@@ -5537,7 +5531,7 @@ class BodyExtraction {
     }
 
     std::optional<CheckedOperation> transfer_policy(const Expression &expr, const CheckedOperation &target) {
-      const auto *selected = expr.intrinsic ? nullptr : family("<-");
+      const auto *selected = family("<-");
       if (const auto prepared = selected_text_destination(expr, target, selected)) {
         const auto &source = operand(expr, 1);
         auto completed = complete_text_transfer(extraction_, extraction_.owner_facts(body_), expr, selected,
@@ -6392,7 +6386,7 @@ class BodyExtraction {
     }
 
     const Type *plain_throw_initializer(const Expression &expr) const {
-      if (expr.kind != Kind::call || expr.intrinsic || expr.has_here_body() ||
+      if (expr.kind != Kind::call || expr.has_here_body() ||
           visible_local(expr.text) || visible_here_formal(expr.text)) return nullptr;
       const auto type = names().types.find(expr.text);
       if (type == names().types.end() || !nominal_exception(type->second) ||
@@ -7106,7 +7100,7 @@ class BodyExtraction {
         value.owns_exception_result = true;
         return &remember(expr, std::move(value));
       }
-      if (expr.kind != Kind::call || expr.intrinsic || visible_local(expr.text) || visible_here_formal(expr.text) ||
+      if (expr.kind != Kind::call || visible_local(expr.text) || visible_here_formal(expr.text) ||
           names().native_operations.contains(expr.text)) return {};
       const auto *selected = family(expr.text);
       if (!selected || selected->methods.size() != 1) return {};
@@ -7989,8 +7983,8 @@ class BodyExtraction {
         const auto &left = *expr.children.front();
         const auto bound = pending_field_site(left) ? bind_scalar_value(left, recipes) : BoundOperand{&operand(expr, 0)};
         if (const auto *pending = std::get_if<size_t>(&bound)) {
-          const auto *selected = rebind || expr.intrinsic ? nullptr : family("<-");
-          const bool builtin = rebind || (selected && selected->operation == "<-") || intrinsic_available(expr, "<-");
+          const auto *selected = rebind ? nullptr : family("<-");
+          const bool builtin = rebind || (selected && selected->operation == "<-") || intrinsic_available("<-");
           const auto &input = *expr.children.back();
           BoundOperand source;
           if (!construction_site(input)) source = bind_scalar_value(input, recipes);
@@ -8002,7 +7996,7 @@ class BodyExtraction {
         }
         const auto &target = **std::get_if<const CheckedOperation *>(&bound);
         if (!rebind && target.type != Type::never) {
-          const auto *selected = expr.intrinsic ? nullptr : family("<-");
+          const auto *selected = family("<-");
           if (const auto prepared = selected_text_destination(expr, target, selected)) {
             const auto &input = *expr.children.back();
             const auto source = scalar_recipe_site(input) ? bind_scalar_value(input, recipes) : BoundOperand{&operand(expr, 1)};
@@ -8043,7 +8037,7 @@ class BodyExtraction {
     }
 
     std::optional<OperandCall> method_operand_call(const Expression &expr, CallSite site) const {
-      if (expr.kind != Kind::call || expr.lexical_symbol_call || expr.intrinsic || expr.text == "[]<-" || expr.children.empty() ||
+      if (expr.kind != Kind::call || expr.lexical_symbol_call || expr.text == "[]<-" || expr.children.empty() ||
           expr.has_here_body() || visible_local(expr.text) || visible_here_formal(expr.text) ||
           names().native_operations.contains(expr.text) || names().text_primitives.contains(expr.text) ||
           std::ranges::any_of(expr.children, [](const auto &argument) {
@@ -8133,7 +8127,7 @@ class BodyExtraction {
     std::optional<OperandCall> operand_invocation(const Expression &expr, bool deferred = false) {
       if (!deferred)
         if (auto ordinary = method_operand_call(expr, CallSite::value)) return ordinary;
-      if (expr.kind != Kind::call || expr.lexical_symbol_call || expr.intrinsic || expr.has_here_body() || visible_local(expr.text) ||
+      if (expr.kind != Kind::call || expr.lexical_symbol_call || expr.has_here_body() || visible_local(expr.text) ||
           std::ranges::none_of(expr.children, [&](const auto &argument) {
             return scalar_recipe_site(written_argument(*argument));
           }) || std::ranges::any_of(expr.children, [](const auto &argument) {

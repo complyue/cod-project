@@ -423,7 +423,6 @@ struct Expression {
   // Recovered slots remain distinct from an ordinary name or an omitted annotation.
   std::unique_ptr<Expression> binding_name_error, annotation_error;
   std::shared_ptr<Form> definition = {};
-  bool intrinsic = false;
   bool lexical_symbol_call = false;
   bool fixed_binding = false;
   bool read_only = false;
@@ -687,17 +686,13 @@ inline bool intrinsic_name(std::string_view name) {
          builtin_numeric_type(name).has_value();
 }
 
-inline bool explicit_query_intrinsic_name(std::string_view name) {
-  return name == "len" || name == "used_bytes" || name == "capacity_bytes";
-}
-
 inline bool expression_keyword(std::string_view name) {
   return name == "true" || name == "false" || name == "null" || name == "is" || name == "isa" || name == "not" ||
          name == "for" || name == "case" || name == "var" || name == "effect" ||
          name == "perform" || name == "behave" || name == "if" || name == "procedure" ||
          name == "function" || name == "func" || name == "proc" || name == "global" || name == "symbol" ||
          name == "try" || name == "catch" || name == "finally" || name == "throw" || name == "return" || name == "defer" ||
-         name == "val" || name == "ref" || name == "make" || name == "touch" || name == "ptr" || name == "typeof" || name == "intrinsic" || name == "const";
+         name == "val" || name == "ref" || name == "make" || name == "touch" || name == "ptr" || name == "typeof" || name == "const";
 }
 
 inline bool lexical_module_name(std::string_view name) {
@@ -1003,9 +998,9 @@ class Parser {
   }
   static bool accepts_supplied_body(const Expression &expr) {
     using K = Expression::Kind;
-    return !expr.intrinsic && (expr.kind == K::call || expr.kind == K::value_call ||
+    return expr.kind == K::call || expr.kind == K::value_call ||
         expr.kind == K::perform || expr.kind == K::behave ||
-        expr.kind == K::processor_composition || expr.kind == K::pipeline);
+        expr.kind == K::processor_composition || expr.kind == K::pipeline;
   }
   Token name(TokenKind kind) {
     if (peek().kind != kind)
@@ -1094,7 +1089,7 @@ class Parser {
             (binary_precedence(token.text) >= 0 || token.text == "!" || token.text == "=" || token.text == "<-" ||
              swap_operation(token.text) || pipeline_operator(token.text)));
   }
-  Token lexical_name(bool *operation = nullptr, bool explicit_intrinsic = false) {
+  Token lexical_name(bool *operation = nullptr) {
     const bool parenthesized = take("(");
     if (operation) *operation = parenthesized;
     if (!parenthesized) return ordinary_name();
@@ -1105,9 +1100,9 @@ class Parser {
       expect("]");
       if (take("<-")) op.text = "[]<-";
       else { expect("="); op.text = "[]="; }
-    } else if (!operation_token(op) &&
-               !(explicit_intrinsic && op.kind == TokenKind::identifier && explicit_query_intrinsic_name(op.text)))
-      fail(op.at, "expected an operator or intrinsic name");
+    } else if (!operation_token(op)) {
+      fail(op.at, "expected an operator name");
+    }
     if (op.text == "&&" || op.text == "||") fail(op.at, "short-circuit operators are control expressions");
     expect(")");
     return op;
@@ -1361,8 +1356,7 @@ class Parser {
     const bool follows_call = allow_supplied_body && close < tokens_.size() &&
         (is("{", close + 1 - cursor_) || here_header(close + 1 - cursor_));
     const bool labelled_yield = controls_.labelled_yield && expr.kind == Expression::Kind::call && expr.text == "yield";
-    const bool inline_here = !expr.intrinsic &&
-        (expr.kind == Expression::Kind::call || expr.kind == Expression::Kind::value_call);
+    const bool inline_here = expr.kind == Expression::Kind::call || expr.kind == Expression::Kind::value_call;
     const bool named = inline_here ||
         expr.kind == Expression::Kind::make_exception || expr.kind == Expression::Kind::make_object ||
         (accepts_supplied_body(expr) && follows_call) || labelled_yield;
@@ -2309,7 +2303,7 @@ class Parser {
         auto value = expression();
         if (is("from") || is("in")) {
           const bool fields = value->kind == Expression::Kind::name;
-          const bool constructor = value->kind == Expression::Kind::call && !value->intrinsic &&
+          const bool constructor = value->kind == Expression::Kind::call &&
                                    !value->lexical_symbol_call && !value->has_here_body();
           if (!fields && !constructor)
             fail(peek().at, "exception placement requires a named construction");
@@ -2446,13 +2440,6 @@ class Parser {
       return expr;
     }
     if (is("{")) return block();
-    if (take("intrinsic")) {
-      if (!is("(")) fail(peek().at, "intrinsic requires a parenthesized operator or intrinsic name");
-      auto expr = make(Expression::Kind::call, lexical_name(nullptr, true));
-      expr->intrinsic = true;
-      arguments(*expr);
-      return expr;
-    }
     if (is("(") && ((is(")", 2) && operation_token(tokens_[cursor_ + 1])) ||
         (is("is", 1) && is("not", 2) && is(")", 3)) ||
         (is("[", 1) && is("]", 2) && (is("=", 3) || is("<-", 3)) && is(")", 4)))) {
