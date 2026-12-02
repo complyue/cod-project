@@ -740,6 +740,10 @@ class BodyExtraction {
     const Expression *site;
     std::variant<Type, ScopeResultUse> source;
   };
+  struct SupplierReturn {
+    const Expression *site;
+    Type type;
+  };
   struct ForeignReplayUse {
     bool supplier;
     ReplayInput input;
@@ -783,6 +787,9 @@ class BodyExtraction {
     const Location *pending_bottom_exit = nullptr;
     const Expression *void_exit = nullptr;
     std::vector<ValueReturn> value_returns;
+    std::vector<size_t> result_groups;
+    std::vector<SupplierReturn> supplier_returns;
+    std::optional<CallCompletions::Guard> void_fallthrough;
     std::vector<CaseReturn> case_returns;
     const Expression *scope_feedback = nullptr;
     std::set<size_t> iteration_bindings;
@@ -2496,16 +2503,21 @@ class BodyExtraction {
                                                const ResultContract &break_result, std::optional<size_t> break_owner = {},
                                                std::optional<size_t> result_owner = {}, bool deferred = false,
                                                bool completes_relay_exits = false) {
-      expect(!body_.outline, site.at, "seed does not supply a here body from an outlined body");
+      // An immediate ordinary scope owns a full activation and its own drain.
+      expect(!body_.outline || (direct_scope_body() && !delayed_supplier_body() && !sealed_result_),
+             site.at, "seed does not supply a here body from this outlined body");
       auto reception = bind_here_reception(site, contract, offer_owners.size(), break_result,
           [&](const auto &type, const auto &at) { return resolve_annotation(type, at); },
           [&](const Parameter &parameter, size_t role) {
             return named_owner(parameter.owner, parameter.at) == offer_owners[role];
           });
       const bool explicit_reception = site.receiving->shape != ReceivingHeader::Shape::ordered;
-      return finish_here_supply(outline(*site.definition),
+      auto supplied = finish_here_supply(outline(*site.definition),
           {&call, slot, explicit_reception, break_result, break_owner, std::move(reception),
            result_owner, {}, {}, HereHandoff::ordinary, completes_relay_exits}, site, contract, offer_owners, deferred);
+      if (direct_scope_body() && !result_contract().type && site.definition->supplied_group)
+        body_.result_groups.push_back(supplied.instance);
+      return supplied;
     }
 
     CheckedOperation supply_delayed_defer(const Expression &site) {
@@ -3333,7 +3345,8 @@ class BodyExtraction {
                                                              : std::nullopt;
           operation.here_arguments.emplace_back(
               supply_here(call, actual, slot, contract, offered, method.result, break_owner, result_owner, deferred,
-                          replay_departures_ && replay_reachable() && !deferred && !deferred_binding_limit_ &&
+                          (replay_departures_ || direct_scope_body()) && replay_reachable() &&
+                          !deferred && !deferred_binding_limit_ &&
                           tracks_receiver_exits(declarations(), method)));
           continue;
         }
@@ -6161,8 +6174,10 @@ class BodyExtraction {
 
     CheckedOperation deferred_registration(const Expression &site) {
       CheckedOperation op;
-      if (supplied_group()) body_.instance.registers_supplier_defer = true;
-      else {
+      if (supplied_group()) {
+        body_.instance.registers_supplier_defer = true;
+        record_exception_departure(ExceptionCategory::out_of_memory);
+      } else {
         op.repeated_defer = repeated_registration_;
         body_.instance.has_deferred_actions = true;
         // Record acquisition can fail after operand effects but before the
@@ -9432,8 +9447,20 @@ class BodyExtraction {
         if (supplied_group() && expr.kind != Kind::continue_value) {
           const auto &outline = *body_.outline;
           const bool returns = expr.kind == Kind::return_value;
-          const auto &result = returns ? extraction_.bodies_.at(outline.supplier).instance.result
-                                       : outline.here->break_result;
+          const auto &supplier = extraction_.bodies_.at(outline.supplier);
+          const auto &result = returns ? supplier.instance.result : outline.here->break_result;
+          if (returns && !result.type && supplier.outline && supplier.outline->direct_scope()) {
+            expect(outline.here->completes_relay_exits, expr.at,
+                   "seed needs a represented direct-scope here transfer");
+            const auto type = expr.children.empty() ? Type{Type::void_type} : operand(expr, 0).type;
+            if (type == Type::never) return abrupt_place();
+            expect(type == Type::void_type || scalar_type(type), expr.at,
+                   "seed needs an independent scalar full-scope result");
+            body_.supplier_returns.push_back({&expr, type});
+            auto pending = value_return(type);
+            pending.here_exit = HereExit::return_supplier;
+            return pending;
+          }
           const bool borrowed = result.borrowed();
           const bool owning = result.owns_region() || result.owns_exception();
           expect(result.type &&
@@ -9742,7 +9769,10 @@ class BodyExtraction {
 
     void observe_replay_completion(const Expression &expr, const CheckedOperation &op, bool prepared_defer,
                                    OperandUse use) {
-      if (!replay_departures_) return;
+      if (!replay_departures_) {
+        if (direct_scope_body() && !prepared_defer) record_relay_completion(expr, op);
+        return;
+      }
       // Print has no language exit beyond preparing its scalar operand.
       if (op.builtin == BuiltinOperation::print) return;
       if (op.numeric_conversion) {
@@ -9806,7 +9836,7 @@ class BodyExtraction {
         }
         return;
       }
-      if (expr.kind == Kind::deferred && !supplied_group()) return;
+      if (expr.kind == Kind::deferred && !op.delayed_supplier_defer) return;
       // The selected descriptor and its operands are already prepared.
       // Its invocation contributes exits only at the receiver's drain.
       if (prepared_defer && prepared_deferred_here(op)) return;
@@ -10875,7 +10905,10 @@ class BodyExtraction {
       } else {
         expect(end.type == Type::void_type || end.type == Type::never,
                form_.at, "seed needs a declared result for a value tail");
-        if (end.type == Type::void_type && !body_.void_exit) body_.void_exit = form_.body.get();
+        if (end.type == Type::void_type && !body_.void_exit) {
+          if (!body_.result_groups.empty()) body_.void_fallthrough = reaching_guard();
+          else body_.void_exit = form_.body.get();
+        }
       }
     }
     static void publish_guarded_returns(CheckedInstance &instance, const std::vector<ValueReturn> &guarded_returns,
@@ -11708,9 +11741,13 @@ class BodyExtraction {
     return completed;
   }
 
-  CallCompletions::Completed collect_replay_edges(BodyDependencies &graph, size_t executable) {
+  CallCompletions::Completed collect_replay_edges(BodyDependencies &graph, size_t executable,
+                                                  const CompletedResults &results) {
     if (installed_handlers_.empty()) {
-      if (std::ranges::any_of(bodies_, [](const BoundBody &body) { return body.pending_bottom_exit; }))
+      if (std::ranges::any_of(bodies_, [&](const BoundBody &body) {
+            return body.pending_bottom_exit || (body.void_fallthrough && *body.void_fallthrough &&
+                completed_result(body, results).type != Type::void_type);
+          }))
         return complete_call_exits();
       return {};
     }
@@ -11906,9 +11943,10 @@ class BodyExtraction {
     return completions;
   }
 
-  std::pair<BodyDependencies, CallCompletions::Completed> freeze_dependencies(size_t executable) {
+  std::pair<BodyDependencies, CallCompletions::Completed> freeze_dependencies(size_t executable,
+                                                                            const CompletedResults &results) {
     BodyDependencies graph;
-    auto completions = collect_replay_edges(graph, executable);
+    auto completions = collect_replay_edges(graph, executable, results);
     for (const auto &body : bodies_) {
       auto incoming = body.incoming;
       for (const auto &[symbol, guard] : body.guarded_incoming)
@@ -12011,7 +12049,7 @@ class BodyExtraction {
       auto *patterns = std::get_if<Frame::PendingReturnBindings>(&binding);
       if (!patterns) return;
       const auto &body = extraction_.bodies_[id];
-      if (std::ranges::any_of(body.value_returns, [](const ValueReturn &returned) {
+      if (!body.result_groups.empty() || std::ranges::any_of(body.value_returns, [](const ValueReturn &returned) {
             return std::holds_alternative<ScopeResultUse>(returned.source);
           })) {
         pending_patterns_.emplace_back(id, std::move(*patterns));
@@ -12021,14 +12059,19 @@ class BodyExtraction {
       collect_patterns(id, std::move(*patterns));
     }
 
+    void collect_fresh(size_t id) {
+      if (id >= next_ && visited_ahead_.insert(id).second) collect(id);
+    }
+
     void complete_child(size_t parent, size_t id) {
       if (id <= parent) throw std::logic_error("full-scope result dependency is not a lexical child");
       const auto &body = extraction_.bodies_.at(id);
       if (results_.contains(body.instance.method)) return;
       // The driver can pull a fresh lexical child ahead of the first-visit
       // cursor. Result completion itself has no binding operation.
-      if (id >= next_ && visited_ahead_.insert(id).second) collect(id);
+      collect_fresh(id);
       if (results_.contains(body.instance.method)) return;
+      for (const auto group : body.result_groups) collect_fresh(group);
       for (const auto &returned : body.value_returns)
         if (const auto *scope = std::get_if<ScopeResultUse>(&returned.source)) complete_child(id, scope->child);
       results_.emplace(body.instance.method, extraction_.complete_scope_result(body, results_));
@@ -12165,18 +12208,21 @@ class BodyExtraction {
     std::vector<Type> values;
     const Location *last = nullptr;
     const auto *void_exit = body.void_exit;
-    for (const auto &returned : body.value_returns) {
-      auto type = returned_type(returned, results);
-      if (type == Type::never) continue;
+    const auto add_return = [&](const Expression &site, Type type) {
+      if (type == Type::never) return;
       if (type == Type::void_type) {
-        if (!void_exit) void_exit = returned.site;
-        continue;
+        if (!void_exit) void_exit = &site;
+        return;
       }
-      expect(scalar_type(type), returned.site->at, "seed needs an independent scalar full-scope result");
+      expect(scalar_type(type), site.at, "seed needs an independent scalar full-scope result");
       values.push_back(std::move(type));
-      last = &returned.site->at;
-    }
-    if (values.empty()) return {ResultContract{Type{Type::void_type}}, void_exit != nullptr};
+      last = &site.at;
+    };
+    for (const auto &returned : body.value_returns) add_return(*returned.site, returned_type(returned, results));
+    for (const auto group : body.result_groups)
+      for (const auto &returned : bodies_[group].supplier_returns) add_return(*returned.site, returned.type);
+    if (values.empty())
+      return {ResultContract{Type{Type::void_type}}, void_exit || body.void_fallthrough.has_value()};
     const auto common = values.size() == 1 ? std::optional{values.front()} : common_value_type(values);
     expect(common.has_value(), *last, "full-scope returns have no unique lossless common result");
     if (void_exit)
@@ -12285,6 +12331,14 @@ class BodyExtraction {
           validate_capture(site.at, plan);
       };
       if (!body.instance.result.type) body.instance.result = results.at(body.instance.method).contract;
+      if (body.void_fallthrough && body.instance.result.type != Type::void_type &&
+          completions.reached(*body.void_fallthrough))
+        implementation_gap(body.outline->source->body->at, "seed needs a value on every normal full-scope exit");
+      if (!body.supplier_returns.empty()) {
+        const auto &destination = completed_result(bodies_.at(body.outline->supplier), results);
+        for (const auto &returned : body.supplier_returns)
+          body.instance.operations.at(returned.site).operand_type = *destination.type;
+      }
       for (const auto id : body.ambient_calls) {
         auto &call = ambient_calls_.at(id);
         expect(!call.arms.empty(), call.site->at, "seed needs a reached installation for this ambient handler");
@@ -12350,7 +12404,7 @@ public:
     const auto emitted_plans = extraction.handlers_.size();
     const auto results = extraction.complete_results(executable, std::move(early_results));
     const auto cases = extraction.complete_case_returns(executable, results);
-    const auto [graph, completions] = extraction.freeze_dependencies(executable);
+    const auto [graph, completions] = extraction.freeze_dependencies(executable, results);
     const auto dependencies = graph.complete();
     auto program = std::move(declarations.declarations_);
     extraction.seal(program, executable, emitted_plans, results, cases, dependencies, graph.family_nodes, completions);
