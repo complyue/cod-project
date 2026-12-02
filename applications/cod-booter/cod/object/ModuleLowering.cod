@@ -4035,7 +4035,8 @@ func lower_group(nodes:const ExprNodes in N, names:const NameBindings in B, link
     if (is_raw_array_element(facts, at) ||
         facts[at].kind == null_literal() || facts[at].kind == source_sum_target() || facts[at].kind == independent_sum_bits() ||
         facts[at].kind == source_product_loan() || facts[at].kind == independent_product_bits() ||
-        facts[at].kind == generic_member_loan() || facts[at].kind == source_array_loan() || facts[at].kind == source_handle_loan()) {
+        facts[at].kind == generic_member_loan() || facts[at].kind == source_array_loan() || facts[at].kind == source_handle_loan() ||
+        facts[at].kind == erased_extent() || facts[at].kind == fitted_extent() || facts[at].kind == fit_residual()) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, inside);
         if (state.live) { emit(code, plan, copy_word(), slot(at), slot(inside)) };
         return
