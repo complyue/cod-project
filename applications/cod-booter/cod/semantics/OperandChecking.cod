@@ -181,7 +181,7 @@ using "./CaseSchemas.cod" {
         StoredArrayElementReference, AssertedArrayElement, BitsPlaceTransfer, BitsValueResult,
         IndexedAggregateLoan, IndexedAggregateDestination, LexicalSumReference, ConstructedProductReference, LexicalSumRebind,
         FreshSumInvocation, AggregateLoanInvocation, FreshSumArgument, BitsConstruction, BitsFieldInitializer,
-        DirectRegionAcquisition, RegionLocalAcquisition, RegionFactory, RegionFactoryCallee, RegionRootField,
+        DirectRegionAcquisition, RegionLocalAcquisition, RegionFactory, RegionFactoryCallee, RegionRootField, RegionalRootBorrow,
         RegionReferenceInitializer, RegionalArrayInitializer,
         ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
         StoredProductReference, StoredProductAlias, StoredRecordCaseReceiver, StoredExtentField, ProductMemberFormal,
@@ -1585,7 +1585,7 @@ func check_ref_readiness_assertion(nodes:const ExprNodes in N, names:const NameB
 
 func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
     facts:OperandFacts in F, views:const SuppliedViews in V, at:UInt64, used:UInt64, revision:UInt64,
-    source_only:bool, local:const LocalBindingSites in L) -> UInt8
+    source_only:bool, root_projection:UInt64, local:const LocalBindingSites in L) -> UInt8
     where {const owner N, const owner B, const owner E, owner F, const owner V, const owner L} {
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
@@ -1623,24 +1623,33 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
         if (readonly != 0:UInt8) { (facts[at].target_readonly <- readonly):void };
         return 0:UInt8
     };
-    if (local.mode == ReferenceLocal && type_name != no_node() &&
-        facts[initializer].kind == source_product_loan() && facts[initializer].selection == initializer &&
-        !uses_c_record_storage(facts, initializer) &&
-        region_holder_access(nodes, facts[initializer].owner) != NotRegionHolder) {
-        ref projection_type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
-        if (!describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, projection_type) ||
-            projection_type.kind != record_type() || projection_type.identity != facts[initializer].identity ||
-            projection_type.defining_module != facts[initializer].identity_module) return wrong_operand_type();
-        if (facts[initializer].reception != borrowed_ref() ||
-            facts[initializer].target_presence != present_target()) return unproved_nonnull_borrow();
-        if (required_owner != no_node() && required_owner != facts[initializer].owner)
-            return owner_conflict(nodes, facts[initializer].owner, required_owner);
-        if (readonly == 0:UInt8 && facts[initializer].target_readonly != 0:UInt8)
-            return expected_writable_place();
+    if (root_projection != no_node() && facts[initializer].kind == never_result()) {
         copy_fact(facts, at, initializer);
-        facts[at].target_readonly <- readonly;
         return 0:UInt8
     };
+    val projection <- if (root_projection == no_node()) { initializer } else { root_projection };
+    if (local.mode == ReferenceLocal && (root_projection != no_node() || type_name != no_node()) &&
+        facts[initializer].kind == source_product_loan() && facts[initializer].selection == projection &&
+        !uses_c_record_storage(facts, initializer) &&
+        region_holder_access(nodes, facts[initializer].owner) != NotRegionHolder) {
+        if (type_name != no_node()) {
+            ref projection_type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+            if (!describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, projection_type) ||
+                projection_type.kind != record_type() || projection_type.identity != facts[initializer].identity ||
+                projection_type.defining_module != facts[initializer].identity_module) return wrong_operand_type()
+        };
+        if (facts[initializer].reception != borrowed_ref() ||
+            facts[initializer].target_presence != present_target()) return unproved_nonnull_borrow();
+        if (projection >= at || facts[projection].owner != facts[initializer].owner) return unproved_owner();
+        if (required_owner != no_node() && required_owner != facts[initializer].owner)
+            return owner_conflict(nodes, facts[initializer].owner, required_owner);
+        if (type_name != no_node() && readonly == 0:UInt8 && facts[initializer].target_readonly != 0:UInt8)
+            return expected_writable_place();
+        copy_fact(facts, at, initializer);
+        if (readonly != 0:UInt8) { (facts[at].target_readonly <- readonly):void };
+        return 0:UInt8
+    };
+    if (root_projection != no_node()) return unproved_operand();
     if (pointer && type_name != no_node()) {
         if (type_name < views.size) {
             case views[type_name] of {
@@ -3417,6 +3426,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
                         declaration < cases.size && (case cases[declaration] of {
                             ConstructedProductReference { val owner_site <-, } -> owner_site == facts[operand].owner;
                             StoredProductAlias -> facts[formal].target_readonly != 0:UInt8;
+                            RegionalRootBorrow -> facts[formal].target_readonly != 0:UInt8;
                             _ -> false
                         });
                     val projection <- facts[formal].target_readonly != 0:UInt8 &&
@@ -10198,7 +10208,7 @@ func check_stored_array_element_reference(nodes:const ExprNodes in N, names:cons
         };
         if (!inspect_local_binding(nodes, revision, used, at, binding) || binding.initializer != input)
             return invalid_operand_tree();
-        return check_local(nodes, names, selected, facts, views, at, used, revision, source_only, binding)
+        return check_local(nodes, names, selected, facts, views, at, used, revision, source_only, no_node(), binding)
     };
     if (facts[input].kind == never_result()) { copy_fact(facts, at, input); return 0:UInt8 };
     if (facts[input].kind != source_product_loan() || !array_bounds_checked(facts, input) ||
@@ -12612,8 +12622,12 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
         return check_bound_assertion(nodes, links, facts, at, assertion.operand, source_only);
     };
     ref local = make LocalBindingSites { binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false; };
-    if (inspect_local_binding(nodes, revision, used, at, local) && local.mode != ExceptionLocal)
-        return check_local(nodes, names, selected, facts, views, at, used, revision, source_only, local);
+    if (inspect_local_binding(nodes, revision, used, at, local) && local.mode != ExceptionLocal) {
+        val root_projection <- if (at < cases.size) {
+            case cases[at] of { RegionalRootBorrow { val projection <-, } -> projection; _ -> no_node() }
+        } else { no_node() };
+        return check_local(nodes, names, selected, facts, views, at, used, revision, source_only, root_projection, local)
+    };
     ref field = make FieldSelectionSites { receiver <- no_node(); field <- no_node(); };
     if (inspect_field_selection(nodes, revision, used, at, field)) {
         val receiver <- field.receiver;

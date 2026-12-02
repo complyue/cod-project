@@ -46,7 +46,7 @@ using "./../syntax/ParserStorage.cod" ModuleSelectionMode { UseResource, Reexpor
 using "./../syntax/ParserStorage.cod" SelectionSyntax { SelectionReady };
 using "./../syntax/ParserStorage.cod" SequenceSyntax { ModuleSequence, BlockSequence, ArgumentSequence, ClauseSequence };
 using "./../syntax/ParserStorage.cod" GuardClauseSyntax { HandlerClause };
-using "./../syntax/ParserStorage.cod" DeferSyntax { DeferBody };
+using "./../syntax/ParserStorage.cod" DeferSyntax { DeferBody, DeferCall };
 using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal };
 using "./../syntax/ParserStorage.cod" InvocationSyntax { OrdinaryInvocation };
 using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCallablePromise, CProvider, CEntry };
@@ -124,7 +124,7 @@ using "./../semantics/NativeDeclarations.cod" {
     publish_interfaces, first_source_handle_callable, first_byte_function, finish_byte_function, first_array_slot_work,
     finish_array_slot_body, first_source_call_profile, readonly_indexed_byte_reader, prepared_formatting_method,
     publish_module_exports, publish_namespace_bindings, has_object_native_interface, stage_object_native_interfaces, prepare_object_native_calls, SuppliedViews, SuppliedView { NoSuppliedView, CheckedReadonlyReader },
-    prepared_native_scalars_only,
+    has_object_native_call, prepared_native_scalars_only,
 };
 using "./../semantics/NativeDeclarations.cod" SuppliedView { PreparedSourceLoanProcedure, CheckedSourceLoanProcedure,
     ScalarSymbolRead, ScalarSymbolInstallation };
@@ -1161,21 +1161,27 @@ func finish_graph_omitted_void(nodes:const ExprNodes in N, pending:const Omitted
 }
 
 func supported_startup_defer(nodes:const ExprNodes in N, names:const NameBindings in B,
-    facts:const OperandFacts in F, views:const SuppliedViews in V, action:UInt64, root:UInt64, revision:UInt64)
-    -> bool where {const owner N, const owner B, const owner F, const owner V} {
+    facts:const OperandFacts in F, sites:const CompletionSites in C, views:const SuppliedViews in V,
+    action:UInt64, root:UInt64, revision:UInt64)
+    -> bool where {const owner N, const owner B, const owner F, const owner C, const owner V} {
     ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
     ref tail = make UInt64 { no_node() };
     ref item = make SequenceEntry { previous <- no_node(); item <- no_node() };
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
-    if (names[action].scope != root || names[action].repeated_defer ||
-        inspect_defer(nodes, revision, root + 1:UInt64, action, deferred) != DeferBody ||
-        !block_tail(nodes, revision, root + 1:UInt64, deferred.operand, tail) ||
-        inspect_sequence_entry(nodes, revision, root + 1:UInt64, tail, item) != BlockSequence || item.previous != no_node())
-        return false;
-    val invocation <- item.item;
+    if (names[action].scope != root || names[action].repeated_defer) return false;
+    val shape <- inspect_defer(nodes, revision, root + 1:UInt64, action, deferred);
+    val invocation <- if (shape == DeferCall) { deferred.invocation } else {
+        if (shape != DeferBody || !block_tail(nodes, revision, root + 1:UInt64, deferred.operand, tail) ||
+            inspect_sequence_entry(nodes, revision, root + 1:UInt64, tail, item) != BlockSequence ||
+            item.previous != no_node()) return false;
+        item.item
+    };
     if (inspect_invocation(nodes, revision, root + 1:UInt64, invocation, call) != OrdinaryInvocation ||
         names[call.callee].kind != c_operation() || facts[invocation].kind != void_result() ||
         !prepared_native_scalars_only(views, invocation)) return false;
+    # Eager preparation saves independent scalar arguments before arming.
+    if (shape == DeferCall)
+        return sites[invocation].registration == action && has_object_native_call(views, invocation);
     val argument <- call.arguments;
     val value <- no_node();
     val bits <- false;
@@ -1208,7 +1214,7 @@ func startup_defer_problem(nodes:const ExprNodes in N, names:const NameBindings 
     val action <- sites[root].last_defer;
     for (unused in 0:UInt64 .. root) {
         if (action == no_node()) return no_node();
-        if (!supported_startup_defer(nodes, names, facts, views, action, root, revision)) return action;
+        if (!supported_startup_defer(nodes, names, facts, sites, views, action, root, revision)) return action;
         (action <- sites[action].previous_defer):void
     };
     return action

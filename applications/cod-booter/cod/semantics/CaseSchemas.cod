@@ -152,6 +152,7 @@ export data ConstructorCaseFact =
         formal_owner:bool, nullable:bool, readonly:bool, fixed:bool,
     } |
     StoredProductAlias { input:UInt64, formal:UInt64, } |
+    RegionalRootBorrow { projection:UInt64, } |
     StoredRecordCaseReceiver {
         subject:UInt64, owner_site:UInt64, target:DeclaredType, formal_owner:bool, readonly:bool,
     } |
@@ -1519,7 +1520,11 @@ func describe_received_product(facts:const ConstructorCaseFacts in F, site:UInt6
 
 func describe_inline_product(facts:const ConstructorCaseFacts in F, site:UInt64,
     type:DeclaredType in T) -> bool where {const owner F, owner T} {
-    case facts[site] of {
+    val origin <- case facts[site] of {
+        RegionalRootBorrow { val projection <-, } -> projection;
+        _ -> site
+    };
+    case facts[origin] of {
         StoredRecordCaseReceiver { val target <-, } -> {
             type.kind <- target.kind;
             type.defining_module <- target.defining_module;
@@ -2081,6 +2086,7 @@ func prepare_stored_reference_field(source:const SourceBytes in S, nodes:const E
     if (bound < receiver && (names[receiver].kind == formal_binding() || names[receiver].kind == local_binding())) {
         origin <- case facts[bound] of {
             StoredProductAlias { val formal <-, } -> formal;
+            RegionalRootBorrow { val projection <-, } -> projection;
             _ -> bound
         };
         if (origin > bound) return
@@ -2089,8 +2095,9 @@ func prepare_stored_reference_field(source:const SourceBytes in S, nodes:const E
     val owner_site <- no_node();
     val readonly <- false;
     val formal_owner <- false;
-    if (origin == no_node()) {
-        case facts[receiver] of {
+    if (origin == no_node() || (case facts[origin] of { RegionRootField -> true; _ -> false })) {
+        val selection_origin <- if (origin == no_node()) { receiver } else { origin };
+        case facts[selection_origin] of {
             ProductMemberRecordField { val target <-, val owner <- owner_site, val access <- readonly,
                 val formal <- formal_owner, } -> {
                 record.identity <- target.identity;
@@ -2274,7 +2281,12 @@ func prepared_readonly_product_actual(names:const NameBindings in B, facts:const
         return case facts[origin] of { InlineProductFormal -> true; _ -> false }
     };
     return names[input].kind == local_binding() &&
-        (case facts[origin] of { ConstructedProductReference -> true; StoredProductAlias -> true; _ -> false })
+        (case facts[origin] of {
+            ConstructedProductReference -> true;
+            StoredProductAlias -> true;
+            RegionalRootBorrow -> true;
+            _ -> false
+        })
 }
 
 func describe_indexed_product_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -3224,6 +3236,22 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
                 return true
             };
             _ -> {}
+        }
+    };
+    if (input < at && local.declaration_const && (shape == BareBinding || shape == TypedBinding)) {
+        val bound <- names[input].declaration;
+        val root_origin <- if (names[input].kind == local_binding() && bound < input) { bound } else { input };
+        val projection <- case facts[root_origin] of {
+            RegionRootField { val stored <-, val root_type <- value_type, }
+                | stored && root_type.kind == record_type() -> root_origin;
+            RegionalRootBorrow { val projection <-, } -> projection;
+            _ -> no_node()
+        };
+        if (projection != no_node()) {
+            # Keep the schema of the original selection. The initializer
+            # supplies the borrowed target at execution.
+            facts[at] <- make RegionalRootBorrow { projection <- projection };
+            return true
         }
     };
     if (input < at && local.declaration_const && shape == BareBinding) {

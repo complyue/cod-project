@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-12-02 — Retain regional instance managers and complete the linked publication workload
+
+<a id="k-booter-regional-instance-manager-20261202"></a>
+**K-BOOTER-REGIONAL-INSTANCE-MANAGER-20261202.** The checked closed product saves one required manager in a private slot-relative word before its written initializers. The original `VectorRootSelection` links at 1329. Initializer-side root rebinding preserves the first selection, and forwarding a runtime choice between two live instances gives 1329 or 2913. A writable instance can update its manager through a const owner. Readonly or unproved receiving uses retain earlier artifacts. [Owner root binding](design/RegionalOwnership.md#owner-root-binding-at-placement) · [Source](https://github.com/complyue/cod-project/commit/7004b3e63b351dc61b56f3e88983a83382e523a4)
+
+<a id="k-booter-formal-saved-extent-20261202"></a>
+**K-BOOTER-FORMAL-SAVED-EXTENT-20261202.** The checked regional actual of an owner formal supplies the same controller to reserve and initialize a non-bits `SavedExtent`. Reservation and initializer failures preserve the earlier publication and release the owner once. Native observers verify the exact stored span. [Fitted storage](design/ConstructionAndAcquisition.md#initialization-in-reused-storage) · [Source](https://github.com/complyue/cod-project/commit/a7c6b5aa4329aaee01dfed1425649f1cd92013fa)
+
+<a id="k-booter-retained-root-publication-20261202"></a>
+**K-BOOTER-RETAINED-ROOT-PUBLICATION-20261202.** A fixed local borrow retains the previously selected regional record when the writable root slot changes. The unchanged `VectorPublication` links in all five modes at 42, 73, 102, 103 and 1329. The native observer checks the old backing and failed publication. [Growth contract](design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload) · [Source](https://github.com/complyue/cod-project/commit/d6b3341b23e0a7126e6b3b3e24881d7fac30e556)
+
+<a id="k-booter-eager-dependency-defer-20261202"></a>
+**K-BOOTER-EAGER-DEPENDENCY-DEFER-20261202.** A contiguous retained dependency admits a fixed native scalar `defer` call. It evaluates operands in written order and saves their prepared values for shutdown. An abrupt operand leaves that action unregistered and preserves older reached actions. The linked invalid-native case reports the entry and cleanup sites and releases the original exception owner once. [Module shutdown](design/ModuleWorlds.md#module-dependency-cycles-and-initialization) · [Source](https://github.com/complyue/cod-project/commit/553e9dc89f5b900122d8592b8e826fd6768209cb)
+
+## 2026-12-02 — Check imported startup procedures and regional formal array offers
+
+<a id="k-booter-startup-imported-reader-20261202"></a>
+**K-BOOTER-STARTUP-IMPORTED-READER-20261202.** Declaration checking and C provider emission now consume the completed defining procedure for the documented imported startup Reader. The linked recovery runs the Reader's defer, releases the exception owner once, serves 8080 and enters the command. Normal startup serves 7070. The logging-only fallback reports the unsupplied read and preserves accepted artifacts. The scoped import profile retains the procedure kind and unchecked outcome. [Startup recovery](design/ModuleWorlds.md#module-dependency-cycles-and-initialization) · [Source](https://github.com/complyue/cod-project/commit/eb4b7c33377d5b7300120b686c35dba6c47d5d28)
+
+<a id="k-booter-formal-owner-array-erasure-20261202"></a>
+**K-BOOTER-FORMAL-OWNER-ARRAY-ERASURE-20261202.** A fixed private procedure can erase the contiguous backing of a named byte array that it constructed through a proved regional formal owner. The checked same-role offer input supports direct and forwarded calls. The linked geometry is 24 bytes at count eight and 16 bytes at count zero. Lexical actuals, a different owner role, insufficient access and unproved backing preserve accepted artifacts. [Whole-object erasure](design/RegionalOwnership.md#fitting-and-reusing-storage) · [Source](https://github.com/complyue/cod-project/commit/f6de26c495994ec9eab801c283db47e27d8d1dcb)
+
 ## 2026-12-02 — Supply fixed scalar startup symbols and retain nullable record views
 
 <a id="k-booter-fixed-startup-scalar-symbol-20261202"></a>
