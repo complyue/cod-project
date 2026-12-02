@@ -3920,7 +3920,7 @@ func lower_null_fields(code:NativeCommands in C, plan:NativePlan in P, destinati
 func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
     sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P,
-    state:LoweringState in R, at:UInt64, owner_site:UInt64, words:UInt64, first:UInt64) -> void
+    state:LoweringState in R, at:UInt64, owner_site:UInt64, words:UInt64, first:UInt64, root:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F,
         const owner S, owner C, owner P, owner R} {
     val controller <- region_controller(state, owner_site);
@@ -3950,6 +3950,16 @@ func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings
             finish_block(code, plan, state, ready);
             position(code, plan, state, ready)
         }
+    };
+    if (root != no_node()) {
+        if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, root);
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        val hidden <- new_slot(plan);
+        val displacement <- new_slot(plan);
+        command(code, plan, offset_address(), hidden, slot(at), words - 1:UInt64, 0:UInt64);
+        command(code, plan, region_locator(), displacement, controller, slot(root), hidden);
+        emit(code, plan, store_target(), hidden, displacement)
     };
     initialize_aggregate_fields(nodes, names, links, interfaces, facts, sites, code, plan, state,
         slot(at), no_node(), first, controller)
@@ -4856,9 +4866,9 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 };
                 return
             };
-            ConstructReferenceRecord { val owner_site <-, val words <-, val first <-, } -> {
+            ConstructReferenceRecord { val owner_site <-, val words <-, val first <-, val root <-, } -> {
                 lower_reference_record(nodes, names, links, interfaces, facts, sites, code, plan, state,
-                    at, owner_site, words, first);
+                    at, owner_site, words, first, root);
                 return
             };
             ProjectStoredExtent { val receiver <-, val owner_site <-, val offset <-, } -> {

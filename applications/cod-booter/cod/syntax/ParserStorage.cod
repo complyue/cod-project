@@ -3143,6 +3143,51 @@ export func adapted_owner_view(nodes:const ExprNodes in N, at:UInt64) -> bool wh
     }
 }
 
+export data OwnerRootViewSites {
+    owner_name:UInt64,
+    schema:UInt64,
+    actual_root:UInt64,
+    required_root:UInt64,
+}
+
+func read_single_root_rename(nodes:const ExprNodes in N, revision:UInt64, at:UInt64, sites:OwnerRootViewSites in S)
+    -> bool where {const owner N, owner S} {
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            OwnerRootRename { val previous <-, val actual <-, val required <-, } -> {
+                if ((case previous of { LinkTo -> true; _ -> false }) ||
+                    !published_syntax_id(nodes, revision, at, actual) ||
+                    !published_syntax_id(nodes, revision, at, required)) return false;
+                sites.actual_root <- actual.index;
+                sites.required_root <- required.index;
+                true
+            };
+            _ -> false
+        };
+        _ -> false
+    }
+}
+
+export func inspect_single_owner_root_view(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:OwnerRootViewSites in S) -> bool where {const owner N, owner S} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            OwnerRootView { val actual_owner <-, val schema <-, val renames <-, } -> {
+                if (!published_syntax_id(nodes, revision, at, actual_owner) ||
+                    !published_syntax_id(nodes, revision, at, schema) ||
+                    !published_syntax_id(nodes, revision, at, renames) ||
+                    !read_single_root_rename(nodes, revision, renames.index, sites)) return false;
+                sites.owner_name <- actual_owner.index;
+                sites.schema <- schema.index;
+                true
+            };
+            _ -> false
+        };
+        _ -> false
+    }
+}
+
 export func owner_constraint_syntax(nodes:const ExprNodes in N, at:UInt64) -> OwnerConstraintSyntax where {const owner N} {
     if (at >= nodes.size) return NotOwnerConstraint:OwnerConstraintSyntax;
     return case nodes[at:AstRow] of {

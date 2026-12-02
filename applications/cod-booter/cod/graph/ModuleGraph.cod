@@ -136,10 +136,10 @@ using "./../semantics/GenericTypes.cod" {
 };
 using "./../semantics/GenericLayouts.cod" {
     complete_generic_constructions, GenericConstructionRequests, GenericConstructionRequest,
-    GenericConstructionForm { NoConstruction, ByInitializer, ByConstructor },
+    GenericConstructionForm { NoConstruction, ByInitializer, ByConstructor, ByAdaptedInitializer },
 };
 using "./../semantics/NameResolution.cod" { closed_product_binding, closed_array_binding, lexical_owner, owned_region_binding };
-using "./../syntax/ParserStorage.cod" { ConstructionSites, inspect_construction,
+using "./../syntax/ParserStorage.cod" { ConstructionSites, inspect_construction, adapted_owner_view,
     ConstructionSyntax { PositionalConstruction, BracedConstruction } };
 using "./../semantics/DeclarationTypes.cod" {
     prepare_native_operand_types, publish_type_interfaces, DeclaredExpressionResult,
@@ -1748,6 +1748,9 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
                 requests[requested].form <- if (shape == PositionalConstruction) { ByConstructor } else { ByInitializer };
                 requests[requested].has_arguments <- construction.contents != no_node();
                 if (shape == BracedConstruction) {
+                    if (adapted_owner_view(nodes, construction.placement)) {
+                        (requests[requested].form <- ByAdaptedInitializer):void
+                    };
                     if (construction.queried_operand == no_node() && construction.placement < at &&
                         names[construction.placement].kind == owned_region_binding()) {
                         (requests[requested].owner_site <- names[construction.placement].declaration):void
@@ -1916,7 +1919,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     ref member_products = make Products(member_capacity, make Product {
         module <- 0:UInt64; declaration <- no_node(); arguments <- no_node(); arity <- 0:UInt64;
         complete <- false; bits <- true; constructor <- no_node(); first_field <- no_node(); field_count <- 0:UInt64;
-        object_words <- 0:UInt64; root_schema <- no_node()
+        object_words <- 0:UInt64; root_schema <- no_node(); root_field <- no_node()
     });
     ref array_members = make ArrayMembers(member_capacity, make ArrayMember {
         module <- 0:UInt64; declaration <- no_node(); arguments <- no_node(); arity <- 0:UInt64; complete <- false;
