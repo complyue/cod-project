@@ -249,7 +249,7 @@ export data NameWorkSlot {
 export array NameWork[UInt64]:NameWorkSlot;
 
 # Low three bits hold the raw operand use. Bits 3 and 4 record construction
-# and repetition independently.
+# and repetition. Bit 5 records whether a local selection can be rebound.
 export func raw_element_assertion(work:const NameWork in W, at:UInt64)
     -> bool where {const owner W} {
     return work[at].array_use % 8:UInt64 == 3:UInt64
@@ -265,6 +265,11 @@ export func permits_raw_array(work:const NameWork in W, at:UInt64)
     -> bool where {const owner W} {
     val use <- work[at].array_use % 8:UInt64;
     return use == 1:UInt64 || use == 2:UInt64
+}
+
+export func rebinds_local_selection(work:const NameWork in W, at:UInt64)
+    -> bool where {const owner W} {
+    return (work[at].array_use / 32:UInt64) % 2:UInt64 != 0:UInt64
 }
 
 func with_raw_operand_use(flags:UInt64, code:UInt64) -> UInt64 {
@@ -2718,6 +2723,10 @@ func resolve_assignment(source:const SourceBytes in S, nodes:const ExprNodes in 
             return
         };
         if (name == assignment.destination && bindings[name].kind == local_binding()) {
+            val declaration <- bindings[name].declaration;
+            if (!rebinds_local_selection(work, declaration)) {
+                (work[declaration].array_use <- work[declaration].array_use + 32:UInt64):void
+            };
             ref local = make LocalBindingSites {
                 binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
             };

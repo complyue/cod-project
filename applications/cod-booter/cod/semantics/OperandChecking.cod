@@ -160,7 +160,7 @@ using "./../graph/ModuleExportStorage.cod" {
 };
 using "./../graph/ModuleExports.cod" addition_family_shape;
 using "./NameResolution.cod" addition_name;
-using "./NameResolution.cod" { raw_array_fill, raw_element_assertion, permits_raw_element, permits_raw_array };
+using "./NameResolution.cod" { raw_array_fill, raw_element_assertion, permits_raw_element, permits_raw_array, rebinds_local_selection };
 using "./../syntax/ParserStorage.cod" { ReadinessAssertionSites, inspect_ref_readiness_assertion };
 using "./../syntax/ParserStorage.cod" ExprPayload { PrecedingAddition };
 using "./../syntax/ParserStorage.cod" { completion_syntax, CompletionSyntax { ReturnCompletion, ContinueCompletion } };
@@ -2328,10 +2328,10 @@ func check_caught_field(nodes:const ExprNodes in N, names:const NameBindings in 
     }
 }
 
-func check_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings in B,
+func check_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     facts:OperandFacts in F, cases:const ConstructorCaseFacts in C, at:UInt64, used:UInt64, revision:UInt64,
     erased:const AssertionSites in A) -> UInt8
-    where {const owner N, const owner B, owner F, const owner C, const owner A} {
+    where {const owner N, const owner B, const owner L, owner F, const owner C, const owner A} {
     ref annotation = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
     };
@@ -2347,6 +2347,9 @@ func check_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings i
     val actual_owner <- facts[operand].owner;
     if (owner_site != actual_owner) return owner_conflict(nodes, actual_owner, owner_site);
     if (region_holder_access(nodes, owner_site) == NotRegionHolder) return unproved_owner();
+    val base <- ungrouped(nodes, revision, used, operand);
+    if (base < at && names[base].kind == local_binding() && names[base].declaration < at &&
+        rebinds_local_selection(links, names[base].declaration)) return unsupported_product_layout();
     val field <- facts[operand].selection;
     val absent <- facts[operand].target_presence == absent_target();
     if (!absent && (facts[operand].kind != source_product_loan() || facts[operand].identity_module != 0:UInt64 ||
@@ -12020,7 +12023,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     if (names[at].scope == no_node()) return 0:UInt8;
     ref erased = make AssertionSites { operand <- no_node(); annotation <- no_node() };
     if (inspect_bounded_erasure(nodes, revision, used, at, erased))
-        return check_extent_erasure(nodes, names, facts, cases, at, used, revision, erased);
+        return check_extent_erasure(nodes, names, links, facts, cases, at, used, revision, erased);
     ref init = make ReservationInitializerSites { destination <- no_node(); arguments <- no_node() };
     if (inspect_reservation_initializer(nodes, revision, used, at, init))
         return check_fitted_initializer(nodes, names, facts, at, used, revision, init);
