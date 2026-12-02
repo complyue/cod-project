@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-02 — Grow checked lexical spans and initialize fitted regional arrays
+
+<a id="k-booter-linux-lexical-span-growth-20261202"></a>
+**K-BOOTER-LINUX-LEXICAL-SPAN-GROWTH-20261202.** The seed and booter object route use an out-of-span activation anchor for the checked Linux scalar-array path. The unchanged `NestedOwnerAllocation` retains the exact prepared element through the nested allocating call. A forced base move returns 103 and a refused growth returns 48 with the initial prefix and capacity intact. Each path selects the index once, completes its deferred read, and releases once. The mixed String control retains its independent stable backing and releases both after cleanup. Multiple-call and alias controls stay byte-identical on the stable route, and the stack-only control acquires no span. A reentrant native observer verifies that two simultaneously live activations keep distinct anchors and each drains and releases once. Span caching and broader host and carrier support remain separate. [D-28 contract](design/RegionalAndLexicalStorageRefactor.md#selected-addresses-across-allocation) · [Source](https://github.com/complyue/cod-project/commit/a96a2b560c00da6dba25d11791519e9d051db03e)
+
+<a id="k-seed-written-fitted-field-20261202"></a>
+**K-SEED-WRITTEN-FITTED-FIELD-20261202.** The combined seed translates a selected regional field's written `: raw ptr void in O` erasure and reads the typed fit's captured `.size` before initialization. `FitFieldBounds` fits 24 bytes within the 32-byte field, initializes there with no second reservation, and returns 42. The requested 40 bytes miss without modifying the field or its neighbors and return 73. Readonly, null, raw fill, wrong owner, unshaped size and prior-artifact controls also pass. The seed shares array layout and initialization across fresh, fitted and lexical-span placement. Checked booter fit remains a separate delivery. [Fit contract](design/ConstructionAndAcquisition.md#initialization-in-reused-storage) · [Source](https://github.com/complyue/cod-project/commit/d0d43f1154a649b97b7070ff8d8ae3a4d707855b)
+
+The private operand row stores independent enum and predicate assertions and the typed integer conversion in one word. The linked assertion controls produce identical artifacts and runtime outcomes. Both booter generations check the complete compiler source, emit identical C providers, and reproduce self-object `c521b1360b0e24c7e18639edd26bd359279215c0cf9927343e86f6c86d77ce2a`. Dense declaration, provider and object peaks are 72,672, 73,356 and 96,136 KiB within the existing budgets. The raw StringTable, fixed cleanup results and prior artifact checks pass in both generations.
+
 ## 2026-12-02 — Store raw StringTable entries and seal settled void results
 
 <a id="k-booter-raw-string-table-20261202"></a>
