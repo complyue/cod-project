@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-01 — Infer full-scope results from ordinary here returns
+
+<a id="k-seed-scope-here-return-20261201"></a>
+**K-SEED-SCOPE-HERE-RETURN-20261201.** [The seed](https://github.com/complyue/cod-project/commit/6b073b87be29ee2e947b645eb20f0ae23fc9abec) admits ordinary here literals supplied by directly entered full scopes. An independent scalar or void outward return contributes to that supplier's result. The extraction driver visits each contributing group once. Result completion joins the frozen operands with the supplier's own returns, and application uses the sealed result at the transfer site. [D-24 result join](design/CallableResultInference.md#unique-least-common-results) · [D-18 return destination](design/CallableStorageAndHereAccess.md#single-brace-bodies-for-a-here-callable)
+
+Linked probes cover repeated scope entries, bare and scalar outward returns, and receiver cleanup followed by the supplier's drain. A `UInt64` group return widens a `UInt32` scope return even on the path that invokes no callback. A receiver that must take the outward return leaves no reachable void fallthrough. A possible skipped callback with a void suffix requires a value, and a closed supplier still rejects. Both rejections preserve previous artifacts. The specialized seed translates the unchanged booter to byte-identical LLVM IR and C provider files. The booter's wider result-join and callback-only result cases remain outside its checked operand profile.
+
 ## 2026-12-01 — Register eager defers in the live supplier activation
 
 <a id="k-booter-supplier-eager-defer-20261201"></a>
