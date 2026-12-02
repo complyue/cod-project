@@ -9155,7 +9155,8 @@ func check_explicit_discard(nodes:const ExprNodes in N, facts:OperandFacts in F,
         return 0:UInt8
     };
     if (facts[operand].reception == nullable_ptr() &&
-        (facts[operand].kind == source_product_loan() || facts[operand].kind == source_sum_target())) {
+        (facts[operand].kind == source_product_loan() || facts[operand].kind == source_sum_target() ||
+         facts[operand].kind == erased_extent())) {
         only_void(facts, at);
         return 0:UInt8
     };
