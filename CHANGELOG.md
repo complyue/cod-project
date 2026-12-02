@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-02 — Carry nullable scalar results through deferred cleanup
+
+<a id="k-booter-nullable-returning-20261202"></a>
+**K-BOOTER-NULLABLE-RETURNING-20261202.** [The booter](https://github.com/complyue/cod-project/commit/dcd939bf7546402106b5e968f647ec85a86dd3c3) admits fixed local nullable scalar results under an input owner. Explicit procedure returns and supported function tails preserve the selected address and readiness. A null word is delivered even through a grouped or braced tail. Deferred `ptr` patterns bind the selected address or typed null in their own slot, and an owner-only pattern can match a prepared null. [D-17 return state](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+Linked `UInt64` and `bool` controls agree with the seed on a present selection, typed null and abrupt body exit. Rebinding the matched pointer leaves the retained result intact. A nested finalizer observes a replacement null while its earlier binding keeps its original selection. Discarding a call statement performs no target read. Invalid result bits, a wrong owner, access strengthening, and a `ref` initialization without a non-null proof reject with prior artifacts intact. A renamed import still reaches the located interface limit.
+
+Both booter generations check the full source, reproduce the seed's C provider pair and emit the same self-object with SHA-256 `2b54ecd4d925296839d40d8083c3344c286439988211d4dfea9f377f5c8e87c2`. The three-run dense declaration, provider and object peaks on x86-64 Linux are 71,388, 72,364 and 95,236 KiB. The Lexer and damaged dense checks also meet their existing budgets.
+
 ## 2026-12-02 — Observe prepared loans in deferred cleanup
 
 <a id="k-booter-borrowed-returning-20261202"></a>
