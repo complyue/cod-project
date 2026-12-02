@@ -4,6 +4,8 @@ Design revision: 150 · Recorded: 2026-12-02 · Status: design draft with scoped
 
 ## Design authority
 
+The [vector scope clarification](../CHANGELOG.md#h-vector-and-specialization-scope-20261202) aligns the example schema name with `CollectionStore`. The r150 semantic scope and acceptance are **continued**.
+
 R150 binds the selected manager to the [placed instance](#owner-root-binding-at-placement), including lexical placement through `here`. P-815 supersedes r149’s live-slot proposal. P-806/P-807 and P-812 continue for the same actual owner, multiple managers and structural matching. [User decision](../CHANGELOG.md#h-instance-root-binding-20261202)
 
 R149 opens the [owner root alias view](#proposed-owner-root-alias-view) for discussion. P-806/P-807 and P-812 are **continued** for multiple same-owner managers and structural placement. The spelling and preservation of the chosen root through later uses are pending human review. [Design direction](../CHANGELOG.md#h-collection-design-direction-20261201)
@@ -462,9 +464,9 @@ Acceptance for the region-specific binder must use a root-policy method that all
 
 ### Structural roots on general owners
 
-A structural schema in `owner O:VectorStore` qualifies either a structural region with matching roots or a full lexical scope that directly declares matching bindings. The schema selects by name, binding mode, required access and type, including established nominal conformance. For `ref reuser:Reuse` the target must have the same actual owner as the container. A concrete manager may satisfy the declared `Reuse` interface. A nominal opaque region supplies no structural evidence. The existing `where {region r:VectorStore}` continues to admit structural regions only.
+A structural schema in `owner O:CollectionStore` qualifies either a structural region with matching roots or a full lexical scope that directly declares matching bindings. The schema selects by name, binding mode, required access and type, including established nominal conformance. For `ref reuser:Reuse` the target must have the same actual owner as the container. A concrete manager may satisfy the declared `Reuse` interface. A nominal opaque region supplies no structural evidence. The existing `where {region r:CollectionStore}` continues to admit structural regions only.
 
-A [family head](DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head) can bind the placement owner by this rule. A callable can name the same requirement in `where {owner O:VectorStore}` for an input in `O`. For an operation on an instance with that requirement, `O.reuser` uses the root binding established for the instance. The ordinary owner and target access checks still apply, including allocation restrictions through a const owner.
+A [family head](DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head) can bind the placement owner by this rule. A callable can name the same requirement in `where {owner O:CollectionStore}` for an input in `O`. For an operation on an instance with that requirement, `O.reuser` uses the root binding established for the instance. The ordinary owner and target access checks still apply, including allocation restrictions through a const owner.
 
 For example, let a full scope directly declare `ref reuser:Reuse` selecting its own manager, then place a vector there. Ordinary grouping preserves that placement owner. Placing another vector in a fresh inner full scope requires that inner owner to qualify independently. Merely seeing the outer name or declaring a local ref to the outer manager supplies no such evidence. An inner caller operating on the already placed outer vector uses the manager selected for that vector at construction.
 

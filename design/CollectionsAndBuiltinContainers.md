@@ -1,8 +1,10 @@
 # Collections and builtin containers
 
-Design revision 30 · 2026-12-02 · Source design draft
+Design revision 31 · 2026-12-02 · Source design draft
 
 ## Design authority
+
+R31 distinguishes the [telemetry candidate](#candidate-for-type-family-specialization) from the established vector workload. P-814’s necessity review and the existing D-30 contracts are **continued**. [User direction](../CHANGELOG.md#h-vector-and-specialization-scope-20261202)
 
 R30 requires the [next focused design review](#workloads-for-the-collection-design) to establish the necessity and business value of each proposed abstraction. P-814 continues for workload-led design. The existing D-17 aggregate remains separately qualified. [Human direction](../CHANGELOG.md#h-collection-necessity-20261202)
 
@@ -85,6 +87,14 @@ Apply this explicitly to cleanup failures. The [existing exception aggregate](Ex
 For each interface, write the smallest signatures that serve its consumer and identify which concrete collections supply them. Specify element and index domains, mutation and observation, order, owner and access of a returned item, and what survives failure or early exit where those affect the example. Keep explicit the distinction between a language builtin, a bundled CoD collection and an application or other library provider. Use element-mode specialization or a structural owner requirement where two callers actually need different behavior. For example, an ordinary fixed-size read-only column has no reason to require a reuse manager.
 
 After the family-head PR merges, develop these workloads in focused design PRs. Start with the shared fulfillment catalog so that the sequence, set and map answer different questions about the very same records. Assess the proposed observation/removal and logical-series operations against their own consumers. Record each remaining interface or builtin and its outstanding consumer or operation here as the design progresses.
+
+### Candidate for type family specialization
+
+A metrics exporter gives a concrete use for different element operations. In OpenTelemetry a histogram data point includes both `bucket_counts` (repeated unsigned counts) and `exemplars` (repeated messages). The C++ Protobuf API for a repeated number takes its value on append. For a repeated message it can create a new element and return a mutable pointer for the caller to populate. No null element is required by either operation. [OpenTelemetry histogram schema](https://github.com/open-telemetry/opentelemetry-proto/blob/9bff3f876f1eac8ea1171789acb50032260f6a49/opentelemetry/proto/metrics/v1/metrics.proto#L483-L505) · [Repeated numeric fields](https://protobuf.dev/reference/cpp/cpp-generated/#repeatednumeric) · [Repeated message fields](https://protobuf.dev/reference/cpp/cpp-generated/#repeatedmessage)
+
+A CoD codec could model the first operation with value slots and the second with required references to report-owned entries. A repeated-field family could share length and ordering while giving the two groups distinct construction APIs. This is a candidate library design. Protobuf itself uses distinct C++ container types. The focused review should compare an ordinary count sequence plus an exemplar builder against a single family and identify a caller that benefits from the common family identity. Encoding a nested message alone does not require a CoD reference element.
+
+The fulfillment catalog demonstrates ordered occurrences, membership and tallying. The plotting workload demonstrates reading a contiguous column and a strided view through `series`. Both already have useful interfaces without selecting field layouts by element mode. The nullable measurement column in the language discussion is a syntax illustration. The planned growable vector exercises [backing growth and Reuse](ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload); none of these example API shapes is a prerequisite for delivering it.
 
 ## Bootstrap linked deque
 

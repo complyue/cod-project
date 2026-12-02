@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Keep specialization research separate from vector delivery
+
+<a id="h-vector-and-specialization-scope-20261202"></a>
+**H-VECTOR-AND-SPECIALIZATION-SCOPE-20261202.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the user asked for a business use of type family specialization and directed “`vector` 既定实现计划不要被语言特性推演给安上什么不合理的用例写法”. [D-07 r251](design/DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head) and [D-30 r31](design/CollectionsAndBuiltinContainers.md#candidate-for-type-family-specialization) use telemetry repeated fields as a candidate and distinguish the externally evidenced operations from a possible CoD API. [Reuse plan r6](design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload) restores the r3 workload’s root names and preserves the r5 instance binding. P-806–P-808 and P-811–P-815 are **continued** from the [previous draft](https://github.com/complyue/cod-project/blob/3ddf77c75b015529594d311cd6b64ed0fb226d8d/design/ReuseImplementationPlan.md). Specialization of the shipping vector, a nullable layout and a telemetry implementation are outside this workload. Registry r1457.
+
 ## 2026-12-02 — Instance root bindings and necessity of collection interfaces
 
 <a id="h-instance-root-binding-20261202"></a>

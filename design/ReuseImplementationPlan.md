@@ -1,12 +1,14 @@
 # Reuse implementation and practical validation plan
 
-Plan revision: 5 · Recorded: 2026-12-02 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
+Plan revision: 6 · Recorded: 2026-12-02 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
 
 ## Design authority
 
+Revision 6 keeps the r3 growable-vector workload and the r5 instance-bound manager. P-806–P-808/P-815 are **continued**. The [family research](CollectionsAndBuiltinContainers.md#candidate-for-type-family-specialization) supplies no additional vector delivery requirement. [Scope clarification](../CHANGELOG.md#h-vector-and-specialization-scope-20261202)
+
 Revision 5 includes the [instance root binding](RegionalOwnership.md#owner-root-binding-at-placement) in P-808’s functional workload. P-806/P-807 continue for same-owner management. [User decision](../CHANGELOG.md#h-instance-root-binding-20261202)
 
-Revision 4 aligns the example root name with the [proposed vector family head](DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head). P-806–P-808 and the r3 functional workload are **continued**. [Scope and evidence](../CHANGELOG.md#h-container-family-heads-20261201)
+Revision 4 aligns the example root name with the [r247 example family head](https://github.com/complyue/cod-project/blob/91c304a3c4d618f2b8e31d5bf7eba3d99397092e/design/DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head). P-806–P-808 and the r3 functional workload are **continued**. [Scope and evidence](../CHANGELOG.md#h-container-family-heads-20261201)
 
 Revision 3 adopts the [project user’s functional acceptance criterion](../CHANGELOG.md#h-reuse-functional-acceptance-20261201). The [r2 vector handoff](../CHANGELOG.md#h-reuse-vector-handoff-20261201) and the r1 ownership, extent bounds, initialization and multiple-root requirements continue. The linked workload must demonstrate actual reuse. Maintainability and the ability to tune a concrete manager for a real workload guide the implementation choice.
 
@@ -41,12 +43,12 @@ The following root schema illustrates the composition requirement; it does not d
 ```cod
 region WorkingSet {
     ref nodes:Reuse,
-    ref reuser:Reuse,
+    ref buffers:Reuse,
     ref other_buffers:Reuse,
 }
 ```
 
-The acceptance workload uses a fixed-slot strategy through `nodes` and two independent variable-size instances through `reuser` and `other_buffers`. The vector’s placement requirement selects `reuser`. All manager objects, persistent metadata and managed extents have the region as their actual owner. A scope-owned manager follows the corresponding same-owner rule with its lexical owner.
+The acceptance workload uses a fixed-slot strategy through `nodes` and two independent variable-size instances through `buffers` and `other_buffers`. A client can adapt `buffers` to a required root named `reuser` at placement. All manager objects, persistent metadata and managed extents have the region as their actual owner. A scope-owned manager follows the corresponding same-owner rule with its lexical owner.
 
 - Include control blocks, free-list heads, bitmaps, extent descriptions, auxiliary indexes, persistent counters and metadata allocated during growth. Separate descriptors are allowed when they remain in the same owner. Ordinary temporary execution values retain their existing lexical rules.
 - Bind the actual manager to each container at construction. Grow an existing instance after rebinding the root and a new instance constructed afterward through the same helper. The first uses the original manager and the second uses the newly selected one. Include distinct managers of the same implementation in one owner.

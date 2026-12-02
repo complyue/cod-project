@@ -1,12 +1,14 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 250
+Discussion revision: 251
 
 Recorded: 2026-12-02
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+R251 distinguishes family syntax examples from the approved vector workload. P-811–P-815 are **continued**. The [collection candidate](CollectionsAndBuiltinContainers.md#candidate-for-type-family-specialization) identifies a real difference in element operations and the simpler design to compare. [Scope clarification](../CHANGELOG.md#h-vector-and-specialization-scope-20261202)
 
 R250 aligns family placement with the [instance root binding](RegionalOwnership.md#owner-root-binding-at-placement). P-811/P-813 continue for family identity and fields. [User decision](../CHANGELOG.md#h-instance-root-binding-20261202)
 
@@ -486,32 +488,27 @@ In a named array declaration with one bracket group, the group declares the inde
 
 #### Element modes and placement in a family head
 
-A family can declare the element modes it accepts alongside a structural requirement on the owner of each instance.
+A family declares which element modes it admits. Consider the following *candidate* for repeated fields in a telemetry report. A bucket count is appended by value. For an exemplar the report builder can return a writable reference to the new entry so the caller can fill its measurement and trace information. The [collection design](CollectionsAndBuiltinContainers.md#candidate-for-type-family-specialization) compares this option with two dedicated collections. The names below illustrate CoD syntax.
 
 ```cod
-region VectorStore { ref reuser:Reuse, }
-
-array VectorCells[(val | ref) E][UInt64]:E
-data vector[(val | ref) E, owner O:VectorStore] {
+array FieldSlots[(val | ref) E][UInt64]:E
+data ReportField[(val | ref) E] {
     size:UInt64,
-    ptr cells:VectorCells[E],
+    ptr slots:FieldSlots[E],
 }
+
+data HistogramFields {
+    ptr counts:ReportField[UInt64],
+    ptr examples:ReportField[ref Exemplar],
+}
+data Bad { ptr examples:ReportField[ptr Exemplar], }   # Rejected at the application
 ```
 
-In this head, `E` carries a mode and an underlying type. `vector[Point]` abbreviates `vector[val Point]`. `vector[ref Point]` is a distinct member of the same family. `vector[ptr Point]` falls outside the declared modes, even if a particular pointer currently selects a point. Forwarding `E` to `VectorCells[E]` preserves both parts. An ordinary parameter such as `T` in `Link[T]` still takes only a type. Its declaration determines the mode of each field.
+`ReportField[UInt64]` abbreviates `ReportField[val UInt64]`. For a given underlying type the value and required-reference modes select distinct member types. Forwarding `E` into `FieldSlots[E]` preserves its mode. An ordinary parameter such as `T` in `Link[T]` still takes only a type. With this two-mode head, naming `ReportField[ptr Exemplar]` fails before constructor or method lookup. The outer `ptr examples` is a field binding with its own nullability. A rename or synonym preserves the admitted modes. The mode constraint concerns the immediate element; fields inside its type follow their own declarations.
 
-The full head lists **all** admitted element modes. A family author may omit `ptr`. Every type application checks that list, including in a field or signature before any constructor or method lookup. For the two-mode family above:
+A value slot receives its element under ordinary transfer rules. A required-reference slot binds an initialized target in the containing owner. Relocating the backing preserves that selected target, and retiring the backing alone never surrenders the pointee. Spare capacity contributes no logical elements. A positive-length ordinary array of required references still requires a valid fill.
 
-```cod
-data Work { ptr points:vector[ref Point], }   # Valid field type
-data Bad  { ptr points:vector[ptr Point], }   # Rejected at vector[ptr Point]
-```
-
-In the valid declaration, the outer `ptr points` may be null. The rejected mode is the one inside the second type application. A type synonym or renamed import preserves the family's admitted modes. A specialization must stay within the full head.
-
-The vector takes one written argument. `owner O:VectorStore` constrains the **placement of the container**, including an empty vector or one placed inline in another object. Forming or naming the member type needs no instance. Two placements in different qualifying owners have the same member identity. Each instance binds its owner’s selected manager at construction. All later reuse through that instance uses the established [root binding](RegionalOwnership.md#owner-root-binding-at-placement).
-
-For a value element, inserting a finite-bits point from another owner transfers its value into the vector. Later changes to the source point leave the stored value intact. For a reference element, the slot binds an initialized target in the vector’s owner. Mutating that target is observable through the vector, and growth preserves the selected target. Retiring the old array of reference slots alone never surrenders their pointees. The mode constraint concerns the immediate element. A field inside its underlying type follows that field’s own declaration. Spare capacity contributes no logical elements. A positive-length ordinary array of required references still needs valid targets for its fill.
+An author whose collection needs a root can bind its placement owner alongside its type parameter, as in `data WorkList[T, owner O:CollectionStore] { size:UInt64, }`. The placement requirement applies to an instance, including an empty or inline instance. The family takes one written type argument and its member identity is independent of the actual owner. Subsequent reuse uses the instance’s [root binding](RegionalOwnership.md#owner-root-binding-at-placement). Element-mode selection and a structural placement requirement can be used independently or in the same head.
 
 <a id="specializing-the-operations-of-a-type-family"></a>
 
@@ -519,7 +516,7 @@ For a value element, inserting a finite-bits point from another owner transfers 
 
 A *type family specialization* describes the members selected by a narrower argument pattern. The defining module may use narrower `data` heads to give disjoint groups their own stored fields, constructors and methods. An abstract `type` family retains its interface role. Use *member type* for a particular type and *type application* for an expression such as `vector[E]` in a generic method. [Shared vocabulary](../docs/CoDGlossary.md#types-and-families)
 
-A measurement table has a logical row for each sample time. One column must have a reading at every row. Another may start with all readings missing and accept late arrivals. A library can express both contracts in the same family. In this illustration `ReadingCells` stores contiguous entries and `ReadingPages` represents a page directory.
+As a syntax illustration, a measurement table has a logical row for each sample time. One column must have a reading at every row. Another may start with all readings missing and accept late arrivals. A library can express both contracts in the same family. In this illustration `ReadingCells` stores contiguous entries and `ReadingPages` represents a page directory.
 
 ```cod
 data ReadingColumn[(val | ref | ptr) E] { size:UInt64, }
@@ -527,11 +524,11 @@ data ReadingColumn[(val | ref) E] { ptr cells:ReadingCells[E], }
 data ReadingColumn[ptr E] { ptr pages:ReadingPages[E], }
 ```
 
-All three members can share `len()`. The nullable member's length constructor can establish three missing readings and populate the middle one on arrival, even if its measured value is zero. The observation is then missing, present zero, missing, with length three. A constructor for three required references would need live targets. Each constructor initializes its member's fields. The library can choose another representation in its own design. A caller depends on the published field and operation contracts.
+All three members can share `len()`. The nullable member's length constructor can establish three missing readings and populate the middle one on arrival, even if its measured value is zero. The observation is then missing, present zero, missing, with length three. A constructor for three required references would need live targets. Each constructor initializes its member's fields. Choosing paged storage would need separate evidence about the actual workload. A missing reading can also be encoded as a value. A caller depends on the published field and operation contracts.
 
 Check narrower heads for overlap at declaration. For example, `(val | ref) E` and `(ref | ptr) E` both claim `ReadingColumn[ref Reading]` and reject together. The full head contributes common declarations to every member. The defining family determines the stored fields across imports and aliases. Any future property that selects fields must have a stable answer for the member across callers.
 
-Member selection determines the available constructors and methods. Ordinary call overload resolution then uses the written arguments in the selected view. If only the nullable group declares a length-only constructor, `make ReadingColumn[ref Reading](3)` fails at constructor lookup for a valid member. In the earlier two-mode container, even naming `vector[ptr Point]` fails at type formation. [Collection design workloads](CollectionsAndBuiltinContainers.md#workloads-for-the-collection-design)
+Member selection determines the available constructors and methods. Ordinary call overload resolution then uses the written arguments in the selected view. If only the nullable group declares a length-only constructor, `make ReadingColumn[ref Reading](3)` fails at constructor lookup for a valid member. In the earlier two-mode field family, even naming `ReportField[ptr Exemplar]` fails at type formation. [Collection design workloads](CollectionsAndBuiltinContainers.md#workloads-for-the-collection-design)
 
 #### Typed enums
 
