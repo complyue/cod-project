@@ -804,13 +804,21 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
     ref child = make UInt64 { no_node() };
     if (block_tail(nodes, revision, used, at, child)) {
         inherit_context(sites, at, child, guard, incoming, replacing);
-        if (child != no_node() && sites[at].destination != no_node()) {
+        if (child != no_node()) {
+            val tracks_drain <- staged && prefixes[at].owning_drain;
             if (is_scope_block(nodes, at)) {
-                (sites[child].destination <- no_node()):void
-            } else {
-                if (staged) { (prefixes[at].first <- child):void };
-                if (sites[child].event != skipped_operand()) {
+                # Each entry starts with an empty registration prefix. The
+                # scope site is its forward sentinel, just like a callable.
+                sites[child].destination <- if (tracks_drain) { at } else { no_node() };
+                if (tracks_drain && sites[child].event != skipped_operand()) {
                     (sites[child].event <- tracked_block_sequence()):void
+                }
+            } else {
+                if (sites[at].destination != no_node()) {
+                    if (staged) { (prefixes[at].first <- child):void };
+                    if (sites[child].event != skipped_operand()) {
+                        (sites[child].event <- tracked_block_sequence()):void
+                    }
                 }
             }
         };
@@ -921,6 +929,11 @@ func collecting_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     val scope <- names[action].scope;
     if (scope >= used || names[at].scope != scope || sites[action].supplied_body != no_node() ||
         facts[scope].kind == owned_region_value()) return no_node();
+    if (is_scope_block(nodes, scope)) {
+        return if (sites[scope].delayed_action == no_node() && sites[scope].supplied_body == no_node()) {
+            scope
+        } else { no_node() }
+    };
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     val form <- inspect_callable(nodes, revision, used, scope, callable);
     if (form == ModuleCallable || form == LexicalCallable || form == CEntry) return scope;
@@ -2096,6 +2109,19 @@ func imported_array_escapes(views:const SuppliedViews in H, at:UInt64, category:
     }
 }
 
+func publishing_drain_escape(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    facts:const OperandFacts in F, sites:const CompletionSites in X, at:UInt64, used:UInt64, revision:UInt64,
+    category:UInt64) -> UInt64
+    where {const owner N, const owner B, const owner L, const owner F, const owner X} {
+    if (!is_scope_block(nodes, at)) return at;
+    # Route this category outside the completed inner drain without
+    # changing the scope's normal continuation or retained local return.
+    if (sites[at].replacing_try != no_node() ||
+        matching_handler(nodes, links, facts, sites, at, 0:UInt64, category, 0:UInt8, used, revision) != no_node())
+        return no_node();
+    return enclosing_callable(nodes, names, names[at].scope)
+}
+
 func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
                            facts:const OperandFacts in F, sites:const CompletionSites in X,
                            views:const SuppliedViews in H, demand:const DeclarationDemands in D, text:const ScopedTextOutcomes in Q,
@@ -2127,8 +2153,11 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
     for (at in 0:UInt64 .. used) {
         if (recovery_body_available(recovery, at) && (!array_summary || in_slot_summary(demand, sites, at, used))) {
             if (aggregate_summary && sites[at].event == publishes_deferred_failures()) {
-                edges[base + at].origin <- at;
-                (present <- true):void
+                definition <- publishing_drain_escape(nodes, names, links, facts, sites, at, used, revision, category);
+                if (definition < used) {
+                    edges[base + at].origin <- definition;
+                    (present <- true):void
+                }
             };
             if (needs_body_check(demand, at) && category == missing_return_identity()) {
                 body <- completion_body(nodes, at, revision, used);
