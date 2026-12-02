@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-02 — Translate generic named arrays in the seed
+
+<a id="k-seed-generic-named-arrays-20261202"></a>
+**K-SEED-GENERIC-NAMED-ARRAYS-20261202.** [The seed](https://github.com/complyue/cod-project/commit/4880bf4f344648f59ca24efd7c6b7766c3e4e6a9) translates `array VectorCells[T][UInt64]:T` and ordinary length and fill construction of its concrete members. One bracket group still declares the index domain. A member retains its defining family and canonical arguments through aliases and re-exports. Its completed layout feeds placement, indexing and bounds. Bare numerals use the selected numeric length, fill and index types. [D-07 named arrays](https://github.com/complyue/cod-project/blob/c74ae29ee20318b7adb3436da47e9f5d448d0c0a/design/DomainLanguageDesign.md#generic-named-arrays)
+
+Linked controls read packed `UInt8` storage, catch bounds, read the real `VisitSlot` and use a `UInt32` index domain. The exact bare-literal example returns zero. Even a zero-length construction prepares both operands in order. Distinct nominal types and invalid arity, layouts, literals, owner or access reject while preserving prior artifacts. The predecessor and isolated array candidate produced byte-identical LLVM IR and C providers from the same pinned full booter source. The integrated seed repeated the linked byte, visit, literal and zero-length controls.
+
 ## 2026-12-02 — Observe live supplier returns during synchronous cleanup
 
 <a id="k-booter-live-supplier-return-20261202"></a>
