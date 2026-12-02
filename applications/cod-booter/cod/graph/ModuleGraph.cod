@@ -70,7 +70,7 @@ using "./ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind };
 using "./../semantics/AggregateSchemas.cod" { AggregateFacts, AggregateFact };
 using "./ModuleExports.cod" {
     SelectedExport, SelectedExports, file_dependency_path,
-    prepare_module_dependencies, ExportResolutionResult,
+    ExportResolutionResult,
     resolve_enum_selections, resolve_sum_selections, verify_aggregate_selections,
     invalid_export_tree, missing_module_export, wrong_export_kind, missing_enum_member, unproved_import_interpretation,
     CheckedSelections, CheckedSelection { UnpublishedSelection, SelectedResource },
@@ -750,7 +750,7 @@ array ModuleProgressRows[UInt64]:ModuleProgress;
 
 proc read_visit_frame(source:const SourceBytes in S, lines:const SourceLines in S,
                       handle diagnostic:DiagnosticDestination in D, tokens:Tokens in T, nodes:ExprNodes in F,
-                      selected:SelectedExports in F, edges:DependencyEdges in F, decoded:SourceBytes in F,
+                      edges:DependencyEdges in F, decoded:SourceBytes in F,
                       progress:ModuleProgressRows in F, keys:const SourceBytes in K, key_first:UInt64, key_past:UInt64,
                       run:DiagnosticRuns in Q)
     -> CompilerStatus where {const owner S, owner D, owner T, owner F, const owner K, owner Q} {
@@ -777,7 +777,7 @@ proc read_visit_frame(source:const SourceBytes in S, lines:const SourceLines in 
     };
     progress[0:UInt64].read_rejected <- !source_ready;
     val count <- collect_dependency_edges(source, nodes, result.tree.used, result.tree.revision, edges);
-    if (count == no_node() || !prepare_module_dependencies(selected, result.tree.used)) {
+    if (count == no_node()) {
         report_scratch_error(diagnostic, 1:UInt32);
         return ScratchFailed;
     };
@@ -801,7 +801,7 @@ proc read_visit_frame(source:const SourceBytes in S, lines:const SourceLines in 
 }
 
 proc read_opened_frame(handle opened:SourceRevision in S, handle diagnostic:DiagnosticDestination in D,
-                       token_count:UInt64, nodes:ExprNodes in F, selected:SelectedExports in F,
+                       token_count:UInt64, nodes:ExprNodes in F,
                        edges:DependencyEdges in F, decoded:SourceBytes in F, progress:ModuleProgressRows in F,
                        keys:const SourceBytes in K, const val key_first:UInt64, const val key_past:UInt64,
                        run:DiagnosticRuns in Q) -> CompilerStatus
@@ -813,7 +813,7 @@ proc read_opened_frame(handle opened:SourceRevision in S, handle diagnostic:Diag
         });
         allocating <- false;
         return with_source(opened) (source, lines) => {
-            continue read_visit_frame(source, lines, diagnostic, tokens, nodes, selected, edges,
+            continue read_visit_frame(source, lines, diagnostic, tokens, nodes, edges,
                 decoded, progress, keys, key_first, key_past, run)
         }
     } catch (error:const OutOfMemoryError) {
@@ -2436,14 +2436,6 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
     try {
         val capacity <- workspaces[0:UInt64].plan.source.node_capacity;
         ref nodes = make ExprNodes(workspaces[0:UInt64].plan.source.syntax_capacity, make Vacant {});
-        ref selected = make SelectedExports(capacity, make SelectedExport {
-            checked_resource <- no_node(); selection_site <- (no_node()):AstRow; selection_row <- (no_node()):ExportRow;
-            dependency_module <- 0:UInt64; permits_private <- false; identity <- 0:UInt64; kind <- 0:UInt8; checked <- 0:UInt8;
-            origin_module <- 0:UInt64; owner_module <- 0:UInt64; owner_identity <- 0:UInt64; shape <- 0:UInt8;
-            enum_head <- no_node(); enum_code <- 0:UInt64;
-            sum_head <- no_node();
-            constructor_selection <- no_node(); constructor_row <- no_node(); constructor_ordinal <- no_node();
-        });
         ref staged_commands = make NativeCommands(0:UInt64, make NativeCommand {
             opcode <- 0:UInt8; a <- 0:UInt64; b <- 0:UInt64; c <- 0:UInt64; d <- 0:UInt64;
         });
@@ -2471,9 +2463,19 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         allocating <- false;
         const val parse_finding <- run[0:UInt64].retained;
         val parsed <- read_opened_frame(opened, diagnostic, workspaces[0:UInt64].plan.source.token_count,
-            nodes, selected, edges, decoded, progress, strings.bytes, key_first, key_past, run);
+            nodes, edges, decoded, progress, strings.bytes, key_first, key_past, run);
         if (run[0:UInt64].retained > parse_finding) { (failure.finding <- parse_finding):void };
         if (parsed != Complete) return parsed;
+        allocating <- true;
+        ref selected = make SelectedExports(progress[0:UInt64].used, make SelectedExport {
+            checked_resource <- no_node(); selection_site <- (no_node()):AstRow; selection_row <- (no_node()):ExportRow;
+            dependency_module <- 0:UInt64; permits_private <- false; identity <- 0:UInt64; kind <- 0:UInt8; checked <- 0:UInt8;
+            origin_module <- 0:UInt64; owner_module <- 0:UInt64; owner_identity <- 0:UInt64; shape <- 0:UInt8;
+            enum_head <- no_node(); enum_code <- 0:UInt64;
+            sum_head <- no_node();
+            constructor_selection <- no_node(); constructor_row <- no_node(); constructor_ordinal <- no_node();
+        });
+        allocating <- false;
         const val child_depth <- depth + 1:UInt64;
         const ref dependency_strings = strings;
         const ref dependency_index = index;
