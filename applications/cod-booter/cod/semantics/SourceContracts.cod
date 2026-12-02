@@ -6,7 +6,10 @@ using "./../syntax/ParserStorage.cod" {
     InvocationSyntax { OrdinaryInvocation }, CallableSyntax { ModuleCallable }, LocalMode { ValueLocal, ReferenceLocal },
     SignatureSites, inspect_signature, find_signature_clause, SignatureSyntax { SignatureHead },
     first_sequence_entry, inspect_sequence_entry, SequenceEntry, SequenceSyntax { ArgumentSequence, FormalSequence },
-    linear_void_body
+    linear_void_body, block_tail, completion_operand, completion_syntax,
+    CompletionSyntax { ReturnCompletion }, SequenceSyntax { BlockSequence },
+    inspect_named_throw, NamedThrowSites, inspect_defer, DeferSites, DeferSyntax { DeferBody },
+    SignatureSyntax { ValueResultClause }, ungrouped,
 };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ExprPayload {
@@ -17,13 +20,13 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     InitializerTransfer, InitializerRebind, AugmentedTransfer,
     ProtectedBlock, CatchClause, CatchHandler, CatchBinding,
     CaseExpression, CaseArm, ConstructorCasePattern, ReferenceCasePattern, CaseValueReceiver, CheckedTypeAssertion, TypeMembership,
-    HereInvocation, HereSupply, HereReceiver, ContinueValue, BreakVoid, Formal, BindSymbolEffect
+    HereInvocation, HereSupply, HereReceiver, ContinueValue, BreakVoid, Formal, BindSymbolEffect, TypedIntegerLiteral
 };
 using "./DeclarationDemand.cod" { DeclarationDemands, published_local_family };
 using "./../graph/ModuleExports.cod" { index_out_of_bounds_identity, out_of_memory_identity, builder_append_export, text_size_export, text_byte_export, text_slice_export };
 using "./NativeDeclarations.cod" {
     prepared_product_writer, prepared_aggregate_writer, prepared_scalar_predicate, prepared_scalar_function, prepared_readonly_query,
-    prepared_array_procedure, prepared_native_scalar_call, prepared_text_writer,
+    prepared_array_procedure, prepared_native_scalar_call, prepared_native_scalars_only, prepared_text_writer,
     prepared_parser_writer, prepared_workspace_writer, source_call_allocates, prepared_array_inspector, prepared_array_length_call, checked_literal_call, checked_source_array_call, checked_scalar_call, readonly_indexed_byte_reader
 };
 using "./CompletionChecking.cod" { can_miss_return, possible_failure, definite_failure, skipped_operand, invocation_reached };
@@ -36,18 +39,21 @@ using "./../syntax/ParserStorage.cod" {
     LogicalSyntax { LogicalAnd, LogicalOr, LogicalNot },
     RhsEvaluation { ConditionalRhs }
 };
-using "./NameResolution.cod" { NameBindings, NameWork, enclosing_callable, callable_binding, formal_binding, builtin_u8, record_initializer_label };
+using "./NameResolution.cod" { NameBindings, NameWork, enclosing_callable, callable_binding, formal_binding, builtin_u8, builtin_u64, c_operation, record_initializer_label };
 using "./NativeDeclarations.cod" {
     SuppliedViews, forwarded_predicate_call,
     SuppliedView { ReadonlyTextPredicate, ReadonlyTextPredicateBody, CheckedReadonlyReader, CheckedProductWriter,
         CheckedAggregateWriter, CheckedScalarPredicate, CheckedScalarFunction, CheckedParserWriter, CheckedWorkspaceWriter,
         CheckedWorkspaceWriterCall, CheckedArrayInspector, CheckedArrayProcedure, PreparedArrayProcedure, PreparedArrayConstruction,
         EmptySumArrayFill, PreparedGenericConstruction, BoundGenericCall, PreparedSynchronousHere, CheckedTextWriterMethod,
-        ObjectTextRelay, CheckedObjectTextRelay, BoundReferenceSymbol }
+        ObjectTextRelay, CheckedObjectTextRelay, BoundReferenceSymbol, NoSuppliedView, CheckedNiladicProcedure }
 };
 using "./OperandChecking.cod" { OperandFacts, scalar_bool, ScopedTextOutcomes };
 using "./OperandChecking.cod" { scalar_representation, integer_conversion, IntegerConversion { NoIntegerCheck } };
-using "./CompletionChecking.cod" { CompletionSites, can_continue, completed_numeric_fault, has_case_break };
+using "./CompletionChecking.cod" { CompletionSites, can_continue, completed_numeric_fault, has_case_break, callable_return };
+using "./ExceptionConstructionFacts.cod" {
+    ExceptionConstructionFacts, ExceptionConstructionFact { ConstructedException, ExceptionFieldInitializer },
+};
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow,
     enum_type, ModuleInterfaces, ScopedRoutineExits, ScopedRoutineExit, ScopedRoutineContracts,
     InterfacePayload { NoInterfacePayload, CheckedObjectCallExit }, InterfaceCallableKind { CheckedProcedure },
@@ -64,6 +70,121 @@ data ContractOperation {
     second:UInt64,
 }
 array ContractOperations[UInt64]:ContractOperation;
+
+func checked_literal_bits(nodes:const ExprNodes in N, facts:const OperandFacts in F, at:UInt64,
+    used:UInt64, revision:UInt64) -> bool where {const owner N, const owner F} {
+    val value <- ungrouped(nodes, revision, used, at);
+    if (value >= used || facts[value].constant_value == 0:UInt8 || facts[value].reception != independent_value())
+        return false;
+    return case nodes[value:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            IntegerLiteral -> true;
+            BooleanLiteral -> true;
+            TypedIntegerLiteral -> true;
+            _ -> false
+        };
+        _ -> false
+    }
+}
+
+func checked_local_exception(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    plans:const ExceptionConstructionFacts in E, at:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner F, const owner E} {
+    if (at >= plans.size) return false;
+    ref syntax = make NamedThrowSites { requested <- no_node(); fields <- no_node(); cause <- no_node() };
+    if (!inspect_named_throw(nodes, revision, used, at, syntax) || syntax.cause != no_node()) return false;
+    val field <- case plans[at] of {
+        ConstructedException { val failure <- nominal, val first <- first_initializer, } ->
+            if (!failure.checked) { first } else { at };
+        _ -> at
+    };
+    ref input = make UInt64 { no_node() };
+    ref next = make UInt64 { no_node() };
+    for (step in 0:UInt64 .. used) {
+        if (field == no_node()) return true;
+        if (field >= at) return false;
+        case plans[field] of {
+            ExceptionFieldInitializer { val holder <- construction, val operand <- input, val later <- next, } -> {
+                if (holder != at) return false;
+                input <- operand;
+                (next <- later):void
+            };
+            _ -> { return false }
+        };
+        if (!checked_literal_bits(nodes, facts, input, used, revision)) return false;
+        (field <- next):void
+    };
+    return false
+}
+
+func checked_scalar_cleanup(nodes:const ExprNodes in N, names:const NameBindings in B, views:const SuppliedViews in V,
+    facts:const OperandFacts in F, sites:const CompletionSites in C, definition:UInt64, action:UInt64,
+    used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner V, const owner F, const owner C} {
+    if (action != sites[definition].last_defer || sites[action].previous_defer != no_node() ||
+        names[action].scope != definition || names[action].repeated_defer || !can_continue(sites, action)) return false;
+    ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
+    ref invocation = make UInt64 { no_node() };
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    if (inspect_defer(nodes, revision, used, action, deferred) != DeferBody ||
+        !linear_void_body(nodes, revision, used, deferred.operand, invocation) || invocation >= action ||
+        sites[invocation].delayed_action != action ||
+        inspect_invocation(nodes, revision, used, invocation, call) != OrdinaryInvocation ||
+        names[call.callee].kind != c_operation() || facts[invocation].kind != void_result() ||
+        !prepared_native_scalars_only(views, invocation) ||
+        !prepared_native_scalar_call(views, invocation, revision, true) ||
+        !invocation_reached(nodes, sites, invocation, used, revision)) return false;
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    val argument <- call.arguments;
+    for (step in 0:UInt64 .. used) {
+        if (argument == no_node()) return true;
+        if (inspect_sequence_entry(nodes, revision, used, argument, entry) != ArgumentSequence ||
+            !checked_literal_bits(nodes, facts, entry.item, used, revision)) return false;
+        (argument <- entry.previous):void
+    };
+    return false
+}
+
+# The niladic leaf supplies an admission for its explicit result and its
+# current-binding inputs. Actual return or unchecked failure stays ordinary.
+export func finish_niladic_procedure(nodes:const ExprNodes in N, names:const NameBindings in B,
+    work:const NameWork in W, views:SuppliedViews in V, facts:const OperandFacts in F,
+    demand:const DeclarationDemands in D, sites:const CompletionSites in C, plans:const ExceptionConstructionFacts in E,
+    item:UInt64, used:UInt64, revision:UInt64) -> void
+    where {const owner N, const owner B, const owner W, owner V, const owner F, const owner D, const owner C, const owner E} {
+    val definition <- published_local_family(nodes, names, item, used, revision);
+    if (definition >= used || !demand[definition].body || demand[definition].declared_failure != no_node() ||
+        work[definition].next_method != no_node() || work[definition].active != no_node() ||
+        !(case views[definition] of { NoSuppliedView -> true; _ -> false }) ||
+        facts[definition].kind != scalar_u64()) return;
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    ref signature = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
+    };
+    if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable || callable.function_form ||
+        inspect_signature(nodes, revision, used, callable.signature, signature) != ValueResultClause ||
+        names[signature.annotation].kind != builtin_u64() ||
+        inspect_signature(nodes, revision, used, signature.previous, signature) != SignatureHead ||
+        signature.parameter_tail != no_node() || is_scope_block(nodes, callable.body)) return;
+    ref tail = make UInt64 { no_node() };
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref result = make UInt64 { no_node() };
+    if (!block_tail(nodes, revision, used, callable.body, tail) ||
+        inspect_sequence_entry(nodes, revision, used, tail, entry) != BlockSequence ||
+        sites[entry.item].event == skipped_operand() || sites[entry.item].destination != definition) return;
+    val exit <- entry.item;
+    val returned <- sites[exit].event == callable_return() && completion_syntax(nodes, exit) == ReturnCompletion &&
+        completion_operand(nodes, revision, used, exit, result) && result < exit &&
+        checked_literal_bits(nodes, facts, result, used, revision);
+    if (!returned && (sites[exit].event != definite_failure() ||
+        !checked_local_exception(nodes, facts, plans, exit, used, revision))) return;
+    if (entry.previous != no_node()) {
+        if (inspect_sequence_entry(nodes, revision, used, entry.previous, entry) != BlockSequence ||
+            entry.previous != no_node() ||
+            !checked_scalar_cleanup(nodes, names, views, facts, sites, definition, entry.item, used, revision)) return
+    };
+    (views[definition] <- make CheckedNiladicProcedure {}):void
+}
 
 func request_expression(operations:ContractOperations in P, at:UInt64, formal:UInt64) -> void where {owner P} {
     operations[at].kind <- (PendingExpression:ContractOperationKind);
