@@ -43,6 +43,15 @@ void cod_lang_retain_deferred_failure(void *aggregate, uint64_t position, uint64
 void *cod_lang_lexical_text_create(void **allocations, const void *input);
 void *cod_lang_native_text_snapshot(const void *input, int c_string);
 void *cod_lang_lexical_extent_allocate(void **allocations, uint64_t bytes, uint64_t alignment);
+/* Private activation storage. Keep the zero-initialized record outside
+   its span. Existing stable allocations remain on the separate list. */
+typedef struct cod_lang_lexical_span {
+    void *base;
+    uint64_t capacity, used, page;
+} cod_lang_lexical_span;
+uint64_t cod_lang_lexical_span_reserve(cod_lang_lexical_span *span, uint64_t bytes, uint64_t alignment);
+void *cod_lang_lexical_span_address(const cod_lang_lexical_span *span, uint64_t offset, uint64_t bytes);
+void cod_lang_lexical_span_release(cod_lang_lexical_span *span);
 enum cod_text_slice_status {
     COD_TEXT_SLICE_READY,
     COD_TEXT_SLICE_INVALID,

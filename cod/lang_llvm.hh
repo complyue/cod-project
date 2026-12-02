@@ -4,6 +4,7 @@
 #include "lang_c_provider.hh"
 #include "lang_checked_program.hh"
 #include "lang_exceptions.hh"
+#include "lang_lexical_spans.hh"
 #include "lang_llvm_c.h"
 #include "runtime/cod_lang_runtime.h"
 
@@ -69,6 +70,13 @@ class LLVMEmission {
       llvm::StructType::create(context_, {b_.getPtrTy(), b_.getInt64Ty()}, "cod.native.array.view");
   llvm::StructType *allocation_capability_ =
       llvm::StructType::create(context_, {b_.getInt1Ty(), b_.getPtrTy()}, "cod.owner.allocation");
+  llvm::StructType *lexical_span_layout_ =
+      llvm::StructType::get(context_, {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty(), b_.getInt64Ty()});
+  llvm::StructType *lexical_owner_layout_ =
+      llvm::StructType::get(context_, {b_.getPtrTy(), lexical_span_layout_});
+  LexicalSpanLayout lexical_span_layouts_;
+  const LexicalSpanFrame *lexical_span_frame_ = nullptr;
+  std::map<size_t, llvm::AllocaInst *> span_headers_;
   llvm::StructType *native_text_view_ =
       llvm::StructType::create(context_, {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()}, "cod.native.text.view");
   llvm::StructType *outcome_ = llvm::StructType::create(context_,
@@ -269,6 +277,17 @@ class LLVMEmission {
     if (binding.reference_slot) return b_.CreateLoad(b_.getPtrTy(), binding.reference_slot);
     if (binding.direct_place) return binding.direct_place;
     return storage_.at(*place);
+  }
+  llvm::AllocaInst *span_header(const Expression &expr) {
+    if (!lexical_span_frame_) return nullptr;
+    const auto &fact = checked_.at(&expr);
+    if (fact.type.kind != Type::array || !fact.binding) return nullptr;
+    const auto found = span_headers_.find(*fact.binding);
+    return found == span_headers_.end() ? nullptr : found->second;
+  }
+  llvm::Value *span_for_array(const Expression &expr) {
+    const auto owner = lexical_span_frame_->array_bindings.at(checked_.at(&expr).binding.value());
+    return lexical_span(owner_identity(owner, expr.at));
   }
   llvm::Value *convert_value(llvm::Value *value, const Type &from, const Type &to) {
     return to.kind == Type::procedure ? value : pack(convert(value, from, to), to);
@@ -564,6 +583,26 @@ class LLVMEmission {
     b_.SetInsertPoint(ready);
     return storage;
   }
+  llvm::Value *lexical_span(llvm::Value *anchor) {
+    return b_.CreateStructGEP(lexical_owner_layout_, anchor, 1);
+  }
+  llvm::Value *span_address(llvm::Value *span, llvm::Value *offset, llvm::Value *bytes) {
+    auto resolve = runtime("cod_lang_lexical_span_address", b_.getPtrTy(),
+        {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()});
+    return b_.CreateCall(resolve, {span, offset, bytes}, "span.address");
+  }
+  llvm::Value *reserve_span(llvm::Value *span, llvm::Value *bytes, std::uint64_t alignment, const Location &at) {
+    auto reserve = runtime("cod_lang_lexical_span_reserve", b_.getInt64Ty(),
+        {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()});
+    auto *offset = b_.CreateCall(reserve, {span, bytes, integer(alignment)}, "span.offset");
+    auto *ready = block("span.extent.ready"), *unavailable = block("span.extent.unavailable");
+    auto *valid = b_.CreateICmpULT(offset, integer(COD_RUNTIME_REGION_NO_BACKING));
+    b_.CreateCondBr(valid, ready, unavailable);
+    b_.SetInsertPoint(unavailable);
+    fail_path(ExceptionCategory::out_of_memory, at);
+    b_.SetInsertPoint(ready);
+    return offset;
+  }
   llvm::Value *allocate_extent(llvm::Value *capability, llvm::Value *bytes, std::uint64_t alignment, const Location &at) {
     auto *regional = b_.CreateExtractValue(capability, 0);
     auto *backing = b_.CreateExtractValue(capability, 1);
@@ -628,7 +667,12 @@ class LLVMEmission {
     fail_path(ExceptionCategory::out_of_memory, expr.at);
     b_.SetInsertPoint(fits);
     auto *bytes = b_.CreateAdd(integer(prefix), b_.CreateMul(count, integer(stride)));
-    auto *storage = allocate_extent(capability, bytes, alignment.value(), expr.at);
+    llvm::Value *offset = nullptr, *storage = nullptr;
+    if (lexical_span_frame_ && lexical_span_frame_->allocations.contains(&expr)) {
+      auto *span = lexical_span(b_.CreateExtractValue(capability, 1));
+      offset = reserve_span(span, bytes, alignment.value(), expr.at);
+      storage = span_address(span, offset, bytes);
+    } else storage = allocate_extent(capability, bytes, alignment.value(), expr.at);
     if (!raw) {
       const StorageFormat fill_format{checked_.at(&fill).type};
       auto *ready = b_.GetInsertBlock();
@@ -653,7 +697,7 @@ class LLVMEmission {
     b_.CreateStore(count, b_.CreateStructGEP(array_header_, storage, 0));
     b_.CreateStore(b_.getInt8(static_cast<unsigned>(ArrayBacking::inline_elements)),
                    b_.CreateStructGEP(array_header_, storage, 1));
-    return discard ? empty_scalar() : storage;
+    return discard ? empty_scalar() : offset ? offset : storage;
   }
   llvm::Value *pack(llvm::IRBuilder<> &builder, llvm::Value *value, const Type &type) {
     if (type.kind == Type::exception) {
@@ -1471,9 +1515,11 @@ class LLVMEmission {
   }
   llvm::AllocaInst *lexical_allocation_owner() {
     if (!lexical_allocations_) {
-      lexical_allocations_ = slot(b_.getPtrTy(), "owner.allocations");
+      const bool movable = lexical_span_frame_ && lexical_span_frame_->owns_span;
+      auto *layout = movable ? static_cast<llvm::Type *>(lexical_owner_layout_) : b_.getPtrTy();
+      lexical_allocations_ = slot(layout, "owner.allocations");
       llvm::IRBuilder<> entry(lexical_allocations_->getParent(), std::next(lexical_allocations_->getIterator()));
-      entry.CreateStore(null_pointer(), lexical_allocations_);
+      entry.CreateStore(llvm::Constant::getNullValue(layout), lexical_allocations_);
     }
     return lexical_allocations_;
   }
@@ -3169,7 +3215,11 @@ class LLVMEmission {
           ordinary_completion && method.source->ordinary_procedure());
     restore_effects(effects);
     if (lexical_allocations_) {
-      auto *head = load(lexical_allocations_);
+      if (lexical_span_frame_ && lexical_span_frame_->owns_span) {
+        auto release = runtime("cod_lang_lexical_span_release", b_.getVoidTy(), {b_.getPtrTy()});
+        b_.CreateCall(release, {lexical_span(lexical_allocations_)});
+      }
+      auto *head = b_.CreateLoad(b_.getPtrTy(), lexical_allocations_);
       auto *release_storage = block("storage.release"), *done = block("storage.released");
       b_.CreateCondBr(b_.CreateIsNotNull(head), release_storage, done);
       b_.SetInsertPoint(release_storage);
@@ -3986,6 +4036,7 @@ class LLVMEmission {
     const auto &argument = call.arguments.at(index);
     if (argument.literal_bits) return emit_scalar_literal(*argument.literal_bits, argument.type);
     const auto &operand = checked_.at(&child);
+    if (span_header(child)) return b_.CreateInsertValue(empty_scalar(), load(span_header(child)), 0);
     using Preparation = CheckedArgument::ReferencePreparation;
     const auto check_selected_target = [&](llvm::Value *target) {
       return argument.reference == Preparation::checked
@@ -4231,6 +4282,12 @@ class LLVMEmission {
   }
   llvm::Value *declare_local(const Expression &declaration) {
     const auto &binding = checked_.at(&declaration);
+    if (auto *header = span_header(declaration)) {
+      auto *offset = emit_expression(*declaration.children.front(), Projection::target);
+      if (!reachable()) return nullptr;
+      b_.CreateStore(offset, header);
+      return empty_scalar();
+    }
     llvm::Value *reserved = nullptr;
     if (const auto allocator = binding.extent_allocator) {
       auto *layout = inline_layout(binding.operand_type);
@@ -4648,22 +4705,41 @@ class LLVMEmission {
     b_.CreateBr(control_->exit);
     b_.SetInsertPoint(valid);
   }
-  llvm::Value *emit_indexed_address(const Expression &expr) {
+  struct IndexedSelection {
+    llvm::Value *position;
+    llvm::Value *span = nullptr;
+    std::uint64_t bytes = 0;
+  };
+  llvm::Value *resolve_indexed(const IndexedSelection &selection) {
+    return selection.span ? span_address(selection.span, selection.position, integer(selection.bytes))
+                          : selection.position;
+  }
+  IndexedSelection select_indexed_place(const Expression &expr) {
     const auto &array = *expr.children[0];
-    auto *view = emit_expression(array, Projection::target);
-    if (!reachable()) return nullptr;
-    view = checked_address(view, array, expr.at);
+    auto *header = span_header(array);
+    auto *span = header ? span_for_array(array) : nullptr;
+    auto *view = header ? load(header) : emit_expression(array, Projection::target);
+    if (!reachable()) return {};
+    if (!span) view = checked_address(view, array, expr.at);
     const auto &index_expr = *expr.children[1];
     auto *index_value = emit_expression(index_expr);
-    if (!reachable()) return nullptr;
+    if (!reachable()) return {};
     const auto &array_type = checked_.at(&array).type;
     if (array_type.kind != Type::array) throw std::logic_error("indexed place without a checked array type");
     const auto &shape = program_->arrays.at(array_type.identity);
     const auto &index_type = checked_.at(&index_expr).type;
     auto *index = b_.CreateZExtOrTrunc(convert(index_value, index_type, shape.index), b_.getInt64Ty());
-    if (bounds_checks_) check_index_bounds(index, array_length(view), brand_backing(shape.index) == Type::integer, expr.at);
     auto *element = inline_layout(shape.element);
-    return b_.CreateGEP(element, array_data(view, element), index);
+    if (bounds_checks_) {
+      auto *address = span ? span_address(span, view, integer(array_prefix(element))) : view;
+      check_index_bounds(index, array_length(address), brand_backing(shape.index) == Type::integer, expr.at);
+    }
+    if (span) {
+      const auto bytes = module_.getDataLayout().getTypeAllocSize(element).getFixedValue();
+      auto *displacement = b_.CreateAdd(integer(array_prefix(element)), b_.CreateMul(index, integer(bytes)));
+      return {b_.CreateAdd(view, displacement), span, bytes};
+    }
+    return {b_.CreateGEP(element, array_data(view, element), index)};
   }
   void emit_sum_initializer(const Expression &expr, llvm::Value *destination, llvm::Value *region,
                             std::vector<llvm::Value *> arguments) {
@@ -4714,12 +4790,13 @@ class LLVMEmission {
         const std::tuple<bool, Type::Kind, size_t> selected = std::tuple<bool, Type::Kind, size_t>{builtin, element.kind, element.identity};
         const auto [builtin, kind, identity] = selected;
         if (!builtin) return emit_checked_expression(expr, projection, discard);
-        auto *address = emit_indexed_address(expr);
+        const auto destination = select_indexed_place(expr);
         if (!reachable()) return nullptr;
         const auto &source = *expr.children[2];
         const bool aggregate = kind != Type::void_type;
         auto *value = aggregate ? emit_aggregate_source(source) : emit_expression(source);
         if (!reachable()) return nullptr;
+        auto *address = resolve_indexed(destination);
         if (aggregate) b_.CreateCall(bits_transfer(Type{kind, {}, identity}), {address, value});
         else if (operation.initializes_raw_element) {
           const auto &target = program_->arrays.at(operation.operand_type.identity).element;
@@ -4768,6 +4845,11 @@ class LLVMEmission {
     if (fact.installs_handler) return install_scoped_effect(expr, fact);
     if (fact.builtin == BuiltinOperation::array_length) {
       const auto &operand = *expr.children.front();
+      if (auto *header = span_header(operand)) {
+        if (discard) return empty_scalar();
+        auto *address = span_address(span_for_array(operand), load(header), integer(sizeof(std::uint64_t)));
+        return pack(array_length(address), Type::uint64);
+      }
       auto *address = emit_expression(operand, Projection::target);
       if (!reachable()) return nullptr;
       address = checked_address(address, operand, expr.at);
@@ -5171,8 +5253,9 @@ class LLVMEmission {
       return nullptr;
     }
     case K::index: {
-      auto *address = emit_indexed_address(expr);
+      const auto selected = select_indexed_place(expr);
       if (!reachable()) return nullptr;
+      auto *address = resolve_indexed(selected);
       return !read ? address : discard ? empty_scalar() : load_place(address, expr);
     }
     case K::field: {
@@ -5650,7 +5733,7 @@ class LLVMEmission {
     body.CreateRet(body.CreateInsertValue(llvm::Constant::getNullValue(outcome_), borrowed, 7));
   }
   void begin(llvm::Function *function, const std::vector<CheckedStorage> &storage, const std::vector<CheckedBinding> &bindings,
-             const CheckedFrame &frame) {
+             const CheckedFrame &frame, const LexicalSpanFrame *span_frame = nullptr) {
     function_ = function; arguments_.clear(); here_arguments_.clear(); here_destination_ = nullptr;
     for (size_t i = 0; i < frame.inputs.size(); ++i) arguments_.push_back(function->getArg(i));
     b_.SetInsertPoint(block("entry")); finish_ = block("completion"); scope_ = nullptr; control_ = nullptr;
@@ -5675,6 +5758,11 @@ class LLVMEmission {
     reads_supplier_return_ = false;
     allocation_capabilities_.clear();
     lexical_allocations_ = nullptr;
+    lexical_span_frame_ = span_frame;
+    span_headers_.clear();
+    if (span_frame)
+      for (const auto &binding : span_frame->array_bindings)
+        span_headers_.emplace(binding.first, slot(b_.getInt64Ty(), "span.array.offset"));
     size_t owner_index = frame.inputs.size();
     for (const auto &[owner, input] : frame.owners) owner_identities_[owner] = function->getArg(owner_index++);
     completion_ = {slot(scalar_, "return.value"), slot(b_.getInt64Ty(), "exception.category"),
@@ -5724,6 +5812,7 @@ class LLVMEmission {
     for (size_t i = 0; i < bindings.size(); ++i) {
       auto &binding = bindings_[i];
       const auto &declaration = bindings[i];
+      if (span_headers_.contains(i)) continue;
       if (!binding.reference_slot && !binding.direct_place && !declaration.value_binding)
         binding.reference_slot = slot(b_.getPtrTy(), "reference.target");
     }
@@ -5731,6 +5820,10 @@ class LLVMEmission {
       const auto &input = frame.inputs[i];
       const auto place = input.place, binding = storage.at(place).binding;
       if (input.binding_slot) continue;
+      if (const auto header = span_headers_.find(binding); header != span_headers_.end()) {
+        b_.CreateStore(b_.CreateExtractValue(arguments_[i], 0), header->second);
+        continue;
+      }
       if (input.mode == ArgumentMode::owning_exception) {
         auto *layout = exception_input_layout();
         auto *carrier = view_address(arguments_[i]);
@@ -5775,7 +5868,7 @@ class LLVMEmission {
     const size_t delayed_inputs = !delayed ? 0 : delayed->binding == "fallback" ? 4 : 1;
     if (function->arg_size() != call.parameter_count() + delayed_inputs)
       throw std::logic_error("native body disagrees with its parameter roles");
-    begin(function, layout.storage, layout.bindings, layout.frame);
+    begin(function, layout.storage, layout.bindings, layout.frame, lexical_span_layouts_.frame(layout.method));
     current_group_entry_ = call.here_group ? &here_entries_.at(*method.instance) : nullptr;
     result_mode_ = layout.result.mode;
     if (call.aggregate_destination) aggregate_body_result_ = &*layout.result.type;
@@ -6145,6 +6238,7 @@ public:
     std::unique_ptr<clang::TargetInfo> target(clang::TargetInfo::CreateTargetInfo(diagnostics, options));
     if (!target) throw std::runtime_error("cannot obtain the native target data layout");
     module_.setTargetTriple(triple); module_.setDataLayout(target->getDataLayoutString());
+    if (triple.isOSLinux()) lexical_span_layouts_.prepare(program);
     if (protected_outcomes_) {
       std::vector<llvm::Type *> transfer_fields{b_.getInt8Ty(), outcome_};
       if (std::ranges::any_of(program.instances, &CheckedInstance::exposes_return_to_here)) {

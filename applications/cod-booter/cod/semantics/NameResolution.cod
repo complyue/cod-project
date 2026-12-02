@@ -265,6 +265,11 @@ export func permits_raw_array(work:const NameWork in W, at:UInt64)
     return use == 1:UInt64 || use == 2:UInt64
 }
 
+export func array_receiver_use(work:const NameWork in W, at:UInt64)
+    -> bool where {const owner W} {
+    return work[at].array_use % 8:UInt64 == 1:UInt64
+}
+
 func with_raw_operand_use(flags:UInt64, code:UInt64) -> UInt64 {
     return flags - flags % 8:UInt64 + code
 }

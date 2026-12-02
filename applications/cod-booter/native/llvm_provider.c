@@ -22,6 +22,15 @@ COMMAND_OFFSET(c);
 COMMAND_OFFSET(d);
 #undef COMMAND_OFFSET
 
+cod_native_status cod_native_lexical_span_host_impl(uint8_t *result) {
+#if defined(__linux__)
+  *result = 1;
+#else
+  *result = 0;
+#endif
+  return COD_NATIVE_OK;
+}
+
 cod_native_status cod_native_LLVMSession_construct_impl(uint64_t *resource, cod_native_LLVMSession_failure *failure) {
   cod_llvm_session *session = calloc(1, sizeof(*session));
   if (!session || !cod_llvm_session_open(session, "cod-booter")) {

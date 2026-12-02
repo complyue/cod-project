@@ -1,0 +1,181 @@
+//===--- lang_lexical_spans.hh - Private lexical array placements ----===//
+#pragma once
+
+#include "lang_checked_program.hh"
+
+namespace cod::language {
+
+// An offset has meaning only in its actual owner's live span. These
+// lowering facts are derived once, from completed operations and call edges.
+struct LexicalSpanFrame {
+  bool owns_span = false;
+  std::optional<size_t> incoming_owner;
+  std::map<size_t, size_t> array_bindings;
+  std::map<const Expression *, size_t> allocations;
+};
+
+class LexicalSpanLayout {
+  using Kind = Expression::Kind;
+  using Allocator = CheckedOperation::OwnerAllocator;
+  std::map<size_t, LexicalSpanFrame> frames_;
+
+  static bool ordinary_scalar_procedure(const CheckedProgram &program, const CheckedInstance &instance) {
+    const auto &method = program.methods.at(instance.method);
+    return method.source->ordinary_procedure() && !method.source->symbolic && !method.source->operation &&
+        !method.scope_inputs && !method.here_inputs() && !method.delayed_defer &&
+        instance.result.mode == ResultMode::value && instance.result.type && scalar_type(*instance.result.type);
+  }
+
+  // An indexed view can be used as a scalar read or as the direct builtin
+  // transfer's destination. It cannot escape into a reference slot or loan.
+  static bool consumes_element(const Expression &use, const CheckedOperation &operation,
+                               const Expression &element, bool transfer) {
+    if (use.kind == Kind::typed_expression && operation.type == Type::void_type) return true;
+    if (use.kind == Kind::block)
+      return transfer && use.children.back().get() != &element;
+    if (transfer) return false;
+    if (use.kind == Kind::return_value || operation.builtin == BuiltinOperation::unary ||
+        operation.builtin == BuiltinOperation::binary) return true;
+    if (operation.native_call || operation.callee) {
+      for (size_t i = 0; i < operation.arguments.size(); ++i)
+        if (&operation.argument(use, i) == &element)
+          return operation.arguments[i].mode == ArgumentMode::value &&
+              scalar_type(operation.arguments[i].type);
+    }
+    return false;
+  }
+
+  static bool complete_frame(const CheckedProgram &program, const CheckedInstance &body,
+                             LexicalSpanFrame &frame, const Expression *forwarded_array) {
+    std::map<const Expression *, const Expression *> parents;
+    for (const auto &[expression, operation] : body.operations) {
+      if (!operation.here_arguments.empty() || !operation.scope_here.empty() || operation.delayed_supplier_defer ||
+          operation.invokes_handler || (operation.callee &&
+              program.methods.at(program.instances.at(*operation.callee).method).scope_inputs))
+        return false;
+      for (const auto &child : expression->children) parents.emplace(child.get(), expression);
+    }
+
+    const auto parent = [&](const Expression *expression) -> const Expression * {
+      const auto found = parents.find(expression);
+      return found == parents.end() ? nullptr : found->second;
+    };
+    for (const auto &[expression, operation] : body.operations) {
+      if (expression->kind != Kind::make_object || operation.type.kind != Type::array) continue;
+      const auto &shape = program.arrays.at(operation.type.identity);
+      const auto *declaration = parent(expression);
+      if (!scalar_type(shape.element) || operation.readiness != PayloadReadiness::ready ||
+          !declaration || declaration->kind != Kind::pointer || declaration->declaration_kind != "ref" ||
+          !body.operations.contains(declaration) || !operation.extent_allocator ||
+          operation.owners.size() != 1)
+        return false;
+      const auto owner = *operation.owners.begin();
+      const auto allocator = operation.extent_allocator->kind;
+      if (frame.incoming_owner ? owner != *frame.incoming_owner || allocator != Allocator::input
+                               : owner != 0 || allocator != Allocator::lexical)
+        return false;
+      const auto &binding = body.operations.at(declaration);
+      if (!binding.binding || body.frame.saved_reference_owners.contains(*binding.binding + 1) ||
+          body.bindings.at(*binding.binding).value_binding || body.bindings.at(*binding.binding).nullable)
+        return false;
+      frame.array_bindings.emplace(*binding.binding, owner);
+      frame.allocations.emplace(expression, owner);
+    }
+    if (frame.allocations.empty()) return false;
+    for (const auto &[expression, operation] : body.operations) {
+      if (operation.type.kind != Type::array) continue;
+      if (frame.allocations.contains(expression) ||
+          (expression->kind == Kind::pointer && operation.binding && frame.array_bindings.contains(*operation.binding)))
+        continue;
+      if (expression->kind != Kind::name || !operation.binding ||
+          !frame.array_bindings.contains(*operation.binding)) return false;
+      if (expression == forwarded_array) continue;
+      const auto *use = parent(expression);
+      if (!use || use->children.front().get() != expression) return false;
+      const auto &selection = body.operations.at(use);
+      if (selection.builtin == BuiltinOperation::array_length) continue;
+      const bool transfer = selection.builtin == BuiltinOperation::array_transfer;
+      if (!transfer && use->kind != Kind::index) return false;
+      const Expression *element = use, *consumer = parent(use);
+      while (consumer && consumer->kind == Kind::grouped) {
+        element = consumer;
+        consumer = parent(consumer);
+      }
+      if (!consumer || !body.operations.contains(consumer) ||
+          !consumes_element(*consumer, body.operations.at(consumer), *element, transfer)) return false;
+    }
+    return true;
+  }
+
+public:
+  void prepare(const CheckedProgram &program) {
+    std::map<size_t, size_t> callers;
+    std::set<size_t> other_entries;
+    for (const auto &instance : program.instances) {
+      for (const auto &[expression, operation] : instance.operations) {
+        if (operation.callee) ++callers[*operation.callee];
+        if (operation.function_value_entry) other_entries.insert(*operation.function_value_entry);
+        if (operation.invokes_handler)
+          for (const auto &arm : operation.invokes_handler->arms) other_entries.insert(arm.callee);
+      }
+    }
+    for (const auto &entry : program.native_entries) {
+      const auto caller = *program.methods.at(entry.method).instance;
+      const auto &body = program.instances.at(caller);
+      if (!ordinary_scalar_procedure(program, body) || frames_.contains(entry.method)) continue;
+      for (const auto &[expression, operation] : body.operations) {
+        if (!operation.callee || expression->kind != Kind::call || expression->has_here_body()) continue;
+        const auto callee = *operation.callee;
+        const auto &nested = program.instances.at(callee);
+        const auto &method = program.methods.at(nested.method);
+        if (callee == caller || callers.at(callee) != 1 || other_entries.contains(callee) ||
+            !ordinary_scalar_procedure(program, nested) || method.source->exporting || method.source->c_linkage ||
+            frames_.contains(nested.method) || !nested.allocator_roles ||
+            nested.frame.owners.size() != 1 || nested.allocator_roles->size() != 1)
+          continue;
+        const auto owner = nested.frame.owners.begin()->first;
+        const auto role = *nested.allocator_roles->begin();
+        if ((!operation.owner_arguments.empty() && operation.owner_arguments != std::vector<size_t>{0}) ||
+            !operation.allocator_arguments || !operation.allocator_arguments->contains(role) ||
+            operation.allocator_arguments->at(role).kind != Allocator::lexical ||
+            operation.arguments.size() != nested.frame.inputs.size())
+          continue;
+        LexicalSpanFrame inner, outer;
+        const Expression *actual = nullptr;
+        inner.incoming_owner = owner;
+        outer.owns_span = true;
+        for (size_t i = 0; i < nested.frame.inputs.size(); ++i) {
+          const auto &formal = nested.frame.inputs[i];
+          const auto &place = nested.storage.at(formal.place);
+          if (place.type.kind != Type::array) continue;
+          if (actual || (formal.mode != ArgumentMode::borrowed_read && formal.mode != ArgumentMode::borrowed_ref) ||
+              formal.binding_slot ||
+              nested.frame.owners.at(owner) != i || operation.arguments.at(i).binding_slot ||
+              operation.arguments.at(i).prepares_reference_owner) {
+            actual = nullptr;
+            break;
+          }
+          inner.array_bindings.emplace(place.binding, owner);
+          actual = &operation.argument(*expression, i);
+        }
+        if (!actual || actual->kind != Kind::name || !body.operations.contains(actual) ||
+            !body.operations.at(actual).binding || body.operations.at(actual).owners != std::set<size_t>{0} ||
+            std::ranges::none_of(expression->children, [&](const auto &child) { return child.get() == actual; }) ||
+            !complete_frame(program, body, outer, actual) ||
+            !outer.array_bindings.contains(*body.operations.at(actual).binding) ||
+            !complete_frame(program, nested, inner, nullptr))
+          continue;
+        frames_.emplace(entry.method, std::move(outer));
+        frames_.emplace(nested.method, std::move(inner));
+        break;
+      }
+    }
+  }
+
+  const LexicalSpanFrame *frame(size_t method) const {
+    const auto found = frames_.find(method);
+    return found == frames_.end() ? nullptr : &found->second;
+  }
+};
+
+}  // namespace cod::language
