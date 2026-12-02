@@ -13,7 +13,7 @@ using "./AggregateObjectPlan.cod" {
     }
 };
 using "./../semantics/OperandChecking.cod" { unsigned_conversion_extent, scalar_representation, unresolved_integer };
-using "./../semantics/OperandChecking.cod" IntegerConversion { NoIntegerCheck };
+using "./../semantics/OperandChecking.cod" { integer_conversion, enum_assertion_check, predicate_assertion_check, IntegerConversion { NoIntegerCheck } };
 using "./../semantics/OperandChecking.cod" MembershipPlan { KnownNonmember, KnownMember, PresentMember, ConstructorMember };
 using "./../semantics/OperandChecking.cod" { generic_member_loan, source_sum_target, independent_sum_bits, source_array_loan, source_product_loan, independent_product_bits, received_product, received_sum };
 using "./../semantics/OperandChecking.cod" OwnerRequirement { ManagedAllocator, LexicalAllocator };
@@ -4087,7 +4087,7 @@ func lower_assertion(nodes:const ExprNodes in N, names:const NameBindings in B, 
         emit(code, plan, word_constant(), slot(at), facts[at].value_bits);
         return;
     };
-    if (facts[at].enum_assertion_check) {
+    if (enum_assertion_check(facts[at].assertion_checks)) {
         lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
         if (state.live) {
             lower_enum_membership(interfaces, links, facts, code, plan, state, at, operand, colon);
@@ -4099,7 +4099,7 @@ func lower_assertion(nodes:const ExprNodes in N, names:const NameBindings in B, 
     if (representation == scalar_u8() || representation == scalar_u32() || representation == scalar_u64()) {
         lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
         if (!state.live) return;
-        if (facts[at].integer_conversion != NoIntegerCheck) {
+        if (integer_conversion(facts[at].assertion_checks) != NoIntegerCheck) {
             val limit <- new_slot(plan);
             val exact <- new_slot(plan);
             emit(code, plan, word_constant(), limit, unsigned_conversion_extent(representation));
@@ -4694,7 +4694,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                         return
                     };
                     lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, predicate.index);
-                    if (state.live && facts[at].predicate_assertion_check) {
+                    if (state.live && predicate_assertion_check(facts[at].assertion_checks)) {
                         guard_word(code, plan, state, slot(predicate.index), true, assertion_failed_identity(), syntax.span.first)
                     };
                     return

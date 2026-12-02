@@ -86,7 +86,7 @@ using "./../syntax/ParserInput.cod" ParseResult;
 using "./NameResolution.cod" {
     NameBindings, NameWork, enclosing_callable, exception_binding, procedure_symbol_binding, formal_binding, local_binding,
 };
-using "./OperandChecking.cod" IntegerConversion { NoIntegerCheck, InexactInteger };
+using "./OperandChecking.cod" { integer_conversion, enum_assertion_check, predicate_assertion_check, IntegerConversion { NoIntegerCheck, InexactInteger } };
 using "./OperandChecking.cod" GenericOperand { NoGenericOperand };
 using "./OperandChecking.cod" {
     OperandFacts, ScopedTextOutcomes, source_handle_loan, nullable_ptr, borrowed_ref, never_result, void_result, scalar_u64, scalar_u8, declared_scalar, has_value_tail, allocated_source_array,
@@ -1711,16 +1711,17 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     if (inspect_local_binding(nodes, revision, used, at, binding) && binding.mode == ReferenceLocal &&
         facts[binding.initializer].reception == nullable_ptr() &&
         sites[binding.initializer].presence != present_target()) return unproved_nonnull_binding();
-    if (facts[at].predicate_assertion_check)
+    if (predicate_assertion_check(facts[at].assertion_checks))
         return route_failure(nodes, names, links, facts, sites, at, used, revision,
             assertion_failed_identity(), 0:UInt8, possible_failure());
-    if (facts[at].integer_conversion != NoIntegerCheck) {
-        val conversion_event <- if (facts[at].integer_conversion == InexactInteger) { definite_failure() } else { possible_failure() };
+    val conversion <- integer_conversion(facts[at].assertion_checks);
+    if (conversion != NoIntegerCheck) {
+        val conversion_event <- if (conversion == InexactInteger) { definite_failure() } else { possible_failure() };
         if (conversion_event == definite_failure()) { (sites[at].can_continue <- 0:UInt8):void };
         return route_failure(nodes, names, links, facts, sites, at, used, revision,
             inexact_identity(), 0:UInt8, conversion_event)
     };
-    if (facts[at].text_assertion != 0:UInt8 || facts[at].enum_assertion_check)
+    if (facts[at].text_assertion != 0:UInt8 || enum_assertion_check(facts[at].assertion_checks))
         return route_failure(nodes, names, links, facts, sites, at, used, revision, type_assertion_failed_identity(), 0:UInt8, possible_failure());
     if (facts[at].checks_array_bounds)
         return route_failure(nodes, names, links, facts, sites, at, used, revision,

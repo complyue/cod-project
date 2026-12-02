@@ -45,7 +45,7 @@ using "./NativeDeclarations.cod" {
         ObjectTextRelay, CheckedObjectTextRelay, BoundReferenceSymbol }
 };
 using "./OperandChecking.cod" { OperandFacts, scalar_bool, ScopedTextOutcomes };
-using "./OperandChecking.cod" { scalar_representation, IntegerConversion { NoIntegerCheck } };
+using "./OperandChecking.cod" { scalar_representation, integer_conversion, IntegerConversion { NoIntegerCheck } };
 using "./CompletionChecking.cod" { CompletionSites, can_continue };
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow,
     enum_type, ModuleInterfaces, ScopedRoutineExits, ScopedRoutineExit, ScopedRoutineContracts,
@@ -624,7 +624,7 @@ func checked_function_operation(nodes:const ExprNodes in N, names:const NameBind
                  completed_lexical_bits_target(facts, at, names[at].scope)));
             CheckedTypeAssertion -> facts[at].constant_value != 0:UInt8 ||
                 facts[at].kind == declared_scalar(enum_type()) || facts[at].kind == never_result() ||
-                (facts[at].reception == independent_value() && facts[at].integer_conversion == NoIntegerCheck &&
+                (facts[at].reception == independent_value() && integer_conversion(facts[at].assertion_checks) == NoIntegerCheck &&
                  checked_unsigned_arithmetic_kind(scalar_representation(facts, at)));
             BracedInitializer -> true;
             ReserveStorage -> true;

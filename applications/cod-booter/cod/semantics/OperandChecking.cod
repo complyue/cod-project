@@ -305,9 +305,7 @@ export data OperandFact {
     passes_owner:UInt8,
     text_assertion:UInt8,
     membership:MembershipPlan,
-    enum_assertion_check:bool,
-    integer_conversion:IntegerConversion,
-    predicate_assertion_check:bool,
+    assertion_checks:UInt64,
     text_intrinsic:UInt8,
     omitted_result:bool,
     fixed_value_signature:bool,
@@ -317,6 +315,27 @@ export data OperandFact {
     scope_void_suffix:bool,
 }
 export array OperandFacts[UInt64]:OperandFact;
+
+# The conversion occupies the low two bits. Bits 2 and 3 independently
+# record an enum assertion and a predicate assertion.
+export func integer_conversion(checks:UInt64) -> IntegerConversion {
+    val conversion <- checks % 4:UInt64;
+    if (conversion == 1:UInt64) return CheckIntegerRange:IntegerConversion;
+    if (conversion == 2:UInt64) return InexactInteger:IntegerConversion;
+    return NoIntegerCheck:IntegerConversion
+}
+
+func with_integer_conversion(checks:UInt64, conversion:IntegerConversion) -> UInt64 {
+    val code <- case conversion of {
+        NoIntegerCheck -> 0:UInt64;
+        CheckIntegerRange -> 1:UInt64;
+        InexactInteger -> 2:UInt64;
+    };
+    return checks - checks % 4:UInt64 + code
+}
+
+export func enum_assertion_check(checks:UInt64) -> bool { return checks % 8:UInt64 >= 4:UInt64 }
+export func predicate_assertion_check(checks:UInt64) -> bool { return checks % 16:UInt64 >= 8:UInt64 }
 
 # Low two bits hold payload readiness. Bits 2 and 3 record a slot loan
 # and a slot alias independently of that payload state.
@@ -7306,7 +7325,7 @@ func check_predicate_assertion(nodes:const ExprNodes in N, facts:OperandFacts in
     val truth <- boolean_literal(nodes, used, ungrouped(nodes, revision, used, predicate));
     if (truth == LiteralFalse) return false_predicate_assertion();
     only_void(facts, at);
-    (facts[at].predicate_assertion_check <- truth != LiteralTrue):void;
+    (facts[at].assertion_checks <- with_operand_flag(facts[at].assertion_checks, 8:UInt64, truth != LiteralTrue)):void;
     return 0:UInt8
 }
 
@@ -8918,9 +8937,12 @@ func check_bound_assertion(nodes:const ExprNodes in N, links:const NameWork in L
             val limit <- unsigned_conversion_extent(target_backing);
             if (facts[operand].constant_value != 0:UInt8) {
                 if (facts[operand].value_bits >= limit) {
-                    (facts[at].integer_conversion <- (InexactInteger:IntegerConversion)):void
+                    (facts[at].assertion_checks <- with_integer_conversion(facts[at].assertion_checks, InexactInteger:IntegerConversion)):void
                 }
-            } else { facts[at].integer_conversion <- (CheckIntegerRange:IntegerConversion); {} }
+            } else {
+                (facts[at].assertion_checks <- with_integer_conversion(facts[at].assertion_checks,
+                    CheckIntegerRange:IntegerConversion)):void
+            }
         };
         return 0:UInt8
     };
@@ -8938,7 +8960,7 @@ func check_bound_assertion(nodes:const ExprNodes in N, links:const NameWork in L
     if (issue != 0:UInt8) return issue;
     set_fact(facts, at, scalar_enum(), independent_value(), no_node(), links[at].value_identity, 0:UInt8);
     facts[at].identity_module <- links[at].value_module;
-    facts[at].enum_assertion_check <- true;
+    facts[at].assertion_checks <- with_operand_flag(facts[at].assertion_checks, 4:UInt64, true);
     return 0:UInt8
 }
 
@@ -10511,7 +10533,7 @@ func plain_text_operand(nodes:const ExprNodes in N, facts:const OperandFacts in 
     at:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner F} {
     if (facts[at].constant_value != 0:UInt8) return true;
     val operand <- at;
-    if (brand_type(facts[at].kind) && facts[at].integer_conversion == (NoIntegerCheck:IntegerConversion)) {
+    if (brand_type(facts[at].kind) && integer_conversion(facts[at].assertion_checks) == (NoIntegerCheck:IntegerConversion)) {
         ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node() };
         if (inspect_type_assertion(nodes, revision, used, at, assertion)) {
             (operand <- ungrouped(nodes, revision, used, assertion.operand)):void
@@ -13013,9 +13035,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].passes_owner <- 0:UInt8;
         facts[at].text_assertion <- 0:UInt8;
         facts[at].membership <- (KnownNonmember:MembershipPlan);
-        facts[at].enum_assertion_check <- false;
-        facts[at].integer_conversion <- (NoIntegerCheck:IntegerConversion);
-        facts[at].predicate_assertion_check <- false;
+        facts[at].assertion_checks <- 0:UInt64;
         facts[at].text_intrinsic <- 0:UInt8;
         facts[at].omitted_result <- false;
         facts[at].statement_operand <- false;

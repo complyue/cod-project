@@ -139,7 +139,6 @@ using "./../semantics/DeclarationTypes.cod" {
         check_declared_expressions, prepare_type_uses, unproved_type_assertion
 };
 using "./ModuleWorkspace.cod" { plan_module_source, plan_module_workspace, SourceScratchPlan, ModuleWorkspacePlan };
-using "./../semantics/OperandChecking.cod" IntegerConversion { NoIntegerCheck };
 using "./../semantics/OperandChecking.cod" OwnerRequirement { NoOwnerRequirement };
 using "./../semantics/OperandChecking.cod" MembershipPlan { KnownNonmember };
 using "./../semantics/OperandChecking.cod" {
@@ -2688,8 +2687,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             text_nul <- 0:UInt8; allocation_owner <- no_node(); allocation_before_initializers <- false; here_owner <- no_node();
             owner_requirement <- NoOwnerRequirement; owner_chain <- no_node(); owner_use_next <- no_node();
             passes_owner <- 0:UInt8; text_assertion <- 0:UInt8; membership <- KnownNonmember;
-            enum_assertion_check <- false; integer_conversion <- NoIntegerCheck;
-            predicate_assertion_check <- false; text_intrinsic <- 0:UInt8;
+            assertion_checks <- 0:UInt64; text_intrinsic <- 0:UInt8;
             omitted_result <- false; fixed_value_signature <- false; statement_operand <- false;
             text_method <- no_node(); text_call <- false; scope_void_suffix <- false
         });
