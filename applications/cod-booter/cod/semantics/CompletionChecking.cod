@@ -1525,7 +1525,7 @@ func exception_initialization(constructions:const ExceptionConstructionFacts in 
 func check_sum_constructor_delivery(links:const NameWork in L, views:const SuppliedViews in H,
     sites:const CompletionSites in X, first:UInt64, body:UInt64, used:UInt64) -> UInt8
     where {const owner L, const owner H, const owner X} {
-    if (!can_continue(sites, body)) return 0:UInt8;
+    if (!can_continue(sites, body) || has_bottom_drain(sites, body)) return 0:UInt8;
     val field <- first;
     for (unused in 0:UInt64 .. used) {
         if (field == no_node()) return 0:UInt8;

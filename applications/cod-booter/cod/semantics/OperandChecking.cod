@@ -7815,7 +7815,7 @@ func check_scope_tail(facts:OperandFacts in F, scope:UInt64, tail:UInt64) -> UIn
     val module <- if (tail == no_node()) { 0:UInt64 } else { (facts[tail].identity_module) };
     val diagnostic <- join_scope_result(facts, scope, kind, identity, module);
     if (diagnostic == 0:UInt8 && facts[scope].kind == 0:UInt8) {
-        if (facts[scope].case_resume != 0:UInt8) { set_result(facts, scope, never_result()); }
+        if (kind == never_result() || facts[scope].case_resume != 0:UInt8) { set_result(facts, scope, never_result()); }
         else { only_void(facts, scope); };
     } else {};
     return diagnostic;
@@ -8618,7 +8618,7 @@ func check_bound_name(names:const NameBindings in B, links:const NameWork in L,
         binding == loop_index() || binding == handle_binding()) {
         val declaration <- names[at].declaration;
         copy_fact(facts, at, declaration);
-        if (declaration < views.size) {
+        if (declaration < at && declaration < views.size) {
             case views[declaration] of {
                 PreparedSumField { val initialization <-, val readonly <-, } -> {
                     if (case views[at] of {
@@ -11292,8 +11292,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     val callable_form <- inspect_callable(nodes, revision, used, at, callable);
     if (callable_form == InvalidCallable) return invalid_operand_tree();
-    if (callable_form == ModuleCallable || callable_form == LexicalCallable || callable_form == CEntry)
-        return check_callable_tail(nodes, facts, at, callable);
+    if (callable_form == ModuleCallable || callable_form == LexicalCallable || callable_form == CEntry) {
+        if (names[at].kind == sum_constructor_binding()) return 0:UInt8;
+        return check_callable_tail(nodes, facts, at, callable)
+    };
     if (names[at].scope == no_node()) return 0:UInt8;
     ref membership = make MembershipSites { operand <- no_node(); target <- no_node() };
     if (inspect_type_membership(nodes, revision, used, at, membership))
@@ -12545,6 +12547,15 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
     # Number reserved owner words after the syntax-indexed words.
     val next <- tree.used;
     for (site in 0:UInt64 .. tree.used) {
+        if (site < views.size && names[site].kind == sum_constructor_binding()) {
+            case views[site] of {
+                PreparedSumConstructor { val owner_role <-, } -> {
+                    if (owner_role < tree.used && facts[owner_role].owner_requirement != (NoOwnerRequirement:OwnerRequirement))
+                        return operand_problem(report, owner_role, unproved_owner())
+                };
+                _ -> {}
+            }
+        };
         if (facts[site].owner_requirement != (NoOwnerRequirement:OwnerRequirement)) {
             facts[site].owner_chain <- next;
             next <- next + 1:UInt64;
