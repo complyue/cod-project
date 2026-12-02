@@ -2444,7 +2444,9 @@ func resolve_returning_pattern(source:const SourceBytes in S, nodes:const ExprNo
     val scope <- state.scope_node;
     val borrowed <- pattern.mode == ReferenceReturnMode || pattern.mode == PointerReturnMode ||
         pattern.owner_name != no_node();
-    if (state.here_group || (borrowed && is_scope_block(nodes, scope))) {
+    # A single-brace body keeps the supplier's scope and delayed context.
+    # Object lowering still needs a carrier for that live observation.
+    if ((!state.source_only && state.here_group) || (borrowed && is_scope_block(nodes, scope))) {
         reject_name(state, at, unsupported_returning_condition());
         return
     };
