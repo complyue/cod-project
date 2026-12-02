@@ -199,7 +199,10 @@ export data ExprPayload =
     | RangeLoop { header:NodeId, body:NodeId, empty:NodeLink, }
     | TypeMembership { operand:NodeId, target:NodeId, }
     | BoundedErasure { operand:NodeId, annotation:NodeId, }
-    | RawExtentCasePattern { binding:NodeId, };
+    | RawExtentCasePattern { binding:NodeId, }
+    | StructuralOwnerConstraint { previous:NodeLink, declared_owner:NodeId, schema:NodeId, readonly:bool, }
+    | OwnerRootRename { previous:NodeLink, actual:NodeId, required:NodeId, }
+    | OwnerRootView { actual_owner:NodeId, schema:NodeId, renames:NodeId, };
 
 export data ExprNode { span:SourceSpan, payload:ExprPayload, }
 export data AstSlot = Vacant {} | Occupied { node:ExprNode, };
@@ -1577,6 +1580,7 @@ export enum SignatureSyntax:UInt8 {
     OwningRegionResultClause,
     ScopedProcedureHead,
     PointerResultClause,
+    StructuralOwnerSignatureClause,
 }
 
 export data SignatureSites {
@@ -1662,6 +1666,16 @@ export func inspect_signature(nodes:const ExprNodes in N, revision:UInt64, used:
                     sites.annotation <- name.index;
                     sites.readonly <- readonly;
                     OwnerSignatureClause:SignatureSyntax
+                };
+                StructuralOwnerConstraint { val previous <-, val name <- declared_owner, val schema <-, val readonly <-, } -> {
+                    if (!optional_syntax_link(nodes, revision, at, previous, sites.previous) ||
+                        !published_syntax_id(nodes, revision, at, name) ||
+                        !published_syntax_id(nodes, revision, at, schema)) return InvalidSignature:SignatureSyntax;
+                    if (sites.previous == no_node() || type_list_count(nodes, sites.previous) != 0:UInt64)
+                        return OtherSignatureSyntax:SignatureSyntax;
+                    sites.annotation <- name.index;
+                    sites.readonly <- readonly;
+                    StructuralOwnerSignatureClause:SignatureSyntax
                 };
                 (TypeConstraint { val previous <- previous, val name <- type_name, }) -> {
                     signature_step(nodes, revision, at, previous, name, false, sites, TypeSignatureClause:SignatureSyntax)
@@ -1878,7 +1892,7 @@ func read_procedure_symbol_declaration(nodes:const ExprNodes in N, revision:UInt
 }
 
 export data TypeApplicationSites { name:UInt64, arguments:UInt64, }
-export data GenericProductSites { name:UInt64, parameters:UInt64, fields:UInt64, }
+export data GenericProductSites { name:UInt64, parameters:UInt64, fields:UInt64, owner_constraint:UInt64, }
 
 export func type_list_count(nodes:const ExprNodes in N, at:UInt64) -> UInt64 where {const owner N} {
     if (at >= nodes.size) return 0:UInt64;
@@ -1918,10 +1932,18 @@ func read_generic_product(nodes:const ExprNodes in N, revision:UInt64, at:UInt64
     if (!published_syntax_id(nodes, revision, at, name) ||
         name_syntax(nodes, at, name.index) != (OrdinaryName:NameSyntax) ||
         !published_syntax_id(nodes, revision, at, parameters) ||
-        type_list_count(nodes, parameters.index) == 0:UInt64 ||
         !optional_syntax_link(nodes, revision, at, fields, sites.fields)) return false;
     sites.name <- name.index;
     sites.parameters <- parameters.index;
+    sites.owner_constraint <- no_node();
+    if (type_list_count(nodes, parameters.index) == 0:UInt64) {
+        ref owner = make StructuralOwnerSites {
+            parameters <- no_node(); name <- no_node(); schema <- no_node(); readonly <- false
+        };
+        if (!inspect_structural_owner(nodes, revision, at, parameters.index, owner)) return false;
+        sites.parameters <- owner.parameters;
+        sites.owner_constraint <- parameters.index
+    };
     return true
 }
 
@@ -3094,6 +3116,89 @@ export func inspect_ref_readiness_assertion(nodes:const ExprNodes in N, revision
 
 export enum OwnerConstraintSyntax:UInt8 { NotOwnerConstraint, ReadonlyOwnerConstraint, WritableOwnerConstraint, }
 
+export data StructuralOwnerSites {
+    parameters:UInt64,
+    name:UInt64,
+    schema:UInt64,
+    readonly:bool,
+}
+
+export func inspect_structural_owner(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:StructuralOwnerSites in S) -> bool where {const owner N, owner S} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            StructuralOwnerConstraint { val previous <-, val declared_owner <-, val schema <-, val readonly <-, } -> {
+                if (!optional_syntax_link(nodes, revision, at, previous, sites.parameters) ||
+                    !published_syntax_id(nodes, revision, at, declared_owner) ||
+                    !published_syntax_id(nodes, revision, at, schema)) return false;
+                sites.name <- declared_owner.index;
+                sites.schema <- schema.index;
+                sites.readonly <- readonly;
+                true
+            };
+            _ -> false
+        };
+        _ -> false
+    }
+}
+
+export func adapted_owner_view(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
+    if (at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            OwnerRootView -> true;
+            _ -> false
+        };
+        _ -> false
+    }
+}
+
+export data OwnerRootViewSites {
+    owner_name:UInt64,
+    schema:UInt64,
+    actual_root:UInt64,
+    required_root:UInt64,
+}
+
+func read_single_root_rename(nodes:const ExprNodes in N, revision:UInt64, at:UInt64, sites:OwnerRootViewSites in S)
+    -> bool where {const owner N, owner S} {
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            OwnerRootRename { val previous <-, val actual <-, val required <-, } -> {
+                if ((case previous of { LinkTo -> true; _ -> false }) ||
+                    !published_syntax_id(nodes, revision, at, actual) ||
+                    !published_syntax_id(nodes, revision, at, required)) return false;
+                sites.actual_root <- actual.index;
+                sites.required_root <- required.index;
+                true
+            };
+            _ -> false
+        };
+        _ -> false
+    }
+}
+
+export func inspect_single_owner_root_view(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:OwnerRootViewSites in S) -> bool where {const owner N, owner S} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            OwnerRootView { val actual_owner <-, val schema <-, val renames <-, } -> {
+                if (!published_syntax_id(nodes, revision, at, actual_owner) ||
+                    !published_syntax_id(nodes, revision, at, schema) ||
+                    !published_syntax_id(nodes, revision, at, renames) ||
+                    !read_single_root_rename(nodes, revision, renames.index, sites)) return false;
+                sites.owner_name <- actual_owner.index;
+                sites.schema <- schema.index;
+                true
+            };
+            _ -> false
+        };
+        _ -> false
+    }
+}
+
 export func owner_constraint_syntax(nodes:const ExprNodes in N, at:UInt64) -> OwnerConstraintSyntax where {const owner N} {
     if (at >= nodes.size) return NotOwnerConstraint:OwnerConstraintSyntax;
     return case nodes[at:AstRow] of {
@@ -3101,6 +3206,9 @@ export func owner_constraint_syntax(nodes:const ExprNodes in N, at:UInt64) -> Ow
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
                 (OwnerConstraint { val readonly <- readonly, }) -> {
+                    if (readonly) { ReadonlyOwnerConstraint:OwnerConstraintSyntax } else { WritableOwnerConstraint:OwnerConstraintSyntax }
+                };
+                StructuralOwnerConstraint { val readonly <-, } -> {
                     if (readonly) { ReadonlyOwnerConstraint:OwnerConstraintSyntax } else { WritableOwnerConstraint:OwnerConstraintSyntax }
                 };
                 (_) -> { NotOwnerConstraint:OwnerConstraintSyntax };

@@ -3,7 +3,7 @@ using "ASCII" ASCII {
     LEFT_BRACE, RIGHT_BRACE
 };
 using "./Lexer.cod" {
-    const_word, exception_word, identifier, in_word, lexical_error, not_word, own_word, punctuation,
+    const_word, exception_word, identifier, in_word, lexical_error, not_word, own_word, owner_word, punctuation,
     reserved_lexical_binder, reserved_module_name, postpon_word, catch_word,
 };
 using "./ParserStorage.cod" {
@@ -12,7 +12,7 @@ using "./ParserStorage.cod" {
 using "./ParserStorage.cod" NodeLink { NoLink, LinkTo };
 using "./ParserStorage.cod" ExprPayload {
     NameReference, ModuleSyntax, ModuleItem, BlockSyntax, ScopeSyntax, BlockItem, AnnotatedBinding,
-        OwnerQualifiedType, AppliedType, TypeListItem
+        OwnerQualifiedType, AppliedType, TypeListItem, StructuralOwnerConstraint
 };
 using "./ParserStorage.cod" AstSlot { Occupied };
 using "./ParserStorage.cod" {
@@ -182,6 +182,8 @@ export func parse_identifier(source:const SourceBytes in S, tokens:const Tokens 
     return true;
 }
 
+enum TypeListRole:UInt8 { TypeArguments, TypeParameters, ProductParameters, }
+
 func parse_named_type_at(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
                           result:ParseResult in R, past:UInt64, depth:UInt64) -> bool
     where {const owner S, const owner T, owner A, owner R} {
@@ -192,7 +194,7 @@ func parse_named_type_at(source:const SourceBytes in S, tokens:const Tokens in T
         return false
     };
     val name <- result.root;
-    if (!parse_type_list(source, tokens, nodes, result, past, false, depth + 1:UInt64)) return false;
+    if (!parse_type_list(source, tokens, nodes, result, past, TypeArguments:TypeListRole, depth + 1:UInt64)) return false;
     val arguments <- result.root;
     append_syntax_node(nodes, result, syntax_first(nodes, result.used, name), tokens[result.next - 1:UInt64].past,
         make AppliedType {
@@ -218,16 +220,52 @@ func append_type_item(nodes:ExprNodes in A, result:ParseResult in R, previous:UI
         })
 }
 
+export func parse_structural_owner_constraint(source:const SourceBytes in S, tokens:const Tokens in T,
+    nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, previous:UInt64, first:UInt64, readonly:bool)
+    -> bool where {const owner S, const owner T, owner A, owner R} {
+    val name <- result.root;
+    result.next <- result.next + 1:UInt64;
+    if (!parse_named_type(source, tokens, nodes, result, past)) return false;
+    val schema <- result.root;
+    ref link = make NoLink {};
+    if (previous != no_node()) {
+        link = make LinkTo { node <- make NodeId { revision <- result.revision; index <- previous } };
+        {}
+    };
+    append_syntax_node(nodes, result, first, syntax_past(nodes, result.used, schema), make StructuralOwnerConstraint {
+        previous <- link;
+        declared_owner <- make NodeId { revision <- result.revision; index <- name };
+        schema <- make NodeId { revision <- result.revision; index <- schema };
+        readonly <- readonly
+    });
+    return result.diagnostic == 0:UInt8
+}
+
 # The tail links items back in source order. Its enclosing node owns the
 # full bracket extent.
 func parse_type_list(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
-                     result:ParseResult in R, past:UInt64, parameters:bool, depth:UInt64) -> bool
+                     result:ParseResult in R, past:UInt64, role:TypeListRole, depth:UInt64) -> bool
     where {const owner S, const owner T, owner A, owner R} {
     result.next <- result.next + 1:UInt64;
     val previous <- no_node();
     val delimiter <- 0:UInt8;
+    val at <- no_node();
     for (ordinal in 0:UInt64 .. past - result.next) {
-        if (parameters) {
+        at <- result.next;
+        if (role == ProductParameters:TypeListRole && at + 2:UInt64 < past && owner_word(source, tokens[at]) &&
+            punct_at(source, tokens, at + 2:UInt64, past) == COLON) {
+            result.next <- at + 1:UInt64;
+            if (!parse_identifier(source, tokens, nodes, result, past, expected_name()) ||
+                !parse_structural_owner_constraint(source, tokens, nodes, result, past, previous, tokens[at].first, false))
+                return false;
+            if (punct_at(source, tokens, result.next, past) != RIGHT_BRACKET) {
+                result.diagnostic <- 54:UInt8;
+                return false
+            };
+            result.next <- result.next + 1:UInt64;
+            return true
+        };
+        if (role != TypeArguments:TypeListRole) {
             if (!parse_module_name(source, tokens, nodes, result, past)) return false
         } else {
             if (!parse_named_type_at(source, tokens, nodes, result, past, depth)) return false
@@ -259,7 +297,12 @@ export func parse_named_type(source:const SourceBytes in S, tokens:const Tokens 
 export func parse_type_parameters(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
                                   result:ParseResult in R, past:UInt64) -> bool
     where {const owner S, const owner T, owner A, owner R} {
-    return parse_type_list(source, tokens, nodes, result, past, true, 0:UInt64)
+    return parse_type_list(source, tokens, nodes, result, past, TypeParameters:TypeListRole, 0:UInt64)
+}
+
+export func parse_product_parameters(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
+    result:ParseResult in R, past:UInt64) -> bool where {const owner S, const owner T, owner A, owner R} {
+    return parse_type_list(source, tokens, nodes, result, past, ProductParameters:TypeListRole, 0:UInt64)
 }
 
 export func exception_binder_width(source:const SourceBytes in S, tokens:const Tokens in T, at:UInt64, past:UInt64) -> UInt64

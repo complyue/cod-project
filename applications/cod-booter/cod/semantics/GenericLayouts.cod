@@ -5,7 +5,7 @@ using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, find_interface, generic_product_interface, generic_array_interface, generic_callable_interface, enum_type, sum_type,
     InterfacePayload { GenericProduct, GenericArray, GenericCallable, RecipeParameter, RecipeField, RecipeBuiltin, RecipeNominal,
-        RecipeTypeParameter, RecipeApplication, RecipeFormal, RecipeOwner, RecipeResult, RecipeNullInitializer },
+        RecipeTypeParameter, RecipeApplication, RecipeFormal, RecipeOwner, RecipeRequiredRoot, RecipeResult, RecipeNullInitializer },
     RecipeResultMode { ReferenceRecipe },
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate },
 };
@@ -40,7 +40,7 @@ data RecipeRanges {
     object_layout:bool,
 }
 
-export enum GenericConstructionForm:UInt8 { NoConstruction, ByInitializer, ByConstructor, }
+export enum GenericConstructionForm:UInt8 { NoConstruction, ByInitializer, ByConstructor, ByAdaptedInitializer, }
 export data GenericConstructionRequest {
     first:UInt64, past:UInt64, site:UInt64, owner_site:UInt64,
     form:GenericConstructionForm, has_arguments:bool,
@@ -130,6 +130,38 @@ func field_words(schemas:const AggregateFacts in A, imported:const ModuleInterfa
     return imported[header:InterfaceRow].object_words
 }
 
+func finish_product(members:ConcreteMembers in M, product:UInt64) -> bool where {owner M} {
+    if (members.products[product].root_schema != no_node()) {
+        val words <- members.products[product].object_words;
+        if (words != no_node()) {
+            (members.products[product].object_words <- if (words < 1152921504606846975:UInt64) {
+                words + 1:UInt64
+            } else { no_node() }):void
+        }
+    };
+    (members.products[product].complete <- true):void;
+    return true
+}
+
+func complete_required_root(members:ConcreteMembers in M, layouts:Layouts in W, product:UInt64,
+    schema:UInt64, field:UInt64, type:const TypeKey in T, readonly:bool) -> bool
+    where {owner M, owner W, const owner T} {
+    val row <- layouts.field_count;
+    if (row >= members.fields.size) {
+        (layouts.exhausted <- true):void;
+        return false
+    };
+    (members.fields[row] <- make MemberField {
+        declaration <- field; target <- type; mode <- ReferenceFormal; readonly <- readonly; fixed <- true;
+        next <- no_node(); ordinal <- no_node(); object_offset <- no_node(); object_words <- 1:UInt64
+    }):void;
+    (layouts.field_count <- row + 1:UInt64):void;
+    (members.products[product].root_schema <- schema):void;
+    (members.products[product].root_field <- row):void;
+    (members.products[product].bits <- false):void;
+    return true
+}
+
 func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in A,
     rows:const ModuleInterfaces in I, published:UInt64, local:const ModuleInterfaces in L,
     imported:const ModuleInterfaces in G, ranges:const RecipeRanges in C, members:ConcreteMembers in M,
@@ -157,14 +189,23 @@ func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in
         arguments <- members.products[product].arguments; arity <- arity
     };
     ref field_type = make TypeKey { category <- (UnknownType:TypeCategory); type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
+    if (cursor.next < past) {
+        case rows[cursor.next:InterfaceRow].payload of {
+            RecipeRequiredRoot { val schema <-, val target_module <-, val target_declaration <-, val readonly <-, } -> {
+                if (!read_nominal(names, schemas, imported, ranges, target_module, target_declaration, field_type) ||
+                    field_type.type_kind != record_type() ||
+                    !complete_required_root(members, layouts, product, schema, rows[cursor.next:InterfaceRow].declaration,
+                        field_type, readonly)) return false;
+                (cursor.next <- cursor.next + 1:UInt64):void
+            };
+            _ -> {}
+        }
+    };
     val recipe <- no_node();
     val words <- no_node();
     ref last_field = make UInt64 { no_node() };
     for (remaining in cursor.next .. past) {
-        if (cursor.next == past) {
-            (members.products[product].complete <- true):void;
-            return true
-        };
+        if (cursor.next == past) return finish_product(members, product);
         recipe <- cursor.next;
         cursor.next <- recipe + 1:UInt64;
         case rows[recipe:InterfaceRow].payload of {
@@ -188,8 +229,7 @@ func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in
         }
     };
     if (cursor.next != past) return false;
-    (members.products[product].complete <- true):void;
-    return true
+    return finish_product(members, product)
 }
 
 func complete_application(names:const NameBindings in B, schemas:const AggregateFacts in A,
@@ -439,11 +479,18 @@ func apply_constructor_requests(local:const ModuleInterfaces in L, local_count:U
     val product <- no_node();
     val site <- no_node();
     val code <- 0:UInt8;
+    val adapted <- false;
     for (at in 0:UInt64 .. requests.size) {
         product <- selected[at];
         if (product != no_node() && requests[at].site != no_node()) {
             site <- requests[at].site;
-            if (requests[at].form == (ByInitializer:GenericConstructionForm)) {
+            adapted <- requests[at].form == (ByAdaptedInitializer:GenericConstructionForm);
+            if ((members.products[product].root_schema != no_node()) != adapted) {
+                (report.diagnostic <- 157:UInt8):void;
+                (report.node <- site):void;
+                return false
+            };
+            if (adapted || requests[at].form == (ByInitializer:GenericConstructionForm)) {
                 if (!bind_placed_initializer(views, report, site, product, requests[at].owner_site,
                     members.products[product].constructor)) return false
             } else {

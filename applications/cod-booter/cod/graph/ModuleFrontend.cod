@@ -1,7 +1,9 @@
 using "./../semantics/GenericTypes.cod" { ConcreteMembers, GenericMethodEntries };
 using "./../semantics/GenericBodyChecking.cod" { GenericObjectBodies, GenericBodyOperations, GenericObjectCounts };
 using "./../syntax/ParserStorage.cod" NodeLink { NoLink };
-using "./../semantics/NameResolution.cod" { unsupported_reference_slot_formal, unsupported_fixed_formal, unsupported_named_region };
+using "./../semantics/NameResolution.cod" {
+    unsupported_reference_slot_formal, unsupported_fixed_formal, unsupported_named_region, unsupported_structural_owner
+};
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ExprPayload {
     NameReference, IntegerLiteral, TypedIntegerLiteral, CheckedTypeAssertion, BooleanLiteral, NamedThrow, LocalBinding, Formal, ExceptionResult,
@@ -139,7 +141,8 @@ export func rejected_unsupported_declaration(result:const ModuleBindingResult in
     if (result.stage == module_completion_failed()) return result.diagnostic == unsupported_case_transfer();
     return result.stage == module_binding_failed() &&
         (result.diagnostic == unsupported_module_declaration() ||
-         result.diagnostic == unsupported_named_region() || result.diagnostic == unsupported_const_local() ||
+         result.diagnostic == unsupported_named_region() || result.diagnostic == unsupported_structural_owner() ||
+         result.diagnostic == unsupported_const_local() ||
          result.diagnostic == unsupported_owning_region_result() ||
          result.diagnostic == unsupported_reference_slot_formal() || result.diagnostic == unsupported_fixed_formal() ||
          result.diagnostic == unsupported_procedure_symbol() || result.diagnostic == unsupported_scoped_procedure() ||

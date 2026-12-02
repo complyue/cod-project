@@ -180,6 +180,7 @@ export data InterfacePayload =
     RecipeNullInitializer { field:UInt64, owner_role:UInt64, } |
     RecipeParameter {} |
     RecipeOwner { readonly:bool, } |
+    RecipeRequiredRoot { schema:UInt64, target_module:UInt64, target_declaration:UInt64, readonly:bool, } |
     RecipeField { mode:FormalMode, readonly:bool, fixed:bool, } |
     RecipeFormal { mode:FormalMode, owner_role:UInt64, readonly:bool, fixed:bool, } |
     RecipeResult { mode:RecipeResultMode, owner_role:UInt64, readonly:bool, } |

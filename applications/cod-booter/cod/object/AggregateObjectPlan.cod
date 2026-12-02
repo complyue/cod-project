@@ -34,7 +34,10 @@ using "./../semantics/CaseSchemas.cod" {
         BitsValueResult, BitsReturnSnapshot, ValueCaseSubject,
         DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField, RegionFactory, RegionFactoryCallee,
         RegionReferenceInitializer, RegionalArrayInitializer,
-        ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer, StoredArrayField, StoredProductReference, StoredProductAlias, StoredRecordCaseReceiver, StoredExtentField, PlacedProductMember, ProductMemberInitializer, ProductMemberField, ProductMemberRecordField, ProductMemberFormal, ProductMemberLocal
+        ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
+        StoredArrayField, StoredProductReference, StoredProductAlias, StoredRecordCaseReceiver, StoredExtentField,
+        PlacedProductMember, ProductMemberInitializer, ProductMemberField, ProductMemberRecordField, ProductMemberFormal, ProductMemberLocal,
+        ProductRootInput, ProductRootReceiver
     }
 };
 
@@ -56,7 +59,9 @@ export data ObjectAggregateOperation =
     SnapshotProductLocal { words:UInt64, layout:UInt64, } |
     AcquireRegion { capacity:UInt64, words:UInt64, first:UInt64, } |
     BindRegion { input:UInt64, } |
-    ConstructReferenceRecord { owner_site:UInt64, words:UInt64, first:UInt64, formal_region:bool, } |
+    ConstructReferenceRecord { owner_site:UInt64, words:UInt64, first:UInt64, root:UInt64, formal_region:bool, } |
+    ReadProductRootReceiver { formal:UInt64, } |
+    ProjectProductRoot { receiver:UInt64, offset:UInt64, } |
     ProjectStoredReference { receiver:UInt64, owner_site:UInt64, offset:UInt64, extent:UInt64, nullable:bool, } |
     InitializeStoredReference { operand:UInt64, offset:UInt64, next:UInt64, nullable:bool, } |
     ProjectRegionRoot { owner_site:UInt64, offset:UInt64, words:UInt64, stored_extent:UInt64, } |
@@ -391,7 +396,7 @@ func stored_extent_offset(layouts:const AggregateFacts in L, field:UInt64, modul
 }
 
 func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
-    plans:ObjectAggregateSites in P, at:UInt64, owner_site:UInt64, words:UInt64, first:UInt64, last:UInt64)
+    plans:ObjectAggregateSites in P, at:UInt64, owner_site:UInt64, words:UInt64, first:UInt64, last:UInt64, root:UInt64)
     -> UInt64 where {const owner C, const owner N, owner P} {
     if (words == 0:UInt64 || words == no_node()) return at;
     val item <- first;
@@ -399,7 +404,7 @@ func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:
     for (unused in 0:UInt64 .. at + 1:UInt64) {
         if (item == no_node()) {
             plans[at] <- make ConstructReferenceRecord {
-                owner_site <- owner_site; words <- words; first <- first; formal_region <- false
+                owner_site <- owner_site; words <- words; first <- first; root <- root; formal_region <- false
             };
             return no_node()
         };
@@ -447,7 +452,7 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
     for (unused in 0:UInt64 .. at + 1:UInt64) {
         if (item == no_node()) {
             plans[at] <- make ConstructReferenceRecord {
-                owner_site <- owner_site; words <- words; first <- first; formal_region <- formal_region
+                owner_site <- owner_site; words <- words; first <- first; root <- no_node(); formal_region <- formal_region
             };
             return no_node()
         };
@@ -874,8 +879,12 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             ProductMemberFormal -> {};
             ProductMemberLocal -> {};
             ProductMemberInitializer -> {};
-            PlacedProductMember { val owner_site <-, val words <-, val first <- first_initializer, val last <- last_initializer, } -> {
-                problem <- prepare_placed_product_fields(cases, links, plans, at, owner_site, words, first, last);
+            ProductRootInput -> {};
+            ProductRootReceiver { val formal <-, } -> {
+                (plans[at] <- make ReadProductRootReceiver { formal <- formal }):void
+            };
+            PlacedProductMember { val owner_site <-, val words <-, val first <- first_initializer, val last <- last_initializer, val root <-, } -> {
+                problem <- prepare_placed_product_fields(cases, links, plans, at, owner_site, words, first, last, root);
                 if (problem != no_node()) return problem
             };
             ProductMemberField { val receiver <-, val owner_site <-, val offset <-, val kind <-, } -> {
@@ -891,12 +900,16 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             ProductMemberRecordField { val receiver <-, val owner_site <-, val offset <-, val target <-, } -> {
                 if (offset == no_node() ||
                     declared_c_layout(layouts, interfaces, published, target.defining_module, target.identity)) return at;
-                words <- object_extent(target, layouts, interfaces, published);
-                if (words == 0:UInt64 || words > 1152921504606846975:UInt64) return at;
-                (plans[at] <- make ProjectStoredReference {
-                    receiver <- receiver; owner_site <- owner_site; offset <- offset;
-                    extent <- words * 8:UInt64; nullable <- false
-                }):void
+                if (case cases[receiver] of { ProductRootReceiver -> true; _ -> false }) {
+                    (plans[at] <- make ProjectProductRoot { receiver <- receiver; offset <- offset }):void
+                } else {
+                    words <- object_extent(target, layouts, interfaces, published);
+                    if (words == 0:UInt64 || words > 1152921504606846975:UInt64) return at;
+                    (plans[at] <- make ProjectStoredReference {
+                        receiver <- receiver; owner_site <- owner_site; offset <- offset;
+                        extent <- words * 8:UInt64; nullable <- false
+                    }):void
+                }
             };
             StoredArrayField { val receiver <-, val owner_site <-, val record <-, val field <-, } -> {
                 offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, true);

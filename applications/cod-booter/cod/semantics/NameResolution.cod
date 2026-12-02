@@ -57,7 +57,10 @@ using "./../syntax/ParserStorage.cod" CallableSyntax {
 using "./../syntax/ParserStorage.cod" SignatureSyntax {
     SignatureHead, ValueResultClause, BorrowedResultClause, ExceptionResultClause, ThrowsSignatureClause,
     TypeSignatureClause, OwnerSignatureClause, InvalidSignature, OtherSignatureSyntax, PointerResultClause, OwningRegionResultClause,
+    StructuralOwnerSignatureClause,
 };
+using "./../syntax/ParserStorage.cod" { StructuralOwnerSites, inspect_structural_owner, adapted_owner_view,
+    OwnerRootViewSites, inspect_single_owner_root_view };
 using "./../syntax/ParserStorage.cod" BindingSyntax { BareBinding, InvalidBindingSyntax, TypedBinding };
 using "./../syntax/ParserStorage.cod" FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal,
     PlaceFormal, InitializingPlaceFormal, HandleFormal, ReferenceSlotFormal };
@@ -565,6 +568,7 @@ export func wrong_type_argument_count() -> UInt8 { return 155:UInt8; }
 func missing_type_arguments() -> UInt8 { return 156:UInt8; }
 export func unsupported_generic_constructor() -> UInt8 { return 157:UInt8; }
 export func unsupported_generic_export() -> UInt8 { return 158:UInt8; }
+export func unsupported_structural_owner() -> UInt8 { return 230:UInt8; }
 
 func reject_name(state:NameState in R, node:UInt64, diagnostic:UInt8) -> void where {owner R} {
     state.diagnostic <- diagnostic;
@@ -734,7 +738,7 @@ func is_raw_fill(source:const SourceBytes in S, nodes:const ExprNodes in N,
         source[first] == LOWER_R && source[first + 1:UInt64] == LOWER_A && source[first + 2:UInt64] == LOWER_W
 }
 
-func same_name(source:const SourceBytes in S, nodes:const ExprNodes in N, left:UInt64, right:UInt64) -> bool
+export func same_name(source:const SourceBytes in S, nodes:const ExprNodes in N, left:UInt64, right:UInt64) -> bool
     where {const owner S, const owner N} {
     return same_bytes(source, spelling_start(nodes, left), spelling_end(source, nodes, left),
                       source, spelling_start(nodes, right), spelling_end(source, nodes, right));
@@ -1104,7 +1108,7 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
                     (parameters <- array.entries):void
                 }
             } else {
-                ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node() };
+                ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node() };
                 if (inspect_generic_product(nodes, revision, used, declaration, product)) {
                     (parameters <- product.parameters):void
                 }
@@ -2073,6 +2077,30 @@ func resolve_region_schema(source:const SourceBytes in S, nodes:const ExprNodes 
     remember(bindings, name, bindings[found].declaration, named_region_schema())
 }
 
+func resolve_adapted_placement(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, work:const NameWork in W, state:NameState in R, placement:UInt64) -> void
+    where {const owner S, const owner N, owner B, const owner W, owner R} {
+    ref view = make OwnerRootViewSites {
+        owner_name <- no_node(); schema <- no_node(); actual_root <- no_node(); required_root <- no_node()
+    };
+    if (!inspect_single_owner_root_view(nodes, state.syntax_revision, state.syntax_used, placement, view)) {
+        reject_name(state, placement, unsupported_structural_owner());
+        return
+    };
+    resolve_owner(source, nodes, bindings, work, state, view.owner_name, state.used, true);
+    if (state.diagnostic != 0:UInt8) return;
+    if (bindings[view.owner_name].kind != owned_region_binding()) {
+        reject_name(state, view.owner_name, unsupported_structural_owner());
+        return
+    };
+    resolve_region_schema(source, nodes, bindings, work, state, view.schema);
+    if (state.diagnostic == 0:UInt8) {
+        remember(bindings, placement, bindings[view.owner_name].declaration, owned_region_binding());
+        bindings[placement].scope <- state.scope_node;
+        (bindings[placement].finalizer <- state.finalizer):void
+    }
+}
+
 func resolve_region_acquisition(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:NameBindings in B, work:NameWork in W, state:NameState in R, input:UInt64,
     schema:UInt64, acquisition:const RegionConstructionSites in A) -> void
@@ -2217,6 +2245,7 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         initializer <- no_node(); contents <- no_node();
     };
     val shape <- inspect_construction(nodes, state.syntax_revision, state.syntax_used, at, construction);
+    val adapted <- adapted_owner_view(nodes, construction.placement);
     if (state.repeated && (state.here_group || state.local_sum_input != at ||
         (shape != BracedConstruction && shape != StorageReservation) || construction.placement != no_node() ||
         construction.queried_operand != no_node())) {
@@ -2302,8 +2331,16 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
     if (state.diagnostic != 0:UInt8) return;
     val owner_name <- construction.placement;
     if (owner_name != no_node()) {
-        resolve_owner(source, nodes, bindings, work, state, owner_name, state.used,
-            array_initializer || (record_initializer && shape == BracedConstruction));
+        if (adapted) {
+            if (shape != BracedConstruction || requested >= at || bindings[requested].kind != closed_product_binding()) {
+                reject_name(state, owner_name, unsupported_structural_owner());
+                return
+            };
+            resolve_adapted_placement(source, nodes, bindings, work, state, owner_name)
+        } else {
+            resolve_owner(source, nodes, bindings, work, state, owner_name, state.used,
+                array_initializer || (record_initializer && shape == BracedConstruction))
+        };
         if (state.diagnostic != 0:UInt8) return;
     } else {};
     if (shape == PositionalConstruction || text_initializer || builder_initializer) {
@@ -4428,16 +4465,30 @@ func register_native_callables(source:const SourceBytes in S, nodes:const ExprNo
 }
 
 func bind_constraint_names(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
-                           work:NameWork in W, state:NameState in R, head:UInt64) -> void
+                           work:NameWork in W, state:NameState in R, head:UInt64, structural:bool) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
     ref signature = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
+    };
+    ref required = make StructuralOwnerSites {
+        parameters <- no_node(); name <- no_node(); schema <- no_node(); readonly <- false
     };
     val clause <- work[head].next;
     val shape <- InvalidSignature;
     for (unused in 0:UInt64 .. state.syntax_used) {
         if (clause == no_node()) return;
         shape <- inspect_signature(nodes, state.syntax_revision, state.syntax_used, clause, signature);
+        if (shape == StructuralOwnerSignatureClause) {
+            if (!structural) { reject_name(state, clause, unsupported_structural_owner()); return };
+            if (!inspect_structural_owner(nodes, state.syntax_revision, state.syntax_used, clause, required)) {
+                reject_name(state, clause, invalid_module_tree());
+                return
+            };
+            resolve_region_schema(source, nodes, bindings, work, state, required.schema);
+            if (state.diagnostic != 0:UInt8) return;
+            declare_name(source, nodes, bindings, work, state, required.name, clause, owner_binding(), duplicate_binding());
+            remember(bindings, clause, clause, owner_binding())
+        };
         if (shape == InvalidSignature || shape == OtherSignatureSyntax || shape == SignatureHead) {
             reject_name(state, clause, invalid_module_tree());
             return;
@@ -4452,10 +4503,10 @@ func bind_constraint_names(source:const SourceBytes in S, nodes:const ExprNodes 
 }
 
 func register_constraints(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
-                          work:NameWork in W, state:NameState in R, head:UInt64) -> bool
+                          work:NameWork in W, state:NameState in R, head:UInt64, structural:bool) -> bool
     where {const owner S, const owner N, owner B, owner W, owner R} {
     val first <- state.used;
-    bind_constraint_names(source, nodes, bindings, work, state, head);
+    bind_constraint_names(source, nodes, bindings, work, state, head, structural);
     if (state.diagnostic != 0:UInt8) return false;
     # The header uses one constraint namespace. Only owner bindings remain
     # lexical value names in the definition body.
@@ -4531,7 +4582,7 @@ func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes i
                 resolve_type_annotation(source, nodes, bindings, work, state, signature.annotation, state.used, false, false);
                 if (state.diagnostic != 0:UInt8) return;
             } else {
-                if (shape != OwnerSignatureClause && shape != TypeSignatureClause) {
+                if (shape != OwnerSignatureClause && shape != StructuralOwnerSignatureClause && shape != TypeSignatureClause) {
                     reject_name(state, clause, invalid_module_tree());
                     return
                 }
@@ -4825,7 +4876,7 @@ func bind_generic_constructor(source:const SourceBytes in S, nodes:const ExprNod
     };
     check_owner_inputs(nodes, bindings, work, state, head, formals, destination);
     if (state.diagnostic == 0:UInt8) {
-        ref fields = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node() };
+        ref fields = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node() };
         if (!inspect_generic_product(nodes, revision, used, product, fields)) {
             reject_name(state, product, invalid_module_tree());
             return
@@ -4907,7 +4958,8 @@ func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes 
         reject_name(state, definition, invalid_module_tree());
         return;
     };
-    val type_parameters <- register_constraints(source, nodes, bindings, work, state, head);
+    val type_parameters <- register_constraints(source, nodes, bindings, work, state, head,
+        mode == ModuleCallable && !constructor && !sum_constructor);
     if (state.diagnostic != 0:UInt8) return;
     if (type_parameters) { bindings[definition].template_body <- true };
     if (mode == ModuleCallable && type_parameters) {
@@ -5020,7 +5072,7 @@ func resolve_nested_callable(source:const SourceBytes in S, nodes:const ExprNode
         failed_node <- no_node(); enclosing_defer <- no_node();
     };
     if (scoped) {
-        register_constraints(source, nodes, bindings, work, body, handler.head);
+        register_constraints(source, nodes, bindings, work, body, handler.head, false);
         if (body.diagnostic == 0:UInt8) { resolve_header_types(source, nodes, bindings, work, body, handler.head) };
         if (body.diagnostic == 0:UInt8) {
             resolve_formals(source, nodes, bindings, work, body, header.parameter_tail, OrdinaryParameters:FormalNameRole);
@@ -5298,12 +5350,29 @@ func bind_generic_parameters(source:const SourceBytes in S, nodes:const ExprNode
 func bind_generic_product_fields(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:NameBindings in B, work:NameWork in W, state:NameState in R, form:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
-    ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node() };
+    ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node() };
     if (!inspect_generic_product(nodes, state.syntax_revision, state.syntax_used, form, product)) {
         reject_name(state, form, invalid_module_tree());
         return
     };
+    ref owner_requirement = make StructuralOwnerSites {
+        parameters <- no_node(); name <- no_node(); schema <- no_node(); readonly <- false
+    };
+    if (product.owner_constraint != no_node()) {
+        if (!inspect_structural_owner(nodes, state.syntax_revision, state.syntax_used, product.owner_constraint, owner_requirement) ||
+            product.parameters == no_node()) {
+            reject_name(state, product.owner_constraint, unsupported_structural_owner());
+            return
+        };
+        resolve_region_schema(source, nodes, bindings, work, state, owner_requirement.schema);
+        if (state.diagnostic != 0:UInt8) return
+    };
     if (!bind_generic_parameters(source, nodes, bindings, work, state, form, product.parameters)) return;
+    if (owner_requirement.name != no_node()) {
+        declare_name(source, nodes, bindings, work, state, owner_requirement.name, product.owner_constraint,
+            owner_binding(), duplicate_binding());
+        if (state.diagnostic != 0:UInt8) return
+    };
     resolve_formals(source, nodes, bindings, work, state, product.fields, AggregateFields:FormalNameRole)
 }
 

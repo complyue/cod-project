@@ -185,7 +185,7 @@ using "./CaseSchemas.cod" {
         RegionReferenceInitializer, RegionalArrayInitializer,
         ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
         StoredProductReference, StoredProductAlias, StoredRecordCaseReceiver, StoredExtentField, ProductMemberFormal,
-        PlacedProductMember, ProductMemberInitializer, ProductMemberField, ProductMemberRecordField }
+        PlacedProductMember, ProductMemberInitializer, ProductMemberField, ProductMemberRecordField, ProductRootReceiver }
 }
 using "./ExceptionPayload.cod" {
     CaughtFieldUses, CaughtFieldUse { CaughtField }, unknown_exception_field
@@ -807,7 +807,7 @@ func compatible_operand_nominal(facts:const OperandFacts in F, operand:UInt64, k
     where {const owner F} {
     return facts[operand].kind != kind ||
         (kind != scalar_enum() && !brand_type(kind) && kind != product_kind() &&
-         kind != source_builder_loan() && kind != source_array_loan()) ||
+         kind != source_builder_loan() && kind != source_array_loan() && kind != generic_member_loan()) ||
         (facts[operand].identity == identity && facts[operand].identity_module == module);
 }
 
@@ -7587,6 +7587,13 @@ func static_string(facts:const OperandFacts in F, at:UInt64) -> bool where {cons
         facts[at].target_readonly != 0:UInt8
 }
 
+func conditional_arm_result() -> UInt8 { 2:UInt8 }
+
+export func borrowed_member_result(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
+    return facts[at].kind == generic_member_loan() && facts[at].reception == borrowed_ref() &&
+        facts[at].target_presence == present_target() && facts[at].owner != no_node()
+}
+
 # List entries carry the reached normal tail type. Explicit discard still
 # checks that type, without imposing a read of the tail's target.
 func check_sequence_item(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
@@ -7625,6 +7632,7 @@ func check_sequence_item(nodes:const ExprNodes in N, facts:OperandFacts in F, at
         if (facts[at].arm_result != 0:UInt8 &&
             (scalar_kind(facts[expression].kind) || facts[expression].kind == null_literal() ||
              facts[expression].kind == unresolved_integer() || static_string(facts, expression) ||
+             (facts[at].arm_result == conditional_arm_result() && borrowed_member_result(facts, expression)) ||
              (facts[expression].reception == nullable_ptr() &&
                 (facts[expression].kind == source_sum_target() || facts[expression].kind == source_product_loan())))) {
             copy_fact(facts, at, expression);
@@ -8859,6 +8867,11 @@ func check_group(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
         return 0:UInt8
     };
     if (kind == product_kind()) return unsupported_product_layout();
+    if (kind == source_product_loan() && facts[inner].reception == borrowed_ref() &&
+        facts[at].discarded_result == explicit_discard()) {
+        only_void(facts, at);
+        return 0:UInt8
+    };
     if (kind == void_result() || kind == never_result() || kind == exception_type() || immutable_text_kind(kind) ||
         kind == null_literal() || kind == fitted_extent() || kind == fit_residual() ||
         (kind == source_array_loan() && facts[inner].reception == borrowed_ref()) ||
@@ -11837,10 +11850,13 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                         return invalid_operand_tree()
                 };
                 contextual <- if (placement == no_node() && at < cases.size) {
-                    case cases[at] of { RegionalArrayInitializer { val acquisition <-, } -> acquisition; _ -> no_node() }
+                    case cases[at] of { RegionalArrayInitializer { val owner_site <-, } -> owner_site; _ -> no_node() }
                 } else { no_node() };
-                if (contextual != no_node() && (contextual <= at || contextual >= cases.size ||
-                    !(case cases[contextual] of { DirectRegionAcquisition -> true; _ -> false })))
+                if (contextual != no_node() && (contextual >= cases.size || !(case cases[contextual] of {
+                    DirectRegionAcquisition -> contextual > at;
+                    RegionLocalAcquisition -> contextual < at && region_holder_access(nodes, contextual) == WritableRegionHolder;
+                    _ -> false
+                })))
                     return unproved_owner();
                 actual_owner <- if (contextual == no_node()) { owner_site } else { contextual };
                 array_problem <- check_prepared_array_construction(nodes, names, selected, facts, at, used, revision,
@@ -12020,6 +12036,13 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 mark_allocation_before_initializers(facts, at);
                 return check_placed_product_member(nodes, facts, links, cases, at, member, owner_site, fields,
                     first, last, used)
+            };
+            ProductRootReceiver { val formal <-, } -> {
+                if (formal >= at || facts[formal].kind != generic_member_loan() ||
+                    facts[formal].reception != borrowed_ref() || facts[formal].target_presence != present_target())
+                    return unproved_owner();
+                copy_fact(facts, at, formal);
+                return 0:UInt8
             };
             ProductMemberField { val receiver <-, val member <-, val owner_site <-, val kind <-, val array_member <-,
                 val readonly <-, val formal_owner <-, } -> {
@@ -12355,6 +12378,19 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
         val record_rebind_issue <- 0:UInt8;
         if (destination < cases.size) {
             case cases[destination] of {
+                RegionRootField { val owner_site <-, val field <-, val target <- value_type, val readonly <-, val stored <-, }
+                    | stored && target.kind == record_type() -> {
+                    if (facts[destination].kind == never_result() || facts[assignment.input].kind == never_result()) {
+                        set_result(facts, at, never_result());
+                        return 0:UInt8
+                    };
+                    if (region_holder_access(nodes, owner_site) != WritableRegionHolder ||
+                        formal_binding_is_fixed(nodes, revision, used, field)) return expected_writable_place();
+                    record_rebind_issue <- check_required_record_target(nodes, facts, assignment.input, owner_site, target, readonly);
+                    if (record_rebind_issue != 0:UInt8) return record_rebind_issue;
+                    copy_fact(facts, at, destination);
+                    return 0:UInt8
+                };
                 ProductMemberField { val receiver <-, val kind <-, val fixed <-, val readonly <-, } | kind == array_type() -> {
                     if (facts[destination].kind == never_result()) {
                         copy_fact(facts, at, destination);
@@ -13195,8 +13231,8 @@ func prepare_result_use(nodes:const ExprNodes in N, facts:OperandFacts in F, at:
     };
     ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node(); };
     if (inspect_conditional(nodes, revision, used, at, branch)) {
-        facts[branch.consequent].arm_result <- 1:UInt8;
-        facts[branch.alternative].arm_result <- 1:UInt8;
+        facts[branch.consequent].arm_result <- conditional_arm_result();
+        facts[branch.alternative].arm_result <- conditional_arm_result();
         if (facts[at].statement_operand && is_braced_statement_guard(nodes, branch, used, revision)) {
             # The guard can join without a payload. Only ordinary discard
             # reaches its arms, so nested value joins still check their types.
