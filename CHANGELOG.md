@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Erase a checked whole regional array for reuse
+
+<a id="k-seed-whole-regional-array-offer-20261202"></a>
+**K-SEED-WHOLE-REGIONAL-ARRAY-OFFER-20261202.** The seed uses the checked inline allocation and its initialized header to erase a whole regional named array, including a fixed local alias. `WholeVectorOffer` exposes the exact 24-byte allocation. A smaller fit returns 42 without another reservation and preserves the separate live vector prefix and neighboring backing. An oversized request falls back to ordinary `make` and returns 73 with the original offer unchanged. A grouped direct `make` evaluates the count once. Empty raw-backed arrays retain the initialized header, and readonly erasure preserves target access. Located owner, access, and unknown-backing rejections preserve prior IR, bitcode and C providers. Full seed translation of the booter reproduces its LLVM IR and C providers byte for byte. Stored manager offers and unchecked backing provenance remain outside this profile. [Whole-object erasure](design/RegionalOwnership.md#fitting-and-reusing-storage) · [Source](https://github.com/complyue/cod-project/commit/873a6382b653bb6b23359503d77ce5e76d1ed567)
+
 ## 2026-12-02 — Grow checked lexical spans and initialize fitted regional arrays
 
 <a id="k-booter-linux-lexical-span-growth-20261202"></a>
