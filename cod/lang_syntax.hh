@@ -2139,9 +2139,10 @@ class Parser {
       if (is(";") && (starts_short_case_arm(1) || starts_full_case_arm(1))) ++cursor_;
       const auto first = cursor_;
       const auto saved = controls_;
+      const bool short_head = starts_short_case_arm();
+      const bool arm = short_head || starts_full_case_arm();
       try {
-        const bool short_head = starts_short_case_arm();
-        if (short_head || starts_full_case_arm()) {
+        if (arm) {
           result->children.push_back(read_case_arm(short_head));
         } else {
           auto item = is("assert") ? predicate_assertion() : expression();
@@ -2157,8 +2158,8 @@ class Parser {
         controls_ = saved;
         result->children.push_back(recover_operand(first, failure.diagnostic, SyntaxRole::block_item));
       }
-      if (!is("}")) expect(";");
-      else take(";");
+      if (take(";") || is("}")) continue;
+      if (!arm || (!starts_short_case_arm() && !starts_full_case_arm())) expect(";");
     }
     controls_.parsing_case = previous;
     return result;

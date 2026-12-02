@@ -303,13 +303,14 @@ func parse_block_item(source:const SourceBytes in S, tokens:const Tokens in T,
     val separator <- result.next;
     if (separator < past) {
         val delimiter <- punct_at(source, tokens, separator, past);
+        val next_arm <- mode == (DirectCaseArmItem:BlockItemMode) && starts_case_arm(source, tokens, separator, past);
         val next_return <- mode == (OrdinaryBlockItem:BlockItemMode) &&
             return_word(source, tokens[separator]) &&
             (case nodes[expression:AstRow] of {
                 Occupied { val syntax <- node, } -> case syntax.payload of { LocalBinding -> true; _ -> false };
                 _ -> false
             });
-        if (delimiter != SEMICOLON && delimiter != RIGHT_BRACE && !next_return &&
+        if (delimiter != SEMICOLON && delimiter != RIGHT_BRACE && !next_arm && !next_return &&
             !braced_reference_group(nodes, result.revision, result.used, expression) &&
             !(mode == (OrdinaryBlockItem:BlockItemMode) &&
               follows_braced_if(source, tokens, nodes, start, separator, past, expression)) &&
