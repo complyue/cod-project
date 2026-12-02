@@ -318,8 +318,9 @@ export array OperandFacts[UInt64]:OperandFact;
 
 # The conversion occupies the low two bits. Bits 2 and 3 independently
 # record an enum assertion and a predicate assertion.
-export func integer_conversion(checks:UInt64) -> IntegerConversion {
-    val code <- checks % 4:UInt64;
+export func integer_conversion(facts:const OperandFacts in F, at:UInt64)
+    -> IntegerConversion where {const owner F} {
+    val code <- facts[at].assertion_checks % 4:UInt64;
     if (code == 1:UInt64) return CheckIntegerRange:IntegerConversion;
     if (code == 2:UInt64) return InexactInteger:IntegerConversion;
     return NoIntegerCheck:IntegerConversion
@@ -334,8 +335,17 @@ func with_integer_conversion(checks:UInt64, selected:IntegerConversion) -> UInt6
     return checks - checks % 4:UInt64 + code
 }
 
-export func enum_assertion_check(checks:UInt64) -> bool { return checks % 8:UInt64 >= 4:UInt64 }
-export func predicate_assertion_check(checks:UInt64) -> bool { return checks % 16:UInt64 >= 8:UInt64 }
+export func enum_assertion_check(facts:const OperandFacts in F, at:UInt64)
+    -> bool where {const owner F} {
+    val checks <- facts[at].assertion_checks;
+    return (checks / 4:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+export func predicate_assertion_check(facts:const OperandFacts in F, at:UInt64)
+    -> bool where {const owner F} {
+    val checks <- facts[at].assertion_checks;
+    return (checks / 8:UInt64) % 2:UInt64 != 0:UInt64
+}
 
 # Low two bits hold payload readiness. Bits 2 and 3 record a slot loan
 # and a slot alias independently of that payload state.
@@ -10533,7 +10543,7 @@ func plain_text_operand(nodes:const ExprNodes in N, facts:const OperandFacts in 
     at:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner F} {
     if (facts[at].constant_value != 0:UInt8) return true;
     val operand <- at;
-    if (brand_type(facts[at].kind) && integer_conversion(facts[at].assertion_checks) == (NoIntegerCheck:IntegerConversion)) {
+    if (brand_type(facts[at].kind) && integer_conversion(facts, at) == (NoIntegerCheck:IntegerConversion)) {
         ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node() };
         if (inspect_type_assertion(nodes, revision, used, at, assertion)) {
             (operand <- ungrouped(nodes, revision, used, assertion.operand)):void
