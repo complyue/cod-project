@@ -87,6 +87,7 @@ using "./../syntax/ParserStorage.cod" {
     LocalBindingSites, inspect_local_binding, text_literal_syntax, DirectCallSites,
         direct_invocation, inspect_invocation,
     FieldSelectionSites, inspect_field_selection, ConditionalSites, inspect_conditional, BinarySites, inspect_binary,
+    ReturningSites, inspect_returning, ReturningMode { InferredReturnMode },
     CaseSites, inspect_case, AssertionSites, inspect_type_assertion, module_tail,
     reserves_storage, checked_ref_argument,
     RangeBounds, RangeSites, inspect_range_header, inspect_range_loop,
@@ -121,6 +122,7 @@ using "./NameResolution.cod" {
     definition_name, transfer_name, record_initializer_label, array_type, here_receiver_binding, enum_value,
     generic_method_binding, uninstantiated_method, unsupported_generic_type,
     is_lexical_builder, lexical_builder_type,
+    return_pattern_binding, LocalRuntimeState { ReadsObservedValue, ObservesReturnValue },
 };
 using "./../graph/ModuleExports.cod" {
     SelectedExports, symbol_export, print_export_identity,
@@ -334,6 +336,7 @@ export func unresolved_integer() -> UInt8 { return 24:UInt8 }
 export func rejected_return_result() -> UInt8 { return 25:UInt8 }
 func blocked_return_result() -> UInt8 { return 26:UInt8 }
 export func prepared_product_argument() -> UInt8 { return 27:UInt8 }
+func pending_return_operand() -> UInt8 { return 28:UInt8 }
 func unproved_generic_body() -> UInt8 { return 167:UInt8 }
 
 func nominal_source_loan(kind:UInt8) -> bool {
@@ -388,6 +391,9 @@ export func expected_writable_place() -> UInt8 { return 7:UInt8; }
 export func unproved_nonnull_borrow() -> UInt8 { return 8:UInt8; }
 export func wrong_argument_count() -> UInt8 { return 9:UInt8; }
 export func wrong_return_type() -> UInt8 { return 10:UInt8; }
+func unsealed_returning_value() -> UInt8 { return 181:UInt8 }
+func impossible_returning_type() -> UInt8 { return 182:UInt8 }
+func unsupported_returning_dependency() -> UInt8 { return 184:UInt8 }
 func bottom_return_preparation() -> UInt8 { return 183:UInt8 }
 export func unproved_call_target() -> UInt8 { return 11:UInt8; }
 export func operand_storage_exhausted() -> UInt8 { return 12:UInt8; }
@@ -6238,6 +6244,11 @@ func check_sequence_item(nodes:const ExprNodes in N, facts:OperandFacts in F, at
     entry:const SequenceEntry in E) -> void
     where {const owner N, owner F, const owner E} {
     val previous <- entry.previous;
+    if (facts[entry.item].kind == pending_return_operand() ||
+        (previous != no_node() && facts[previous].kind == pending_return_operand())) {
+        set_result(facts, at, pending_return_operand());
+        return
+    };
     if (previous != no_node() && facts[previous].kind == never_result()) {
         set_result(facts, at, never_result());
         return;
@@ -6272,6 +6283,13 @@ func check_sequence_item(nodes:const ExprNodes in N, facts:OperandFacts in F, at
 func sequence_result(facts:const OperandFacts in F, tail:UInt64) -> UInt8 where {const owner F} {
     if (tail == no_node()) return void_result();
     return facts[tail].kind;
+}
+
+func apply_block_result(facts:OperandFacts in F, at:UInt64, tail:UInt64) -> void where {owner F} {
+    if (tail != no_node() && facts[at].arm_result != 0:UInt8) { copy_fact(facts, at, tail); } else {
+        val result <- sequence_result(facts, tail);
+        if (scalar_kind(result)) { set_bits_result(facts, at, tail); } else { set_result(facts, at, result); }
+    }
 }
 
 # Abrupt paths add no normal result to a full scope or try expression.
@@ -6362,6 +6380,10 @@ func check_conditional(nodes:const ExprNodes in N, facts:OperandFacts in F, at:U
     if (facts[condition].kind == never_result()) { set_result(facts, at, never_result()); return 0:UInt8; } else {};
     val yes <- branch.consequent;
     val other <- branch.alternative;
+    if (facts[yes].kind == pending_return_operand()) {
+        set_result(facts, at, pending_return_operand());
+        return 0:UInt8
+    };
     val yes_text <- static_string(facts, yes);
     val other_text <- static_string(facts, other);
     if ((yes_text && (other_text || facts[other].kind == never_result())) ||
@@ -7011,7 +7033,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
             context <- enter_case_context(facts, outer, expression);
             if (!check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, owners, fields,
                 views, products, arguments, cases, demand, generic, report, recovery,
-                                     cursor, item, used, revision, context)) return false;
+                                     cursor, item, used, revision, context, no_node())) return false;
             diagnostic <- finish_case_arm(nodes, links, facts, coverage, at, expression, member, borrowed, used, revision, arm, mode);
             if (diagnostic != 0:UInt8) return operand_problem(report, at, diagnostic);
             diagnostic <- merge_case_breaks(nodes, names, facts, last_exit, at, arm.guard,
@@ -7027,7 +7049,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
             context <- enter_case_context(facts, outer, item);
             if (!check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, owners, fields,
                 views, products, arguments, cases, demand, generic, report, recovery,
-                                     cursor, item, used, revision, context)) return false;
+                                     cursor, item, used, revision, context, no_node())) return false;
             diagnostic <- merge_case_breaks(nodes, names, facts, last_exit, at, expression, reached, used, revision);
             if (reached) {
                 if (facts[expression].kind == never_result()) {
@@ -7190,8 +7212,15 @@ func check_callable_tail(facts:const OperandFacts in F, definition:UInt64, calla
 }
 
 func validate_return(nodes:const ExprNodes in N, names:const NameBindings in B, facts:OperandFacts in F,
-                   at:UInt64, value:UInt64, used:UInt64, revision:UInt64) -> UInt8 where {const owner N, const owner B, owner F} {
+                   at:UInt64, value:UInt64, used:UInt64, revision:UInt64, sealed_scope:UInt64)
+    -> UInt8 where {const owner N, const owner B, owner F} {
     val scope <- names[at].scope;
+    if (scope == sealed_scope && scope != no_node()) {
+        if (value == no_node()) return wrong_return_type();
+        if (facts[value].kind == never_result()) return 0:UInt8;
+        val prepared <- require_matching_value_bits(nodes, facts, value, scope);
+        return if (prepared == wrong_operand_type()) { wrong_return_type() } else { prepared }
+    };
     ref tail = make UInt64 { no_node() };
     if (module_tail(nodes, revision, used, scope, tail)) return wrong_return_type();
     if (is_scope_block(nodes, scope) && block_tail(nodes, revision, used, scope, tail)) {
@@ -7264,8 +7293,9 @@ func validate_return(nodes:const ExprNodes in N, names:const NameBindings in B, 
 }
 
 func check_return(nodes:const ExprNodes in N, names:const NameBindings in B, facts:OperandFacts in F,
-                   at:UInt64, value:UInt64, used:UInt64, revision:UInt64) -> UInt8 where {const owner N, const owner B, owner F} {
-    val diagnostic <- validate_return(nodes, names, facts, at, value, used, revision);
+                   at:UInt64, value:UInt64, used:UInt64, revision:UInt64, sealed_scope:UInt64)
+    -> UInt8 where {const owner N, const owner B, owner F} {
+    val diagnostic <- validate_return(nodes, names, facts, at, value, used, revision, sealed_scope);
     if (diagnostic == 0:UInt8) { set_result(facts, at, never_result()); };
     return diagnostic;
 }
@@ -9286,12 +9316,57 @@ func check_object_handle_binding(nodes:const ExprNodes in N, names:const NameBin
     return 0:UInt8
 }
 
+func apply_returning_value(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, facts:OperandFacts in F, at:UInt64, used:UInt64, revision:UInt64)
+    -> UInt8 where {const owner N, const owner B, const owner E, owner F} {
+    ref pattern = make ReturningSites {
+        binding <- no_node(); owner_name <- no_node(); mode <- InferredReturnMode; declaration_const <- false
+    };
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (!inspect_returning(nodes, revision, used, at, pattern) ||
+        inspect_binding(nodes, revision, used, pattern.binding, binding) == InvalidBindingSyntax)
+        return invalid_operand_tree();
+    val scope <- names[at].scope;
+    ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
+    val result <- if (inspect_scoped_procedure(nodes, revision, used, scope, handler)) { (handler.head) } else { scope };
+    val kind <- facts[result].kind;
+    if (binding.target_type != no_node()) {
+        val marker <- binding.target_type;
+        val annotation <- declared_result_kind(names[marker].kind);
+        val identity <- nominal_identity(names, marker);
+        val module <- 0:UInt64;
+        val brand <- selected_brand_kind(names, selected, marker);
+        val choice <- imported_enum_selection(names, selected, marker);
+        if (brand != 0:UInt8) {
+            annotation <- brand;
+            identity <- type_identity(names, selected, marker);
+            (module <- type_module(names, selected, marker, 0:UInt64)):void
+        } else {
+            if (choice != no_node()) {
+                annotation <- scalar_enum();
+                identity <- selected[choice:AstRow].identity;
+                (module <- selected[choice:AstRow].origin_module):void
+            }
+        };
+        if (annotation != kind || !compatible_operand_nominal(facts, result, annotation, identity, module))
+            return impossible_returning_type()
+    };
+    if (!scalar_kind(kind) || facts[result].reception != independent_value()) return unsealed_returning_value();
+    set_fact(facts, pattern.binding, kind, local_place(), scope, facts[result].identity, 0:UInt8);
+    facts[pattern.binding].identity_module <- facts[result].identity_module;
+    facts[pattern.binding].scalar_backing <- facts[result].scalar_backing;
+    facts[pattern.binding].target_readonly <- if (pattern.declaration_const || binding.readonly) { 1:UInt8 } else { 0:UInt8 };
+    return 0:UInt8
+}
+
 func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
                    selected:const SelectedExports in E, facts:OperandFacts in F, owners:CallOwners in O,
                    fields:const CaughtFieldUses in X, views:const SuppliedViews in H, products:const Products in M, arguments:const TypeKeys in M,
                    cases:const ConstructorCaseFacts in C, interfaces:const ModuleInterfaces in I, published:UInt64, generic:GenericCallWork in Q,
                        source_only:bool, mixed_aggregate_loan:bool, symbolic_handler:UInt64,
-                   at:UInt64, used:UInt64, revision:UInt64) -> UInt8
+                   at:UInt64, used:UInt64, revision:UInt64, sealed_scope:UInt64) -> UInt8
     where {const owner S, const owner N, const owner B, const owner L, const owner E, owner F,
         owner O, const owner X, const owner H, const owner M, const owner C, const owner I, owner Q} {
     if (at >= used) return invalid_operand_tree();
@@ -9741,11 +9816,15 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 };
                 (ReturnValue { val value <- value, }) -> {
                     if (!published_syntax_id(nodes, revision, used, value)) return invalid_operand_tree();
-                    return check_return(nodes, names, facts, at, value.index, used, revision);
+                    return check_return(nodes, names, facts, at, value.index, used, revision, sealed_scope);
                 };
-                (ReturnVoid) -> { return check_return(nodes, names, facts, at, no_node(), used, revision); };
+                (ReturnVoid) -> { return check_return(nodes, names, facts, at, no_node(), used, revision, sealed_scope); };
                 ReturningCondition -> {
-                    if (names[at].scope != no_node()) { set_result(facts, at, scalar_bool()); };
+                    if (names[at].scope == no_node()) return 0:UInt8;
+                    set_result(facts, at, scalar_bool());
+                    if (names[at].declaration != no_node() && !is_scope_block(nodes, names[at].scope)) {
+                        return apply_returning_value(nodes, names, selected, facts, at, used, revision)
+                    };
                     return 0:UInt8
                 };
                 (ContinueValue) -> { return check_here_continue(nodes, names, links, facts, views, at,
@@ -9962,10 +10041,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     ref tail = make UInt64 { no_node() };
     if (block_tail(nodes, revision, used, at, tail)) {
         if (is_scope_block(nodes, at)) return check_scope_tail(facts, at, tail);
-        if (tail != no_node() && facts[at].arm_result != 0:UInt8) { copy_fact(facts, at, tail); } else {
-            val result <- sequence_result(facts, tail);
-            if (scalar_kind(result)) { set_bits_result(facts, at, tail); } else { set_result(facts, at, result); };
-        };
+        apply_block_result(facts, at, tail);
         return 0:UInt8;
     };
     ref protected = make ProtectedSites { body <- no_node(); clauses <- no_node(); discarded <- false; };
@@ -10156,6 +10232,155 @@ func prepared_conditional_guard(nodes:const ExprNodes in N, facts:const OperandF
             !binds_local_storage(nodes, guard))
 }
 
+enum ReturnOperand:UInt8 { IndependentReturnOperand, DependentReturnOperand, OpenReturnOperand, }
+
+func return_operand_dependency(nodes:const ExprNodes in N, names:const NameBindings in B,
+    at:UInt64, binding:UInt64, used:UInt64, revision:UInt64) -> ReturnOperand where {const owner N, const owner B} {
+    val value <- ungrouped(nodes, revision, used, at);
+    if (value >= used) return OpenReturnOperand:ReturnOperand;
+    ref binary = make BinarySites {
+        left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0:UInt64;
+        arithmetic <- Addition; relation <- Equal
+    };
+    if (inspect_binary(nodes, revision, used, value, binary) == ArithmeticBinary) {
+        val left <- return_operand_dependency(nodes, names, binary.left_operand, binding, used, revision);
+        val right <- return_operand_dependency(nodes, names, binary.right_operand, binding, used, revision);
+        if (left == OpenReturnOperand:ReturnOperand || right == OpenReturnOperand:ReturnOperand)
+            return OpenReturnOperand:ReturnOperand;
+        return if (left == DependentReturnOperand:ReturnOperand || right == DependentReturnOperand:ReturnOperand) {
+            DependentReturnOperand:ReturnOperand
+        } else { IndependentReturnOperand:ReturnOperand }
+    };
+    return case nodes[value:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            NameReference -> if (names[value].declaration == binding && names[value].kind == local_binding()) {
+                DependentReturnOperand:ReturnOperand
+            } else { IndependentReturnOperand:ReturnOperand };
+            IntegerLiteral -> IndependentReturnOperand:ReturnOperand;
+            TypedIntegerLiteral -> IndependentReturnOperand:ReturnOperand;
+            BooleanLiteral -> IndependentReturnOperand:ReturnOperand;
+            _ -> OpenReturnOperand:ReturnOperand
+        };
+        _ -> OpenReturnOperand:ReturnOperand
+    }
+}
+
+func returning_action_body(nodes:const ExprNodes in N, names:const NameBindings in B,
+    conditional:UInt64, used:UInt64, revision:UInt64) -> UInt64 where {const owner N, const owner B} {
+    ref action = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
+    if (inspect_defer(nodes, revision, used, names[conditional].guard_site, action) == DeferBody) return action.operand;
+    return no_node()
+}
+
+# Postpone only a first visit with no independent return input hidden in it.
+func pending_consequent(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    test:UInt64, used:UInt64, revision:UInt64) -> UInt64 where {const owner N, const owner B, const owner L} {
+    ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node() };
+    val conditional <- names[test].guard_site;
+    if (!inspect_conditional(nodes, revision, used, conditional, branch) ||
+        returning_action_body(nodes, names, conditional, used, revision) == no_node()) return no_node();
+    val statement <- sole_block_item(nodes, branch.consequent, used, revision);
+    if (statement == no_node()) return no_node();
+    ref value = make UInt64 { no_node() };
+    val binding <- names[test].declaration;
+    if (completion_syntax(nodes, statement) == ReturnCompletion &&
+        completion_operand(nodes, revision, used, statement, value)) {
+        return if (return_operand_dependency(nodes, names, value, binding, used, revision) ==
+            DependentReturnOperand:ReturnOperand) { (branch.consequent) } else { no_node() }
+    };
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    val invocation <- inspect_invocation(nodes, revision, used, statement, call);
+    if (invocation != OrdinaryInvocation && invocation != EffectfulInvocation) return no_node();
+    ref argument = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, revision, used, call.arguments, ArgumentSequence, argument)) return no_node();
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    for (unused in 0:UInt64 .. used) {
+        if (argument == no_node()) return branch.consequent;
+        if (inspect_sequence_entry(nodes, revision, used, argument, entry) != ArgumentSequence ||
+            return_operand_dependency(nodes, names, entry.item, binding, used, revision) ==
+                OpenReturnOperand:ReturnOperand) return no_node();
+        argument <- links[argument].next
+    };
+    return no_node()
+}
+
+# An action's deferred sequence joins have no effect on its registration's
+# void type. Their children are ready by the time these joins are applied.
+func finish_returning_action(nodes:const ExprNodes in N, links:const NameWork in L, facts:OperandFacts in F,
+    body:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner L, owner F} {
+    if (facts[body].kind != pending_return_operand()) return true;
+    ref tail = make UInt64 { no_node() };
+    ref item = make UInt64 { no_node() };
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (!block_tail(nodes, revision, used, body, tail) ||
+        !first_sequence_entry(nodes, revision, used, tail, BlockSequence, item)) return false;
+    for (unused in 0:UInt64 .. used) {
+        if (item == no_node()) {
+            apply_block_result(facts, body, tail);
+            return facts[body].kind != pending_return_operand()
+        };
+        if (facts[item].kind == pending_return_operand()) {
+            if (inspect_sequence_entry(nodes, revision, used, item, entry) != BlockSequence) return false;
+            check_sequence_item(nodes, facts, item, entry);
+            if (facts[item].kind == pending_return_operand()) return false
+        };
+        item <- links[item].next
+    };
+    return false
+}
+
+func finish_returning_actions(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, facts:OperandFacts in F, report:OperandCheckResult in R,
+    first:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner L, owner F, owner R} {
+    val test <- first;
+    val body <- no_node();
+    for (unused in 0:UInt64 .. used) {
+        if (test == no_node()) return true;
+        if (names[test].runtime_state == ReadsObservedValue) {
+            body <- returning_action_body(nodes, names, names[test].guard_site, used, revision);
+            if (body == no_node() || !finish_returning_action(nodes, links, facts, body, used, revision))
+                return operand_problem(report, test, invalid_operand_tree())
+        };
+        test <- names[test].guarded_local_link
+    };
+    return false
+}
+
+proc finish_inferred_return_patterns(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    names:const NameBindings in B, links:const NameWork in L, selected:const SelectedExports in E, facts:OperandFacts in F,
+    interfaces:const ModuleInterfaces in I, published:UInt64, owners:CallOwners in O, fields:const CaughtFieldUses in X,
+    views:const SuppliedViews in H, products:const Products in M, arguments:const TypeKeys in M, cases:const ConstructorCaseFacts in C,
+    demand:const DeclarationDemands in D, generic:GenericCallWork in Q, report:OperandCheckResult in R,
+    recovery:ReturnRecovery in R, scope:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner S, const owner N, const owner B, const owner L, const owner E, owner F, const owner I,
+        owner O, const owner X, const owner H, const owner M, const owner C, const owner D, owner Q, owner R} {
+    val first <- names[scope].declaration;
+    val test <- first;
+    ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node() };
+    val diagnostic <- 0:UInt8;
+    val conditional <- no_node();
+    for (unused in 0:UInt64 .. used) {
+        if (test == no_node()) return finish_returning_actions(nodes, names, links, facts, report, first, used, revision);
+        diagnostic <- apply_returning_value(nodes, names, selected, facts, test, used, revision);
+        if (diagnostic != 0:UInt8) return operand_problem(report, test, diagnostic);
+        if (names[test].runtime_state == ReadsObservedValue) {
+            conditional <- names[test].guard_site;
+            if (!inspect_conditional(nodes, revision, used, conditional, branch) ||
+                facts[branch.consequent].kind != pending_return_operand())
+                return operand_problem(report, test, invalid_operand_tree());
+            if (!check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, owners, fields,
+                views, products, arguments, cases, demand, generic, report, recovery, test + 1:UInt64,
+                branch.consequent + 1:UInt64, used, revision, facts[test].case_context, scope)) return false;
+            facts[conditional].kind <- 0:UInt8;
+            diagnostic <- check_conditional(nodes, facts, conditional, branch);
+            if (diagnostic != 0:UInt8) return operand_problem(report, conditional, diagnostic)
+        };
+        test <- names[test].guarded_local_link
+    };
+    return false
+}
+
 # Ordinary nodes are checked in postorder. Once a case subject is ready,
 # its ordered scan checks each direct item in the context that reaches it.
 proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -10166,13 +10391,14 @@ proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
                 demand:const DeclarationDemands in D, generic:GenericCallWork in Q,
                          report:OperandCheckResult in R, recovery:ReturnRecovery in R,
                          first:UInt64, past:UInt64, used:UInt64,
-                             revision:UInt64, context:UInt64) -> bool
+                             revision:UInt64, context:UInt64, sealed_scope:UInt64) -> bool
     where {const owner S, const owner N, const owner B, const owner L, const owner E, owner F, const owner I,
         owner O, const owner X, const owner H, const owner M, const owner C, const owner D, owner Q, owner R} {
     val at <- first;
     val diagnostic <- 0:UInt8;
     val enclosing_case <- no_node();
     val resume <- no_node();
+    val pending_arm <- no_node();
     val rejected_definition <- no_node();
     val failed_body <- no_node();
     val full <- false;
@@ -10214,7 +10440,7 @@ proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
                     diagnostic <- check_operand(source, nodes, names, links, selected, facts, owners,
                         fields, views, products, arguments, cases, interfaces, published, generic, intrinsic (len)(demand) != 0:UInt64,
                         at < intrinsic (len)(demand) && demand[at].mixed_aggregate_loan,
-                        if (at < intrinsic (len)(demand)) { demand[at].callee } else { no_node() }, at, used, revision);
+                        if (at < intrinsic (len)(demand)) { demand[at].callee } else { no_node() }, at, used, revision, sealed_scope);
                     if (diagnostic != 0:UInt8) {
                         failed_body <- if (recovery.maximum != 0:UInt64 && context == no_node() &&
                             diagnostic == wrong_return_type()) {
@@ -10252,7 +10478,19 @@ proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
                         if (rejected_definition != no_node() && guard != no_node() &&
                             facts[guard].needs_target != 0:UInt8) {
                             (recovery.outstanding <- true):void
-                        }
+                        };
+                        if (names[at].kind == return_pattern_binding() && names[at].runtime_state == ReadsObservedValue) {
+                            pending_arm <- pending_consequent(nodes, names, links, at, used, revision);
+                            if (pending_arm <= at || pending_arm >= past)
+                                return operand_problem(report, at, unsupported_returning_dependency());
+                            set_result(facts, pending_arm, pending_return_operand());
+                            (resume <- pending_arm + 1:UInt64):void
+                        };
+                        if (names[at].runtime_state == ObservesReturnValue && is_scope_block(nodes, at)) {
+                            if (!finish_inferred_return_patterns(source, nodes, names, links, selected, facts, interfaces,
+                                published, owners, fields, views, products, arguments, cases, demand, generic, report,
+                                recovery, at, used, revision)) return false
+                        };
                     }
                 };
                 if (resume == no_node()) {
@@ -10867,7 +11105,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
     };
     val ready <- check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, owners, fields, views,
         products, arguments, cases, demand, generic, report, recovery,
-        0:UInt64, tree.used, tree.used, tree.revision, no_node());
+        0:UInt64, tree.used, tree.used, tree.revision, no_node(), no_node());
     if (recovery.rejected != 0:UInt64) {
         if (!ready) {
             recovery.operand_past <- report.node;

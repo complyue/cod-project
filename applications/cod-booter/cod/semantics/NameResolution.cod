@@ -23,6 +23,9 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     CallableDefinition, ScopedProcedureDefinition,
 };
 using "./../syntax/ParserStorage.cod" NodeLink { NoLink, LinkTo };
+using "./../syntax/ParserStorage.cod" {
+    ReturningSites, inspect_returning, ReturningMode { InferredReturnMode, ValueReturnMode }
+};
 using "./../syntax/ParserStorage.cod" SequenceSyntax {
     OtherSequenceSyntax, InvalidSequence, ModuleSequence, BlockSequence, ArgumentSequence, HereReceiverSequence, FormalSequence, ClauseSequence, EnumSequence, SumSequence,
     CaseReceiverSequence, TypeSequence, ProcedureTypeSequence,
@@ -77,6 +80,7 @@ using "./../syntax/ParserStorage.cod" {
         inspect_module_selection,
     DeclarationSyntax, formal_variadic_at,
     BindingSites, inspect_binding, inspect_type_annotation, FormalSites, inspect_formal, formal_binding_is_fixed, is_scope_block,
+    DeferSites, inspect_defer,
     LocalBindingSites, inspect_local_binding, fixed_reference_local,
     DirectCallSites, direct_invocation, CaseSites, CaseArmSites, inspect_case, inspect_case_arm,
     ConstructorCaseSites, inspect_constructor_case, case_pattern,
@@ -124,7 +128,7 @@ export enum ModuleNameUse:UInt8 {
     SelectedGenericType,
 }
 
-export enum LocalRuntimeState:UInt8 { NoLocalRuntimeState, GuardsInitialization, ObservesReturn, }
+export enum LocalRuntimeState:UInt8 { NoLocalRuntimeState, GuardsInitialization, ObservesReturn, ObservesReturnValue, ReadsObservedValue, }
 
 export data NameBinding {
     kind:UInt8,
@@ -142,10 +146,12 @@ export data NameBinding {
     scope:UInt64,
     # Nearest try whose finalizer must run when leaving its protected group.
     finalizer:UInt64,
-    # A scope owns this list. Each guarded declaration links to its predecessor.
+    # A scope owns its initialized-local list. An inferred return test instead
+    # links to the next test of the same supplier.
     guarded_local_link:UInt64,
     # An owning handle's guard. During binding only, a full scope uses its
-    # row for the delayed action being bound under that scope.
+    # row for the delayed action being bound under that scope. A bound
+    # return pattern links its declaration, condition, conditional and action.
     guard_site:UInt64,
 }
 export array NameBindings[UInt64]:NameBinding;
@@ -251,6 +257,7 @@ data NameState {
     has_closed_application:bool,
     delayed:UInt64,
     supplier_delay:UInt64,
+    returning_tail:UInt64,
     guard:UInt64,
     finalizer:UInt64,
     loop_arm:bool,
@@ -311,6 +318,8 @@ export func owned_region_binding() -> UInt8 { return 48:UInt8; }
 export func numeric_brand_type() -> UInt8 { return 49:UInt8 }
 export func opaque_brand_type() -> UInt8 { return 50:UInt8 }
 export func builtin_bottom() -> UInt8 { return 51:UInt8 }
+export func return_pattern_binding() -> UInt8 { return 52:UInt8 }
+export func inferred_return_guard() -> UInt8 { return 53:UInt8 }
 export func brand_type(kind:UInt8) -> bool {
     return kind == numeric_brand_type() || kind == opaque_brand_type()
 }
@@ -683,6 +692,12 @@ func resolve_value(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     };
     val kind <- bindings[found].kind;
     val declaration <- bindings[found].declaration;
+    if (kind == local_binding() && bindings[declaration].guard_site != no_node()) {
+        val test <- bindings[declaration].guard_site;
+        if (bindings[test].kind == return_pattern_binding() && bindings[test].declaration == declaration) {
+            (bindings[test].runtime_state <- ReadsObservedValue:LocalRuntimeState):void
+        }
+    };
     if ((kind == here_receiver_binding() || kind == exception_binding()) && state.supplier_delay != no_node() &&
         syntax_first(nodes, state.syntax_used, declaration) < syntax_first(nodes, state.syntax_used, state.supplier_delay)) {
         reject_name(state, name, expired_supplier_binding());
@@ -1188,6 +1203,18 @@ func mark_contextual_integer(nodes:const ExprNodes in N, work:NameWork in W,
     return
 }
 
+func mark_returning_action(nodes:const ExprNodes in N, bindings:NameBindings in B,
+    state:const NameState in R, item:UInt64, tail:UInt64) -> void where {const owner N, owner B, const owner R} {
+    ref defer_sites = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
+    ref body_tail = make UInt64 { no_node() };
+    val action <- state.delayed;
+    if (inspect_defer(nodes, state.syntax_revision, state.syntax_used, action, defer_sites) == DeferBody &&
+        block_tail(nodes, state.syntax_revision, state.syntax_used, defer_sites.operand, body_tail) &&
+        body_tail == tail) {
+        (bindings[item].guard_site <- action):void
+    }
+}
+
 # Lists link forward in the temporary workspace. Traversing a wide block or
 # parameter list does not recurse through its preceding siblings.
 func resolve_list(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
@@ -1217,7 +1244,11 @@ func resolve_list(source:const SourceBytes in S, nodes:const ExprNodes in N, bin
         };
         resolve_expression(source, nodes, bindings, work, state, entry.item);
         state.inline_field_input <- saved_inline;
-        if (state.diagnostic != 0:UInt8 || item == tail) return;
+        if (state.diagnostic != 0:UInt8) return;
+        if (kind == BlockSequence && bindings[entry.item].kind == inferred_return_guard()) {
+            mark_returning_action(nodes, bindings, state, entry.item, tail)
+        };
+        if (item == tail) return;
         item <- work[item].next;
     };
     reject_name(state, tail, invalid_module_tree());
@@ -1245,6 +1276,7 @@ func resolve_full_scope(source:const SourceBytes in S, nodes:const ExprNodes in 
     val used <- state.used;
     val first <- state.first;
     val scope_node <- state.scope_node;
+    val returning_tail <- state.returning_tail;
     val guard <- state.guard;
     val delayed <- state.delayed;
     val loop_arm <- state.loop_arm;
@@ -1256,6 +1288,7 @@ func resolve_full_scope(source:const SourceBytes in S, nodes:const ExprNodes in 
     val effect_prefix <- state.effect_prefix;
     state.first <- first_local;
     state.scope_node <- scope;
+    state.returning_tail <- no_node();
     state.guard <- no_node();
     state.delayed <- no_node();
     state.loop_arm <- false;
@@ -1271,6 +1304,7 @@ func resolve_full_scope(source:const SourceBytes in S, nodes:const ExprNodes in 
     state.used <- used;
     state.first <- first;
     state.scope_node <- scope_node;
+    state.returning_tail <- returning_tail;
     state.delayed <- delayed;
     state.loop_arm <- loop_arm;
     state.repeated <- repeated;
@@ -2371,6 +2405,60 @@ func resolve_binary_operands(source:const SourceBytes in S, nodes:const ExprNode
     resolve_child_expression(source, nodes, bindings, work, state, at, operands.right_operand);
 }
 
+func resolve_returning_pattern(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, work:NameWork in W, state:NameState in R, at:UInt64) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R} {
+    if (state.delayed == no_node() ||
+        enclosing_callable(nodes, bindings, state.scope_node) == no_node()) {
+        reject_name(state, at, return_inspection_outside_defer());
+        return
+    };
+    ref pattern = make ReturningSites {
+        binding <- no_node(); owner_name <- no_node();
+        mode <- InferredReturnMode; declaration_const <- false
+    };
+    if (!inspect_returning(nodes, state.syntax_revision, state.syntax_used, at, pattern)) {
+        reject_name(state, at, invalid_module_tree());
+        return
+    };
+    if (state.here_group || pattern.owner_name != no_node() ||
+        (pattern.mode != InferredReturnMode && pattern.mode != ValueReturnMode)) {
+        reject_name(state, at, unsupported_returning_condition());
+        return
+    };
+    val scope <- state.scope_node;
+    if (pattern.binding != no_node()) {
+        ref destination = make BindingSites {
+            name <- no_node(); annotation <- no_node(); target_type <- no_node();
+            owner_name <- no_node(); readonly <- false
+        };
+        if (inspect_binding(nodes, state.syntax_revision, at, pattern.binding, destination) == InvalidBindingSyntax) {
+            reject_name(state, at, invalid_module_tree());
+            return
+        };
+        if (destination.owner_name != no_node()) {
+            reject_name(state, at, unsupported_returning_condition());
+            return
+        };
+        resolve_annotation(source, nodes, bindings, work, state, pattern.binding);
+        if (state.diagnostic != 0:UInt8) return;
+        remember(bindings, at, pattern.binding, return_pattern_binding());
+        if (is_scope_block(nodes, scope)) {
+            bindings[pattern.binding].guard_site <- at;
+            val previous <- state.returning_tail;
+            if (previous == no_node()) { (bindings[scope].declaration <- at):void }
+            else { (bindings[previous].guarded_local_link <- at):void };
+            (state.returning_tail <- at):void
+        };
+        bindings[scope].runtime_state <- ObservesReturnValue:LocalRuntimeState;
+        return
+    };
+    if (bindings[scope].runtime_state != ObservesReturnValue:LocalRuntimeState) {
+        (bindings[scope].runtime_state <- ObservesReturn:LocalRuntimeState):void
+    };
+    return
+}
+
 func resolve_conditional(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                          work:NameWork in W, state:NameState in R, at:UInt64,
                          condition:const NodeId in Q, consequent:const NodeId in C, alternative:const NodeId in A)
@@ -2379,8 +2467,26 @@ func resolve_conditional(source:const SourceBytes in S, nodes:const ExprNodes in
     if (state.diagnostic != 0:UInt8) return;
     val guard <- state.guard;
     val incoming <- state.effect_prefix;
+    val has_binding <- bindings[condition.index].kind == return_pattern_binding();
+    val prior_used <- state.used;
+    val prior_first <- state.first;
+    if (has_binding) {
+        val binding <- bindings[condition.index].declaration;
+        state.first <- state.used;
+        declare_name(source, nodes, bindings, work, state,
+            binder_name(nodes, state.syntax_revision, state.syntax_used, binding), binding, local_binding(), duplicate_binding());
+        if (state.diagnostic != 0:UInt8) return;
+        if (is_scope_block(nodes, state.scope_node)) {
+            bindings[condition.index].guard_site <- at;
+            (bindings[at].kind <- inferred_return_guard()):void
+        }
+    };
     state.guard <- consequent.index;
     resolve_child_expression(source, nodes, bindings, work, state, at, consequent);
+    if (has_binding) {
+        state.used <- prior_used;
+        (state.first <- prior_first):void
+    };
     val yes <- state.effect_prefix;
     if (state.diagnostic == 0:UInt8) {
         state.guard <- alternative.index;
@@ -2605,20 +2711,8 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     resolve_defer(source, nodes, bindings, work, state, at, clause_tail, DeferFallback);
                     return
                 };
-                ReturningCondition { val binding <-, val owner_name <-, } -> {
-                    if (state.delayed == no_node() ||
-                        enclosing_callable(nodes, bindings, state.scope_node) == no_node()) {
-                        reject_name(state, at, return_inspection_outside_defer());
-                        return
-                    };
-                    if (state.here_group ||
-                        (case binding of { LinkTo -> true; NoLink -> false }) ||
-                        (case owner_name of { LinkTo -> true; NoLink -> false })) {
-                        reject_name(state, at, unsupported_returning_condition());
-                        return
-                    };
-                    bindings[at].declaration <- state.scope_node;
-                    bindings[state.scope_node].runtime_state <- ObservesReturn:LocalRuntimeState;
+                ReturningCondition -> {
+                    resolve_returning_pattern(source, nodes, bindings, work, state, at);
                     return
                 };
                 (Conditional { val condition <- condition, val yes <- consequent, val no <- alternative, }) -> {
@@ -4097,7 +4191,7 @@ func resolve_nested_callable(source:const SourceBytes in S, nodes:const ExprNode
         lexical_reference_initializer <- no_node(); field_reference_initializer <- no_node();
         runtime_floor <- if (is_function(nodes, definition)) { mark } else { (state.runtime_floor) };
         transfer_binding <- no_node(); transfer_resolved <- false; effect_prefix <- no_node();
-        delayed <- no_node(); supplier_delay <- no_node(); guard <- no_node(); finalizer <- no_node(); loop_arm <- false; repeated <- false;
+        delayed <- no_node(); supplier_delay <- no_node(); returning_tail <- no_node(); guard <- no_node(); finalizer <- no_node(); loop_arm <- false; repeated <- false;
         here_group <- false; handoff <- no_node(); case_target <- no_node(); case_arm <- no_node();
         receiving_arm <- no_node(); diagnostic <- 0:UInt8;
         failed_node <- no_node(); enclosing_defer <- no_node();
@@ -4732,7 +4826,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         source_only <- declarations_only; local_sum_input <- no_node(); inline_field_input <- no_node();
         lexical_reference_initializer <- no_node(); field_reference_initializer <- no_node();
         transfer_binding <- no_node(); transfer_resolved <- false; effect_prefix <- no_node();
-        delayed <- no_node(); supplier_delay <- no_node(); guard <- no_node(); finalizer <- no_node(); loop_arm <- false; repeated <- false;
+        delayed <- no_node(); supplier_delay <- no_node(); returning_tail <- no_node(); guard <- no_node(); finalizer <- no_node(); loop_arm <- false; repeated <- false;
         here_group <- false; handoff <- no_node(); case_target <- no_node(); case_arm <- no_node();
         receiving_arm <- no_node(); diagnostic <- 0:UInt8;
         failed_node <- no_node(); enclosing_defer <- no_node();

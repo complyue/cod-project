@@ -91,10 +91,10 @@ using "./ExceptionObjectLayout.cod" {
         ObjectExceptionReceiver, ObjectExceptionCatch
     },
 };
-using "./../semantics/NameResolution.cod" LocalRuntimeState { GuardsInitialization, ObservesReturn };
+using "./../semantics/NameResolution.cod" LocalRuntimeState { GuardsInitialization, ObservesReturn, ObservesReturnValue };
 using "./../semantics/NameResolution.cod" {
     NameBindings, NameWork, exception_binding, builtin_void, builtin_string, builtin_c_string, builtin_i64,
-    c_entry, c_handle_type, array_type
+    c_entry, c_handle_type, array_type, return_pattern_binding
 };
 using "./../semantics/NativeDeclarations.cod" { SuppliedViews, object_native_width, has_object_native_call,
     SuppliedView { PreparedObjectNativeHere, BoundReferenceSymbol, ObjectTextInstallation,
@@ -275,7 +275,10 @@ data LoweringState {
     return_slot:UInt64,
     return_ready:UInt64,
     observes_return:bool,
+    observes_value:bool,
     observed_normal:UInt64,
+    observed_ready:UInt64,
+    observed_value:UInt64,
     caught_failure:UInt64,
     live:bool,
     local_return:bool,
@@ -488,18 +491,57 @@ func observe_delayed_completion(code:NativeCommands in C, plan:NativePlan in P,
     return normal
 }
 
+func observe_delayed_value(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R) -> void
+    where {owner C, owner P, owner R} {
+    if (state.return_ready == no_node() || state.return_slot == no_node()) {
+        plan.diagnostic <- invalid_native_module();
+        return
+    };
+    val ready <- new_slot(plan);
+    val value <- new_slot(plan);
+    val test_payload <- new_block(plan);
+    val read <- new_block(plan);
+    val joined <- new_block(plan);
+    emit(code, plan, word_constant(), ready, 0:UInt64);
+    emit(code, plan, word_constant(), value, 0:UInt64);
+    command(code, plan, branch_equal(), state.observed_normal, 0:UInt64, joined, test_payload);
+    position(code, plan, state, test_payload);
+    command(code, plan, branch_equal(), state.return_ready, 0:UInt64, joined, read);
+    position(code, plan, state, read);
+    emit(code, plan, word_constant(), ready, 1:UInt64);
+    emit(code, plan, copy_word(), value, state.return_slot);
+    finish_block(code, plan, state, joined);
+    position(code, plan, state, joined);
+    state.observed_ready <- ready;
+    (state.observed_value <- value):void
+}
+
 func observe_finalizer_return(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    reason:UInt64, previous:UInt64) -> UInt64 where {owner C, owner P, owner R} {
+    reason:UInt64, prepared:UInt64) -> void where {owner C, owner P, owner R} {
     val normal <- new_slot(plan);
     val returned <- new_block(plan);
-    val ready <- new_block(plan);
-    emit(code, plan, copy_word(), normal, previous);
-    command(code, plan, branch_on_flow_flag(), reason, 2:UInt64, returned, ready);
+    val joined <- new_block(plan);
+    emit(code, plan, copy_word(), normal, state.observed_normal);
+    val ready <- no_node();
+    val value <- no_node();
+    if (state.observed_ready != no_node()) {
+        ready <- new_slot(plan);
+        value <- new_slot(plan);
+        emit(code, plan, copy_word(), ready, state.observed_ready);
+        emit(code, plan, copy_word(), value, state.observed_value)
+    };
+    command(code, plan, branch_on_flow_flag(), reason, 2:UInt64, returned, joined);
     position(code, plan, state, returned);
     emit(code, plan, word_constant(), normal, 1:UInt64);
-    finish_block(code, plan, state, ready);
-    position(code, plan, state, ready);
-    return normal
+    if (ready != no_node()) {
+        emit(code, plan, word_constant(), ready, 1:UInt64);
+        emit(code, plan, copy_word(), value, prepared)
+    };
+    finish_block(code, plan, state, joined);
+    position(code, plan, state, joined);
+    state.observed_normal <- normal;
+    state.observed_ready <- ready;
+    (state.observed_value <- value):void
 }
 
 func exception_exit(plan:NativePlan in P, target:UInt64) -> UInt64 where {owner P} {
@@ -1932,6 +1974,9 @@ func lower_conditional(nodes:const ExprNodes in N, names:const NameBindings in B
     val joined <- new_block(plan);
     command(code, plan, branch_equal(), slot(condition), 0:UInt64, no, yes);
     position(code, plan, state, yes);
+    if (names[condition].kind == return_pattern_binding()) {
+        emit(code, plan, copy_word(), slot(names[condition].declaration), state.observed_value)
+    };
     val yes_continues <- lower_result_arm(nodes, names, links, interfaces, facts, sites, code, plan, state,
                                          branch.consequent, at, joined, read_result);
     position(code, plan, state, no);
@@ -2477,11 +2522,15 @@ func lower_try(nodes:const ExprNodes in N, names:const NameBindings in B, links:
         state.return_target <- cleanup_return;
         state.local_return <- false;
         val prior_observation <- state.observed_normal;
+        val prior_ready <- state.observed_ready;
+        val prior_value <- state.observed_value;
         if (prior_observation != no_node() && pending_return) {
-            (state.observed_normal <- observe_finalizer_return(code, plan, state, reason, prior_observation)):void
+            observe_finalizer_return(code, plan, state, reason, prepared)
         };
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, closing.target);
         state.observed_normal <- prior_observation;
+        state.observed_ready <- prior_ready;
+        state.observed_value <- prior_value;
         if (plan.diagnostic != 0:UInt8) return;
         val cleanup_continues <- state.live;
         val cleanup_tail <- if (cleanup_continues) { new_block(plan) } else { no_node() };
@@ -4142,11 +4191,13 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                     return;
                 };
                 ReturningCondition -> {
-                    if (state.observed_normal == no_node() || names[at].declaration != state.active_scope) {
+                    if (state.observed_normal == no_node() || names[at].scope != state.active_scope) {
                         plan.diagnostic <- native_unsupported();
                         return
                     };
-                    emit(code, plan, copy_word(), slot(at), state.observed_normal);
+                    emit(code, plan, copy_word(), slot(at), if (names[at].kind == return_pattern_binding()) {
+                        (state.observed_ready)
+                    } else { (state.observed_normal) });
                     return
                 };
                 () -> {};
@@ -4596,6 +4647,8 @@ data DelayedContinuation {
     prior_return:UInt64,
     prior_caught:UInt64,
     prior_observation:UInt64,
+    prior_ready:UInt64,
+    prior_value:UInt64,
     saved:UInt64,
     failed:UInt64,
     returned:UInt64,
@@ -4607,10 +4660,13 @@ func begin_delayed_action(code:NativeCommands in C, plan:NativePlan in P, state:
     control.prior_return <- state.return_target;
     control.prior_caught <- state.caught_failure;
     control.prior_observation <- state.observed_normal;
+    control.prior_ready <- state.observed_ready;
+    control.prior_value <- state.observed_value;
     control.saved <- suspend_cleanup(code, plan);
     if (state.observes_return) {
         (state.observed_normal <- observe_delayed_completion(code, plan, state, control.saved)):void
     };
+    if (state.observes_value) { observe_delayed_value(code, plan, state) };
     control.failed <- new_block(plan);
     control.returned <- new_block(plan);
     state.exception_target <- control.failed;
@@ -4624,7 +4680,7 @@ func complete_delayed_action(code:NativeCommands in C, plan:NativePlan in P, sta
     -> void where {owner C, owner P, owner R, const owner A, const owner D} {
     val saved <- control.saved;
     val held <- saved_exception_owner(plan, saved);
-    val ready <- if (state.active_scope == state.active_function) { state.return_ready } else { no_node() };
+    val ready <- state.return_ready;
     val scan_flag <- state.scope_scan_flag;
     val completes_return <- if (ready != no_node() || scan_flag != no_node()) { new_block(plan) } else { next };
     val replaced <- if (plan.here_outcomes) { new_block(plan) } else { control.returned };
@@ -4632,6 +4688,8 @@ func complete_delayed_action(code:NativeCommands in C, plan:NativePlan in P, sta
     state.return_target <- control.prior_return;
     state.caught_failure <- control.prior_caught;
     state.observed_normal <- control.prior_observation;
+    state.observed_ready <- control.prior_ready;
+    state.observed_value <- control.prior_value;
     if (plan.here_outcomes) {
         val resumed <- new_block(plan);
         if (state.live) { finish_block(code, plan, state, resumed); };
@@ -4669,7 +4727,8 @@ func lower_delayed_block(nodes:const ExprNodes in N, names:const NameBindings in
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
         owner C, owner P, owner R, const owner A} {
     ref control = make DelayedContinuation {
-        prior_failure <- no_node(); prior_return <- no_node(); prior_caught <- no_node(); prior_observation <- no_node();
+        prior_failure <- no_node(); prior_return <- no_node(); prior_caught <- no_node();
+        prior_observation <- no_node(); prior_ready <- no_node(); prior_value <- no_node();
         saved <- no_node(); failed <- no_node(); returned <- no_node()
     };
     begin_delayed_action(code, plan, state, control);
@@ -4719,7 +4778,8 @@ func lower_deferred_visit(nodes:const ExprNodes in N, names:const NameBindings i
     position(code, plan, state, visit);
     val successor <- descriptor_load(code, plan, member, defer_link_word());
     ref control = make DelayedContinuation {
-        prior_failure <- no_node(); prior_return <- no_node(); prior_caught <- no_node(); prior_observation <- no_node();
+        prior_failure <- no_node(); prior_return <- no_node(); prior_caught <- no_node();
+        prior_observation <- no_node(); prior_ready <- no_node(); prior_value <- no_node();
         saved <- no_node(); failed <- no_node(); returned <- no_node()
     };
     begin_delayed_action(code, plan, state, control);
@@ -4985,8 +5045,12 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     val outer_exception <- state.exception_target;
     val outer_return_target <- state.return_target;
     val outer_return_slot <- state.return_slot;
+    val outer_return_ready <- state.return_ready;
     val outer_observes_return <- state.observes_return;
+    val outer_observes_value <- state.observes_value;
     val outer_observed_normal <- state.observed_normal;
+    val outer_observed_ready <- state.observed_ready;
+    val outer_observed_value <- state.observed_value;
     val outer_return <- state.local_return;
     val outer_cleanup <- state.scope_cleanup;
     val outer_identity <- state.return_identity;
@@ -5007,11 +5071,19 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     state.scope_scan_pending <- false;
     if (takes_scan) { emit(code, plan, write_flow_flag(), scan_flag, 0:UInt64); } else {};
     state.exception_target <- cleanup;
-    state.return_target <- cleanup;
     val destination <- if (scalar_kind(facts[scope].kind)) { slot(scope) } else { no_node() };
+    val observes_value <- names[scope].runtime_state == ObservesReturnValue;
+    val return_ready <- if (observes_value) { new_slot(plan) } else { no_node() };
+    val returned <- if (observes_value) { new_block(plan) } else { cleanup };
+    state.return_target <- returned;
     state.return_slot <- destination;
-    state.observes_return <- names[scope].runtime_state == ObservesReturn;
+    state.return_ready <- return_ready;
+    state.observes_return <- observes_value || names[scope].runtime_state == ObservesReturn;
+    state.observes_value <- observes_value;
     state.observed_normal <- no_node();
+    state.observed_ready <- no_node();
+    state.observed_value <- no_node();
+    if (observes_value) { emit(code, plan, word_constant(), return_ready, 0:UInt64) };
     state.local_return <- false;
     open_effect_scope(code, plan, state, scope);
     initialize_defer_scope(names, sites, code, plan, state, scope);
@@ -5021,7 +5093,17 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (plan.diagnostic != 0:UInt8) return;
     val normal <- state.live || state.local_return;
     val scan_pending <- state.scope_scan_pending && facts[arm].case_resume == case_resumes_after_cleanup();
-    if (state.live) { finish_block(code, plan, state, cleanup); } else {};
+    if (state.live) {
+        if (observes_value) {
+            ref tail = make UInt64 { no_node() };
+            if (block_tail(nodes, state.syntax_revision, state.syntax_used, scope, tail) &&
+                tail != no_node() && scalar_kind(facts[tail].kind) && facts[tail].discarded_result == 0:UInt8) {
+                emit(code, plan, word_constant(), return_ready, 1:UInt64)
+            }
+        };
+        finish_block(code, plan, state, cleanup)
+    };
+    forward_return(code, plan, state, returned, cleanup, no_node(), return_ready);
     position(code, plan, state, cleanup);
     drain_scope(nodes, names, links, interfaces, facts, sites, code, plan, state, scope);
     restore_effects(code, plan, state, scope);
@@ -5034,8 +5116,12 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     state.exception_target <- outer_exception;
     state.return_target <- outer_return_target;
     state.return_slot <- outer_return_slot;
+    state.return_ready <- outer_return_ready;
     state.observes_return <- outer_observes_return;
+    state.observes_value <- outer_observes_value;
     state.observed_normal <- outer_observed_normal;
+    state.observed_ready <- outer_observed_ready;
+    state.observed_value <- outer_observed_value;
     state.local_return <- outer_return;
     state.scope_cleanup <- outer_cleanup;
     state.scope_scan_flag <- outer_scan_flag;
@@ -5075,7 +5161,10 @@ func reset_activation(state:LoweringState in R, scope:UInt64, cleanup:UInt64,
     state.return_slot <- return_slot;
     state.return_ready <- return_ready;
     state.observes_return <- false;
+    state.observes_value <- false;
     state.observed_normal <- no_node();
+    state.observed_ready <- no_node();
+    state.observed_value <- no_node();
     state.caught_failure <- no_node();
     state.live <- true;
     state.local_return <- false;
@@ -5204,8 +5293,10 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
         can_miss_return(nodes, facts, sites, scope, tree.revision, tree.used);
     val entry <- new_block(plan);
     val cleanup <- new_block(plan);
-    val returned <- if (check_return) { new_block(plan) } else { cleanup };
-    val return_ready <- if (check_return) { new_slot(plan) } else { no_node() };
+    val observes_value <- names[scope].runtime_state == ObservesReturnValue;
+    val tracks_return <- check_return || observes_value;
+    val returned <- if (tracks_return) { new_block(plan) } else { cleanup };
+    val return_ready <- if (tracks_return) { new_slot(plan) } else { no_node() };
     val result_layout <- sum_result_layout(state, scope);
     val result_destination <- if (result_layout == no_node()) { no_node() } else { new_slot(plan) };
     val return_slot <- if (scalar_kind(result_kind) || result_kind == owned_region_value() ||
@@ -5213,9 +5304,10 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
         returned_word()
     } else { no_node() };
     reset_activation(state, scope, cleanup, returned, return_slot, return_ready);
-    state.observes_return <- names[scope].runtime_state == ObservesReturn;
+    state.observes_return <- observes_value || names[scope].runtime_state == ObservesReturn;
+    state.observes_value <- observes_value;
     start_activation(code, plan, state, entry);
-    if (check_return) { emit(code, plan, word_constant(), return_ready, 0:UInt64); } else {};
+    if (tracks_return) { emit(code, plan, word_constant(), return_ready, 0:UInt64); } else {};
     open_effect_scope(code, plan, state, scope);
     initialize_defer_scope(names, sites, code, plan, state, scope);
     initialize_guarded_locals(names, code, plan, scope);
@@ -5240,7 +5332,10 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
             plan.node <- scope;
             return;
         } else {};
-        if (has_value_tail(facts, body, callable.function_form)) { emit(code, plan, copy_word(), returned_word(), slot(body)); } else {};
+        if (has_value_tail(facts, body, callable.function_form)) {
+            emit(code, plan, copy_word(), returned_word(), slot(body));
+            if (observes_value) { emit(code, plan, word_constant(), return_ready, 1:UInt64) }
+        };
         finish_block(code, plan, state, cleanup);
     } else {};
     forward_return(code, plan, state, returned, cleanup, no_node(), return_ready);
@@ -5670,7 +5765,8 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         syntax_revision <- tree.revision; syntax_used <- tree.used;
         active_function <- no_node(); active_scope <- no_node(); defer_head <- no_node(); exception_target <- no_node();
         return_target <- no_node(); return_slot <- no_node(); return_ready <- no_node();
-        observes_return <- false; observed_normal <- no_node();
+        observes_return <- false; observes_value <- false;
+        observed_normal <- no_node(); observed_ready <- no_node(); observed_value <- no_node();
         caught_failure <- no_node(); live <- true; local_return <- false;
         scope_cleanup <- no_node(); scope_scan_flag <- no_node(); scope_scan_pending <- false;
         case_index <- no_node(); case_join <- no_node(); case_arm <- no_node(); case_next <- no_node();
