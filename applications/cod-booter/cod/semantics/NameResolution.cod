@@ -19,12 +19,12 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     SymbolReference, SymbolicInvocation, HereInvocation, HereSupply, NamedArgument, ContinueValue, ContinueVoid, BreakValue, BreakVoid, RangeLoop,
     Parenthesized, Transfer, Rebind, InitializerTransfer, InitializerRebind, NamedConstruction,
     BooleanLiteral, EnumInteger, Negation, Conjunction, Disjunction, ArithmeticExpression, ComparisonExpression, ReferenceIdentity, Concatenation,
-    IndexSelection, FieldSelection, DiscardedExpression, Conditional, ReturningCondition, TextLiteral,
+    IndexSelection, FieldSelection, DiscardedExpression, Conditional, ReturningCondition, TextLiteral, InitializeReservation,
     RaisePending, RaiseValue, NamedThrow, NullLiteral, CaseFallthrough, CaseFailure, CaseExpression,
         CaseArm,
     LocalBinding, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction, BorrowHandleConstruction,
     OwningRegionBinding, RegionConstruction,
-    BindSymbolEffect, InstallSymbolEffect, CheckedTypeAssertion, RefReadinessAssertion, TypeMembership, PredicateAssertion, ProtectedBlock, DeferredBlock, DeferredInvocation, DeferredClauses,
+    BindSymbolEffect, InstallSymbolEffect, CheckedTypeAssertion, RefReadinessAssertion, BoundedErasure, TypeMembership, PredicateAssertion, ProtectedBlock, DeferredBlock, DeferredInvocation, DeferredClauses,
     CallableDefinition, ScopedProcedureDefinition,
 };
 using "./../syntax/ParserStorage.cod" NodeLink { NoLink, LinkTo };
@@ -93,7 +93,8 @@ using "./../syntax/ParserStorage.cod" {
     LocalBindingSites, inspect_local_binding, fixed_reference_local,
     DirectCallSites, direct_invocation, CaseSites, CaseArmSites, inspect_case, inspect_case_arm,
     ConstructorCaseSites, inspect_constructor_case, case_pattern,
-    MembershipSites, inspect_type_membership,
+    MembershipSites, inspect_type_membership, AssertionSites, inspect_type_assertion,
+    CasePatternSyntax { RawExtentCaseTarget },
     BoundHandleSites, HandleConstructionSites, inspect_handle_binding, inspect_handle_construction, inspect_group,
     RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction,
     ProtectedSites, inspect_protected, GuardClauseSites, inspect_guard_clause, CatchSites, inspect_catch_binding,
@@ -181,6 +182,7 @@ export enum TypeAssertionSelection:UInt8 {
     ValueEnumAssertion,
     ConstantNumericAssertion,
     UnsignedValueAssertion,
+    FittedArrayHead,
 }
 
 export enum IntegerContext:UInt8 { NoIntegerContext, PeerIntegerContext, DeclaredIntegerResult, }
@@ -247,7 +249,7 @@ export data NameWorkSlot {
 export array NameWork[UInt64]:NameWorkSlot;
 
 # Low three bits hold the raw operand use. Bits 3 and 4 record construction
-# and repetition independently.
+# and repetition. Bit 5 records whether a local selection can be rebound.
 export func raw_element_assertion(work:const NameWork in W, at:UInt64)
     -> bool where {const owner W} {
     return work[at].array_use % 8:UInt64 == 3:UInt64
@@ -268,6 +270,11 @@ export func permits_raw_array(work:const NameWork in W, at:UInt64)
 export func array_receiver_use(work:const NameWork in W, at:UInt64)
     -> bool where {const owner W} {
     return work[at].array_use % 8:UInt64 == 1:UInt64
+}
+
+export func rebinds_local_selection(work:const NameWork in W, at:UInt64)
+    -> bool where {const owner W} {
+    return (work[at].array_use / 32:UInt64) % 2:UInt64 != 0:UInt64
 }
 
 func with_raw_operand_use(flags:UInt64, code:UInt64) -> UInt64 {
@@ -1538,6 +1545,19 @@ func resolve_list(source:const SourceBytes in S, nodes:const ExprNodes in N, bin
     reject_name(state, tail, invalid_module_tree());
 }
 
+func mark_fitted_raw_fill(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, at:UInt64, revision:UInt64, arguments:UInt64) -> void
+    where {const owner S, const owner N, owner B} {
+    ref count = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref fill = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (inspect_sequence_entry(nodes, revision, at, arguments, fill) == ArgumentSequence &&
+        inspect_sequence_entry(nodes, revision, at, fill.previous, count) == ArgumentSequence &&
+        count.previous == no_node() && is_raw_fill(source, nodes, at, fill.item) &&
+        !checked_ref_argument(nodes, arguments)) {
+        remember(bindings, fill.item, at, raw_array_fill())
+    }
+}
+
 func resolve_expression_links(source:const SourceBytes in S, nodes:const ExprNodes in N,
                               bindings:NameBindings in B, work:NameWork in W, state:NameState in R,
                               items:const NodeLink in I, at:UInt64) -> void
@@ -2729,6 +2749,10 @@ func resolve_assignment(source:const SourceBytes in S, nodes:const ExprNodes in 
             return
         };
         if (name == assignment.destination && bindings[name].kind == local_binding()) {
+            val declaration <- bindings[name].declaration;
+            if (!rebinds_local_selection(work, declaration)) {
+                (work[declaration].array_use <- work[declaration].array_use + 32:UInt64):void
+            };
             ref local = make LocalBindingSites {
                 binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
             };
@@ -3199,6 +3223,41 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     };
                     return
                 };
+                BoundedErasure { val operand <-, val annotation <-, } -> {
+                    if (!published_syntax_id(nodes, state.syntax_revision, at, operand) ||
+                        !published_syntax_id(nodes, state.syntax_revision, at, annotation)) {
+                        reject_name(state, at, invalid_module_tree());
+                        return
+                    };
+                    resolve_type_annotation(source, nodes, bindings, work, state, annotation.index, state.used, true, true);
+                    if (state.diagnostic == 0:UInt8) {
+                        resolve_expression(source, nodes, bindings, work, state, operand.index)
+                    };
+                    return
+                };
+                InitializeReservation { val destination <-, val arguments <-, } -> {
+                    if (!published_syntax_id(nodes, state.syntax_revision, at, destination)) {
+                        reject_name(state, at, invalid_module_tree());
+                        return
+                    };
+                    resolve_expression(source, nodes, bindings, work, state, destination.index);
+                    if (state.diagnostic != 0:UInt8) return;
+                    {{
+                        val receiver <- bindings[destination.index].declaration;
+                        if (receiver < at && case_pattern(nodes, at, receiver) == RawExtentCaseTarget) {
+                            case arguments of {
+                                LinkTo { val node <-, } -> {
+                                    if (published_syntax_id(nodes, state.syntax_revision, at, node)) {
+                                        mark_fitted_raw_fill(source, nodes, bindings, at, state.syntax_revision, node.index)
+                                    }
+                                };
+                                _ -> {}
+                            }
+                        };
+                    }};
+                    resolve_expression_links(source, nodes, bindings, work, state, arguments, at);
+                    return
+                };
                 (TypeMembership { val operand <-, val target <-, }) -> {
                     if (!published_syntax_id(nodes, state.syntax_revision, at, target)) {
                         reject_name(state, at, invalid_module_tree());
@@ -3448,6 +3507,13 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     resolve_expression(source, nodes, bindings, work, state, callee.index);
                     reject_noncallable_shadow(nodes, bindings, work, state, callee.index);
                     if (state.diagnostic != 0:UInt8) return;
+                    {{
+                        ref cast = make AssertionSites { operand <- no_node(); annotation <- no_node() };
+                        if (inspect_type_assertion(nodes, state.syntax_revision, at, callee.index, cast) &&
+                            bindings[cast.annotation].kind == array_type()) {
+                            (work[callee.index].type_selection <- (FittedArrayHead:TypeAssertionSelection)):void
+                        };
+                    }};
                     resolve_list(source, nodes, bindings, work, state, arguments.index,
                         bindings[callee.index].kind == callable_binding() ||
                             addition_name(source, nodes, callee.index) ||
@@ -4480,8 +4546,10 @@ func resolve_ordinary_formal(source:const SourceBytes in S, nodes:const ExprNode
     val owner_past <- if (names == (AggregateFields:FormalNameRole)) { (state.first) } else { (state.used) };
     resolve_type_annotation(source, nodes, bindings, work, state, binding.annotation, owner_past, false, false);
     if (state.diagnostic != 0:UInt8) return;
+    val raw_extent <- names == (OrdinaryParameters:FormalNameRole) && formal.mode == PointerFormal &&
+        bindings[binding.target_type].kind == builtin_void() && binding.owner_name < state.syntax_used;
     if (formal_raw_target(nodes, state.syntax_revision, state.syntax_used, parameter) &&
-        (!field || formal.mode != ReferenceFormal || bindings[binding.target_type].kind != array_type())) {
+        !(raw_extent || (field && formal.mode == ReferenceFormal && bindings[binding.target_type].kind == array_type()))) {
         reject_name(state, parameter, unsupported_ordinary_construction());
         return
     };
@@ -5336,6 +5404,31 @@ func check_sum_publication(nodes:const ExprNodes in N, work:const NameWork in W,
     reject_name(state, site, invalid_module_tree())
 }
 
+func private_extent_formal(nodes:const ExprNodes in N, work:const NameWork in W,
+    definition:UInt64, used:UInt64, revision:UInt64) -> UInt64 where {const owner N, const owner W} {
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    ref first = make UInt64 { no_node() };
+    ref syntax = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
+    val method <- definition;
+    val parameter <- no_node();
+    for (unused in 0:UInt64 .. used) {
+        if (parameter != no_node()) {
+            if (inspect_formal(nodes, revision, used, parameter, syntax) == OrdinaryFormal &&
+                syntax.mode == PointerFormal && formal_raw_target(nodes, revision, used, parameter))
+                return parameter;
+            (parameter <- work[parameter].next):void
+        } else {
+            if (method == no_node()) return no_node();
+            if (inspect_callable(nodes, revision, used, method, callable) == ModuleCallable &&
+                signature_formals(nodes, revision, used, callable.signature, first)) {
+                (parameter <- first):void
+            };
+            (method <- work[method].next_method):void
+        }
+    };
+    return no_node()
+}
+
 func resolve_publication(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                           work:const NameWork in W, state:NameState in R, name:UInt64) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
@@ -5357,6 +5450,11 @@ func resolve_publication(source:const SourceBytes in S, nodes:const ExprNodes in
     if (bindings[found].kind == sum_type()) {
         check_sum_publication(nodes, work, state, bindings[found].declaration, name);
         if (state.diagnostic != 0:UInt8) return
+    };
+    if (bindings[found].kind == callable_binding() && private_extent_formal(nodes, work,
+        bindings[found].declaration, state.syntax_used, state.syntax_revision) != no_node()) {
+        reject_name(state, name, unsupported_module_declaration());
+        return
     };
     remember(bindings, name, bindings[found].declaration, bindings[found].kind);
 }
@@ -5435,6 +5533,14 @@ func resolve_module_form(source:const SourceBytes in S, nodes:const ExprNodes in
     };
     if (mode == ModuleCallable || mode == ModuleCallablePromise || mode == CProvider ||
         mode == CEntry) {
+        if (published && mode == ModuleCallable) {
+            val private_formal <- private_extent_formal(nodes, work, bindings[form].declaration,
+                state.syntax_used, state.syntax_revision);
+            if (private_formal != no_node()) {
+                reject_name(state, private_formal, unsupported_module_declaration());
+                return
+            }
+        };
         resolve_callable(source, nodes, bindings, work, state, form);
         return;
     };

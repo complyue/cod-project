@@ -1796,7 +1796,7 @@ func describe_byte_array_formal(nodes:const ExprNodes in N, names:const NameBind
     return true
 }
 
-func describe_local_u64_array_element(nodes:const ExprNodes in N, names:const NameBindings in B,
+export func describe_local_u64_array_element(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, declaration:UInt64, used:UInt64, revision:UInt64,
     element:DeclaredType in T) -> bool
     where {const owner N, const owner B, const owner E, owner T} {

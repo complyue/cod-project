@@ -1,7 +1,7 @@
 using "./../providers" ABIStorageRows;
 using "./ObjectRecordLayouts.cod" c_record_layout;
 using "./../syntax/ParserStorage.cod" {
-    ExprNodes, FieldSelectionSites, inspect_field_selection, BinarySites, inspect_binary, BinarySyntax { ArithmeticBinary },
+    ExprNodes, FieldSelectionSites, inspect_field_selection, AssertionSites, inspect_bounded_erasure, BinarySites, inspect_binary, BinarySyntax { ArithmeticBinary },
     ArithmeticOperation { Addition }, ComparisonRelation { Equal }, no_node,
 };
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
@@ -21,7 +21,7 @@ using "./../semantics/NativeDeclarations.cod" {
 };
 using "./../semantics/OperandChecking.cod" {
     OperandFacts, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits,
-    prepared_product_argument, selected_addition_call,
+    prepared_product_argument, selected_addition_call, erased_extent, absent_target,
 };
 using "./../semantics/CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
@@ -33,7 +33,7 @@ using "./../semantics/CaseSchemas.cod" {
         BitsValueResult, BitsReturnSnapshot, ValueCaseSubject,
         DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField, RegionFactory, RegionFactoryCallee,
         RegionReferenceInitializer, RegionalArrayInitializer,
-        ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ScalarFieldInitializer, StoredArrayField, StoredProductReference, StoredProductAlias
+        ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer, StoredArrayField, StoredProductReference, StoredProductAlias
     }
 };
 
@@ -63,6 +63,7 @@ export data ObjectAggregateOperation =
     ReceiveBitsFields { first:UInt64, } |
     ReceiveBitsField { offset:UInt64, words:UInt64, layout:UInt64, next:UInt64, } |
     ProjectBitsField { receiver:UInt64, offset:UInt64, byte_offset:bool, } |
+    ErasePlacedField { operand:UInt64, bytes:UInt64, } |
     ConstructArray { length:UInt64, fill:UInt64, words:UInt64, layout:UInt64, packed_byte:bool, c_layout:UInt64, } |
     IndexArray { array:UInt64, index:UInt64, stride:UInt64, byte_stride:bool, } |
     ReplaceBits { destination:UInt64, input:UInt64, words:UInt64, layout:UInt64, c_layout:UInt64, } |
@@ -376,10 +377,12 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
 }
 
 func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
-    layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I, published:UInt64,
+    layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I,
+    local_types:const ModuleInterfaces in K, prefixes:const LayoutPrefixes in B,
     plans:ObjectAggregateSites in P, at:UInt64, record:const DeclaredType in D, owner_site:UInt64,
     first:UInt64, last:UInt64) -> UInt64
-    where {const owner C, const owner N, const owner L, const owner I, owner P, const owner D} {
+    where {const owner C, const owner N, const owner L, const owner I, const owner K, const owner B, owner P, const owner D} {
+    val published <- prefixes.imported;
     val words <- object_extent(record, layouts, interfaces, published);
     if (words == 0:UInt64 || words > 1152921504606846975:UInt64) return at;
     val item <- first;
@@ -389,12 +392,14 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
     val offset <- no_node();
     val edge <- false;
     val nullable_edge <- false;
+    val nested <- no_node();
     for (unused in 0:UInt64 .. at + 1:UInt64) {
         if (item == no_node()) {
             plans[at] <- make ConstructReferenceRecord { owner_site <- owner_site; words <- words; first <- first };
             return no_node()
         };
         if (item >= at) return at;
+        nested <- no_node();
         case cases[item] of {
             ReferenceFieldInitializer { val parent <- construction, val target <-, val input <- operand, val member <- field, val nullable <-, } -> {
                 if (parent != at || (target.kind != array_type() && target.kind != record_type()) ||
@@ -405,16 +410,20 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
                 edge <- true;
                 (nullable_edge <- nullable):void
             };
-            ScalarFieldInitializer { val parent <- construction, val input <- operand, val member <- field, } -> {
+            ValueFieldInitializer { val parent <- construction, val input <- operand, val member <- field, val type <- value_type, } -> {
                 if (parent != at) return item;
                 operand <- input;
                 field <- member;
-                (edge <- false):void
+                edge <- false;
+                if (type.kind == record_type()) {
+                    nested <- copy_layout(type, interfaces, local_types, prefixes, plans);
+                    if (nested == no_node()) return item
+                }
             };
             _ -> { return item }
         };
         if (operand >= item) return item;
-        offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, true);
+        offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, nested == no_node());
         next <- if (item == last) { no_node() } else { (links[item].next) };
         if (offset >= words || (item != last && (next <= item || next > last))) return item;
         if (edge) {
@@ -422,7 +431,7 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
                 operand <- operand; offset <- offset; next <- next; nullable <- nullable_edge
             }):void
         } else {
-            (plans[item] <- make InitializeBitsField { operand <- operand; offset <- offset; layout <- no_node(); next <- next }):void
+            (plans[item] <- make InitializeBitsField { operand <- operand; offset <- offset; layout <- nested; next <- next }):void
         };
         (item <- next):void
     };
@@ -568,6 +577,27 @@ func prepare_generic_copies(operations:const GenericBodyOperations in O, used:UI
     return true
 }
 
+func field_erasure_bytes(cases:const ConstructorCaseFacts in C,
+    projection:UInt64, local_types:const ModuleInterfaces in T, local:UInt64, module:UInt64) -> UInt64
+    where {const owner C, const owner T} {
+    if (projection >= cases.size) return 0:UInt64;
+    return case cases[projection] of {
+        InlineProductField { val record <-, val ordinal <-, val type <- value_type, } -> {{
+            if (record.defining_module != 0:UInt64 || type.defining_module != 0:UInt64 ||
+                type.kind != record_type()) return 0:UInt64;
+            val header <- (find_interface(local_types, local, module, record.identity)):UInt64;
+            if (header >= local || local_types[header:InterfaceRow].interface_kind != record_type() ||
+                ordinal >= local_types[header:InterfaceRow].entry_count || ordinal >= local - header - 1:UInt64)
+                return 0:UInt64;
+            val field <- header + 1:UInt64 + ordinal;
+            val words <- local_types[field:InterfaceRow].object_words;
+            if (words == 0:UInt64 || words > 1152921504606846975:UInt64) return 0:UInt64;
+            return words * 8:UInt64
+        }};
+        _ -> 0:UInt64
+    }
+}
+
 # Consume checked sites and defining geometry, with no body visitor.
 export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt64,
     cases:const ConstructorCaseFacts in C, links:const NameWork in N,
@@ -601,10 +631,19 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     val left_layout <- no_node();
     val right_layout <- no_node();
     val result_words <- 0:UInt64;
+    ref erasure = make AssertionSites { operand <- no_node(); annotation <- no_node() };
     for (back in 0:UInt64 .. used) {
         at <- used - back - 1:UInt64;
         if (!prepare_allocation(views, layouts, interfaces, local_types, prefixes, c_layouts, plans,
             at, facts[at].c_record_storage)) return at;
+        if (facts[at].kind == erased_extent() && inspect_bounded_erasure(nodes, revision, used, at, erasure)) {
+            extent <- 0:UInt64;
+            if (facts[at].target_presence != absent_target()) {
+                extent <- field_erasure_bytes(cases, facts[erasure.operand].selection, local_types, local, module);
+                if (extent == 0:UInt64) return at
+            };
+            (plans[at] <- make ErasePlacedField { operand <- erasure.operand; bytes <- extent }):void
+        };
         case cases[at] of {
             NoConstructorCase -> {
                 if (facts[at].product_field != no_node()) {
@@ -758,12 +797,12 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             ReferenceRecordConstruction {
                 val record <-, val owner_site <-, val first <- first_initializer, val last <- last_initializer,
             } -> {
-                problem <- prepare_reference_record(cases, links, layouts, interfaces, published,
+                problem <- prepare_reference_record(cases, links, layouts, interfaces, local_types, prefixes,
                     plans, at, record, owner_site, first, last);
                 if (problem != no_node()) return problem
             };
             ReferenceFieldInitializer -> {};
-            ScalarFieldInitializer -> {};
+            ValueFieldInitializer -> {};
             StoredArrayField { val receiver <-, val owner_site <-, val record <-, val field <-, } -> {
                 offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, true);
                 if (offset == no_node()) return at;
