@@ -911,7 +911,10 @@ func supplied_descriptor(code:NativeCommands in C, plan:NativePlan in P,
     val descriptor <- slot(outline);
     val entry <- new_slot(plan);
     val first_owner <- 3:UInt64 + state.here[outline].capture_words;
-    emit(code, plan, allocate_words(), descriptor, first_owner + state.here[outline].owners);
+    val owner_past <- first_owner + state.here[outline].owners;
+    val shares_drain <- state.here[outline].supplier_drain;
+    if (shares_drain && state.defer_head == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+    emit(code, plan, allocate_words(), descriptor, owner_past + (if (shares_drain) { 1:UInt64 } else { 0:UInt64 }));
     emit(code, plan, here_entry(), entry, plan.function_base + outline);
     emit(code, plan, store_target(), descriptor, entry);
     emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 1:UInt64), state.return_identity);
@@ -943,6 +946,11 @@ func supplied_descriptor(code:NativeCommands in C, plan:NativePlan in P,
         emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, first_owner + index), pointer);
         (owner_row <- state.here_owners[owner_row].next):void
     };
+    if (shares_drain) {
+        pointer <- new_slot(plan);
+        emit(code, plan, place_address(), pointer, state.defer_head);
+        emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, owner_past), pointer)
+    }
 }
 
 func captured_place(code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R,
@@ -4140,7 +4148,8 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     ref action = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node(); };
     val defer_shape <- inspect_defer(nodes, state.syntax_revision, state.syntax_used, at, action);
-    if (state.supplier_return != no_node() && defer_shape != NotADefer) {
+    if (state.supplier_return != no_node() && defer_shape != NotADefer &&
+        (defer_shape != DeferCall || state.defer_head == no_node() || !names[at].repeated_defer)) {
         plan.diagnostic <- native_unsupported();
         return
     };
@@ -5229,6 +5238,13 @@ func lower_outline(nodes:const ExprNodes in N, names:const NameBindings in B, li
         (state.supplier_call <- descriptor_load(code, plan, state.descriptor, 2:UInt64)):void;
     };
     val first_owner <- 3:UInt64 + state.here[outline].capture_words;
+    if (state.here[outline].supplier_drain) {
+        val head <- descriptor_load(code, plan, state.descriptor, first_owner + state.here[outline].owners);
+        state.defer_head <- new_slot(plan);
+        # Use the supplier's cell as a word slot. Publication reads its
+        # current head after preparation and successful record acquisition.
+        emit(code, plan, borrow_word_slot(), state.defer_head, head)
+    };
     val owner_row <- state.here[outline].first_owner;
     val address <- no_node();
     for (index in 0:UInt64 .. state.here[outline].owners) {
@@ -5456,7 +5472,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
     ref here = make HereObjectSites(here_capacity, make HereObjectSite {
         operation <- make OrdinaryObjectSite {}; next <- no_node();
         first_capture <- no_node(); capture_count <- 0:UInt64; capture_words <- 0:UInt64;
-        first_owner <- no_node(); owners <- 0:UInt64; owner_seen_by <- no_node()
+        first_owner <- no_node(); owners <- 0:UInt64; owner_seen_by <- no_node(); supplier_drain <- false
     });
     ref here_owners = make HereOwnerCaptures(here_capacity * 2:UInt64,
         make HereOwnerCapture { word <- 0:UInt64; next <- no_node() });

@@ -1532,8 +1532,11 @@ func resolve_defer(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
         state.enclosing_defer <- state.delayed;
         return;
     } else {};
-    if (state.here_group) { reject_name(state, at, unsupported_here_group_storage()); return; } else {};
-    if (state.repeated) {
+    if (state.here_group && mode != DeferCall) {
+        reject_name(state, at, unsupported_here_group_storage());
+        return
+    };
+    if (state.repeated || state.here_group) {
         bindings[at].repeated_defer <- true;
         (bindings[state.scope_node].mixed_defer <- true):void
     };

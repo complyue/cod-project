@@ -29,6 +29,7 @@ using "./NativeDeclarations.cod" SuppliedView {
     OrdinaryHereBody, OrdinaryHereWrapper, OrdinaryHereLabel, ImportedHereCall,
     PreparedNativeSourceHere, PreparedSynchronousLoanHere, SourceLoanProcedureCall
 };
+using "./NativeDeclarations.cod" SuppliedView { OrdinaryHereCall };
 using "./NativeDeclarations.cod" { has_prepared_native_loans, has_object_native_call, prepared_synchronous_group,
     SuppliedView { BoundHandleLoan, PreparedObjectAcquisition, ObjectHandleSymbolInstallation } };
 using "./NativeDeclarations.cod" { SuppliedViews, read_acquisition_failure, source_literal_kind, array_reader_result_kind, checked_literal_call };
@@ -940,18 +941,44 @@ func collecting_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     return no_node()
 }
 
+func supplier_defer_scope(nodes:const ExprNodes in N, names:const NameBindings in B, facts:const OperandFacts in F,
+    sites:const CompletionSites in X, views:const SuppliedViews in V, at:UInt64, action:UInt64,
+    used:UInt64, revision:UInt64) -> UInt64
+    where {const owner N, const owner B, const owner F, const owner X, const owner V} {
+    val outline <- sites[action].supplied_body;
+    if (outline >= intrinsic (len)(views) || sites[outline].supplied_body != no_node() ||
+        sites[outline].delayed_action != no_node()) return no_node();
+    val opening <- case views[outline] of {
+        OrdinaryHereBody { val call <-, } -> call;
+        _ -> no_node()
+    };
+    if (opening >= intrinsic (len)(views) || sites[opening].registration != no_node() ||
+        sites[opening].delayed_action != no_node() ||
+        !(case views[opening] of { OrdinaryHereCall -> true; _ -> false })) return no_node();
+    ref syntax = make HereSites {
+        call <- no_node(); supplied <- no_node(); receivers <- no_node(); body <- no_node(); full_scope <- false
+    };
+    if (!inspect_here_actual(nodes, revision, used, outline, syntax) || syntax.full_scope) return no_node();
+    # The attachment enters synchronously. A forwarded formal still carries
+    # the original supplier, even if its receiver calls it during cleanup.
+    return collecting_scope(nodes, names, facts, sites, at, opening, used, revision)
+}
+
 func record_collecting_action(sites:CompletionSites in X, action:UInt64, scope:UInt64) -> void where {owner X} {
     sites[action].event <- collects_deferred_failure();
     (sites[scope].event <- publishes_deferred_failures()):void
 }
 
 func admit_collecting_call(nodes:const ExprNodes in N, names:const NameBindings in B, facts:const OperandFacts in F,
-    demand:const DeclarationDemands in D, sites:CompletionSites in X, at:UInt64, definition:UInt64,
-    used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B, const owner F, const owner D, owner X} {
+    demand:const DeclarationDemands in D, sites:CompletionSites in X, views:const SuppliedViews in V,
+    at:UInt64, definition:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner F, const owner D, owner X, const owner V} {
     val action <- if (sites[at].registration != no_node()) { sites[at].registration } else { sites[at].delayed_action };
     if (action == no_node() || names[definition].object_body_deferred || !needs_body_check(demand, definition))
         return false;
-    val scope <- collecting_scope(nodes, names, facts, sites, at, action, used, revision);
+    val scope <- if (sites[at].registration != no_node() && sites[action].supplied_body != no_node()) {
+        supplier_defer_scope(nodes, names, facts, sites, views, at, action, used, revision)
+    } else { collecting_scope(nodes, names, facts, sites, at, action, used, revision) };
     if (scope == no_node()) return false;
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     val form <- inspect_callable(nodes, revision, used, definition, callable);
@@ -1078,7 +1105,7 @@ func stable_repeated_borrow(nodes:const ExprNodes in N, names:const NameBindings
 }
 
 func ready_repeated_defer(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
-    facts:const OperandFacts in F, invocation:UInt64, scope:UInt64, used:UInt64, revision:UInt64) -> bool
+    facts:const OperandFacts in F, invocation:UInt64, scope:UInt64, supplier:bool, used:UInt64, revision:UInt64) -> bool
     where {const owner N, const owner B, const owner L, const owner F} {
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     val definition <- facts[invocation].call_definition;
@@ -1086,12 +1113,19 @@ func ready_repeated_defer(nodes:const ExprNodes in N, names:const NameBindings i
         inspect_invocation(nodes, revision, used, invocation, call) != OrdinaryInvocation ||
         (facts[invocation].kind != void_result() && facts[invocation].kind != never_result() &&
          !scalar_kind(facts[invocation].kind))) return false;
+    if (supplier) {
+        ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+        if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable ||
+            callable.body == no_node()) return false
+    };
     ref first = make UInt64 { no_node() };
     if (!first_sequence_entry(nodes, revision, used, call.arguments, ArgumentSequence, first)) return false;
     val argument <- first;
     val reception <- 0:UInt8;
     for (unused in 0:UInt64 .. used) {
         if (argument == no_node()) return true;
+        if (supplier && (!scalar_kind(facts[argument].kind) || facts[argument].reception != independent_value()))
+            return false;
         if ((!scalar_kind(facts[argument].kind) && facts[argument].kind != prepared_product_argument()) ||
             facts[argument].owner_chain != no_node()) return false;
         reception <- facts[argument].reception;
@@ -1671,7 +1705,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             return 0:UInt8
         };
         if (invocation == OrdinaryInvocation &&
-            admit_collecting_call(nodes, names, facts, demand, sites, at, definition, used, revision))
+            admit_collecting_call(nodes, names, facts, demand, sites, views, at, definition, used, revision))
             return 0:UInt8;
         if (declaration == no_node()) return 0:UInt8;
         return check_call_completion(nodes, names, links, facts, sites, at,
@@ -1683,11 +1717,16 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     if (defer_shape == DeferFallback || defer_shape == DeferCall || defer_shape == DeferBody) {
         val repeated <- names[at].repeated_defer;
         val handler <- defer_shape == DeferFallback;
-        val drain <- if (repeated || handler) {
-            collecting_scope(nodes, names, facts, sites, at, at, used, revision)
-        } else { (names[at].scope) };
+        val supplier_action <- defer_shape == DeferCall && repeated && sites[at].supplied_body != no_node();
+        val drain <- if (supplier_action) {
+            supplier_defer_scope(nodes, names, facts, sites, views, at, at, used, revision)
+        } else {
+            if (repeated || handler) { collecting_scope(nodes, names, facts, sites, at, at, used, revision) }
+            else { (names[at].scope) }
+        };
         if (drain == no_node() || (repeated && defer_shape == DeferCall &&
-            !ready_repeated_defer(nodes, names, links, facts, deferred.invocation, drain, used, revision)))
+            !ready_repeated_defer(nodes, names, links, facts, deferred.invocation, drain, supplier_action, used, revision)) ||
+            (supplier_action && sites[deferred.invocation].event != enters_collecting_deferred_call()))
             return unproved_deferred_error();
         record_registration(sites, drain, at);
         if (handler) { (sites[drain].event <- publishes_deferred_failures()):void };

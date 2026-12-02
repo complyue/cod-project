@@ -48,6 +48,7 @@ export data HereObjectSite {
     first_owner:UInt64,
     owners:UInt64,
     owner_seen_by:UInt64,
+    supplier_drain:bool,
 }
 export array HereObjectSites[UInt64]:HereObjectSite;
 
@@ -336,6 +337,10 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
         };
         outline <- completes[at].supplied_body;
         if (outline != no_node()) {
+            if (names[at].repeated_defer) {
+                if (!group_literal(here, outline)) return at;
+                (here[outline].supplier_drain <- true):void
+            };
             imported <- case views[outline] of {
                 OrdinaryHereBody { val call <-, } ->
                     case views[call] of { ImportedHereCall -> true; _ -> false };
