@@ -159,7 +159,7 @@ For an immediate scalar field return on the positive edge of an alternative test
 
 ### Case heads and direct items
 
-The seed and booter accept short `true`, `false`, `null` and fixed-width integer arm heads. The linked integer profile covers `Int64` and `UInt8`, `UInt32` and `UInt64`. Matching compares the prepared subject with a checked literal in its type domain. The published `Int32` sample still needs the ordinary signed scalar profile for that width.
+The seed and booter accept short `true`, `false`, `null` and fixed-width integer arm heads. The linked integer profile covers `Int32`, `Int64`, `UInt8`, `UInt32` and `UInt64`. Matching compares the prepared subject with a checked literal in its type domain. The published `Int32` adjustment uses an ordinary fixed signature. Its directly returned case uses the declared result type for bare arm literals.
 
 Short and parenthesized `ref` receivers borrow the selected target through the guard and arm. A bare receiver takes the subject's type, actual owner and access. A written annotation keeps the existing type, owner and access checks. The other short receiver modes follow their consuming workloads.
 

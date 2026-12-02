@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-02 — Check raw named-array elements and direct seed case resumption
+
+<a id="k-booter-raw-named-array-elements-20261202"></a>
+**K-BOOTER-RAW-NAMED-ARRAY-ELEMENTS-20261202.** The booter checks explicit raw fill for admitted local finite-bits named arrays, including a local reference to a placed member. It checks the indexed destination before the source, prepares its layout once and uses whole-element initialization. A same-type readiness assertion selects the original element under its actual owner and access. The linked `VectorCells[UInt8]` control returns 144 on success and preserves 71 on source failure and on earlier bounds failure. The packed-neighbor, grouped readonly, counted zero-length and ordinary aggregate controls return 173743, 142, 0 and 82. Negative use, owner, access and recovery controls preserve previous artifacts. Aggregate field transport and the concrete local generic layout fence remain open. [Verified raw-array source](https://github.com/complyue/cod-project/commit/fc6bcfda65802d0c5da2eee5a09ba2634dcafa8c) · [Raw readiness](design/ConstructionAndAcquisition.md#raw-places-and-explicit-readiness-assertions)
+
+<a id="k-seed-direct-case-fallthrough-20261202"></a>
+**K-SEED-DIRECT-CASE-FALLTHROUGH-20261202.** The seed links ordinary single-brace arms with direct terminal `fallthrough` over already prepared independent scalar bits. A resuming test preserves its input for later arms and contributes no value. The wildcard audit runs once when reached, a failed action takes its ordinary catch, and a deferred audit in the owning scope runs after the following arm prepares its result. In the scalar mutation control the parenthesized subject reads the bits once and returns 10 for an initially true flag. The booter observes a later update through the bare-name place and returns 20. The seed retains a located limit for place subjects and indirect resumption. A missing required result rejects and retains the old IR, bitcode and C provider pair. [Case entry and resumption](design/DomainLanguageDesign.md#case-expressions-and-branch-local-variables)
+
+<a id="k-booter-int32-case-20261202"></a>
+**K-BOOTER-INT32-CASE-20261202.** Fixed scalar `Int32` formals, locals and results use the ordinary checked signed width, with the completed `int32_t` C signature. A directly returned case can prepare a bare arm literal against the declared result type even when its subject has another type. The unchanged adjustment delivers 10, 20, 19, -42 and both signed limits. Narrow-source adaptation, the full head and transparent imports retain their identities. Out-of-range head and result literals and the wrong written type diagnose at their distinct sites and preserve prior artifacts. [Verified Int32 source](https://github.com/complyue/cod-project/commit/c4a3b8fdca847b0b37cedffbcbc744cbaa459a02)
+
+<a id="k-booter-array-workspace-facts-20261202"></a>
+**K-BOOTER-ARRAY-WORKSPACE-FACTS-20261202.** Name work records raw use, array construction and repetition in one private word. Operand facts record readiness, slot loans and slot aliases in a second word. Each named update preserves the other facts and copies only the evidence requested by its consumer. The packed compiler repeats linked raw-array, slot-alias and repeated indexed initialization paths. [Integrated workspace source](https://github.com/complyue/cod-project/commit/31f1409bf5fabadcd1788a01a9638697cc72b401)
+
+Both generations check the entire booter, emit byte-identical C providers and reproduce the same self-object (`d9d61c8fc0e7b96ef69b5d6669ad360a284abe77cd2c080af302443c29033be9`). The dense provider trace removes 128 KiB from each of the two array workspaces. Dense declaration, provider and object RSS maxima are 73,176, 73,544 and 96,280 KiB. The Lexer, damaged dense input and exact ReserveCtor controls pass.
+
 ## 2026-12-02 — Check direct case items, reference receivers and integer heads
 
 <a id="k-booter-direct-case-items-20261202"></a>
