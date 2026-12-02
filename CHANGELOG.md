@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Resume fixed lexical module startup after recovery
+
+<a id="k-booter-lexical-startup-recovery-20261202"></a>
+**K-BOOTER-LEXICAL-STARTUP-RECOVERY-20261202.** The checked booter binds ordered module-owned postpon catches to the actual failed startup block. The unchanged lexical recovery runs inner cleanup, releases the exception owner once, serves 8080 and starts the entry. Normal completion serves 7070. Two recovered blocks keep distinct continuations. An unmatched or escaping exception keeps its original source site and stops later startup. Invalid reads of skipped bindings and unsupported module-owned handler registration preserve existing outputs. Both generations match the full provider pair and self-object and meet the existing Dense512 budgets. [Startup contract](design/ModuleWorlds.md#module-dependency-cycles-and-initialization) · [Source](https://github.com/complyue/cod-project/commit/14c667876f28f49f7803580d5cacf27a37724901)
+
 ## 2026-12-02 — Preserve receiver access on an instance-bound manager
 
 <a id="k-seed-instance-root-receiver-access-20261202"></a>
