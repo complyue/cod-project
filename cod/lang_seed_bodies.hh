@@ -811,6 +811,14 @@ class BodyExtraction {
         (*result.type == Type::void_type || *result.type == Type::never || program.bits_payload(*result.type));
   }
 
+  static bool fixed_function_value(const Type &type) {
+    return type.kind == Type::procedure && type.pure_callable && type.value_result && type.target &&
+        !type.variadic && type.capture_owners.empty() && type.capture_regions.empty() && type.owners.empty() &&
+        type.argument_modes.empty() && type.owner_bounds.empty() && type.nullable_views.empty() &&
+        (scalar_type(*type.target) || *type.target == Type::void_type) &&
+        std::ranges::all_of(type.parameters, scalar_type);
+  }
+
   static bool tracks_call_completions(const CheckedProgram &program, const CheckedMethod &method) {
     return !method.source->c_linkage && method.here.empty() && bits_completion_result(program, method.result) &&
         !method.sum_initializer && !method.product_initializer && !method.exception_initializer;
@@ -1176,7 +1184,9 @@ class BodyExtraction {
            (method.result.type ?
             ordinary_borrowed_result(method) || method.result.owns_region() ||
             method.result.owns_exception() ||
-            bits_completion_result(declarations_.declarations_, method.result) :
+            bits_completion_result(declarations_.declarations_, method.result) ||
+            (method.result.mode == ResultMode::value && !source.c_linkage && method.here.empty() &&
+             fixed_function_value(*method.result.type)) :
             allow_omitted_void && !source.c_linkage && method.here.empty() && method.result.mode == ResultMode::value),
            at, "seed needs a fixed ordinary callable body");
   }
@@ -2195,6 +2205,11 @@ class BodyExtraction {
         exit.operand_type = value.type;
         return;
       }
+      if (contract.mode == ResultMode::value && fixed_function_value(*contract.type)) {
+        expect(value.type == *contract.type && !value.view, expr.at,
+               "seed needs a function value with the declared signature");
+        return;
+      }
       if (!contract.borrowed()) return takes_complete_value(expr, value, *contract.type);
       check_borrowed_result(contract, borrowed_result_owner(contract, expr.at), value, expr.at);
     }
@@ -3019,6 +3034,32 @@ class BodyExtraction {
     static bool implicit_scope_call(const Expression &expr) {
       return expr.kind == Kind::value_call && expr.children.size() == 1 &&
              expr.children.front()->definition && expr.children.front()->definition->implicit_scope;
+    }
+
+    CheckedOperation call_function_value(const Expression &expr) {
+      const auto &source = *expr.children.front();
+      expect(ungrouped_expression(source).kind == Kind::call && !expr.has_here_body(), expr.at,
+             "seed needs a fixed function value from an ordinary factory call");
+      const auto &value = extract(source);
+      CheckedOperation op;
+      op.function_value_operand = &source;
+      op.argument_sources.emplace();
+      if (value.type == Type::never) {
+        op.type = Type::never;
+        return op;
+      }
+      expect(!value.view && fixed_function_value(value.type), source.at,
+             "seed needs a fixed function value with independent scalar inputs and a scalar or void result");
+      const auto operands = std::span(expr.children).subspan(1);
+      expect(operands.size() == value.type.parameters.size() &&
+             std::ranges::none_of(operands, [](const auto &arg) {
+               return arg->kind == Kind::named_argument || arg->spread || arg->checked_ref_argument;
+             }), expr.at, "function value invocation needs its declared positional arguments");
+      for (const auto &operand : operands) op.argument_sources->push_back(operand.get());
+      op.type = *value.type.target;
+      bind_bits_result(op.type, op);
+      prepare_independent_arguments(expr, value.type.parameters, op);
+      return op;
     }
 
     static bool guarded_full_scope(const Expression &expr) {
@@ -5642,8 +5683,39 @@ class BodyExtraction {
       return extract(expr);
     }
 
+    const CheckedOperation &function_value_source(const Expression &expr, const Type &expected) {
+      require_executable_expression(expr);
+      if (expr.kind == Kind::grouped)
+        return remember(expr, grouped_result(function_value_source(*expr.children.front(), expected)));
+      const auto *selected = family(expr.text);
+      expect(!visible_local(expr.text) && !visible_here_formal(expr.text) && selected && !selected->symbol &&
+             selected->methods.size() == 1 && selected->declarations.empty(), expr.at,
+             "seed needs one fixed ordinary function for this function value");
+      const auto id = selected->methods.front();
+      const auto &target = extraction_.method(id);
+      if (target.source->kind != Form::Kind::function || target.source->c_linkage ||
+          target.source->explicit_captures || !target.operation.empty() || !target.type_parameters.empty() ||
+          !target.here.empty() || !target.input_owners().empty() || target.result.mode != ResultMode::value ||
+          !target.result.type ||
+          !std::ranges::all_of(target.input_parameters(), [](const Parameter &parameter) {
+            return argument_mode(parameter) == ArgumentMode::value && !parameter.variadic &&
+                !parameter.automatic_conversion && !parameter.selects_caller_place();
+          }))
+        implementation_gap(expr.at, overload_name(expr, target) +
+                          " must select a capture-free ordinary function with a fixed signature");
+      if (Declarations::callable_signature(target) != expected)
+        fail(expr.at, overload_name(expr, target) + " does not match the declared function value signature");
+      CheckedOperation op;
+      op.type = expected;
+      op.function_value_entry = extraction_.select_body(id, expr.at);
+      return remember(expr, std::move(op));
+    }
+
     const CheckedOperation &result_operand(const Expression &expr, const ResultContract &result) {
       const auto &value = *expr.children.front();
+      if (result.type && result.mode == ResultMode::value && fixed_function_value(*result.type) &&
+          ungrouped_expression(value).kind == Kind::name)
+        return function_value_source(value, *result.type);
       const auto *constructor = visible_constructor(ungrouped_expression(value));
       if (constructor && constructor->generic && result.type && result.mode == ResultMode::value)
         return contextual_initializer(value, {}, &*result.type);
@@ -9388,6 +9460,8 @@ class BodyExtraction {
       case Kind::unary: return eager(expr);
       case Kind::call:
         return call(expr, discard_iteration_result ? CallSite::exception_source : CallSite::value).value();
+      case Kind::value_call:
+        return call_function_value(expr);
       case Kind::make_exception:
         expect(discard_iteration_result, expr.at, "seed needs an owning or discarded exception destination");
         return exception_construction(expr);
@@ -9428,6 +9502,11 @@ class BodyExtraction {
           deferred_binding_limit_.reset();
           supplied_ = std::move(supplied);
           replay_paths_ = std::move(paths);
+        } else if (body.kind == Kind::value_call) {
+          expect(!supplied_group(), body.at, "seed needs an independently draining function value defer");
+          require_executable_expression(body);
+          const auto &prepared = remember(body, call_function_value(body), true);
+          if (prepared.type == Type::never) return operand_result(prepared);
         } else {
           expect(body.kind == Kind::call, body.at, "seed needs a direct deferred call");
           require_executable_expression(body);
@@ -9812,7 +9891,7 @@ class BodyExtraction {
       case Kind::rebind:
         return op.rebind_native_handle;
       case Kind::name:
-        return use == OperandUse::native_target || native_handle_view(op) || op.exception_owner ||
+        return op.function_value_entry || use == OperandUse::native_target || native_handle_view(op) || op.exception_owner ||
                (use == OperandUse::case_subject && op.view) ||
                (declarations().bits_payload(op.type) && !op.nullable_view) ||
                (op.type.kind == Type::array && !op.targets.contains(null_target));
@@ -9928,6 +10007,7 @@ class BodyExtraction {
         return;
       }
       if (expr.kind == Kind::deferred && !op.delayed_supplier_defer) return;
+      if (op.function_value_operand && (prepared_defer || op.type == Type::never)) return;
       // The selected descriptor and its operands are already prepared.
       // Its invocation contributes exits only at the receiver's drain.
       if (prepared_defer && prepared_deferred_here(op)) return;
@@ -11205,6 +11285,8 @@ class BodyExtraction {
           if (!constructor.parent || constructor.source->kind != Form::Kind::function) routes.open.push_back(id);
         }
         if (operation.callee) depend(id, body_target(*operation.callee));
+        // A function value needs no symbol capture, but its body may do native work.
+        if (operation.function_value_operand && operation.type != Type::never) routes.open.push_back(id);
         if (operation.invokes_here) depend(id, slot(id, *operation.invokes_here));
         if (operation.delayed_supplier_defer) depend(id, body_target(operation.delayed_supplier_defer->instance));
         for (size_t i = 0; i < operation.here_arguments.size(); ++i) {

@@ -1843,6 +1843,13 @@ class LLVMEmission {
       throw std::logic_error("native call disagrees with its prepared parameter roles");
     return b_.CreateCall(target, arguments);
   }
+  llvm::FunctionType *function_value_signature(size_t operands) {
+    return llvm::FunctionType::get(outcome_, std::vector<llvm::Type *>(operands, scalar_), false);
+  }
+  llvm::Value *prepare_function_value(const CheckedOperation &call) {
+    auto *value = emit_expression(*call.function_value_operand);
+    return reachable() ? view_address(value) : nullptr;
+  }
   llvm::Value *native_call(const Expression &expr, llvm::Function *target, size_t method, std::vector<llvm::Value *> arguments,
                            std::vector<llvm::Value *> *here_sites = nullptr,
                            std::span<llvm::Value *const> current_owners = {}, llvm::Value *exception_result = nullptr) {
@@ -2224,7 +2231,13 @@ class LLVMEmission {
     const auto &fact = checked_.at(&expr);
     const bool supplier = storage == DeferredStorage::supplier;
     std::vector<llvm::Value *> saved;
-    if (fact.native_call) saved = prepare_native_provider(expr, true);
+    if (fact.function_value_operand) {
+      auto *entry = prepare_function_value(fact);
+      if (!reachable()) return nullptr;
+      saved = prepare_arguments(expr);
+      if (!reachable()) return nullptr;
+      saved.insert(saved.begin(), entry);
+    } else if (fact.native_call) saved = prepare_native_provider(expr, true);
     else {
       std::vector<llvm::Value *> current_owners;
       auto arguments = prepare_arguments(expr, nullptr, &current_owners, true);
@@ -2309,6 +2322,11 @@ class LLVMEmission {
     std::vector<llvm::Value *> saved;
     for (size_t i = 1; i <= action.saved_arguments; ++i)
       saved.push_back(b_.CreateLoad(action.layout->getElementType(i), b_.CreateStructGEP(action.layout, record, i)));
+    if (fact.function_value_operand) {
+      const auto operands = llvm::ArrayRef(saved).drop_front();
+      propagate(b_.CreateCall(function_value_signature(operands.size()), saved.front(), operands));
+      return;
+    }
     if (fact.native_call) {
       invoke_native_provider(expr, std::move(saved), true);
       return;
@@ -4089,6 +4107,14 @@ class LLVMEmission {
     return arguments;
   }
   llvm::Value *emit_ordinary_call(const Expression &expr, std::vector<llvm::Value *> &owners) {
+    const auto &call = checked_.at(&expr);
+    if (call.function_value_operand) {
+      auto *entry = prepare_function_value(call);
+      if (!reachable()) return nullptr;
+      const auto arguments = prepare_arguments(expr);
+      if (!reachable()) return nullptr;
+      return propagate(b_.CreateCall(function_value_signature(arguments.size()), entry, arguments));
+    }
     const auto arguments = prepare_arguments(expr, nullptr, &owners);
     if (!reachable()) return nullptr;
     std::vector<llvm::Value *> here_sites;
@@ -4791,6 +4817,13 @@ class LLVMEmission {
       }
     }
     case K::name: {
+      if (fact.function_value_entry) {
+        const auto method = program_->instances.at(*fact.function_value_entry).method;
+        auto *entry = methods_.at(method);
+        if (entry->getFunctionType() != function_value_signature(fact.type.parameters.size()))
+          throw std::logic_error("function value disagrees with its selected entry signature");
+        return pack(b_.CreatePtrToInt(entry, b_.getInt64Ty()), fact.type);
+      }
       if (fact.region_holder) {
         // Moving custody leaves the backing address used by earlier loans intact.
         auto *owner = take_pointer(b_, region_custody(*fact.region_holder));
@@ -6021,6 +6054,7 @@ public:
             protected_aggregates.emplace(operation.operand_type.kind, operation.operand_type.identity);
         }
         if (operation.callee) retain_method(program.instances[*operation.callee].method);
+        if (operation.function_value_entry) retain_method(program.instances.at(*operation.function_value_entry).method);
         if (operation.delayed_supplier_defer) retain_method(program.instances[operation.delayed_supplier_defer->instance].method);
         if (operation.installs_handler) {
           const auto &plan = program.handler_plans.at(*operation.installs_handler);
