@@ -37,7 +37,7 @@ using "./CaseSchemas.cod" {
         CaseFieldReceipt, CaseProductField, InlineProductFormal, ArrayFieldRecordFormal, InlineProductField,
         BitsConstruction, BitsPlaceTransfer, IndexedAggregateDestination, IndexedAggregateLoan, ConstructedProductReference,
         StoredProductAlias, LexicalSumReference, FreshSumInvocation, AggregateLoanInvocation, ImportedFreshSumInvocation,
-        SumValueResult
+        BitsValueResult
     }
 };
 using "./CaseSchemas.cod" ConstructorCaseFact { DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField };
@@ -577,7 +577,7 @@ export func discover_declaration_demand(
         };
         if (scope >= used || (!names[scope].template_body && !uninstantiated_method(names[scope].kind))) {
             if (site < intrinsic (len)(cases) &&
-                (case cases[site] of { SumValueResult -> true; _ -> false }) &&
+                (case cases[site] of { BitsValueResult -> true; _ -> false }) &&
                 !require_receipt_body(demand, site, count, receipt_count, used)) {
                 problem <- site;
                 return false

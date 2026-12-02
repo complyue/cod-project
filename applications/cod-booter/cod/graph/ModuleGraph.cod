@@ -947,6 +947,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                         handle diagnostic:DiagnosticDestination in D, nodes:const ExprNodes in W,
                         selected:const SelectedExports in W, names:const NameBindings in W, work:NameWork in W,
                         interfaces:const ModuleInterfaces in G, interface_count:UInt64,
+                        spellings:const SourceBytes in G, spelling_used:UInt64,
                         progress:ModuleProgressRows in W, facts:OperandFacts in W,
                             owners:CallOwners in W,
                         sites:CompletionSites in W, ref var commands:NativeCommands in W, ordinary_capacity:UInt64,
@@ -989,7 +990,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
     val checked <- true;
     if (intrinsic (len)(constructions) == 0:UInt64 && intrinsic (len)(fields) == 0:UInt64) {
         checked <- analyze_bound_operands(source, nodes, selected, names, work, interfaces, interface_count,
-            progress[0:UInt64].identity, facts, owners, views, cases, members, entries, method_count,
+            spellings, spelling_used, progress[0:UInt64].identity, facts, owners, views, cases, members, entries, method_count,
             generic_bodies, generic_operations, generic_counts, progress[0:UInt64].function_base + used, result);
         if (checked && intrinsic (len)(text) != 0:UInt64) { collect_text_outcomes(interfaces, facts, text, used) };
         checked <- checked && analyze_bound_declaration_completion(
@@ -1199,7 +1200,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         return false
     };
     val operands_ready <- check_module_operands(source, nodes, result.frontend.tree, names, work, selected, module,
-        facts, interfaces, interface_count, owners, fields, views,
+        facts, interfaces, interface_count, spellings, spelling_used, owners, fields, views,
         members.products, members.arguments, members.fields, cases, demand, entries, method_count, generic_bodies,
         generic_operations, generic_counts, method_base, operands, returns);
     if (!operands_ready) {
@@ -1945,7 +1946,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     if (native) {
         val checked_unit <- compile_graph_unit(source, lines, diagnostic, nodes, selected, names,
-            work, published_interfaces, interface_count, progress, facts, owners, sites, commands, ordinary_capacity,
+            work, published_interfaces, interface_count, spellings, spelling_size,
+            progress, facts, owners, sites, commands, ordinary_capacity,
             views, routines, text, cases, aggregate_facts,
             constructions, fields, staged_interfaces, native_prefix, members, entries, method_count,
             generic_bodies, generic_operations, generic_counts, generic_units, target, result, keys, key_first, key_past, run);
@@ -2015,9 +2017,9 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         (interfaces <- append_array_slot_interfaces(nodes, names, work, facts, views, cases, staged, count,
             staged_interfaces, publication.module_identity, interfaces, used, revision, operands)):void
     };
-    if (interfaces != no_node() && (native || declared != no_node())) {
+    if (interfaces != no_node() && (native || declared != no_node() || source_cases)) {
         (interfaces <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, used,
-            revision, publication.module_identity,
+            revision, publication.module_identity, declared == no_node(),
                                                   object_base, interfaces, staged_interfaces,
                                                       operands)):void;
     };
@@ -2544,7 +2546,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             effect_prefix <- no_node();
             case_schema_prepared <- false; declaring_sum <- no_node();
             enclosing_case_arm <- no_node(); arm_case <- no_node();
-            sum_loan_formals <- false; array_construction <- false; contextual_integer <- false; branded_formals <- false;
+            sum_loan_formals <- false; value_product_signature <- false; array_construction <- false; contextual_integer <- false; branded_formals <- false;
             repeated_indexed_initializer <- false;
             inline_sum_initializer <- false;
             selected_constructor <- false; selected_sum_argument_call <- no_node();
@@ -2579,7 +2581,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             constant_value <- 0:UInt8; range_shape <- InvalidRange; scalar_backing <- 0:UInt8; value_bits <- 0:UInt64;
             case_excluded_at <- no_node(); case_exclusion_member <- no_node(); case_exclusion_previous <- no_node();
             case_exclusion_next <- no_node(); case_exit_link <- no_node(); case_exit_tail <- no_node();
-            owner <- no_node(); identity <- 0:UInt64; reservation <- no_node(); product_words <- 0:UInt64; bits_product <- false;
+            owner <- no_node(); identity <- 0:UInt64; reservation <- no_node(); product_words <- 0:UInt64; bits_product <- false; value_product <- false; product_field <- no_node();
             word_offset <- 0:UInt64; last_initializer <- no_node(); writable_text_place <- 0:UInt8; call_definition <- no_node(); object_callee <- no_node();
             generic_operand <- NoGenericOperand;
             text_nul <- 0:UInt8; allocation_owner <- no_node(); allocation_before_initializers <- false; here_owner <- no_node();

@@ -185,6 +185,7 @@ export data NameWorkSlot {
     enclosing_case_arm:UInt64,
     arm_case:UInt64,
     sum_loan_formals:bool,
+    value_product_signature:bool,
     array_construction:bool,
     contextual_integer:bool,
     branded_formals:bool,
@@ -1102,6 +1103,7 @@ func link_entries(nodes:const ExprNodes in N, work:NameWork in W, revision:UInt6
         work[at].enclosing_case_arm <- no_node();
         work[at].arm_case <- no_node();
         work[at].sum_loan_formals <- false;
+        work[at].value_product_signature <- false;
         work[at].array_construction <- false;
         work[at].product_type_diagnostic <- 0:UInt8;
         work[at].product_type_site <- no_node();
@@ -1473,6 +1475,7 @@ func resolve_local(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
         selected_inline_sum(source, nodes, bindings, work, state, initializer.index, true)) {
         (state.inline_field_input <- initializer.index):void
     };
+    if (mode == ValueLocal) { (state.inline_field_input <- initializer.index):void };
     val previous_reference_initializer <- state.lexical_reference_initializer;
     if (mode == ReferenceLocal) {
         ref receiver = make BindingSites {
@@ -2612,9 +2615,14 @@ func resolve_return_operand(source:const SourceBytes in S, nodes:const ExprNodes
                 return
             }
         };
-        if (!callable.function_form &&
-            local_sum_value_type(nodes, bindings, callable.signature, state.syntax_revision, state.syntax_used) != no_node()) {
-            (state.inline_field_input <- operand):void
+        ref result_clause = make UInt64 { no_node() };
+        if (find_signature_clause(nodes, state.syntax_revision, state.syntax_used, callable.signature, ValueResultClause, result_clause)) {
+            val annotation <- explicit_value_result_type(nodes, state.syntax_revision, state.syntax_used, result_clause);
+            if (annotation < state.syntax_used && (bindings[annotation].kind == record_type() ||
+                bindings[annotation].kind == ordinary_selection() ||
+                (!callable.function_form && bindings[annotation].kind == sum_type()))) {
+                (state.inline_field_input <- operand):void
+            }
         }
     };
     resolve_expression(source, nodes, bindings, work, state, operand);

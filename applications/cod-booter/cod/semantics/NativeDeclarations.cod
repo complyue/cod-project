@@ -8000,7 +8000,8 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                     source_here_parameter(nodes, callable.signature, used, revision)
                 } else { prepared_source_here_relay(views, at) };
                 if (!has_array_slot_body(views, at) && (form == CProvider || form == CEntry ||
-                    (ordinary && failure == no_node()) || callback != no_node() || source_handle ||
+                    (ordinary && failure == no_node() && !work[at].value_product_signature) ||
+                    callback != no_node() || source_handle ||
                     (form == ModuleCallablePromise && names[at].declaration == at))) {
                     first <- count;
                     if (ordinary && failure == no_node()) {
