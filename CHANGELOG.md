@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Check deferred failures against the owning drain
+
+<a id="k-booter-checked-defer-20261201"></a>
+**K-BOOTER-CHECKED-DEFER-20261201.** [The booter](https://github.com/complyue/cod-project/commit/6a26fa8e9cdf0cf2eadba3a065f7c8691f59e952) checks the declared bound of a fixed local delayed call or an escaping checked failure against earlier successful registrations in its owning drain. Each continuing branch can supply a different covering handler. A checked failure from a handler or its once-only finally uses the strictly older prefix. Failed call preparation follows ordinary exception handling. Diagnostic recovery reads the completed coverage results and reports independent sites under the invocation cap. [D-17 checked coverage](design/ExceptionControl.md#exceptions-between-deferred-actions)
+
+Linked controls agree on prepared calls, checked forwarding with one release, ordinary local catches, a declared `Exception` bound and finally on an empty queue. The booter rejects wrong order, missing branch coverage, uncovered handler or finally failures and a catch narrower than the declared bound. Both source commands preserve independent diagnostic locations and the cap. Prior objects and provider files survive rejection. Repeated registration, imported delayed calls and proof of new registrations through unrepresented protected joins remain open.
+
+The specialized seed builds the full booter. Both booter generations check the full source, match the established C provider pair and reproduce self-object SHA-256 `495d8297ae8f6e0c55bac086472cbd00cefea14a3a67ba2537e9052ef4936843`. FIFO, protected return and aggregate-allocation refusal regressions pass. Dense providers and object emission peak at 73,316 and 95,392 KiB. The Lexer checks meet their existing budgets.
+
 ## 2026-12-01 — Diagnose failed entry-source opens
 
 <a id="k-exception-storage-control-init-20261201"></a>
