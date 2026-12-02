@@ -6729,6 +6729,7 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
         } else { (UnsupportedNativeInputs:OrdinaryNativeInputs) };
         val scalars_only <- inputs == (ScalarNativeInputs:OrdinaryNativeInputs) &&
             fixed_scalar_native_signature(callable.function_form, result);
+        val scalar_procedure <- scalars_only && !callable.function_form;
         val checked_proc <- !callable.function_form && inputs == (HandleNativeInputs:OrdinaryNativeInputs);
         val checked_local <- callable.function_form || checked_proc || scalars_only;
         val ordered <- scalars_only || (scalar_function && inputs == (HandleNativeInputs:OrdinaryNativeInputs));
@@ -6755,7 +6756,7 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
                         module <- 0:UInt64; definition <- definition; revision <- revision;
                         activation <- enclosing_callable(nodes, names, names[at].scope);
                         arity <- position; first <- no_node(); object_header <- no_node(); object_result <- 0:UInt8;
-                        requires_body <- !callable.function_form && scalars_only;
+                        requires_body <- scalar_procedure;
                         function_form <- callable.function_form; scalars_only <- scalars_only
                     }
                 };
@@ -6767,7 +6768,9 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
                     reject_declaration(report, argument, invalid_native_parameter());
                     return false
                 };
-                if (!check_native_operation_operand(nodes, names, selected, work, argument, row,
+                # The required operand check reads the prepared scalar
+                # arguments after their expression facts are complete.
+                if (!scalar_procedure && !check_native_operation_operand(nodes, names, selected, work, argument, row,
                     loan, used, revision, report))
                     return false;
                 if (row.value_kind == c_handle_type()) {
@@ -6786,7 +6789,8 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
                     }
                 };
                 if (ordered) {
-                    if (inspect_sequence_entry(nodes, revision, at, argument, entry) != ArgumentSequence) {
+                    if (inspect_sequence_entry(nodes, revision, at, argument, entry) != ArgumentSequence ||
+                        checked_ref_argument(nodes, argument)) {
                         reject_declaration(report, argument, invalid_native_parameter());
                         return false
                     };
