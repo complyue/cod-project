@@ -1967,16 +1967,19 @@ class Parser {
     return handler;
   }
 
-  bool starts_full_case_arm() const {
-    if (!is("(")) return false;
-    const auto close = closing_delimiter_[cursor_] - cursor_;
+  bool starts_full_case_arm(size_t ahead = 0) const {
+    if (!is("(", ahead)) return false;
+    const auto delimiter = closing_delimiter_[cursor_ + ahead];
+    if (delimiter >= tokens_.size()) return false;
+    const auto close = delimiter - cursor_;
     return is("|", close + 1) || (is("->", close + 1) && (is("{", close + 2) || is("throw", close + 2)));
   }
-  bool starts_short_case_arm() const {
-    if (peek().kind != TokenKind::identifier) return false;
-    if (is("|", 1) || is("->", 1)) return true;
-    if (!is("{", 1)) return false;
-    const auto close = closing_delimiter_[cursor_ + 1];
+  bool starts_short_case_arm(size_t ahead = 0) const {
+    const auto first = cursor_ + ahead;
+    if (first >= tokens_.size() || tokens_[first].kind != TokenKind::identifier) return false;
+    if (is("|", ahead + 1) || is("->", ahead + 1)) return true;
+    if (!is("{", ahead + 1)) return false;
+    const auto close = closing_delimiter_[first + 1];
     if (close >= tokens_.size()) return false;
     const auto next = close + 1 - cursor_;
     return is("|", next) || is("->", next);
@@ -2055,10 +2058,11 @@ class Parser {
       if (take("in")) binding->owner_name = ordinary_name().text;
       arm->case_bindings.push_back(finish(std::move(binding)));
     } else {
-      if (short_head) arm->text = ordinary_name().text;
+      const bool literal = is("null") || is("true") || is("false");
+      if (short_head && !literal) arm->text = ordinary_name().text;
       else {
         const auto pattern = peek();
-        if (pattern.kind != TokenKind::identifier || (!is(")", 1) && !is("{", 1)))
+        if (pattern.kind != TokenKind::identifier || (!short_head && !is(")", 1) && !is("{", 1)))
           fail(pattern.at, "case pattern is outside the supported seed profile");
         arm->text = tokens_[cursor_++].text;
       }
@@ -2091,6 +2095,7 @@ class Parser {
     const bool previous = std::exchange(controls_.parsing_case, true);
     while (!take("}")) {
       if (peek().kind == TokenKind::end) fail(peek().at, "unterminated case body");
+      if (is(";") && (starts_short_case_arm(1) || starts_full_case_arm(1))) ++cursor_;
       const auto first = cursor_;
       const auto saved = controls_;
       try {

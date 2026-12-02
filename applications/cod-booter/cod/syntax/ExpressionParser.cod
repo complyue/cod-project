@@ -1316,8 +1316,10 @@ func parse_case_arm(source:const SourceBytes in S, tokens:const Tokens in T, nod
             (pattern <- result.root):void
         } else {
             if (short || punct_at(source, tokens, at, past) != RIGHT_PAREN) {
+                val literal <- at < past &&
+                    (true_word(source, tokens[at]) || false_word(source, tokens[at]) || null_word(source, tokens[at]));
                 if (at >= past || tokens[at].kind != identifier() ||
-                    (short && reserved_module_name(source, tokens[at])) ||
+                    (short && !literal && reserved_module_name(source, tokens[at])) ||
                     (!short && punct_at(source, tokens, at + 1:UInt64, past) != RIGHT_PAREN)) {
                     result.diagnostic <- unsupported_case_pattern();
                     return
@@ -1420,6 +1422,11 @@ func parse_case_items(source:const SourceBytes in S, tokens:const Tokens in T, n
     result.next <- open + 1:UInt64;
     for (unused in result.next .. past + 1:UInt64) {
         close <- result.next;
+        if (punct_at(source, tokens, close, past) == SEMICOLON &&
+            starts_case_arm(source, tokens, close + 1:UInt64, past)) {
+            close <- close + 1:UInt64;
+            (result.next <- close):void
+        };
         if (punct_at(source, tokens, close, past) == RIGHT_BRACE) {
             append_case_expression(nodes, result, first, tokens[close].past, subject, last);
             if (result.diagnostic == 0:UInt8) { (result.next <- close + 1:UInt64):void; } else {};
