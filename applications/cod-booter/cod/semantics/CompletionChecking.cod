@@ -1620,23 +1620,21 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     };
     ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node(); };
     val defer_shape <- inspect_defer(nodes, revision, used, at, deferred);
-    if (defer_shape == DeferFallback) {
-        val drain <- collecting_scope(nodes, names, facts, sites, at, at, used, revision);
-        if (drain == no_node()) return unproved_deferred_error();
+    if (defer_shape == DeferFallback || defer_shape == DeferCall || defer_shape == DeferBody) {
+        val repeated <- names[at].repeated_defer;
+        val handler <- defer_shape == DeferFallback;
+        val drain <- if (repeated || handler) {
+            collecting_scope(nodes, names, facts, sites, at, at, used, revision)
+        } else { (names[at].scope) };
+        if (drain == no_node() || (repeated && defer_shape == DeferCall &&
+            !ready_repeated_defer(nodes, links, facts, deferred.invocation, used, revision)))
+            return unproved_deferred_error();
         record_registration(sites, drain, at);
-        sites[drain].event <- publishes_deferred_failures();
-        return 0:UInt8
-    };
-    if (defer_shape == DeferCall || defer_shape == DeferBody) {
-        if (names[at].repeated_defer) {
-            val repeated_scope <- collecting_scope(nodes, names, facts, sites, at, at, used, revision);
-            if (repeated_scope == no_node() || !ready_repeated_defer(nodes, links, facts, deferred.invocation, used, revision))
-                return unproved_deferred_error();
-            record_registration(sites, repeated_scope, at);
+        if (handler) { (sites[drain].event <- publishes_deferred_failures()):void };
+        if (repeated) {
             return route_failure(nodes, names, links, facts, sites, at, used, revision,
                 out_of_memory_identity(), 0:UInt8, possible_failure())
         };
-        record_registration(sites, names[at].scope, at);
         return 0:UInt8;
     };
     ref choice = make CaseSites { subject <- no_node(); items <- no_node(); };

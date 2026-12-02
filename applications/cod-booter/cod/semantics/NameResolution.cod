@@ -142,7 +142,9 @@ export data NameBinding {
     finalizer:UInt64,
     # A scope owns this list. Each guarded declaration links to its predecessor.
     guarded_local_link:UInt64,
-    handle_guard:UInt64,
+    # An owning handle's guard. During binding only, a full scope uses its
+    # row for the delayed action being bound under that scope.
+    guard_site:UInt64,
 }
 export array NameBindings[UInt64]:NameBinding;
 
@@ -367,7 +369,7 @@ export func unsupported_ordinary_construction() -> UInt8 { return 37:UInt8; }
 export func unsupported_reference_slot_formal() -> UInt8 { return 121:UInt8; }
 export func unsupported_fixed_formal() -> UInt8 { return 122:UInt8; }
 func unsupported_initializer_rebind() -> UInt8 { return 46:UInt8; }
-func unsupported_repeated_defer() -> UInt8 { return 47:UInt8; }
+func expired_deferred_loop_index() -> UInt8 { return 47:UInt8; }
 func unsupported_repeated_construction() -> UInt8 { return 48:UInt8; }
 func declaration_in_loop_arm() -> UInt8 { return 49:UInt8; }
 func repeated_handle_acquisition() -> UInt8 { return 51:UInt8; }
@@ -639,7 +641,7 @@ func declare_module_name(source:const SourceBytes in S, nodes:const ExprNodes in
 
 func handle_available(nodes:const ExprNodes in N, bindings:const NameBindings in B,
                       declaration:UInt64, use:UInt64) -> bool where {const owner N, const owner B} {
-    val guard <- bindings[declaration].handle_guard;
+    val guard <- bindings[declaration].guard_site;
     return guard == no_node() || (syntax_first(nodes, syntax_len(nodes), guard) <= syntax_first(nodes, syntax_len(nodes), use) && syntax_past(nodes, syntax_len(nodes), use) <= syntax_past(nodes, syntax_len(nodes), guard));
 }
 
@@ -675,6 +677,14 @@ func resolve_value(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     };
     val kind <- bindings[found].kind;
     val declaration <- bindings[found].declaration;
+    if (kind == loop_index()) {
+        val deferred <- bindings[bindings[declaration].scope].guard_site;
+        if (deferred != no_node() &&
+            syntax_first(nodes, state.syntax_used, declaration) < syntax_first(nodes, state.syntax_used, deferred)) {
+            reject_name(state, name, expired_deferred_loop_index());
+            return
+        }
+    };
     if (kind == owned_region_binding()) {
         if (region_receiver) { remember(bindings, name, declaration, kind) }
         else { reject_name(state, name, unsupported_named_region()) };
@@ -1463,7 +1473,7 @@ func resolve_handle_local(source:const SourceBytes in S, nodes:const ExprNodes i
     declare_name(source, nodes, bindings, work, state, binding.name, at, handle_binding(), duplicate_binding());
     # A use within the same guard follows its successful binding. A sibling
     # or joined path needs a proof beyond source containment.
-    if (state.diagnostic == 0:UInt8) { (bindings[at].handle_guard <- state.guard):void; } else {};
+    if (state.diagnostic == 0:UInt8) { (bindings[at].guard_site <- state.guard):void; } else {};
 }
 
 func resolve_handle_construction(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
@@ -1522,10 +1532,6 @@ func resolve_defer(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
         state.enclosing_defer <- state.delayed;
         return;
     } else {};
-    if (state.repeated && mode != DeferCall) {
-        reject_name(state, at, unsupported_repeated_defer());
-        return
-    };
     if (state.here_group) { reject_name(state, at, unsupported_here_group_storage()); return; } else {};
     if (state.repeated) {
         bindings[at].repeated_defer <- true;
@@ -1536,8 +1542,11 @@ func resolve_defer(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     val effect_prefix <- state.effect_prefix;
     val guard <- state.guard;
     val finalizer <- state.finalizer;
+    val owner_scope <- state.scope_node;
+    val prior_delay <- bindings[owner_scope].guard_site;
     state.effect_prefix <- state.syntax_used;
     if (mode != DeferCall) {
+        bindings[owner_scope].guard_site <- at;
         state.delayed <- at;
         state.case_target <- no_node();
         (state.case_arm <- no_node()):void;
@@ -1550,6 +1559,7 @@ func resolve_defer(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     } else {
         resolve_child_expression(source, nodes, bindings, work, state, at, action)
     };
+    if (mode != DeferCall) { (bindings[owner_scope].guard_site <- prior_delay):void };
     state.guard <- guard;
     state.finalizer <- finalizer;
     state.effect_prefix <- if (mode != DeferCall) { effect_prefix } else { (state.syntax_used) };
@@ -4649,7 +4659,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         bindings[at].scope <- no_node();
         bindings[at].finalizer <- no_node();
         bindings[at].guarded_local_link <- no_node();
-        bindings[at].handle_guard <- no_node();
+        bindings[at].guard_site <- no_node();
         work[at].local_symbol_conflict <- no_node();
         work[at].inline_sum_initializer <- false;
         work[at].contextual_integer <- false;

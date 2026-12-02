@@ -76,7 +76,6 @@ static const char *unsupported_source_form(uint32_t code) {
     case 44: return "rethrow with an explicit cause";
     case 45: return "named call argument";
     case 46: return "reference assignment in a construction initializer";
-    case 47: return "defer accumulating in an ordinary loop body";
     case 48: return "repeated lexical construction in an ordinary loop body";
     case 51: return "repeated handle acquisition in an ordinary loop body";
     case 58: return "unproved C constructor operand type";
@@ -238,6 +237,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: this signed integer operand requires an enum assertion\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 145)
         fputs(": error: a negative enum code requires an unsuffixed signed 64-bit operand\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 47)
+        fputs(": error: a delayed action cannot use a loop index after its iteration ends\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 49)
         fputs(": error: a declaration in a loop body or else requires an explicit {{ ... }} scope\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 50)

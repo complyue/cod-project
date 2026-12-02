@@ -784,7 +784,7 @@ func deferred_argument_end(links:const NameWork in L, first:UInt64, used:UInt64)
     return no_node()
 }
 
-func register_repeated_call(links:const NameWork in L, code:NativeCommands in C, plan:NativePlan in P,
+func register_repeated_action(links:const NameWork in L, code:NativeCommands in C, plan:NativePlan in P,
     state:LoweringState in R, action:UInt64, first:UInt64, source_at:UInt64) -> void
     where {const owner L, owner C, owner P, owner R} {
     if (state.defer_head == no_node()) { plan.diagnostic <- invalid_native_module(); return };
@@ -4115,14 +4115,17 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
         prepare_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, argument);
         if (state.live && plan.diagnostic == 0:UInt8) {
             if (names[at].repeated_defer) {
-                register_repeated_call(links, code, plan, state, at, argument,
+                register_repeated_action(links, code, plan, state, at, argument,
                     syntax_first(nodes, state.syntax_used, at))
             } else { register_fixed_action(code, plan, state, at) }
         };
         return;
     };
     if (defer_shape == DeferBody || defer_shape == DeferFallback) {
-        register_fixed_action(code, plan, state, at);
+        if (names[at].repeated_defer) {
+            register_repeated_action(links, code, plan, state, at, no_node(),
+                syntax_first(nodes, state.syntax_used, at))
+        } else { register_fixed_action(code, plan, state, at) };
         return;
     };
     ref binding = make LocalBindingSites { binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false; };
