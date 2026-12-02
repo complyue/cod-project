@@ -144,6 +144,7 @@ using "./../semantics/OperandChecking.cod" {
 };
 using "./../semantics/CompletionChecking.cod" {
     CompletionSite, CompletionSites, CompletionCheckResult, CompletionRecovery, CompletionRecoverySite,
+    DrainPrefix, DrainPrefixes,
     CompletionRecoverySites, recovery_body_available,
     first_unresolved_source_handler, unproved_deferred_error
 };
@@ -1261,8 +1262,13 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         }
     };
     ref completion = make CompletionCheckResult { diagnostic <- 0:UInt8; node <- no_node() };
+    ref prefixes = make DrainPrefixes(if (result.has_deferred_catch) { used } else { 0:UInt64 },
+        make DrainPrefix {
+            before <- no_node(); first <- no_node(); other <- no_node(); joins <- false;
+            handler <- no_node(); catch_binding <- no_node(); first_clause <- no_node(); owning_drain <- false
+        });
     val events_ready <- check_module_completion(nodes, result.frontend.tree, names, work, facts, views, demand,
-        text_outcomes, plans, sites, recovery, state, completion);
+        text_outcomes, plans, sites, prefixes, recovery, state, completion);
     if (!events_ready && state.resume_after < used) {
         try {
             reserve_completion_recovery(recovery, used)
@@ -1273,7 +1279,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         };
         prepare_completion_scopes(names, demand, recovery, state, used);
         events_ready <- check_module_completion(nodes, result.frontend.tree, names, work, facts, views, demand,
-            text_outcomes, plans, sites, recovery, state, completion)
+            text_outcomes, plans, sites, prefixes, recovery, state, completion)
     };
     if (!events_ready) {
         if (intrinsic (len)(recovery) != 0:UInt64) {
@@ -1620,7 +1626,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             diagnostic_first <- no_node(); diagnostic_past <- no_node();
         };
         stage <- 0:UInt8; diagnostic <- 0:UInt8; related_first <- no_node(); symbol_binder <- no_node(); first_scoped <- no_node();
-        requires_operand_checks <- false; has_source_bodies <- false; has_closed_application <- false; source_interface_rows <- no_node();
+        requires_operand_checks <- false; has_deferred_catch <- false; has_source_bodies <- false;
+        has_closed_application <- false; source_interface_rows <- no_node();
     };
     val used <- result.frontend.tree.used;
     val revision <- result.frontend.tree.revision;

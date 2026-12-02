@@ -82,7 +82,7 @@ using "./../semantics/OperandChecking.cod" {
     unsupported_transfer_signature, unproved_transfer_owner, unsupported_imported_call,
 };
 using "./../semantics/CompletionChecking.cod" {
-    CompletionSites, CompletionCheckResult, unsupported_case_transfer,
+    CompletionSites, CompletionCheckResult, DrainPrefixes, DrainPrefix, unsupported_case_transfer,
     CompletionRecovery, CompletionRecoverySite, CompletionRecoverySites,
 };
 
@@ -99,6 +99,7 @@ export data ModuleBindingResult {
     symbol_binder:UInt64,
     first_scoped:UInt64,
     requires_operand_checks:bool,
+    has_deferred_catch:bool,
     has_source_bodies:bool,
     has_closed_application:bool,
     source_interface_rows:UInt64,
@@ -276,7 +277,7 @@ func fixed_reference_profile(nodes:const ExprNodes in N, revision:UInt64, used:U
 
 # Declaration checking can resolve projection operands without emitting an address.
 func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
-    emit_object:bool, requires_operand_checks:bool in P) -> UInt8
+    emit_object:bool, result:ModuleBindingResult in P) -> UInt8
     where {const owner N, owner P} {
     ref construction = make ConstructionSites {
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
@@ -304,7 +305,7 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                 (LocalBinding { val mode <- mode, val declaration_const <- declaration_const, }) -> {
                     if (declaration_const) {
                         if (mode != ReferenceLocal && mode != ValueLocal) return unsupported_const_local();
-                        (requires_operand_checks <- true):void
+                        (result.requires_operand_checks <- true):void
                     };
                     if (mode == ExceptionLocal) return 28:UInt8;
                     0:UInt8
@@ -315,14 +316,14 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                 (ProcedureActivation) -> { unsupported_scoped_procedure() };
                 RegionDefinition -> 0:UInt8;
                 RegionConstruction -> 0:UInt8;
-                OwningRegionBinding -> { (requires_operand_checks <- true):void; 0:UInt8 };
-                OwningRegionResult -> { (requires_operand_checks <- true):void; 0:UInt8 };
+                OwningRegionBinding -> { (result.requires_operand_checks <- true):void; 0:UInt8 };
+                OwningRegionResult -> { (result.requires_operand_checks <- true):void; 0:UInt8 };
                 BareReferenceBinding -> unsupported_reference_group();
                 ReferenceBindingGroup -> unsupported_reference_group();
                 InitializeReservation -> unsupported_reserved_initializer();
                 (PredicateAssertion { val message <-, }) -> {
                     case message of {
-                        NoLink -> { (requires_operand_checks <- true):void; 0:UInt8 };
+                        NoLink -> { (result.requires_operand_checks <- true):void; 0:UInt8 };
                         (_) -> { unsupported_assertion_message() };
                     }
                 };
@@ -333,13 +334,17 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                     if (fixed) {
                         if (mode != ExplicitValueFormal)
                             return fixed_reference_profile(nodes, revision, used, binding.index, mode, field, emit_object,
-                                requires_operand_checks);
-                        (requires_operand_checks <- true):void
+                                result.requires_operand_checks);
+                        (result.requires_operand_checks <- true):void
                     };
                     if (mode == ExceptionFormal) { 29:UInt8 } else { 0:UInt8 }
                 };
                 (ExceptionResult) -> { 30:UInt8 };
-                DeferredClauses -> { (requires_operand_checks <- true):void; 0:UInt8 };
+                DeferredClauses -> {
+                    result.has_deferred_catch <- true;
+                    (result.requires_operand_checks <- true):void;
+                    0:UInt8
+                };
                 (LocalCallableSlot) -> { 41:UInt8 };
                 (RaiseWithCause) -> { 42:UInt8 };
                 (NamedThrow) -> { constructing_throw_profile(nodes, revision, used, at) };
@@ -360,8 +365,7 @@ func check_source_profile(nodes:const ExprNodes in N, used:UInt64, emit_object:b
     val cause <- 0:UInt8;
     val next <- 0:UInt8;
     for (at in 0:UInt64 .. used) {
-        next <- unsupported_source_form(nodes, result.frontend.tree.revision, used, at, emit_object,
-            result.requires_operand_checks);
+        next <- unsupported_source_form(nodes, result.frontend.tree.revision, used, at, emit_object, result);
         if (next != 0:UInt8 && (first == no_node() || syntax_first(nodes, used, at) < syntax_first(nodes, used, first))) {
             cause <- next;
             (first <- at):void;
@@ -380,6 +384,7 @@ export func check_parsed_module_profile(nodes:const ExprNodes in N, emit_object:
     result.diagnostic <- 0:UInt8;
     result.related_first <- no_node();
     result.requires_operand_checks <- false;
+    result.has_deferred_catch <- false;
     result.has_source_bodies <- false;
     result.first_scoped <- no_node();
     result.source_interface_rows <- no_node();
@@ -759,9 +764,15 @@ export func analyze_bound_declaration_completion(nodes:const ExprNodes in N,
         resume_after <- no_node(); slot_bodies <- false; builder_append <- false; deferred_aggregates <- false;
         text_slice <- false; text_bounds <- false; deferred_checks <- false; delayed_calls <- false
     };
+    ref prefixes = make DrainPrefixes(
+        if (result.has_deferred_catch) { result.frontend.tree.used } else { 0:UInt64 },
+        make DrainPrefix {
+            before <- no_node(); first <- no_node(); other <- no_node(); joins <- false;
+            handler <- no_node(); catch_binding <- no_node(); first_clause <- no_node(); owning_drain <- false
+        });
     if (!check_module_completion(
         nodes, result.frontend.tree, bindings, work, facts, views, demand, text, constructions, sites,
-        recovery, state, completion)) {
+        prefixes, recovery, state, completion)) {
         binding_diagnostic(nodes, result, module_completion_failed(), completion.diagnostic, completion.node);
         return false;
     } else {};

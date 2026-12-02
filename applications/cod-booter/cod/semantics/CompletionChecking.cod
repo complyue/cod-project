@@ -115,14 +115,15 @@ export data CompletionSite {
     delayed_failure:bool,
     array_failures:ByteArrayFailures,
     case_break:UInt8,
-    # Case scan on a protected operation, or a queued catch on its owning callable.
+    # Case scan on a protected operation, queued catch on its owning
+    # callable, or a checked arrival at an individual failure site.
     cleanup_flags:UInt8,
     guarded_by:UInt64,
     incoming_handler:UInt64,
     throws_clause:UInt64,
     category:UInt64,
     category_module:UInt64,
-    # Context preparation uses this for a bottom drain's incoming prefix.
+    # Context preparation uses this for the incoming registration prefix.
     # The event visit consumes that link before setting an exit destination.
     destination:UInt64,
     registration:UInt64,
@@ -131,6 +132,20 @@ export data CompletionSite {
     replacing_try:UInt64,
 }
 export array CompletionSites[UInt64]:CompletionSite;
+
+# The context walk freezes the ordinary continuation and the earlier
+# prefix separately. Only modules with a queued catch stage this table.
+export data DrainPrefix {
+    before:UInt64,
+    first:UInt64,
+    other:UInt64,
+    joins:bool,
+    handler:UInt64,
+    catch_binding:UInt64,
+    first_clause:UInt64,
+    owning_drain:bool,
+}
+export array DrainPrefixes[UInt64]:DrainPrefix;
 
 export data CompletionCheckResult {
     diagnostic:UInt8,
@@ -196,6 +211,181 @@ func restore_deferred_checks(sites:const CompletionSites in X, recovery:Completi
     }
 }
 
+data DrainCoverage {
+    generation:UInt64,
+    covered:bool,
+    obligation:UInt8,
+}
+array DrainCoverages[UInt64]:DrainCoverage;
+array DrainSites[UInt64]:UInt64;
+
+func deferred_catch_covers(prefixes:const DrainPrefixes in J, facts:const OperandFacts in F,
+    links:const NameWork in L, first:UInt64, module:UInt64, category:UInt64, used:UInt64) -> bool
+    where {const owner J, const owner F, const owner L} {
+    val clause <- first;
+    val handler <- no_node();
+    val binding <- no_node();
+    for (unused in 0:UInt64 .. used) {
+        if (clause >= used) return false;
+        handler <- prefixes[clause].handler;
+        if (handler >= used) return false;
+        binding <- prefixes[handler].catch_binding;
+        if (binding >= used) return false;
+        if (covers(facts, binding, module, category, 1:UInt8)) return true;
+        clause <- links[clause].next
+    };
+    return false
+}
+
+# All frozen edges refer to earlier rows. A joined prefix accepts only if
+# every continuing arm does. A required empty prefix has no covering catch.
+func prove_drain_prefix(prefixes:const DrainPrefixes in J, sites:const CompletionSites in X,
+    facts:const OperandFacts in F, links:const NameWork in L, answers:DrainCoverages in K, stack:DrainSites in S,
+    prefix:UInt64, module:UInt64, category:UInt64, generation:UInt64, used:UInt64) -> bool
+    where {const owner J, const owner X, const owner F, const owner L, owner K, owner S} {
+    if (prefix >= used) return false;
+    if (answers[prefix].generation == generation) return answers[prefix].covered;
+    val depth <- 1:UInt64;
+    stack[0:UInt64] <- prefix;
+    val at <- prefix;
+    val first <- no_node();
+    val other <- no_node();
+    val pending <- no_node();
+    val needs_first <- false;
+    val needs_other <- false;
+    val covered <- false;
+    for (unused in 0:UInt64 .. used * 3:UInt64) {
+        at <- stack[depth - 1:UInt64];
+        pending <- no_node();
+        if (can_continue(sites, at)) {
+            if (deferred_catch_covers(prefixes, facts, links, prefixes[at].first_clause, module, category, used)) {
+                (covered <- true):void
+            } else {
+                first <- prefixes[at].first;
+                other <- prefixes[at].other;
+                needs_first <- !prefixes[at].joins || can_continue(sites, first);
+                needs_other <- prefixes[at].joins && can_continue(sites, other);
+                if (needs_other && other == no_node()) { (other <- prefixes[at].before):void };
+                if (needs_first && first < at && answers[first].generation != generation) {
+                    (pending <- first):void
+                } else {
+                    covered <- !needs_first || (first < at && answers[first].covered);
+                    if (covered && needs_other) {
+                        if (other < at && answers[other].generation != generation) {
+                            (pending <- other):void
+                        } else {
+                            (covered <- other < at && answers[other].covered):void
+                        }
+                    };
+                    (covered <- covered && (needs_first || needs_other)):void
+                }
+            }
+        } else { (covered <- false):void };
+        if (pending == no_node()) {
+            answers[at].generation <- generation;
+            answers[at].covered <- covered;
+            if (depth == 1:UInt64) return covered;
+            (depth <- depth - 1:UInt64):void
+        } else {
+            stack[depth] <- pending;
+            (depth <- depth + 1:UInt64):void
+        }
+    };
+    return false
+}
+
+func complete_checked_drains(sites:CompletionSites in X, prefixes:const DrainPrefixes in J,
+    facts:const OperandFacts in F, links:const NameWork in L, recovery:const CompletionRecoverySites in P,
+    report:CompletionCheckResult in R, used:UInt64) -> bool
+    where {owner X, const owner J, const owner F, const owner L, const owner P, owner R} {
+    if (intrinsic (len)(prefixes) == 0:UInt64) return true;
+    val count <- 0:UInt64;
+    for (at in 0:UInt64 .. used) {
+        if (sites[at].cleanup_flags == checked_drain_arrival() && recovery_body_available(recovery, at)) {
+            (count <- count + 1:UInt64):void
+        }
+    };
+    if (count == 0:UInt64) return true;
+    if (used > no_node() / 3:UInt64) {
+        report.diagnostic <- completion_storage_exhausted();
+        report.node <- no_node();
+        return false
+    };
+    ref needed = make DrainSites(count, no_node());
+    ref answers = make DrainCoverages(used, make DrainCoverage {
+        generation <- no_node(); covered <- false; obligation <- 0:UInt8
+    });
+    ref stack = make DrainSites(used, no_node());
+    val next <- 0:UInt64;
+    for (site in 0:UInt64 .. used) {
+        if (sites[site].cleanup_flags == checked_drain_arrival() && recovery_body_available(recovery, site)) {
+            needed[next] <- site;
+            (next <- next + 1:UInt64):void
+        }
+    };
+    val at <- no_node();
+    val other <- no_node();
+    val action <- no_node();
+    val prefix <- no_node();
+    val module <- no_node();
+    val category <- no_node();
+    val proved <- false;
+    for (pos in 0:UInt64 .. count) {
+        at <- needed[pos];
+        if (recovery_body_available(recovery, at)) {
+            if (answers[at].obligation == 0:UInt8) {
+                module <- sites[at].category_module;
+                category <- sites[at].category;
+                # Share a generation among all requests for this exact nominal
+                # bound. Only their ancestor prefixes are solved.
+                for (candidate in pos .. count) {
+                    other <- needed[candidate];
+                    if (sites[other].category_module == module && sites[other].category == category &&
+                        recovery_body_available(recovery, other)) {
+                        action <- sites[other].destination;
+                        proved <- false;
+                        if (action >= used) {
+                            report.diagnostic <- invalid_completion_tree();
+                            report.node <- other;
+                            return false
+                        };
+                        prefix <- prefixes[action].before;
+                        proved <- !can_continue(sites, action) || !can_continue(sites, prefix) ||
+                            prove_drain_prefix(prefixes, sites, facts, links, answers, stack, prefix, module, category, pos, used);
+                        (answers[other].obligation <- if (proved) { 1:UInt8 } else { 2:UInt8 }):void
+                    }
+                }
+            };
+        }
+    };
+    for (pos in 0:UInt64 .. count) {
+        at <- needed[pos];
+        if (answers[at].obligation == 2:UInt8) { (sites[at].cleanup_flags <- rejected_checked_drain()):void }
+    };
+    return true
+}
+
+# Report sealed obligations in site order. Recovery may resume this cursor
+# after acquiring its rows, with no further visit to the prefix producer.
+func retain_checked_drain_failures(nodes:const ExprNodes in N, sites:const CompletionSites in X,
+    recovery:CompletionRecoverySites in P, state:CompletionRecovery in A, report:CompletionCheckResult in R,
+    first:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner X, owner P, owner A, owner R} {
+    for (at in first .. used) {
+        if (sites[at].cleanup_flags == rejected_checked_drain() && recovery_body_available(recovery, at)) {
+            report.diagnostic <- uncovered_deferred_failure();
+            report.node <- at;
+            if (intrinsic (len)(recovery) == 0:UInt64) {
+                if (state.remaining != 0:UInt64) { (state.resume_after <- at):void };
+                return false
+            };
+            if (state.remaining == 0:UInt64) { state.outstanding <- true; return true; };
+            retain_completion_rejection(nodes, recovery, state, at, report.diagnostic, used, revision)
+        }
+    };
+    return true
+}
+
 func terminal_completion_check(nodes:const ExprNodes in N, at:UInt64, body:UInt64,
     used:UInt64, revision:UInt64) -> bool where {const owner N} {
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
@@ -232,8 +422,10 @@ export func publishes_deferred_failures() -> UInt8 { return 7:UInt8 }
 func enters_collecting_deferred_call() -> UInt8 { return 8:UInt8 }
 # Preparation labels ordinary block items. The event visit seals a proof
 # only on normally continuing paths of the owning drain.
-func bottom_block_sequence() -> UInt8 { return 9:UInt8 }
+func tracked_block_sequence() -> UInt8 { return 9:UInt8 }
 func bottom_drain_proved() -> UInt8 { return 10:UInt8 }
+func checked_drain_arrival() -> UInt8 { return 3:UInt8 }
+func rejected_checked_drain() -> UInt8 { return 4:UInt8 }
 
 export func uncovered_checked_failure() -> UInt8 { return 1:UInt8; }
 export func uncovered_deferred_failure() -> UInt8 { return 2:UInt8; }
@@ -303,8 +495,15 @@ func inherit_context(sites:CompletionSites in X, parent:UInt64, child:UInt64, gu
 
 func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
                      facts:const OperandFacts in F, views:const SuppliedViews in V,
-                     sites:CompletionSites in X, at:UInt64, used:UInt64, revision:UInt64) -> void
-    where {const owner N, const owner B, const owner F, const owner V, owner X} {
+                     sites:CompletionSites in X, prefixes:DrainPrefixes in J,
+                     at:UInt64, used:UInt64, revision:UInt64) -> void
+    where {const owner N, const owner B, const owner F, const owner V, owner X, owner J} {
+    val staged <- at < intrinsic (len)(prefixes);
+    val prefix <- sites[at].destination;
+    if (staged && prefix < at) {
+        prefixes[at].before <- prefix;
+        (prefixes[at].first <- prefix):void
+    };
     val guard <- sites[at].guarded_by;
     val incoming <- sites[at].incoming_handler;
     val replacing <- sites[at].replacing_try;
@@ -398,6 +597,12 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
         inherit_context(sites, at, deferred.clauses, no_node(), no_node(), no_node());
         sites[deferred.clauses].delayed_action <- at;
         sites[deferred.clauses].destination <- no_node();
+        if (staged) {
+            ref first_catch_clause = make UInt64 { no_node() };
+            if (first_sequence_entry(nodes, revision, used, deferred.clauses, ClauseSequence, first_catch_clause)) {
+                (prefixes[at].first_clause <- first_catch_clause):void
+            }
+        };
         val scope <- names[at].scope;
         if (scope < used && sites[at].event != skipped_operand()) {
             (sites[scope].cleanup_flags <- 2:UInt8):void
@@ -418,7 +623,9 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
         inherit_context(sites, at, protected.clauses, guard, incoming, replacing);
         return;
     };
-    if (inspect_guard_clause(nodes, revision, used, at, clause) == CleanupClause) {
+    val clause_shape <- inspect_guard_clause(nodes, revision, used, at, clause);
+    if (staged && clause_shape == HandlerClause) { (prefixes[at].handler <- clause.target):void };
+    if (clause_shape == CleanupClause) {
         inherit_context(sites, at, clause.previous, guard, incoming, replacing);
         if (replacing != no_node() && inspect_protected(nodes, revision, used, replacing, protected) &&
             protected.clauses == at) { (replacing <- sites[replacing].replacing_try):void; };
@@ -427,6 +634,7 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     ref caught = make HandlerSites { binding <- no_node(); body <- no_node(); };
     if (inspect_handler(nodes, revision, used, at, caught)) {
+        if (staged) { (prefixes[at].catch_binding <- caught.binding):void };
         inherit_context(sites, at, caught.body, guard, at, replacing);
         return;
     };
@@ -437,7 +645,8 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
         if (callable.body != no_node()) {
             # The owning declaration is a forward sentinel. No registration
             # has succeeded on entry to this body.
-            sites[callable.body].destination <- if (facts[at].kind == never_result()) { at } else { no_node() }
+            sites[callable.body].destination <- if (facts[at].kind == never_result() ||
+                (staged && prefixes[at].owning_drain)) { at } else { no_node() }
         };
         return
     };
@@ -454,6 +663,11 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
         inherit_context(sites, at, branch.test, guard, incoming, replacing);
         inherit_context(sites, at, branch.consequent, guard, incoming, replacing);
         inherit_context(sites, at, branch.alternative, guard, incoming, replacing);
+        if (staged && prefix != no_node()) {
+            prefixes[at].first <- branch.consequent;
+            prefixes[at].other <- branch.alternative;
+            (prefixes[at].joins <- true):void
+        };
         return;
     };
     ref choice = make CaseSites { subject <- no_node(); items <- no_node(); };
@@ -477,10 +691,13 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (role == ModuleSequence || role == BlockSequence || role == ArgumentSequence || role == ClauseSequence) {
         inherit_context(sites, at, sequence.previous, guard, incoming, replacing);
         inherit_context(sites, at, sequence.item, guard, incoming, replacing);
-        if (sites[at].event == bottom_block_sequence() && sequence.previous != no_node()) {
-            sites[sequence.item].destination <- sequence.previous;
-            if (sites[sequence.previous].event != skipped_operand()) {
-                (sites[sequence.previous].event <- bottom_block_sequence()):void
+        if (sites[at].event == tracked_block_sequence()) {
+            if (staged) { (prefixes[at].first <- sequence.item):void };
+            if (sequence.previous != no_node()) {
+                sites[sequence.item].destination <- sequence.previous;
+                if (sites[sequence.previous].event != skipped_operand()) {
+                    (sites[sequence.previous].event <- tracked_block_sequence()):void
+                }
             }
         };
         if (role == BlockSequence && facts[at].case_item == unreachable_case_item()) {
@@ -590,8 +807,9 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
             if (is_scope_block(nodes, at)) {
                 (sites[child].destination <- no_node()):void
             } else {
+                if (staged) { (prefixes[at].first <- child):void };
                 if (sites[child].event != skipped_operand()) {
-                    (sites[child].event <- bottom_block_sequence()):void
+                    (sites[child].event <- tracked_block_sequence()):void
                 }
             }
         };
@@ -725,14 +943,21 @@ func admit_collecting_call(nodes:const ExprNodes in N, names:const NameBindings 
     val form <- inspect_callable(nodes, revision, used, definition, callable);
     if ((form != ModuleCallable && form != LexicalCallable) || callable.body == no_node()) return false;
     val declaration <- sites[definition].throws_clause;
-    # On a successful visit the selected body has discharged its checked
-    # obligations. Its declared bound must also admit application at this site.
-    if (declaration != no_node() && (facts[declaration].checked_exception != 0:UInt8 ||
-        (facts[declaration].identity_module == 0:UInt64 && facts[declaration].identity == exception_root_identity())))
-        return false;
+    if (declaration != no_node() && checked_bound(facts[declaration].identity_module,
+        facts[declaration].identity, facts[declaration].checked_exception)) {
+        # Calls made inside a delayed body still use ordinary local catch
+        # selection. A prepared call enters only at its registration's drain.
+        if (sites[at].registration == no_node() || sites[scope].cleanup_flags != 2:UInt8) return false;
+        sites[at].category_module <- facts[declaration].identity_module;
+        sites[at].cleanup_flags <- checked_drain_arrival();
+        record_exit(sites, at, enters_collecting_deferred_call(), facts[declaration].identity, action)
+    } else { (sites[at].event <- enters_collecting_deferred_call()):void };
     record_collecting_action(sites, action, scope);
-    sites[at].event <- enters_collecting_deferred_call();
     return true
+}
+
+func checked_bound(module:UInt64, category:UInt64, checked:UInt8) -> bool {
+    return checked != 0:UInt8 || (module == 0:UInt64 && category == exception_root_identity())
 }
 
 # Concrete failures can use this destination directly. A root contract
@@ -760,10 +985,12 @@ func route_exception(nodes:const ExprNodes in N, names:const NameBindings in B,
     } else {};
     val action <- sites[at].delayed_action;
     if (action != no_node()) {
-        if (checked != 0:UInt8 || (module == 0:UInt64 && category == exception_root_identity()))
-            return uncovered_deferred_failure();
         val owner_scope <- collecting_scope(nodes, names, facts, sites, at, action, used, revision);
         if (owner_scope == no_node()) return unproved_deferred_error();
+        if (checked_bound(module, category, checked)) {
+            if (sites[owner_scope].cleanup_flags != 2:UInt8) return uncovered_deferred_failure();
+            (sites[at].cleanup_flags <- checked_drain_arrival()):void
+        };
         record_collecting_action(sites, action, owner_scope);
         record_exit(sites, at, event, category, action);
         return 0:UInt8
@@ -1446,7 +1673,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         sites[at].can_continue <- 0:UInt8;
         val scope <- names[at].scope;
         val body <- bottom_body(nodes, facts, scope, revision, used);
-        if (prefix < at && !can_continue(sites, prefix)) return 0:UInt8;
+        if (body != no_node() && prefix < at && !can_continue(sites, prefix)) return 0:UInt8;
         if (body != no_node() && !finally_replaces_return(nodes, names, facts, at, scope, used, revision) &&
             !(prefix < at && sites[scope].cleanup_flags != 2:UInt8 &&
                 has_bottom_drain(sites, prefix))) return bottom_may_complete();
@@ -1617,7 +1844,7 @@ func completes_bottom_prefix(nodes:const ExprNodes in N, facts:const OperandFact
     sites:const CompletionSites in X, at:UInt64, prefix:UInt64, revision:UInt64, used:UInt64)
     -> bool where {const owner N, const owner F, const owner X} {
     val incoming <- prefix < at && has_bottom_drain(sites, prefix);
-    if (sites[at].event == bottom_block_sequence()) {
+    if (sites[at].event == tracked_block_sequence()) {
         ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
         return inspect_sequence_entry(nodes, revision, used, at, entry) == BlockSequence &&
             (incoming || has_bottom_drain(sites, entry.previous) || has_bottom_drain(sites, entry.item) ||
@@ -2293,16 +2520,18 @@ func collect_source_delayed_failures(nodes:const ExprNodes in N, names:const Nam
 func prepare_completion_context(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B,
     links:const NameWork in L, facts:const OperandFacts in F, views:const SuppliedViews in H, demand:const DeclarationDemands in D,
     constructions:const ExceptionConstructionFacts in E, sites:CompletionSites in X,
-    recovery:const CompletionRecoverySites in P, report:CompletionCheckResult in R) -> bool
+    prefixes:DrainPrefixes in J, recovery:const CompletionRecoverySites in P, report:CompletionCheckResult in R) -> bool
     where {const owner N, const owner T, const owner B, const owner L, const owner F, const owner H, const owner D, const owner E,
-        owner X, const owner P, owner R} {
+        owner X, owner J, const owner P, owner R} {
     report.node <- no_node();
     report.diagnostic <- invalid_completion_tree();
     ref tail = make UInt64 { no_node() };
     if (tree.diagnostic != 0:UInt8 || tree.used == 0:UInt64 || tree.used > syntax_len(nodes) || tree.root != tree.used - 1:UInt64 ||
         !module_tail(nodes, tree.revision, tree.used, tree.root, tail)) return false;
     val construction_count <- intrinsic (len)(constructions);
-    if ((construction_count != 0:UInt64 && construction_count < tree.used) ||
+    val prefix_count <- intrinsic (len)(prefixes);
+    if ((prefix_count != 0:UInt64 && prefix_count < tree.used) ||
+        (construction_count != 0:UInt64 && construction_count < tree.used) ||
         intrinsic (len)(names) < tree.used || intrinsic (len)(links) < tree.used ||
         intrinsic (len)(facts) < tree.used || intrinsic (len)(sites) < tree.used) {
         report.diagnostic <- completion_storage_exhausted();
@@ -2311,7 +2540,16 @@ func prepare_completion_context(nodes:const ExprNodes in N, tree:const ParseResu
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     ref failure = make UInt64 { no_node() };
     val form <- InvalidCallable;
+    val drain <- no_node();
+    ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
     for (at in 0:UInt64 .. tree.used) {
+        if (at < intrinsic (len)(prefixes)) {
+            drain <- names[at].scope;
+            if (drain < tree.used &&
+                inspect_defer(nodes, tree.revision, tree.used, at, deferred) == DeferFallback) {
+                (prefixes[drain].owning_drain <- true):void
+            }
+        };
         initialize_site(sites, at);
         if (names[at].object_body_deferred) { (sites[at].event <- skipped_operand()):void };
         if (!recovery_body_available(recovery, at)) {
@@ -2337,7 +2575,7 @@ func prepare_completion_context(nodes:const ExprNodes in N, tree:const ParseResu
     for (offset in 0:UInt64 .. tree.used) {
         site <- tree.root - offset;
         if (recovery_body_available(recovery, site)) {
-            prepare_context(nodes, names, facts, views, sites, site, tree.used, tree.revision)
+            prepare_context(nodes, names, facts, views, sites, prefixes, site, tree.used, tree.revision)
         };
     };
     return true
@@ -2348,26 +2586,37 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
                                     views:const SuppliedViews in H,
                                     demand:const DeclarationDemands in D, text:const ScopedTextOutcomes in Q,
                                     constructions:const ExceptionConstructionFacts in E,
-                                    sites:CompletionSites in X, recovery:CompletionRecoverySites in P,
+                                    sites:CompletionSites in X, prefixes:DrainPrefixes in J,
+                                    recovery:CompletionRecoverySites in P,
                                     state:CompletionRecovery in A, report:CompletionCheckResult in R) -> bool
     where {const owner N, const owner T, const owner B, const owner L, const owner F, const owner H, const owner Q,
-           const owner D, const owner E, owner X, owner P, owner A, owner R} {
+           const owner D, const owner E, owner X, owner J, owner P, owner A, owner R} {
     val recovering <- intrinsic (len)(recovery) != 0:UInt64;
     val can_recover <- recovering || state.remaining != 0:UInt64;
     val first <- 0:UInt64;
+    val resuming_drain_findings <- false;
+    val first_drain_finding <- 0:UInt64;
     if (state.resume_after == tree.used) return false;
     if (state.resume_after == no_node()) {
         state.resume_after <- tree.used;
         if (!prepare_completion_context(nodes, tree, names, links, facts, views, demand, constructions,
-            sites, recovery, report)) return false
+            sites, prefixes, recovery, report)) return false
     } else {
         if (!recovering || state.resume_after != report.node || !recovery_body_available(recovery, report.node)) {
             state.outstanding <- true;
             return false
         };
         first <- state.resume_after + 1:UInt64;
+        if (sites[report.node].cleanup_flags == rejected_checked_drain()) {
+            resuming_drain_findings <- true;
+            first_drain_finding <- first;
+            (first <- tree.used):void
+        };
         state.resume_after <- tree.used;
-        if (state.deferred_checks) { restore_deferred_checks(sites, recovery, report.node) };
+        if (state.deferred_checks) {
+            restore_deferred_checks(sites, recovery,
+                if (resuming_drain_findings) { tree.used - 1:UInt64 } else { report.node })
+        };
         retain_completion_rejection(nodes, recovery, state, report.node, report.diagnostic, tree.used, tree.revision)
     };
     val slot_bodies <- state.slot_bodies;
@@ -2462,6 +2711,20 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
             (sites[at].registration != no_node() || sites[at].delayed_action != no_node()) &&
             recovery_body_available(recovery, at) && invocation_reached(nodes, sites, at, tree.used, tree.revision)) {
             (delayed_calls <- true):void
+        }
+    };
+    if (intrinsic (len)(prefixes) != 0:UInt64) {
+        if (!resuming_drain_findings &&
+            !complete_checked_drains(sites, prefixes, facts, links, recovery, report, tree.used)) return false;
+        if (!retain_checked_drain_failures(nodes, sites, recovery, state, report, first_drain_finding, tree.used, tree.revision)) {
+            state.slot_bodies <- slot_bodies;
+            state.builder_append <- builder_append;
+            state.deferred_aggregates <- deferred_aggregates;
+            state.text_slice <- text_slice;
+            state.text_bounds <- text_bounds;
+            state.deferred_checks <- deferred_checks;
+            state.delayed_calls <- delayed_calls;
+            return false
         }
     };
     if (recovering && deferred_checks && !recovery_deferred_inputs(nodes, facts, sites, demand, recovery, state,

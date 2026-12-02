@@ -3838,7 +3838,8 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
             # Member and schema validation give a Boolean with a report.
             # Member selection also writes product rows using source bytes.
             # Case preparation and expression checking also update an initialized first-site slot.
-            # Completion checking writes both its site table and its report.
+            # Completion checking lends initialized site, drain-prefix and
+            # recovery arrays, followed by its state and report records.
             # Caught-field preparation returns a diagnostic byte and writes
             # initialized sum rows, with a separate location on rejection.
             if (result_kind == builtin_u8()) {
@@ -3905,6 +3906,9 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
                     writable_records == 1:UInt64 && value_parameters) ||
                 (reads_record && writable_arrays == 2:UInt64 && writable_records != 0:UInt64 &&
                 (adjacent_arrays || (writable_record_arrays != 0:UInt64 && readonly_bytes))) ||
+                (reads_record && result_kind == builtin_bool() && !value_parameters && readonly_arrays != 0:UInt64 &&
+                    writable_arrays == 3:UInt64 && writable_record_arrays == 3:UInt64 && adjacent_arrays &&
+                    writable_records == 2:UInt64) ||
                 (!reads_record && writable_records == 1:UInt64 &&
                     ((writable_arrays == 1:UInt64 && writable_enum_array && readonly_arrays >= 4:UInt64) ||
                      (writable_arrays == 2:UInt64 && writable_record_arrays != 0:UInt64 && readonly_arrays == 5:UInt64 &&
