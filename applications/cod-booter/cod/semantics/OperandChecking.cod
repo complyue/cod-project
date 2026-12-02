@@ -47,7 +47,7 @@ using "./../syntax/ParserStorage.cod" SignatureSyntax {
     OwningRegionResultClause, ThrowsSignatureClause,
     InvalidSignature, OtherSignatureSyntax,
 };
-using "./../syntax/ParserStorage.cod" DeclarationSyntax { NominalRecord, EnumTypeDeclaration };
+using "./../syntax/ParserStorage.cod" DeclarationSyntax { NominalRecord, EnumTypeDeclaration, LocalPublication };
 using "./../syntax/ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary, IdentityBinary, InvalidBinary };
 using "./../syntax/ParserStorage.cod" ArithmeticOperation { Addition };
 using "./../syntax/ParserStorage.cod" ComparisonRelation { Equal, Unequal };
@@ -2461,6 +2461,52 @@ func contiguous_regional_bytes(nodes:const ExprNodes in N, names:const NameBindi
     return false
 }
 
+# A regional-offer precondition is checked on local calls only.
+func private_offer_callable(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    definition:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B, const owner L} {
+    if (definition >= used || names[definition].declaration != definition || links[definition].next_method != no_node())
+        return false;
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable) return false;
+    ref item = make UInt64 { no_node() };
+    if (!module_tail(nodes, revision, used, used - 1:UInt64, item)) return false;
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref publication = make DeclarationSites {
+        name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
+        index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
+    };
+    for (unused in 0:UInt64 .. used) {
+        if (item == no_node()) return true;
+        if (inspect_sequence_entry(nodes, revision, used, item, entry) != ModuleSequence ||
+            published_local_family(nodes, names, item, used, revision) == definition) return false;
+        if (inspect_declaration(nodes, revision, used, entry.item, publication) == LocalPublication &&
+            publication.name < used && names[publication.name].kind == callable_binding() &&
+            names[publication.name].declaration == definition) return false;
+        (item <- entry.previous):void
+    };
+    return false
+}
+
+func formal_regional_offer_owner(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    cases:const ConstructorCaseFacts in C, site:UInt64, owner_site:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner L, const owner C} {
+    if (!owner_parameter(nodes, owner_site)) return false;
+    val definition <- enclosing_callable(nodes, names, names[site].scope);
+    if (definition >= used) return false;
+    ref formal = make UInt64 { no_node() };
+    if (!callable_formals(nodes, revision, used, definition, formal)) return false;
+    for (unused in 0:UInt64 .. used) {
+        if (formal >= cases.size || formal >= used) return false;
+        if (case cases[formal] of {
+            ArrayFieldRecordFormal { val bound <- definition, val role <- owner_site, val stores_extent <-, } ->
+                bound == definition && role == owner_site && stores_extent;
+            _ -> false
+        }) return private_offer_callable(nodes, names, links, definition, used, revision);
+        (formal <- links[formal].next):void
+    };
+    return false
+}
+
 func check_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     facts:OperandFacts in F, cases:const ConstructorCaseFacts in C, views:const SuppliedViews in V,
     at:UInt64, used:UInt64, revision:UInt64, erased:const AssertionSites in A) -> UInt8
@@ -2479,7 +2525,9 @@ func check_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings i
     val owner_site <- names[annotation.owner_name].declaration;
     val actual_owner <- facts[operand].owner;
     if (owner_site != actual_owner) return owner_conflict(nodes, actual_owner, owner_site);
-    if (region_holder_access(nodes, owner_site) == NotRegionHolder) return unproved_owner();
+    if (region_holder_access(nodes, owner_site) == NotRegionHolder &&
+        (facts[operand].kind != source_array_loan() ||
+         !formal_regional_offer_owner(nodes, names, links, cases, at, owner_site, used, revision))) return unproved_owner();
     val base <- ungrouped(nodes, revision, used, operand);
     if (base < at && names[base].kind == local_binding() && names[base].declaration < at &&
         rebinds_local_selection(links, names[base].declaration)) return unsupported_product_layout();
@@ -3184,9 +3232,18 @@ func regional_offer_argument(nodes:const ExprNodes in N, names:const NameBinding
     used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B, const owner F, const owner C} {
     if (region_holder_access(nodes, facts[operand].owner) != NotRegionHolder) return true;
     val name <- ungrouped(nodes, revision, used, operand);
-    val definition <- names[name].declaration;
-    return names[name].kind == formal_binding() && definition < name && definition < cases.size &&
-        (case cases[definition] of { ArrayFieldRecordFormal { val stores_extent <-, } -> stores_extent; _ -> false })
+    val declaration <- names[name].declaration;
+    if (declaration >= name || declaration >= cases.size) return false;
+    val formal <- if (names[name].kind == formal_binding()) { declaration } else {
+        if (names[name].kind == local_binding()) {
+            case cases[declaration] of { StoredProductAlias { val formal <-, } -> formal; _ -> no_node() }
+        } else { no_node() }
+    };
+    return formal < cases.size && (case cases[formal] of {
+        ArrayFieldRecordFormal { val stores_extent <-, val owner_site <-, } ->
+            stores_extent && owner_site == facts[operand].owner;
+        _ -> false
+    })
 }
 
 func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -3257,8 +3314,10 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         if (actual_c_record != formal_c_record || (formal_c_record && facts[formal].target_readonly == 0:UInt8))
             return unsupported_product_layout()
     };
-    if ((!source_only || slot_call || mixed_aggregate_loan) && formal < cases.size &&
-        (case cases[formal] of { ArrayFieldRecordFormal -> true; _ -> false })) {
+    if (formal < cases.size && (case cases[formal] of {
+        ArrayFieldRecordFormal { val stores_extent <-, } -> stores_extent || !source_only || slot_call || mixed_aggregate_loan;
+        _ -> false
+    })) {
         if (operand >= used || checked_ref_argument(nodes, argument) ||
             facts[operand].kind != source_product_loan() || facts[operand].reception != borrowed_ref() ||
             facts[operand].target_presence != present_target() || facts[operand].identity != facts[formal].identity ||
