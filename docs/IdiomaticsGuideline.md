@@ -1,8 +1,10 @@
 # Idiomatics guideline
 
-Guideline revision: 11 · Updated: 2026-12-02
+Guideline revision: 12 · Updated: 2026-12-02
 
 ## Design authority
+
+At r12 the formatter reproduces a [misplaced case item](../design/DomainLanguageDesign.md#case-body-items) anywhere at direct case-body depth under P-828. The r11 first-arm choice and its token ownership are **continued**. [User decision](../CHANGELOG.md#h-case-body-items-20261202)
 
 At r11 [D-10-FORMAT-POLICY](../design/DesignAuthorityRegistry.md#d-10-format-policy) specifies [case-arm separators](#formatting-case-arm-separators) under P-827. The original source and round-trip requirements of r10 are **continued**, including source spans for recovery. [User decision](../CHANGELOG.md#h-first-case-arm-formatting-20261202)
 
@@ -269,9 +271,10 @@ Use the parsed items and their original tokens to find the first arm's prefix. A
 [misplaced expression before it](../design/DomainLanguageDesign.md#before-the-first-case-arm)
 is emitted verbatim through its own terminating semicolon when present. In `audit(); true ->`,
 that token belongs to the expression even if it was written on a separate line. In
-`audit(); ; true ->`, the second token selects prefixed arms. Keep comments with their source
-occurrences, ordinary statements in order and construct terminators such as the one in
-`_ -> throw;` with their constructs.
+`audit(); ; true ->`, the second token selects prefixed arms. A misplaced span between arms or
+after the last arm also retains its original text and first written terminator. If a later arm needs a prefix in the
+selected style, print it outside the preserved span. Keep comments with their occurrences and
+construct terminators such as the one in `_ -> throw;` with their constructs.
 
 Check both styles on mixed input, including a nested case with the other style. Formatting twice
 must give identical text. Reparse a valid result to the same case items and control. On the
