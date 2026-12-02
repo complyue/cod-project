@@ -1722,8 +1722,8 @@ func resolve_defer(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     val here_group <- state.here_group;
     val owner_scope <- state.scope_node;
     val prior_delay <- bindings[owner_scope].guard_site;
-    state.effect_prefix <- state.syntax_used;
     if (mode != DeferCall) {
+        state.effect_prefix <- state.syntax_used;
         bindings[owner_scope].guard_site <- at;
         state.delayed <- at;
         if (here_group) {
@@ -1743,10 +1743,12 @@ func resolve_defer(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     } else {
         resolve_child_expression(source, nodes, bindings, work, state, at, action)
     };
-    if (mode != DeferCall) { (bindings[owner_scope].guard_site <- prior_delay):void };
+    if (mode != DeferCall) {
+        bindings[owner_scope].guard_site <- prior_delay;
+        (state.effect_prefix <- effect_prefix):void
+    };
     state.guard <- guard;
     state.finalizer <- finalizer;
-    state.effect_prefix <- if (mode != DeferCall) { effect_prefix } else { (state.syntax_used) };
     state.delayed <- no_node();
     state.supplier_delay <- supplier_delay;
     state.handoff <- handoff;
