@@ -37,6 +37,8 @@ The linked placed `VectorCells[UInt8]` example returns 0 and a fill/read of the 
 
 [The booter](https://github.com/complyue/cod-project/commit/58acdfa62cdcdb9f088ac77103358bd4587c729d) checks the ambient requirement of a fixed local parameterless procedure before publishing output. The synchronous native operation reads the selected session's canonical payload and actual-owner pair. The real object writer uses that procedure for LLVM verification. The unchanged procedure bodies and the linked observer distinguish outer session 17, inner session 29 and failed inner acquisition 73. Both exits restore the outer session before the next read. A closed unsupplied call, installation of a different symbol of the same type, and an unresolved exported requirement preserve the earlier object and both provider files.
 
+The [integrated port](https://github.com/complyue/cod-project/commit/1f0965c6859ce117184c28c9af9f6f91f77cffa6) passes all three commands and links the same native observer. It reproduces the selection checkpoint's C providers and linked package, array and Points controls.
+
 ## 2026-12-02 — Refine readonly nullable sum formals
 
 <a id="k-booter-nullable-sum-formals-20261202"></a>
