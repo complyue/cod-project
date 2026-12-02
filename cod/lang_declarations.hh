@@ -2227,6 +2227,9 @@ public:
     static bool implies_owners(const CheckedMethod &narrow, const CheckedMethod &broad) {
       return ModuleBinder::implies_owners(narrow, broad);
     }
+    static Type callable_signature(const CheckedMethod &method) {
+      return ModuleBinder::callable_signature(method, method.parameters, method.result);
+    }
 
     ModuleDeclarations(SourceProgram source, std::vector<ModuleNames> modules, CheckedProgram declarations,
                        seed::NominalLayouts::Members members)

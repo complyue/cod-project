@@ -1219,12 +1219,17 @@ class Parser {
           bool read_only = false;
           std::string mode;
           type.parameters.push_back(signature_type(read_only, mode));
+          if (type.pure_callable)
+            type.argument_modes.push_back(mode == "ref" ? ArgumentMode::borrowed_ref :
+                mode == "ptr" ? ArgumentMode::borrowed_ptr : ArgumentMode::value);
           type.const_views.push_back(read_only);
           type.nullable_views.push_back(mode == "ptr");
           type.variadic = take("...");
         } while (take(","));
         expect(")");
       }
+      if (std::ranges::all_of(type.argument_modes, [](auto mode) { return mode == ArgumentMode::value; }))
+        type.argument_modes.clear();
       expect("->");
       bool result_const = false;
       std::string result_mode;

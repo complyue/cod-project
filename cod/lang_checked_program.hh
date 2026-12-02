@@ -144,6 +144,10 @@ struct CheckedOperation {
   std::optional<HandlerInvocation> invokes_handler;
   bool publishes_effect = true;
   std::optional<size_t> callee;
+  // A named construction selects a body. An invocation reads its entry from
+  // the prepared function value, with its ordinary arguments recorded below.
+  std::optional<size_t> function_value_entry;
+  const Expression *function_value_operand = nullptr;
   std::optional<size_t> place;
   std::optional<size_t> product_field;
   bool initialize_nested_product = false;
