@@ -7756,7 +7756,7 @@ class BodyExtraction {
       op.owners.insert(input_owner(owner.role));
       op.selected_root = CheckedOperation::InstanceRoot{*owner.receiver};
       op.view = op.indexed_target = op.fixed_binding = true;
-      op.read_only = root.readonly_target();
+      op.read_only = root.readonly_target() || method_->input_parameters()[*owner.receiver].read_only;
       return op;
     }
 
