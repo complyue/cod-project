@@ -739,6 +739,7 @@ class BodyExtraction {
   struct ValueReturn {
     const Expression *site;
     std::variant<Type, ScopeResultUse> source;
+    bool applied_in_pattern = false;
   };
   struct SupplierReturn {
     const Expression *site;
@@ -788,6 +789,7 @@ class BodyExtraction {
     const Expression *void_exit = nullptr;
     std::vector<ValueReturn> value_returns;
     std::vector<size_t> result_groups;
+    std::vector<size_t> result_actions;
     std::vector<SupplierReturn> supplier_returns;
     std::optional<CallCompletions::Guard> void_fallthrough;
     std::vector<CaseReturn> case_returns;
@@ -1578,6 +1580,7 @@ class BodyExtraction {
       size_t protected_depth;
       size_t deferred_binding_limit;
       bool discarded;
+      const Expression *prepared_return = nullptr;
       const Expression *continuation = nullptr;
       size_t next_statement = 0;
     };
@@ -1754,6 +1757,9 @@ class BodyExtraction {
     bool supplied_body() const { return body_.outline && (body_.outline->here || body_.outline->delayed_defer); }
     bool supplied_group() const { return form_.supplied_group && !delayed_supplier_body(); }
     bool direct_scope_body() const { return body_.outline && body_.outline->direct_scope(); }
+    bool open_scope_result() const {
+      return !result_contract().type && (direct_scope_body() || delayed_supplier_body());
+    }
 
     static bool forwards_outer_inputs(const Outline &outline) {
       return !outline.delayed_defer && (outline.direct_scope() || outline.here);
@@ -2522,18 +2528,21 @@ class BodyExtraction {
 
     CheckedOperation supply_delayed_defer(const Expression &site) {
       const auto &group = *body_.outline;
-      const auto &supplier = extraction_.bodies_.at(group.supplier).instance;
-      const auto &result = supplier.result;
+      auto &supplier = extraction_.bodies_.at(group.supplier);
+      const auto &result = supplier.instance.result;
       const auto &type = result.type;
       const bool bits = type && (scalar_type(*type) ||
           (inline_aggregate_type(*type) && declarations().bits_payload(*type)));
       const bool value = type && result.mode == ResultMode::value && (*type == Type::void_type || bits);
       const bool borrowed = result.native_borrow() || (bits && result.borrowed());
       const bool owned = type && (result.owns_region() || result.owns_exception());
-      expect(value || borrowed || owned, site.at, "seed needs an established supported supplier result for a delayed defer");
+      const bool inferred = !type && supplier.outline && supplier.outline->direct_scope() &&
+          group.here->completes_relay_exits;
+      expect(inferred || value || borrowed || owned, site.at,
+             "seed needs an established supported supplier result for a delayed defer");
       Outline action{group.source, group.supplier, group.module, {}, {}, {}, {}, {}, {}, {}, {}};
       action.delayed_defer = Outline::DelayedDefer{id_, &site, replay_inputs(site.at)};
-      action.deferred_binding_limit = supplier.bindings.size();
+      action.deferred_binding_limit = supplier.instance.bindings.size();
       for (const auto &scope : scopes_) {
         for (const auto &[name, binding] : scope.names) {
           const auto *local = std::get_if<Local>(&binding);
@@ -2545,6 +2554,7 @@ class BodyExtraction {
       }
       const auto target = extraction_.bodies_.size();
       extraction_.add_outline(std::move(action), result);
+      if (inferred) supplier.result_actions.push_back(target);
       body_.instance.registers_supplier_defer = true;
       body_.instance.delayed_group_sites.push_back(&site);
       CheckedOperation op;
@@ -5789,6 +5799,8 @@ class BodyExtraction {
         const auto type = test.annotation ? resolve_annotation(*test.annotation, test.at) : *result.type;
         expect(!test.annotation || type != Type::void_type, test.at, "a return pattern cannot bind an explicitly void result");
         expect(!type.owned && type.kind != Type::exception_holder, test.at, "a return pattern cannot bind ownership");
+        if (delayed_supplier_body() && sealed_result_ && test.annotation && type != *result.type)
+          fail(test.at, "return pattern type cannot match the supplier's result");
         plan.possible = *result.type != Type::void_type && mode == result.mode && type == *result.type;
         if (!plan.possible) return op;
         if (value)
@@ -7529,16 +7541,18 @@ class BodyExtraction {
     bool record_pending_return(const Expression &expr) {
       if (expr.kind != Kind::return_value) return false;
       const bool unknown_result = !result_contract().type;
-      if (unknown_result && (direct_scope_body() || !body_.outline) && !expr.children.empty() &&
+      if ((open_scope_result() || (unknown_result && !body_.outline)) && !expr.children.empty() &&
           implicit_scope_call(*expr.children.front())) {
         expect(!result_guarded_, expr.at, "seed needs a completed result before a guarded full-scope return");
         record_scope_return(expr, *expr.children.front());
         return true;
       }
-      if (direct_scope_body() && unknown_result) {
+      if (open_scope_result()) {
         if (expr.children.empty()) {
           if (result_guarded_) guarded_returns_.push_back({&expr, Type::void_type});
-          return result_guarded_;
+          else if (delayed_supplier_body()) body_.value_returns.push_back({&expr, Type::void_type});
+          if (delayed_supplier_body()) record_replay_departure({ReplayCompletion::returned}, replay_paths_);
+          return result_guarded_ || delayed_supplier_body();
         }
         const auto pending_before = pending_patterns_.size();
         const auto &value = *expr.children.front();
@@ -7568,6 +7582,55 @@ class BodyExtraction {
       body_.value_returns.push_back({&site, ScopeResultUse{call_full_scope(value)}});
     }
 
+    static bool contains_return(const Expression &expression) {
+      return expression.kind == Kind::return_value || std::ranges::any_of(expression.children, [](const auto &child) {
+        return contains_return(*child);
+      });
+    }
+
+    static bool reads_pattern_value(const Expression &expression, const std::string &name) {
+      switch (expression.kind) {
+      case Kind::name: return expression.text == name;
+      case Kind::grouped: case Kind::unary: case Kind::binary:
+        return std::ranges::any_of(expression.children, [&](const auto &child) {
+          return reads_pattern_value(*child, name);
+        });
+      default: return false;
+      }
+    }
+
+    static bool scalar_pattern_literal(const Expression &expression) {
+      const auto &atom = ungrouped_expression(expression);
+      if (atom.kind == Kind::typed_expression) return scalar_pattern_literal(*atom.children.front());
+      return atom.kind == Kind::integer || atom.kind == Kind::real || atom.kind == Kind::boolean;
+    }
+
+    const Expression *collect_delayed_pattern_return(const Expression &expr) {
+      const auto &test = *expr.children.front();
+      const auto &arm = *expr.children[1];
+      expect(ordinary_block(arm), test.at, "seed needs a braced supplier return pattern arm");
+      if (!contains_return(arm)) return nullptr;
+      // Collect a standalone independent return operand once. A dependent
+      // scalar operand uses the binding established by the sealed pattern.
+      expect(arm.children.size() == 1 && arm.children.front()->kind == Kind::return_value, test.at,
+             "seed needs independent supplier result evidence for this return pattern arm");
+      const auto &returned = *arm.children.front();
+      if (returned.children.empty()) {
+        body_.value_returns.push_back({&returned, Type{Type::void_type}, true});
+        return nullptr;
+      }
+      const auto &written = *returned.children.front();
+      if (reads_pattern_value(written, test.binding)) return nullptr;
+      expect(scalar_pattern_literal(written), written.at,
+             "seed needs an independently typed literal or a dependent scalar supplier return");
+      const auto &value = extract(written);
+      const auto &atom = ungrouped_expression(written);
+      expect(atom.kind != Kind::typed_expression || value.scalar_literal || value.enum_literal,
+             written.at, "seed needs a literal type annotation without a value conversion in this return pattern");
+      body_.value_returns.push_back({&returned, value.type, true});
+      return &returned;
+    }
+
     CheckedOperation postpone_return_pattern(const Expression &expr, bool discarded) {
       const auto &test = *expr.children.front();
       // The persistent outer scope supplies parameters and captures. Retain
@@ -7580,11 +7643,13 @@ class BodyExtraction {
       const auto ordinal = pending_patterns_.size();
       pending_patterns_.push_back({&expr, std::move(visible), supplied_, catches_, before_iterations_,
                                    protected_depth_, *deferred_binding_limit_, discarded});
+      if (delayed_supplier_body())
+        pending_patterns_[ordinal].prepared_return = collect_delayed_pattern_return(expr);
 
       // The false arm cannot refer to the binder, so its operations can
-      // be collected now. Its returns are still controlled by the match.
+      // be collected now. An inferred supplier takes its independent returns.
       auto incoming = supplied_;
-      const bool outside = std::exchange(result_guarded_, true);
+      const bool outside = std::exchange(result_guarded_, result_guarded_ || !delayed_supplier_body());
       scopes_.emplace_back();
       const auto &otherwise = extract(*expr.children[2], discarded);
       scopes_.pop_back();
@@ -7593,6 +7658,15 @@ class BodyExtraction {
       if (otherwise.type == Type::never) {
         expect(discarded && discarded_defer_block_ && deferred_statement_ == &expr,
                test.at, "seed needs an independent continuation after a pending return test");
+        if (delayed_supplier_body()) {
+          const auto &statements = discarded_defer_block_->children;
+          const auto position = std::ranges::find_if(statements, [&](const auto &statement) {
+            return statement.get() == &expr;
+          });
+          expect(position != statements.end() && std::ranges::none_of(std::ranges::subrange(position + 1, statements.end()),
+                 [](const auto &statement) { return contains_return(*statement); }), test.at,
+                 "seed needs independent supplier result evidence after an abrupt return pattern arm");
+        }
         pending_patterns_[ordinal].continuation = discarded_defer_block_;
       }
       CheckedOperation op;
@@ -8506,7 +8580,7 @@ class BodyExtraction {
           expr.children.size() == 1 &&
           (result.type ? result.mode == ResultMode::value &&
                          (scalar_type(*result.type) || *result.type == Type::void_type || *result.type == Type::never)
-                       : direct_scope_body());
+                       : open_scope_result() && (expr.kind == Kind::return_value || direct_scope_body()));
     }
 
     static Type bind_scalar_return(BoundBody &body, const ResultContract &contract, ScalarReturn returned, const Type &type,
@@ -8723,7 +8797,7 @@ class BodyExtraction {
       const auto &test = *expr.children.front();
       // An inferred payload match has its own continuation after result sealing.
       return test.kind != Kind::return_test || test.binding.empty() || !deferred_binding_limit_ ||
-          !direct_scope_body() || result_contract().type.has_value();
+          !open_scope_result();
     }
 
     const ProtectedBlock *protected_result_arm() const {
@@ -8739,6 +8813,12 @@ class BodyExtraction {
       for (size_t i = first; i < expr.children.size(); ++i) {
         const auto &item = *expr.children[i];
         require_return_destination(item);
+        if (return_patterns_ && !return_patterns_->in_suffix &&
+            return_patterns_->patterns[return_patterns_->next - 1].prepared_return == &item) {
+          const auto &value = body_.instance.operations.at(item.children.front().get());
+          op.type = bind_ready_scalar_return({&item, false}, value.type);
+          break;
+        }
         const auto &statement = item.kind == Kind::return_tail ? *item.children.front() : item;
         const bool procedure_statement = form_.ordinary_procedure() && &expr == form_.body.get();
         const bool intermediate = i + 1 < expr.children.size();
@@ -9395,7 +9475,7 @@ class BodyExtraction {
       case Kind::conditional: {
         const auto &test = *expr.children.front();
         const bool returning = test.kind == Kind::return_test;
-        if (returning && !test.binding.empty() && deferred_binding_limit_ && direct_scope_body() && !result_contract().type)
+        if (returning && !test.binding.empty() && deferred_binding_limit_ && open_scope_result())
           return postpone_return_pattern(expr, discard_iteration_result || discard_statement_guard);
         if (!returning) {
           const auto &input = operand(expr, 0);
@@ -10567,7 +10647,7 @@ class BodyExtraction {
     void enter_protected_block(ProtectedBlock state) {
       const auto &block = enter_protected_clause(state);
       const bool deferred = state.statement->kind == Kind::deferred;
-      if (deferred && direct_scope_body() && !result_contract().type) discarded_defer_block_ = &block;
+      if (deferred && open_scope_result()) discarded_defer_block_ = &block;
       enter_block(block, deferred, std::move(state));
     }
 
@@ -10833,7 +10913,7 @@ class BodyExtraction {
         if (blocks_.empty()) {
           if (auto *action = std::get_if<ProtectedBlock>(&finished.exit)) {
             finish_protected_block(std::move(*action), result);
-            if (blocks_.empty()) return {};
+            if (blocks_.empty()) return take_pending_patterns();
             end.reset();
             continue;
           }
@@ -12049,7 +12129,8 @@ class BodyExtraction {
       auto *patterns = std::get_if<Frame::PendingReturnBindings>(&binding);
       if (!patterns) return;
       const auto &body = extraction_.bodies_[id];
-      if (!body.result_groups.empty() || std::ranges::any_of(body.value_returns, [](const ValueReturn &returned) {
+      if ((body.outline && body.outline->delayed_defer && !body.instance.result.type) ||
+          !body.result_groups.empty() || std::ranges::any_of(body.value_returns, [](const ValueReturn &returned) {
             return std::holds_alternative<ScopeResultUse>(returned.source);
           })) {
         pending_patterns_.emplace_back(id, std::move(*patterns));
@@ -12063,6 +12144,11 @@ class BodyExtraction {
       if (id >= next_ && visited_ahead_.insert(id).second) collect(id);
     }
 
+    void complete_return_children(size_t id) {
+      for (const auto &returned : extraction_.bodies_[id].value_returns)
+        if (const auto *scope = std::get_if<ScopeResultUse>(&returned.source)) complete_child(id, scope->child);
+    }
+
     void complete_child(size_t parent, size_t id) {
       if (id <= parent) throw std::logic_error("full-scope result dependency is not a lexical child");
       const auto &body = extraction_.bodies_.at(id);
@@ -12072,8 +12158,11 @@ class BodyExtraction {
       collect_fresh(id);
       if (results_.contains(body.instance.method)) return;
       for (const auto group : body.result_groups) collect_fresh(group);
-      for (const auto &returned : body.value_returns)
-        if (const auto *scope = std::get_if<ScopeResultUse>(&returned.source)) complete_child(id, scope->child);
+      for (const auto action : body.result_actions) {
+        collect_fresh(action);
+        complete_return_children(action);
+      }
+      complete_return_children(id);
       results_.emplace(body.instance.method, extraction_.complete_scope_result(body, results_));
     }
 
@@ -12221,6 +12310,8 @@ class BodyExtraction {
     for (const auto &returned : body.value_returns) add_return(*returned.site, returned_type(returned, results));
     for (const auto group : body.result_groups)
       for (const auto &returned : bodies_[group].supplier_returns) add_return(*returned.site, returned.type);
+    for (const auto action : body.result_actions)
+      for (const auto &returned : bodies_[action].value_returns) add_return(*returned.site, returned_type(returned, results));
     if (values.empty())
       return {ResultContract{Type{Type::void_type}}, void_exit || body.void_fallthrough.has_value()};
     const auto common = values.size() == 1 ? std::optional{values.front()} : common_value_type(values);
@@ -12234,6 +12325,12 @@ class BodyExtraction {
     const auto &body = bodies_.at(id);
     const auto method = body.instance.method;
     if (body.instance.result.type || results.contains(method)) return;
+    if (body.outline && body.outline->delayed_defer) {
+      const auto supplier = body.outline->supplier;
+      complete_result(supplier, results);
+      results.emplace(method, results.at(bodies_[supplier].instance.method));
+      return;
+    }
     // A returned scope is a fresh lexical child with its own frozen result.
     for (const auto &returned : body.value_returns) {
       if (const auto *scope = std::get_if<ScopeResultUse>(&returned.source)) {
@@ -12242,6 +12339,9 @@ class BodyExtraction {
       }
     }
     if (body.outline && body.outline->direct_scope()) {
+      for (const auto action : body.result_actions)
+        for (const auto &returned : bodies_[action].value_returns)
+          if (const auto *scope = std::get_if<ScopeResultUse>(&returned.source)) complete_result(scope->child, results);
       results.emplace(method, complete_scope_result(body, results));
       return;
     }
@@ -12347,6 +12447,7 @@ class BodyExtraction {
       for (const auto *site : body.handler_installations)
         validate_publication(*site, *body.instance.operations.at(site).installs_handler);
       for (const auto &returned : body.value_returns) {
+        if (returned.applied_in_pattern) continue;
         const bool void_tail = returned.site->kind == Expression::Kind::return_tail &&
             returned_type(returned, results) == Type::void_type;
         add_operation(body.instance, *returned.site,
