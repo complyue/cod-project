@@ -11,7 +11,7 @@ using "./ParserInput.cod" {
     parse_identifier, parse_named_type, punct_at, punct_pair_at, reset_parse_result, expected_c_linkage, closing_token,
     recover_syntax, recover_syntax_until, recover_block_separator, seed_lexical_reports,
 };
-using "./CallableSyntax.cod" { parse_callable_signature, parse_scoped_procedure_signature };
+using "./CallableSyntax.cod" { parse_callable_signature, parse_scoped_procedure_signature, expected_owner_clause };
 using "./Lexer.cod" { and_word, or_word, isa_word };
 using "./ParserStorage.cod" {
     AstRow, AssignmentOperands, ungrouped, is_invocation, name_syntax,
@@ -42,9 +42,9 @@ using "./ParserStorage.cod" ExprPayload {
     LocalCallableSlot, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction, BorrowHandleConstruction,
     OwningRegionBinding, RegionConstruction,
     NullLiteral, Conditional, ReturningCondition, FieldSelection, IndexSelection,
-    CheckedTypeAssertion, RefReadinessAssertion, TypeMembership, DiscardedExpression,
+    CheckedTypeAssertion, RefReadinessAssertion, BoundedErasure, TypeMembership, DiscardedExpression,
     TextLiteral, ArithmeticExpression, ComparisonExpression, ReferenceIdentity, Concatenation, BindSymbolEffect, InstallSymbolEffect,
-    BooleanCasePattern, IntegerCasePattern, NullCasePattern, MemberCasePattern, ReferenceCasePattern,
+    BooleanCasePattern, IntegerCasePattern, NullCasePattern, MemberCasePattern, ReferenceCasePattern, RawExtentCasePattern,
     ConstructorCasePattern, ValueCasePattern, CaseValueReceiver, CaseArm, CaseExpression, CaseFailure, CaseFallthrough,
     MisplacedCaseItem, DeclaredPlaceAlias,
 };
@@ -64,7 +64,7 @@ using "./Lexer.cod" {
     rethrow_word, reserved_value_name, reserved_lexical_binder, reserved_module_name, proc_word,
     func_word, region_word, capacity_word, identifier, integer_literal, real_literal, defer_word,
     catch_word, finally_word, try_word, const_word, behave_word, throw_word, symbol_name, in_word,
-    ptr_word, val_word, null_word, return_word, void_word, if_word, returning_word, for_word, continue_word,
+    ptr_word, raw_word, val_word, null_word, return_word, void_word, if_word, returning_word, for_word, continue_word,
     break_word, else_word, true_word, false_word, c_linkage, not_word, case_word, of_word, fallthrough_word, effect_word,
     quoted_text, multiline_text, punctuation, init_word, assert_word, is_word, default_word, var_word,
 };
@@ -1200,6 +1200,11 @@ func integer_case_digits(source:const SourceBytes in S, tokens:const Tokens in T
     return if (digits < past && tokens[digits].kind == integer_literal()) { digits } else { no_node() }
 }
 
+func raw_ptr_head(source:const SourceBytes in S, tokens:const Tokens in T, first:UInt64, past:UInt64) -> bool
+    where {const owner S, const owner T} {
+    return first + 1:UInt64 < past && raw_word(source, tokens[first]) && ptr_word(source, tokens[first + 1:UInt64])
+}
+
 func starts_short_case_arm(source:const SourceBytes in S, tokens:const Tokens in T, first:UInt64, past:UInt64) -> bool
     where {const owner S, const owner T} {
     val digits <- integer_case_digits(source, tokens, first, past);
@@ -1212,6 +1217,9 @@ func starts_short_case_arm(source:const SourceBytes in S, tokens:const Tokens in
         return case_arm_separator(source, tokens, following, past)
     };
     if (first >= past || tokens[first].kind != identifier()) return false;
+    if (raw_ptr_head(source, tokens, first, past))
+        return first + 2:UInt64 < past && tokens[first + 2:UInt64].kind == identifier() &&
+            case_arm_separator(source, tokens, first + 3:UInt64, past);
     val next <- first + 1:UInt64;
     if (case_arm_separator(source, tokens, next, past) ||
         starts_short_receiver_arm(source, tokens, first, past)) return true;
@@ -1421,6 +1429,14 @@ func parse_case_arm(source:const SourceBytes in S, tokens:const Tokens in T, nod
     if (digits != no_node()) {
         if (!parse_integer_case_pattern(source, tokens, nodes, result, at, digits, past)) return;
         (pattern <- result.root):void
+    } else { if (raw_ptr_head(source, tokens, at, past)) {
+        result.next <- at + 2:UInt64;
+        if (!parse_binding_name(source, tokens, nodes, result, past, false, false, false)) return;
+        val binding <- result.root;
+        append_syntax_node(nodes, result, tokens[at].first, syntax_past(nodes, result.used, binding),
+            make RawExtentCasePattern { binding <- make NodeId { revision <- result.revision; index <- binding }; });
+        if (result.diagnostic != 0:UInt8) return;
+        (pattern <- result.root):void
     } else {
         if (starts_direct_case_receiver(source, tokens, at, past)) {
             val receive_value <- val_word(source, tokens[at]);
@@ -1459,7 +1475,7 @@ func parse_case_arm(source:const SourceBytes in S, tokens:const Tokens in T, nod
                 }
             }
         }
-    };
+    } };
     if (!short) {
         if (punct_at(source, tokens, result.next, past) != RIGHT_PAREN) {
             result.diagnostic <- expected_close();
@@ -2820,11 +2836,11 @@ func parse_expression_at(source:const SourceBytes in S, tokens:const Tokens in T
     parse_expression_operand(source, tokens, nodes, result, past, minimum)
 }
 
-func parse_ref_readiness_assertion(source:const SourceBytes in S, tokens:const Tokens in T,
-    nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, operand:UInt64) -> void
+func parse_place_assertion(source:const SourceBytes in S, tokens:const Tokens in T,
+    nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, operand:UInt64, erase:bool) -> void
     where {const owner S, const owner T, owner A, owner R} {
-    result.next <- result.next + 1:UInt64;
-    val readonly <- result.next < past && const_word(source, tokens[result.next]);
+    result.next <- result.next + (if (erase) { 2:UInt64 } else { 1:UInt64 });
+    val readonly <- !erase && result.next < past && const_word(source, tokens[result.next]);
     if (readonly) { (result.next <- result.next + 1:UInt64):void };
     val type_start <- result.next;
     if (!parse_named_type(source, tokens, nodes, result, past) &&
@@ -2839,13 +2855,21 @@ func parse_ref_readiness_assertion(source:const SourceBytes in S, tokens:const T
         append_qualified_type(nodes, result, annotation, result.root, anchor);
         if (result.diagnostic != 0:UInt8) return;
         (annotation <- result.root):void
-    };
-    append_syntax_node(nodes, result, syntax_first(nodes, result.used, operand), syntax_past(nodes, result.used, annotation),
-        make RefReadinessAssertion {
+    } else { if (erase) { result.diagnostic <- expected_owner_clause(); return } };
+    val first <- syntax_first(nodes, result.used, operand);
+    val end <- syntax_past(nodes, result.used, annotation);
+    if (erase) {
+        append_syntax_node(nodes, result, first, end, make BoundedErasure {
+            operand <- make NodeId { revision <- result.revision; index <- operand };
+            annotation <- make NodeId { revision <- result.revision; index <- annotation }
+        })
+    } else {
+        append_syntax_node(nodes, result, first, end, make RefReadinessAssertion {
             operand <- make NodeId { revision <- result.revision; index <- operand };
             annotation <- make NodeId { revision <- result.revision; index <- annotation };
             readonly <- readonly
         })
+    }
 }
 
 func parse_result_annotation(source:const SourceBytes in S, tokens:const Tokens in T,
@@ -2860,8 +2884,9 @@ func parse_result_annotation(source:const SourceBytes in S, tokens:const Tokens 
         return;
     } else {};
     val operand <- result.root;
-    if (ref_word(source, tokens[annotation])) {
-        parse_ref_readiness_assertion(source, tokens, nodes, result, past, operand);
+    val erase <- raw_ptr_head(source, tokens, annotation, past);
+    if (erase || ref_word(source, tokens[annotation])) {
+        parse_place_assertion(source, tokens, nodes, result, past, operand, erase);
         return
     };
     if (void_word(source, tokens[annotation]) &&

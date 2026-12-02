@@ -1,7 +1,7 @@
 using "./../providers" ABIStorageRows;
 using "./ObjectRecordLayouts.cod" c_record_layout;
 using "./../syntax/ParserStorage.cod" {
-    ExprNodes, FieldSelectionSites, inspect_field_selection, BinarySites, inspect_binary, BinarySyntax { ArithmeticBinary },
+    ExprNodes, FieldSelectionSites, inspect_field_selection, AssertionSites, inspect_bounded_erasure, BinarySites, inspect_binary, BinarySyntax { ArithmeticBinary },
     ArithmeticOperation { Addition }, ComparisonRelation { Equal }, no_node,
 };
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
@@ -21,7 +21,7 @@ using "./../semantics/NativeDeclarations.cod" {
 };
 using "./../semantics/OperandChecking.cod" {
     OperandFacts, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits,
-    prepared_product_argument, selected_addition_call,
+    prepared_product_argument, selected_addition_call, erased_extent, absent_target,
 };
 using "./../semantics/CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
@@ -63,6 +63,7 @@ export data ObjectAggregateOperation =
     ReceiveBitsFields { first:UInt64, } |
     ReceiveBitsField { offset:UInt64, words:UInt64, layout:UInt64, next:UInt64, } |
     ProjectBitsField { receiver:UInt64, offset:UInt64, byte_offset:bool, } |
+    ErasePlacedField { operand:UInt64, bytes:UInt64, } |
     ConstructArray { length:UInt64, fill:UInt64, words:UInt64, layout:UInt64, packed_byte:bool, c_layout:UInt64, } |
     IndexArray { array:UInt64, index:UInt64, stride:UInt64, byte_stride:bool, } |
     ReplaceBits { destination:UInt64, input:UInt64, words:UInt64, layout:UInt64, c_layout:UInt64, } |
@@ -576,6 +577,27 @@ func prepare_generic_copies(operations:const GenericBodyOperations in O, used:UI
     return true
 }
 
+func field_erasure_bytes(cases:const ConstructorCaseFacts in C,
+    projection:UInt64, local_types:const ModuleInterfaces in T, local:UInt64, module:UInt64) -> UInt64
+    where {const owner C, const owner T} {
+    if (projection >= cases.size) return 0:UInt64;
+    return case cases[projection] of {
+        InlineProductField { val record <-, val ordinal <-, val type <- value_type, } -> {{
+            if (record.defining_module != 0:UInt64 || type.defining_module != 0:UInt64 ||
+                type.kind != record_type()) return 0:UInt64;
+            val header <- (find_interface(local_types, local, module, record.identity)):UInt64;
+            if (header >= local || local_types[header:InterfaceRow].interface_kind != record_type() ||
+                ordinal >= local_types[header:InterfaceRow].entry_count || ordinal >= local - header - 1:UInt64)
+                return 0:UInt64;
+            val field <- header + 1:UInt64 + ordinal;
+            val words <- local_types[field:InterfaceRow].object_words;
+            if (words == 0:UInt64 || words > 1152921504606846975:UInt64) return 0:UInt64;
+            return words * 8:UInt64
+        }};
+        _ -> 0:UInt64
+    }
+}
+
 # Consume checked sites and defining geometry, with no body visitor.
 export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt64,
     cases:const ConstructorCaseFacts in C, links:const NameWork in N,
@@ -609,10 +631,19 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     val left_layout <- no_node();
     val right_layout <- no_node();
     val result_words <- 0:UInt64;
+    ref erasure = make AssertionSites { operand <- no_node(); annotation <- no_node() };
     for (back in 0:UInt64 .. used) {
         at <- used - back - 1:UInt64;
         if (!prepare_allocation(views, layouts, interfaces, local_types, prefixes, c_layouts, plans,
             at, facts[at].c_record_storage)) return at;
+        if (facts[at].kind == erased_extent() && inspect_bounded_erasure(nodes, revision, used, at, erasure)) {
+            extent <- 0:UInt64;
+            if (facts[at].target_presence != absent_target()) {
+                extent <- field_erasure_bytes(cases, facts[erasure.operand].selection, local_types, local, module);
+                if (extent == 0:UInt64) return at
+            };
+            (plans[at] <- make ErasePlacedField { operand <- erasure.operand; bytes <- extent }):void
+        };
         case cases[at] of {
             NoConstructorCase -> {
                 if (facts[at].product_field != no_node()) {

@@ -4,7 +4,7 @@ using "./../syntax/ParserStorage.cod" { AstRow, region_holder_access, RegionHold
 using "./../syntax/ParserStorage.cod" AssignmentSyntax { AugmentedPlaceTransfer };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ExprPayload {
-    DiscardedExpression, CheckedTypeAssertion, RefReadinessAssertion, TypeMembership, PredicateAssertion, RaisePending, RaiseValue, NamedThrow, BindSymbolEffect,
+    DiscardedExpression, CheckedTypeAssertion, RefReadinessAssertion, BoundedErasure, TypeMembership, PredicateAssertion, RaisePending, RaiseValue, NamedThrow, BindSymbolEffect,
         CaseFallthrough, CaseFailure
 };
 using "./../syntax/ParserStorage.cod" ExprPayload {
@@ -50,6 +50,7 @@ using "./../syntax/ParserStorage.cod" {
     checked_ref_argument,
     RangeSites, RangeBounds, inspect_range_loop, inspect_range_header, LogicalSites, inspect_logical,
     inspect_assignment, AssignmentSites, inspect_group, ConstructionSites, inspect_construction,
+    ReservationInitializerSites, inspect_reservation_initializer,
         NamedThrowSites, inspect_named_throw,
     inspect_protected, ProtectedSites, inspect_guard_clause, GuardClauseSites, inspect_handler, HandlerSites,
     first_sequence_entry, inspect_sequence_entry, SequenceEntry, inspect_case, inspect_case_arm, CaseSites, CaseArmSites,
@@ -925,6 +926,11 @@ func direct_operand(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at
                     child <- operand.index;
                     true
                 };
+                BoundedErasure { val operand <-, } -> {
+                    if (!published_syntax_id(nodes, revision, at, operand)) return false;
+                    child <- operand.index;
+                    true
+                };
                 (TypeMembership { val operand <-, }) -> {
                     if (!published_syntax_id(nodes, revision, at, operand)) return false;
                     child <- operand.index;
@@ -1392,6 +1398,9 @@ func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSit
     val invocation <- inspect_invocation(nodes, revision, used, at, call);
     if (invocation == OrdinaryInvocation || invocation == EffectfulInvocation)
         return can_continue(sites, call.callee) && can_continue(sites, call.arguments);
+    ref init = make ReservationInitializerSites { destination <- no_node(); arguments <- no_node() };
+    if (inspect_reservation_initializer(nodes, revision, used, at, init))
+        return can_continue(sites, init.destination) && can_continue(sites, init.arguments);
     ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node(); };
     if (inspect_conditional(nodes, revision, used, at, branch))
         return can_continue(sites, branch.test) &&

@@ -67,12 +67,17 @@ export func parse_parameter(source:const SourceBytes in S, tokens:const Tokens i
     val field_head <- if (field && const_prefix) { at + 1:UInt64 } else { at };
     val raw_target <- field && field_head + 1:UInt64 < past &&
         raw_word(source, tokens[field_head]) && ref_word(source, tokens[field_head + 1:UInt64]);
+    val raw_extent <- !field && at + 1:UInt64 < past &&
+        raw_word(source, tokens[at]) && ptr_word(source, tokens[at + 1:UInt64]);
     val fixed_field <- field && const_prefix &&
         (ref_word(source, tokens[at + 1:UInt64]) || ptr_word(source, tokens[at + 1:UInt64]));
     val fixed_value <- !field && const_prefix && val_word(source, tokens[at + 1:UInt64]);
     val fixed_reference <- !field && const_prefix && !fixed_value && punct_at(source, tokens, at + 2:UInt64, past) == COLON;
     val binding_const <- fixed_value || fixed_reference || fixed_field || (raw_target && const_prefix);
-    if (identity_only || reference_slot || binding_const || raw_target) {
+    if (raw_extent) {
+        kind <- PointerFormal;
+        (result.next <- at + 2:UInt64):void
+    } else { if (identity_only || reference_slot || binding_const || raw_target) {
         if (identity_only) {
             result.next <- at + 2:UInt64;
             if (result.next >= past || !ref_word(source, tokens[result.next])) {
@@ -113,7 +118,7 @@ export func parse_parameter(source:const SourceBytes in S, tokens:const Tokens i
                 };
             };
         };
-    };
+    } };
     if (!parse_binding_name(source, tokens, nodes, result, past, true, true, field))
         return false;
     val binding <- result.root;
@@ -125,7 +130,7 @@ export func parse_parameter(source:const SourceBytes in S, tokens:const Tokens i
         return false;
     };
     val qualified <- sites.owner_name != no_node();
-    if (fixed_reference && !qualified) {
+    if ((fixed_reference || raw_extent) && !qualified) {
         result.diagnostic <- expected_owner_clause();
         return false;
     };
@@ -159,7 +164,7 @@ export func parse_parameter(source:const SourceBytes in S, tokens:const Tokens i
         binding <- make NodeId { revision <- result.revision; index <- binding; };
         mode <- kind;
         binding_const <- binding_const;
-        raw_target <- raw_target;
+        raw_target <- raw_target || raw_extent;
         field <- field;
         variadic_at <- suffix;
     });

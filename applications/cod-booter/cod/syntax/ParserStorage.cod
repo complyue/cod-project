@@ -197,7 +197,9 @@ export data ExprPayload =
     | ChosenMember { previous:NodeLink, member:NodeId, }
     | RangeHeader { index_binding:NodeId, lower:NodeId, upper:NodeId, }
     | RangeLoop { header:NodeId, body:NodeId, empty:NodeLink, }
-    | TypeMembership { operand:NodeId, target:NodeId, };
+    | TypeMembership { operand:NodeId, target:NodeId, }
+    | BoundedErasure { operand:NodeId, annotation:NodeId, }
+    | RawExtentCasePattern { binding:NodeId, };
 
 export data ExprNode { span:SourceSpan, payload:ExprPayload, }
 export data AstSlot = Vacant {} | Occupied { node:ExprNode, };
@@ -2705,6 +2707,25 @@ export func inspect_field_selection(nodes:const ExprNodes in N, revision:UInt64,
     };
 }
 
+export data ReservationInitializerSites { destination:UInt64, arguments:UInt64, }
+
+export func inspect_reservation_initializer(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
+    at:UInt64, sites:ReservationInitializerSites in R) -> bool where {const owner N, owner R} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            InitializeReservation { val destination <-, val arguments <-, } -> {
+                if (!published_syntax_id(nodes, revision, at, destination) ||
+                    !optional_syntax_link(nodes, revision, at, arguments, sites.arguments)) return false;
+                sites.destination <- destination.index;
+                true
+            };
+            _ -> false
+        };
+        _ -> false
+    }
+}
+
 export enum InvocationSyntax:UInt8 { NotAnInvocation, InvalidCallSyntax, OrdinaryInvocation, EffectfulInvocation, }
 
 export func inspect_invocation(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
@@ -2788,7 +2809,7 @@ export func inspect_index_selection(nodes:const ExprNodes in N, revision:UInt64,
 
 export enum CasePatternSyntax:UInt8 {
     InvalidCasePattern, AnyCaseTarget, NullCaseTarget, FalseCaseTarget, TrueCaseTarget,
-    NamedCaseMember, ConstructorCaseTarget, ReferenceCaseTarget, IntegerCaseTarget, ValueCaseTarget,
+    NamedCaseMember, ConstructorCaseTarget, ReferenceCaseTarget, IntegerCaseTarget, ValueCaseTarget, RawExtentCaseTarget,
 }
 
 export data IntegerCaseSites { magnitude:UInt64, negative:bool, annotation:UInt64, }
@@ -2811,7 +2832,8 @@ export func inspect_integer_case(nodes:const ExprNodes in N, revision:UInt64, us
 }
 
 export func direct_case_receiver(mode:CasePatternSyntax) -> bool {
-    return mode == (ReferenceCaseTarget:CasePatternSyntax) || mode == (ValueCaseTarget:CasePatternSyntax)
+    return mode == (ReferenceCaseTarget:CasePatternSyntax) || mode == (ValueCaseTarget:CasePatternSyntax) ||
+        mode == (RawExtentCaseTarget:CasePatternSyntax)
 }
 
 export func inspect_case_receiver(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
@@ -2820,6 +2842,11 @@ export func inspect_case_receiver(nodes:const ExprNodes in N, revision:UInt64, u
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             ReferenceCasePattern { val receiver <- binding, } -> {
+                if (!published_syntax_id(nodes, revision, at, receiver)) return false;
+                binding <- receiver.index;
+                return true
+            };
+            RawExtentCasePattern { val receiver <- binding, } -> {
                 if (!published_syntax_id(nodes, revision, at, receiver)) return false;
                 binding <- receiver.index;
                 return true
@@ -2856,6 +2883,7 @@ export func case_pattern(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> 
                 (MemberCasePattern) -> { NamedCaseMember:CasePatternSyntax };
                 (ConstructorCasePattern) -> { ConstructorCaseTarget:CasePatternSyntax };
                 (ReferenceCasePattern) -> { ReferenceCaseTarget:CasePatternSyntax };
+                (RawExtentCasePattern) -> { RawExtentCaseTarget:CasePatternSyntax };
                 (ValueCasePattern) -> { ValueCaseTarget:CasePatternSyntax };
                 (_) -> { InvalidCasePattern:CasePatternSyntax };
             }
@@ -2995,6 +3023,24 @@ export func inspect_type_assertion(nodes:const ExprNodes in N, revision:UInt64, 
 }
 
 export data ReadinessAssertionSites { operand:UInt64, annotation:UInt64, readonly:bool, }
+
+export func inspect_bounded_erasure(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:AssertionSites in R) -> bool where {const owner N, owner R} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            BoundedErasure { val operand <-, val annotation <-, } -> {
+                if (!published_syntax_id(nodes, revision, at, operand) ||
+                    !published_syntax_id(nodes, revision, at, annotation)) return false;
+                sites.operand <- operand.index;
+                sites.annotation <- annotation.index;
+                true
+            };
+            _ -> false
+        };
+        _ -> false
+    }
+}
 
 export func inspect_ref_readiness_assertion(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
     sites:ReadinessAssertionSites in R) -> bool where {const owner N, owner R} {

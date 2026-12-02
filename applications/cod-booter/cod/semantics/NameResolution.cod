@@ -19,12 +19,12 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     SymbolReference, SymbolicInvocation, HereInvocation, HereSupply, NamedArgument, ContinueValue, ContinueVoid, BreakValue, BreakVoid, RangeLoop,
     Parenthesized, Transfer, Rebind, InitializerTransfer, InitializerRebind, NamedConstruction,
     BooleanLiteral, EnumInteger, Negation, Conjunction, Disjunction, ArithmeticExpression, ComparisonExpression, ReferenceIdentity, Concatenation,
-    IndexSelection, FieldSelection, DiscardedExpression, Conditional, ReturningCondition, TextLiteral,
+    IndexSelection, FieldSelection, DiscardedExpression, Conditional, ReturningCondition, TextLiteral, InitializeReservation,
     RaisePending, RaiseValue, NamedThrow, NullLiteral, CaseFallthrough, CaseFailure, CaseExpression,
         CaseArm,
     LocalBinding, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction, BorrowHandleConstruction,
     OwningRegionBinding, RegionConstruction,
-    BindSymbolEffect, InstallSymbolEffect, CheckedTypeAssertion, RefReadinessAssertion, TypeMembership, PredicateAssertion, ProtectedBlock, DeferredBlock, DeferredInvocation, DeferredClauses,
+    BindSymbolEffect, InstallSymbolEffect, CheckedTypeAssertion, RefReadinessAssertion, BoundedErasure, TypeMembership, PredicateAssertion, ProtectedBlock, DeferredBlock, DeferredInvocation, DeferredClauses,
     CallableDefinition, ScopedProcedureDefinition,
 };
 using "./../syntax/ParserStorage.cod" NodeLink { NoLink, LinkTo };
@@ -93,7 +93,8 @@ using "./../syntax/ParserStorage.cod" {
     LocalBindingSites, inspect_local_binding, fixed_reference_local,
     DirectCallSites, direct_invocation, CaseSites, CaseArmSites, inspect_case, inspect_case_arm,
     ConstructorCaseSites, inspect_constructor_case, case_pattern,
-    MembershipSites, inspect_type_membership,
+    MembershipSites, inspect_type_membership, AssertionSites, inspect_type_assertion,
+    CasePatternSyntax { RawExtentCaseTarget },
     BoundHandleSites, HandleConstructionSites, inspect_handle_binding, inspect_handle_construction, inspect_group,
     RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction,
     ProtectedSites, inspect_protected, GuardClauseSites, inspect_guard_clause, CatchSites, inspect_catch_binding,
@@ -181,6 +182,7 @@ export enum TypeAssertionSelection:UInt8 {
     ValueEnumAssertion,
     ConstantNumericAssertion,
     UnsignedValueAssertion,
+    FittedArrayHead,
 }
 
 export enum IntegerContext:UInt8 { NoIntegerContext, PeerIntegerContext, DeclaredIntegerResult, }
@@ -3173,6 +3175,47 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     };
                     return
                 };
+                BoundedErasure { val operand <-, val annotation <-, } -> {
+                    if (!published_syntax_id(nodes, state.syntax_revision, at, operand) ||
+                        !published_syntax_id(nodes, state.syntax_revision, at, annotation)) {
+                        reject_name(state, at, invalid_module_tree());
+                        return
+                    };
+                    resolve_type_annotation(source, nodes, bindings, work, state, annotation.index, state.used, true, true);
+                    if (state.diagnostic == 0:UInt8) {
+                        resolve_expression(source, nodes, bindings, work, state, operand.index)
+                    };
+                    return
+                };
+                InitializeReservation { val destination <-, val arguments <-, } -> {
+                    if (!published_syntax_id(nodes, state.syntax_revision, at, destination)) {
+                        reject_name(state, at, invalid_module_tree());
+                        return
+                    };
+                    resolve_expression(source, nodes, bindings, work, state, destination.index);
+                    if (state.diagnostic != 0:UInt8) return;
+                    {{
+                        val receiver <- bindings[destination.index].declaration;
+                        if (receiver < at && case_pattern(nodes, at, receiver) == RawExtentCaseTarget) {
+                            case arguments of {
+                                LinkTo { val node <-, } -> {{
+                                    ref count = make SequenceEntry { previous <- no_node(); item <- no_node() };
+                                    ref fill = make SequenceEntry { previous <- no_node(); item <- no_node() };
+                                    if (published_syntax_id(nodes, state.syntax_revision, at, node) &&
+                                        inspect_sequence_entry(nodes, state.syntax_revision, at, node.index, fill) == ArgumentSequence &&
+                                        inspect_sequence_entry(nodes, state.syntax_revision, at, fill.previous, count) == ArgumentSequence &&
+                                        count.previous == no_node() && is_raw_fill(source, nodes, at, fill.item) &&
+                                        !checked_ref_argument(nodes, node.index)) {
+                                        remember(bindings, fill.item, at, raw_array_fill())
+                                    }
+                                }};
+                                _ -> {}
+                            }
+                        };
+                    }};
+                    resolve_expression_links(source, nodes, bindings, work, state, arguments, at);
+                    return
+                };
                 (TypeMembership { val operand <-, val target <-, }) -> {
                     if (!published_syntax_id(nodes, state.syntax_revision, at, target)) {
                         reject_name(state, at, invalid_module_tree());
@@ -3422,6 +3465,13 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     resolve_expression(source, nodes, bindings, work, state, callee.index);
                     reject_noncallable_shadow(nodes, bindings, work, state, callee.index);
                     if (state.diagnostic != 0:UInt8) return;
+                    {{
+                        ref cast = make AssertionSites { operand <- no_node(); annotation <- no_node() };
+                        if (inspect_type_assertion(nodes, state.syntax_revision, at, callee.index, cast) &&
+                            bindings[cast.annotation].kind == array_type()) {
+                            (work[callee.index].type_selection <- FittedArrayHead):void
+                        };
+                    }};
                     resolve_list(source, nodes, bindings, work, state, arguments.index,
                         bindings[callee.index].kind == callable_binding() ||
                             addition_name(source, nodes, callee.index) ||
@@ -4454,8 +4504,10 @@ func resolve_ordinary_formal(source:const SourceBytes in S, nodes:const ExprNode
     val owner_past <- if (names == (AggregateFields:FormalNameRole)) { (state.first) } else { (state.used) };
     resolve_type_annotation(source, nodes, bindings, work, state, binding.annotation, owner_past, false, false);
     if (state.diagnostic != 0:UInt8) return;
+    val raw_extent <- names == OrdinaryParameters && formal.mode == PointerFormal &&
+        bindings[binding.target_type].kind == builtin_void() && binding.owner_name < state.syntax_used;
     if (formal_raw_target(nodes, state.syntax_revision, state.syntax_used, parameter) &&
-        (!field || formal.mode != ReferenceFormal || bindings[binding.target_type].kind != array_type())) {
+        !(raw_extent || (field && formal.mode == ReferenceFormal && bindings[binding.target_type].kind == array_type()))) {
         reject_name(state, parameter, unsupported_ordinary_construction());
         return
     };

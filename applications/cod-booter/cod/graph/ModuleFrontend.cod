@@ -318,7 +318,7 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                 OwningRegionResult -> { (result.requires_operand_checks <- true):void; 0:UInt8 };
                 BareReferenceBinding -> unsupported_reference_group();
                 ReferenceBindingGroup -> unsupported_reference_group();
-                InitializeReservation -> unsupported_reserved_initializer();
+                InitializeReservation -> { (result.requires_operand_checks <- true):void; 0:UInt8 };
                 (PredicateAssertion { val message <-, }) -> {
                     case message of {
                         NoLink -> { (result.requires_operand_checks <- true):void; 0:UInt8 };

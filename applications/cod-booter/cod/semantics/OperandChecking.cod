@@ -1,3 +1,4 @@
+using "ASCII" ASCII { LOWER_B, LOWER_E, LOWER_F, LOWER_I, LOWER_L, LOWER_N, LOWER_O, LOWER_P, LOWER_R, LOWER_S, LOWER_T, LOWER_V, LOWER_X, LOWER_Y };
 using "./NameResolution.cod" sum_constructor_binding;
 using "./../syntax/ParserStorage.cod" {
     ModuleSelectionSites, inspect_module_selection, SelectionSyntax { SelectionReady },
@@ -25,7 +26,7 @@ using "./NameResolution.cod" { source_aggregate_formal, source_call_scalar, sour
 using "./NameResolution.cod" { named_region_schema, owned_region_binding, unsupported_named_region, array_application_binding };
 using "./NameResolution.cod" { brand_type, numeric_brand_type, opaque_brand_type, size_member_spelling };
 using "./NativeDeclarations.cod" {
-    checked_source_array_call, published_sum_array, prepared_text_writer, prepared_formatting_method, independent_formal_type,
+    checked_source_array_call, published_sum_array, prepared_text_writer, prepared_formatting_method, independent_formal_type, describe_local_u64_array_element,
     ArrayIndexDomain, read_published_array_index,
 };
 using "./NameResolution.cod" direct_source_using;
@@ -73,7 +74,7 @@ using "./../syntax/ParserStorage.cod" InvocationSyntax { InvalidCallSyntax };
 using "./../syntax/ParserStorage.cod" GuardClauseSyntax { HandlerClause, CleanupClause, InvalidGuardClause };
 using "./../syntax/ParserStorage.cod" CasePatternSyntax {
     AnyCaseTarget, NullCaseTarget, FalseCaseTarget, TrueCaseTarget, NamedCaseMember, ConstructorCaseTarget, ReferenceCaseTarget,
-    IntegerCaseTarget, ValueCaseTarget
+    IntegerCaseTarget, ValueCaseTarget, RawExtentCaseTarget,
 };
 using "./../syntax/ParserStorage.cod" { inspect_integer_case, IntegerCaseSites, ExprPayload { EnumInteger } };
 using "./../syntax/ParserStorage.cod" SequenceSyntax {
@@ -87,6 +88,7 @@ using "./../syntax/ParserStorage.cod" {
     ExprNodes, published_syntax_id, len as syntax_len, no_node,
     is_function,
     inspect_assignment, AssignmentSites, ConstructionSites, inspect_construction,
+    inspect_bounded_erasure, ReservationInitializerSites, inspect_reservation_initializer, formal_raw_target,
     inspect_group, is_scope_block, SequenceEntry, inspect_sequence_entry, first_sequence_entry, block_tail,
     DeferSites, inspect_defer, syntax_first, syntax_past, owner_constraint_syntax, binds_local_storage, is_lexical_callable_definition,
     CallableSites, inspect_callable, SignatureSites, inspect_signature, signature_formals, find_signature_clause, omits_callable_result,
@@ -165,7 +167,7 @@ using "./../syntax/ParserStorage.cod" { completion_syntax, CompletionSyntax { Re
 using "./ExceptionTypes.cod" { ExceptionType, resolve_exception_type };
 using "./DeclarationDemand.cod" { DeclarationDemands, needs_body_check, needs_signature_check, published_local_family };
 using "./NativeDeclarations.cod" SuppliedView { BoundHandleSymbolRead, AmbientHandleSymbolRead, BoundHandleSymbolInstallation };
-using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, ConstantEnumAssertion, ValueEnumAssertion, ConstantNumericAssertion, UnsignedValueAssertion };
+using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, ConstantEnumAssertion, ValueEnumAssertion, ConstantNumericAssertion, UnsignedValueAssertion, FittedArrayHead };
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, describe_type, describe_record_member, lexical_builder_conforms,
     local_sum_constructor, SumConstructorPosition,
@@ -485,6 +487,9 @@ export func function_value_result() -> UInt8 { return 29:UInt8 }
 func ambient_native_operand() -> UInt8 { return 30:UInt8 }
 func scalar_i64() -> UInt8 { return 31:UInt8 }
 func scalar_i32() -> UInt8 { return 32:UInt8 }
+export func erased_extent() -> UInt8 { return 33:UInt8 }
+export func fitted_extent() -> UInt8 { return 34:UInt8 }
+export func fit_residual() -> UInt8 { return 35:UInt8 }
 func unproved_generic_body() -> UInt8 { return 167:UInt8 }
 
 func nominal_source_loan(kind:UInt8) -> bool {
@@ -991,6 +996,16 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
     val place <- form == PlaceFormal || form == InitializingPlaceFormal;
     if (binding.owner_name != no_node()) {
         val slot <- form == ReferenceSlotFormal;
+        if (form == PointerFormal && formal_raw_target(nodes, revision, used, formal)) {
+            val role <- names[binding.owner_name].declaration;
+            if (names[binding.target_type].kind != builtin_void() || !owner_parameter(nodes, role))
+                return unproved_owner();
+            if (readonly == 0:UInt8 && owner_constraint_syntax(nodes, role) == ReadonlyOwnerConstraint)
+                return readonly_owner_argument();
+            set_fact(facts, formal, erased_extent(), nullable_ptr(), role, 0:UInt64, 0:UInt8);
+            facts[formal].target_readonly <- readonly;
+            return 0:UInt8
+        };
         if (form != ReferenceFormal && form != PointerFormal && !place && !slot)
             return unproved_operand();
         val target <- binding.target_type;
@@ -2295,6 +2310,150 @@ func check_caught_field(nodes:const ExprNodes in N, names:const NameBindings in 
     }
 }
 
+func check_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings in B,
+    facts:OperandFacts in F, cases:const ConstructorCaseFacts in C, at:UInt64, used:UInt64, revision:UInt64,
+    erased:const AssertionSites in A) -> UInt8
+    where {const owner N, const owner B, owner F, const owner C, const owner A} {
+    ref annotation = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
+    };
+    if (!inspect_type_annotation(nodes, revision, used, erased.annotation, annotation) ||
+        names[annotation.target_type].kind != builtin_void() || annotation.owner_name >= at)
+        return unproved_operand();
+    val operand <- erased.operand;
+    if (facts[operand].kind == never_result()) {
+        set_result(facts, at, never_result());
+        return 0:UInt8
+    };
+    val owner_site <- names[annotation.owner_name].declaration;
+    val actual_owner <- facts[operand].owner;
+    if (owner_site != actual_owner) return owner_conflict(nodes, actual_owner, owner_site);
+    if (region_holder_access(nodes, owner_site) == NotRegionHolder) return unproved_owner();
+    val field <- facts[operand].selection;
+    val absent <- facts[operand].target_presence == absent_target();
+    if (!absent && (facts[operand].kind != source_product_loan() || facts[operand].identity_module != 0:UInt64 ||
+        facts[operand].c_record_storage || facts[operand].target_presence != present_target() ||
+        field >= at || field >= cases.size ||
+        !(case cases[field] of {
+            InlineProductField { val type <- value_type, } -> type.kind == record_type() && type.defining_module == 0:UInt64;
+            _ -> false
+        }))) return unsupported_product_layout();
+    set_fact(facts, at, erased_extent(), nullable_ptr(), owner_site, 0:UInt64, 0:UInt8);
+    facts[at].target_presence <- if (absent) { absent_target() } else { present_target() };
+    facts[at].target_readonly <- if (annotation.readonly || region_holder_access(nodes, owner_site) == ReadonlyRegionHolder) {
+        1:UInt8
+    } else { (facts[operand].target_readonly) };
+    return 0:UInt8
+}
+
+func check_fit_count(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64) -> UInt8
+    where {const owner N, owner F} {
+    if (facts[at].kind == unresolved_integer())
+        return complete_integer_operand(facts, at, scalar_u64(), 0:UInt64, 0:UInt64, builtin_u64());
+    return require_widening_u64(nodes, facts, at)
+}
+
+func check_array_fit(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+    facts:OperandFacts in F, at:UInt64, callee:UInt64, arguments:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner E, owner F} {
+    ref head = make AssertionSites { operand <- no_node(); annotation <- no_node() };
+    ref count = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (!inspect_type_assertion(nodes, revision, at, callee, head)) return invalid_operand_tree();
+    if (inspect_sequence_entry(nodes, revision, at, arguments, count) != ArgumentSequence ||
+        count.previous != no_node() || checked_ref_argument(nodes, arguments))
+        return wrong_argument_count();
+    val source <- head.operand;
+    if (facts[source].kind == never_result() || facts[count.item].kind == never_result()) {
+        set_result(facts, at, never_result());
+        return 0:UInt8
+    };
+    if (facts[source].kind != erased_extent()) return wrong_operand_type();
+    val identity <- names[head.annotation].declaration;
+    ref element = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+    if (!describe_local_u64_array_element(nodes, names, selected, identity, used, revision, element) ||
+        element.kind != builtin_u64()) return unsupported_product_layout();
+    val diagnostic <- check_fit_count(nodes, facts, count.item);
+    if (diagnostic != 0:UInt8) return diagnostic;
+    val owner_site <- facts[source].owner;
+    set_fact(facts, at, fitted_extent(), nullable_ptr(), owner_site, identity, 0:UInt8);
+    facts[at].target_readonly <- facts[source].target_readonly;
+    if (owner_parameter(nodes, owner_site)) { require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement) };
+    return 0:UInt8
+}
+
+func check_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindings in B,
+    facts:OperandFacts in F, at:UInt64, used:UInt64, revision:UInt64,
+    init:const ReservationInitializerSites in I) -> UInt8
+    where {const owner N, const owner B, owner F, const owner I} {
+    val destination <- init.destination;
+    if (facts[destination].kind != fitted_extent() || facts[destination].target_presence != present_target())
+        return unproved_nonnull_borrow();
+    if (facts[destination].target_readonly != 0:UInt8) return expected_writable_place();
+    ref count = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref fill = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (inspect_sequence_entry(nodes, revision, used, init.arguments, fill) != ArgumentSequence ||
+        inspect_sequence_entry(nodes, revision, used, fill.previous, count) != ArgumentSequence ||
+        count.previous != no_node() || checked_ref_argument(nodes, init.arguments) ||
+        checked_ref_argument(nodes, fill.previous)) return wrong_argument_count();
+    if (facts[count.item].kind == never_result() || facts[fill.item].kind == never_result()) {
+        set_result(facts, at, never_result());
+        return 0:UInt8
+    };
+    val diagnostic <- check_fit_count(nodes, facts, count.item);
+    if (diagnostic != 0:UInt8) return diagnostic;
+    val raw <- names[fill.item].kind == raw_array_fill() && names[fill.item].declaration == at;
+    if (!raw) {
+        diagnostic <- if (facts[fill.item].kind == unresolved_integer()) {
+            complete_integer_operand(facts, fill.item, scalar_u64(), 0:UInt64, 0:UInt64, builtin_u64())
+        } else { require_typed_bits(nodes, facts, fill.item, scalar_u64()) };
+        if (diagnostic != 0:UInt8) return diagnostic
+    };
+    set_fact(facts, at, source_array_loan(), borrowed_ref(), facts[destination].owner, facts[destination].identity, 0:UInt8);
+    facts[at].array_scalar <- scalar_u64();
+    facts[at].array_index_backing <- builtin_u64();
+    if (raw) { (facts[at].array_place <- with_array_payload_readiness(0:UInt64, RawArrayElements:PayloadReadiness)):void };
+    return 0:UInt8
+}
+
+export enum ExtentWord:UInt8 { ExtentOffset = 0, ExtentBytes = 1, FitCount = 2, FitPrefix = 3, FitSuffix = 4 }
+
+func check_extent_member(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
+    facts:OperandFacts in F, at:UInt64, used:UInt64, member:const FieldSelectionSites in X) -> UInt8
+    where {const owner S, const owner N, const owner B, owner F, const owner X} {
+    val receiver <- member.receiver;
+    if (facts[receiver].target_presence != present_target()) return unproved_nonnull_borrow();
+    val first <- syntax_first(nodes, used, member.field);
+    val past <- syntax_past(nodes, used, member.field);
+    if (first > past || past > source.size) return invalid_operand_tree();
+    val kind <- facts[receiver].kind;
+    val residual <- kind == fit_residual();
+    val word <- no_node();
+    if (past - first == 6:UInt64 && source[first] == LOWER_N && source[first + 1:UInt64] == LOWER_B &&
+        source[first + 2:UInt64] == LOWER_Y && source[first + 3:UInt64] == LOWER_T &&
+        source[first + 4:UInt64] == LOWER_E && source[first + 5:UInt64] == LOWER_S) {
+        (word <- if (residual) { 0:UInt64 } else { ExtentBytes:UInt64 }):void
+    };
+    if (kind == fitted_extent() && names[member.field].kind == size_member_spelling()) { (word <- FitCount:UInt64):void };
+    if (kind == fitted_extent() && past - first == 6:UInt64 && source[first] == LOWER_P &&
+        source[first + 1:UInt64] == LOWER_R && source[first + 2:UInt64] == LOWER_E && source[first + 3:UInt64] == LOWER_F &&
+        source[first + 4:UInt64] == LOWER_I && source[first + 5:UInt64] == LOWER_X) {
+        (word <- FitPrefix:UInt64):void
+    };
+    if (kind == fitted_extent() && past - first == 8:UInt64 && source[first] == LOWER_L &&
+        source[first + 1:UInt64] == LOWER_E && source[first + 2:UInt64] == LOWER_F && source[first + 3:UInt64] == LOWER_T &&
+        source[first + 4:UInt64] == LOWER_O && source[first + 5:UInt64] == LOWER_V &&
+        source[first + 6:UInt64] == LOWER_E && source[first + 7:UInt64] == LOWER_R) {
+        (word <- FitSuffix:UInt64):void
+    };
+    if (word == no_node()) return unknown_product_field();
+    if (word == FitPrefix:UInt64 || word == FitSuffix:UInt64) {
+        set_fact(facts, at, fit_residual(), borrowed_ref(), facts[receiver].owner, 0:UInt64, 0:UInt8);
+        facts[at].target_readonly <- facts[receiver].target_readonly;
+    } else { scalar_fact(facts, at, independent_value(), no_node()) };
+    (facts[at].word_offset <- word):void;
+    return 0:UInt8
+}
+
 func check_field_access(source:const SourceBytes in S, nodes:const ExprNodes in N,
                         names:const NameBindings in B, links:const NameWork in L,
                             facts:OperandFacts in F,
@@ -2832,6 +2991,14 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (facts[formal].writable_text_place != 0:UInt8) return unsupported_text_operation();
     val kind <- facts[formal].kind;
     val operand <- ordinary_argument_value(nodes, used, revision, argument);
+    if (kind == erased_extent() && operand < used && facts[operand].kind != never_result()) {
+        if (facts[operand].kind != erased_extent() || checked_ref_argument(nodes, argument))
+            return wrong_operand_type();
+        if (facts[operand].target_readonly != 0:UInt8 && facts[formal].target_readonly == 0:UInt8)
+            return expected_writable_place();
+        copy_fact(facts, argument, operand);
+        return record_owner_argument(nodes, facts, owners, formal, facts[operand].owner, argument, invocation)
+    };
     val value_issue <- 0:UInt8;
     if (formal < cases.size) {
         case cases[formal] of {
@@ -7688,6 +7855,21 @@ func prepare_case_pattern(source:const SourceBytes in S, nodes:const ExprNodes i
     member <- no_node();
     if (mode == AnyCaseTarget || mode == NullCaseTarget) return 0:UInt8;
     if (mode == ReferenceCaseTarget) return prepare_reference_case(nodes, names, selected, facts, subject, pattern, used, revision);
+    if (mode == RawExtentCaseTarget) {
+        if (facts[subject].kind != fitted_extent() || facts[subject].reception != nullable_ptr())
+            return unsupported_case_pattern();
+        ref binding = make UInt64 { no_node() };
+        ref receiver = make BindingSites {
+            name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
+        };
+        if (!inspect_case_receiver(nodes, revision, used, pattern, binding) ||
+            inspect_binding(nodes, revision, used, binding, receiver) != BareBinding)
+            return unsupported_case_pattern();
+        copy_fact(facts, pattern, subject);
+        facts[pattern].reception <- borrowed_ref();
+        facts[pattern].target_presence <- present_target();
+        return 0:UInt8
+    };
     if (mode == ValueCaseTarget) return prepare_value_case(nodes, names, facts, subject, pattern, used, revision);
     val kind <- facts[subject].kind;
     if (kind == never_result()) return 0:UInt8;
@@ -7914,6 +8096,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
     val borrowed <- facts[subject].reception != independent_value();
     if (completed && kind != scalar_bool() && kind != scalar_enum() &&
         kind != null_literal() && kind != source_sum_target() && kind != independent_sum_bits() &&
+        kind != fitted_extent() &&
         !fixed_integer_kind(kind))
         return operand_problem(report, at, unsupported_case_subject());
     val imported_enum <- kind == scalar_enum() && facts[subject].identity_module != 0:UInt64;
@@ -11128,6 +11311,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
         owner O, const owner X, const owner H, const owner M, const owner C, const owner I, owner Q} {
     if (at >= used) return invalid_operand_tree();
     if (links[at].type_selection == FoldedAssertionOperand) return 0:UInt8;
+    if (links[at].type_selection == FittedArrayHead) return 0:UInt8;
     if (names[at].kind == function_value_reference())
         return check_function_value_entry(nodes, names, links, facts, at, used, revision);
     val array_problem <- 0:UInt8;
@@ -11381,6 +11565,14 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     facts[input].target_presence != present_target() || facts[input].owner >= used)
                     return unproved_nonnull_borrow();
                 copy_fact(facts, at, input);
+                {{
+                    ref alias = make LocalBindingSites {
+                        binding <- no_node(); initializer <- no_node(); mode <- ReferenceLocal; declaration_const <- false
+                    };
+                    if (inspect_local_binding(nodes, revision, used, at, alias) && alias.declaration_const) {
+                        (facts[at].target_readonly <- 1:UInt8):void
+                    }
+                }};
                 return 0:UInt8
             };
             StoredProductReference { val receiver <-, val owner_site <-, val record <-, val target <-, val formal_owner <-, val nullable <-, val readonly <-, } -> {
@@ -11554,6 +11746,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     if (!published_syntax_id(nodes, revision, used, callee) ||
                         !published_syntax_id(nodes, revision, used, arguments)) return invalid_operand_tree();
                     if (names[at].scope == no_node()) return 0:UInt8;
+                    if (links[callee.index].type_selection == FittedArrayHead)
+                        return check_array_fit(nodes, names, selected, facts, at, callee.index, arguments.index, used, revision);
                     if (bound_addition(source, nodes, names, links, selected, callee.index, used))
                         return check_written_addition(nodes, names, links, selected, facts, interfaces,
                             published, at, callee.index, arguments.index, used, revision);
@@ -11810,6 +12004,12 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
         return check_callable_tail(nodes, facts, at, callable)
     };
     if (names[at].scope == no_node()) return 0:UInt8;
+    ref erased = make AssertionSites { operand <- no_node(); annotation <- no_node() };
+    if (inspect_bounded_erasure(nodes, revision, used, at, erased))
+        return check_extent_erasure(nodes, names, facts, cases, at, used, revision, erased);
+    ref init = make ReservationInitializerSites { destination <- no_node(); arguments <- no_node() };
+    if (inspect_reservation_initializer(nodes, revision, used, at, init))
+        return check_fitted_initializer(nodes, names, facts, at, used, revision, init);
     ref readiness = make ReadinessAssertionSites { operand <- no_node(); annotation <- no_node(); readonly <- false };
     if (inspect_ref_readiness_assertion(nodes, revision, used, at, readiness))
         return check_ref_readiness_assertion(nodes, names, selected, facts, at, used, revision, readiness);
@@ -11829,6 +12029,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     if (inspect_field_selection(nodes, revision, used, at, field)) {
         val receiver <- field.receiver;
         val binding <- names[receiver].declaration;
+        if (facts[receiver].kind == fitted_extent() || facts[receiver].kind == fit_residual() ||
+            facts[receiver].kind == erased_extent())
+            return check_extent_member(source, nodes, names, facts, at, used, field);
         if (facts[receiver].kind == source_product_loan() &&
             ((names[receiver].kind == local_binding() && binding < receiver && facts[binding].value_product) ||
              facts[receiver].product_field != no_node()))

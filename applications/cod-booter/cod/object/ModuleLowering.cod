@@ -2,9 +2,15 @@ using "./../semantics/OperandChecking.cod" { is_raw_array_element, array_slot_al
 using "./../semantics/OperandChecking.cod" { selected_addition_call, builtin_addition_call, ordinary_argument_value };
 using "./../providers" ABIStorageRows;
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
+using "./../syntax/ParserStorage.cod" { ReservationInitializerSites, inspect_reservation_initializer, AssertionSites, inspect_type_assertion };
+using "./../semantics/NameResolution.cod" TypeAssertionSelection { FittedArrayHead };
+using "./../semantics/NameResolution.cod" raw_array_fill;
+using "./../semantics/OperandChecking.cod" { erased_extent, fitted_extent, fit_residual,
+    ExtentWord { ExtentOffset, ExtentBytes, FitCount, FitPrefix, FitSuffix } };
 using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
+        ErasePlacedField,
         NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, BindRegion, ProjectRegionRoot,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
@@ -63,7 +69,7 @@ using "./../syntax/ParserStorage.cod" ComparisonRelation { Equal, Unequal, Less,
 using "./../syntax/ParserStorage.cod" NameSyntax { OrdinaryName, SymbolicName };
 using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, ExceptionLocal };
 using "./../syntax/ParserStorage.cod" GuardClauseSyntax { HandlerClause, CleanupClause };
-using "./../syntax/ParserStorage.cod" { direct_case_receiver, CasePatternSyntax { NullCaseTarget, ReferenceCaseTarget, ValueCaseTarget } };
+using "./../syntax/ParserStorage.cod" { direct_case_receiver, CasePatternSyntax { NullCaseTarget, ReferenceCaseTarget, ValueCaseTarget, RawExtentCaseTarget } };
 using "./../syntax/ParserStorage.cod" SignatureSyntax { OwnerSignatureClause };
 using "./../syntax/ParserStorage.cod" InvocationSyntax { OrdinaryInvocation, EffectfulInvocation };
 using "./../syntax/ParserStorage.cod" DeferSyntax { DeferCall, DeferBody, DeferFallback, NotADefer };
@@ -2265,7 +2271,7 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
         };
         position(code, plan, state, matched);
     } else {};
-    if (pattern_kind == ReferenceCaseTarget) {
+    if (pattern_kind == ReferenceCaseTarget || pattern_kind == RawExtentCaseTarget) {
         emit(code, plan, copy_word(), slot(pattern), slot(subject))
     } else {
         if (pattern_kind == ValueCaseTarget) {
@@ -3236,9 +3242,17 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
         position(code, plan, state, ready)
     };
 
-    if (fill == no_node()) {
-        emit(code, plan, store_target(), descriptor_word(code, plan, slot(at), 1:UInt64), header);
-        emit(code, plan, store_target(), slot(at), slot(length));
+    initialize_array_payload(code, plan, state, slot(at), slot(length), fill_value, header,
+        data_offset, stride, words, layout, packed_byte, c_layout)
+}
+
+func initialize_array_payload(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    storage:UInt64, count:UInt64, fill_value:UInt64, header:UInt64, data_offset:UInt64, stride:UInt64,
+    words:UInt64, layout:UInt64, packed_byte:bool, c_layout:UInt64) -> void
+    where {owner C, owner P, owner R} {
+    if (fill_value == no_node()) {
+        emit(code, plan, store_target(), descriptor_word(code, plan, storage, 1:UInt64), header);
+        emit(code, plan, store_target(), storage, count);
         return
     };
     val data <- new_slot(plan);
@@ -3249,13 +3263,13 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
     val test <- new_block(plan);
     val write <- new_block(plan);
     val finished <- new_block(plan);
-    command(code, plan, offset_address(), data, slot(at), data_offset, 1:UInt64);
-    emit(code, plan, store_target(), descriptor_word(code, plan, slot(at), 1:UInt64), header);
+    command(code, plan, offset_address(), data, storage, data_offset, 1:UInt64);
+    emit(code, plan, store_target(), descriptor_word(code, plan, storage, 1:UInt64), header);
     emit(code, plan, word_constant(), cursor, 0:UInt64);
     emit(code, plan, word_constant(), step, 1:UInt64);
     finish_block(code, plan, state, test);
     position(code, plan, state, test);
-    command(code, plan, compare_words(), condition, cursor, slot(length), less_words());
+    command(code, plan, compare_words(), condition, cursor, count, less_words());
     command(code, plan, branch_equal(), condition, 0:UInt64, finished, write);
     position(code, plan, state, write);
     if (packed_byte || c_layout != no_node()) { command(code, plan, advance_bytes(), destination, data, cursor, stride) }
@@ -3272,7 +3286,136 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
     command(code, plan, checked_add(), cursor, cursor, step, arithmetic_fault());
     finish_block(code, plan, state, test);
     position(code, plan, state, finished);
-    emit(code, plan, store_target(), slot(at), slot(length))
+    emit(code, plan, store_target(), storage, count)
+}
+
+# The checked field projection selects storage in an existing region.
+# Only its offset and exact size survive the projection's evaluation.
+func lower_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    at:UInt64, operand:UInt64, bytes:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S, owner C, owner P, owner R} {
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    if (bytes == 0:UInt64) {
+        emit(code, plan, word_constant(), slot(at), 0:UInt64);
+        return
+    };
+    val controller <- region_controller(state, facts[at].owner);
+    if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+    val offset <- new_slot(plan);
+    val length <- new_slot(plan);
+    command(code, plan, region_locator(), offset, controller, slot(operand), 0:UInt64);
+    emit(code, plan, word_constant(), length, bytes);
+    emit(code, plan, allocate_words(), slot(at), 2:UInt64);
+    emit(code, plan, store_target(), slot(at), offset);
+    emit(code, plan, store_target(), descriptor_word(code, plan, slot(at), ExtentBytes:UInt64), length)
+}
+
+# Placed CoD bits fields and the selected UInt64 array layout share
+# eight-byte alignment. The descriptor stays in the lexical activation.
+func select_array_fit(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    result:UInt64, extent:UInt64, count:UInt64) -> void where {owner C, owner P, owner R} {
+    val nonnull <- new_block(plan);
+    val header_fits <- new_block(plan);
+    val hit <- new_block(plan);
+    val done <- new_block(plan);
+    emit(code, plan, word_constant(), result, 0:UInt64);
+    command(code, plan, branch_equal(), extent, 0:UInt64, done, nonnull);
+    position(code, plan, state, nonnull);
+    val bytes <- descriptor_load(code, plan, extent, ExtentBytes:UInt64);
+    val header <- new_slot(plan);
+    val stride <- new_slot(plan);
+    val fits <- new_slot(plan);
+    val available <- new_slot(plan);
+    val maximum <- new_slot(plan);
+    emit(code, plan, word_constant(), header, 16:UInt64);
+    emit(code, plan, word_constant(), stride, 8:UInt64);
+    command(code, plan, compare_words(), fits, header, bytes, at_most_words());
+    command(code, plan, branch_equal(), fits, 0:UInt64, done, header_fits);
+    position(code, plan, state, header_fits);
+    command(code, plan, checked_subtract(), available, bytes, header, arithmetic_fault());
+    command(code, plan, checked_divide(), maximum, available, stride, arithmetic_fault());
+    command(code, plan, compare_words(), fits, count, maximum, at_most_words());
+    command(code, plan, branch_equal(), fits, 0:UInt64, done, hit);
+    position(code, plan, state, hit);
+    val offset <- descriptor_load(code, plan, extent, ExtentOffset:UInt64);
+    val selected <- new_slot(plan);
+    val leftover <- new_slot(plan);
+    val prefix <- new_slot(plan);
+    command(code, plan, checked_multiply(), selected, count, stride, arithmetic_fault());
+    command(code, plan, checked_add(), selected, selected, header, arithmetic_fault());
+    command(code, plan, checked_subtract(), leftover, bytes, selected, arithmetic_fault());
+    emit(code, plan, word_constant(), prefix, 0:UInt64);
+    emit(code, plan, allocate_words(), result, 5:UInt64);
+    emit(code, plan, store_target(), result, offset);
+    emit(code, plan, store_target(), descriptor_word(code, plan, result, ExtentBytes:UInt64), selected);
+    emit(code, plan, store_target(), descriptor_word(code, plan, result, FitCount:UInt64), count);
+    emit(code, plan, store_target(), descriptor_word(code, plan, result, FitPrefix:UInt64), prefix);
+    emit(code, plan, store_target(), descriptor_word(code, plan, result, FitSuffix:UInt64), leftover);
+    finish_block(code, plan, state, done);
+    position(code, plan, state, done)
+}
+
+func lower_array_fit(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    at:UInt64, callee:UInt64, arguments:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S, owner C, owner P, owner R} {
+    ref cast = make AssertionSites { operand <- no_node(); annotation <- no_node() };
+    ref count = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (!inspect_type_assertion(nodes, state.syntax_revision, at, callee, cast) ||
+        inspect_sequence_entry(nodes, state.syntax_revision, at, arguments, count) != ArgumentSequence) {
+        plan.diagnostic <- invalid_native_module();
+        return
+    };
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, cast.operand);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, count.item);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    select_array_fit(code, plan, state, slot(at), slot(cast.operand), slot(count.item))
+}
+
+func lower_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    at:UInt64, init:const ReservationInitializerSites in A) -> void
+    where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S, owner C, owner P, owner R, const owner A} {
+    ref fill = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref count = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (inspect_sequence_entry(nodes, state.syntax_revision, at, init.arguments, fill) != ArgumentSequence ||
+        inspect_sequence_entry(nodes, state.syntax_revision, at, fill.previous, count) != ArgumentSequence) {
+        plan.diagnostic <- invalid_native_module();
+        return
+    };
+    val selected <- init.destination;
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, selected);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, count.item);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val fill_value <- no_node();
+    if (names[fill.item].kind != raw_array_fill()) {
+        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, fill.item);
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        (fill_value <- slot(fill.item)):void
+    };
+    val owner_site <- facts[selected].owner;
+    val controller <- region_controller(state, owner_site);
+    if (controller == no_node()) {
+        val view <- incoming_storage_view(facts, owner_site);
+        if (view == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+        (controller <- descriptor_load(code, plan, view, 0:UInt64)):void
+    };
+    val offered <- slot(selected);
+    val offset <- descriptor_load(code, plan, offered, ExtentOffset:UInt64);
+    val bytes <- descriptor_load(code, plan, offered, ExtentBytes:UInt64);
+    val shape <- descriptor_load(code, plan, offered, FitCount:UInt64);
+    val header <- new_slot(plan);
+    emit(code, plan, word_constant(), header, 16:UInt64);
+    command(code, plan, region_address(), slot(at), controller, offset, bytes);
+    initialize_array_payload(code, plan, state, slot(at), shape, fill_value, header,
+        16:UInt64, 8:UInt64, 1:UInt64, no_node(), false, no_node())
 }
 
 func lower_array_index(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -4503,6 +4646,10 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 lower_array_index(nodes, names, links, interfaces, facts, sites, code, plan, state, at, array, index, stride, byte_stride);
                 return
             };
+            ErasePlacedField { val operand <-, val bytes <-, } -> {
+                lower_extent_erasure(nodes, names, links, interfaces, facts, sites, code, plan, state, at, operand, bytes);
+                return
+            };
             ProjectBitsField { val receiver <-, val offset <-, val byte_offset <-, } -> {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
                 if (!state.live || plan.diagnostic != 0:UInt8) return;
@@ -4706,6 +4853,10 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                         !published_syntax_id(nodes, state.syntax_revision, state.syntax_used, arguments)) {
                         plan.diagnostic <- invalid_native_module(); return;
                     };
+                    if (links[callee.index].type_selection == FittedArrayHead) {
+                        lower_array_fit(nodes, names, links, interfaces, facts, sites, code, plan, state, at, callee.index, arguments.index);
+                        return
+                    };
                     lower_call(nodes, names, links, interfaces, facts, sites, code, plan, state, at, arguments.index, syntax.span.first, false);
                     return;
                 };
@@ -4759,6 +4910,11 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     ref construction = make ConstructionSites {
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
         initializer <- no_node(); contents <- no_node();
+    };
+    ref init = make ReservationInitializerSites { destination <- no_node(); arguments <- no_node() };
+    if (inspect_reservation_initializer(nodes, state.syntax_revision, state.syntax_used, at, init)) {
+        lower_fitted_initializer(nodes, names, links, interfaces, facts, sites, code, plan, state, at, init);
+        return
     };
     val shape <- inspect_construction(nodes, state.syntax_revision, state.syntax_used, at, construction);
     if (shape == InvalidConstruction) { plan.diagnostic <- invalid_native_module(); return; };
@@ -4847,6 +5003,14 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     ref selection = make FieldSelectionSites { receiver <- no_node(); field <- no_node(); };
     if (inspect_field_selection(nodes, state.syntax_revision, state.syntax_used, at, selection)) {
         val receiver <- selection.receiver;
+        if (facts[receiver].kind == fitted_extent() || facts[receiver].kind == erased_extent() ||
+            facts[receiver].kind == fit_residual()) {
+            lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
+            if (!state.live || plan.diagnostic != 0:UInt8) return;
+            val address <- descriptor_word(code, plan, slot(receiver), facts[at].word_offset);
+            emit(code, plan, if (facts[at].kind == fit_residual()) { copy_word() } else { load_target() }, slot(at), address);
+            return
+        };
         if (facts[receiver].kind == source_array_loan() || facts[receiver].kind == never_result()) {
             lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
             if (state.live && plan.diagnostic == 0:UInt8) {
