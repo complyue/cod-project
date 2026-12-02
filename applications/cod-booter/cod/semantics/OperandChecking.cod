@@ -10272,41 +10272,68 @@ func returning_action_body(nodes:const ExprNodes in N, names:const NameBindings 
     return no_node()
 }
 
-# Postpone only a first visit with no independent return input hidden in it.
+func postponed_pattern_call(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    statement:UInt64, binding:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner L} {
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    val invocation <- inspect_invocation(nodes, revision, used, statement, call);
+    if (invocation != OrdinaryInvocation && invocation != EffectfulInvocation) return false;
+    ref argument = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, revision, used, call.arguments, ArgumentSequence, argument)) return false;
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    for (unused in 0:UInt64 .. used) {
+        if (argument == no_node()) return true;
+        if (inspect_sequence_entry(nodes, revision, used, argument, entry) != ArgumentSequence ||
+            return_operand_dependency(nodes, names, entry.item, binding, used, revision) ==
+                OpenReturnOperand:ReturnOperand) return false;
+        argument <- links[argument].next
+    };
+    return false
+}
+
+func returning_arm_tail(nodes:const ExprNodes in N, body:UInt64, used:UInt64, revision:UInt64,
+    entry:SequenceEntry in E) -> bool where {const owner N, owner E} {
+    ref tail = make UInt64 { no_node() };
+    return !is_scope_block(nodes, body) && block_tail(nodes, revision, used, body, tail) &&
+        inspect_sequence_entry(nodes, revision, used, tail, entry) == BlockSequence
+}
+
+# A preceding call can wait while the driver's next range contributes the
+# terminal independent return. Keep the prefix and the dependent arm join open.
 func pending_consequent(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     test:UInt64, used:UInt64, revision:UInt64) -> UInt64 where {const owner N, const owner B, const owner L} {
     ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node() };
     val conditional <- names[test].guard_site;
+    ref tail = make SequenceEntry { previous <- no_node(); item <- no_node() };
     if (!inspect_conditional(nodes, revision, used, conditional, branch) ||
-        returning_action_body(nodes, names, conditional, used, revision) == no_node()) return no_node();
-    val statement <- sole_block_item(nodes, branch.consequent, used, revision);
-    if (statement == no_node()) return no_node();
+        returning_action_body(nodes, names, conditional, used, revision) == no_node() ||
+        !returning_arm_tail(nodes, branch.consequent, used, revision, tail)) return no_node();
     ref value = make UInt64 { no_node() };
     val binding <- names[test].declaration;
-    if (completion_syntax(nodes, statement) == ReturnCompletion &&
-        completion_operand(nodes, revision, used, statement, value)) {
-        return if (return_operand_dependency(nodes, names, value, binding, used, revision) ==
-            DependentReturnOperand:ReturnOperand) { (branch.consequent) } else { no_node() }
+    val returned <- completion_syntax(nodes, tail.item) == ReturnCompletion &&
+        completion_operand(nodes, revision, used, tail.item, value);
+    if (tail.previous == no_node()) {
+        if (returned) {
+            if (return_operand_dependency(nodes, names, value, binding, used, revision) ==
+                DependentReturnOperand:ReturnOperand) return branch.consequent
+        } else {
+            if (postponed_pattern_call(nodes, names, links, tail.item, binding, used, revision))
+                return branch.consequent
+        };
+        return no_node()
     };
-    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
-    val invocation <- inspect_invocation(nodes, revision, used, statement, call);
-    if (invocation != OrdinaryInvocation && invocation != EffectfulInvocation) return no_node();
-    ref argument = make UInt64 { no_node() };
-    if (!first_sequence_entry(nodes, revision, used, call.arguments, ArgumentSequence, argument)) return no_node();
-    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
-    for (unused in 0:UInt64 .. used) {
-        if (argument == no_node()) return branch.consequent;
-        if (inspect_sequence_entry(nodes, revision, used, argument, entry) != ArgumentSequence ||
-            return_operand_dependency(nodes, names, entry.item, binding, used, revision) ==
-                OpenReturnOperand:ReturnOperand) return no_node();
-        argument <- links[argument].next
-    };
+    ref prefix = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (returned && return_operand_dependency(nodes, names, value, binding, used, revision) ==
+        IndependentReturnOperand:ReturnOperand &&
+        inspect_sequence_entry(nodes, revision, used, tail.previous, prefix) == BlockSequence &&
+        prefix.previous == no_node() &&
+        postponed_pattern_call(nodes, names, links, prefix.item, binding, used, revision)) return tail.previous;
     return no_node()
 }
 
 # An action's deferred sequence joins have no effect on its registration's
 # void type. Their children are ready by the time these joins are applied.
-func finish_returning_action(nodes:const ExprNodes in N, links:const NameWork in L, facts:OperandFacts in F,
+func finish_pending_block(nodes:const ExprNodes in N, links:const NameWork in L, facts:OperandFacts in F,
     body:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner L, owner F} {
     if (facts[body].kind != pending_return_operand()) return true;
     ref tail = make UInt64 { no_node() };
@@ -10339,7 +10366,7 @@ func finish_returning_actions(nodes:const ExprNodes in N, names:const NameBindin
         if (test == no_node()) return true;
         if (names[test].runtime_state == ReadsObservedValue) {
             body <- returning_action_body(nodes, names, names[test].guard_site, used, revision);
-            if (body == no_node() || !finish_returning_action(nodes, links, facts, body, used, revision))
+            if (body == no_node() || !finish_pending_block(nodes, links, facts, body, used, revision))
                 return operand_problem(report, test, invalid_operand_tree())
         };
         test <- names[test].guarded_local_link
@@ -10358,8 +10385,10 @@ proc finish_inferred_return_patterns(source:const SourceBytes in S, nodes:const 
     val first <- names[scope].declaration;
     val test <- first;
     ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node() };
+    ref tail = make SequenceEntry { previous <- no_node(); item <- no_node() };
     val diagnostic <- 0:UInt8;
     val conditional <- no_node();
+    val last <- no_node();
     for (unused in 0:UInt64 .. used) {
         if (test == no_node()) return finish_returning_actions(nodes, names, links, facts, report, first, used, revision);
         diagnostic <- apply_returning_value(nodes, names, selected, facts, test, used, revision);
@@ -10367,11 +10396,15 @@ proc finish_inferred_return_patterns(source:const SourceBytes in S, nodes:const 
         if (names[test].runtime_state == ReadsObservedValue) {
             conditional <- names[test].guard_site;
             if (!inspect_conditional(nodes, revision, used, conditional, branch) ||
-                facts[branch.consequent].kind != pending_return_operand())
+                facts[branch.consequent].kind != pending_return_operand() ||
+                !returning_arm_tail(nodes, branch.consequent, used, revision, tail))
                 return operand_problem(report, test, invalid_operand_tree());
+            last <- if (tail.previous == no_node()) { branch.consequent } else { (tail.previous) };
             if (!check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, owners, fields,
                 views, products, arguments, cases, demand, generic, report, recovery, test + 1:UInt64,
-                branch.consequent + 1:UInt64, used, revision, facts[test].case_context, scope)) return false;
+                last + 1:UInt64, used, revision, facts[test].case_context, scope)) return false;
+            if (!finish_pending_block(nodes, links, facts, branch.consequent, used, revision))
+                return operand_problem(report, test, invalid_operand_tree());
             facts[conditional].kind <- 0:UInt8;
             diagnostic <- check_conditional(nodes, facts, conditional, branch);
             if (diagnostic != 0:UInt8) return operand_problem(report, conditional, diagnostic)

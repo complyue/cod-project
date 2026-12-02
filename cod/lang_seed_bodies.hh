@@ -7610,11 +7610,16 @@ class BodyExtraction {
       const auto &arm = *expr.children[1];
       expect(ordinary_block(arm), test.at, "seed needs a braced supplier return pattern arm");
       if (!contains_return(arm)) return nullptr;
-      // Collect a standalone independent return operand once. A dependent
-      // scalar operand uses the binding established by the sealed pattern.
-      expect(arm.children.size() == 1 && arm.children.front()->kind == Kind::return_value, test.at,
+      const auto &first = *arm.children.front();
+      const bool call_prefix = arm.children.size() == 2 && first.kind == Kind::call && !first.has_here_body() &&
+          std::ranges::none_of(first.children, [](const auto &argument) {
+            return written_argument(*argument).kind == Kind::here_body || contains_return(*argument);
+          });
+      // The independent literal supplies its type now. The ordinary prefix
+      // and any dependent operand bind on the first visit to the sealed arm.
+      expect((arm.children.size() == 1 || call_prefix) && arm.children.back()->kind == Kind::return_value, test.at,
              "seed needs independent supplier result evidence for this return pattern arm");
-      const auto &returned = *arm.children.front();
+      const auto &returned = *arm.children.back();
       if (returned.children.empty()) {
         body_.value_returns.push_back({&returned, Type{Type::void_type}, true});
         return nullptr;
