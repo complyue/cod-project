@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Run repeated delayed blocks and bodyless handlers
+
+<a id="k-booter-repeated-delayed-20261201"></a>
+**K-BOOTER-REPEATED-DELAYED-20261201.** [The booter](https://github.com/complyue/cod-project/commit/35a4a3da1dff97078812ff1691665c9baaac39f0) registers delayed blocks and bodyless handlers in ordinary ranges under the enclosing callable. Each successful occurrence gets its own record. At drain, a block reads current lexical storage. Each handler occurrence sees its incoming FIFO and runs its finally once, with or without a match. An escaping finally can leave its own occurrence in the queue. Failed acquisition preserves the earlier registrations. [D-17 loop accumulation](design/ExceptionControl.md#deferred-work-and-accumulation)
+
+Linked controls verify reads after mutation, independent prepared returns, checked handling within the same iteration, empty visits after record refusal, and FIFO publication and disposal of multiple escaping finalizers. A scope entered during an iteration can drain while its index remains live. A scope entered later in a delayed body cannot use the expired index. The booter rejects that use, checked coverage that requires an earlier iteration, post-loop coverage with a possible zero count, and an uncovered checked handler rethrow. Prior provider and object files survive rejection.
+
+The specialized seed builds the booter. Both booter generations check the full source, match the established C provider pair, and emit the same self-object with SHA-256 `475e561be70a10291a4d383ba822f94dea1a1dca47bfad6738bec7dac729ccbf`. Existing range, fixed defer and protected return regressions pass. Dense provider and object peaks are 73,408 and 95,920 KiB. The Lexer checks meet their existing budgets.
+
 ## 2026-12-01 — Drain repeated eager calls from ordinary ranges
 
 <a id="k-booter-repeated-range-defer-20261201"></a>
