@@ -15,7 +15,7 @@ using "./ExpressionParser.cod" {
 using "./ParserInput.cod" {
     ParseResult, punct_at, punct_pair_at, append_syntax_node, append_module_item, append_module, parse_identifier,
     parse_module_name, parse_resource_name, reset_parse_result, expected_name, expected_type, expected_c_linkage,
-    closing_token, recover_syntax, recover_syntax_until, seed_lexical_reports, parse_type_parameters,
+    closing_token, recover_syntax, recover_syntax_until, seed_lexical_reports, parse_type_parameters, parse_named_type,
 };
 using "./CallableSyntax.cod" {
     expected_owner_clause, parse_constraints, parse_parameter, parse_procedure_symbol_type
@@ -30,7 +30,7 @@ using "./ParserStorage.cod" ExprPayload {
     CallableDefinition, CEntryDefinition, ModulePathSyntax, ModuleSelection, AllMembers, ChosenMembers, ChosenMember,
     HandleType, NominalParent, RecordDefinition, GenericRecordDefinition, AbstractType, TypeSynonym, ScalarBrand,
     HandleSymbol, ValueSymbol, ReferenceSymbol, Publication,
-    ArrayDefinition, EnumMember, EnumDefinition, SumDefinition, SumArm, RegionDefinition,
+    ArrayDefinition, GenericArrayDefinition, EnumMember, EnumDefinition, SumDefinition, SumArm, RegionDefinition,
     BulkModuleSelection, DefaultPublicSet, DefaultMark,
 };
 using "./ParserStorage.cod" FormalSyntax { OrdinaryFormal };
@@ -686,18 +686,43 @@ func parse_array(source:const SourceBytes in S, tokens:const Tokens in T,
         result.diagnostic <- expected_array_shape();
         return;
     } else {};
+    val first_close <- closing_token(tokens, result.next, past);
+    val generic <- first_close != no_node() &&
+        punct_at(source, tokens, first_close + 1:UInt64, past) == LEFT_BRACKET;
+    val parameters <- no_node();
+    if (generic) {
+        if (!parse_type_parameters(source, tokens, nodes, result, past)) return;
+        (parameters <- result.root):void
+    };
     val shape_first <- tokens[result.next].first;
     result.next <- result.next + 1:UInt64;
-    if (!parse_identifier(source, tokens, nodes, result, past, expected_type())) return;
+    if (generic) {
+        if (!parse_named_type(source, tokens, nodes, result, past)) return
+    } else {
+        if (!parse_identifier(source, tokens, nodes, result, past, expected_type())) return
+    };
     val index <- result.root;
     if (punct_at(source, tokens, result.next, past) != RIGHT_BRACKET ||
         punct_at(source, tokens, result.next + 1:UInt64, past) != COLON) {
         result.diagnostic <- expected_array_shape();
-        return;
-    } else {};
+        return
+    };
     result.next <- result.next + 2:UInt64;
-    if (!parse_identifier(source, tokens, nodes, result, past, expected_type())) return;
+    if (generic) {
+        if (!parse_named_type(source, tokens, nodes, result, past)) return
+    } else {
+        if (!parse_identifier(source, tokens, nodes, result, past, expected_type())) return
+    };
     val element <- result.root;
+    if (generic) {
+        append_syntax_node(nodes, result, first, syntax_past(nodes, result.used, element), make GenericArrayDefinition {
+            name <- make NodeId { revision <- result.revision; index <- name };
+            parameters <- make NodeId { revision <- result.revision; index <- parameters };
+            index_type <- make NodeId { revision <- result.revision; index <- index };
+            element_type <- make NodeId { revision <- result.revision; index <- element };
+        });
+        return
+    };
     append_syntax_node(nodes, result, first, syntax_past(nodes, result.used, element), make ArrayDefinition {
         name <- make NodeId { revision <- result.revision; index <- name; };
         index_type <- make NodeId { revision <- result.revision; index <- index; };
@@ -1043,7 +1068,10 @@ func parse_module_item(source:const SourceBytes in S, tokens:const Tokens in T,
         val brand <- (type_word(source, tokens[definition_start]) || data_word(source, tokens[definition_start])) &&
             punct_pair_at(source, tokens, definition_start + 2:UInt64, past, EQUAL, COLON) &&
             (starts_marks || selection_boundary(source, tokens, result.next, past));
-        val delimited <- synonym || brand || braced_type || braced_callable_definition(nodes, result.used, form) ||
+        val named_array <- array_word(source, tokens[definition_start]) &&
+            definition_start + 1:UInt64 < result.next && tokens[definition_start + 1:UInt64].kind == identifier() &&
+            (starts_marks || selection_boundary(source, tokens, result.next, past));
+        val delimited <- synonym || brand || named_array || braced_type || braced_callable_definition(nodes, result.used, form) ||
             braced_reference_group(nodes, result.revision, result.used, form) ||
             (qualified_selector && (starts_marks || selection_boundary(source, tokens, result.next,
                 past)));

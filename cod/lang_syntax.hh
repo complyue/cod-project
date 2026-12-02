@@ -3297,7 +3297,7 @@ public:
         expect("]");
         type_separator();
         form->result_type = parse_type();
-        expect(";");
+        if (!take(";") && !default_mark_head() && !module_selection_boundary()) expect(";");
       } else if (native_handle_head()) {
         expect("handle"); expect("type");
         form->kind = Form::Kind::native_handle_type;
