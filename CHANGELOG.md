@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-02 — Link the original reserve-first constructor workload
+
+<a id="k-booter-reserve-ctor-exact-20261202"></a>
+**K-BOOTER-RESERVE-CTOR-EXACT-20261202.** [The combined booter](https://github.com/complyue/cod-project/commit/23acf875dbba4a15327acdbbf88b57d3c1729ec2) checks a fixed local synchronous C procedure with independent scalar arguments and result through the ordinary prepared operand checker. It uses the checked signature in declaration, provider and object commands, including a fixed defer that discards the result. A failing argument skips native entry and the registration. A writable owning catch can update an admitted scalar payload field through the live holder and the completed width and offset. The exact catch and field access still apply.
+
+The seed-built compiler checks, emits and links the unchanged `ReserveCtor` in all five modes. It returns 40, 54, 71, 39 and 57. The failed constructor argument leaves the earlier publication of 71 live, and the refused retry skips marker 55. The comparison with available capacity reaches 55. The linked scalar controls cover widening and failure of either argument before native entry. The local and imported writable catch controls preserve adjacent field values, forward the same holder and release it once. Readonly, escaped and consumed transfers preserve prior artifacts on rejection.
+
 ## 2026-12-02 — Preserve nullable regional publication across constructor argument failure
 
 <a id="k-booter-relative-regional-pointer-20261202"></a>
