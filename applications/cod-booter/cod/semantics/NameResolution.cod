@@ -1374,7 +1374,7 @@ func remember_null_guard_read(nodes:const ExprNodes in N, bindings:const NameBin
     };
     ref value = make UInt64 { no_node() };
     if (inspect_local_binding(nodes, revision, used, statement, local) && local.mode == ValueLocal) {
-        value <- local.initializer
+        (value <- local.initializer):void
     } else {
         if (completion_syntax(nodes, statement) != ReturnCompletion ||
             !completion_operand(nodes, revision, used, statement, value)) return
