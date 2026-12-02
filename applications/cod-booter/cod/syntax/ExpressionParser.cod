@@ -97,7 +97,7 @@ func expected_block_separator() -> UInt8 { return 12:UInt8; }
 func expected_try_clause() -> UInt8 { return 13:UInt8; }
 func expected_catch_header() -> UInt8 { return 14:UInt8; }
 func expected_catch_name() -> UInt8 { return 15:UInt8; }
-func catch_all_must_be_last() -> UInt8 { return 17:UInt8; }
+export func catch_all_must_be_last() -> UInt8 { return 17:UInt8; }
 func expected_symbol() -> UInt8 { return 18:UInt8; }
 func expected_binding_operator() -> UInt8 { return 21:UInt8; }
 func unsupported_fixed_reference_group() -> UInt8 { return 148:UInt8 }
@@ -451,7 +451,7 @@ func parse_catch_binding(source:const SourceBytes in S, tokens:const Tokens in T
 
 # Clauses link in source order through the preceding clause. A catch stores
 # its binding and body together so a later pass can check that binding's scope.
-func parse_catch_clause(source:const SourceBytes in S, tokens:const Tokens in T,
+export func parse_catch_clause(source:const SourceBytes in S, tokens:const Tokens in T,
                         nodes:ExprNodes in A, result:ParseResult in R,
                         past:UInt64, previous:UInt64) -> bool
     where {const owner S, const owner T, owner A, owner R} {

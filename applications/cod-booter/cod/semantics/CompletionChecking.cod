@@ -55,7 +55,8 @@ using "./../syntax/ParserStorage.cod" {
     inspect_protected, ProtectedSites, inspect_guard_clause, GuardClauseSites, inspect_handler, HandlerSites,
     first_sequence_entry, inspect_sequence_entry, SequenceEntry, inspect_case, inspect_case_arm, CaseSites, CaseArmSites,
     inspect_callable, CallableSites, inspect_scoped_procedure, ScopedProcedureSites,
-    find_signature_clause, inspect_signature, signature_formals, SignatureSites, module_tail, module_postpon_tail, block_tail, is_scope_block, is_lexical_callable_definition,
+    find_signature_clause, inspect_signature, signature_formals, SignatureSites, module_tail, module_postpon_tail,
+    module_startup_catches, block_tail, is_scope_block, is_lexical_callable_definition,
     inspect_conditional, ConditionalSites, inspect_defer, DeferSites, inspect_binary, BinarySites,
     IndexSites, inspect_index_selection,
     inspect_local_binding, LocalBindingSites, inspect_invocation, DirectCallSites, inspect_field_selection, FieldSelectionSites,
@@ -572,7 +573,7 @@ func inherit_context(sites:CompletionSites in X, parent:UInt64, child:UInt64, gu
 func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
                      facts:const OperandFacts in F, views:const SuppliedViews in V,
                      sites:CompletionSites in X, prefixes:DrainPrefixes in J,
-                     at:UInt64, used:UInt64, revision:UInt64) -> void
+                     at:UInt64, used:UInt64, revision:UInt64, entry_module:bool) -> void
     where {const owner N, const owner B, const owner F, const owner V, owner X, owner J} {
     val staged <- at < prefixes.size;
     val prefix <- sites[at].destination;
@@ -903,10 +904,14 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
         return
     };
     if (module_tail(nodes, revision, used, at, child)) {
-        inherit_context(sites, at, child, guard, incoming, replacing);
+        ref handlers = make UInt64 { no_node() };
+        if (!module_startup_catches(nodes, revision, used, at, handlers)) return;
+        val startup_guard <- if (handlers != no_node()) { at } else { guard };
+        inherit_context(sites, at, child, if (entry_module) { guard } else { startup_guard }, incoming, replacing);
         if (module_postpon_tail(nodes, revision, used, at, child)) {
-            inherit_context(sites, at, child, guard, incoming, replacing)
+            inherit_context(sites, at, child, startup_guard, incoming, replacing)
         };
+        inherit_context(sites, at, handlers, guard, incoming, replacing);
         return
     };
     if (completion_operand(nodes, revision, used, at, child) ||
@@ -984,8 +989,11 @@ func covers(facts:const OperandFacts in F, expected:UInt64, module:UInt64, categ
 func first_guard_clause(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
                          guard:UInt64, clause:UInt64 in R) -> bool where {const owner N, owner R} {
     ref protected = make ProtectedSites { body <- no_node(); clauses <- no_node(); discarded <- false; };
-    return inspect_protected(nodes, revision, used, guard, protected) &&
-        first_sequence_entry(nodes, revision, used, protected.clauses, ClauseSequence, clause);
+    if (inspect_protected(nodes, revision, used, guard, protected))
+        return first_sequence_entry(nodes, revision, used, protected.clauses, ClauseSequence, clause);
+    ref startup = make UInt64 { no_node() };
+    return module_startup_catches(nodes, revision, used, guard, startup) &&
+        first_sequence_entry(nodes, revision, used, startup, ClauseSequence, clause);
 }
 
 func matching_handler(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
@@ -3166,15 +3174,18 @@ func collect_source_delayed_failures(nodes:const ExprNodes in N, names:const Nam
 func prepare_completion_context(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B,
     links:const NameWork in L, facts:const OperandFacts in F, views:const SuppliedViews in H, demand:const DeclarationDemands in D,
     constructions:const ExceptionConstructionFacts in E, sites:CompletionSites in X,
-    prefixes:DrainPrefixes in J, recovery:const CompletionRecoverySites in P, report:CompletionCheckResult in R) -> bool
+    prefixes:DrainPrefixes in J, recovery:const CompletionRecoverySites in P, entry_module:bool,
+    report:CompletionCheckResult in R) -> bool
     where {const owner N, const owner T, const owner B, const owner L, const owner F, const owner H, const owner D, const owner E,
         owner X, owner J, const owner P, owner R} {
     report.node <- no_node();
     report.diagnostic <- invalid_completion_tree();
     ref tail = make UInt64 { no_node() };
+    ref handlers = make UInt64 { no_node() };
     if (tree.diagnostic != 0:UInt8 || tree.used == 0:UInt64 || tree.used > syntax_len(nodes) || tree.root != tree.used - 1:UInt64 ||
-        !module_postpon_tail(nodes, tree.revision, tree.used, tree.root, tail)) return false;
-    val has_postpon <- tail != no_node();
+        !module_postpon_tail(nodes, tree.revision, tree.used, tree.root, tail) ||
+        !module_startup_catches(nodes, tree.revision, tree.used, tree.root, handlers)) return false;
+    val has_postpon <- tail != no_node() || handlers != no_node();
     val construction_count <- constructions.size;
     val prefix_count <- prefixes.size;
     if ((prefix_count != 0:UInt64 && prefix_count < tree.used) ||
@@ -3227,7 +3238,7 @@ func prepare_completion_context(nodes:const ExprNodes in N, tree:const ParseResu
     for (offset in 0:UInt64 .. tree.used) {
         site <- tree.root - offset;
         if (recovery_body_available(recovery, site)) {
-            prepare_context(nodes, names, facts, views, sites, prefixes, site, tree.used, tree.revision)
+            prepare_context(nodes, names, facts, views, sites, prefixes, site, tree.used, tree.revision, entry_module)
         };
     };
     return true
@@ -3252,7 +3263,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
     if (state.resume_after == no_node()) {
         state.resume_after <- tree.used;
         if (!prepare_completion_context(nodes, tree, names, links, facts, views, demand, constructions,
-            sites, prefixes, recovery, report)) return false;
+            sites, prefixes, recovery, state.entry, report)) return false;
         ref tail = make UInt64 { no_node() };
         if (state.entry && module_postpon_tail(nodes, tree.revision, tree.used, tree.root, tail) && tail != no_node() &&
             module_tail(nodes, tree.revision, tree.used, tree.root, tail) && tail != no_node()) {
