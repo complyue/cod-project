@@ -32,14 +32,14 @@ using "./../syntax/ParserStorage.cod" {
     FieldSelectionSites, inspect_field_selection, name_syntax, NameSyntax { OrdinaryName },
     CallableSites, inspect_callable, CallableSyntax { ModuleCallable, LexicalCallable },
     SignatureSites, inspect_signature, find_signature_clause, explicit_value_result_type, is_function,
-    SignatureSyntax { SignatureHead, OwningRegionResultClause }, completion_operand, completion_syntax,
+    SignatureSyntax { SignatureHead, OwningRegionResultClause, ValueResultClause }, completion_operand, completion_syntax,
     CompletionSyntax { ReturnCompletion }, DeferSites, inspect_defer,
     DeferSyntax { NotADefer, DeferCall, DeferBody, DeferFallback }
 };
 using "./NameResolution.cod" {
     named_region_schema, owned_region_binding,
     NameBindings, NameWork, builtin_bool, builtin_u8, builtin_u64, record_type, find_named_field, locate_named_field, locate_record_field, array_type, formal_binding, ordinary_selection,
-    owner_binding, local_binding, callable_binding, native_scalar, record_initializer_label, enclosing_callable, local_sum_value_type,
+    owner_binding, local_binding, callable_binding, native_scalar, record_initializer_label, enclosing_callable,
     readonly_sum_loan_parameter
 };
 using "./../graph/ModuleExports.cod" { SelectedExports, array_export, record_export, sum_export, callable_export, ordinary_callable_shape };
@@ -85,8 +85,8 @@ export data ConstructorCaseFact =
     CaseProductField { receiver:UInt64, field:UInt64, ordinal:UInt64, record:DeclaredType, value_type:DeclaredType, } |
     CaseSumReceipt { receipt:UInt64, arm:UInt64, value_type:DeclaredType, } |
     CaseSumProjection { receiver:UInt64, field:UInt64, ordinal:UInt64, receipt:UInt64, arm:UInt64, record:DeclaredType, value_type:DeclaredType, } |
-    SumValueResult { value_type:DeclaredType, } |
-    SumReturnSnapshot { value_type:DeclaredType, } |
+    BitsValueResult { value_type:DeclaredType, } |
+    BitsReturnSnapshot { value_type:DeclaredType, } |
     IndexedAggregateLoan {
         consumer:UInt64, array:UInt64, index:UInt64, owner_site:UInt64, array_module:UInt64, array_type:UInt64,
         element:DeclaredType, index_binds_storage:bool, writable:bool,
@@ -166,6 +166,28 @@ func readonly_nullable_sum_parameter(names:const NameBindings in B, selected:con
     return names[target].kind == ordinary_selection() && selection < used && selected[selection:AstRow].kind == sum_export()
 }
 
+func product_value_type(names:const NameBindings in B, selected:const SelectedExports in E,
+    annotation:UInt64, used:UInt64) -> bool where {const owner B, const owner E} {
+    if (annotation >= used) return false;
+    val selected_at <- names[annotation].declaration;
+    return names[annotation].kind == record_type() ||
+        (names[annotation].kind == ordinary_selection() && selected_at < used &&
+         selected[selected_at:AstRow].kind == record_export())
+}
+
+func value_product_initializer(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, input:UInt64, used:UInt64, revision:UInt64) -> UInt64
+    where {const owner N, const owner B, const owner E} {
+    ref construction = make ConstructionSites {
+        requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
+        initializer <- no_node(); contents <- no_node();
+    };
+    if (inspect_construction(nodes, revision, used, input, construction) != BracedConstruction ||
+        construction.queried_operand != no_node() || construction.placement != no_node() ||
+        !product_value_type(names, selected, construction.requested, used)) return no_node();
+    return construction.requested
+}
+
 export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W, used:UInt64, revision:UInt64)
     -> bool where {const owner N, const owner B, const owner E, const owner W} {
@@ -175,10 +197,22 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
+    ref local = make LocalBindingSites {
+        binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false;
+    };
+    val requested <- no_node();
     for (at in 0:UInt64 .. used) {
+        if (inspect_local_binding(nodes, revision, used, at, local) &&
+            (local.mode == ValueLocal || local.mode == ReferenceLocal)) {
+            requested <- value_product_initializer(nodes, names, selected, local.initializer, used, revision);
+            if (requested != no_node() && (local.mode == ValueLocal || names[requested].kind == ordinary_selection()))
+                return true
+        };
         if (work[at].inline_sum_initializer || work[at].array_construction ||
             inspect_index_selection(nodes, revision, used, at, index) ||
             case_pattern(nodes, used, at) == ConstructorCaseTarget)
+            return true;
+        if (product_value_type(names, selected, explicit_value_result_type(nodes, revision, used, at), used))
             return true;
         if (inspect_field_selection(nodes, revision, used, at, field) &&
             (names[field.field].kind == size_member_spelling() ||
@@ -599,6 +633,7 @@ func prepare_case_loan_formals(nodes:const ExprNodes in N, names:const NameBindi
             describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, type) &&
             type.kind == record_type() && case_bits_type(type, aggregate, interfaces, published)) {
             facts[formal] <- make ValueProductFormal { definition <- definition; value_type <- type };
+            work[definition].value_product_signature <- true;
             if (first == no_node()) { (first <- formal):void }
         };
         pointer <- parameter.mode == PointerFormal;
@@ -1235,7 +1270,8 @@ func prepare_value_sum_case(source:const SourceBytes in S, nodes:const ExprNodes
     ref type = make DeclaredType { kind <- sum_type(); defining_module <- 0:UInt64; identity <- no_node() };
     if (names[callee].kind == callable_binding()) {
         case facts[site] of {
-            SumValueResult { val result <- value_type, } -> {
+            BitsValueResult { val result <- value_type, } -> {
+                if (result.kind != sum_type()) return true;
                 type.defining_module <- result.defining_module;
                 (type.identity <- result.identity):void
             };
@@ -3154,7 +3190,8 @@ export func needs_constructor_case_plan(nodes:const ExprNodes in N, names:const 
             (names[at].declaration > at && names[at].declaration < used &&
              inspect_signature(nodes, revision, used, at, signature) == OwningRegionResultClause)) return true;
         type_at <- explicit_value_result_type(nodes, revision, used, at);
-        if (type_at < used && names[type_at].kind == sum_type()) return true;
+        if (type_at < used && (names[type_at].kind == sum_type() ||
+            product_value_type(names, selected, type_at, used))) return true;
         if (inspect_index_selection(nodes, revision, used, at, indexed) && names[indexed.target].kind == formal_binding() &&
             branded_aggregate_array_formal(views, names[indexed.target].declaration)) return true;
         indexed_source <- case views[at] of {
@@ -3184,6 +3221,8 @@ export func needs_constructor_case_plan(nodes:const ExprNodes in N, names:const 
         if (inspect_local_binding(nodes, revision, used, at, local) &&
             ((local.mode == ReferenceLocal &&
               aggregate_initializer_syntax(nodes, names, local.initializer, used, revision, construction)) ||
+             (local.mode == ValueLocal &&
+              value_product_initializer(nodes, names, selected, local.initializer, used, revision) != no_node()) ||
              fixed_indexed_field_initializer(nodes, local, at, used, revision))) return true;
         if ((inspect_assignment(nodes, revision, used, at, assignment) == PlaceTransfer &&
             ((names[at].kind == 0:UInt8 &&
@@ -3209,20 +3248,27 @@ export func needs_constructor_case_plan(nodes:const ExprNodes in N, names:const 
     return false
 }
 
-func prepare_sum_value_result(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
-    work:const NameWork in W, interfaces:const ModuleInterfaces in G, published:UInt64,
+func prepare_bits_value_result(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+    work:NameWork in W, interfaces:const ModuleInterfaces in G, published:UInt64,
     aggregate:const AggregateFacts in A, facts:ConstructorCaseFacts in F, callable:const CallableSites in C,
     definition:UInt64, used:UInt64, revision:UInt64, first:UInt64 in P, report:DeclaredExpressionResult in R) -> bool
-    where {const owner N, const owner B, const owner E, const owner W, const owner G,
+    where {const owner N, const owner B, const owner E, owner W, const owner G,
         const owner A, owner F, const owner C, owner P, owner R} {
-    val annotation <- local_sum_value_type(nodes, names, callable.signature, revision, used);
-    if (annotation == no_node()) return true;
-    ref type = make DeclaredType { kind <- sum_type(); defining_module <- 0:UInt64; identity <- no_node(); };
-    if (callable.function_form || names[definition].declaration != definition || work[definition].next_method != no_node() ||
-        !describe_type(nodes, names, selected, annotation, 0:UInt64, revision, used, type) ||
-        type.kind != sum_type() || !case_bits_type(type, aggregate, interfaces, published))
+    ref result = make UInt64 { no_node() };
+    if (!find_signature_clause(nodes, revision, used, callable.signature, ValueResultClause, result)) return true;
+    val annotation <- explicit_value_result_type(nodes, revision, used, result);
+    if (annotation >= used || (names[annotation].kind != sum_type() &&
+        !product_value_type(names, selected, annotation, used))) return true;
+    ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node(); };
+    if (!describe_type(nodes, names, selected, annotation, 0:UInt64, revision, used, type) ||
+        !case_bits_type(type, aggregate, interfaces, published))
         return case_problem(report, annotation, unsupported_bits_construction());
-    facts[definition] <- make SumValueResult { value_type <- type };
+    if (type.kind == sum_type() &&
+        (callable.function_form || names[definition].declaration != definition ||
+         work[definition].next_method != no_node()))
+        return case_problem(report, annotation, unsupported_bits_construction());
+    facts[definition] <- make BitsValueResult { value_type <- type };
+    if (type.kind == record_type()) { (work[definition].value_product_signature <- true):void };
     if (first == no_node()) { (first <- definition):void };
     return true
 }
@@ -3248,7 +3294,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             if (first == no_node()) { (first <- at):void };
         } else {
             if (mode == ModuleCallable &&
-                !prepare_sum_value_result(nodes, names, selected, work, interfaces, published, aggregate, facts,
+                !prepare_bits_value_result(nodes, names, selected, work, interfaces, published, aggregate, facts,
                     callable, at, used, revision, first, report)) return false;
             if (mode == ModuleCallable || mode == LexicalCallable) {
                 prepare_case_loan_formals(nodes, names, selected, interfaces, published, aggregate, views, work,
@@ -3276,6 +3322,8 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
         name <- no_node(); schema <- no_node(); input <- no_node(); readonly <- false;
     };
     val scope <- no_node();
+    val requested <- no_node();
+    ref product = make DeclaredType { kind <- record_type(); defining_module <- 0:UInt64; identity <- no_node(); };
     for (at in 0:UInt64 .. used) {
         if (work[at].membership_guard != no_node()) {
             if (!prepare_guarded_sum_field(source, nodes, names, selected, work, spellings, spelling_used,
@@ -3300,11 +3348,11 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             scope <- names[at].scope;
             if (scope < used) {
                 case facts[scope] of {
-                    SumValueResult { val type <- value_type, } -> {
+                    BitsValueResult { val type <- value_type, } -> {
                         if (aggregate_initializer_syntax(nodes, names, returned, at, revision, construction) &&
                             !prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
                                 returned, at, type, used, revision, report)) return false;
-                        (facts[at] <- make SumReturnSnapshot { value_type <- type }):void
+                        (facts[at] <- make BitsReturnSnapshot { value_type <- type }):void
                     };
                     _ -> {}
                 }
@@ -3362,6 +3410,17 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
                         (case facts[at] of { ConstructedProductReference -> true; _ -> false })) { (first <- at):void }
                 }
             } else {
+                if (local.mode == ValueLocal) {
+                    requested <- value_product_initializer(nodes, names, selected, local.initializer, used, revision);
+                    if (requested != no_node()) {
+                        if (!describe_type(nodes, names, selected, requested, 0:UInt64, revision, used, product) ||
+                            !case_bits_type(product, aggregate, interfaces, published) ||
+                            !prepare_bits_construction(nodes, names, selected, work, interfaces, published,
+                                facts, local.initializer, at, product, used, revision, report))
+                            return case_problem(report, requested, unsupported_bits_construction());
+                        if (first == no_node()) { (first <- at):void }
+                    }
+                };
                 if (first == no_node() &&
                     fixed_indexed_field_initializer(nodes, local, at, used, revision)) { (first <- at):void }
             }

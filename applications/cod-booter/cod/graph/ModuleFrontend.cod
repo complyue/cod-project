@@ -713,6 +713,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
 export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const ExprNodes in N,
                                    selected:const SelectedExports in X, bindings:const NameBindings in Y,
                                    work:const NameWork in W, interfaces:const ModuleInterfaces in I, interface_count:UInt64,
+                                   spellings:const SourceBytes in I, spelling_used:UInt64,
                                    module:UInt64, facts:OperandFacts in F,
                                    owners:CallOwners in O, views:const SuppliedViews in H,
                                    cases:const ConstructorCaseFacts in H, members:const ConcreteMembers in M,
@@ -740,7 +741,7 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
         signature <- false; body <- false;
     });
     if (!check_module_operands(source, nodes, result.frontend.tree, bindings, work, selected, module,
-        facts, interfaces, interface_count, owners, fields, views,
+        facts, interfaces, interface_count, spellings, spelling_used, owners, fields, views,
         members.products, members.arguments, members.fields, cases, executable,
         entries, method_count, bodies, operations, counts, method_base, operands, recovery)) {
         binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node);
