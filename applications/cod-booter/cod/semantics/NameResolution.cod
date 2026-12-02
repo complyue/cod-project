@@ -1145,9 +1145,9 @@ func resolve_type_annotation(source:const SourceBytes in S, nodes:const ExprNode
     resolve_type_name(source, nodes, bindings, work, state, sites.target_type);
     if (state.diagnostic == 0:UInt8 && sites.owner_name != no_node()) {
         val kind <- bindings[sites.target_type].kind;
-        val placed_array <- local_reference && (kind == array_type() || array_application_binding(kind) ||
+        val placed_reference <- local_reference && (kind == sum_type() || kind == array_type() || array_application_binding(kind) ||
             (kind == ordinary_selection() && bindings[bindings[sites.target_type].declaration].imported_kind == array_export()));
-        resolve_owner(source, nodes, bindings, work, state, sites.owner_name, owner_past, placed_array);
+        resolve_owner(source, nodes, bindings, work, state, sites.owner_name, owner_past, placed_reference);
     };
 }
 
@@ -2671,7 +2671,7 @@ func record_immediate_membership_read(nodes:const ExprNodes in N, bindings:const
     if (!inspect_type_membership(nodes, revision, used, guard, membership) ||
         bindings[membership.target].kind != constructor_type()) return;
     val subject <- ungrouped(nodes, revision, used, membership.operand);
-    if (name_syntax(nodes, used, subject) != OrdinaryName || bindings[subject].kind != formal_binding()) return;
+    if (name_syntax(nodes, used, subject) != OrdinaryName || (bindings[subject].kind != formal_binding() && bindings[subject].kind != local_binding())) return;
     if (is_scope_block(nodes, consequent)) return;
     val returned <- consequent;
     ref tail = make UInt64 { no_node() };
@@ -2690,7 +2690,7 @@ func record_immediate_membership_read(nodes:const ExprNodes in N, bindings:const
     ref field = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
     if (inspect_field_selection(nodes, revision, used, expression, field) &&
         name_syntax(nodes, used, field.receiver) == OrdinaryName &&
-        bindings[field.receiver].kind == formal_binding() &&
+        bindings[field.receiver].kind == bindings[subject].kind &&
         bindings[field.receiver].declaration == bindings[subject].declaration) {
         (work[expression].membership_guard <- guard):void
     }

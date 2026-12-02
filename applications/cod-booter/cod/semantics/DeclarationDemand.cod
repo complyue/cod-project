@@ -27,7 +27,7 @@ using "./NativeDeclarations.cod" {
     prepared_byte_function, prepared_array_construction, prepared_array_signature, prepared_product_writer, prepared_scalar_predicate, prepared_scalar_function, prepared_aggregate_writer, prepared_readonly_query, prepared_parser_writer, prepared_workspace_writer, prepared_array_inspector,
     branded_aggregate_array_formal
 };
-using "./NativeDeclarations.cod" SuppliedView { SourceLoanProcedureCall };
+using "./NativeDeclarations.cod" SuppliedView { SourceLoanProcedureCall, PreparedSumConstruction };
 using "./../graph/ModuleExports.cod" SelectedExports;
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, sum_type, enum_type };
 using "./AggregateSchemas.cod" AggregateFacts;
@@ -612,6 +612,19 @@ export func discover_declaration_demand(
                     return false
                 };
                 (checked_call <- true):void
+            };
+            if (site < views.size) {
+                case views[site] of {
+                    PreparedSumConstruction { val target <- definition, } -> {
+                        demand[site].callee <- target;
+                        if (scope < used) {
+                            demand[site].next_call <- demand[scope].first_call;
+                            (demand[scope].first_call <- site):void
+                        };
+                        (checked_call <- true):void
+                    };
+                    _ -> {}
+                }
             };
             shape <- inspect_invocation(nodes, revision, used, site, invocation);
             if (shape == InvalidCallSyntax) {

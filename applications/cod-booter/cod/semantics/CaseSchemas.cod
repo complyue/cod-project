@@ -4,7 +4,7 @@ using "./NativeDeclarations.cod" {
     published_array_field_header, published_array_field_record, published_workspace_array, declared_c_layout,
     ArrayIndexDomain, read_published_array_index,
     SuppliedView { BrandedArraySchema, PreparedArrayConstruction, ArraySlotFormal, IndexedArrayDestination, IndexedArraySource, ObjectScalarIndex,
-        ImportedWorkspaceSumWriterCandidate }, ArraySlotElement { ProductArrayElement, SumArrayElement },
+        ImportedWorkspaceSumWriterCandidate, PreparedSumConstructor, PreparedSumConstruction }, ArraySlotElement { ProductArrayElement, SumArrayElement },
     unsupported_owning_region_result
 };
 using "./NameResolution.cod" { brand_type, numeric_brand_type, size_member_spelling };
@@ -62,6 +62,7 @@ export data ConstructorCaseFact =
     FieldLoanCaseSubject { expression:UInt64, receiver:UInt64, count:UInt64, } |
     ReceiptCaseSubject { expression:UInt64, receipt:UInt64, arm:UInt64, count:UInt64, } |
     CaseSumFormal { definition:UInt64, owner_site:UInt64, readonly:bool, nullable:bool, value_type:DeclaredType, } |
+    ConstructedSumLoan { value_type:DeclaredType, } |
     GuardedSumField { receiver:UInt64, guard:UInt64, tag:UInt64, field:UInt64, module:UInt64, value_type:DeclaredType, } |
     ValueProductFormal { definition:UInt64, value_type:DeclaredType, } |
     InlineProductFormal {
@@ -823,6 +824,12 @@ func prepare_guarded_sum_field(source:const SourceBytes in S, nodes:const ExprNo
             sum.identity <- actual.identity;
             true
         };
+        ConstructedSumLoan { val type <- value_type, } -> {
+            sum.kind <- type.kind;
+            sum.defining_module <- type.defining_module;
+            sum.identity <- type.identity;
+            true
+        };
         _ -> false
     };
     if (!admitted) return true;
@@ -1011,24 +1018,33 @@ func prepare_direct_sum_case(source:const SourceBytes in S, nodes:const ExprNode
            const owner G, const owner A, owner F, const owner C, owner R} {
     val subject <- choice.subject;
     if (name_syntax(nodes, used, subject) != OrdinaryName ||
-        names[subject].kind != formal_binding()) return true;
-    val formal <- names[subject].declaration;
-    if (formal >= subject) return case_problem(report, subject, unproved_sum_subject());
-    ref count = make UInt64 { 0:UInt64 };
-    return case facts[formal] of {
-        CaseSumFormal { val readonly <-, val nullable <-, val sum <- value_type, } -> {
-            if (!readonly || nullable) return true;
-            count <- sum_case_extent(nodes, work, interfaces, published, sum, used, revision);
-            if (count == 0:UInt64) return case_problem(report, subject, unproved_sum_subject());
-            if (!prepare_case_arms(source, nodes, names, selected, work, spellings, spelling_used,
-                interfaces, published, aggregate, facts, at, subject, choice.items, sum, used,
-                revision, count, report)) return false;
-            facts[at] <- make DirectCaseSubject { expression <- subject; formal <- formal; count <- count };
-            work[at].case_schema_prepared <- true;
-            true
+        (names[subject].kind != formal_binding() && names[subject].kind != local_binding())) return true;
+    val declaration <- names[subject].declaration;
+    if (declaration >= subject) return case_problem(report, subject, unproved_sum_subject());
+    ref sum = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+    val nominal <- case facts[declaration] of {
+        CaseSumFormal { val readonly <-, val nullable <-, val type <- value_type, } | readonly && !nullable -> {
+            sum.kind <- type.kind;
+            sum.defining_module <- type.defining_module;
+            type.identity
         };
-        _ -> true
-    }
+        ConstructedSumLoan { val type <- value_type, } -> {
+            sum.kind <- type.kind;
+            sum.defining_module <- type.defining_module;
+            type.identity
+        };
+        _ -> no_node()
+    };
+    if (nominal == no_node()) return true;
+    sum.identity <- nominal;
+    val count <- sum_case_extent(nodes, work, interfaces, published, sum, used, revision);
+    if (count == 0:UInt64) return case_problem(report, subject, unproved_sum_subject());
+    if (!prepare_case_arms(source, nodes, names, selected, work, spellings, spelling_used,
+        interfaces, published, aggregate, facts, at, subject, choice.items, sum, used,
+        revision, count, report)) return false;
+    facts[at] <- make DirectCaseSubject { expression <- subject; formal <- declaration; count <- count };
+    work[at].case_schema_prepared <- true;
+    return true
 }
 
 func has_case_head(nodes:const ExprNodes in N, work:const NameWork in W, tail:UInt64, used:UInt64,
@@ -3273,6 +3289,20 @@ func prepare_bits_value_result(nodes:const ExprNodes in N, names:const NameBindi
     return true
 }
 
+func prepared_sum_loan(views:const SuppliedViews in V, work:const NameWork in W, initializer:UInt64)
+    -> UInt64 where {const owner V, const owner W} {
+    if (initializer >= views.size) return no_node();
+    return case views[initializer] of {
+        PreparedSumConstruction { val definition <-, } -> {
+            case views[definition] of {
+                PreparedSumConstructor { val arm <-, } -> work[arm].declaring_sum;
+                _ -> no_node()
+            }
+        };
+        _ -> no_node()
+    }
+}
+
 export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const ExprNodes in N,
     names:const NameBindings in B, selected:const SelectedExports in E, work:NameWork in W,
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
@@ -3323,6 +3353,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
     };
     val scope <- no_node();
     val requested <- no_node();
+    val local_sum <- no_node();
     ref product = make DeclaredType { kind <- record_type(); defining_module <- 0:UInt64; identity <- no_node(); };
     for (at in 0:UInt64 .. used) {
         if (work[at].membership_guard != no_node()) {
@@ -3398,16 +3429,24 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
         if (inspect_local_binding(nodes, revision, used, at, local) && local.initializer < at) {
             if (local.mode == ReferenceLocal) {
                 prepare_stored_element_reference(nodes, names, selected, facts, local, at, used, revision);
-                if (work[local.initializer].inline_sum_initializer) {
-                    if (!prepare_lexical_sum_reference(nodes, names, selected, work, interfaces, published,
-                        aggregate, facts, at, local, used, revision, report)) return false;
+                local_sum <- prepared_sum_loan(views, work, local.initializer);
+                if (local_sum != no_node()) {
+                    facts[at] <- make ConstructedSumLoan {
+                        value_type <- make DeclaredType { kind <- sum_type(); defining_module <- 0:UInt64; identity <- local_sum }
+                    };
                     if (first == no_node()) { (first <- at):void }
                 } else {
-                    if (!prepare_lexical_bits_array(nodes, names, views, facts, at, local, used, revision) &&
-                        !prepare_product_reference(source, nodes, names, selected, work, spellings, spelling_used,
-                        interfaces, published, aggregate, views, facts, at, local, used, revision, report)) return false;
-                    if (first == no_node() &&
-                        (case facts[at] of { ConstructedProductReference -> true; _ -> false })) { (first <- at):void }
+                    if (work[local.initializer].inline_sum_initializer) {
+                        if (!prepare_lexical_sum_reference(nodes, names, selected, work, interfaces, published,
+                            aggregate, facts, at, local, used, revision, report)) return false;
+                        if (first == no_node()) { (first <- at):void }
+                    } else {
+                        if (!prepare_lexical_bits_array(nodes, names, views, facts, at, local, used, revision) &&
+                            !prepare_product_reference(source, nodes, names, selected, work, spellings, spelling_used,
+                                interfaces, published, aggregate, views, facts, at, local, used, revision, report)) return false;
+                        if (first == no_node() &&
+                            (case facts[at] of { ConstructedProductReference -> true; _ -> false })) { (first <- at):void }
+                    }
                 }
             } else {
                 if (local.mode == ValueLocal) {

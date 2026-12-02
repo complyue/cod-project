@@ -1,3 +1,4 @@
+using "./NameResolution.cod" sum_constructor_binding;
 using "./../syntax/ParserStorage.cod" {
     ModuleSelectionSites, inspect_module_selection, SelectionSyntax { SelectionReady },
     ModuleSelectionMode { UseResource, ImportResource }, ResourceNature { OrdinaryResource },
@@ -166,7 +167,7 @@ using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, descr
     selected_brand_kind, brand_backing, positive_integer_fits, numeric_literal_code };
 using "./CaseSchemas.cod" {
     ConstructorCaseFacts, prepare_imported_indexed_loan,
-    ConstructorCaseFact { IndexedCaseSubject, DirectCaseSubject, ValueCaseSubject, FieldLoanCaseSubject, ReceiptCaseSubject, CaseSumFormal, GuardedSumField, ValueProductFormal,
+    ConstructorCaseFact { IndexedCaseSubject, DirectCaseSubject, ValueCaseSubject, FieldLoanCaseSubject, ReceiptCaseSubject, CaseSumFormal, ConstructedSumLoan, GuardedSumField, ValueProductFormal,
         CaseConstructor, CaseFieldReceipt, CaseProductField, CaseSumReceipt, CaseSumProjection,
         InlineProductFormal, WritableLocalProductFormal, InlineProductField, ArrayFieldRecordFormal, StoredArrayField,
         StoredArrayElementReference, BitsPlaceTransfer, BitsValueResult,
@@ -203,7 +204,8 @@ using "./NativeDeclarations.cod" SuppliedView {
     SuppliedArrayView, PreparedNativeLoanCall, PreparedNativeOperand, PreparedObjectAcquisition, BoundHandleLoan, NativeHereForward,
     OrdinaryHereBody, OrdinaryHereReceiver, OrdinaryHereCall, OrdinaryHereArgument, PreparedObjectNativeHere,
     OrdinaryHereArrayReceiver, ImportedHereCall, ImportedHereArrayReceiver,
-    OrdinaryHereLabel, OrdinaryHereWrapper, OrdinaryHereInvocation,
+    PreparedArgumentLabel, OrdinaryHereWrapper, OrdinaryHereInvocation,
+    PreparedSumConstructor, PreparedSumField, PreparedSumFieldDestination, PreparedSumConstruction, PreparedSumArgument,
     ObjectScalarIndex, ReadonlyByteRead, PreparedArrayConstruction, PreparedGenericConstruction, CheckedArrayMember, BoundGenericCall, ArraySlotFormal, IndexedArrayDestination,
     IndexedArraySource, EmptySumArrayFill, CheckedArraySlotBody, CheckedLiteralCall, CheckedReadonlyCall,
     CheckedScalarFunctionCall, CheckedScalarPredicateCall, SourceLoanProcedureCall,
@@ -1137,6 +1139,39 @@ func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBinding
     };
 }
 
+func check_sum_field_places(facts:OperandFacts in F, links:const NameWork in L, views:const SuppliedViews in V,
+    definition:UInt64, first:UInt64, owner_role:UInt64, used:UInt64, report:OperandCheckResult in R)
+    -> void where {owner F, const owner L, const owner V, owner R} {
+    val field <- first;
+    val owner_site <- if (owner_role == no_node()) { definition } else { owner_role };
+    for (unused in 0:UInt64 .. used) {
+        if (field == no_node()) return;
+        if (field >= used) {
+            report.node <- definition;
+            report.diagnostic <- invalid_operand_tree();
+            return
+        };
+        case views[field] of {
+            PreparedSumField { val constructor <- definition, val kind <-, } -> {
+                if (constructor != definition) {
+                    report.node <- field;
+                    report.diagnostic <- invalid_operand_tree();
+                    return
+                };
+                set_fact(facts, field, declared_scalar(kind), borrowed_ref(), owner_site, no_node(), 0:UInt8)
+            };
+            _ -> {
+                report.node <- field;
+                report.diagnostic <- invalid_operand_tree();
+                return
+            }
+        };
+        (field <- links[field].next):void
+    };
+    report.node <- definition;
+    report.diagnostic <- invalid_operand_tree()
+}
+
 func check_signature(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
                      facts:OperandFacts in F, views:const SuppliedViews in H,
                      selected:const SelectedExports in E, cases:const ConstructorCaseFacts in P,
@@ -1157,6 +1192,16 @@ func check_signature(nodes:const ExprNodes in N, names:const NameBindings in B, 
     check_formals(nodes, names, links, facts, views, selected, cases, source_only, report, definition,
         sites.parameter_tail, used, revision);
     if (report.diagnostic != 0:UInt8) return;
+    if (definition < views.size) {
+        case views[definition] of {
+            PreparedSumConstructor { val first_field <-, val owner_role <-, } -> {
+                check_sum_field_places(facts, links, views, definition, first_field, owner_role, used, report);
+                if (report.diagnostic == 0:UInt8) { only_void(facts, definition) };
+                return
+            };
+            _ -> {}
+        }
+    };
     check_signature_clauses(nodes, names, links, facts, selected, cases, report, definition,
         links[head].next, source_only, used, revision);
     if (report.diagnostic == 0:UInt8 && facts[definition].kind == function_value_result() &&
@@ -1272,6 +1317,20 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
         if (describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, type) &&
             type.kind == sum_type())
             return check_local_sum_pointer(nodes, facts, at, initializer, required_owner, readonly, type)
+    };
+    if (initializer < views.size &&
+        (case views[initializer] of { PreparedSumConstruction -> true; _ -> false })) {
+        if (facts[initializer].kind == never_result()) { copy_fact(facts, at, initializer); return 0:UInt8 };
+        if (local.mode != ReferenceLocal || facts[initializer].kind != source_sum_target() ||
+            facts[initializer].reception != borrowed_ref()) return unproved_nonnull_borrow();
+        val actual <- facts[initializer].owner;
+        if (required_owner != no_node() && actual != required_owner)
+            return owner_conflict(nodes, actual, required_owner);
+        if (type_name != no_node() && (names[type_name].kind != sum_type() ||
+            names[type_name].declaration != facts[initializer].identity)) return wrong_operand_type();
+        copy_fact(facts, at, initializer);
+        (facts[at].target_readonly <- readonly):void;
+        return 0:UInt8
     };
     if (facts[initializer].kind == source_builder_loan()) {
         if (local.mode != ReferenceLocal) return unsupported_text_operation();
@@ -7523,8 +7582,11 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
             };
             DirectCaseSubject { val expression <- expression, val formal <- formal, val count <- count, } -> {
                 if (expression != subject || formal >= subject || count == 0:UInt64 ||
-                    names[subject].kind != formal_binding() || names[subject].declaration != formal ||
-                    facts[subject].reception != borrowed_ref() || facts[subject].target_readonly == 0:UInt8 ||
+                    names[subject].declaration != formal || facts[subject].reception != borrowed_ref() ||
+                    !(if (names[subject].kind == formal_binding()) { facts[subject].target_readonly != 0:UInt8 } else {
+                        names[subject].kind == local_binding() &&
+                            (case cases[formal] of { ConstructedSumLoan -> true; _ -> false })
+                    }) ||
                     facts[subject].owner != facts[formal].owner ||
                     facts[subject].identity_module != facts[formal].identity_module ||
                     facts[subject].identity != facts[formal].identity)
@@ -7809,6 +7871,7 @@ func validate_return(nodes:const ExprNodes in N, names:const NameBindings in B, 
                    at:UInt64, value:UInt64, used:UInt64, revision:UInt64, sealed_scope:UInt64)
     -> UInt8 where {const owner N, const owner B, owner F} {
     val scope <- names[at].scope;
+    if (scope < used && names[scope].kind == sum_constructor_binding()) return wrong_return_type();
     if (scope == sealed_scope && scope != no_node()) {
         if (value == no_node()) return wrong_return_type();
         if (facts[value].kind == never_result()) return 0:UInt8;
@@ -8555,6 +8618,19 @@ func check_bound_name(names:const NameBindings in B, links:const NameWork in L,
         binding == loop_index() || binding == handle_binding()) {
         val declaration <- names[at].declaration;
         copy_fact(facts, at, declaration);
+        if (declaration < views.size) {
+            case views[declaration] of {
+                PreparedSumField { val initialization <-, val readonly <-, } -> {
+                    if (case views[at] of {
+                        PreparedSumFieldDestination { val field <-, } -> field == declaration;
+                        _ -> false
+                    }) return 0:UInt8;
+                    if (initialization == no_node() || at < initialization) return unproved_operand();
+                    (facts[at].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 }):void
+                };
+                _ -> {}
+            }
+        };
         if (facts[declaration].array_slot == declaration) {
             (facts[at].array_slot <- declaration):void
         };
@@ -10448,7 +10524,8 @@ func check_guarded_sum_field(facts:OperandFacts in F, at:UInt64, receiver:UInt64
     type:UInt8) -> UInt8 where {owner F} {
     if (receiver >= at || guard >= receiver || facts[guard].membership != (ConstructorMember:MembershipPlan) ||
         facts[guard].value_bits != tag || facts[receiver].kind != source_sum_target() ||
-        facts[receiver].reception != nullable_ptr()) return unsupported_product_layout();
+        (facts[receiver].reception != nullable_ptr() && facts[receiver].reception != borrowed_ref()))
+        return unsupported_product_layout();
     val kind <- declared_scalar(type);
     if (!native_scalar(kind)) return unsupported_product_layout();
     set_result(facts, at, kind);
@@ -10513,6 +10590,55 @@ func mark_receiving_dependency(nodes:const ExprNodes in N, names:const NameBindi
     }
 }
 
+func check_sum_constructor_use(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, facts:OperandFacts in F, views:const SuppliedViews in V,
+    at:UInt64, definition:UInt64, first:UInt64, owner_site:UInt64, used:UInt64, revision:UInt64)
+    -> UInt8 where {const owner N, const owner B, const owner L, owner F, const owner V} {
+    if (definition >= used || owner_site == no_node()) return invalid_operand_tree();
+    val actual_scope <- names[at].scope;
+    val regional <- owner_site != actual_scope;
+    if (regional && (owner_site >= at || region_holder_access(nodes, owner_site) != WritableRegionHolder))
+        return readonly_owner_argument();
+    val arm <- case views[definition] of {
+        PreparedSumConstructor { val arm <-, } -> arm;
+        _ -> no_node()
+    };
+    if (arm >= used || links[arm].declaring_sum >= used) return invalid_operand_tree();
+    if (regional) {
+        facts[at].allocation_owner <- owner_site;
+        (facts[at].allocation_before_initializers <- true):void
+    };
+    val argument <- first;
+    val kind <- 0:UInt8;
+    val diagnostic <- 0:UInt8;
+    for (unused in 0:UInt64 .. used) {
+        if (argument == no_node()) {
+            set_fact(facts, at, source_sum_target(), borrowed_ref(), owner_site, links[arm].declaring_sum, 0:UInt8);
+            facts[at].call_definition <- definition;
+            (facts[at].selection <- at):void;
+            return 0:UInt8
+        };
+        if (argument >= at) return invalid_operand_tree();
+        case views[argument] of {
+            PreparedSumArgument { val formal <-, val input <- operand, } -> {
+                if (input >= argument || formal >= used) return invalid_operand_tree();
+                if (facts[input].kind == never_result()) {
+                    set_result(facts, at, never_result());
+                    return 0:UInt8
+                };
+                kind <- declared_scalar(independent_formal_kind(nodes, names, formal, used, revision));
+                if (kind == 0:UInt8) return invalid_operand_tree();
+                diagnostic <- check_argument_operand(nodes, facts, argument, kind, local_place(), 0:UInt64,
+                    0:UInt64, 0:UInt8, used, revision);
+                if (diagnostic != 0:UInt8) return diagnostic
+            };
+            _ -> { return invalid_operand_tree() }
+        };
+        (argument <- links[argument].next):void
+    };
+    return invalid_operand_tree()
+}
+
 func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
                    selected:const SelectedExports in E, facts:OperandFacts in F, owners:CallOwners in O,
                    fields:const CaughtFieldUses in X, views:const SuppliedViews in H, products:const Products in M, arguments:const TypeKeys in M,
@@ -10531,6 +10657,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     val writer_piece <- no_node();
     if (at < views.size) {
         case views[at] of {
+            PreparedSumConstruction { val definition <-, val first_argument <-, val owner_site <-, } -> {
+                return check_sum_constructor_use(nodes, names, links, facts, views, at, definition, first_argument,
+                    owner_site, used, revision)
+            };
             ObjectHandleSymbolRead { val type_module <-, val type_identity <-, val owner_site <-, } -> {
                 if (owner_site >= at || type_identity == no_node()) return unproved_owner();
                 set_fact(facts, at, source_handle_loan(), borrowed_ref(), owner_site, type_identity, 0:UInt8);
@@ -10961,7 +11091,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 (NamedArgument) -> {
                     if (at < views.size) {
                         case views[at] of {
-                            OrdinaryHereLabel { val input <- operand, } -> { copy_fact(facts, at, input); };
+                            PreparedArgumentLabel { val input <- operand, } -> { copy_fact(facts, at, input); };
                             _ -> {}
                         }
                     };
