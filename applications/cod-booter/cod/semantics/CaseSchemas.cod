@@ -8,6 +8,7 @@ using "./NativeDeclarations.cod" {
     unsupported_owning_region_result
 };
 using "./NameResolution.cod" { brand_type, numeric_brand_type, size_member_spelling };
+using "./../syntax/ParserStorage.cod" { ReadinessAssertionSites, inspect_ref_readiness_assertion };
 using "./../SourceStorage.cod" SourceBytes;
 using "./../SourceAccess.cod" same_bytes;
 using "./../syntax/ParserStorage.cod" {
@@ -1638,6 +1639,24 @@ func describe_stored_product_element(nodes:const ExprNodes in N, names:const Nam
     return describe_prepared_bits_element(nodes, names, facts, expression, used, revision, record_type(), loan, element)
 }
 
+func prepare_asserted_aggregate_index(nodes:const ExprNodes in N, names:const NameBindings in B,
+    facts:ConstructorCaseFacts in F, at:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, owner F} {
+    ref assertion = make ReadinessAssertionSites { operand <- no_node(); annotation <- no_node(); readonly <- false };
+    if (!inspect_ref_readiness_assertion(nodes, revision, used, at, assertion)) return false;
+    val index <- ungrouped(nodes, revision, at, assertion.operand);
+    ref loan = make IndexedCaseLoan {
+        expression <- no_node(); array <- no_node(); index <- no_node(); owner_site <- no_node();
+        array_module <- 0:UInt64; array_type <- no_node()
+    };
+    ref element = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+    if (describe_prepared_bits_element(nodes, names, facts, index, used, revision, 0:UInt8, loan, element) ==
+        (NoLexicalArray:LexicalArrayAccess))
+        return false;
+    remember_indexed_aggregate_loan(nodes, facts, at, loan, element, false);
+    return true
+}
+
 func prepare_stored_element_reference(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, facts:ConstructorCaseFacts in F, local:const LocalBindingSites in K,
     at:UInt64, used:UInt64, revision:UInt64) -> void
@@ -1668,6 +1687,29 @@ func prepare_stored_element_reference(nodes:const ExprNodes in N, names:const Na
     (facts[at] <- make StoredArrayElementReference {
         input <- input; value_type <- element; readonly <- !writable
     }):void
+}
+
+func prepare_asserted_element_reference(nodes:const ExprNodes in N, facts:ConstructorCaseFacts in F,
+    local:const LocalBindingSites in K, at:UInt64, used:UInt64, revision:UInt64) -> void
+    where {const owner N, owner F, const owner K} {
+    if (!local.declaration_const) return;
+    val input <- local.initializer;
+    ref assertion = make ReadinessAssertionSites { operand <- no_node(); annotation <- no_node(); readonly <- false };
+    if (!inspect_ref_readiness_assertion(nodes, revision, used, input, assertion)) return;
+    val index <- ungrouped(nodes, revision, at, assertion.operand);
+    if (index >= input) return;
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (inspect_binding(nodes, revision, used, local.binding, binding) == InvalidBindingSyntax) return;
+    case facts[index] of {
+        IndexedAggregateLoan { val consumer <-, val element <-, } | consumer == input && element.kind == record_type() -> {
+            (facts[at] <- make StoredArrayElementReference {
+                input <- input; value_type <- element; readonly <- assertion.readonly || binding.readonly
+            }):void
+        };
+        _ -> {}
+    }
 }
 
 func prepare_stored_element_transfer(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -3440,6 +3482,9 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
     val local_sum <- no_node();
     ref product = make DeclaredType { kind <- record_type(); defining_module <- 0:UInt64; identity <- no_node(); };
     for (at in 0:UInt64 .. used) {
+        if (prepare_asserted_aggregate_index(nodes, names, facts, at, used, revision) && first == no_node()) {
+            (first <- at):void
+        };
         if (work[at].membership_guard != no_node()) {
             if (!prepare_guarded_sum_field(source, nodes, names, selected, work, spellings, spelling_used,
                 interfaces, published, facts, at, used, revision, report)) return false;
@@ -3499,7 +3544,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
                     element.kind <- if (sum) { sum_type() } else { record_type() };
                     element.defining_module <- module;
                     element.identity <- identity;
-                    if (aggregate_initializer_syntax(nodes, names, fill, at, revision, construction) &&
+                    if (fill != no_node() && aggregate_initializer_syntax(nodes, names, fill, at, revision, construction) &&
                         !prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
                         fill, at, element, used, revision, report)) return false;
                     if (first == no_node()) { (first <- at):void }
@@ -3513,6 +3558,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
         if (inspect_local_binding(nodes, revision, used, at, local) && local.initializer < at) {
             if (local.mode == ReferenceLocal) {
                 prepare_stored_element_reference(nodes, names, selected, facts, local, at, used, revision);
+                prepare_asserted_element_reference(nodes, facts, local, at, used, revision);
                 local_sum <- prepared_sum_loan(views, work, local.initializer);
                 if (local_sum != no_node()) {
                     remember_sum_loan(facts, at, local_sum);

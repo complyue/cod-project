@@ -157,6 +157,8 @@ using "./../graph/ModuleExportStorage.cod" {
 };
 using "./../graph/ModuleExports.cod" addition_family_shape;
 using "./NameResolution.cod" addition_name;
+using "./NameResolution.cod" { raw_array_fill, RawOperandUse { RawArrayReceiver, RawArrayRefBinding, RawSlotAssertion, RawSlotTransfer } };
+using "./../syntax/ParserStorage.cod" { ReadinessAssertionSites, inspect_ref_readiness_assertion };
 using "./../syntax/ParserStorage.cod" ExprPayload { PrecedingAddition };
 using "./../syntax/ParserStorage.cod" { completion_syntax, CompletionSyntax { ReturnCompletion, ContinueCompletion } };
 using "./ExceptionTypes.cod" { ExceptionType, resolve_exception_type };
@@ -225,6 +227,8 @@ export enum GenericOperand:UInt8 { NoGenericOperand, GenericInvocation, GenericT
 export enum IntegerConversion:UInt8 { NoIntegerCheck, CheckIntegerRange, InexactInteger }
 export enum MembershipPlan:UInt8 { KnownNonmember, KnownMember, PresentMember, ConstructorMember, }
 
+export enum PayloadReadiness:UInt8 { ReadyPayload, RawArrayElements, RawElementPlace, }
+
 export data OperandFact {
     kind:UInt8,
     reception:UInt8,
@@ -235,6 +239,7 @@ export data OperandFact {
     case_receipt:UInt64,
     checks_array_bounds:bool,
     byte_place:bool,
+    payload_readiness:PayloadReadiness,
     c_record_storage:bool,
     array_scalar:UInt8,
     array_member:UInt64,
@@ -436,6 +441,7 @@ func unsupported_returning_dependency() -> UInt8 { return 184:UInt8 }
 func impossible_case_type() -> UInt8 { return 185:UInt8 }
 func impossible_membership_type() -> UInt8 { return 194:UInt8 }
 func unsupported_type_membership() -> UInt8 { return 195:UInt8 }
+func raw_place_use_required() -> UInt8 { return 196:UInt8 }
 export func unproved_call_target() -> UInt8 { return 11:UInt8; }
 export func operand_storage_exhausted() -> UInt8 { return 12:UInt8; }
 export func invalid_operand_tree() -> UInt8 { return 13:UInt8; }
@@ -507,6 +513,7 @@ func set_fact(facts:OperandFacts in F, at:UInt64, kind:UInt8, reception:UInt8,
     facts[at].case_receipt <- no_node();
     facts[at].checks_array_bounds <- false;
     facts[at].byte_place <- false;
+    facts[at].payload_readiness <- (ReadyPayload:PayloadReadiness);
     facts[at].c_record_storage <- false;
     facts[at].value_product <- false;
     facts[at].product_field <- no_node();
@@ -542,6 +549,7 @@ func copy_fact(facts:OperandFacts in F, destination:UInt64, source:UInt64) -> vo
     facts[destination].array_scalar <- facts[source].array_scalar;
     facts[destination].array_member <- facts[source].array_member;
     facts[destination].byte_place <- facts[source].byte_place;
+    facts[destination].payload_readiness <- facts[source].payload_readiness;
     facts[destination].c_record_storage <- facts[source].c_record_storage;
     facts[destination].array_element_module <- facts[source].array_element_module;
     facts[destination].array_element_identity <- facts[source].array_element_identity;
@@ -1307,6 +1315,46 @@ func valid_array_slot_element(element:ArraySlotElement, identity:UInt64, module:
         identity == no_node() && module == 0:UInt64
 }
 
+func matches_element_type(facts:const OperandFacts in F, at:UInt64, type:const DeclaredType in T) -> bool
+    where {const owner F, const owner T} {
+    val kind <- if (type.kind == record_type()) { source_product_loan() } else {
+        if (type.kind == sum_type()) { source_sum_target() } else { declared_scalar(type.kind) }
+    };
+    return kind != 0:UInt8 && facts[at].kind == kind &&
+        facts[at].identity == type.identity && facts[at].identity_module == type.defining_module
+}
+
+func check_ref_readiness_assertion(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, facts:OperandFacts in F, at:UInt64, used:UInt64,
+    revision:UInt64, assertion:const ReadinessAssertionSites in S) -> UInt8
+    where {const owner N, const owner B, const owner E, owner F, const owner S} {
+    val input <- assertion.operand;
+    if (facts[input].kind == never_result()) {
+        set_result(facts, at, never_result());
+        return 0:UInt8
+    };
+    if (facts[input].payload_readiness != (RawElementPlace:PayloadReadiness) || facts[input].reception != borrowed_ref() ||
+        facts[input].target_presence != present_target() || facts[input].owner == no_node())
+        return raw_place_use_required();
+    ref annotation = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node();
+        owner_name <- no_node(); readonly <- false
+    };
+    ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+    if (!inspect_type_annotation(nodes, revision, used, assertion.annotation, annotation) ||
+        !describe_type(nodes, names, selected, assertion.annotation, 0:UInt64, revision, used, type))
+        return unproved_operand();
+    if (!matches_element_type(facts, input, type)) return wrong_operand_type();
+    val owner_site <- facts[input].owner;
+    if (annotation.owner_name != no_node() && names[annotation.owner_name].declaration != owner_site)
+        return owner_conflict(nodes, owner_site, names[annotation.owner_name].declaration);
+    if (!assertion.readonly && facts[input].target_readonly != 0:UInt8) return expected_writable_place();
+    copy_fact(facts, at, input);
+    facts[at].payload_readiness <- (ReadyPayload:PayloadReadiness);
+    facts[at].target_readonly <- if (assertion.readonly) { 1:UInt8 } else { 0:UInt8 };
+    return 0:UInt8
+}
+
 func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
     facts:OperandFacts in F, views:const SuppliedViews in V, at:UInt64, used:UInt64, revision:UInt64,
     source_only:bool, local:const LocalBindingSites in L) -> UInt8
@@ -1322,6 +1370,23 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
     val pointer <- local.mode == PointerLocal;
     if (value_binding && binding.owner_name != no_node()) return unproved_operand();
     val required_owner <- if (binding.owner_name == no_node()) { no_node() } else { (names[binding.owner_name].declaration) };
+    ref assertion = make ReadinessAssertionSites { operand <- no_node(); annotation <- no_node(); readonly <- false };
+    if (local.mode == ReferenceLocal && inspect_ref_readiness_assertion(nodes, revision, used, initializer, assertion)) {
+        if (facts[initializer].kind == never_result()) { copy_fact(facts, at, initializer); return 0:UInt8 };
+        val asserted_owner <- facts[initializer].owner;
+        if (required_owner != no_node() && asserted_owner != required_owner)
+            return owner_conflict(nodes, asserted_owner, required_owner);
+        if (type_name != no_node()) {
+            ref alias_type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+            if (!describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, alias_type) ||
+                !matches_element_type(facts, initializer, alias_type)) return wrong_operand_type();
+            if (readonly == 0:UInt8 && facts[initializer].target_readonly != 0:UInt8)
+                return expected_writable_place()
+        };
+        copy_fact(facts, at, initializer);
+        if (readonly != 0:UInt8) { (facts[at].target_readonly <- readonly):void };
+        return 0:UInt8
+    };
     if (pointer && type_name != no_node()) {
         ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
         if (describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, type) &&
@@ -1578,7 +1643,7 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
         initializer <- no_node(); contents <- no_node()
     };
-    if (requested >= at || length >= fill || fill >= at || owner_site >= used ||
+    if (requested >= at || length >= at || owner_site >= used ||
         inspect_construction(nodes, revision, used, at, syntax) != PositionalConstruction ||
         syntax.requested != requested || syntax.placement != placement || syntax.queried_operand != no_node())
         return invalid_operand_tree();
@@ -1586,8 +1651,17 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
     ref fill_entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     if (inspect_sequence_entry(nodes, revision, used, syntax.contents, fill_entry) != ArgumentSequence ||
         inspect_sequence_entry(nodes, revision, used, fill_entry.previous, count_entry) != ArgumentSequence ||
-        count_entry.previous != no_node() || count_entry.item != length || fill_entry.item != fill)
+        count_entry.previous != no_node() || count_entry.item != length ||
+        fill_entry.item <= length || fill_entry.item >= at)
         return invalid_operand_tree();
+    val raw <- fill == no_node();
+    if (raw) {
+        if (names[fill_entry.item].kind != raw_array_fill() || names[fill_entry.item].declaration != at)
+            return invalid_operand_tree()
+    } else {
+        if (fill_entry.item != fill || names[fill].kind == raw_array_fill())
+            return invalid_operand_tree()
+    };
     val element_kind <- slot_scalar_kind(element);
     val product <- element == (ProductArrayElement:ArraySlotElement);
     val sum <- element == (SumArrayElement:ArraySlotElement);
@@ -1623,28 +1697,31 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
         complete_integer_operand(facts, length, scalar_u64(), 0:UInt64, 0:UInt64, builtin_u64())
     } else { require_widening_u64(nodes, facts, length) };
     if (diagnostic != 0:UInt8) return diagnostic;
-    if (facts[fill].kind == never_result()) { set_result(facts, at, never_result()); return 0:UInt8 };
-    if (element_kind != 0:UInt8) {
-        if (facts[fill].kind == unresolved_integer() &&
-            (element == ByteArrayElement || element == UInt64ArrayElement || element == BrandedWordArrayElement)) {
-            val backing <- if (element == ByteArrayElement) { builtin_u8() } else { builtin_u64() };
-            diagnostic <- complete_integer_operand(facts, fill, element_kind, element_identity, element_module, backing);
+    if (!raw) {
+        if (facts[fill].kind == never_result()) { set_result(facts, at, never_result()); return 0:UInt8 };
+        if (element_kind != 0:UInt8) {
+            if (facts[fill].kind == unresolved_integer() &&
+                (element == ByteArrayElement || element == UInt64ArrayElement || element == BrandedWordArrayElement)) {
+                val backing <- if (element == ByteArrayElement) { builtin_u8() } else { builtin_u64() };
+                diagnostic <- complete_integer_operand(facts, fill, element_kind, element_identity, element_module, backing);
+                if (diagnostic != 0:UInt8) return diagnostic
+            };
+            if (!compatible_operand_nominal(facts, fill, element_kind, element_identity, element_module))
+                return wrong_operand_type();
+            diagnostic <- require_typed_bits(nodes, facts, fill, element_kind);
             if (diagnostic != 0:UInt8) return diagnostic
-        };
-        if (!compatible_operand_nominal(facts, fill, element_kind, element_identity, element_module))
-            return wrong_operand_type();
-        diagnostic <- require_typed_bits(nodes, facts, fill, element_kind);
-        if (diagnostic != 0:UInt8) return diagnostic
-    } else {
-        if (!product && !sum) return wrong_operand_type();
-        ref type = make DeclaredType {
-            kind <- if (product) { record_type() } else { sum_type() };
-            defining_module <- element_module; identity <- element_identity
-        };
-        diagnostic <- check_bits_field_value(facts, fill, type, binds_local_storage(nodes, fill));
-        if (diagnostic != 0:UInt8) return diagnostic
+        } else {
+            if (!product && !sum) return wrong_operand_type();
+            ref type = make DeclaredType {
+                kind <- if (product) { record_type() } else { sum_type() };
+                defining_module <- element_module; identity <- element_identity
+            };
+            diagnostic <- check_bits_field_value(facts, fill, type, binds_local_storage(nodes, fill));
+            if (diagnostic != 0:UInt8) return diagnostic
+        }
     };
     set_fact(facts, at, source_array_loan(), borrowed_ref(), owner_site, type_identity_id, 0:UInt8);
+    if (raw) { (facts[at].payload_readiness <- (RawArrayElements:PayloadReadiness)):void };
     facts[at].identity_module <- type_module_id;
     facts[at].array_member <- array_member;
     facts[at].array_scalar <- element_kind;
@@ -2308,6 +2385,12 @@ func check_transfer(nodes:const ExprNodes in N, facts:OperandFacts in F,
     };
     diagnostic <- require_matching_value_bits(nodes, facts, supplied, destination);
     if (diagnostic != 0:UInt8) return diagnostic;
+    if (facts[destination].payload_readiness == (RawElementPlace:PayloadReadiness)) {
+        if (!facts[at].statement_operand && facts[at].discarded_result == 0:UInt8)
+            return unsupported_transfer_signature();
+        only_void(facts, at);
+        return 0:UInt8
+    };
     remember_transfer(facts, at, destination);
     return 0:UInt8;
 }
@@ -8062,6 +8145,10 @@ func check_return(nodes:const ExprNodes in N, names:const NameBindings in B, fac
 func check_group(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64, inner:UInt64) -> UInt8
     where {const owner N, owner F} {
     val kind <- facts[inner].kind;
+    if (facts[inner].payload_readiness == (RawElementPlace:PayloadReadiness)) {
+        copy_fact(facts, at, inner);
+        return 0:UInt8
+    };
     if (kind == unresolved_integer()) {
         set_result(facts, at, kind);
         facts[at].value_bits <- facts[inner].value_bits;
@@ -8977,7 +9064,7 @@ func check_indexed_case_subject(nodes:const ExprNodes in N, facts:OperandFacts i
 }
 
 func check_slot_array_index(nodes:const ExprNodes in N, facts:OperandFacts in F,
-    at:UInt64, target:UInt64, index:UInt64, destination:bool) -> UInt8 where {const owner N, owner F} {
+    at:UInt64, target:UInt64, index:UInt64, destination:bool, asserting:bool) -> UInt8 where {const owner N, owner F} {
     if (facts[target].kind == never_result() || facts[index].kind == never_result()) {
         set_result(facts, at, never_result());
         facts[at].checks_array_bounds <- true;
@@ -9001,14 +9088,21 @@ func check_slot_array_index(nodes:const ExprNodes in N, facts:OperandFacts in F,
         }
     };
     if (diagnostic != 0:UInt8) return diagnostic;
-    if (destination) {
-        if (facts[target].target_readonly != 0:UInt8) return expected_writable_place();
+    val raw <- facts[target].payload_readiness == (RawArrayElements:PayloadReadiness);
+    if (raw && !destination && !asserting) return raw_place_use_required();
+    if (destination || (raw && asserting)) {
+        if (destination && facts[target].target_readonly != 0:UInt8) return expected_writable_place();
         if (element_kind != 0:UInt8) {
             set_fact(facts, at, element_kind, borrowed_ref(), facts[target].owner,
                 if (nominal_element) { element_identity } else { 0:UInt64 }, 0:UInt8)
         } else {
             set_fact(facts, at, source_sum_target(), borrowed_ref(), facts[target].owner, element_identity, 0:UInt8);
             (facts[at].selection <- at):void
+        };
+        if (raw) {
+            facts[at].payload_readiness <- (RawElementPlace:PayloadReadiness);
+            facts[at].target_readonly <- facts[target].target_readonly;
+            (facts[at].byte_place <- element_kind == scalar_u8()):void
         }
     } else {
         if (element_kind != 0:UInt8) {
@@ -9326,8 +9420,36 @@ func check_indexed_aggregate_element(facts:OperandFacts in F, at:UInt64, array:U
     facts[at].identity_module <- element.defining_module;
     facts[at].selection <- at;
     facts[at].target_readonly <- if (writable) { 0:UInt8 } else { 1:UInt8 };
+    if (facts[array].payload_readiness == (RawArrayElements:PayloadReadiness)) {
+        facts[at].payload_readiness <- (RawElementPlace:PayloadReadiness);
+        (facts[at].target_readonly <- facts[array].target_readonly):void
+    };
     facts[at].c_record_storage <- facts[array].c_record_storage;
     facts[at].checks_array_bounds <- true;
+    return 0:UInt8
+}
+
+func check_stored_array_element_reference(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, facts:OperandFacts in F, views:const SuppliedViews in V,
+    at:UInt64, input:UInt64, readonly:bool, used:UInt64, revision:UInt64, source_only:bool) -> UInt8
+    where {const owner N, const owner B, const owner E, owner F, const owner V} {
+    if (input >= at || (!source_only && facts[input].c_record_storage)) return unsupported_product_layout();
+    ref assertion = make ReadinessAssertionSites { operand <- no_node(); annotation <- no_node(); readonly <- false };
+    if (inspect_ref_readiness_assertion(nodes, revision, used, input, assertion)) {
+        ref binding = make LocalBindingSites {
+            binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
+        };
+        if (!inspect_local_binding(nodes, revision, used, at, binding) || binding.initializer != input)
+            return invalid_operand_tree();
+        return check_local(nodes, names, selected, facts, views, at, used, revision, source_only, binding)
+    };
+    if (facts[input].kind == never_result()) { copy_fact(facts, at, input); return 0:UInt8 };
+    if (facts[input].kind != source_product_loan() || !facts[input].checks_array_bounds ||
+        facts[input].selection != input || facts[input].target_presence != present_target() ||
+        (!readonly && facts[input].target_readonly != 0:UInt8)) return unproved_nonnull_borrow();
+    copy_fact(facts, at, input);
+    facts[at].selection <- input;
+    (facts[at].checks_array_bounds <- false):void;
     return 0:UInt8
 }
 
@@ -11026,15 +11148,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     receiver, field, receipt, arm, record, sum)
             };
             StoredArrayElementReference { val input <-, val readonly <-, } -> {
-                if (input >= at || (!source_only && facts[input].c_record_storage)) return unsupported_product_layout();
-                if (facts[input].kind == never_result()) { copy_fact(facts, at, input); return 0:UInt8 };
-                if (facts[input].kind != source_product_loan() || !facts[input].checks_array_bounds ||
-                    facts[input].selection != input || facts[input].target_presence != present_target() ||
-                    (!readonly && facts[input].target_readonly != 0:UInt8)) return unproved_nonnull_borrow();
-                copy_fact(facts, at, input);
-                facts[at].selection <- input;
-                (facts[at].checks_array_bounds <- false):void;
-                return 0:UInt8
+                return check_stored_array_element_reference(nodes, names, selected, facts, views, at, input,
+                    readonly, used, revision, source_only)
             };
             BitsPlaceTransfer { val destination <-, val input <-, val type <- value_type, } -> {
                 return check_bits_place_transfer(facts, at, destination, input, type)
@@ -11117,18 +11232,19 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     if (assignment <= at || inspect_assignment(nodes, revision, used, assignment, transfer) != PlaceTransfer ||
                         transfer.destination != at || target != indexed.target || index != indexed.index ||
                         names[assignment].kind != 0:UInt8) return invalid_operand_tree();
-                    return check_slot_array_index(nodes, facts, at, target, index, true)
+                    return check_slot_array_index(nodes, facts, at, target, index, true, false)
                 };
                 IndexedArraySource { val assignment <-, val target <-, val index <-, } -> {
                     if (assignment <= at || inspect_assignment(nodes, revision, used, assignment, transfer) != PlaceTransfer ||
                         transfer.input != at || target != indexed.target || index != indexed.index ||
                         names[assignment].kind != 0:UInt8) return invalid_operand_tree();
-                    return check_slot_array_index(nodes, facts, at, target, index, false)
+                    return check_slot_array_index(nodes, facts, at, target, index, false, false)
                 };
                 _ -> {}
             };
             if (facts[indexed.target].array_scalar != 0:UInt8)
-                return check_slot_array_index(nodes, facts, at, indexed.target, indexed.index, false);
+                return check_slot_array_index(nodes, facts, at, indexed.target, indexed.index, false,
+                    links[at].raw_operand_use == RawSlotAssertion);
             return unsupported_transfer_signature()
         }
     };
@@ -11138,9 +11254,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             ObjectScalarIndex { val target <-, val index <-, val writable <-, } -> {
                 if (facts[target].array_scalar == 0:UInt8 && facts[target].kind != never_result())
                     return unsupported_transfer_signature();
-                diagnostic <- check_slot_array_index(nodes, facts, at, target, index, writable);
+                diagnostic <- check_slot_array_index(nodes, facts, at, target, index, writable,
+                    links[at].raw_operand_use == RawSlotAssertion);
                 if (diagnostic == 0:UInt8) {
-                    (facts[at].byte_place <- writable && facts[at].kind == scalar_u8()):void
+                    (facts[at].byte_place <- facts[at].reception == borrowed_ref() && facts[at].kind == scalar_u8()):void
                 };
                 return diagnostic
             };
@@ -11165,7 +11282,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     if (names[at].scope == no_node()) return 0:UInt8;
                     return check_group(nodes, facts, at, expression.index);
                 };
-                (NameReference) -> { return check_bound_name(names, links, facts, views, at, source_only); };
+                (NameReference) -> {
+                    if (names[at].kind == raw_array_fill()) { only_void(facts, at); return 0:UInt8 };
+                    return check_bound_name(names, links, facts, views, at, source_only)
+                };
                 (ScopedProcedureDefinition) -> { only_void(facts, at); return 0:UInt8 };
                 (BindSymbolEffect { val name <-, val input <-, }) -> {
                     if (!source_only && (at >= views.size ||
@@ -11476,6 +11596,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
         return check_callable_tail(nodes, facts, at, callable)
     };
     if (names[at].scope == no_node()) return 0:UInt8;
+    ref readiness = make ReadinessAssertionSites { operand <- no_node(); annotation <- no_node(); readonly <- false };
+    if (inspect_ref_readiness_assertion(nodes, revision, used, at, readiness))
+        return check_ref_readiness_assertion(nodes, names, selected, facts, at, used, revision, readiness);
     ref membership = make MembershipSites { operand <- no_node(); target <- no_node() };
     if (inspect_type_membership(nodes, revision, used, at, membership))
         return check_type_membership(nodes, names, links, selected, facts, interfaces, published,
@@ -11926,6 +12049,19 @@ proc finish_inferred_return_patterns(source:const SourceBytes in S, nodes:const 
 
 # Ordinary nodes are checked in postorder. Once a case subject is ready,
 # its ordered scan checks each direct item in the context that reaches it.
+func raw_operand_use_is_valid(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
+    at:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner L, const owner F} {
+    val readiness <- facts[at].payload_readiness;
+    if (readiness == (ReadyPayload:PayloadReadiness)) return true;
+    val use <- links[at].raw_operand_use;
+    if (readiness == (RawElementPlace:PayloadReadiness)) return use == RawSlotTransfer || use == RawSlotAssertion;
+    if (use == RawArrayReceiver || use == RawArrayRefBinding) return true;
+    ref local = make LocalBindingSites {
+        binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
+    };
+    return inspect_local_binding(nodes, revision, used, at, local) && local.mode == ReferenceLocal
+}
+
 proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
                          links:const NameWork in L, selected:const SelectedExports in E, facts:OperandFacts in F,
                          interfaces:const ModuleInterfaces in I, published:UInt64, spellings:const SourceBytes in I, spelling_used:UInt64, owners:CallOwners in O, fields:const CaughtFieldUses in X,
@@ -11984,6 +12120,9 @@ proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
                         fields, views, products, arguments, cases, interfaces, published, spellings, spelling_used, generic, demand.size != 0:UInt64,
                         at < demand.size && demand[at].mixed_aggregate_loan,
                         if (at < demand.size) { demand[at].callee } else { no_node() }, at, used, revision, sealed_scope);
+                    if (diagnostic == 0:UInt8 && !raw_operand_use_is_valid(nodes, links, facts, at, used, revision)) {
+                        (diagnostic <- raw_place_use_required()):void
+                    };
                     if (diagnostic != 0:UInt8) {
                         failed_body <- if (recovery.maximum != 0:UInt64 && context == no_node() &&
                             diagnostic == wrong_return_type()) {

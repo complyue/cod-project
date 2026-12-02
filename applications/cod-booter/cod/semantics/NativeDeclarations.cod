@@ -82,7 +82,7 @@ using "./../syntax/ParserStorage.cod" HandleConstructionSyntax {
 using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal };
 using "./NameResolution.cod" { source_call_scalar, source_place_scalar, declares_scalar_loan,
     source_aggregate_formal, direct_source_using, unsupported_named_region,
-    NameBindings, NameWork, here_receiver_binding,
+    NameBindings, NameWork, here_receiver_binding, raw_array_fill,
     c_handle_type, handle_binding, formal_binding, local_binding, loop_index, enclosing_callable,
     record_type, array_type, c_constructor, c_operation, c_entry, callable_binding, owner_binding,
     ordinary_selection, symbolic_selection, native_symbol_binding, reference_symbol_binding, abstract_type_binding,
@@ -2482,7 +2482,12 @@ func bind_array_construction_inputs(nodes:const ExprNodes in N, names:const Name
     inputs.requested <- requested;
     inputs.placement <- placement;
     inputs.length <- count.item;
-    inputs.fill <- fill.item;
+    val raw <- names[fill.item].kind == raw_array_fill();
+    if (raw && names[fill.item].declaration != at) {
+        reject_declaration(report, fill.item, unsupported_ordinary_construction());
+        return false
+    };
+    inputs.fill <- if (raw) { no_node() } else { fill.item };
     (inputs.owner_site <- owner_site):void;
     return true
 }
@@ -2529,7 +2534,7 @@ func prepare_ordinary_array_construction(nodes:const ExprNodes in N, names:const
         reject_declaration(report, requested, unsupported_ordinary_construction());
         return false
     };
-    if (kind == sum_type() && !imported_sum && !prepare_empty_sum_array_fill(nodes, names, work, views, at,
+    if (inputs.fill != no_node() && kind == sum_type() && !imported_sum && !prepare_empty_sum_array_fill(nodes, names, work, views, at,
         inputs.fill, proof.element_identity, used, revision)) {
         reject_declaration(report, inputs.fill, unsupported_ordinary_construction());
         return false

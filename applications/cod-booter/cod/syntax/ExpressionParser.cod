@@ -6,7 +6,7 @@ using "ASCII" ASCII {
     PIPE, RIGHT_BRACE
 };
 using "./ParserInput.cod" {
-    ParseResult, append_syntax_node, append_block_item, append_block,
+    ParseResult, append_syntax_node, append_block_item, append_block, append_qualified_type,
     exception_binder_width, expected_name, expected_type, parse_binding_name, parse_local_binding_name,
     parse_identifier, parse_named_type, punct_at, punct_pair_at, reset_parse_result, expected_c_linkage, closing_token,
     recover_syntax, recover_syntax_until, recover_block_separator, seed_lexical_reports,
@@ -42,7 +42,7 @@ using "./ParserStorage.cod" ExprPayload {
     LocalCallableSlot, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction, BorrowHandleConstruction,
     OwningRegionBinding, RegionConstruction,
     NullLiteral, Conditional, ReturningCondition, FieldSelection, IndexSelection,
-    CheckedTypeAssertion, TypeMembership, DiscardedExpression,
+    CheckedTypeAssertion, RefReadinessAssertion, TypeMembership, DiscardedExpression,
     TextLiteral, ArithmeticExpression, ComparisonExpression, ReferenceIdentity, Concatenation, BindSymbolEffect, InstallSymbolEffect,
     BooleanCasePattern, IntegerCasePattern, NullCasePattern, MemberCasePattern, ReferenceCasePattern,
     ConstructorCasePattern, CaseValueReceiver, CaseArm, CaseExpression, CaseFailure, CaseFallthrough,
@@ -70,7 +70,7 @@ using "./Lexer.cod" {
 };
 using "./ParserStorage.cod" SyntaxRole {
     InitializerRole, BlockItemRole, ExpressionRole, ReferenceGroupEntryRole, ArgumentOperandRole,
-    ConditionRole, CaseGuardRole
+    ConditionRole, CaseGuardRole, TypeAnnotationRole
 };
 using "./../SourceStorage.cod" { SourceBytes, Token };
 
@@ -2811,6 +2811,34 @@ func parse_expression_at(source:const SourceBytes in S, tokens:const Tokens in T
     parse_expression_operand(source, tokens, nodes, result, past, minimum)
 }
 
+func parse_ref_readiness_assertion(source:const SourceBytes in S, tokens:const Tokens in T,
+    nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, operand:UInt64) -> void
+    where {const owner S, const owner T, owner A, owner R} {
+    result.next <- result.next + 1:UInt64;
+    val readonly <- result.next < past && const_word(source, tokens[result.next]);
+    if (readonly) { (result.next <- result.next + 1:UInt64):void };
+    val type_start <- result.next;
+    if (!parse_named_type(source, tokens, nodes, result, past) &&
+        !recover_syntax(source, tokens, nodes, result, type_start, past, TypeAnnotationRole)) return;
+    val annotation <- result.root;
+    if (result.next < past && in_word(source, tokens[result.next])) {
+        val anchor <- tokens[result.next].first;
+        result.next <- result.next + 1:UInt64;
+        val owner_start <- result.next;
+        if (!parse_identifier(source, tokens, nodes, result, past, expected_name()) &&
+            !recover_syntax(source, tokens, nodes, result, owner_start, past, TypeAnnotationRole)) return;
+        append_qualified_type(nodes, result, annotation, result.root, anchor);
+        if (result.diagnostic != 0:UInt8) return;
+        (annotation <- result.root):void
+    };
+    append_syntax_node(nodes, result, syntax_first(nodes, result.used, operand), syntax_past(nodes, result.used, annotation),
+        make RefReadinessAssertion {
+            operand <- make NodeId { revision <- result.revision; index <- operand };
+            annotation <- make NodeId { revision <- result.revision; index <- annotation };
+            readonly <- readonly
+        })
+}
+
 func parse_result_annotation(source:const SourceBytes in S, tokens:const Tokens in T,
                              nodes:ExprNodes in A, result:ParseResult in R, past:UInt64) -> void
     where {const owner S, const owner T, owner A, owner R} {
@@ -2823,6 +2851,10 @@ func parse_result_annotation(source:const SourceBytes in S, tokens:const Tokens 
         return;
     } else {};
     val operand <- result.root;
+    if (ref_word(source, tokens[annotation])) {
+        parse_ref_readiness_assertion(source, tokens, nodes, result, past, operand);
+        return
+    };
     if (void_word(source, tokens[annotation]) &&
         punct_at(source, tokens, annotation + 1:UInt64, past) != LEFT_BRACKET) {
         append_syntax_node(nodes, result, syntax_first(nodes, result.used, operand), tokens[annotation].past,
