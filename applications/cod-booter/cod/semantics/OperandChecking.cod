@@ -2470,7 +2470,7 @@ func check_extent_member(source:const SourceBytes in S, nodes:const ExprNodes in
     if (word == no_node()) return unknown_product_field();
     if (word == fit_prefix_word() || word == fit_suffix_word()) {
         set_fact(facts, at, fit_residual(), borrowed_ref(), facts[receiver].owner, 0:UInt64, 0:UInt8);
-        facts[at].target_readonly <- facts[receiver].target_readonly;
+        (facts[at].target_readonly <- facts[receiver].target_readonly):void
     } else { scalar_fact(facts, at, independent_value(), no_node()) };
     (facts[at].word_offset <- word):void;
     return 0:UInt8
