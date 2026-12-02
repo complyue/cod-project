@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-02 — Retain the selected native parent through child destruction
+
+<a id="k-booter-retained-native-parent-20261202"></a>
+**K-BOOTER-RETAINED-NATIVE-PARENT-20261202.** [The booter](https://github.com/complyue/cod-project/commit/6e234184d015d6dc4bf357b093a2287d9c9ba7ab) binds the actual parent of a fixed retained native constructor operand. Other owner arguments keep the roles declared by the signature. A retained parent stays tied to the installation whose drain covers the child, including when a same-type shadow is active. [Native handle effects](applications/cod-booter/docs/LLVMInterop.md#owning-native-handle-effects)
+
+The linked local, imported and enclosing cases return 1729 on success, 6117 on child acquisition failure and 73 on shadow acquisition failure. The child destructor sees the same live parent that construction selected, and a failed child acquisition schedules no child destructor. Wrong-type and unsupplied parents preserve prior outputs. The same-drain protected catch prefix remains a separate limit.
+
+## 2026-12-02 — Complete initialization control using flags relevant to future guards
+
+<a id="k-booter-live-initialization-flags-20261202"></a>
+**K-BOOTER-LIVE-INITIALIZATION-FLAGS-20261202.** [The booter](https://github.com/complyue/cod-project/commit/9abcfeb9e6178765fb00e1d977f30ab25f232ada) completes incoming flag demand backwards on the linked initialization operations before discovering reachable control. It distinguishes states by the flags their future guards can read. Copying a demanded completion retains the source flag. All original predecessor edges feed the readiness proof. An activation with more than 64 flag slots keeps full-history equality. [Initialization readiness contract](#k-booter-demand-readiness-20261126)
+
+The recorded nested cleanup graph completes 1,710 states in its original 5,654-state workspace. Through the ordinary object route the unchanged nested LLVM session links and matches the seed's shadow, cleanup and failed-acquisition traces. The existing deferred writer and guarded-local workloads deliver 3/4 and 12. Their rejected variants retain the previous object and provider pair.
+
 ## 2026-12-02 — Reserve booter sum constructor targets before operands
 
 <a id="k-booter-regional-sum-ctor-reservation-20261202"></a>
