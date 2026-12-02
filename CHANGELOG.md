@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-02 — First-edition catalog and typed fitted placement
+
+<a id="h-fitted-place-catalog-20261202"></a>
+**H-FITTED-PLACE-CATALOG-20261202.** In the [catalog and fitted-placement discussion](codex://threads/01a236f9-c388-77a0-9eaa-d84b2143cc4e), the project user assigned conflicting structural mutation during ordinary traversal to the author (“边traverse边修改一个集合定性为UB”), allowed updating existing map values with const keys, and delegated routine first-edition choices (“主对话自主推进完整设计”). [D-30 r39](design/CollectionsAndBuiltinContainers.md#first-edition-scope) applies this to the packing slip, tally, checklist, editor, plotting, booter deque and the dedicated exception batch. The ordinary publication sequence builds a distinct edition and retires old storage when entitled. P-825 supersedes only the earlier proposed rejection of indirect structural conflicts. This is draft design authority within the user’s scope. Merge authorization and compiler delivery are separate.
+
+The same user selected the typed `raw ptr` fit, separate bounded `.prefix` and trailing `.leftover`, and construction via `init candi(n, raw)`. The initialized shape must use the numerical count from selection. A different count, even a smaller one, is author-responsibility UB. [D-14 r152](design/RegionalOwnership.md#fitting-and-reusing-storage) and [D-22 r85](design/ConstructionAndAcquisition.md#initialization-in-reused-storage) continue P-791/P-792/P-816 and add P-824. The [stage-two model](https://github.com/complyue/cod-project/blob/b128133a170750990d5d71e3f05e85789faa6239/experiments/reuse/representation/README.md#external-offers-and-bounded-construction) supplies the 8/24/1-byte geometry. It exercised the layout and preserved old data on a miss. Select, publish a residual, then fail after a destructive write to distinguish the source obligations. Check ordinary filled construction, raw elements behind an initialized prefix, and an equal count obtained by a different expression. Invalid count or readiness assertions carry no expected runtime result. The [stage-three workload](design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload) continues at plan r7 with unchanged vector scope and open provider representation.
+
+
 ## 2026-12-02 — Stored element modes, optional items and shared type bounds
 
 <a id="h-family-storage-and-bounds-20261202"></a>

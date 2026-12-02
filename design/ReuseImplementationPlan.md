@@ -1,8 +1,10 @@
 # Reuse implementation and practical validation plan
 
-Plan revision: 6 · Recorded: 2026-12-02 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
+Plan revision: 7 · Recorded: 2026-12-02 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
 
 ## Design authority
+
+Revision 7 continues P-808's workload, manager tuning and validation order. Stage three consumes the user-selected [bounded raw fit and construction](RegionalOwnership.md#fitting-and-reusing-storage), P-824. The [stage-one extraction](../experiments/reuse/README.md) and [stage-two external offer](../experiments/reuse/representation/README.md) supply experimental evidence. Neither chooses production metadata. [User decision](../CHANGELOG.md#h-fitted-place-catalog-20261202)
 
 Revision 6 keeps the r3 growable-vector workload and the r5 instance-bound manager. P-806–P-808/P-815 are **continued**. The [family research](CollectionsAndBuiltinContainers.md#candidate-for-type-family-specialization) supplies no additional vector delivery requirement. [Scope clarification](../CHANGELOG.md#h-vector-and-specialization-scope-20261202)
 
@@ -16,7 +18,7 @@ Revision 3 adopts the [project user’s functional acceptance criterion](../CHAN
 
 The value path is the [charter's storage separation and end-to-end delivery](RegionalSemanticPlatformCharter.md#2-统一表示与职责分层), C-65's actual-owner/root-policy access, [D-14 storage reuse](RegionalOwnership.md#fitting-and-reusing-storage), [D-22 construction](ConstructionAndAcquisition.md#initialization-in-reused-storage), and [D-28 owner/locator semantics](RegionalAndLexicalStorageRefactor.md). D-14 r146→147 adds the two manager requirements. P-791–P-796 are **continued** for bounded fit, caller initialization, destructive access, defining-module field selection, entry preparation and traversal diagnostics. Existing whole-region ownership and relocation obligations continue.
 
-Scope: select and extract a reusable inner allocator, establish its same-owner metadata and multi-instance behavior, and deliver the first real CoD consumer through the normal compiler/runtime path. The [stages](#delivery-stages) and [acceptance matrix](#acceptance-matrix) define the evidence to obtain. The exact provider protocol, fit/placement spelling, metadata encoding and any new split/merge primitive remain design work under the existing contracts. This plan does not approve a new ownership model, permanent per-root partitions, a concurrency contract, region-resize details, a general benchmark campaign or a production dependency on an upstream allocator.
+Scope: select and extract a reusable inner allocator, establish its same-owner metadata and multi-instance behavior, and deliver the first real CoD consumer through the normal compiler/runtime path. The [stages](#delivery-stages) and [acceptance matrix](#acceptance-matrix) define the evidence to obtain. The private provider protocol, metadata encoding and splitting policy remain implementation choices within the bounded fit contract. This plan does not approve a new ownership model, permanent per-root partitions, a concurrency contract, region-resize details, a general benchmark campaign or a production dependency on an upstream allocator.
 
 ## Decision and current baseline
 
@@ -119,7 +121,7 @@ If native persistent locators are retained, build nontrivial free structures in 
 
 **Question:** does the intended program work through the ordinary compiler/runtime path, with the chosen manager and initialization rules?
 
-Use the generic growable vector as the first general Reuse consumer, following the [booter roadmap](../applications/cod-booter/README.md). Write the intended CoD source first and identify the smallest coherent seed/booter increment needed by its confirmed contracts. Keep an explicit unsupported diagnostic for missing paths; a native-only replacement does not count as source delivery. Start with the vector backing's applicable shallow field policy through the common offer path; stage 4 adds recursive field policies and their diagnostic combinations.
+Use the [typed fitted place](RegionalOwnership.md#fitting-and-reusing-storage) for a reusable extent and ordinary construction on a miss. Managers can choose which residuals merit bookkeeping. Use the generic growable vector as the first general Reuse consumer, following the [booter roadmap](../applications/cod-booter/README.md). Write the intended CoD source first and identify the smallest coherent seed/booter increment needed by its confirmed contracts. Keep an explicit unsupported diagnostic for missing paths; a native-only replacement does not count as source delivery. Start with the vector backing's applicable shallow field policy through the common offer path; stage 4 adds recursive field policies and their diagnostic combinations.
 
 The workload has one region and the three roots above. Interleave vector growth and reuse through one variable-size manager with activity through the fixed-slot manager and the second variable-size instance. Include storage initially obtained by ordinary `make` and a selected-field offer, rather than exercising only blocks produced by the same manager. Exercise a reuse hit and a miss that falls back to ordinary `make`. Check the preserved vector prefix, initialized tail and data in another live backing. Verify that each root selects its own manager state. On a hit the manager chooses which eligible extent to use.
 

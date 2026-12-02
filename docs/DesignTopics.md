@@ -10,7 +10,7 @@
 
 ## 1. 通用 collections API
 
-[容器接口和随 CoD 分发的集合库的业务用例](../design/CollectionsAndBuiltinContainers.md#workloads-for-the-collection-design)已列入设计计划。类型族设计已合入。[专项 PR 的目标](../design/CollectionsAndBuiltinContainers.md#first-edition-scope)是完成容器接口和随 CoD 分发的集合库的完整初版设计。先与项目用户敲定类型族设计，再继续各接口与集合的设计。装箱单及有序 map/set 是其中的用例。专项 PR 要说明谁需要新增接口及较简单的办法缺少什么；无实际增益就删减或推迟通用抽象。具体接口签名在专项讨论中确定。[用户指定的顺序](../CHANGELOG.md#h-collection-design-direction-20261201)
+[容器接口和随 CoD 分发的集合库的初版设计](../design/CollectionsAndBuiltinContainers.md#first-edition-scope)以装箱单、按键计数、首次出现的清单、双端队列和绘图列为用例。类型族的元素模式已敲定。遍历时允许就地修改已有的 map 值，键保持只读。遍历期间通过任何路径对同一集合做冲突性结构修改，责任归程序作者，行为未定义。编辑已发布清单时可以读取旧版，另建并发布新版，待有权退役时才复用旧存储。[用户决定与范围](../CHANGELOG.md#h-fitted-place-catalog-20261202)
 
 ### 已敲定的范围
 
@@ -19,27 +19,9 @@
 `UnhandledDeferError.exceptions` 这一具体实例已经有独立成员所有权、
 只读枚举及单成员转移契约。该实例的确认不自动批准完整的通用集合接口。
 
-### 待决策问题
+### 留待具体业务用例
 
-1. 首批通用协议是否限定为有序、可索引集合？
-   类型如何声明或满足该协议？map/set 是否明确留在其他范围？
-2. 观察、取出单个成员、消费遍历的最终名称与完整签名是什么？
-   `visit`、`take_at`、`drain` 当前是提议名称，需要明确确认或替换。
-3. 各操作的 element mode、访问权限、实际 owner、返回值和 owning 接收形式如何表达？
-4. 哪些遍历操作允许通过其他引用修改集合结构？移除成员后，各种集合如何定义剩余成员的索引？
-
-### 完成标准
-
-- 确定一张操作签名、访问权限与所有权交接表。
-- 给出空集合、普通 bits 集合和成员分别属于不同 owner 的集合示例。
-- 明确说明取走成员 B 后，A/C 的访问、索引变化及 owner 身份。
-- 明确剩余集合与取走的 B 各自承担的释放责任。
-- 将最终接口与仍未纳入的扩展范围分别记录。
-
-参考：
-
-- [设计依据与已确认范围](../design/CollectionsAndBuiltinContainers.md#design-authority)
-- [候选集合操作](../design/CollectionsAndBuiltinContainers.md#proposed-common-operations)
+首版使用普通可见方法和明确的 nominal conformance。装箱单保留重复项，map/set 保留首次插入顺序，有序数值列可以实现 `series`。已发布版本的编辑采用所属版本内的位置。待出现必须跨编辑追踪同一出现项、在已知内部节点拼接，或真正需要通用独立 owner 集合的调用者，再讨论额外接口。[首版操作和提供者](../design/CollectionsAndBuiltinContainers.md#first-edition-scope) · [取出成员和提前退出](../design/CollectionsAndBuiltinContainers.md#removal-order-and-failure)
 
 <a id="named-signatures-and-pipelines"></a>
 
