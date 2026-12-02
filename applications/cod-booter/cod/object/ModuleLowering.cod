@@ -3513,13 +3513,32 @@ func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings
     where {const owner N, const owner B, const owner L, const owner EC, const owner F,
         const owner S, owner C, owner P, owner R} {
     val controller <- region_controller(state, owner_site);
-    if (controller == no_node()) {
+    val view <- incoming_storage_view(facts, owner_site);
+    if (view == no_node() && controller == no_node()) {
         emit(code, plan, allocate_words(), slot(at), words)
     } else {
         val bytes <- new_slot(plan);
+        val located <- syntax_first(nodes, state.syntax_used, at);
         emit(code, plan, word_constant(), bytes, words * 8:UInt64);
-        reserve_regional_extent(code, plan, state, slot(at), controller, bytes, 8:UInt64,
-            syntax_first(nodes, state.syntax_used, at))
+        if (view == no_node()) {
+            reserve_regional_extent(code, plan, state, slot(at), controller, bytes, 8:UInt64, located)
+        } else {
+            # Forwarded placement is limited to a fixed bits product.
+            val supplied <- descriptor_load(code, plan, view, 0:UInt64);
+            val lexical <- new_block(plan);
+            val regional <- new_block(plan);
+            val ready <- new_block(plan);
+            command(code, plan, branch_equal(), supplied, 0:UInt64, lexical, regional);
+            position(code, plan, state, regional);
+            reserve_regional_extent(code, plan, state, slot(at), supplied, bytes, 8:UInt64, located);
+            finish_block(code, plan, state, ready);
+            position(code, plan, state, lexical);
+            val allocation <- descriptor_load(code, plan, view, 1:UInt64);
+            command(code, plan, lexical_extent(), slot(at), bytes, allocation, 8:UInt64);
+            guard_word(code, plan, state, slot(at), true, out_of_memory_identity(), located);
+            finish_block(code, plan, state, ready);
+            position(code, plan, state, ready)
+        }
     };
     initialize_aggregate_fields(nodes, names, links, interfaces, facts, sites, code, plan, state,
         slot(at), no_node(), first, controller)

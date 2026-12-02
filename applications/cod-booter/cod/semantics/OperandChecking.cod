@@ -10887,8 +10887,11 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                             return unproved_owner()
                     } else {
                         if (owner_site >= at) return unproved_owner();
-                        if (region_holder_access(nodes, owner_site) != WritableRegionHolder)
-                            return readonly_owner_argument()
+                        if (region_holder_access(nodes, owner_site) != WritableRegionHolder) {
+                            if (owner_constraint_syntax(nodes, owner_site) != WritableOwnerConstraint)
+                                return readonly_owner_argument();
+                            require_owner(facts, owner_site, (ManagedAllocator:OwnerRequirement))
+                        }
                     };
                     facts[at].allocation_owner <- owner_site;
                     facts[at].allocation_before_initializers <- true
