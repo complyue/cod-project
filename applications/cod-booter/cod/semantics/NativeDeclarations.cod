@@ -111,7 +111,7 @@ using "./../graph/ModuleExportStorage.cod" {
     CallableUseProofs, checked_callable_context,
     ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, enum_type, sum_type, checked_aggregate_storage,
     array_length_family_interface, source_text_family_interface, text_writer_family_interface, ScopedRoutineContracts,
-    InterfacePayload { NoInterfacePayload, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedTextWriter }, constructor_type,
+    InterfacePayload { NoInterfacePayload, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedTextWriter }, constructor_type,
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate },
 };
 using "./DeclarationTypes.cod" { DeclaredType, describe_type, type_module, type_identity, interior_nul_in_c_string,
@@ -1748,6 +1748,8 @@ export data SuppliedView =
     CheckedReadonlyReader { completion:ArrayReadCompletion, numeric_fault:bool, } |
     CheckedLiteralCall {} |
     CheckedScalarFunctionCall {} |
+    CheckedNiladicProcedure {} |
+    ImportedNiladicProcedure {} |
     CheckedScalarPredicateCall {} |
     CheckedReadonlyCall { aggregate_loan:bool, } |
     CheckedWriterCall {} |
@@ -8740,6 +8742,10 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                                 _ -> false
                             }, source_loan_procedure, used, revision)):void;
                         if (count != no_node()) {
+                            if (case views[at] of { CheckedNiladicProcedure -> true; _ -> false }) {
+                                contracts[first:InterfaceRow].failure_identity <- no_node();
+                                (contracts[first:InterfaceRow].payload <- make CheckedNiladicProcedureSignature {}):void
+                            };
                             if (source_loan_procedure) {
                                 (contracts[first:InterfaceRow].payload <- make CheckedSourceLoanSignature {}):void
                             };

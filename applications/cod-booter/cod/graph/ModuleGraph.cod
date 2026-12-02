@@ -117,7 +117,7 @@ using "./../semantics/NameResolution.cod" {
     ModuleNameUse { LexicalName }, first_module_variadic_formal
 };
 using "./../semantics/NativeDeclarations.cod" { forwarded_array_reader, finish_array_reader_forward };
-using "./../semantics/SourceContracts.cod" { finish_text_predicates, finish_closed_source_functions, object_exit_exports, complete_object_scoped_exits, publish_object_call_exits, finish_text_writer_contracts };
+using "./../semantics/SourceContracts.cod" { finish_text_predicates, finish_closed_source_functions, object_exit_exports, complete_object_scoped_exits, publish_object_call_exits, finish_text_writer_contracts, finish_niladic_procedure };
 using "./../semantics/NativeDeclarations.cod" {
     ModulePublication, NativeDeclarationResult, prepare_module_calls, prepare_object_array_operands, check_module_interfaces,
     complete_named_array_operands,
@@ -1675,6 +1675,9 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
             } else {
                 finish_byte_function(views, at, sites[at].array_read_completion)
             }
+        };
+        if (!executable) {
+            finish_niladic_procedure(nodes, names, work, views, facts, demand, sites, plans, at, used, revision)
         };
         if (!executable && demand[at].body &&
             (case views[at] of { PreparedSourceLoanProcedure -> true; _ -> false })) {
