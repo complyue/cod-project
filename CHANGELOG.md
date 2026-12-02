@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-02 — Check direct case items, reference receivers and integer heads
+
+<a id="k-booter-direct-case-items-20261202"></a>
+**K-BOOTER-DIRECT-CASE-ITEMS-20261202.** [The combined readers](https://github.com/complyue/cod-project/commit/0f9074e47f4a4fb52da5ded9f94c305737d5df04) recognize ordinary expressions and declarations in a case body and report their placement, including after exhaustive arms. A misplaced item keeps the span through its first terminator. A further semicolon can prefix the next arm. Both readers recover through a malformed head between two misplaced items, and compilation preserves prior artifacts. Both booter generations link the explicit wildcard actions before, between and after tests. They call the observer once where the arm is reached and resume matching only on explicit fallthrough. The seed reads the same forms and links the final wildcard action. Seed translation of arm resumption remains open. [Direct case items](design/DomainLanguageDesign.md#case-body-items)
+
+<a id="k-booter-case-ref-and-integer-20261202"></a>
+**K-BOOTER-CASE-REF-AND-INTEGER-20261202.** An unannotated short or parenthesized `ref` receiver keeps the selected place, type, actual owner and access through its guard and arm. Linked tallies distinguish absent from zero and observe writes through the original selected slot. Readonly, type and owner rejections retain previous outputs. The seed and both booters link exact integer arms for `Int64`, `UInt8`, `UInt32` and `UInt64`, including signed minimum and unsigned maxima, ordinary guard order and exhaustive byte coverage. Invalid sign adjacency, width and range preserve prior outputs. The published `Int32` example and broader receiver modes remain separate. [Short case heads](design/DomainLanguageDesign.md#short-case-heads-and-arm-separators)
+
+Both compiler generations check the entire booter, emit byte-identical C providers and reproduce the same self-object (`a7843ed737d506094dcacb9041812bb8b25fcb25e4055b979e7456757feffb20`). The exact reserve-first constructor and native supplier observations still link. Dense declaration, provider and object peak RSS are 73,112, 73,676 and 96,364 KiB within the existing budgets. The Lexer and damaged-input prior-artifact checks pass.
+
 ## 2026-12-02 — Require an arm for every executable direct case item
 
 <a id="h-case-body-items-20261202"></a>
