@@ -102,7 +102,7 @@ using "./../semantics/NameResolution.cod" {
 };
 using "./../semantics/NativeDeclarations.cod" { SuppliedViews, object_native_width, has_object_native_call,
     SuppliedView { PreparedObjectNativeHere, BoundReferenceSymbol, ObjectTextInstallation,
-        ObjectHandleSymbolRead, AmbientHandleSymbolRead, BoundHandleSymbolInstallation } };
+        BoundHandleSymbolRead, AmbientHandleSymbolRead, BoundHandleSymbolInstallation } };
 using "./../semantics/NativeDeclarations.cod" SuppliedView { PreparedNativeLoanCall, PreparedNativeOperand, PreparedObjectAcquisition };
 using "./HereObjectPlan.cod" {
     HereObjectSites, HereObjectSite, HereOwnerCaptures, HereOwnerCapture, needs_here_outcomes, collect_here_objects,
@@ -6022,7 +6022,7 @@ func first_reference_operation(views:const SuppliedViews in V, facts:const Opera
     for (at in 0:UInt64 .. used) {
         if (case views[at] of {
             ObjectTextInstallation -> true;
-            ObjectHandleSymbolRead -> true;
+            BoundHandleSymbolRead -> true;
             AmbientHandleSymbolRead -> true;
             BoundHandleSymbolInstallation -> true;
             BoundReferenceSymbol -> is_current_reference(facts, at);
@@ -6058,7 +6058,7 @@ func stage_reference_sites(names:const NameBindings in B, views:const SuppliedVi
         input <- no_node();
         if (sites[at].event != skipped_operand()) {
             case views[at] of {
-                ObjectHandleSymbolRead { val origin <- symbol_module, val identity <- symbol_identity, } -> {
+                BoundHandleSymbolRead { val origin <- symbol_module, val identity <- symbol_identity, } -> {
                     references[at].module <- if (origin == 0:UInt64) { module } else { origin };
                     references[at].identity <- identity;
                     (references[at].operation <- make ReadHandleSymbol {}):void

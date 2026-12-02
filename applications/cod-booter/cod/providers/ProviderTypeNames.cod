@@ -32,8 +32,10 @@ export func find_provider_handle(rows:const ModuleInterfaces in G, used:UInt64, 
 
 export func first_prior_handle_with_role(rows:const ModuleInterfaces in G, first:UInt64, input:UInt64)
     -> UInt64 where {const owner G} {
+    val role <- rows[input:InterfaceRow].owner_role;
+    if (role == no_node()) return no_node();
     for (prior in first .. input) {
-        if (rows[prior:InterfaceRow].value_kind == c_handle_type() && rows[prior:InterfaceRow].owner_role == rows[input:InterfaceRow].owner_role) return prior;
+        if (rows[prior:InterfaceRow].value_kind == c_handle_type() && rows[prior:InterfaceRow].owner_role == role) return prior;
     };
     return no_node();
 }
