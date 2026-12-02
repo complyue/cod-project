@@ -1892,7 +1892,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             remaining <- if (native) { 0:UInt64 } else { maximum }; findings <- 0:UInt64; summary_findings <- 0:UInt64;
             outstanding <- false;
             resume_after <- no_node(); slot_bodies <- false; builder_append <- false; deferred_aggregates <- false;
-            text_slice <- false; text_bounds <- false; deferred_checks <- false; delayed_calls <- false
+            text_slice <- false; text_bounds <- false; deferred_checks <- false; delayed_calls <- false;
+            first_scope_suffix <- no_node()
         };
         val exception_checked <- false;
         try {
@@ -2582,7 +2583,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             passes_owner <- 0:UInt8; text_assertion <- 0:UInt8; enum_assertion_check <- false; integer_conversion <- NoIntegerCheck;
             predicate_assertion_check <- false; text_intrinsic <- 0:UInt8;
             omitted_result <- false; fixed_value_signature <- false; statement_operand <- false;
-            text_method <- no_node(); text_call <- false;
+            text_method <- no_node(); text_call <- false; scope_void_suffix <- false
         });
         ref owners = make CallOwners(parsed_tree.used, make OwnerEvidence {
             call_site <- no_node(); actual_owner <- no_node(); uses <- 0:UInt64;

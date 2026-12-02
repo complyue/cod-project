@@ -280,6 +280,7 @@ export data OperandFact {
     statement_operand:bool,
     text_method:UInt64,
     text_call:bool,
+    scope_void_suffix:bool,
 }
 export array OperandFacts[UInt64]:OperandFact;
 export data ScopedTextOutcome { out_of_memory:bool, invalid_slice:bool, numeric_fault:bool, bounds:bool, }
@@ -6289,6 +6290,17 @@ func merge_result(facts:OperandFacts in F, at:UInt64, kind:UInt8, identity:UInt6
     return 0:UInt8;
 }
 
+func join_scope_result(facts:OperandFacts in F, scope:UInt64, kind:UInt8, identity:UInt64, module:UInt64)
+    -> UInt8 where {owner F} {
+    val established <- facts[scope].kind;
+    if (widens_unsigned(kind, established)) return 0:UInt8;
+    if (widens_unsigned(established, kind)) {
+        set_result(facts, scope, kind);
+        return 0:UInt8
+    }
+    return merge_result(facts, scope, kind, identity, module)
+}
+
 func merge_arm_result(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64, arm:UInt64, discard:bool) -> UInt8
     where {const owner N, owner F} {
     val kind <- facts[arm].kind;
@@ -7141,9 +7153,16 @@ func check_catch_clause(nodes:const ExprNodes in N, facts:const OperandFacts in 
 }
 
 func check_scope_tail(facts:OperandFacts in F, scope:UInt64, tail:UInt64) -> UInt8 where {owner F} {
+    val kind <- sequence_result(facts, tail);
+    if (kind == void_result() && scalar_kind(facts[scope].kind)) {
+        # A here transfer can leave this scope before the syntactic tail.
+        # The sealed operand type is available before that path is checked.
+        facts[scope].scope_void_suffix <- true;
+        return 0:UInt8
+    }
     val identity <- if (tail == no_node()) { 0:UInt64 } else { (facts[tail].identity) };
     val module <- if (tail == no_node()) { 0:UInt64 } else { (facts[tail].identity_module) };
-    val diagnostic <- merge_result(facts, scope, sequence_result(facts, tail), identity, module);
+    val diagnostic <- join_scope_result(facts, scope, kind, identity, module);
     if (diagnostic == 0:UInt8 && facts[scope].kind == 0:UInt8) {
         if (facts[scope].case_resume != 0:UInt8) { set_result(facts, scope, never_result()); }
         else { only_void(facts, scope); };
@@ -7178,7 +7197,7 @@ func validate_return(nodes:const ExprNodes in N, names:const NameBindings in B, 
     if (is_scope_block(nodes, scope) && block_tail(nodes, revision, used, scope, tail)) {
         val identity <- if (value == no_node()) { 0:UInt64 } else { (facts[value].identity) };
         val module <- if (value == no_node()) { 0:UInt64 } else { (facts[value].identity_module) };
-        return merge_result(facts, scope, result_kind(nodes, facts, value, true), identity, module);
+        return join_scope_result(facts, scope, result_kind(nodes, facts, value, true), identity, module)
     } else {};
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     val form <- inspect_callable(nodes, revision, used, scope, callable);
@@ -10718,6 +10737,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].text_intrinsic <- 0:UInt8;
         facts[at].omitted_result <- false;
         facts[at].statement_operand <- false;
+        facts[at].scope_void_suffix <- false;
         facts[at].text_method <- no_node();
         facts[at].text_call <- false;
         owners[at].call_site <- no_node();

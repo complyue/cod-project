@@ -6,7 +6,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
         CaseFallthrough, CaseFailure
 };
 using "./../syntax/ParserStorage.cod" ExprPayload {
-    ArrayLength, IndexSelection, NameReference, IntegerLiteral, BooleanLiteral, ComparisonExpression,
+    ArrayLength, IndexSelection, NameReference, IntegerLiteral, TypedIntegerLiteral, BooleanLiteral, ComparisonExpression,
     ReturningCondition, Conditional, Disjunction, Conjunction, Parenthesized, FieldSelection, EmptyCall,
     CaseExpression, CaseArm, ConstructorCasePattern, ReferenceCasePattern, CaseValueReceiver, BlockSyntax, BlockItem, ReturnValue,
     Call, ArgumentItem, RangeHeader, RangeLoop, LocalBinding, ArithmeticExpression,
@@ -19,7 +19,7 @@ using "./../syntax/ParserStorage.cod" InvocationSyntax { OrdinaryInvocation, Eff
 using "./../syntax/ParserStorage.cod" DeferSyntax { NotADefer, DeferCall, DeferBody, DeferFallback };
 using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, ExceptionLocal };
 using "./../syntax/ParserStorage.cod" NameSyntax { OrdinaryName };
-using "./../syntax/ParserStorage.cod" CompletionSyntax { ReturnCompletion, BreakCompletion };
+using "./../syntax/ParserStorage.cod" CompletionSyntax { ReturnCompletion, BreakCompletion, ContinueCompletion };
 using "./DeclarationDemand.cod" { DeclarationDemands, needs_body_check };
 using "./ExceptionTypes.cod" ExceptionType;
 using "./ExceptionConstructionFacts.cod" {
@@ -27,6 +27,7 @@ using "./ExceptionConstructionFacts.cod" {
 };
 using "./NativeDeclarations.cod" SuppliedView {
     OrdinaryHereBody, OrdinaryHereWrapper, OrdinaryHereLabel, ImportedHereCall,
+    OrdinaryHereArgument, OrdinaryHereInvocation, HereFormalContract,
     PreparedNativeSourceHere, PreparedSynchronousLoanHere, SourceLoanProcedureCall
 };
 using "./NativeDeclarations.cod" SuppliedView { OrdinaryHereCall };
@@ -49,11 +50,11 @@ using "./../syntax/ParserStorage.cod" {
     inspect_protected, ProtectedSites, inspect_guard_clause, GuardClauseSites, inspect_handler, HandlerSites,
     first_sequence_entry, inspect_sequence_entry, SequenceEntry, inspect_case, inspect_case_arm, CaseSites, CaseArmSites,
     inspect_callable, CallableSites, inspect_scoped_procedure, ScopedProcedureSites,
-    find_signature_clause, inspect_signature, SignatureSites, module_tail, block_tail, is_scope_block, is_lexical_callable_definition,
+    find_signature_clause, inspect_signature, signature_formals, SignatureSites, module_tail, block_tail, is_scope_block, is_lexical_callable_definition,
     inspect_conditional, ConditionalSites, inspect_defer, DeferSites, inspect_binary, BinarySites,
     IndexSites, inspect_index_selection,
     inspect_local_binding, LocalBindingSites, inspect_invocation, DirectCallSites, inspect_field_selection, FieldSelectionSites,
-    published_syntax_id, completion_syntax, completion_operand, name_syntax, ungrouped,
+    published_syntax_id, completion_syntax, completion_operand, name_syntax, ungrouped, boolean_literal,
 };
 using "./../syntax/ParserStorage.cod" GuardClauseSyntax { HandlerClause, CleanupClause };
 using "./../syntax/ParserStorage.cod" SequenceSyntax {
@@ -67,6 +68,7 @@ using "./../syntax/ParserStorage.cod" {
     RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction
 };
 using "./../syntax/ParserStorage.cod" LogicalSyntax { LogicalNot, LogicalAnd, LogicalOr, InvalidLogical };
+using "./../syntax/ParserStorage.cod" BooleanSyntax { LiteralTrue, LiteralFalse };
 using "./../syntax/ParserStorage.cod" RhsEvaluation { ConditionalRhs, SkipsRhs, TakesRhs };
 using "./../syntax/ParserStorage.cod" ConstructionSyntax {
     StorageReservation, PositionalConstruction, BracedConstruction
@@ -180,6 +182,7 @@ export data CompletionRecovery {
     text_bounds:bool,
     deferred_checks:bool,
     delayed_calls:bool,
+    first_scope_suffix:UInt64,
 }
 
 export func recovery_body_available(recovery:const CompletionRecoverySites in R, at:UInt64) -> bool
@@ -445,6 +448,8 @@ export func unsupported_case_transfer() -> UInt8 { return 18:UInt8; }
 func unproved_byte_completion() -> UInt8 { return 20:UInt8; }
 func unproved_numeric_fault_route() -> UInt8 { return 21:UInt8; }
 func bottom_may_complete() -> UInt8 { return 22:UInt8 }
+func missing_scope_value() -> UInt8 { return 23:UInt8 }
+func unproved_scope_suffix() -> UInt8 { return 24:UInt8 }
 
 func initialize_site(sites:CompletionSites in X, at:UInt64) -> void where {owner X} {
     sites[at].event <- 0:UInt8;
@@ -2048,6 +2053,274 @@ export func invocation_reached(nodes:const ExprNodes in N, sites:const Completio
     return sites[at].event != skipped_operand() && operands_can_complete(nodes, sites, at, used, revision, (DynamicRange:LiteralRange))
 }
 
+enum ScopePath:UInt8 { NoScopePath, NormalScopePath, OpenScopePath, }
+
+data ScopeRoute {
+    scope:UInt64,
+    group:bool,
+    formal:UInt64,
+    feedback:ScopePath,
+}
+
+func join_scope_paths(left:ScopePath, right:ScopePath) -> ScopePath {
+    if (left == NormalScopePath:ScopePath || right == NormalScopePath:ScopePath) return NormalScopePath:ScopePath;
+    if (left == OpenScopePath:ScopePath || right == OpenScopePath:ScopePath) return OpenScopePath:ScopePath;
+    return NoScopePath:ScopePath
+}
+
+# A nested callback in operand preparation can return from the receiver
+# before it reaches the handoff under examination.
+func scope_scalar_preparation(nodes:const ExprNodes in N, at:UInt64, used:UInt64, revision:UInt64)
+    -> bool where {const owner N} {
+    if (at == no_node()) return true;
+    if (case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            NameReference -> true;
+            IntegerLiteral -> true;
+            TypedIntegerLiteral -> true;
+            BooleanLiteral -> true;
+            _ -> false
+        };
+        _ -> false
+    }) return true;
+    ref child = make UInt64 { no_node() };
+    if (direct_operand(nodes, revision, used, at, true, child))
+        return scope_scalar_preparation(nodes, child, used, revision);
+    ref binary = make BinarySites {
+        left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0:UInt64;
+        arithmetic <- Addition; relation <- Equal
+    };
+    val shape <- inspect_binary(nodes, revision, used, at, binary);
+    return (shape == ArithmeticBinary || shape == ComparisonBinary) &&
+        scope_scalar_preparation(nodes, binary.left_operand, used, revision) &&
+        scope_scalar_preparation(nodes, binary.right_operand, used, revision)
+}
+
+func scope_call_preparation(nodes:const ExprNodes in N, at:UInt64, used:UInt64, revision:UInt64)
+    -> bool where {const owner N} {
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    if (inspect_invocation(nodes, revision, used, at, call) != OrdinaryInvocation) return false;
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    val next <- call.arguments;
+    for (unused in 0:UInt64 .. used) {
+        if (next == no_node()) return true;
+        if (inspect_sequence_entry(nodes, revision, used, next, entry) != ArgumentSequence ||
+            !scope_scalar_preparation(nodes, entry.item, used, revision)) return false;
+        (next <- entry.previous):void
+    };
+    return false
+}
+
+# Read the completed operations on the one demanded route. A return in
+# the receiver can finish its call. A return in the group leaves the
+# supplying scope and cannot resume that call.
+func scope_item_path(nodes:const ExprNodes in N, names:const NameBindings in B, facts:const OperandFacts in F,
+    sites:const CompletionSites in X, views:const SuppliedViews in V, route:const ScopeRoute in A,
+    at:UInt64, after:ScopePath, used:UInt64, revision:UInt64) -> ScopePath
+    where {const owner N, const owner B, const owner F, const owner X, const owner V, const owner A} {
+    if (at == no_node()) return after;
+    if (sites[at].event == skipped_operand()) return NoScopePath:ScopePath;
+    val transfer <- completion_syntax(nodes, at);
+    ref value = make UInt64 { no_node() };
+    if (transfer == ReturnCompletion) {
+        if (sites[at].event != callable_return()) return NoScopePath:ScopePath;
+        if (sites[at].destination != route.scope) return OpenScopePath:ScopePath;
+        if (completion_operand(nodes, revision, used, at, value) &&
+            !scope_scalar_preparation(nodes, value, used, revision)) return OpenScopePath:ScopePath;
+        return if (route.formal == no_node()) { NoScopePath:ScopePath } else { NormalScopePath:ScopePath }
+    };
+    if (transfer == ContinueCompletion || transfer == BreakCompletion) {
+        if (completion_operand(nodes, revision, used, at, value) && !can_continue(sites, value)) return NoScopePath:ScopePath;
+        if (!scope_scalar_preparation(nodes, value, used, revision)) return OpenScopePath:ScopePath;
+        if (route.group && transfer == ContinueCompletion) return NormalScopePath:ScopePath;
+        # A break belongs to the launch, rather than to the next receiver operation.
+        return OpenScopePath:ScopePath
+    };
+    ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node() };
+    if (inspect_conditional(nodes, revision, used, at, branch)) {
+        if (!can_continue(sites, branch.test)) return NoScopePath:ScopePath;
+        if (!scope_scalar_preparation(nodes, branch.test, used, revision)) return OpenScopePath:ScopePath;
+        val truth <- boolean_literal(nodes, used, ungrouped(nodes, revision, used, branch.test));
+        val yes <- if (truth == LiteralFalse) { NoScopePath:ScopePath } else {
+            scope_item_path(nodes, names, facts, sites, views, route, branch.consequent, after, used, revision)
+        };
+        val no <- if (truth == LiteralTrue) { NoScopePath:ScopePath } else {
+            scope_item_path(nodes, names, facts, sites, views, route, branch.alternative, after, used, revision)
+        };
+        return join_scope_paths(yes, no)
+    };
+    ref tail = make UInt64 { no_node() };
+    if (block_tail(nodes, revision, used, at, tail)) {
+        if (is_scope_block(nodes, at)) return OpenScopePath:ScopePath;
+        ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+        val next <- tail;
+        val path <- after;
+        for (unused in 0:UInt64 .. used) {
+            if (next == no_node()) return path;
+            if (inspect_sequence_entry(nodes, revision, used, next, entry) != BlockSequence) return OpenScopePath:ScopePath;
+            path <- scope_item_path(nodes, names, facts, sites, views, route, entry.item, path, used, revision);
+            (next <- entry.previous):void
+        };
+        return OpenScopePath:ScopePath
+    };
+    if (at < intrinsic (len)(views)) {
+        case views[at] of {
+            OrdinaryHereInvocation { val formal <-, } -> {
+                if (formal != route.formal || sites[at].registration != no_node() ||
+                    !scope_call_preparation(nodes, at, used, revision)) return OpenScopePath:ScopePath;
+                if (!invocation_reached(nodes, sites, at, used, revision) || route.feedback == NoScopePath:ScopePath)
+                    return NoScopePath:ScopePath;
+                return if (route.feedback == NormalScopePath:ScopePath) { after } else { OpenScopePath:ScopePath }
+            };
+            OrdinaryHereCall -> { return OpenScopePath:ScopePath };
+            OrdinaryHereWrapper -> { return OpenScopePath:ScopePath };
+            _ -> {}
+        }
+    };
+    ref protected = make ProtectedSites { body <- no_node(); clauses <- no_node(); discarded <- false };
+    ref loop = make RangeSites { header <- no_node(); body <- no_node(); empty <- no_node() };
+    ref choice = make CaseSites { subject <- no_node(); items <- no_node() };
+    if (inspect_protected(nodes, revision, used, at, protected) ||
+        inspect_range_loop(nodes, revision, used, at, loop) || inspect_case(nodes, revision, used, at, choice))
+        return OpenScopePath:ScopePath;
+    if (!can_continue(sites, at)) return NoScopePath:ScopePath;
+    ref action = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
+    val deferred <- inspect_defer(nodes, revision, used, at, action);
+    if (deferred == NotADefer) {
+        if (scope_scalar_preparation(nodes, at, used, revision)) return after;
+        ref binding = make LocalBindingSites {
+            binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
+        };
+        if (inspect_local_binding(nodes, revision, used, at, binding) &&
+            scope_scalar_preparation(nodes, binding.initializer, used, revision)) return after;
+        if (!scope_call_preparation(nodes, at, used, revision) ||
+            (facts[at].call_definition >= used && after != NoScopePath:ScopePath)) return OpenScopePath:ScopePath;
+        return after
+    };
+    if (deferred != DeferCall) return OpenScopePath:ScopePath;
+    if (!scope_call_preparation(nodes, action.invocation, used, revision)) return OpenScopePath:ScopePath;
+    if (route.group) return after;
+    if (after == NoScopePath:ScopePath) return after;
+    # The fixed call cannot create a successful result or overwrite a
+    # protected return. A drain that cannot finish can still cancel a path.
+    val callee <- facts[action.invocation].call_definition;
+    if (callee >= used || names[callee].object_body_deferred || sites[callee].last_defer != no_node())
+        return OpenScopePath:ScopePath;
+    val body <- completion_body(nodes, callee, revision, used);
+    if (body == no_node()) return OpenScopePath:ScopePath;
+    if (!can_continue(sites, body) && sites[callee].local_return == 0:UInt8) return NoScopePath:ScopePath;
+    return after
+}
+
+func scope_here_actual(views:const SuppliedViews in V, links:const NameWork in L,
+    first:UInt64, formal:UInt64, used:UInt64) -> UInt64 where {const owner V, const owner L} {
+    val argument <- first;
+    for (unused in 0:UInt64 .. used) {
+        if (argument == no_node()) return no_node();
+        case views[argument] of {
+            OrdinaryHereArgument { val parameter <- formal, val operand <-, } -> {
+                if (parameter == formal) return operand;
+            };
+            _ -> {}
+        };
+        (argument <- links[argument].next):void
+    };
+    return no_node()
+}
+
+func scope_here_path(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    facts:const OperandFacts in F, sites:const CompletionSites in X, views:const SuppliedViews in V,
+    scope:UInt64, call:UInt64, supplied:UInt64, used:UInt64, revision:UInt64) -> ScopePath
+    where {const owner N, const owner B, const owner L, const owner F, const owner X, const owner V} {
+    if (!invocation_reached(nodes, sites, call, used, revision)) return NoScopePath:ScopePath;
+    if (sites[call].registration != no_node() || sites[call].delayed_action != no_node() ||
+        names[call].scope != scope) return OpenScopePath:ScopePath;
+    val definition <- case views[call] of {
+        OrdinaryHereCall { val definition <-, } -> definition;
+        _ -> no_node()
+    };
+    if (definition >= used || names[definition].object_body_deferred ||
+        sites[definition].event == skipped_operand()) return OpenScopePath:ScopePath;
+    ref receiver = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    ref first = make UInt64 { no_node() };
+    if (inspect_callable(nodes, revision, used, definition, receiver) != ModuleCallable ||
+        receiver.body == no_node() ||
+        !signature_formals(nodes, revision, used, receiver.signature, first) || first >= intrinsic (len)(views))
+        return OpenScopePath:ScopePath;
+    val formal <- first;
+    if (!(case views[formal] of { HereFormalContract -> true; _ -> false })) return OpenScopePath:ScopePath;
+    val next <- links[formal].next;
+    if (next < intrinsic (len)(views) && (case views[next] of { HereFormalContract -> true; _ -> false }))
+        return OpenScopePath:ScopePath;
+    val actual <- supplied;
+    if (actual == no_node()) {
+        ref launch = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+        if (inspect_invocation(nodes, revision, used, call, launch) != OrdinaryInvocation ||
+            !first_sequence_entry(nodes, revision, used, launch.arguments, ArgumentSequence, first))
+            return OpenScopePath:ScopePath;
+        (actual <- scope_here_actual(views, links, first, formal, used)):void
+    };
+    ref group = make HereSites {
+        call <- no_node(); supplied <- no_node(); receivers <- no_node(); body <- no_node(); full_scope <- false
+    };
+    if (actual >= intrinsic (len)(views) ||
+        !(case views[actual] of { OrdinaryHereBody { val opening <- call, } -> opening == call; _ -> false }) ||
+        !inspect_here_actual(nodes, revision, used, actual, group) || group.full_scope ||
+        names[group.body].scope != scope) return OpenScopePath:ScopePath;
+    ref group_route = make ScopeRoute {
+        scope <- scope; group <- true; formal <- no_node(); feedback <- NoScopePath:ScopePath
+    };
+    val feedback <- scope_item_path(nodes, names, facts, sites, views, group_route, group.body,
+        NormalScopePath:ScopePath, used, revision);
+    ref receiver_route = make ScopeRoute {
+        scope <- definition; group <- false; formal <- formal; feedback <- feedback
+    };
+    return scope_item_path(nodes, names, facts, sites, views, receiver_route, receiver.body,
+        NormalScopePath:ScopePath, used, revision)
+}
+
+func scope_suffix_path(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    facts:const OperandFacts in F, sites:const CompletionSites in X, views:const SuppliedViews in V,
+    scope:UInt64, used:UInt64, revision:UInt64) -> ScopePath
+    where {const owner N, const owner B, const owner L, const owner F, const owner X, const owner V} {
+    ref tail = make UInt64 { no_node() };
+    if (!block_tail(nodes, revision, used, scope, tail)) return OpenScopePath:ScopePath;
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref attached = make HereSites {
+        call <- no_node(); supplied <- no_node(); receivers <- no_node(); body <- no_node(); full_scope <- false
+    };
+    ref route = make ScopeRoute { scope <- scope; group <- false; formal <- no_node(); feedback <- NoScopePath:ScopePath };
+    val next <- tail;
+    val path <- NormalScopePath:ScopePath;
+    val at <- no_node();
+    val call <- no_node();
+    val supplied <- no_node();
+    val outcome <- OpenScopePath:ScopePath;
+    for (unused in 0:UInt64 .. used) {
+        if (next == no_node()) return path;
+        if (inspect_sequence_entry(nodes, revision, used, next, entry) != BlockSequence) return OpenScopePath:ScopePath;
+        at <- entry.item;
+        call <- no_node();
+        supplied <- no_node();
+        if (at < intrinsic (len)(views) && (case views[at] of { OrdinaryHereWrapper -> true; _ -> false })) {
+            if (inspect_here_invocation(nodes, revision, used, at, attached) != HereReady) return OpenScopePath:ScopePath;
+            call <- attached.call;
+            (supplied <- attached.supplied):void
+        } else { if (at < intrinsic (len)(views) && (case views[at] of { OrdinaryHereCall -> true; _ -> false })) {
+            (call <- at):void
+        } };
+        if (call == no_node()) {
+            (path <- scope_item_path(nodes, names, facts, sites, views, route, at, path, used, revision)):void
+        } else {
+            outcome <- scope_here_path(nodes, names, links, facts, sites, views,
+                scope, call, supplied, used, revision);
+            if (outcome != NormalScopePath:ScopePath) { (path <- outcome):void }
+        };
+        (next <- entry.previous):void
+    };
+    return OpenScopePath:ScopePath
+}
+
 # Selector lookup precedes operand preparation. A failing actual prevents
 # entry without supplying a missing handler lookup.
 export func first_unresolved_source_handler(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -2791,6 +3064,10 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
                 if (at < intrinsic (len)(demand) && demand[at].slot_body) { (slot_bodies <- true):void };
                 report.diagnostic <- check_event(
                     nodes, names, links, facts, views, demand, constructions, sites, at, tree.used, tree.revision, text);
+                if (report.diagnostic == 0:UInt8 && facts[at].scope_void_suffix &&
+                    state.first_scope_suffix == no_node()) {
+                    (state.first_scope_suffix <- at):void
+                };
                 if (report.diagnostic == 0:UInt8) {
                     bottom <- bottom_body(nodes, facts, at, tree.revision, tree.used);
                     if (bottom != no_node() && can_continue(sites, bottom) &&
@@ -2854,6 +3131,34 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
             recovery_body_available(recovery, at) && invocation_reached(nodes, sites, at, tree.used, tree.revision)) {
             (delayed_calls <- true):void
         }
+    };
+    # A scope can call a receiver written later in the module. Consume the
+    # complete event rows before resolving any attachment-dependent suffix.
+    if (state.first_scope_suffix != no_node()) {
+        for (at in state.first_scope_suffix .. tree.used) {
+            if (facts[at].scope_void_suffix && recovery_body_available(recovery, at)) {
+                if (recovering && state.remaining == 0:UInt64) {
+                    state.outstanding <- true;
+                    return true
+                };
+                report.diagnostic <- case scope_suffix_path(nodes, names, links, facts, sites, views,
+                    at, tree.used, tree.revision) of {
+                    NoScopePath -> 0:UInt8;
+                    NormalScopePath -> missing_scope_value();
+                    OpenScopePath -> unproved_scope_suffix()
+                };
+                if (recovering && report.diagnostic == unproved_scope_suffix()) {
+                    state.outstanding <- true;
+                    (report.diagnostic <- 0:UInt8):void
+                };
+                if (report.diagnostic != 0:UInt8) {
+                    report.node <- at;
+                    if (!recovering) return false;
+                    retain_completion_rejection(nodes, recovery, state, at, report.diagnostic, tree.used, tree.revision)
+                }
+            }
+        };
+        (state.first_scope_suffix <- no_node()):void
     };
     if (intrinsic (len)(prefixes) != 0:UInt64) {
         if (!resuming_drain_findings &&
