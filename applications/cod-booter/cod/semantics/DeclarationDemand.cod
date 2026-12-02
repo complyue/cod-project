@@ -12,7 +12,7 @@ using "./../syntax/ParserStorage.cod" {
 };
 using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CEntry };
 using "./../syntax/ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause, ValueResultClause };
-using "./../syntax/ParserStorage.cod" { case_pattern, CasePatternSyntax { ReferenceCaseTarget } };
+using "./../syntax/ParserStorage.cod" { case_pattern, CasePatternSyntax { ReferenceCaseTarget, IntegerCaseTarget } };
 using "./NameResolution.cod" {
     NameBindings, NameWork, enclosing_callable, callable_binding, function_value_reference, local_binding, formal_binding, record_type,
     builtin_bool, builtin_u8, numeric_brand_type,
@@ -555,6 +555,7 @@ export func discover_declaration_demand(
     val transfer <- InvalidAssignment;
     val aggregate_operation <- false;
     val needs_receipt <- false;
+    val pattern <- ReferenceCaseTarget;
     ref mixed_aggregate = make bool { false };
     for (site in 0:UInt64 .. used) {
         scope <- enclosing_callable(nodes, names, names[site].scope);
@@ -732,11 +733,12 @@ export func discover_declaration_demand(
                     ImportedFreshSumInvocation -> true;
                     _ -> false
                 });
+            pattern <- case_pattern(nodes, used, site);
             if (links[site].case_schema_prepared || aggregate_operation || selects_caught_field(fields, site) || checked_call ||
                 links[site].contextual_integer || uses_scalar_brand(names, selected, links, site) ||
                 native_loan_requires_body(views, site) || read_acquisition_failure(views, site, failure) ||
                 inspect_named_throw(nodes, revision, used, site, construction) ||
-                case_pattern(nodes, used, site) == ReferenceCaseTarget ||
+                pattern == ReferenceCaseTarget || pattern == IntegerCaseTarget ||
                 predicate_operand(nodes, revision, used, site) != no_node() ||
                 (inspect_local_binding(nodes, revision, used, site, local) && local.declaration_const &&
                     (local.mode == ValueLocal || local.mode == ReferenceLocal)) ||

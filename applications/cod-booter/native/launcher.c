@@ -248,8 +248,6 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: grouped fixed references are outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 148)
         fputs(": error: a fixed reference cannot be rebound\n", stderr);
-    else if (diagnostic->stage == 3 && diagnostic->code == 144)
-        fputs(": error: this signed integer operand requires an enum assertion\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 145)
         fputs(": error: a negative enum code requires an unsuffixed signed 64-bit operand\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 47)
@@ -404,7 +402,7 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
     else if (diagnostic->stage == 4 && diagnostic->code == 21)
         fputs(": error: const owner cannot supply allocation access to the callee\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 23)
-        fputs(": error: native case requires a Boolean, enum, or null subject in this compiler profile\n", stderr);
+        fputs(": error: case subject type is outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 24)
         fputs(": error: native case pattern is outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 25)
