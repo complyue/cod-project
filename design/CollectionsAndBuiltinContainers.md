@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 37 · 2026-12-02 · Source design draft
+Design revision 38 · 2026-12-02 · Source design draft
 
 ## Design authority
+
+R38 confirms [optional item modes and snapshot eligibility](#optional-items-and-independent-snapshots), P-823. It supersedes the r22 value-only restriction for `Maybe`. The existing value member, deque and map item storage, owner/access rules and P-814’s first-edition scope are **continued**. [User decision](../CHANGELOG.md#h-family-storage-and-bounds-20261202)
 
 R37 specifies the [readonly builtin array size](#builtin-array-size), P-819. One-dimensional indexing, ordinary `len` dispatch and library control over dimensions continue. [User decision](../CHANGELOG.md#h-array-size-operator-default-20261202)
 
@@ -85,7 +87,7 @@ At r7 [D-30-ARRAY-POLICY](DesignAuthorityRegistry.md#d-30-array-policy) assigns 
 
 [PR #117](https://github.com/complyue/cod-project/pull/117) owns the complete first-edition design for CoD’s container interfaces and bundled collections. The catalog, insertion-ordered map and set, and the CPython comparison are individual parts of that deliverable. A complete design connects each proposed public operation to a caller and a provider, describes its element and index types, owner and access, order, failure and observable behavior, and records a reason for each candidate left out of the edition. The [workload inventory](#workloads-for-the-collection-design) identifies the coverage to review.
 
-The next discussion with the project user concerns [type family design](DomainLanguageDesign.md#type-family-specializations). Resume work on the full collection interfaces and providers after those choices are settled. The collection-specific API proposals below remain drafts during that discussion.
+The [type family decisions](DomainLanguageDesign.md#stored-element-modes-and-shared-type-bounds) establish the basis for the first-edition review. The remaining work is to settle the interfaces and bundled providers against their callers.
 
 ## Collection vocabulary
 
@@ -171,9 +173,28 @@ ref queue = make deque[UInt64]() in r
 
 Omitting `in r` selects the ordinary lexical destination. The ctor establishes the empty endpoints and bookkeeping in the supplied destination. A caller-written `make deque[UInt64] { ... }` requests make by init and is rejected by the public deque contract. The library can declare its ctor as `func deque() -> ref deque[T] in R where {T, owner R}`. The construction head determines `T` even with zero explicit arguments. The result annotation identifies the supplied destination. Popping the newly constructed deque yields null.
 
+### Optional items and independent snapshots
+
+The bundled [`Maybe` family](DomainLanguageDesign.md#positional-and-labeled-sum-payloads) has one pair of alternatives for all three element modes. In a telemetry patch, omitting the selection preserves the previously reported exemplar. Supplying a null explicitly clears it. Supplying a live exemplar selects that target. Here `replacement` already belongs to the writable owner `report`.
+
+```cod
+ref keep:Maybe[ptr Exemplar] in report = make Nothing in report
+ref clear:Maybe[ptr Exemplar] in report = make Just in report { null in report }
+ref change:Maybe[ptr Exemplar] in report = make Just in report { replacement }
+```
+
+`clear isa Just` and `change isa Just` both succeed. The active tag on `keep` is `Nothing`. A `Just` with a required-reference item must select a present target. For an exporter whose `Exemplar` contains only finite bits, a snapshot of its trace key at 901 remains 901 after the live exemplar changes to 902. A readonly loan of that exemplar sees 902.
+
+```cod
+data Span { trace_key:UInt64, ptr parent:Span, }
+ref empty:Maybe[val Span] in report = make Nothing in report
+```
+
+This placed empty member is valid. An independent `-> val Maybe[val Span]` result fails the bits requirement even for `return make Nothing`, since the other alternative contains a reference-bearing `Span`. The same [whole-sum transfer rule](ConstructionAndAcquisition.md#sum-instances-and-independent-bits) applies to reference-mode and nullable-mode members.
+
 ### Container pointer results
 
-An ordinary type parameter takes a type argument. Each field, parameter or result declaration determines how it uses that type. For example, a private link can store an item of type `T` by value and declare its next link as a `ptr`. The generic deque and map store value items. The [optional container `Maybe[T]`](DomainLanguageDesign.md#positional-and-labeled-sum-payloads) uses the same rule for the item in `Just`. Its `Nothing` alternative holds zero items. These type-only declarations reject a binding mode such as `ref Node` or `ptr Node` as their argument. A family can expressly [declare the modes of an element parameter](DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head). Using a type argument grants only the [construction and transfer operations](ConstructionAndAcquisition.md#storage-eligibility-and-payload-transfer) available for that type. A finite-bits sum such as the booter’s `PackageResolution` transfers its tag and active payload.
+The generic deque and map store value items. Their ordinary type-only parameters take types, and each field declaration chooses its storage mode. A family can expressly [declare the modes of an element parameter](DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head). Using a type argument grants only the [construction and transfer operations](ConstructionAndAcquisition.md#storage-eligibility-and-payload-transfer) available for that type. A finite-bits sum such as the booter’s `PackageResolution` transfers its tag and active payload.
 
 Deque pop and map lookup return a nullable pointer to **item storage**. Empty or missing gives null. On success the caller receives the item slot with its actual owner and permitted access and may match the result once in a [case](DomainLanguageDesign.md#case-expressions-and-branch-local-variables).
 

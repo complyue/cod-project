@@ -1,12 +1,14 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 253
+Discussion revision: 254
 
 Recorded: 2026-12-02
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+R254 specifies [stored element modes, bits constraints and shared type bounds](#stored-element-modes-and-shared-type-bounds) under D-07-CONTAINER-HEADS, P-820–P-822. The r253 member identity, owner, shared-method coverage and ordinary call rules are **continued**. D-30r38 extends the bundled optional sum to all three modes. [User decision and acceptance](../CHANGELOG.md#h-family-storage-and-bounds-20261202)
 
 R253 applies the existing [field accessor syntax](#receivers-in-field-accessors-and-member-methods) to library-defined array properties alongside [builtin array size](CollectionsAndBuiltinContainers.md#builtin-array-size), P-819. The field/member distinction and receiver access rules continue. [User decision](../CHANGELOG.md#h-array-size-operator-default-20261202)
 
@@ -559,6 +561,41 @@ The resolved signature determines coverage. In the measurement example, a method
 
 Both spellings can use the same bound method pattern. With automatic coverage its mode set comes from the selected family parameter. A written restriction supplies the additional filter. For each actual input the concrete member already determines its mode. Record the family-head dependency so a change to the admitted modes refreshes the affected signature and its checks. This requires no mode search in method bodies, runtime test of a collection element, or source pass restart. The bootstrapping work common to both spellings includes carrying mode in the canonical application and method substitution wherever it distinguishes members. The current seed matches the family and its ordered arguments, and the booter’s admitted generic call profile obtains its substitution from a prepared concrete receiver. [Seed member matching](https://github.com/complyue/cod-project/blob/107b2dce0d6ebc60fbdc3cf0a2e51a43a90d1a35/cod/lang_declarations.hh#L2203-L2228) · [Booter receiver matching](https://github.com/complyue/cod-project/blob/107b2dce0d6ebc60fbdc3cf0a2e51a43a90d1a35/applications/cod-booter/src/OperandChecking.cod#L8036-L8062) · [Booter method instance lookup](https://github.com/complyue/cod-project/blob/107b2dce0d6ebc60fbdc3cf0a2e51a43a90d1a35/applications/cod-booter/src/OperandChecking.cod#L8333-L8349)
 
+#### Stored element modes and shared type bounds
+
+An element-mode parameter carries the mode and underlying type into an array element, a product field or a sum payload. The defining family chooses the admitted modes. In the following three declarations, a concrete argument `ref Reading` makes the array element, the `item` field and the `Just` payload each select a present `Reading` in the containing owner. An argument `ptr Reading` permits a null selection. A concrete `Reading` argument uses inline value storage.
+
+```cod
+array Samples[(val | ref | ptr) E][UInt64]:E
+data TaggedSample[(val | ref | ptr) E] { tag:UInt64, item:E, }
+data Maybe[(val | ref | ptr) E]
+  = Nothing {}
+  | Just { E }
+```
+
+`bits` constrains an underlying type wherever a parameter is bound. For example, `[bits T]` in a family declaration requires each actual type to support independent bits transfer. In a method, `where {bits T}` imposes that requirement on the method’s own type parameter. A type application supplies the actual type and any declared storage mode. Writing `Maybe[bits T]` at a use site is invalid.
+
+```cod
+func first_snapshot(field:const ReportField[ref T] in O) -> val Maybe[val T]
+    where {bits T, const owner O}
+```
+
+The fixed `ref T` input binds the underlying type of the selected item. The result stores an independent snapshot. A live inspection can instead return `ptr const T in O` from that same field, including when `T` contains a reference. The result loan keeps its actual owner and access. [Bits classification](ConstructionAndAcquisition.md#bits-classification-and-representation-obligations)
+
+An abstract family can expose a logical item type through explicit nominal conformance. Here a telemetry pipeline relates two independently selected types through a shared sample type.
+
+```cod
+type Container[T]
+type SampleSource[T] <: Container[T]
+type SampleSink[T] <: Container[T]
+
+proc forward_one(src:const C in S, dst:D in R, row:UInt64) -> void
+    where {bits T, C <: SampleSource[T], D <: SampleSink[T],
+           const owner S, owner R}
+```
+
+Matching the written inputs and visible conformances must establish one common canonical `T`. For `C <: Container[T], D <: Container[T]` the same rule applies. Two paths to the same type count once. If a source offers both `LatencyNs` and `ByteCount` and the sink accepts only `LatencyNs`, the shared type is `LatencyNs`. Different nominal brands stay distinct even with the same backing. Zero common types makes the signature inapplicable. Two remaining distinct common types leave its substitution ambiguous. Each call in the body still resolves on its own written operands. In particular, a sink expecting `LatencyNs` cannot select between two reads of `src` that differ only in result. These are ordinary bounds on type family members. A general type-level equality expression remains a separate design question.
+
 #### Typed enums
 
 A [typed enum](TypedEnums.md#declaration-and-value-identity) declares a closed nominal bits type with named members. Two member names can denote one value for source compatibility. Select members using the type selector and match them in parenthesized case heads. An enum member requires no allocation or constructor call.
@@ -596,7 +633,9 @@ Within the type’s merged constructor family, check for user-declared initializ
 Each sum alternative declares its own payload form. Types listed in braces declare positional fields in public order. Labeled fields have their established names and modes. The two forms can occur in different alternatives of the same sum. A use must follow the selected alternative's form.
 
 ```cod
-data Maybe[T] = Nothing {} | Just { T }
+data Maybe[(val | ref | ptr) E]
+  = Nothing {}
+  | Just { E }
 data Limits = Both { Int64, Int64 } | Bounds { low:Int64, high:Int64 }
 
 ref n:Maybe[Int64] in r = make Nothing in r
@@ -605,7 +644,7 @@ ref pair:Limits in r = make Both in r { 3, 9 }
 ref bounds:Limits in r = make Bounds in r { high <- 9; low <- 3 }
 ```
 
-`Maybe[T]` is a value-item container. Its positional `Just { T }` stores one `T` by value. `Nothing {}` stores no item. For example, construct a `Just` from an `Int64` cell holding 7, then write 13 to the source cell. Receiving `Just { val x }` yields 7. `Maybe[ref Node]` and `Maybe[ptr Node]` are invalid type applications. Borrowing a `Maybe[T]` object or an addressable field follows the ordinary owner and access rules. Instantiation supplies no new way to transfer a reference-bearing ADT. [Value-item contract](CollectionsAndBuiltinContainers.md#container-pointer-results)
+The selected member determines the stored item mode. For `Maybe[Int64]`, initialize `Just` from a cell holding 7, then write 13 to the source cell. Receiving `Just { val x }` yields 7. For `Maybe[ref Node]`, `Just` retains its selected same-owner target. For `Maybe[ptr Node]`, `Just` can hold a null of that owner, and the active tag still matches `Just`. Borrowing the optional object or its payload follows ordinary owner and access rules. [Optional results and telemetry patch](CollectionsAndBuiltinContainers.md#optional-items-and-independent-snapshots)
 
 For direct positional construction supply one operand per field, in declaration order. Evaluate each reached operand once from left to right. A singleton needs no trailing comma. Labeled initialization retains its field writes, ordinary initializer blocks and readiness rules. The declaration determines how to interpret a single expression in braces. Positional and labeled braces both request [make by init](ConstructionAndAcquisition.md#make-by-ctor-and-make-by-init), which requires zero visible ctor overloads for the selected alternative in the current method world. Parentheses request make by ctor and invoke the selected method. A user-defined initializer may validate or transform its input before it publishes the alternative.
 

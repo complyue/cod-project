@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-02 — Stored element modes, optional items and shared type bounds
+
+<a id="h-family-storage-and-bounds-20261202"></a>
+**H-FAMILY-STORAGE-AND-BOUNDS-20261202.** In the [telemetry design discussion](codex://threads/01a23686-408e-7a32-8ccd-6cf81f49e87b), the project user confirmed forwarding through arrays, products and field-bearing sums, and specified “`bits` 应该只能出现在 constraints 位置，而 `val/ref/ptr` 是存储模式”. They accepted all three modes on bundled `Maybe`, shared nominal bounds `where {C <: Container[T], D <: Container[T]}` with one common canonical substitution, and ordinary operand-based selection inside the body. Their closeout direction was “好的，你落盘然后知会主对话协调下一步安排”. [D-07 r253→254](design/DomainLanguageDesign.md#stored-element-modes-and-shared-type-bounds) and [D-30 r37→38](design/CollectionsAndBuiltinContainers.md#optional-items-and-independent-snapshots) record P-820–P-823. The [earlier value-only optional](https://github.com/complyue/cod-project/blob/3528965d2e87c1aa5203a8101fc16f23c4b89344/design/DomainLanguageDesign.md#positional-and-labeled-sum-payloads) is superseded only as to admitted item modes. Owner/access, whole-sum bits transfer and the value-item deque and map continue.
+
+Acceptance distinguishes an omitted patch, an explicit null and a selected target, a saved trace key of 901 from a live read of 902, and a placed empty member from an impossible independent result of its reference-bearing sum type. For two nominal bounds, check one shared canonical type, zero, two, and duplicate paths to one type. The sink’s expected item type cannot resolve an independently ambiguous source read. General type-level equality syntax is deferred. The next design work is the already commissioned [first edition of the collection interfaces and bundled providers](design/CollectionsAndBuiltinContainers.md#first-edition-scope).
+
 ## 2026-12-02 — Array size and delegation through an imported operator family
 
 <a id="h-array-size-operator-default-20261202"></a>
