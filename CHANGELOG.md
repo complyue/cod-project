@@ -7,6 +7,13 @@
 
 The linked placed `VectorCells[UInt8]` example returns 0 and a fill/read of the booter's `VisitSlot` returns 31. Direct, renamed and re-exported readonly formals link, including a distinct branded actual. The three commands preserve the previous object and both C providers on rejected identity, owner, access, fill, arity and index cases. The integrated array compiler also links the nullable package membership and refined field controls.
 
+## 2026-12-02 — Verify the ambient LLVM session through a local procedure
+
+<a id="k-booter-ambient-native-session-20261202"></a>
+**K-BOOTER-AMBIENT-NATIVE-SESSION-20261202.** [D-20-HANDLE-EFFECT](design/DesignAuthorityRegistry.md#d-20-handle-effect) continues P-672 and P-673 for [interop r35 to r36](applications/cod-booter/docs/LLVMInterop.md#owning-native-handle-effects). The previous example is at `ea13bb500c46728696c7c00a77c612ecf9d8b70a:applications/cod-booter/docs/LLVMInterop.md`. The example uses the existing `UInt8` spelling and terminates the identity selection with a semicolon.
+
+[The booter](https://github.com/complyue/cod-project/commit/58acdfa62cdcdb9f088ac77103358bd4587c729d) checks the ambient requirement of a fixed local parameterless procedure before publishing output. The synchronous native operation reads the selected session's canonical payload and actual-owner pair. The real object writer uses that procedure for LLVM verification. The unchanged procedure bodies and the linked observer distinguish outer session 17, inner session 29 and failed inner acquisition 73. Both exits restore the outer session before the next read. A closed unsupplied call, installation of a different symbol of the same type, and an unresolved exported requirement preserve the earlier object and both provider files.
+
 ## 2026-12-02 — Refine readonly nullable sum formals
 
 <a id="k-booter-nullable-sum-formals-20261202"></a>

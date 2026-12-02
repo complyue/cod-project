@@ -1,8 +1,10 @@
 # Native C providers, LLVM bindings and scoped cleanup
 
-Revision 35 · 2026-11-30 · Confirmed for the first booter: synchronous calls, scoped native handles, LLVM session ownership, C declaration direction, typed `SourceRevision` failure generation and declared owner CTypes for borrowed handles.
+Revision 36 · 2026-12-02 · Confirmed for the first booter: synchronous calls, scoped native handles, LLVM session ownership, C declaration direction, typed `SourceRevision` failure generation and declared owner CTypes for borrowed handles.
 
 ## Design authority
+
+At r36 [D-20-HANDLE-EFFECT](../../../design/DesignAuthorityRegistry.md#d-20-handle-effect) continues P-672 and P-673 from the r35 document. The session example uses `UInt8` and an explicit symbol-selection separator. Its fixed local procedure reads the live session through a synchronous native borrow. The [booter acceptance](../../../CHANGELOG.md#k-booter-ambient-native-session-20261202) covers nested restoration, acquisition failure, and a closed call with no live binding.
 
 At r35 [D-20-C-HANDLES](../../../design/DesignAuthorityRegistry.md#d-20-c-handles) requires every native handle disposal hook to keep the release within native code. The r34 ownership, borrowing and release order continue. CoD cleanup runs as an explicit deferred action under D-17. Check the order on normal and exceptional exit. [User decision](../../../CHANGELOG.md#h-native-handle-disposal-20261130) · [Native handle disposal](#native-handle-disposal)
 
@@ -238,13 +240,13 @@ Declare a symbol with an ownable nominal handle type. The following uses the boo
 export symbol @llvmSession :own handle LLVMSession;
 
 # ObjectCompiler.cod
-symbol from "./NativeLLVM.cod" @llvmSession
+symbol from "./NativeLLVM.cod" @llvmSession;
 using "./NativeLLVM.cod" { LLVMSession, LLVMOpenException, llvm_verify };
 
-proc verify_active() -> u8 {
+proc verify_active() -> UInt8 {
     return llvm_verify(@llvmSession);
 }
-proc verify_new_session() -> u8 throws LLVMOpenException {
+proc verify_new_session() -> UInt8 throws LLVMOpenException {
     effect @llvmSession <- make own handle LLVMSession();
     return verify_active();
 }
