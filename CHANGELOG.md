@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-02 — Compare actual owners during deferred return inspection
+
+<a id="k-booter-returning-owner-identity-20261202"></a>
+**K-BOOTER-RETURNING-OWNER-IDENTITY-20261202.** [The booter](https://github.com/complyue/cod-project/commit/a191243dd189d10b163c21ef852111d943b692d3) can compare the actual owners of two established input roles in an ordinary callable's deferred return pattern. The existing private storage view carries the regional controller or the lexical scope's identity. A successful named match binds the selected target or typed null under the matched role and preserves access. An unprepared result skips the comparison. [D-17 return state](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+Linked probes agree with the seed for distinct targets sharing an owner, different live lexical and regional owners, mixed placement, and forwarding through a renamed module import. The nullable probe distinguishes a matching typed null from a missing return. The bound product probe checks live writes and independent rebinding, and the readonly control rejects a write with prior outputs intact. The object route still rejects a comparison with an enclosing callable's owner at the pattern site, preserving the previous object. Supplier-state observations inside synchronous here bodies retain a located limit.
+
+Both booter generations check the full source, match the seed's C provider pair and emit the same self-object with SHA-256 `e9f2f13f2ee54f6abce56950fb1c8d8ca4356acd5eea4b4cdf352c62344385f1`. The three-run dense declaration, provider and object peaks on x86-64 Linux are 71,388, 72,376 and 95,072 KiB. Lexer and damaged-input checks also meet their existing budgets.
+
 ## 2026-12-02 — Carry scalar loans across checked module calls
 
 <a id="k-booter-imported-scalar-loans-20261202"></a>
