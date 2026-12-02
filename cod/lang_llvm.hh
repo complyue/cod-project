@@ -4928,7 +4928,7 @@ class LLVMEmission {
       const auto *subject = expr.children.front().get();
       const auto &input = checked_.at(subject), &result = checked_.at(&expr);
       {
-        const std::tuple<Type::Kind, size_t, bool, bool, bool, bool, bool> layout = std::tuple<Type::Kind, size_t, bool, bool, bool, bool, bool>{input.type.kind, input.type.identity, input.view && !result.case_snapshots_scalar_subject, result.case_subject_may_be_null,
+        const std::tuple<Type::Kind, size_t, bool, bool, bool, bool, bool> layout = std::tuple<Type::Kind, size_t, bool, bool, bool, bool, bool>{input.type.kind, input.type.identity, input.view, result.case_subject_may_be_null,
                result.case_reaches_end, result.view, result.scalar_value_join};
         const auto &[kind, identity, borrowed, nullable, reaches_end, result_view, projects] = layout;
         return emit_case(expr, Type{kind, {}, identity}, borrowed, nullable, reaches_end, result_view, projects, projection, discard);

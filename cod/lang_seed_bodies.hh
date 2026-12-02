@@ -474,7 +474,6 @@ class BodyExtraction {
     CaseRemainder remainder = CaseRemainder::none;
     bool nullable_subject = false;
     bool regional_subject = false;
-    bool snapshots_scalar_subject = false;
   };
   struct CaseResult {
     Type type = Type::never;
@@ -958,7 +957,6 @@ class BodyExtraction {
     op.type = result.type;
     op.case_reaches_end = result.reaches_end;
     op.case_subject_may_be_null = input.nullable_subject;
-    op.case_snapshots_scalar_subject = input.snapshots_scalar_subject;
     op.regional_storage = input.regional_subject;
     op.scalar_value_join = result.scalar_value_join;
     return op;
@@ -7579,15 +7577,9 @@ class BodyExtraction {
       BoundCase input{&expr, {}};
       input.nullable_subject = subject.targets.contains(null_target);
       input.regional_subject = placement == OwnerPlacement::region;
-      if (expr.case_resumes) {
-        const bool independent_place = subject.view && subject.binding && subject.place &&
-            body_.instance.bindings.at(*subject.binding).value_binding &&
-            !body_.instance.storage.at(*subject.place).borrowed;
-        expect(scalar_type(subject.type) && !input.nullable_subject &&
-               (!subject.view || independent_place), expr.at,
+      if (expr.case_resumes)
+        expect(scalar_type(subject.type) && !subject.view, expr.at,
                "seed case fallthrough needs an independent scalar subject");
-        input.snapshots_scalar_subject = subject.view;
-      }
       CaseScan scan{std::move(input), subject.type, subject.view ? &subject : nullptr, supplied_, borrowed, sum, allow_scope};
       if ((enumeration || subject.type == Type::boolean || (sum && declarations().bits_payload(subject.type))) &&
           !expr.case_breaks && !expr.case_resumes &&
@@ -7751,7 +7743,6 @@ class BodyExtraction {
       if (ref_arm) {
         const auto &binding = *arm.case_bindings.front();
         expect(scan.borrowed, binding.at, "seed needs a borrowed target for a ref pattern");
-        expect(!scan.input.snapshots_scalar_subject, binding.at, "seed needs a value pattern in a resuming scalar case");
         if (binding.annotation) {
           const auto annotation = resolve_annotation(*binding.annotation, binding.at);
           if (annotation != scan.subject_type && annotation.kind != Type::abstract_type &&
@@ -7863,7 +7854,7 @@ class BodyExtraction {
         if (guarded) finish_case_guard(scan, *arm.children.front(), abrupt);
         if (abrupt || (!guarded && !arm.case_resumes)) {
           cover_case_pattern(scan, header.pattern);
-        } else if (guarded && scan.view && !scan.input.snapshots_scalar_subject) {
+        } else if (guarded && scan.view) {
           // A declining guard can change the selected borrowed tag before
           // the next header. Retain coverage only from following tests.
           scan.covered.clear();
