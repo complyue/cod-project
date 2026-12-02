@@ -1518,6 +1518,19 @@ func resolve_list(source:const SourceBytes in S, nodes:const ExprNodes in N, bin
     reject_name(state, tail, invalid_module_tree());
 }
 
+func mark_fitted_raw_fill(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, at:UInt64, revision:UInt64, arguments:UInt64) -> void
+    where {const owner S, const owner N, owner B} {
+    ref count = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref fill = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (inspect_sequence_entry(nodes, revision, at, arguments, fill) == ArgumentSequence &&
+        inspect_sequence_entry(nodes, revision, at, fill.previous, count) == ArgumentSequence &&
+        count.previous == no_node() && is_raw_fill(source, nodes, at, fill.item) &&
+        !checked_ref_argument(nodes, arguments)) {
+        remember(bindings, fill.item, at, raw_array_fill())
+    }
+}
+
 func resolve_expression_links(source:const SourceBytes in S, nodes:const ExprNodes in N,
                               bindings:NameBindings in B, work:NameWork in W, state:NameState in R,
                               items:const NodeLink in I, at:UInt64) -> void
@@ -3198,17 +3211,11 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                         val receiver <- bindings[destination.index].declaration;
                         if (receiver < at && case_pattern(nodes, at, receiver) == RawExtentCaseTarget) {
                             case arguments of {
-                                LinkTo { val node <-, } -> {{
-                                    ref count = make SequenceEntry { previous <- no_node(); item <- no_node() };
-                                    ref fill = make SequenceEntry { previous <- no_node(); item <- no_node() };
-                                    if (published_syntax_id(nodes, state.syntax_revision, at, node) &&
-                                        inspect_sequence_entry(nodes, state.syntax_revision, at, node.index, fill) == ArgumentSequence &&
-                                        inspect_sequence_entry(nodes, state.syntax_revision, at, fill.previous, count) == ArgumentSequence &&
-                                        count.previous == no_node() && is_raw_fill(source, nodes, at, fill.item) &&
-                                        !checked_ref_argument(nodes, node.index)) {
-                                        remember(bindings, fill.item, at, raw_array_fill())
+                                LinkTo { val node <-, } -> {
+                                    if (published_syntax_id(nodes, state.syntax_revision, at, node)) {
+                                        mark_fitted_raw_fill(source, nodes, bindings, at, state.syntax_revision, node.index)
                                     }
-                                }};
+                                };
                                 _ -> {}
                             }
                         };
