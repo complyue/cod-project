@@ -11710,10 +11710,13 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                         return invalid_operand_tree()
                 };
                 contextual <- if (placement == no_node() && at < cases.size) {
-                    case cases[at] of { RegionalArrayInitializer { val acquisition <-, } -> acquisition; _ -> no_node() }
+                    case cases[at] of { RegionalArrayInitializer { val owner_site <-, } -> owner_site; _ -> no_node() }
                 } else { no_node() };
-                if (contextual != no_node() && (contextual <= at || contextual >= cases.size ||
-                    !(case cases[contextual] of { DirectRegionAcquisition -> true; _ -> false })))
+                if (contextual != no_node() && (contextual >= cases.size || !(case cases[contextual] of {
+                    DirectRegionAcquisition -> contextual > at;
+                    RegionLocalAcquisition -> contextual < at && region_holder_access(nodes, contextual) == WritableRegionHolder;
+                    _ -> false
+                })))
                     return unproved_owner();
                 actual_owner <- if (contextual == no_node()) { owner_site } else { contextual };
                 array_problem <- check_prepared_array_construction(nodes, names, selected, facts, at, used, revision,
@@ -12223,6 +12226,19 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
         val record_rebind_issue <- 0:UInt8;
         if (destination < cases.size) {
             case cases[destination] of {
+                RegionRootField { val owner_site <-, val field <-, val target <- value_type, val readonly <-, val stored <-, }
+                    | stored && target.kind == record_type() -> {
+                    if (facts[destination].kind == never_result() || facts[assignment.input].kind == never_result()) {
+                        set_result(facts, at, never_result());
+                        return 0:UInt8
+                    };
+                    if (region_holder_access(nodes, owner_site) != WritableRegionHolder ||
+                        formal_binding_is_fixed(nodes, revision, used, field)) return expected_writable_place();
+                    record_rebind_issue <- check_required_record_target(nodes, facts, assignment.input, owner_site, target, readonly);
+                    if (record_rebind_issue != 0:UInt8) return record_rebind_issue;
+                    copy_fact(facts, at, destination);
+                    return 0:UInt8
+                };
                 ProductMemberField { val receiver <-, val kind <-, val fixed <-, val readonly <-, } | kind == array_type() -> {
                     if (facts[destination].kind == never_result()) {
                         copy_fact(facts, at, destination);

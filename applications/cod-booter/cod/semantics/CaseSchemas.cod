@@ -129,7 +129,7 @@ export data ConstructorCaseFact =
     RegionReferenceInitializer {
         acquisition:UInt64, field:UInt64, operand:UInt64, value_type:DeclaredType,
     } |
-    RegionalArrayInitializer { acquisition:UInt64, } |
+    RegionalArrayInitializer { owner_site:UInt64, } |
     RegionFactory { schema:UInt64, name:UInt64, } |
     RegionFactoryCallee {} |
     BitsFieldInitializer {
@@ -2908,7 +2908,7 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
                         PreparedArrayConstruction { val placement <-, } -> placement == no_node();
                         _ -> false
                     })) return case_problem(report, child, unsupported_bits_construction());
-                (facts[child] <- make RegionalArrayInitializer { acquisition <- owner_site }):void
+                (facts[child] <- make RegionalArrayInitializer { owner_site <- owner_site }):void
             };
             target.kind <- array.target_kind;
             target.defining_module <- array.target_module;
@@ -3020,9 +3020,9 @@ func prepare_product_root(source:const SourceBytes in S, nodes:const ExprNodes i
 func prepare_placed_product_member(source:const SourceBytes in S, nodes:const ExprNodes in N,
     names:const NameBindings in B, selected:const SelectedExports in E, work:const NameWork in W, products:const Products in M,
     arrays:const ArrayMembers in M, member_fields:const MemberFields in M, module:UInt64,
-    facts:ConstructorCaseFacts in F, at:UInt64, member:UInt64, owner_site:UInt64, used:UInt64,
+    views:const SuppliedViews in V, facts:ConstructorCaseFacts in F, at:UInt64, member:UInt64, owner_site:UInt64, used:UInt64,
     revision:UInt64, report:DeclaredExpressionResult in R) -> bool
-    where {const owner S, const owner N, const owner B, const owner E, const owner W, const owner M, owner F, owner R} {
+    where {const owner S, const owner N, const owner B, const owner E, const owner W, const owner M, const owner V, owner F, owner R} {
     if (member >= products.size || owner_site >= at ||
         region_holder_access(nodes, owner_site) != WritableRegionHolder ||
         !(case facts[owner_site] of { RegionLocalAcquisition -> true; _ -> false }))
@@ -3070,6 +3070,12 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
         kind <- member_field_kind(arrays, member_fields, field);
         if (kind == 0:UInt8 || (mode == FieldRebind) != (kind == array_type() || kind == record_type()))
             return case_problem(report, assignment.destination, unsupported_bits_construction());
+        if (kind == array_type() && assignment.input < views.size && (case views[assignment.input] of {
+            PreparedArrayConstruction { val placement <-, } -> placement == no_node();
+            _ -> false
+        })) {
+            (facts[assignment.input] <- make RegionalArrayInitializer { owner_site <- owner_site }):void
+        };
         remember_product_member_initializer(facts, member_fields, item, at, assignment.input, field, kind, module);
         if (item == last) { (item <- no_node()):void } else {
             if (work[item].next <= item || work[item].next > last)
@@ -3873,7 +3879,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
         case views[at] of {
             BoundPlacedMemberInitializer { val member <-, val owner_site <-, } -> {
                 if (!prepare_placed_product_member(source, nodes, names, selected, work, products, arrays, member_fields, module,
-                    facts, at, member, owner_site, used, revision, report)) return false;
+                    views, facts, at, member, owner_site, used, revision, report)) return false;
                 if (first == no_node()) { (first <- at):void }
             };
             ArraySlotFormal {

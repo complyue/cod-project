@@ -2094,7 +2094,9 @@ func resolve_adapted_placement(source:const SourceBytes in S, nodes:const ExprNo
     };
     resolve_region_schema(source, nodes, bindings, work, state, view.schema);
     if (state.diagnostic == 0:UInt8) {
-        remember(bindings, placement, bindings[view.owner_name].declaration, owned_region_binding())
+        remember(bindings, placement, bindings[view.owner_name].declaration, owned_region_binding());
+        bindings[placement].scope <- state.scope_node;
+        (bindings[placement].finalizer <- state.finalizer):void
     }
 }
 

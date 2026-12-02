@@ -1808,6 +1808,16 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
     if (rebind && place < state.aggregates.size) {
         case state.aggregates[place] of {
+            ProjectRegionRoot { val owner_site <-, val offset <-, val words <-, val stored_extent <-, }
+                | stored_extent != 0:UInt64 -> {
+                project_region_root(code, plan, state, place, owner_site, offset, words, 0:UInt64);
+                if (!state.live || plan.diagnostic != 0:UInt8) return;
+                lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
+                if (!state.live || plan.diagnostic != 0:UInt8) return;
+                store_reference_field(code, plan, slot(place), slot(input), region_controller(state, owner_site));
+                emit(code, plan, copy_word(), slot(at), slot(input));
+                return
+            };
             ProjectStoredExtent { val receiver <-, val owner_site <-, val offset <-, } -> {
                 lower_stored_extent_rebind(nodes, names, links, interfaces, facts, sites, code, plan, state,
                     at, receiver, owner_site, offset, input);
