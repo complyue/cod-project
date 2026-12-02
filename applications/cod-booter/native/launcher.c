@@ -239,6 +239,10 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: this return pattern arm needs independent result evidence outside the supported operand profile\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 185)
         fputs(": error: case pattern type cannot match the subject type\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 194)
+        fputs(": error: membership test cannot match the operand type\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 195)
+        fputs(": error: type membership is outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 146)
         fputs(": error: type synonym cycle has no defining type\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 148)

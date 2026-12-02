@@ -16,7 +16,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     RangeHeader, RangeLoop, AnnotatedBinding, Call, EmptyCall, NamedConstruction, BracedInitializer, ReserveStorage,
     InitializerTransfer, InitializerRebind, AugmentedTransfer,
     ProtectedBlock, CatchClause, CatchHandler, CatchBinding,
-    CaseExpression, CaseArm, ConstructorCasePattern, ReferenceCasePattern, CaseValueReceiver, CheckedTypeAssertion,
+    CaseExpression, CaseArm, ConstructorCasePattern, ReferenceCasePattern, CaseValueReceiver, CheckedTypeAssertion, TypeMembership,
     HereInvocation, HereSupply, HereReceiver, ContinueValue, BreakVoid, Formal, BindSymbolEffect
 };
 using "./DeclarationDemand.cod" { DeclarationDemands, published_local_family };
@@ -609,6 +609,7 @@ func checked_function_operation(nodes:const ExprNodes in N, names:const NameBind
             AugmentedTransfer -> names[at].kind == 0:UInt8 &&
                 (facts[at].kind == scalar_u64() || facts[at].kind == never_result());
             ComparisonExpression -> true;
+            TypeMembership -> true;
             ArithmeticExpression -> checked_unsigned_arithmetic_kind(scalar_representation(facts, at)) ||
                 facts[at].kind == never_result();
             DiscardedExpression -> true;

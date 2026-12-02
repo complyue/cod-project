@@ -2,7 +2,7 @@ using "./../syntax/ParserStorage.cod" { AstRow, region_holder_access, RegionHold
 using "./../syntax/ParserStorage.cod" AssignmentSyntax { AugmentedPlaceTransfer };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ExprPayload {
-    DiscardedExpression, CheckedTypeAssertion, PredicateAssertion, RaisePending, RaiseValue, NamedThrow, BindSymbolEffect,
+    DiscardedExpression, CheckedTypeAssertion, TypeMembership, PredicateAssertion, RaisePending, RaiseValue, NamedThrow, BindSymbolEffect,
         CaseFallthrough, CaseFailure
 };
 using "./../syntax/ParserStorage.cod" ExprPayload {
@@ -867,6 +867,11 @@ func direct_operand(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at
                 };
                 (CheckedTypeAssertion { val operand <- operand, }) -> {
                     if (!runtime_assertion || !published_syntax_id(nodes, revision, at, operand)) return false;
+                    child <- operand.index;
+                    true
+                };
+                (TypeMembership { val operand <-, }) -> {
+                    if (!published_syntax_id(nodes, revision, at, operand)) return false;
                     child <- operand.index;
                     true
                 };
@@ -1883,6 +1888,7 @@ func array_reader_operation(nodes:const ExprNodes in N, facts:const OperandFacts
             IntegerLiteral -> true;
             BooleanLiteral -> true;
             ComparisonExpression -> true;
+            TypeMembership -> true;
             ReturningCondition -> true;
             Conditional -> true;
             Disjunction -> true;

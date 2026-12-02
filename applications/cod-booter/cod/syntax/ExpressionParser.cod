@@ -12,7 +12,7 @@ using "./ParserInput.cod" {
     recover_syntax, recover_syntax_until, recover_block_separator, seed_lexical_reports,
 };
 using "./CallableSyntax.cod" { parse_callable_signature, parse_scoped_procedure_signature };
-using "./Lexer.cod" { and_word, or_word };
+using "./Lexer.cod" { and_word, or_word, isa_word };
 using "./ParserStorage.cod" {
     AstRow, AssignmentOperands, ungrouped, is_invocation, name_syntax,
     function_definition,
@@ -41,7 +41,7 @@ using "./ParserStorage.cod" ExprPayload {
     LocalCallableSlot, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction, BorrowHandleConstruction,
     OwningRegionBinding, RegionConstruction,
     NullLiteral, Conditional, ReturningCondition, FieldSelection, IndexSelection,
-    CheckedTypeAssertion, DiscardedExpression,
+    CheckedTypeAssertion, TypeMembership, DiscardedExpression,
     TextLiteral, ArithmeticExpression, ComparisonExpression, ReferenceIdentity, Concatenation, BindSymbolEffect, InstallSymbolEffect,
     BooleanCasePattern, NullCasePattern, MemberCasePattern, ReferenceCasePattern, ConstructorCasePattern, CaseValueReceiver,
     CaseArm, CaseExpression, CaseFailure, CaseFallthrough,
@@ -2747,7 +2747,7 @@ enum FixedInfixOperation:UInt8 {
     NoFixedInfix,
     AddInfix, SubtractInfix, MultiplyInfix, DivideInfix, RemainderInfix,
     EqualInfix, UnequalInfix, LessInfix, AtMostInfix, GreaterInfix, AtLeastInfix,
-    IsInfix, IsNotInfix, ConcatenateInfix, AndInfix, OrInfix,
+    IsInfix, IsNotInfix, MembershipInfix, ConcatenateInfix, AndInfix, OrInfix,
 }
 
 data FixedInfix { operation:FixedInfixOperation, first:UInt64, past:UInt64 }
@@ -2777,6 +2777,8 @@ func classify_fixed_infix(source:const SourceBytes in S, tokens:const Tokens in 
     val following <- first + 1:UInt64;
     infix.first <- first;
     infix.past <- following;
+    if (isa_word(source, tokens[first]))
+        return select_infix(infix, (MembershipInfix:FixedInfixOperation), equality_binding());
     if (is_word(source, tokens[first])) {
         if (following < past && not_word(source, tokens[following])) {
             infix.past <- following + 1:UInt64;
@@ -2840,12 +2842,22 @@ func parse_infix(source:const SourceBytes in S, tokens:const Tokens in T,
     if (binding < minimum) return false;
     val left <- result.root;
     result.next <- infix.past;
+    val operation <- infix.operation;
+    if (operation == (MembershipInfix:FixedInfixOperation)) {
+        if (!parse_named_type(source, tokens, nodes, result, past)) return false;
+        val target <- result.root;
+        append_syntax_node(nodes, result, syntax_first(nodes, result.used, left), syntax_past(nodes, result.used, target),
+            make TypeMembership {
+                operand <- make NodeId { revision <- result.revision; index <- left };
+                target <- make NodeId { revision <- result.revision; index <- target };
+            });
+        return result.diagnostic == 0:UInt8
+    };
     parse_expression_at(source, tokens, nodes, result, past, binding + 1:UInt8);
     if (result.diagnostic != 0:UInt8) return false;
     val right <- result.root;
     val first <- syntax_first(nodes, result.used, left);
     val end <- syntax_past(nodes, result.used, right);
-    val operation <- infix.operation;
     if (operation == (AndInfix:FixedInfixOperation) || operation == (OrInfix:FixedInfixOperation)) {
         ref lhs = make NodeId { revision <- result.revision; index <- left };
         ref rhs = make NodeId { revision <- result.revision; index <- right };

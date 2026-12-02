@@ -11,6 +11,7 @@ using "./AggregateObjectPlan.cod" {
 };
 using "./../semantics/OperandChecking.cod" { unsigned_conversion_extent, scalar_representation, unresolved_integer };
 using "./../semantics/OperandChecking.cod" IntegerConversion { NoIntegerCheck };
+using "./../semantics/OperandChecking.cod" MembershipPlan { KnownNonmember, KnownMember, PresentMember, ConstructorMember };
 using "./../semantics/OperandChecking.cod" { generic_member_loan, source_sum_target, independent_sum_bits, source_array_loan, source_product_loan, independent_product_bits, received_product, received_sum };
 using "./../semantics/OperandChecking.cod" OwnerRequirement { ManagedAllocator, LexicalAllocator };
 using "./../semantics/OperandChecking.cod" GenericOperand { GenericInvocation, GenericTemporary };
@@ -28,7 +29,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     HandleType, EnumDefinition, TypeSynonym,
     OwningHandleBinding, BorrowedHandleBinding,
     RecordDefinition, GenericRecordDefinition, SumDefinition, ArrayDefinition, RegionDefinition, Publication, ProcedureSymbol, TextLiteral, NullLiteral,
-    BlockSyntax, ScopeSyntax, DiscardedExpression, CheckedTypeAssertion, PredicateAssertion, ProtectedBlock, CaseExpression,
+    BlockSyntax, ScopeSyntax, DiscardedExpression, CheckedTypeAssertion, TypeMembership, PredicateAssertion, ProtectedBlock, CaseExpression,
     ReturningCondition,
     BreakValue, BreakVoid, ContinueValue, ContinueVoid, CaseFallthrough, CaseFailure, RaiseValue, RaisePending, NamedThrow,
 };
@@ -3703,6 +3704,41 @@ func lower_enum_membership(interfaces:const ModuleInterfaces in I, links:const N
     position(code, plan, state, ready);
 }
 
+func lower_membership(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64, operand:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val operation <- facts[at].membership;
+    if (operation == KnownNonmember || operation == KnownMember) {
+        emit(code, plan, word_constant(), slot(at), if (operation == KnownMember) { 1:UInt64 } else { 0:UInt64 });
+        return
+    };
+    val no <- new_block(plan);
+    val yes <- new_block(plan);
+    val done <- new_block(plan);
+    if (operation == PresentMember) {
+        command(code, plan, branch_equal(), slot(operand), 0:UInt64, no, yes)
+    } else {
+        if (facts[operand].reception == nullable_ptr()) {
+            val present <- new_block(plan);
+            command(code, plan, branch_equal(), slot(operand), 0:UInt64, no, present);
+            position(code, plan, state, present)
+        };
+        val tag <- new_slot(plan);
+        storage_operation(code, plan, load_target(), tag, slot(operand), facts[operand].reservation, at);
+        command(code, plan, branch_equal(), tag, facts[at].value_bits, yes, no)
+    };
+    position(code, plan, state, no);
+    emit(code, plan, word_constant(), slot(at), 0:UInt64);
+    finish_block(code, plan, state, done);
+    position(code, plan, state, yes);
+    emit(code, plan, word_constant(), slot(at), 1:UInt64);
+    finish_block(code, plan, state, done);
+    position(code, plan, state, done)
+}
+
 func lower_assertion(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                      facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                      plan:NativePlan in P, state:LoweringState in R, at:UInt64, operand:UInt64, colon:UInt64) -> void
@@ -4305,6 +4341,14 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                     };
                     lower_assertion(nodes, names, links, interfaces, facts, sites, code, plan, state, at, operand.index, colon);
                     return;
+                };
+                (TypeMembership { val operand <-, }) -> {
+                    if (!published_syntax_id(nodes, state.syntax_revision, at, operand)) {
+                        plan.diagnostic <- invalid_native_module();
+                        return
+                    };
+                    lower_membership(nodes, names, links, interfaces, facts, sites, code, plan, state, at, operand.index);
+                    return
                 };
                 (ProtectedBlock) -> { lower_try(nodes, names, links, interfaces, facts, sites, code, plan, state, at, read_result); return; };
                 (CaseExpression) -> { lower_case(nodes, names, links, interfaces, facts, sites, code, plan, state, at, read_result); return; };

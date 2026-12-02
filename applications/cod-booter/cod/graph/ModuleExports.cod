@@ -250,6 +250,7 @@ export data SelectedExport {
     sum_head:UInt64,
     constructor_selection:UInt64,
     constructor_row:UInt64,
+    constructor_ordinal:UInt64,
 }
 export array SelectedExports[AstRow]:SelectedExport;
 
@@ -548,7 +549,8 @@ func clear_selection(selected:SelectedExports in R, at:UInt64) -> void
     selected[at:AstRow].enum_code <- 0:UInt64;
     selected[at:AstRow].sum_head <- no_node();
     selected[at:AstRow].constructor_selection <- no_node();
-    (selected[at:AstRow].constructor_row <- no_node()):void;
+    selected[at:AstRow].constructor_row <- no_node();
+    (selected[at:AstRow].constructor_ordinal <- no_node()):void;
 }
 
 func resolve_selection_row(
@@ -1176,6 +1178,7 @@ array ConstructorMemberSites[UInt64]:UInt64;
 data ExposedConstructor {
     row:UInt64,
     selection:UInt64,
+    ordinal:UInt64,
     name_first:UInt64,
     name_past:UInt64,
     next:UInt64,
@@ -1369,7 +1372,8 @@ func prepare_constructor_names(source:const SourceBytes in S, nodes:const ExprNo
                 if (indexed == no_node()) {
                     bucket <- constructor_bucket(first, past);
                     records[occupied] <- make ExposedConstructor {
-                        row <- row; selection <- site; name_first <- first; name_past <- past;
+                        row <- row; selection <- site; ordinal <- index - first_member;
+                        name_first <- first; name_past <- past;
                         next <- buckets[bucket]
                     };
                     buckets[bucket] <- occupied;
@@ -1400,7 +1404,8 @@ func apply_constructor_names(source:const SourceBytes in S, nodes:const ExprNode
                 spellings, buckets, records);
             if (index != no_node()) {
                 selected[at:AstRow].constructor_selection <- records[index].selection;
-                (selected[at:AstRow].constructor_row <- records[index].row):void
+                selected[at:AstRow].constructor_row <- records[index].row;
+                (selected[at:AstRow].constructor_ordinal <- records[index].ordinal):void
             }
         };
     };
@@ -1430,7 +1435,8 @@ export func resolve_sum_selections(source:const SourceBytes in S, nodes:const Ex
     ref member_sites = make ConstructorMemberSites(counts.alternatives, no_node());
     ref buckets = make ConstructorBuckets(64:UInt64, no_node());
     ref records = make ExposedConstructors(counts.alternatives, make ExposedConstructor {
-        row <- no_node(); selection <- no_node(); name_first <- 0:UInt64; name_past <- 0:UInt64; next <- no_node()
+        row <- no_node(); selection <- no_node(); ordinal <- no_node();
+        name_first <- 0:UInt64; name_past <- 0:UInt64; next <- no_node()
     });
     if (!prepare_constructor_names(source, nodes, used, revision, spellings, limit, plans, schemas,
         counts.selections, constructors, member_sites, buckets, records, report)) return false;

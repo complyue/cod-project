@@ -46,7 +46,7 @@ using "./DeclarationTypes.cod" { DeclaredType, DeclaredExpressionResult, describ
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
-    ModuleInterfaces, find_interface, sum_type, enum_type, constructor_type, checked_sum_constructor, checked_aggregate_storage,
+    ModuleInterfaces, find_interface, sum_type, enum_type, constructor_type, checked_aggregate_storage,
     AggregateStorage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate, UnprovedAggregate },
     InterfacePayload { ConstructorField, RebindableArrayField }, ArrayReadCompletion { NoArrayRead }
 };
@@ -662,15 +662,12 @@ func published_case_constructor(selected:const SelectedExports in E,
     val head <- (find_interface(interfaces, published, sum.defining_module, sum.identity)):UInt64;
     if (head == no_node() || selected[site:AstRow].sum_head != head) return no_node();
     val chosen <- selected[spelling:AstRow].constructor_row;
-    if (chosen >= published) return no_node();
-    for (entry in head + 1:UInt64 .. head + 1:UInt64 + interfaces[head:InterfaceRow].entry_count) {
-        if (checked_sum_constructor(interfaces, published, head, entry) == chosen) {
-            position.count <- interfaces[head:InterfaceRow].entry_count;
-            position.ordinal <- entry - head - 1:UInt64;
-            return chosen
-        }
-    };
-    return no_node()
+    val ordinal <- selected[spelling:AstRow].constructor_ordinal;
+    val count <- interfaces[head:InterfaceRow].entry_count;
+    if (chosen >= published || ordinal >= count) return no_node();
+    position.count <- count;
+    position.ordinal <- ordinal;
+    return chosen
 }
 
 func local_case_field(source:const SourceBytes in S, nodes:const ExprNodes in N,

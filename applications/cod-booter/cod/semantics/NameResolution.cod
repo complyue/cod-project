@@ -19,7 +19,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
         CaseArm,
     LocalBinding, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction, BorrowHandleConstruction,
     OwningRegionBinding, RegionConstruction,
-    BindSymbolEffect, InstallSymbolEffect, CheckedTypeAssertion, PredicateAssertion, ProtectedBlock, DeferredBlock, DeferredInvocation, DeferredClauses,
+    BindSymbolEffect, InstallSymbolEffect, CheckedTypeAssertion, TypeMembership, PredicateAssertion, ProtectedBlock, DeferredBlock, DeferredInvocation, DeferredClauses,
     CallableDefinition, ScopedProcedureDefinition,
 };
 using "./../syntax/ParserStorage.cod" NodeLink { NoLink, LinkTo };
@@ -1004,6 +1004,12 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
 func resolve_type_name(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                         work:const NameWork in W, state:NameState in R, name:UInt64) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
+    resolve_type_reference(source, nodes, bindings, work, state, name, false)
+}
+
+func resolve_type_reference(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
+    work:const NameWork in W, state:NameState in R, name:UInt64, accepts_constructor:bool) -> void
+    where {const owner S, const owner N, owner B, const owner W, owner R} {
     val template_scope <- bindings[state.scope_node].kind == generic_product_binding();
     if (name_syntax(nodes, state.syntax_used, name) != OrdinaryName) {
         ref application = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
@@ -1032,6 +1038,14 @@ func resolve_type_name(source:const SourceBytes in S, nodes:const ExprNodes in N
     } else {};
     val found <- lookup(source, nodes, work, name, 0:UInt64, state.module_names);
     if (found == no_node()) {
+        if (accepts_constructor && work[name].selected_constructor) {
+            if (work[name].module_selection != no_node()) {
+                reject_name(state, name, expected_type_binding());
+                return
+            };
+            remember(bindings, name, no_node(), constructor_type());
+            return
+        };
         if (work[name].module_kind == generic_product_export()) {
             reject_name(state, name, missing_type_arguments());
             return
@@ -1043,6 +1057,10 @@ func resolve_type_name(source:const SourceBytes in S, nodes:const ExprNodes in N
     };
     val declaration <- bindings[found].declaration;
     val kind <- bindings[found].kind;
+    if (accepts_constructor && kind == constructor_type()) {
+        remember(bindings, name, declaration, kind);
+        return
+    };
     if (kind == ordinary_selection() && work[declaration].module_scalar != 0:UInt8) {
         remember(bindings, name, declaration, work[declaration].module_scalar);
         return
@@ -2758,6 +2776,17 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                 (CheckedTypeAssertion { val operand <- operand, val annotation <- annotation, }) -> {
                     resolve_assertion(source, nodes, bindings, work, state, at, operand, annotation);
                     return;
+                };
+                (TypeMembership { val operand <-, val target <-, }) -> {
+                    if (!published_syntax_id(nodes, state.syntax_revision, at, target)) {
+                        reject_name(state, at, invalid_module_tree());
+                        return
+                    };
+                    resolve_type_reference(source, nodes, bindings, work, state, target.index, true);
+                    if (state.diagnostic == 0:UInt8) {
+                        resolve_child_expression(source, nodes, bindings, work, state, at, operand)
+                    };
+                    return
                 };
                 (CaseExpression) -> { resolve_case(source, nodes, bindings, work, state, at); return; };
                 (CaseArm) -> { resolve_case_arm(source, nodes, bindings, work, state, at); return; };
@@ -4489,7 +4518,7 @@ func resolve_plain_product(source:const SourceBytes in S, nodes:const ExprNodes 
         dependency_module <- 0:UInt64; permits_private <- false; identity <- 0:UInt64; kind <- 0:UInt8; checked <- 0:UInt8;
         origin_module <- 0:UInt64; owner_module <- 0:UInt64; owner_identity <- 0:UInt64; shape <- 0:UInt8;
         enum_head <- no_node(); enum_code <- 0:UInt64;
-        sum_head <- no_node(); constructor_selection <- no_node(); constructor_row <- no_node()
+        sum_head <- no_node(); constructor_selection <- no_node(); constructor_row <- no_node(); constructor_ordinal <- no_node()
     };
     val marker <- no_node();
     val problem <- 0:UInt8;
@@ -4864,7 +4893,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         checked_resource <- no_node(); selection_site <- (no_node()):AstRow; selection_row <- (no_node()):ExportRow;
         kind <- 0:UInt8; checked <- 0:UInt8; shape <- 0:UInt8; owner_module <- 0:UInt64; owner_identity <- no_node();
         enum_head <- no_node(); enum_code <- 0:UInt64; sum_head <- no_node();
-        constructor_selection <- no_node(); constructor_row <- no_node();
+        constructor_selection <- no_node(); constructor_row <- no_node(); constructor_ordinal <- no_node();
     };
     for (at in 0:UInt64 .. tree.used) {
         if (selected[at:AstRow].kind == enum_member_export()) {

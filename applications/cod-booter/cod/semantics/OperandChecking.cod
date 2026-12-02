@@ -89,7 +89,7 @@ using "./../syntax/ParserStorage.cod" {
         direct_invocation, inspect_invocation,
     FieldSelectionSites, inspect_field_selection, ConditionalSites, inspect_conditional, BinarySites, inspect_binary,
     ReturningSites, inspect_returning, ReturningMode { InferredReturnMode, ReferenceReturnMode, PointerReturnMode },
-    CaseSites, inspect_case, AssertionSites, inspect_type_assertion, module_tail,
+    CaseSites, inspect_case, AssertionSites, inspect_type_assertion, MembershipSites, inspect_type_membership, module_tail,
     reserves_storage, checked_ref_argument,
     RangeBounds, RangeSites, inspect_range_header, inspect_range_loop,
     inspect_logical, LogicalSites, boolean_literal, unequal_words,
@@ -151,6 +151,7 @@ using "./NativeDeclarations.cod" SuppliedView { ObjectHandleSymbolRead, ObjectHa
 using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, ConstantEnumAssertion, ValueEnumAssertion, ConstantNumericAssertion, UnsignedValueAssertion };
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, describe_type, lexical_builder_conforms,
+    local_sum_constructor, SumConstructorPosition,
     selected_brand_kind, brand_backing, positive_integer_fits, numeric_literal_code };
 using "./CaseSchemas.cod" {
     ConstructorCaseFacts, prepare_imported_indexed_loan,
@@ -209,6 +210,8 @@ export enum OwnerRequirement:UInt8 {
 export enum GenericOperand:UInt8 { NoGenericOperand, GenericInvocation, GenericTemporary, PendingSourceGeneric, }
 
 export enum IntegerConversion:UInt8 { NoIntegerCheck, CheckIntegerRange, InexactInteger }
+export enum MembershipPlan:UInt8 { KnownNonmember, KnownMember, PresentMember, ConstructorMember, }
+
 export data OperandFact {
     kind:UInt8,
     reception:UInt8,
@@ -278,6 +281,7 @@ export data OperandFact {
     owner_use_next:UInt64,
     passes_owner:UInt8,
     text_assertion:UInt8,
+    membership:MembershipPlan,
     enum_assertion_check:bool,
     integer_conversion:IntegerConversion,
     predicate_assertion_check:bool,
@@ -403,6 +407,8 @@ func impossible_returning_type() -> UInt8 { return 182:UInt8 }
 func bottom_return_preparation() -> UInt8 { return 183:UInt8 }
 func unsupported_returning_dependency() -> UInt8 { return 184:UInt8 }
 func impossible_case_type() -> UInt8 { return 185:UInt8 }
+func impossible_membership_type() -> UInt8 { return 194:UInt8 }
+func unsupported_type_membership() -> UInt8 { return 195:UInt8 }
 export func unproved_call_target() -> UInt8 { return 11:UInt8; }
 export func operand_storage_exhausted() -> UInt8 { return 12:UInt8; }
 export func invalid_operand_tree() -> UInt8 { return 13:UInt8; }
@@ -9533,6 +9539,85 @@ func apply_return_pattern(nodes:const ExprNodes in N, names:const NameBindings i
     return 0:UInt8
 }
 
+func membership_subject_type(facts:const OperandFacts in F, operand:UInt64) -> UInt8 where {const owner F} {
+    val kind <- facts[operand].kind;
+    if (kind == source_sum_target() || kind == independent_sum_bits() || kind == received_sum()) return sum_type();
+    if (kind == product_kind() || kind == source_product_loan() ||
+        kind == independent_product_bits() || kind == received_product()) return record_type();
+    if (kind == string_kind()) return builtin_string();
+    if (kind == c_string_kind()) return builtin_c_string();
+    if (kind == scalar_enum()) return enum_type();
+    if (brand_type(kind)) return kind;
+    if (kind == scalar_u64()) return builtin_u64();
+    if (kind == scalar_u32()) return builtin_u32();
+    if (kind == scalar_u8()) return builtin_u8();
+    if (kind == scalar_bool()) return builtin_bool();
+    return 0:UInt8
+}
+
+func check_membership_constructor(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    selected:const SelectedExports in E, facts:OperandFacts in F, interfaces:const ModuleInterfaces in I,
+    published:UInt64, at:UInt64, operand:UInt64, target:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, const owner E, owner F, const owner I} {
+    if (membership_subject_type(facts, operand) != sum_type()) return impossible_membership_type();
+    val module <- facts[operand].identity_module;
+    val nominal <- facts[operand].identity;
+    if (nominal == no_node()) return unsupported_type_membership();
+    ref position = make SumConstructorPosition { count <- 0:UInt64; ordinal <- no_node() };
+    val declaration <- names[target].declaration;
+    if (declaration != no_node()) {
+        if (module != 0:UInt64 || links[declaration].declaring_sum != nominal) return impossible_membership_type();
+        if (local_sum_constructor(nodes, names, links, nominal, target, used, revision, position) == no_node())
+            return unsupported_type_membership()
+    } else {
+        val choice <- selected[target:AstRow].constructor_selection;
+        if (choice >= used) return unsupported_type_membership();
+        val header <- selected[choice:AstRow].sum_head;
+        if (header >= published) return unsupported_type_membership();
+        if (interfaces[header:InterfaceRow].defining_module != module || interfaces[header:InterfaceRow].declaration != nominal)
+            return impossible_membership_type();
+        val ordinal <- selected[target:AstRow].constructor_ordinal;
+        if (selected[target:AstRow].constructor_row >= published || ordinal >= interfaces[header:InterfaceRow].entry_count)
+            return unsupported_type_membership();
+        (position.ordinal <- ordinal):void
+    };
+    facts[at].membership <- (ConstructorMember:MembershipPlan);
+    (facts[at].value_bits <- position.ordinal):void;
+    return 0:UInt8
+}
+
+func check_type_membership(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    selected:const SelectedExports in E, facts:OperandFacts in F, interfaces:const ModuleInterfaces in I,
+    published:UInt64, at:UInt64, operand:UInt64, target:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, const owner E, owner F, const owner I} {
+    if (facts[operand].kind == never_result()) {
+        set_result(facts, at, never_result());
+        return 0:UInt8
+    };
+    set_result(facts, at, scalar_bool());
+    if (facts[operand].kind == null_literal()) {
+        (facts[at].membership <- (KnownNonmember:MembershipPlan)):void;
+        return 0:UInt8
+    };
+    val actual <- membership_subject_type(facts, operand);
+    if (actual == 0:UInt8) return unsupported_type_membership();
+    if (names[target].kind == constructor_type())
+        return check_membership_constructor(nodes, names, links, selected, facts, interfaces, published,
+            at, operand, target, used, revision);
+    ref required = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+    if (!describe_type(nodes, names, selected, target, 0:UInt64, revision, used, required))
+        return unsupported_type_membership();
+    if (actual == builtin_string() && required.kind == builtin_c_string()) return unsupported_type_membership();
+    if (actual != required.kind && !(actual == builtin_c_string() && required.kind == builtin_string()))
+        return impossible_membership_type();
+    if ((actual == sum_type() || actual == record_type() || actual == enum_type() || brand_type(actual)) &&
+        (facts[operand].identity != required.identity || facts[operand].identity_module != required.defining_module))
+        return impossible_membership_type();
+    facts[at].membership <- if (facts[operand].reception == nullable_ptr()) { (PresentMember:MembershipPlan) }
+        else { (KnownMember:MembershipPlan) };
+    return 0:UInt8
+}
+
 func check_function_value_entry(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     facts:OperandFacts in F, at:UInt64, used:UInt64, revision:UInt64) -> UInt8
     where {const owner N, const owner B, const owner L, owner F} {
@@ -10192,6 +10277,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     if (callable_form == ModuleCallable || callable_form == LexicalCallable || callable_form == CEntry)
         return check_callable_tail(nodes, facts, at, callable);
     if (names[at].scope == no_node()) return 0:UInt8;
+    ref membership = make MembershipSites { operand <- no_node(); target <- no_node() };
+    if (inspect_type_membership(nodes, revision, used, at, membership))
+        return check_type_membership(nodes, names, links, selected, facts, interfaces, published,
+            at, membership.operand, membership.target, used, revision);
     ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node(); };
     if (inspect_type_assertion(nodes, revision, used, at, assertion)) {
         if (names[assertion.annotation].kind == builtin_c_string()) return check_text_assertion(facts, at, assertion.operand);
@@ -11237,6 +11326,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].owner_use_next <- no_node();
         facts[at].passes_owner <- 0:UInt8;
         facts[at].text_assertion <- 0:UInt8;
+        facts[at].membership <- (KnownNonmember:MembershipPlan);
         facts[at].enum_assertion_check <- false;
         facts[at].integer_conversion <- (NoIntegerCheck:IntegerConversion);
         facts[at].predicate_assertion_check <- false;

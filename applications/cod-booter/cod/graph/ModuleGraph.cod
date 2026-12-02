@@ -138,6 +138,7 @@ using "./../semantics/DeclarationTypes.cod" {
 using "./ModuleWorkspace.cod" { plan_module_source, plan_module_workspace, SourceScratchPlan, ModuleWorkspacePlan };
 using "./../semantics/OperandChecking.cod" IntegerConversion { NoIntegerCheck };
 using "./../semantics/OperandChecking.cod" OwnerRequirement { NoOwnerRequirement };
+using "./../semantics/OperandChecking.cod" MembershipPlan { KnownNonmember };
 using "./../semantics/OperandChecking.cod" {
     OperandFact, OperandFacts, OwnerEvidence, CallOwners, OperandCheckResult, ReturnRecovery, rejected_return_result, wrong_return_type,
         prepare_imported_calls, ScopedTextOutcomes, ScopedTextOutcome, collect_text_outcomes, first_explicit_completion_contract, append_callable_interfaces, mark_literal_source_bodies, append_array_slot_interfaces,
@@ -2381,7 +2382,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             origin_module <- 0:UInt64; owner_module <- 0:UInt64; owner_identity <- 0:UInt64; shape <- 0:UInt8;
             enum_head <- no_node(); enum_code <- 0:UInt64;
             sum_head <- no_node();
-            constructor_selection <- no_node(); constructor_row <- no_node();
+            constructor_selection <- no_node(); constructor_row <- no_node(); constructor_ordinal <- no_node();
         });
         ref staged_commands = make NativeCommands(0:UInt64, make NativeCommand {
             opcode <- 0:UInt8; a <- 0:UInt64; b <- 0:UInt64; c <- 0:UInt64; d <- 0:UInt64;
@@ -2584,7 +2585,8 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             generic_operand <- NoGenericOperand;
             text_nul <- 0:UInt8; allocation_owner <- no_node(); allocation_before_initializers <- false; here_owner <- no_node();
             owner_requirement <- NoOwnerRequirement; owner_chain <- no_node(); owner_use_next <- no_node();
-            passes_owner <- 0:UInt8; text_assertion <- 0:UInt8; enum_assertion_check <- false; integer_conversion <- NoIntegerCheck;
+            passes_owner <- 0:UInt8; text_assertion <- 0:UInt8; membership <- KnownNonmember;
+            enum_assertion_check <- false; integer_conversion <- NoIntegerCheck;
             predicate_assertion_check <- false; text_intrinsic <- 0:UInt8;
             omitted_result <- false; fixed_value_signature <- false; statement_operand <- false;
             text_method <- no_node(); text_call <- false; scope_void_suffix <- false

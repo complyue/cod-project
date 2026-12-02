@@ -225,7 +225,7 @@ export func reserved_lexical_binder(source:const SourceBytes in S, token:const T
     where {const owner S, const owner T} {
     if (reserved_value_name(source, token) || void_word(source, token) || typeof_word(source, token) ||
         region_word(source, token) || symbol_word(source, token)) return true;
-    return is_word(source, token) || var_word(source, token) || effect_word(source, token) ||
+    return is_word(source, token) || isa_word(source, token) || var_word(source, token) || effect_word(source, token) ||
         numeric_type_word(source, token) ||
         word_is(source, token, "bool") || word_is(source, token, "deref") || word_is(source, token, "global") ||
         word_is(source, token, "scalar") || word_is(source, token, "perform") ||
@@ -344,6 +344,11 @@ export func not_word(source:const SourceBytes in S, token:const Token in T) -> b
 export func is_word(source:const SourceBytes in S, token:const Token in T) -> bool
     where {const owner S, const owner T} {
     return word_is(source, token, "is")
+}
+
+export func isa_word(source:const SourceBytes in S, token:const Token in T) -> bool
+    where {const owner S, const owner T} {
+    return word_is(source, token, "isa")
 }
 
 export func and_word(source:const SourceBytes in S, token:const Token in T) -> bool

@@ -189,7 +189,8 @@ export data ExprPayload =
     | ChosenMembers { items:NodeId, opening:UInt64, }
     | ChosenMember { previous:NodeLink, member:NodeId, }
     | RangeHeader { index_binding:NodeId, lower:NodeId, upper:NodeId, }
-    | RangeLoop { header:NodeId, body:NodeId, empty:NodeLink, };
+    | RangeLoop { header:NodeId, body:NodeId, empty:NodeLink, }
+    | TypeMembership { operand:NodeId, target:NodeId, };
 
 export data ExprNode { span:SourceSpan, payload:ExprPayload, }
 export data AstSlot = Vacant {} | Occupied { node:ExprNode, };
@@ -2871,6 +2872,28 @@ export func inspect_typed_integer(nodes:const ExprNodes in N, revision:UInt64, u
 }
 
 export data AssertionSites { operand:UInt64, annotation:UInt64, }
+
+export data MembershipSites { operand:UInt64, target:UInt64, }
+
+export func inspect_type_membership(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:MembershipSites in R) -> bool where {const owner N, owner R} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> {
+            case syntax.payload of {
+                TypeMembership { val operand <-, val target <-, } -> {
+                    if (!published_syntax_id(nodes, revision, at, operand) ||
+                        !published_syntax_id(nodes, revision, at, target)) return false;
+                    sites.operand <- operand.index;
+                    sites.target <- target.index;
+                    true
+                };
+                _ -> false
+            }
+        };
+        _ -> false
+    }
+}
 
 export func inspect_type_assertion(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                    sites:AssertionSites in R) -> bool where {const owner N, owner R} {
