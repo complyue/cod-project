@@ -2530,6 +2530,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         # tables now from this revision's completed syntax prefix.
         ref names = make NameBindings(parsed_tree.used, make NameBinding {
             kind <- 0:UInt8; imported_kind <- 0:UInt8; guarded_local <- 0:UInt8; object_body_deferred <- false; template_body <- false; declaration <- no_node();
+            repeated_defer <- false; mixed_defer <- false;
             module_use <- LexicalName;
             scope <- no_node(); finalizer <- no_node(); guarded_local_link <- no_node(); handle_guard <- no_node();
         });

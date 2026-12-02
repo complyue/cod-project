@@ -133,6 +133,8 @@ export data NameBinding {
     # This revision can bind the family but has no executable instance.
     object_body_deferred:bool,
     template_body:bool,
+    repeated_defer:bool,
+    mixed_defer:bool,
     declaration:UInt64,
     # Expressions record the full lexical scope that contains them.
     scope:UInt64,
@@ -1520,8 +1522,15 @@ func resolve_defer(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
         state.enclosing_defer <- state.delayed;
         return;
     } else {};
-    if (state.repeated) { reject_name(state, at, unsupported_repeated_defer()); return; } else {};
+    if (state.repeated && mode != DeferCall) {
+        reject_name(state, at, unsupported_repeated_defer());
+        return
+    };
     if (state.here_group) { reject_name(state, at, unsupported_here_group_storage()); return; } else {};
+    if (state.repeated) {
+        bindings[at].repeated_defer <- true;
+        (bindings[state.scope_node].mixed_defer <- true):void
+    };
     val case_target <- state.case_target;
     val case_arm <- state.case_arm;
     val effect_prefix <- state.effect_prefix;
@@ -4635,6 +4644,8 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         bindings[at].guarded_local <- 0:UInt8;
         bindings[at].object_body_deferred <- false;
         bindings[at].template_body <- false;
+        bindings[at].repeated_defer <- false;
+        bindings[at].mixed_defer <- false;
         bindings[at].scope <- no_node();
         bindings[at].finalizer <- no_node();
         bindings[at].guarded_local_link <- no_node();

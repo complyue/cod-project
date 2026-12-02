@@ -144,6 +144,7 @@ using "./NativeCommands.cod" {
     pending_exception_owner, call_exception_owner, exception_name, native_argument, native_call, invalid_native_category,
     native_construct, native_destroy, native_failure_payload, advance_bytes, load_byte, store_byte, native_here_call,
     native_entry, native_entry_parameter, unreachable_block, acquire_deferred_aggregate, retain_deferred_failure,
+    acquire_defer_record, release_defer_record,
 };
 
 data ObjectNativeSite =
@@ -266,6 +267,7 @@ data LoweringState {
     syntax_used:UInt64,
     active_function:UInt64,
     active_scope:UInt64,
+    defer_head:UInt64,
     exception_target:UInt64,
     return_target:UInt64,
     return_slot:UInt64,
@@ -741,6 +743,63 @@ func prepare_arguments(nodes:const ExprNodes in N, names:const NameBindings in B
         prepare_argument(nodes, names, links, interfaces, facts, sites, code, plan, state, argument, actual);
         argument <- links[argument].next;
     };
+}
+
+func defer_link_word() -> UInt64 { return 3:UInt64 }
+func defer_storage_word() -> UInt64 { return 4:UInt64 }
+func defer_action_word() -> UInt64 { return 5:UInt64 }
+func defer_header_words() -> UInt64 { return 6:UInt64 }
+
+# The link serves the registration stack until pop and the arrival FIFO
+# afterward. Tag and storage provenance survive either use.
+func push_defer_record(code:NativeCommands in C, plan:NativePlan in P, head:UInt64, record:UInt64,
+    action:UInt64, dynamic:bool) -> void where {owner C, owner P} {
+    val word <- new_slot(plan);
+    emit(code, plan, word_constant(), word, action);
+    emit(code, plan, store_target(), descriptor_word(code, plan, record, defer_action_word()), word);
+    emit(code, plan, word_constant(), word, if (dynamic) { 1:UInt64 } else { 0:UInt64 });
+    emit(code, plan, store_target(), descriptor_word(code, plan, record, defer_storage_word()), word);
+    emit(code, plan, store_target(), descriptor_word(code, plan, record, defer_link_word()), head);
+    emit(code, plan, copy_word(), head, record)
+}
+
+func register_fixed_action(code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R,
+    action:UInt64) -> void where {owner C, owner P, const owner R} {
+    emit(code, plan, write_flow_flag(), slot(action), 1:UInt64);
+    if (state.defer_head != no_node()) {
+        val record <- new_slot(plan);
+        emit(code, plan, allocate_words(), record, defer_header_words());
+        push_defer_record(code, plan, state.defer_head, record, action, false)
+    }
+}
+
+func deferred_argument_end(links:const NameWork in L, first:UInt64, used:UInt64) -> UInt64 where {const owner L} {
+    val argument <- first;
+    val past <- defer_header_words();
+    for (unused in 0:UInt64 .. used) {
+        if (argument == no_node()) return past;
+        past <- past + 1:UInt64;
+        (argument <- links[argument].next):void
+    };
+    return no_node()
+}
+
+func register_repeated_call(links:const NameWork in L, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, action:UInt64, first:UInt64, source_at:UInt64) -> void
+    where {const owner L, owner C, owner P, owner R} {
+    if (state.defer_head == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+    val words <- deferred_argument_end(links, first, state.syntax_used);
+    if (words == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+    val record <- new_slot(plan);
+    val status <- new_slot(plan);
+    command(code, plan, acquire_defer_record(), record, words, status, 0:UInt64);
+    guard_word(code, plan, state, record, true, out_of_memory_identity(), source_at);
+    val argument <- first;
+    for (offset in defer_header_words() .. words) {
+        emit(code, plan, store_target(), descriptor_word(code, plan, record, offset), slot(argument));
+        (argument <- links[argument].next):void
+    };
+    push_defer_record(code, plan, state.defer_head, record, action, true)
 }
 
 func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -3679,7 +3738,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 cell <- reference_cell(code, plan, state, at);
                 emit(code, plan, load_target(), state.references[at].saved_target, cell);
                 emit(code, plan, store_target(), cell, slot(acquisition));
-                emit(code, plan, write_flow_flag(), slot(at), 1:UInt64);
+                register_fixed_action(code, plan, state, at);
                 return
             };
             _ -> {}
@@ -3733,7 +3792,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             BindRegion { val input <-, } -> {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
                 if (state.live && plan.diagnostic == 0:UInt8) {
-                    emit(code, plan, write_flow_flag(), slot(at), 1:UInt64)
+                    register_fixed_action(code, plan, state, at)
                 };
                 return
             };
@@ -3848,7 +3907,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                         return
                     };
                     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, initializer.index);
-                    if (state.live) { emit(code, plan, write_flow_flag(), slot(at), 1:UInt64) };
+                    if (state.live) { register_fixed_action(code, plan, state, at) };
                     return
                 };
                 BorrowedHandleBinding { val initializer <-, } -> {
@@ -4043,7 +4102,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
         val here <- planned_here_call(state, action.invocation);
         if (here != no_node()) {
             (prepare_here_call(nodes, names, links, interfaces, facts, sites, code, plan, state, here)):void;
-            if (state.live && plan.diagnostic == 0:UInt8) { emit(code, plan, write_flow_flag(), slot(at), 1:UInt64); };
+            if (state.live && plan.diagnostic == 0:UInt8) { register_fixed_action(code, plan, state, at) };
             return
         };
         val call_form <- inspect_invocation(nodes, state.syntax_revision, state.syntax_used, action.invocation, call);
@@ -4054,11 +4113,16 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             return;
         };
         prepare_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, argument);
-        if (state.live) { emit(code, plan, write_flow_flag(), slot(at), 1:UInt64); };
+        if (state.live && plan.diagnostic == 0:UInt8) {
+            if (names[at].repeated_defer) {
+                register_repeated_call(links, code, plan, state, at, argument,
+                    syntax_first(nodes, state.syntax_used, at))
+            } else { register_fixed_action(code, plan, state, at) }
+        };
         return;
     };
     if (defer_shape == DeferBody || defer_shape == DeferFallback) {
-        emit(code, plan, write_flow_flag(), slot(at), 1:UInt64);
+        register_fixed_action(code, plan, state, at);
         return;
     };
     ref binding = make LocalBindingSites { binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false; };
@@ -4153,17 +4217,21 @@ func receive_formals(nodes:const ExprNodes in N, links:const NameWork in L, fact
     };
 }
 
-func initialize_defer_flags(sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P,
-                            scope:UInt64, used:UInt64) -> void where {const owner S, owner C, owner P} {
+func initialize_defer_scope(names:const NameBindings in B, sites:const CompletionSites in S, code:NativeCommands in C,
+    plan:NativePlan in P, state:LoweringState in R, scope:UInt64) -> void
+    where {const owner B, const owner S, owner C, owner P, owner R} {
+    state.defer_head <- if (names[scope].mixed_defer) { new_slot(plan) } else { no_node() };
+    if (state.defer_head != no_node()) { emit(code, plan, word_constant(), state.defer_head, 0:UInt64) };
     val action <- sites[scope].last_defer;
-    for (unused in 0:UInt64 .. used) {
+    for (unused in 0:UInt64 .. state.syntax_used) {
         if (action == no_node()) return;
-        emit(code, plan, write_flow_flag(), slot(action), 0:UInt64);
+        if (!names[action].repeated_defer) { emit(code, plan, write_flow_flag(), slot(action), 0:UInt64) };
         action <- sites[action].previous_defer;
     };
 }
 
 data DeferredArrivals {
+    mixed:bool,
     base:UInt64,
     fresh:UInt64,
     first:UInt64,
@@ -4176,7 +4244,6 @@ data DeferredArrivals {
 
 func deferred_arrival_capacity(sites:const CompletionSites in S, scope:UInt64, used:UInt64) -> UInt64
     where {const owner S} {
-    if (sites[scope].event != publishes_deferred_failures()) return 0:UInt64;
     val action <- sites[scope].last_defer;
     val count <- 0:UInt64;
     for (unused in 0:UInt64 .. used) {
@@ -4189,13 +4256,17 @@ func deferred_arrival_capacity(sites:const CompletionSites in S, scope:UInt64, u
 
 func prepare_deferred_arrivals(code:NativeCommands in C, plan:NativePlan in P,
     arrivals:DeferredArrivals in A, capacity:UInt64) -> void where {owner C, owner P, owner A} {
-    if (capacity == 0:UInt64) return;
+    if (capacity == 0:UInt64 && !arrivals.mixed) return;
     if (capacity > no_node() / 4:UInt64) {
         plan.diagnostic <- invalid_native_module();
         return
     };
-    arrivals.base <- new_slot(plan);
-    arrivals.fresh <- new_slot(plan);
+    if (!arrivals.mixed) {
+        arrivals.base <- new_slot(plan);
+        arrivals.fresh <- new_slot(plan);
+        emit(code, plan, allocate_words(), arrivals.base, 4:UInt64 * capacity);
+        emit(code, plan, word_constant(), arrivals.fresh, 0:UInt64)
+    };
     arrivals.first <- new_slot(plan);
     arrivals.last <- new_slot(plan);
     arrivals.count <- new_slot(plan);
@@ -4203,14 +4274,25 @@ func prepare_deferred_arrivals(code:NativeCommands in C, plan:NativePlan in P,
     arrivals.one <- new_slot(plan);
     arrivals.fatal <- new_slot(plan);
     new_slot(plan):void;
-    emit(code, plan, allocate_words(), arrivals.base, 4:UInt64 * capacity);
-    emit(code, plan, word_constant(), arrivals.fresh, 0:UInt64);
     emit(code, plan, word_constant(), arrivals.first, 0:UInt64);
     emit(code, plan, word_constant(), arrivals.last, 0:UInt64);
     emit(code, plan, word_constant(), arrivals.count, 0:UInt64);
     emit(code, plan, word_constant(), arrivals.zero, 0:UInt64);
     emit(code, plan, word_constant(), arrivals.one, 1:UInt64);
     emit(code, plan, word_constant(), arrivals.fatal, 0:UInt64)
+}
+
+func retire_defer_record(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    record:UInt64, mixed:bool) -> void where {owner C, owner P, owner R} {
+    if (!mixed || record == no_node()) return;
+    val dynamic <- descriptor_load(code, plan, record, defer_storage_word());
+    val release <- new_block(plan);
+    val done <- new_block(plan);
+    command(code, plan, branch_equal(), dynamic, 0:UInt64, done, release);
+    position(code, plan, state, release);
+    emit(code, plan, release_defer_record(), record, 0:UInt64);
+    finish_block(code, plan, state, done);
+    position(code, plan, state, done)
 }
 
 # Records carry a category, site, release owner and next link. The queue
@@ -4220,13 +4302,13 @@ func append_deferred_arrival(code:NativeCommands in C, plan:NativePlan in P, sta
     val empty <- new_block(plan);
     val linked <- new_block(plan);
     val done <- new_block(plan);
-    emit(code, plan, store_target(), descriptor_word(code, plan, member, 3:UInt64), zero);
+    emit(code, plan, store_target(), descriptor_word(code, plan, member, defer_link_word()), zero);
     command(code, plan, branch_equal(), first, 0:UInt64, empty, linked);
     position(code, plan, state, empty);
     emit(code, plan, copy_word(), first, member);
     finish_block(code, plan, state, done);
     position(code, plan, state, linked);
-    emit(code, plan, store_target(), descriptor_word(code, plan, last, 3:UInt64), member);
+    emit(code, plan, store_target(), descriptor_word(code, plan, last, defer_link_word()), member);
     finish_block(code, plan, state, done);
     position(code, plan, state, done);
     emit(code, plan, copy_word(), last, member)
@@ -4242,6 +4324,7 @@ func queue_deferred_failure(code:NativeCommands in C, plan:NativePlan in P, stat
     position(code, plan, state, catchable);
     val member <- reused;
     if (reused == no_node()) {
+        if (arrivals.base == no_node()) { plan.diagnostic <- invalid_native_module(); return };
         member <- new_slot(plan);
         command(code, plan, advance_words(), member, arrivals.base, arrivals.fresh, 4:UInt64);
         command(code, plan, checked_add(), arrivals.fresh, arrivals.fresh, arrivals.one, arithmetic_fault())
@@ -4258,6 +4341,7 @@ func queue_deferred_failure(code:NativeCommands in C, plan:NativePlan in P, stat
     emit(code, plan, copy_completion(), arrivals.fatal, category);
     emit(code, plan, copy_word(), arrivals.fatal + 1:UInt64, site);
     emit(code, plan, release_exception(), source_owner, 0:UInt64);
+    retire_defer_record(code, plan, state, reused, arrivals.mixed);
     finish_block(code, plan, state, queued);
     position(code, plan, state, queued)
 }
@@ -4266,8 +4350,11 @@ func finish_delayed_failure(code:NativeCommands in C, plan:NativePlan in P, stat
     arrivals:const DeferredArrivals in A, failed:UInt64, saved:UInt64, reused:UInt64, next:UInt64) -> void
     where {owner C, owner P, owner R, const owner A} {
     val held <- saved_exception_owner(plan, saved);
-    if (arrivals.base == no_node()) {
-        dispose_on_exit(code, plan, state, failed, held, next);
+    if (arrivals.first == no_node()) {
+        position(code, plan, state, failed);
+        retire_defer_record(code, plan, state, reused, arrivals.mixed);
+        emit(code, plan, release_exception(), held, 0:UInt64);
+        finish_block(code, plan, state, next);
         return
     };
     position(code, plan, state, failed);
@@ -4275,7 +4362,10 @@ func finish_delayed_failure(code:NativeCommands in C, plan:NativePlan in P, stat
         val transfer <- new_block(plan);
         val ordinary <- new_block(plan);
         command(code, plan, branch_equal(), pending_target(), 0:UInt64, ordinary, transfer);
-        dispose_on_exit(code, plan, state, transfer, held, next);
+        position(code, plan, state, transfer);
+        retire_defer_record(code, plan, state, reused, arrivals.mixed);
+        emit(code, plan, release_exception(), held, 0:UInt64);
+        finish_block(code, plan, state, next);
         position(code, plan, state, ordinary)
     };
     queue_deferred_failure(code, plan, state, arrivals, pending_category(), pending_site(), pending_exception_owner(), reused);
@@ -4285,7 +4375,7 @@ func finish_delayed_failure(code:NativeCommands in C, plan:NativePlan in P, stat
 
 func settle_deferred_arrivals(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     arrivals:const DeferredArrivals in A, at:UInt64) -> void where {owner C, owner P, owner R, const owner A} {
-    if (arrivals.base == no_node()) return;
+    if (arrivals.first == no_node()) return;
     val aggregate <- new_slot(plan);
     val status <- new_slot(plan);
     val check_members <- new_block(plan);
@@ -4357,7 +4447,13 @@ func settle_deferred_arrivals(code:NativeCommands in C, plan:NativePlan in P, st
     emit(code, plan, release_exception(), owner, 0:UInt64);
     finish_block(code, plan, state, advance);
     position(code, plan, state, advance);
-    emit(code, plan, load_target(), member, descriptor_word(code, plan, member, 3:UInt64));
+    if (arrivals.mixed) {
+        val successor <- descriptor_load(code, plan, member, defer_link_word());
+        retire_defer_record(code, plan, state, member, true);
+        emit(code, plan, copy_word(), member, successor)
+    } else {
+        emit(code, plan, load_target(), member, descriptor_word(code, plan, member, defer_link_word()))
+    };
     finish_block(code, plan, state, check_next);
     position(code, plan, state, done)
 }
@@ -4424,15 +4520,20 @@ func complete_delayed_action(code:NativeCommands in C, plan:NativePlan in P, sta
         dispatch_cleanup_return(code, plan, state, saved, resumed, replaced);
         position(code, plan, state, resumed);
         resume_cleanup(code, plan, saved);
+        retire_defer_record(code, plan, state, member, arrivals.mixed);
         finish_block(code, plan, state, next);
     } else {
         if (state.live) {
             resume_cleanup(code, plan, saved);
+            retire_defer_record(code, plan, state, member, arrivals.mixed);
             finish_block(code, plan, state, next);
         };
     };
     finish_delayed_failure(code, plan, state, arrivals, control.failed, saved, member, next);
-    dispose_on_exit(code, plan, state, replaced, held, completes_return);
+    position(code, plan, state, replaced);
+    retire_defer_record(code, plan, state, member, arrivals.mixed);
+    emit(code, plan, release_exception(), held, 0:UInt64);
+    finish_block(code, plan, state, completes_return);
     if (scan_flag != no_node()) {
         # This edge is reached only once a replacement return has been
         # prepared and delivered by its enclosing guards and finalizers.
@@ -4445,7 +4546,7 @@ func complete_delayed_action(code:NativeCommands in C, plan:NativePlan in P, sta
 func lower_delayed_block(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, arrivals:const DeferredArrivals in A,
-    body:UInt64, next:UInt64) -> void
+    body:UInt64, member:UInt64, next:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
         owner C, owner P, owner R, const owner A} {
     ref control = make DelayedContinuation {
@@ -4454,7 +4555,7 @@ func lower_delayed_block(nodes:const ExprNodes in N, names:const NameBindings in
     };
     begin_delayed_action(code, plan, state, control);
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, body);
-    complete_delayed_action(code, plan, state, arrivals, control, no_node(), next)
+    complete_delayed_action(code, plan, state, arrivals, control, member, next)
 }
 
 # Detach the input once. Save each successor before moving or relinking
@@ -4462,12 +4563,12 @@ func lower_delayed_block(nodes:const ExprNodes in N, names:const NameBindings in
 func lower_deferred_visit(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, arrivals:const DeferredArrivals in A,
-    clauses:UInt64, next:UInt64) -> void
+    clauses:UInt64, record:UInt64, next:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
         owner C, owner P, owner R, const owner A} {
     ref first = make UInt64 { no_node() };
     ref last = make GuardClauseSites { target <- no_node(); previous <- no_node() };
-    if (arrivals.base == no_node() ||
+    if (arrivals.first == no_node() ||
         !first_sequence_entry(nodes, state.syntax_revision, state.syntax_used, clauses, ClauseSequence, first)) {
         plan.diagnostic <- invalid_native_module();
         return
@@ -4497,7 +4598,7 @@ func lower_deferred_visit(nodes:const ExprNodes in N, names:const NameBindings i
     position(code, plan, state, scan);
     command(code, plan, branch_equal(), member, 0:UInt64, merge, visit);
     position(code, plan, state, visit);
-    val successor <- descriptor_load(code, plan, member, 3:UInt64);
+    val successor <- descriptor_load(code, plan, member, defer_link_word());
     ref control = make DelayedContinuation {
         prior_failure <- no_node(); prior_return <- no_node(); prior_caught <- no_node();
         saved <- no_node(); failed <- no_node(); returned <- no_node()
@@ -4516,7 +4617,7 @@ func lower_deferred_visit(nodes:const ExprNodes in N, names:const NameBindings i
     position(code, plan, state, merge);
     command(code, plan, branch_equal(), unmatched_first, 0:UInt64, finalize, link);
     position(code, plan, state, link);
-    emit(code, plan, store_target(), descriptor_word(code, plan, unmatched_last, 3:UInt64), arrivals.first);
+    emit(code, plan, store_target(), descriptor_word(code, plan, unmatched_last, defer_link_word()), arrivals.first);
     command(code, plan, branch_equal(), arrivals.first, 0:UInt64, set_tail, set_head);
     position(code, plan, state, set_tail);
     emit(code, plan, copy_word(), arrivals.last, unmatched_last);
@@ -4525,9 +4626,12 @@ func lower_deferred_visit(nodes:const ExprNodes in N, names:const NameBindings i
     emit(code, plan, copy_word(), arrivals.first, unmatched_first);
     finish_block(code, plan, state, finalize);
     position(code, plan, state, finalize);
-    if (finalizer == no_node()) { finish_block(code, plan, state, next) } else {
+    if (finalizer == no_node()) {
+        retire_defer_record(code, plan, state, record, arrivals.mixed);
+        finish_block(code, plan, state, next)
+    } else {
         lower_delayed_block(nodes, names, links, interfaces, facts, sites, code, plan, state,
-            arrivals, finalizer, next)
+            arrivals, finalizer, record, next)
     }
 }
 
@@ -4535,7 +4639,7 @@ func lower_deferred_visit(nodes:const ExprNodes in N, names:const NameBindings i
 # invocation preserves the pending result. In a collecting drain, an
 # ordinary failure goes in the same queue as failures from delayed blocks.
 func finish_deferred_invocation(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    arrivals:const DeferredArrivals in A, here_result:UInt64, next:UInt64) -> void
+    arrivals:const DeferredArrivals in A, here_result:UInt64, record:UInt64, next:UInt64) -> void
     where {owner C, owner P, owner R, const owner A} {
     if (here_result != no_node()) {
         val ordinary <- new_block(plan);
@@ -4545,14 +4649,24 @@ func finish_deferred_invocation(code:NativeCommands in C, plan:NativePlan in P, 
         invocation_failure(code, plan);
         emit(code, plan, copy_word(), pending_target(), call_target());
         emit(code, plan, copy_word(), returned_word(), here_result);
+        retire_defer_record(code, plan, state, record, arrivals.mixed);
         finish_block(code, plan, state, next);
         position(code, plan, state, ordinary);
     };
     val failed <- new_block(plan);
-    command(code, plan, branch_equal(), call_category(), 0:UInt64, next, failed);
+    val succeeded <- if (arrivals.mixed) { new_block(plan) } else { next };
+    command(code, plan, branch_equal(), call_category(), 0:UInt64, succeeded, failed);
+    if (arrivals.mixed) {
+        position(code, plan, state, succeeded);
+        retire_defer_record(code, plan, state, record, true);
+        finish_block(code, plan, state, next)
+    };
     position(code, plan, state, failed);
-    if (arrivals.base == no_node()) { invocation_failure(code, plan) } else {
-        queue_deferred_failure(code, plan, state, arrivals, call_category(), call_site(), call_exception_owner(), no_node())
+    if (arrivals.first == no_node()) {
+        invocation_failure(code, plan);
+        retire_defer_record(code, plan, state, record, arrivals.mixed)
+    } else {
+        queue_deferred_failure(code, plan, state, arrivals, call_category(), call_site(), call_exception_owner(), record)
     };
     finish_block(code, plan, state, next);
 }
@@ -4580,78 +4694,136 @@ func drain_native_handle(code:NativeCommands in C, plan:NativePlan in P, state:L
     };
 }
 
+func restore_deferred_arguments(links:const NameWork in L, code:NativeCommands in C, plan:NativePlan in P,
+    record:UInt64, first:UInt64, used:UInt64) -> void where {const owner L, owner C, owner P} {
+    val argument <- first;
+    for (offset in 0:UInt64 .. used) {
+        if (argument == no_node()) return;
+        emit(code, plan, load_target(), slot(argument),
+            descriptor_word(code, plan, record, defer_header_words() + offset));
+        (argument <- links[argument].next):void
+    }
+}
+
+func lower_deferred_action(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, arrivals:const DeferredArrivals in A,
+    action:UInt64, record:UInt64, next:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+           owner C, owner P, owner R, const owner A} {
+    val controller <- region_controller(state, action);
+    if (controller != no_node()) {
+        emit(code, plan, region_release(), controller, 0:UInt64);
+        finish_block(code, plan, state, next);
+        return
+    };
+    if (drain_native_handle(code, plan, state, action, next)) return;
+    ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node(); };
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
+    ref argument = make UInt64 { no_node() };
+    val here <- no_node();
+    val form <- OrdinaryInvocation;
+    case inspect_defer(nodes, state.syntax_revision, state.syntax_used, action, deferred) of {
+        DeferBody -> {
+            lower_delayed_block(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                arrivals, deferred.operand, record, next)
+        };
+        DeferFallback -> {
+            lower_deferred_visit(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                arrivals, deferred.clauses, record, next)
+        };
+        DeferCall -> {
+            here <- planned_here_call(state, deferred.invocation);
+            if (here != no_node()) {
+                emit_here_call(links, facts, code, plan, state, here);
+                finish_deferred_invocation(code, plan, state, arrivals, slot(here), record, next)
+            } else {
+                form <- inspect_invocation(nodes, state.syntax_revision, state.syntax_used, deferred.invocation, call);
+                if ((form != OrdinaryInvocation && form != EffectfulInvocation) ||
+                    !first_sequence_entry(nodes, state.syntax_revision, state.syntax_used, call.arguments, ArgumentSequence, argument)) {
+                    plan.diagnostic <- invalid_native_module();
+                    return
+                };
+                if (names[action].repeated_defer) {
+                    restore_deferred_arguments(links, code, plan, record, argument, state.syntax_used)
+                };
+                invoke(nodes, links, facts, code, plan, state, deferred.invocation, argument,
+                    form == EffectfulInvocation, no_node(), sum_call_words(state, deferred.invocation)):void;
+                if (form == OrdinaryInvocation) {
+                    finish_deferred_invocation(code, plan, state, arrivals, no_node(), record, next)
+                } else { finish_block(code, plan, state, next) }
+            }
+        };
+        _ -> { (plan.diagnostic <- invalid_native_module()):void }
+    }
+}
+
 func drain_scope(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
                  sites:const CompletionSites in S, code:NativeCommands in C,
                  plan:NativePlan in P, state:LoweringState in R, scope:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
+    val head <- state.defer_head;
+    val mixed <- head != no_node();
+    ref arrivals = make DeferredArrivals {
+        mixed <- mixed; base <- no_node(); fresh <- no_node(); first <- no_node(); last <- no_node();
+        count <- no_node(); zero <- no_node(); one <- no_node(); fatal <- no_node()
+    };
+    if (sites[scope].event == publishes_deferred_failures()) {
+        val capacity <- if (mixed) { 0:UInt64 } else { deferred_arrival_capacity(sites, scope, state.syntax_used) };
+        prepare_deferred_arrivals(code, plan, arrivals, capacity)
+    };
+    val scan <- no_node();
+    val done <- no_node();
+    val record <- no_node();
+    val tag <- no_node();
+    if (mixed) {
+        scan <- new_block(plan);
+        done <- new_block(plan);
+        val pop <- new_block(plan);
+        record <- new_slot(plan);
+        finish_block(code, plan, state, scan);
+        position(code, plan, state, scan);
+        command(code, plan, branch_equal(), head, 0:UInt64, done, pop);
+        position(code, plan, state, pop);
+        emit(code, plan, copy_word(), record, head);
+        emit(code, plan, load_target(), head, descriptor_word(code, plan, record, defer_link_word()));
+        (tag <- descriptor_load(code, plan, record, defer_action_word())):void
+    };
     val action <- sites[scope].last_defer;
     val invoke_block <- no_node();
     val next <- no_node();
-    val here <- no_node();
-    val controller <- no_node();
-    ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node(); };
-    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
-    ref argument = make UInt64 { no_node() };
-    val kind <- NotADefer;
-    val invocation_mode <- OrdinaryInvocation;
-    ref arrivals = make DeferredArrivals {
-        base <- no_node(); fresh <- no_node(); first <- no_node(); last <- no_node();
-        count <- no_node(); zero <- no_node(); one <- no_node(); fatal <- no_node()
-    };
-    prepare_deferred_arrivals(code, plan, arrivals, deferred_arrival_capacity(sites, scope, state.syntax_used));
+    val ready <- no_node();
     for (unused in 0:UInt64 .. syntax_len(nodes)) {
         if (plan.diagnostic != 0:UInt8) return;
         if (action == no_node()) {
+            if (mixed) {
+                emit(code, plan, unreachable_block(), 0:UInt64, 0:UInt64);
+                position(code, plan, state, done)
+            };
             settle_deferred_arrivals(code, plan, state, arrivals, syntax_first(nodes, state.syntax_used, scope));
             return
         };
         invoke_block <- new_block(plan);
         next <- new_block(plan);
-        command(code, plan, branch_on_flow_flag(), slot(action), 0:UInt64, next, invoke_block);
-        position(code, plan, state, invoke_block);
-        emit(code, plan, write_flow_flag(), slot(action), 0:UInt64);
-        controller <- region_controller(state, action);
-        if (controller != no_node()) {
-            emit(code, plan, region_release(), controller, 0:UInt64);
-            finish_block(code, plan, state, next)
+        if (mixed) {
+            command(code, plan, branch_equal(), tag, action, invoke_block, next)
         } else {
-            if (!drain_native_handle(code, plan, state, action, next)) {
-                kind <- inspect_defer(nodes, state.syntax_revision, state.syntax_used, action, deferred);
-                case kind of {
-                    DeferBody -> {
-                        lower_delayed_block(nodes, names, links, interfaces, facts, sites, code, plan, state,
-                            arrivals, deferred.operand, next)
-                    };
-                    DeferFallback -> {
-                        lower_deferred_visit(nodes, names, links, interfaces, facts, sites, code, plan, state,
-                            arrivals, deferred.clauses, next)
-                    };
-                    DeferCall -> {
-                        here <- planned_here_call(state, deferred.invocation);
-                        if (here != no_node()) {
-                            emit_here_call(links, facts, code, plan, state, here);
-                            finish_deferred_invocation(code, plan, state, arrivals, slot(here), next);
-                        } else {
-                            invocation_mode <- inspect_invocation(nodes, state.syntax_revision, state.syntax_used, deferred.invocation, call);
-                            if ((invocation_mode != OrdinaryInvocation && invocation_mode != EffectfulInvocation) ||
-                                !first_sequence_entry(nodes, state.syntax_revision, state.syntax_used, call.arguments, ArgumentSequence, argument)) {
-                                plan.diagnostic <- invalid_native_module();
-                                return;
-                            };
-                            invoke(nodes, links, facts, code, plan, state, deferred.invocation, argument,
-                                invocation_mode == EffectfulInvocation, no_node(), sum_call_words(state, deferred.invocation)):void;
-                            if (invocation_mode == OrdinaryInvocation) {
-                                finish_deferred_invocation(code, plan, state, arrivals, no_node(), next)
-                            } else { finish_block(code, plan, state, next); };
-                        };
-                    };
-                    _ -> { plan.diagnostic <- invalid_native_module(); return }
-                };
-            };
+            command(code, plan, branch_on_flow_flag(), slot(action), 0:UInt64, next, invoke_block)
         };
+        position(code, plan, state, invoke_block);
+        if (!names[action].repeated_defer) {
+            if (mixed) {
+                ready <- new_block(plan);
+                command(code, plan, branch_on_flow_flag(), slot(action), 0:UInt64, scan, ready);
+                position(code, plan, state, ready)
+            };
+            emit(code, plan, write_flow_flag(), slot(action), 0:UInt64)
+        };
+        lower_deferred_action(nodes, names, links, interfaces, facts, sites, code, plan, state, arrivals,
+            action, record, if (mixed) { scan } else { next });
         position(code, plan, state, next);
-        action <- sites[action].previous_defer;
-    };
+        (action <- sites[action].previous_defer):void
+    }
 }
 
 func begin_lexical_owner(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
@@ -4680,6 +4852,7 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
                       plan:NativePlan in P, state:LoweringState in R, scope:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
     val outer_scope <- state.active_scope;
+    val outer_defer_head <- state.defer_head;
     val outer_exception <- state.exception_target;
     val outer_return_target <- state.return_target;
     val outer_return_slot <- state.return_slot;
@@ -4708,7 +4881,7 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     state.return_slot <- destination;
     state.local_return <- false;
     open_effect_scope(code, plan, state, scope);
-    initialize_defer_flags(sites, code, plan, scope, syntax_len(nodes));
+    initialize_defer_scope(names, sites, code, plan, state, scope);
     initialize_guarded_locals(names, code, plan, scope);
     begin_lexical_owner(facts, code, plan, scope);
     lower_list(nodes, names, links, interfaces, facts, sites, code, plan, state, scope, BlockSequence, destination, false);
@@ -4722,6 +4895,7 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     release_lexical_owner(facts, code, plan, scope);
     val resumes <- normal || state.local_return;
     state.active_scope <- outer_scope;
+    state.defer_head <- outer_defer_head;
     state.return_identity <- outer_identity;
     state.supplier_return <- outer_supplier_return;
     state.exception_target <- outer_exception;
@@ -4760,6 +4934,7 @@ func reset_activation(state:LoweringState in R, scope:UInt64, cleanup:UInt64,
     state.descriptor <- no_node();
     state.active_function <- scope;
     state.active_scope <- scope;
+    state.defer_head <- no_node();
     state.exception_target <- cleanup;
     state.return_target <- returned;
     state.return_slot <- return_slot;
@@ -4904,7 +5079,7 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
     start_activation(code, plan, state, entry);
     if (check_return) { emit(code, plan, word_constant(), return_ready, 0:UInt64); } else {};
     open_effect_scope(code, plan, state, scope);
-    initialize_defer_flags(sites, code, plan, scope, syntax_len(nodes));
+    initialize_defer_scope(names, sites, code, plan, state, scope);
     initialize_guarded_locals(names, code, plan, scope);
     begin_lexical_owner(facts, code, plan, scope);
     if (program) {
@@ -5348,7 +5523,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         return_identity <- no_node(); supplier_return <- no_node();
         supplier_call <- no_node(); descriptor <- no_node();
         syntax_revision <- tree.revision; syntax_used <- tree.used;
-        active_function <- no_node(); active_scope <- no_node(); exception_target <- no_node();
+        active_function <- no_node(); active_scope <- no_node(); defer_head <- no_node(); exception_target <- no_node();
         return_target <- no_node(); return_slot <- no_node(); return_ready <- no_node();
         caught_failure <- no_node(); live <- true; local_return <- false;
         scope_cleanup <- no_node(); scope_scan_flag <- no_node(); scope_scan_pending <- false;

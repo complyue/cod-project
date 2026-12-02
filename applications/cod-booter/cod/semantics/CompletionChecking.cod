@@ -83,7 +83,7 @@ using "./OperandChecking.cod" IntegerConversion { NoIntegerCheck, InexactInteger
 using "./OperandChecking.cod" {
     OperandFacts, ScopedTextOutcomes, source_handle_loan, nullable_ptr, borrowed_ref, never_result, void_result, scalar_u64, scalar_u8, declared_scalar, has_value_tail, allocated_source_array,
     unreachable_case_item, misses_case_arm, has_terminal_defer_before, present_target, absent_target, selected_target_presence,
-    owned_region_value,
+    owned_region_value, scalar_kind, independent_value,
 };
 using "./../graph/ModuleExports.cod" {
     exception_root_identity, null_pointer_identity, missing_return_identity, unexpected_case_identity, unhandled_defer_identity,
@@ -1022,6 +1022,27 @@ func record_registration(sites:CompletionSites in X, scope:UInt64, at:UInt64) ->
     return;
 }
 
+func ready_repeated_defer(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
+    invocation:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner L, const owner F} {
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    val definition <- facts[invocation].call_definition;
+    if (definition >= used || links[invocation].imported_function != no_node() ||
+        inspect_invocation(nodes, revision, used, invocation, call) != OrdinaryInvocation ||
+        (facts[invocation].kind != void_result() && facts[invocation].kind != never_result() &&
+         !scalar_kind(facts[invocation].kind))) return false;
+    ref first = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, revision, used, call.arguments, ArgumentSequence, first)) return false;
+    val argument <- first;
+    for (unused in 0:UInt64 .. used) {
+        if (argument == no_node()) return true;
+        if (!scalar_kind(facts[argument].kind) || facts[argument].reception != independent_value() ||
+            facts[argument].owner_chain != no_node()) return false;
+        (argument <- links[argument].next):void
+    };
+    return false
+}
+
 export func can_continue(sites:const CompletionSites in X, child:UInt64) -> bool where {const owner X} {
     return child == no_node() || sites[child].can_continue != 0:UInt8;
 }
@@ -1607,6 +1628,14 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         return 0:UInt8
     };
     if (defer_shape == DeferCall || defer_shape == DeferBody) {
+        if (names[at].repeated_defer) {
+            val repeated_scope <- collecting_scope(nodes, names, facts, sites, at, at, used, revision);
+            if (repeated_scope == no_node() || !ready_repeated_defer(nodes, links, facts, deferred.invocation, used, revision))
+                return unproved_deferred_error();
+            record_registration(sites, repeated_scope, at);
+            return route_failure(nodes, names, links, facts, sites, at, used, revision,
+                out_of_memory_identity(), 0:UInt8, possible_failure())
+        };
         record_registration(sites, names[at].scope, at);
         return 0:UInt8;
     };

@@ -1056,6 +1056,23 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       if (a >= slots || b == 0 || b > PTRDIFF_MAX / sizeof(uint64_t)) return false;
       cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, cod_llvm_allocate_words(state, b), state->word, ""));
       return true;
+    case COD_LLVM_DEFER_RECORD: {
+      if (a >= slots || b == 0 || b > SIZE_MAX / sizeof(uint64_t) || c >= slots || a == c || d)
+        return false;
+      LLVMTypeRef types[] = {state->word, state->pointer};
+      LLVMValueRef args[] = {cod_llvm_word(state, b * sizeof(uint64_t)), cod_llvm_slot(state, c)};
+      LLVMValueRef record = cod_llvm_runtime_call(state, "cod_lang_defer_allocate",
+          state->pointer, types, args, 2);
+      cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, record, state->word, ""));
+      return true;
+    }
+    case COD_LLVM_DEFER_FREE: {
+      if (a >= slots || b || c || d) return false;
+      LLVMTypeRef types[] = {state->pointer};
+      LLVMValueRef args[] = {cod_llvm_read_address(state, a)};
+      cod_llvm_runtime_call(state, "cod_lang_defer_free", LLVMVoidTypeInContext(state->session->context), types, args, 1);
+      return true;
+    }
     case COD_LLVM_OFFSET_ADDRESS: {
       if (a >= slots || b >= slots || d > 1 || c > PTRDIFF_MAX / (d ? 1 : sizeof(uint64_t))) return false;
       LLVMTypeRef unit = d ? LLVMInt8TypeInContext(state->session->context) : state->word;

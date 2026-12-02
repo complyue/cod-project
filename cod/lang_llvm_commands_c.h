@@ -35,7 +35,8 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_REGION_ACQUIRE, COD_LLVM_REGION_RESERVE, COD_LLVM_REGION_ADDRESS, COD_LLVM_REGION_RELEASE,
   COD_LLVM_REGION_LOCATOR, COD_LLVM_BORROW_WORD_SLOT,
   COD_LLVM_NATIVE_ENTRY, COD_LLVM_NATIVE_ENTRY_PARAMETER, COD_LLVM_UNREACHABLE,
-  COD_LLVM_DEFER_AGGREGATE, COD_LLVM_DEFER_RETAIN
+  COD_LLVM_DEFER_AGGREGATE, COD_LLVM_DEFER_RETAIN,
+  COD_LLVM_DEFER_RECORD, COD_LLVM_DEFER_FREE
 } cod_llvm_command_kind;
 
 /* TEXT_ALLOCATE.d selects the input layout (0 for String, 1 for builder).
@@ -100,6 +101,9 @@ typedef enum cod_llvm_command_kind {
    retained raw spelling. It contributes diagnostic metadata only. */
 #define COD_LLVM_PENDING_EXCEPTION_OWNER 8u
 #define COD_LLVM_CALL_EXCEPTION_OWNER 9u
+
+/* DEFER_RECORD writes the allocated record to a, takes a constant word
+   count in b and writes the failure category to c. DEFER_FREE uses a. */
 
 /* NATIVE_ARGUMENT passes a checked scalar word from slot a with byte width b.
    Width zero passes the address held in that slot, including a handle pair.
