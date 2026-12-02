@@ -160,7 +160,10 @@ using "./../graph/ModuleExportStorage.cod" {
 };
 using "./../graph/ModuleExports.cod" addition_family_shape;
 using "./NameResolution.cod" addition_name;
-using "./NameResolution.cod" { raw_array_fill, raw_element_assertion, permits_raw_element, permits_raw_array, rebinds_local_selection };
+using "./NameResolution.cod" {
+    raw_array_fill, raw_element_assertion, permits_raw_element, permits_raw_array,
+    rebinds_local_selection, needs_regional_array_initializer
+};
 using "./../syntax/ParserStorage.cod" { ReadinessAssertionSites, inspect_ref_readiness_assertion };
 using "./../syntax/ParserStorage.cod" ExprPayload { PrecedingAddition };
 using "./../syntax/ParserStorage.cod" { completion_syntax, CompletionSyntax { ReturnCompletion, ContinueCompletion } };
@@ -11897,6 +11900,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 contextual <- if (placement == no_node() && at < cases.size) {
                     case cases[at] of { RegionalArrayInitializer { val owner_site <-, } -> owner_site; _ -> no_node() }
                 } else { no_node() };
+                if (contextual == no_node() && needs_regional_array_initializer(links, at)) return unproved_owner();
                 if (contextual != no_node() && (contextual >= cases.size || !(case cases[contextual] of {
                     DirectRegionAcquisition -> contextual > at;
                     RegionLocalAcquisition -> contextual < at && region_holder_access(nodes, contextual) == WritableRegionHolder;
@@ -12491,7 +12495,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 facts[destination].target_readonly != 0:UInt8)
         };
         if (scalar_kind(facts[destination].kind) || facts[destination].kind == product_kind() ||
-            ((facts[destination].kind == source_sum_target() || facts[destination].kind == source_product_loan()) &&
+            ((facts[destination].kind == source_sum_target() || facts[destination].kind == source_product_loan() ||
+              facts[destination].kind == generic_member_loan()) &&
              facts[destination].reception == nullable_ptr()))
             return check_local_rebind(nodes, names, facts, at, destination, assignment.input, used, revision);
         return check_text_installation(nodes, facts, at, destination, assignment.input)

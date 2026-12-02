@@ -253,6 +253,7 @@ export array NameWork[UInt64]:NameWorkSlot;
 
 # Low three bits hold the raw operand use. Bits 3 and 4 record construction
 # and repetition. Bit 5 records whether a local selection can be rebound.
+# Bit 6 requests the checked regional destination of a repeated array initializer.
 export func raw_element_assertion(work:const NameWork in W, at:UInt64)
     -> bool where {const owner W} {
     return work[at].array_use % 8:UInt64 == 3:UInt64
@@ -312,6 +313,11 @@ export func is_repeated_indexed_initializer(work:const NameWork in W, at:UInt64)
     return (flags / 16:UInt64) % 2:UInt64 != 0:UInt64
 }
 
+export func needs_regional_array_initializer(work:const NameWork in W, at:UInt64)
+    -> bool where {const owner W} {
+    return (work[at].array_use / 64:UInt64) % 2:UInt64 != 0:UInt64
+}
+
 func with_array_construction(flags:UInt64, enabled:bool) -> UInt64 {
     val old <- (flags / 8:UInt64) % 2:UInt64 * 8:UInt64;
     return flags - old + (if (enabled) { 8:UInt64 } else { 0:UInt64 })
@@ -320,6 +326,11 @@ func with_array_construction(flags:UInt64, enabled:bool) -> UInt64 {
 func with_repeated_indexed_initializer(flags:UInt64, enabled:bool) -> UInt64 {
     val old <- (flags / 16:UInt64) % 2:UInt64 * 16:UInt64;
     return flags - old + (if (enabled) { 16:UInt64 } else { 0:UInt64 })
+}
+
+func with_regional_array_initializer(flags:UInt64, enabled:bool) -> UInt64 {
+    val old <- (flags / 64:UInt64) % 2:UInt64 * 64:UInt64;
+    return flags - old + (if (enabled) { 64:UInt64 } else { 0:UInt64 })
 }
 
 export data NameResolutionResult {
@@ -2246,9 +2257,12 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
     };
     val shape <- inspect_construction(nodes, state.syntax_revision, state.syntax_used, at, construction);
     val adapted <- adapted_owner_view(nodes, construction.placement);
-    if (state.repeated && (state.here_group || state.local_sum_input != at ||
+    val repeated_array_field <- state.repeated && state.field_reference_initializer == at &&
+        shape == PositionalConstruction && construction.placement == no_node() && construction.queried_operand == no_node();
+    val requires_indexed_target <- state.repeated && !adapted && !repeated_array_field;
+    if (state.repeated && (state.here_group || (requires_indexed_target && (state.local_sum_input != at ||
         (shape != BracedConstruction && shape != StorageReservation) || construction.placement != no_node() ||
-        construction.queried_operand != no_node())) {
+        construction.queried_operand != no_node())))) {
         reject_name(state, at, unsupported_repeated_construction());
         return
     };
@@ -2306,7 +2320,7 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         record_initializer <- applied ||
             (kind == record_type() && !has_exception_parent(nodes, bindings, definition, state.syntax_revision, state.syntax_used)) ||
             (kind == ordinary_selection() && bindings[definition].imported_kind == record_export());
-        if (state.repeated) {
+        if (requires_indexed_target) {
             if (!record_initializer) { reject_name(state, at, unsupported_repeated_construction()); return };
             # The indexed transfer must later prove a complete bits operand.
             (work[at].array_use <- with_repeated_indexed_initializer(work[at].array_use, true)):void
@@ -2322,6 +2336,10 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
               ((has_array_destination && bindings[definition].imported_kind == array_export()) ||
                (state.source_only && construction.placement != no_node() &&
                 bindings[requested].module_use == (SelectedType:ModuleNameUse)))));
+        if (repeated_array_field) {
+            if (!array_initializer) { reject_name(state, at, unsupported_repeated_construction()); return };
+            (work[at].array_use <- with_regional_array_initializer(work[at].array_use, true)):void
+        };
         if (!text_initializer && !builder_initializer && !record_initializer && !array_initializer && !imported_enum &&
             !native_scalar(kind) && kind != builtin_void() && kind != enum_type()) {
             reject_name(state, at, unsupported_ordinary_construction());
@@ -5807,6 +5825,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         work[at].integer_context <- (NoIntegerContext:IntegerContext);
         work[at].branded_formals <- false;
         work[at].array_use <- with_repeated_indexed_initializer(work[at].array_use, false);
+        work[at].array_use <- with_regional_array_initializer(work[at].array_use, false);
         work[at].selected_constructor <- selected[at:AstRow].constructor_selection != no_node();
         work[at].selected_sum_argument_call <- no_node();
         if (selected[at:AstRow].kind == callable_export()) {
