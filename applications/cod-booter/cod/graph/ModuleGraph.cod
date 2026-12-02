@@ -1723,11 +1723,11 @@ func reuse_published_array_terms(staged:const ModuleInterfaces in I, prefix:UInt
 # Collect actual construction sites and already bound owners before
 # completing member types or checking each initializer.
 func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameBindings in B,
-    selected:const SelectedExports in E, work:const NameWork in W, staged:ModuleInterfaces in I,
+    selected:const SelectedExports in E, work:const NameWork in W, schemas:const AggregateFacts in A, staged:ModuleInterfaces in I,
     imported:const ModuleInterfaces in G, imported_count:UInt64, module:UInt64, prefix:UInt64,
     members:ConcreteMembers in M, views:SuppliedViews in V, report:NativeDeclarationResult in R,
     used:UInt64, revision:UInt64, object_layout:bool) -> bool
-    where {const owner N, const owner B, const owner E, const owner W, owner I, const owner G, owner M, owner V, owner R} {
+    where {const owner N, const owner B, const owner E, const owner W, const owner A, owner I, const owner G, owner M, owner V, owner R} {
     ref requests = make GenericConstructionRequests(used, make GenericConstructionRequest {
         first <- no_node(); past <- no_node(); site <- no_node(); owner_site <- no_node();
         form <- NoConstruction; has_arguments <- false
@@ -1775,7 +1775,7 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
             (requests[at].past <- next):void
         }
     };
-    return complete_generic_constructions(staged, prefix, next, imported, imported_count, module,
+    return complete_generic_constructions(names, schemas, staged, prefix, next, imported, imported_count, module,
         requests, members, object_layout, views, report)
 }
 
@@ -1938,7 +1938,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         used, revision, progress[0:UInt64].identity, 0:UInt64, result.has_closed_application);
     if (generic_prefix == no_node() ||
         (result.has_closed_application &&
-         !prepare_generic_constructions(nodes, names, selected, work, staged_interfaces,
+         !prepare_generic_constructions(nodes, names, selected, work, aggregate_facts, staged_interfaces,
              published_interfaces, interface_count, progress[0:UInt64].identity, generic_prefix,
              members, views, interface_report, used, revision, native)) ||
         (result.has_closed_application && !complete_named_array_operands(members, aggregate_facts, work,

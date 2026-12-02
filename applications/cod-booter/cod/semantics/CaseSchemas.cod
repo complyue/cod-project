@@ -1,5 +1,5 @@
 using "./GenericTypes.cod" { Products, ArrayMembers, MemberFields, find_member_field,
-    TypeCategory { ConcreteArrayType, ScalarType }, };
+    TypeCategory { BitsNominal, NonBitsNominal, ConcreteArrayType, ScalarType }, };
 using "./NameResolution.cod" { is_array_construction, is_repeated_indexed_initializer };
 using "./NativeDeclarations.cod" {
     SuppliedViews, prepared_writable_product_formal, describe_byte_array,
@@ -162,10 +162,14 @@ export data ConstructorCaseFact =
     } |
     ProductMemberInitializer {
         construction:UInt64, declaration:UInt64, operand:UInt64, offset:UInt64,
-        kind:UInt8, array_member:UInt64, readonly:bool,
+        target:DeclaredType, readonly:bool,
     } |
     ProductMemberField {
         receiver:UInt64, member:UInt64, owner_site:UInt64, offset:UInt64, kind:UInt8, array_member:UInt64,
+        readonly:bool, fixed:bool, formal_owner:bool,
+    } |
+    ProductMemberRecordField {
+        receiver:UInt64, member:UInt64, owner_site:UInt64, offset:UInt64, target:DeclaredType,
         readonly:bool, fixed:bool, formal_owner:bool,
     };
 export array ConstructorCaseFacts[UInt64]:ConstructorCaseFact;
@@ -1484,6 +1488,12 @@ func describe_received_product(facts:const ConstructorCaseFacts in F, site:UInt6
 func describe_inline_product(facts:const ConstructorCaseFacts in F, site:UInt64,
     type:DeclaredType in T) -> bool where {const owner F, owner T} {
     case facts[site] of {
+        ProductMemberRecordField { val target <-, } -> {
+            type.kind <- target.kind;
+            type.defining_module <- target.defining_module;
+            type.identity <- target.identity;
+            return true
+        };
         RegionRootField { val product <- value_type, } -> {
             if (product.kind != record_type()) return false;
             type.kind <- product.kind;
@@ -1872,8 +1882,8 @@ func locate_product_member_field(source:const SourceBytes in S, nodes:const Expr
     return find_member_field(member_fields, products[member].first_field, declaration)
 }
 
-# The current placed path admits independent scalar words and a required
-# closed byte array with the ordinary UInt64 index domain.
+# The placed path admits scalar words, required record references, and
+# required closed byte arrays with the ordinary UInt64 index domain.
 func member_field_kind(arrays:const ArrayMembers in M, member_fields:const MemberFields in M, field:UInt64)
     -> UInt8 where {const owner M} {
     val category <- member_fields[field].target.category;
@@ -1884,9 +1894,10 @@ func member_field_kind(arrays:const ArrayMembers in M, member_fields:const Membe
             return kind;
         return 0:UInt8
     };
+    if (mode != ReferenceFormal) return 0:UInt8;
+    if ((category == BitsNominal || category == NonBitsNominal) && kind == record_type()) return kind;
     val array <- member_fields[field].target.identity;
-    if (mode != ReferenceFormal || category != ConcreteArrayType ||
-        array >= arrays.size || !arrays[array].complete) return 0:UInt8;
+    if (category != ConcreteArrayType || array >= arrays.size || !arrays[array].complete) return 0:UInt8;
     if (arrays[array].index.category != ScalarType || arrays[array].index.type_kind != builtin_u64() ||
         arrays[array].element.category != ScalarType || arrays[array].element.type_kind != builtin_u8())
         return 0:UInt8;
@@ -1929,6 +1940,19 @@ func prepare_product_member_field(source:const SourceBytes in S, nodes:const Exp
     if (field == no_node()) return case_problem(report, selection.field, unknown_inline_field());
     val kind <- member_field_kind(arrays, member_fields, field);
     if (kind == 0:UInt8) return case_problem(report, selection.field, unsupported_bits_construction());
+    if (kind == record_type()) {
+        val origin_module <- member_fields[field].target.module;
+        (facts[site] <- make ProductMemberRecordField {
+            receiver <- receiver; member <- member; owner_site <- owner_site;
+            offset <- member_fields[field].object_offset;
+            target <- make DeclaredType {
+                kind <- kind; defining_module <- if (origin_module == module) { 0:UInt64 } else { origin_module };
+                identity <- member_fields[field].target.identity
+            };
+            readonly <- member_fields[field].readonly; fixed <- member_fields[field].fixed; formal_owner <- formal_owner
+        }):void;
+        return true
+    };
     facts[site] <- make ProductMemberField {
         receiver <- receiver; member <- member; owner_site <- owner_site; kind <- kind;
         offset <- member_fields[field].object_offset;
@@ -1959,8 +1983,17 @@ func prepare_stored_reference_field(source:const SourceBytes in S, nodes:const E
     ref record = make DeclaredType { kind <- record_type(); defining_module <- 0:UInt64; identity <- no_node() };
     val owner_site <- no_node();
     val readonly <- false;
+    val formal_owner <- false;
     if (origin == no_node()) {
         case facts[receiver] of {
+            ProductMemberRecordField { val target <-, val owner <- owner_site, val access <- readonly,
+                val formal <- formal_owner, } -> {
+                record.identity <- target.identity;
+                record.defining_module <- target.defining_module;
+                owner_site <- owner;
+                readonly <- access;
+                (formal_owner <- formal):void
+            };
             RegionRootField { val owner <- owner_site, val type <- value_type, val stored <-, val access <- readonly, }
                 | stored && type.kind == record_type() -> {
                 record.identity <- type.identity;
@@ -1976,7 +2009,8 @@ func prepare_stored_reference_field(source:const SourceBytes in S, nodes:const E
                 record.identity <- type.identity;
                 record.defining_module <- type.defining_module;
                 owner_site <- origin_owner;
-                (readonly <- access):void
+                readonly <- access;
+                (formal_owner <- true):void
             };
             ConstructedProductReference { val construction <-, val origin_owner <- owner_site, val access <- readonly, } -> {
                 case facts[construction] of {
@@ -2002,8 +2036,7 @@ func prepare_stored_reference_field(source:const SourceBytes in S, nodes:const E
     ref field = make UInt64 { no_node() };
     if (read_stored_reference_member(source, nodes, names, selected, work, spellings, spelling_used,
         interfaces, published, aggregate, views, record, selection.field, used, revision, array, field)) {
-        remember_stored_reference_field(facts, site, selection.receiver, owner_site, field, record, array, readonly,
-            origin != no_node() && (case facts[origin] of { ArrayFieldRecordFormal -> true; _ -> false }))
+        remember_stored_reference_field(facts, site, selection.receiver, owner_site, field, record, array, readonly, formal_owner)
     }
 }
 
@@ -2030,7 +2063,11 @@ func prepare_received_fields(source:const SourceBytes in S, nodes:const ExprNode
     val demands_body <- false;
     for (site in 0:UInt64 .. used) {
         if (inspect_field_selection(nodes, revision, used, site, selection) &&
-            (case facts[site] of { CaseSumProjection -> false; InlineProductField -> false; RegionRootField -> false; _ -> true })) {
+            (case facts[site] of {
+                CaseSumProjection -> false; InlineProductField -> false; RegionRootField -> false;
+                StoredExtentField -> false; StoredProductReference -> false; StoredArrayField -> false;
+                _ -> true
+            })) {
             origin <- if (names[selection.receiver].kind == local_binding() ||
                           names[selection.receiver].kind == formal_binding()) {
                 (names[selection.receiver].declaration)
@@ -2944,6 +2981,7 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
     val item <- first;
     val field <- no_node();
     val kind <- 0:UInt8;
+    val origin_module <- 0:UInt64;
     val mode <- FieldTransfer;
     for (unused in 0:UInt64 .. used) {
         if (item == no_node()) {
@@ -2963,12 +3001,16 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
             assignment.destination, used, revision);
         if (field == no_node()) return case_problem(report, assignment.destination, unknown_inline_field());
         kind <- member_field_kind(arrays, member_fields, field);
-        if (kind == 0:UInt8 || (mode == FieldRebind) != (kind == array_type()))
+        if (kind == 0:UInt8 || (mode == FieldRebind) != (kind == array_type() || kind == record_type()))
             return case_problem(report, assignment.destination, unsupported_bits_construction());
+        origin_module <- member_fields[field].target.module;
         (facts[item] <- make ProductMemberInitializer {
             construction <- at; declaration <- member_fields[field].declaration; operand <- assignment.input;
-            offset <- member_fields[field].object_offset; kind <- kind;
-            array_member <- if (kind == array_type()) { (member_fields[field].target.identity) } else { no_node() };
+            offset <- member_fields[field].object_offset;
+            target <- make DeclaredType {
+                kind <- kind; defining_module <- if (origin_module == module) { 0:UInt64 } else { origin_module };
+                identity <- member_fields[field].target.identity
+            };
             readonly <- member_fields[field].readonly
         }):void;
         if (item == last) { (item <- no_node()):void } else {
