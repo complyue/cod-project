@@ -3231,6 +3231,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     };
                     resolve_type_annotation(source, nodes, bindings, work, state, annotation.index, state.used, true, true);
                     if (state.diagnostic == 0:UInt8) {
+                        work[operand.index].array_use <- with_raw_array_receiver(work[operand.index].array_use);
                         resolve_expression(source, nodes, bindings, work, state, operand.index)
                     };
                     return
@@ -4546,8 +4547,9 @@ func resolve_ordinary_formal(source:const SourceBytes in S, nodes:const ExprNode
     val owner_past <- if (names == (AggregateFields:FormalNameRole)) { (state.first) } else { (state.used) };
     resolve_type_annotation(source, nodes, bindings, work, state, binding.annotation, owner_past, false, false);
     if (state.diagnostic != 0:UInt8) return;
-    val raw_extent <- names == (OrdinaryParameters:FormalNameRole) && formal.mode == PointerFormal &&
-        bindings[binding.target_type].kind == builtin_void() && binding.owner_name < state.syntax_used;
+    val raw_extent <- formal.mode == PointerFormal && bindings[binding.target_type].kind == builtin_void() &&
+        ((field && binding.owner_name == no_node()) ||
+         (names == (OrdinaryParameters:FormalNameRole) && binding.owner_name < state.syntax_used));
     if (formal_raw_target(nodes, state.syntax_revision, state.syntax_used, parameter) &&
         !(raw_extent || (field && formal.mode == ReferenceFormal && bindings[binding.target_type].kind == array_type()))) {
         reject_name(state, parameter, unsupported_ordinary_construction());

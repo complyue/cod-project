@@ -40,7 +40,7 @@ using "./../syntax/ParserStorage.cod" {
 };
 using "./NameResolution.cod" {
     named_region_schema, owned_region_binding,
-    NameBindings, NameWork, builtin_bool, builtin_u8, builtin_u64, record_type, find_named_field, locate_named_field, locate_record_field, array_type, formal_binding, ordinary_selection,
+    NameBindings, NameWork, builtin_bool, builtin_u8, builtin_u64, builtin_void, record_type, find_named_field, locate_named_field, locate_record_field, array_type, formal_binding, ordinary_selection,
     owner_binding, local_binding, callable_binding, native_scalar, record_initializer_label, enclosing_callable,
     readonly_sum_loan_parameter, sum_constructor_binding
 };
@@ -71,7 +71,7 @@ export data ConstructorCaseFact =
         definition:UInt64, owner_site:UInt64, value_type:DeclaredType,
         readonly:bool, demand_on_use:bool, c_storage:bool,
     } |
-    ArrayFieldRecordFormal { definition:UInt64, owner_site:UInt64, value_type:DeclaredType, readonly:bool, } |
+    ArrayFieldRecordFormal { definition:UInt64, owner_site:UInt64, value_type:DeclaredType, readonly:bool, stores_extent:bool, } |
     StoredArrayField {
         receiver:UInt64, owner_site:UInt64, field:UInt64, record:DeclaredType, array_module:UInt64, array_identity:UInt64,
         element:DeclaredType, index:ArrayIndexDomain, c_record:bool,
@@ -145,7 +145,11 @@ export data ConstructorCaseFact =
         receiver:UInt64, owner_site:UInt64, field:UInt64, record:DeclaredType, target:DeclaredType,
         formal_owner:bool, nullable:bool, readonly:bool, fixed:bool,
     } |
-    StoredProductAlias { input:UInt64, formal:UInt64, };
+    StoredProductAlias { input:UInt64, formal:UInt64, } |
+    StoredExtentField {
+        receiver:UInt64, owner_site:UInt64, field:UInt64, record:DeclaredType,
+        formal_owner:bool, readonly:bool, fixed:bool,
+    };
 export array ConstructorCaseFacts[UInt64]:ConstructorCaseFact;
 
 func value_product_annotation(names:const NameBindings in B, selected:const SelectedExports in E,
@@ -477,6 +481,14 @@ func read_local_reference_field(nodes:const ExprNodes in N, names:const NameBind
     val identity <- type_identity(names, selected, marker);
     array.nullable <- syntax.mode == PointerFormal;
     if (array.nullable) {
+        if (array.raw_target && names[marker].kind == builtin_void()) {
+            array.target_kind <- builtin_void();
+            array.target_module <- 0:UInt64;
+            array.target_identity <- no_node();
+            array.fixed <- fixed;
+            array.readonly <- binding.readonly;
+            return true
+        };
         if (module != 0:UInt64 || names[marker].kind != record_type() ||
             identity >= aggregate.size || aggregate[identity].declared_c ||
             (aggregate[identity].storage != CoDBitsAggregate && aggregate[identity].storage != CLayoutBitsRecord))
@@ -564,12 +576,14 @@ func read_workspace_scalar_field(nodes:const ExprNodes in N, names:const NameBin
         (type.kind == builtin_u64() || type.kind == builtin_bool() || type.kind == builtin_u8())
 }
 
+enum ReferenceRecordSchema:UInt8 { UnrepresentedReferenceRecord, OrdinaryReferenceRecord, RegionalOfferRecord }
+
 func local_reference_field_record(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, interfaces:const ModuleInterfaces in I, published:UInt64,
     aggregate:const AggregateFacts in A, views:const SuppliedViews in V, work:const NameWork in W, declaration:UInt64, fixed_fields:bool,
     used:UInt64, revision:UInt64)
-    -> bool where {const owner N, const owner B, const owner E, const owner I, const owner A, const owner V, const owner W} {
-    if (declaration >= used || aggregate[declaration].storage != NonBitsAggregate) return false;
+    -> ReferenceRecordSchema where {const owner N, const owner B, const owner E, const owner I, const owner A, const owner V, const owner W} {
+    if (declaration >= used || aggregate[declaration].storage != NonBitsAggregate) return UnrepresentedReferenceRecord;
     ref record = make DeclarationSites {
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
@@ -577,7 +591,7 @@ func local_reference_field_record(nodes:const ExprNodes in N, names:const NameBi
     ref first = make UInt64 { no_node() };
     if (inspect_declaration(nodes, revision, used, declaration, record) != NominalRecord ||
         !first_sequence_entry(nodes, revision, used, record.entries, FormalSequence, first) || first == no_node())
-        return false;
+        return UnrepresentedReferenceRecord;
     ref array = make StoredReferenceType {
         target_kind <- 0:UInt8; target_module <- 0:UInt64; target_identity <- no_node();
         element_kind <- 0:UInt8; element_module <- 0:UInt64; element_identity <- no_node();
@@ -587,22 +601,28 @@ func local_reference_field_record(nodes:const ExprNodes in N, names:const NameBi
     };
     ref field_type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     ref readonly = make bool { false };
-    val has_reference <- false;
+    val shape <- UnrepresentedReferenceRecord:ReferenceRecordSchema;
     val field <- first;
     for (step in 0:UInt64 .. used) {
         if (read_local_reference_field(nodes, names, selected, views, interfaces, published, aggregate,
             field, array, used, revision)) {
-            if (fixed_fields && !array.fixed) return false;
-            (has_reference <- true):void
+            if (fixed_fields && !array.fixed) return UnrepresentedReferenceRecord;
+            if (array.target_kind == builtin_void()) {
+                (shape <- RegionalOfferRecord:ReferenceRecordSchema):void
+            } else {
+                if (shape == UnrepresentedReferenceRecord:ReferenceRecordSchema) {
+                    (shape <- OrdinaryReferenceRecord:ReferenceRecordSchema):void
+                }
+            }
         } else {
             if (!read_workspace_scalar_field(nodes, names, selected, field, used, revision, field_type, readonly))
-                return false
+                return UnrepresentedReferenceRecord
         };
-        if (field == record.entries) return has_reference;
-        if (work[field].next <= field) return false;
+        if (field == record.entries) return shape;
+        if (work[field].next <= field) return UnrepresentedReferenceRecord;
         (field <- work[field].next):void
     };
-    return false
+    return UnrepresentedReferenceRecord
 }
 
 func remember_array_field_record_formal(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -611,12 +631,17 @@ func remember_array_field_record_formal(nodes:const ExprNodes in N, names:const 
     owner_site:UInt64, readonly:bool, type:const DeclaredType in T, used:UInt64, revision:UInt64) -> bool
     where {const owner N, const owner B, const owner E, const owner I, const owner A, const owner V, const owner W, owner F, const owner T} {
     if (type.kind != record_type() || owner_constraint_syntax(nodes, owner_site) == NotOwnerConstraint) return false;
-    val checked <- if (type.defining_module == 0:UInt64) {
+    val shape <- if (type.defining_module == 0:UInt64) {
         local_reference_field_record(nodes, names, selected, interfaces, published, aggregate, views, work, type.identity, false, used, revision)
-    } else { published_array_field_record(interfaces, published, type.defining_module, type.identity) };
-    if (!checked) return false;
+    } else {
+        if (published_array_field_record(interfaces, published, type.defining_module, type.identity)) {
+            OrdinaryReferenceRecord:ReferenceRecordSchema
+        } else { UnrepresentedReferenceRecord:ReferenceRecordSchema }
+    };
+    if (shape == UnrepresentedReferenceRecord:ReferenceRecordSchema) return false;
     facts[formal] <- make ArrayFieldRecordFormal {
-        definition <- definition; owner_site <- owner_site; value_type <- type; readonly <- readonly
+        definition <- definition; owner_site <- owner_site; value_type <- type; readonly <- readonly;
+        stores_extent <- shape == (RegionalOfferRecord:ReferenceRecordSchema)
     };
     return true
 }
@@ -1767,6 +1792,13 @@ func remember_stored_reference_field(facts:ConstructorCaseFacts in F, site:UInt6
     owner_site:UInt64, field:UInt64, record:const DeclaredType in T, array:const StoredReferenceType in A,
     readonly:bool, formal_owner:bool) -> void
     where {owner F, const owner T, const owner A} {
+    if (array.target_kind == builtin_void()) {
+        facts[site] <- make StoredExtentField {
+            receiver <- receiver; owner_site <- owner_site; field <- field; record <- record;
+            formal_owner <- formal_owner; readonly <- array.readonly; fixed <- array.fixed;
+        };
+        return
+    };
     if (array.target_kind == record_type()) {
         facts[site] <- make StoredProductReference {
             receiver <- receiver; owner_site <- owner_site; field <- field; record <- record;
@@ -2715,6 +2747,8 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
                     field, array, used, revision) || (!array.fixed && owner_site == names[at].scope))
                     return case_problem(report, assignment.destination, unsupported_bits_construction())
             };
+            if (array.target_kind == builtin_void() && owner_site == names[at].scope)
+                return case_problem(report, assignment.destination, unsupported_bits_construction());
             if (root_initializer && !array.nullable) {
                 child <- assignment.input;
                 if (array.target_kind != array_type() || child >= views.size ||
@@ -2832,7 +2866,7 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
         if (local_storage != CoDBitsAggregate && !(local_storage == CLayoutBitsRecord &&
             has_inline_aggregate_field(nodes, names, selected, work, type.identity, used, revision))) {
             reference_record <- (local.declaration_const || regional) && local_reference_field_record(nodes, names, selected,
-                interfaces, published, aggregate, views, work, type.identity, !regional, used, revision);
+                interfaces, published, aggregate, views, work, type.identity, !regional, used, revision) != (UnrepresentedReferenceRecord:ReferenceRecordSchema);
             if (!reference_record && !placed_bits) return true
         }
     } else {
