@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-02 — Bind and emit booter type membership
+
+<a id="k-booter-type-membership-20261202"></a>
+**K-BOOTER-TYPE-MEMBERSHIP-20261202.** [The booter](https://github.com/complyue/cod-project/commit/1274aba14105df256c08ca2a4fb863d7f8feb5d9) checks and emits `isa` on represented concrete operands and fixed finite-bits sum alternatives. It evaluates the operand once even when the type determines the answer. The completed import selection publishes the constructor ordinal for both `case` and `isa`. Nullable member tests check the selected target before any tag read. [Membership contract](design/SymbolicDynamicScope.md#type-membership-and-branch-refinement)
+
+All three commands accepted the local and imported package tag controls. Linked `PackageResolution` gives 3, 7 and 9, including a case check using the same selected alternative. Linked nullable scalars give 99 and 7, and an operand throw still reaches its catch before a result is delivered. Disjoint scalar and constructor tests and two independent syntax errors preserve prior providers and objects. The seed-built compiler checks the complete booter and reproduces both C providers. Its full self-object links a second generation that repeats the linked and rejection controls. Nullable sum formals and direct field reads refined by the predicate remain separate implementation work.
+
 ## 2026-12-02 — Diagnose impossible concrete type tests
 
 <a id="k-concrete-match-diagnostics-20261202"></a>
