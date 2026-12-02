@@ -4,7 +4,7 @@ using "./../SourceStorage.cod" SourceBytes;
 using "./../syntax/ParserStorage.cod" no_node;
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, find_interface };
 using "./../semantics/NameResolution.cod" {
-    array_type, record_type, builtin_bool, builtin_u8, builtin_u32, builtin_u64, builtin_i64, builtin_f32, builtin_f64,
+    array_type, record_type, builtin_bool, builtin_u8, builtin_u32, builtin_u64, builtin_i64, builtin_i32, builtin_f32, builtin_f64,
 };
 using "./ProviderTargetLayout.cod" { ABITypeLayouts, host_record_alignment };
 using "./ProviderRecordLayout.cod" {
@@ -12,13 +12,14 @@ using "./ProviderRecordLayout.cod" {
 };
 using "./ProviderNames.cod" emit_provider_member;
 
-enum ScalarSpelling:UInt8 { UnsupportedScalar, Unsigned8, Unsigned32, Unsigned64, Signed64, Binary32, Binary64, }
+enum ScalarSpelling:UInt8 { UnsupportedScalar, Unsigned8, Unsigned32, Unsigned64, Signed64, Binary32, Binary64, Signed32, }
 
 func scalar_spelling(kind:UInt8) -> ScalarSpelling {
     if (kind == builtin_bool() || kind == builtin_u8()) return (Unsigned8:ScalarSpelling);
     if (kind == builtin_u32()) return (Unsigned32:ScalarSpelling);
     if (kind == builtin_u64()) return (Unsigned64:ScalarSpelling);
     if (kind == builtin_i64()) return (Signed64:ScalarSpelling);
+    if (kind == builtin_i32()) return (Signed32:ScalarSpelling);
     if (kind == builtin_f32()) return (Binary32:ScalarSpelling);
     if (kind == builtin_f64()) return (Binary64:ScalarSpelling);
     return (UnsupportedScalar:ScalarSpelling);
@@ -30,6 +31,7 @@ proc emit_scalar(representation:ScalarSpelling) -> void {
         (Unsigned32) -> { emit("uint32_t"); };
         (Unsigned64) -> { emit("uint64_t"); };
         (Signed64) -> { emit("int64_t"); };
+        (Signed32) -> { emit("int32_t"); };
         (Binary32) -> { emit("float"); };
         (Binary64) -> { emit("double"); };
         (UnsupportedScalar) -> {};

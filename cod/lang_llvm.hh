@@ -275,7 +275,7 @@ class LLVMEmission {
   }
   unsigned tag(const Type &type) {
     if (branded(type)) return tag(brand_backing(type));
-    const auto nominal_base = 8 + program_->exception_types.size();
+    const auto nominal_base = 9 + program_->exception_types.size();
     if (type.kind == Type::product || type.kind == Type::native_handle) return nominal_base + type.identity;
     const auto array_base = nominal_base + program_->schemas.size();
     if (type.kind == Type::array) return array_base + type.identity;
@@ -296,7 +296,8 @@ class LLVMEmission {
     case Type::integer: return 1; case Type::uint8: return 2; case Type::uint32: return 3;
     case Type::uint64: return 4; case Type::boolean: return 5; case Type::float32: return 6;
     case Type::float64: return 7; case Type::void_type: return 0;
-    case Type::exception: return 8 + type.identity;
+    case Type::int32: return 8;
+    case Type::exception: return 9 + type.identity;
     default: throw std::logic_error("non-scalar checked native type");
     }
   }
@@ -304,7 +305,8 @@ class LLVMEmission {
     if (branded(type)) return native_type(brand_backing(type));
     switch (type.kind) {
     case Type::integer: case Type::uint64: case Type::procedure: return b_.getInt64Ty();
-    case Type::uint8: return b_.getInt8Ty(); case Type::uint32: return b_.getInt32Ty();
+    case Type::uint8: return b_.getInt8Ty();
+    case Type::uint32: case Type::int32: return b_.getInt32Ty();
     case Type::boolean: return b_.getInt1Ty(); case Type::float32: return b_.getFloatTy();
     case Type::float64: return b_.getDoubleTy();
     case Type::exception: return exception_;

@@ -71,7 +71,8 @@ inline EagerTypes eager_types(std::string_view name, const std::vector<Type> &ar
       brand = value;
       value = brand_backing(value);
     }
-    if (equality && (values.front() == Type::boolean || values.front().kind == Type::enumeration) &&
+    if (equality && (values.front() == Type::boolean || values.front() == Type::int32 ||
+                     values.front().kind == Type::enumeration) &&
         std::ranges::all_of(values, [&](const auto &type) { return type == values.front(); })) types.operand = values.front();
     else if (!brand && comparison && values.size() == 2 && supplies_enum_code(values[0], values[1])) types.operand = values[1];
     else if (!brand && comparison && values.size() == 2 && supplies_enum_code(values[1], values[0])) types.operand = values[0];
@@ -106,15 +107,17 @@ inline std::optional<std::uint64_t> integer_literal_bits(IntegerNumeral numeral,
   const auto limit = type == Type::uint8 ? std::uint64_t{255} :
       type == Type::uint32 ? std::uint64_t{0xffffffff} :
       type == Type::integer ? std::uint64_t{INT64_MAX} + numeral.negative :
+      type == Type::int32 ? std::uint64_t{INT32_MAX} + numeral.negative :
       std::numeric_limits<std::uint64_t>::max();
-  if (numeral.magnitude > limit || (numeral.negative && type != Type::integer)) return {};
-  return numeral.negative ? std::uint64_t{0} - numeral.magnitude : numeral.magnitude;
+  if (numeral.magnitude > limit || (numeral.negative && type != Type::integer && type != Type::int32)) return {};
+  const auto bits = numeral.negative ? std::uint64_t{0} - numeral.magnitude : numeral.magnitude;
+  return type == Type::int32 ? static_cast<std::uint32_t>(bits) : bits;
 }
 
 inline std::optional<std::uint64_t> numeric_integer_match(IntegerNumeral numeral, const Type &formal) {
-  if (!numeric(formal)) return {};
+  if (!numeric_literal_type(formal)) return {};
   const auto backing = brand_backing(formal);
-  if (integral(backing)) return integer_literal_bits(numeral, backing);
+  if (fixed_integer(backing)) return integer_literal_bits(numeral, backing);
   llvm::APFloat value(backing == Type::float32 ? llvm::APFloat::IEEEsingle() : llvm::APFloat::IEEEdouble());
   if (value.convertFromAPInt(llvm::APInt(64, numeral.magnitude), false, llvm::APFloat::rmNearestTiesToEven) !=
       llvm::APFloat::opOK) return {};

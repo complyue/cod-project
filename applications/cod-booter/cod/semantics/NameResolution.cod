@@ -182,6 +182,8 @@ export enum TypeAssertionSelection:UInt8 {
     UnsignedValueAssertion,
 }
 
+export enum IntegerContext:UInt8 { NoIntegerContext, PeerIntegerContext, DeclaredIntegerResult, }
+
 export data NameWorkSlot {
     receiver_import:ReceiverImportCheck,
     active:UInt64,
@@ -200,7 +202,7 @@ export data NameWorkSlot {
     addition_use:bool,
     preceding_addition:InterfaceRow,
     array_construction:bool,
-    contextual_integer:bool,
+    integer_context:IntegerContext,
     branded_formals:bool,
     repeated_indexed_initializer:bool,
     inline_sum_initializer:bool,
@@ -348,6 +350,7 @@ export func generic_array_binding() -> UInt8 { return 58:UInt8 }
 export func applied_array_binding() -> UInt8 { return 59:UInt8 }
 export func closed_array_binding() -> UInt8 { return 60:UInt8 }
 export func sum_constructor_binding() -> UInt8 { return 61:UInt8 }
+export func builtin_i32() -> UInt8 { return 62:UInt8 }
 export func brand_type(kind:UInt8) -> bool {
     return kind == numeric_brand_type() || kind == opaque_brand_type()
 }
@@ -394,12 +397,13 @@ func symbol_binding(kind:UInt8) -> bool {
 }
 
 export func native_scalar(kind:UInt8) -> bool {
-    return kind == builtin_u64() || kind == builtin_bool() || (kind >= builtin_u8() && kind <= builtin_f64());
+    return kind == builtin_u64() || kind == builtin_bool() || kind == builtin_i32() ||
+        (kind >= builtin_u8() && kind <= builtin_f64())
 }
 
 export func source_call_scalar(kind:UInt8) -> bool {
     return kind == builtin_u64() || kind == builtin_u32() || kind == builtin_u8() ||
-        kind == builtin_i64() || kind == builtin_bool()
+        kind == builtin_i64() || kind == builtin_i32() || kind == builtin_bool()
 }
 
 export func source_place_scalar(kind:UInt8) -> bool {
@@ -911,8 +915,10 @@ func builtin_type_name(source:const SourceBytes in S, nodes:const ExprNodes in N
     } else {};
 
     if (width == 5:UInt64 && source[first] == UPPER_I && source[first + 1:UInt64] == LOWER_N &&
-        source[first + 2:UInt64] == LOWER_T && source[first + 3:UInt64] == DIGIT_6 && source[first + 4:UInt64] == DIGIT_4)
-        return builtin_i64();
+        source[first + 2:UInt64] == LOWER_T) {
+        if (source[first + 3:UInt64] == DIGIT_6 && source[first + 4:UInt64] == DIGIT_4) return builtin_i64();
+        if (source[first + 3:UInt64] == DIGIT_3 && source[first + 4:UInt64] == DIGIT_2) return builtin_i32()
+    };
 
     if ((width == 5:UInt64 || width == 6:UInt64) && source[first] == UPPER_U && source[first + 1:UInt64] == UPPER_I &&
         source[first + 2:UInt64] == LOWER_N && source[first + 3:UInt64] == LOWER_T) {
@@ -1315,14 +1321,18 @@ func selected_inline_sum(source:const SourceBytes in S, nodes:const ExprNodes in
 }
 
 # Preserve an untyped numeral only where a later selection can supply its type.
-func mark_contextual_integer(nodes:const ExprNodes in N, work:NameWork in W,
-    at:UInt64, used:UInt64, revision:UInt64) -> void where {const owner N, owner W} {
+func mark_integer_context(nodes:const ExprNodes in N, work:NameWork in W,
+    at:UInt64, used:UInt64, revision:UInt64, context:IntegerContext) -> void where {const owner N, owner W} {
     val literal <- ungrouped(nodes, revision, used, at);
     if (literal >= used) return;
     if (case nodes[literal:AstRow] of {
-        Occupied { val syntax <- node, } -> case syntax.payload of { IntegerLiteral -> true; _ -> false };
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            IntegerLiteral -> true;
+            EnumInteger -> context == (DeclaredIntegerResult:IntegerContext);
+            _ -> false
+        };
         _ -> false
-    }) { (work[literal].contextual_integer <- true):void };
+    }) { (work[literal].integer_context <- context):void };
     return
 }
 
@@ -1412,7 +1422,7 @@ func resolve_list(source:const SourceBytes in S, nodes:const ExprNodes in N, bin
         };
         bindings[item].scope <- state.scope_node;
         if (inline_actuals && kind == ArgumentSequence) {
-            mark_contextual_integer(nodes, work, entry.item, state.syntax_used, state.syntax_revision);
+            mark_integer_context(nodes, work, entry.item, state.syntax_used, state.syntax_revision, (PeerIntegerContext:IntegerContext));
             if (selected_inline_sum(source, nodes, bindings, work, state, entry.item, false)) {
                 (state.inline_field_input <- entry.item):void
             }
@@ -2192,13 +2202,13 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
                 reject_name(state, tail, invalid_module_tree());
                 return
             };
-            mark_contextual_integer(nodes, work, fill.item, at, state.syntax_revision);
+            mark_integer_context(nodes, work, fill.item, at, state.syntax_revision, (PeerIntegerContext:IntegerContext));
             ref count = make SequenceEntry { previous <- no_node(); item <- no_node() };
             if (inspect_sequence_entry(nodes, state.syntax_revision, at, first, count) != ArgumentSequence) {
                 reject_name(state, first, invalid_module_tree());
                 return
             };
-            mark_contextual_integer(nodes, work, count.item, at, state.syntax_revision);
+            mark_integer_context(nodes, work, count.item, at, state.syntax_revision, (PeerIntegerContext:IntegerContext));
             # Bind the constructor at the written fill expression. A later
             # phase compares its selected parent to the array element.
             if (bindings[requested].kind == array_type() || array_application_binding(bindings[requested].kind)) {
@@ -2501,6 +2511,14 @@ func resolve_case_arm_body(source:const SourceBytes in S, nodes:const ExprNodes 
         join_effect_prefix(state, incoming);
         return;
     } else {};
+    if (state.case_target < state.syntax_used && work[state.case_target].integer_context == (DeclaredIntegerResult:IntegerContext)) {
+        ref tail = make UInt64 { no_node() };
+        ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+        if (block_tail(nodes, state.syntax_revision, state.syntax_used, body, tail) &&
+            inspect_sequence_entry(nodes, state.syntax_revision, state.syntax_used, tail, entry) == BlockSequence) {
+            mark_integer_context(nodes, work, entry.item, state.syntax_used, state.syntax_revision, (DeclaredIntegerResult:IntegerContext))
+        }
+    };
     val enclosing <- state.case_arm;
     state.case_arm <- at;
     resolve_expression(source, nodes, bindings, work, state, body);
@@ -2777,7 +2795,7 @@ func mark_conditional_integer(nodes:const ExprNodes in N, work:NameWork in W,
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
     if (block_tail(nodes, revision, used, block, tail) && tail != no_node() &&
         inspect_sequence_entry(nodes, revision, used, tail, entry) == BlockSequence) {
-        mark_contextual_integer(nodes, work, entry.item, used, revision)
+        mark_integer_context(nodes, work, entry.item, used, revision, (PeerIntegerContext:IntegerContext))
     }
 }
 
@@ -2888,7 +2906,8 @@ func resolve_return_operand(source:const SourceBytes in S, nodes:const ExprNodes
     where {const owner S, const owner N, owner B, owner W, owner R} {
     val previous_input <- state.inline_field_input;
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
-    if (inspect_callable(nodes, state.syntax_revision, state.syntax_used, state.scope_node, callable) == ModuleCallable) {
+    val form <- inspect_callable(nodes, state.syntax_revision, state.syntax_used, state.scope_node, callable);
+    if (form == ModuleCallable) {
         if (bindings[callable.signature].declaration == state.scope_node) {
             ref result = make SignatureSites {
                 previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
@@ -2902,19 +2921,35 @@ func resolve_return_operand(source:const SourceBytes in S, nodes:const ExprNodes
                 return
             }
         };
-        ref result_clause = make UInt64 { no_node() };
-        if (find_signature_clause(nodes, state.syntax_revision, state.syntax_used, callable.signature, ValueResultClause, result_clause)) {
-            val annotation <- explicit_value_result_type(nodes, state.syntax_revision, state.syntax_used, result_clause);
-            if (annotation < state.syntax_used && (bindings[annotation].kind == record_type() ||
-                bindings[annotation].kind == ordinary_selection() ||
-                (!callable.function_form && bindings[annotation].kind == sum_type()))) {
-                (state.inline_field_input <- operand):void
+    };
+    val selected <- ungrouped(nodes, state.syntax_revision, state.syntax_used, operand);
+    if (form == ModuleCallable || form == LexicalCallable || form == CEntry) {
+        ref clause = make UInt64 { no_node() };
+        ref value_clause = make SignatureSites {
+            previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
+        };
+        if (find_signature_clause(nodes, state.syntax_revision, state.syntax_used, callable.signature, ValueResultClause, clause) &&
+            inspect_signature(nodes, state.syntax_revision, state.syntax_used, clause, value_clause) == ValueResultClause) {
+            val annotation <- value_clause.annotation;
+            if (annotation < state.syntax_used) {
+                if (form == ModuleCallable && explicit_value_result_type(nodes, state.syntax_revision, state.syntax_used, clause) == annotation &&
+                    (bindings[annotation].kind == record_type() || bindings[annotation].kind == ordinary_selection() ||
+                    (!callable.function_form && bindings[annotation].kind == sum_type()))) {
+                    (state.inline_field_input <- operand):void
+                };
+                if (bindings[annotation].kind == builtin_i32() && !state.here_group) {
+                    ref choice = make CaseSites { subject <- no_node(); items <- no_node() };
+                    if (inspect_case(nodes, state.syntax_revision, state.syntax_used, selected, choice)) {
+                        (work[selected].integer_context <- (DeclaredIntegerResult:IntegerContext)):void
+                    } else {
+                        mark_integer_context(nodes, work, selected, state.syntax_used, state.syntax_revision, (DeclaredIntegerResult:IntegerContext))
+                    }
+                }
             }
         }
     };
     resolve_expression(source, nodes, bindings, work, state, operand);
     if (state.diagnostic == 0:UInt8 && callable.signature != no_node()) {
-        val selected <- ungrouped(nodes, state.syntax_revision, state.syntax_used, operand);
         if (bindings[selected].kind == callable_binding() &&
             returns_function_value(nodes, bindings, callable.signature, state.syntax_used, state.syntax_revision)) {
             (bindings[selected].kind <- function_value_reference()):void
@@ -3084,8 +3119,8 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                 (ArithmeticExpression { val operands <- operands, val operation <-, }) -> {
                     if (operation == Addition) {
                         resolve_addition_use(source, nodes, bindings, work, state, at);
-                        mark_contextual_integer(nodes, work, operands.left_operand.index, state.syntax_used, state.syntax_revision);
-                        mark_contextual_integer(nodes, work, operands.right_operand.index, state.syntax_used, state.syntax_revision)
+                        mark_integer_context(nodes, work, operands.left_operand.index, state.syntax_used, state.syntax_revision, (PeerIntegerContext:IntegerContext));
+                        mark_integer_context(nodes, work, operands.right_operand.index, state.syntax_used, state.syntax_revision, (PeerIntegerContext:IntegerContext))
                     };
                     resolve_binary_operands(source, nodes, bindings, work, state, at, operands);
                     return;
@@ -3097,8 +3132,8 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     return
                 };
                 (ComparisonExpression { val operands <- operands, }) -> {
-                    mark_contextual_integer(nodes, work, operands.left_operand.index, state.syntax_used, state.syntax_revision);
-                    mark_contextual_integer(nodes, work, operands.right_operand.index, state.syntax_used, state.syntax_revision);
+                    mark_integer_context(nodes, work, operands.left_operand.index, state.syntax_used, state.syntax_revision, (PeerIntegerContext:IntegerContext));
+                    mark_integer_context(nodes, work, operands.right_operand.index, state.syntax_used, state.syntax_revision, (PeerIntegerContext:IntegerContext));
                     resolve_binary_operands(source, nodes, bindings, work, state, at, operands);
                     return;
                 };
@@ -3114,7 +3149,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     if (state.diagnostic == 0:UInt8) {
                         resolve_child_expression(source, nodes, bindings, work, state, at, index);
                         if (state.diagnostic == 0:UInt8) {
-                            mark_contextual_integer(nodes, work, index.index, at, state.syntax_revision)
+                            mark_integer_context(nodes, work, index.index, at, state.syntax_revision, (PeerIntegerContext:IntegerContext))
                         }
                     };
                     return;
@@ -5409,7 +5444,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         bindings[at].guard_site <- no_node();
         work[at].local_symbol_conflict <- no_node();
         work[at].inline_sum_initializer <- false;
-        work[at].contextual_integer <- false;
+        work[at].integer_context <- (NoIntegerContext:IntegerContext);
         work[at].branded_formals <- false;
         work[at].repeated_indexed_initializer <- false;
         work[at].selected_constructor <- selected[at:AstRow].constructor_selection != no_node();

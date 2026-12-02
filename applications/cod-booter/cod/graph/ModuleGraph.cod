@@ -113,7 +113,7 @@ using "./../semantics/NativeDeclarations.cod" {
     publish_module_exports, publish_namespace_bindings, has_object_native_interface, stage_object_native_interfaces, prepare_object_native_calls, SuppliedViews, SuppliedView { NoSuppliedView, CheckedReadonlyReader },
 };
 using "./../semantics/NativeDeclarations.cod" SuppliedView { PreparedSourceLoanProcedure, CheckedSourceLoanProcedure };
-using "./../semantics/NameResolution.cod" TypeAssertionSelection { NoTypeSelection };
+using "./../semantics/NameResolution.cod" { TypeAssertionSelection { NoTypeSelection }, IntegerContext { NoIntegerContext } };
 using "./../semantics/GenericInterfaces.cod" { stage_generic_interfaces, stage_closed_type };
 using "./../semantics/GenericBodyChecking.cod" {
     GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
@@ -2614,7 +2614,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             enclosing_case_arm <- no_node(); membership_guard <- no_node(); arm_case <- no_node();
             sum_loan_formals <- false; value_product_signature <- false;
             addition_method <- false; addition_use <- false; preceding_addition <- (no_node()):InterfaceRow;
-            array_construction <- false; contextual_integer <- false; branded_formals <- false;
+            array_construction <- false; integer_context <- NoIntegerContext; branded_formals <- false;
             repeated_indexed_initializer <- false;
             inline_sum_initializer <- false;
             selected_constructor <- false; selected_sum_argument_call <- no_node();
