@@ -51,6 +51,8 @@ Checked CoD declarations define the required C behavior interfaces. The seed and
 
 Calls in both directions use synchronous `here` semantics. A body can use direct lexical access in its own supplying activation while that activation is live. Preserve actual owners, access permissions, bounded backing and ordinary or abrupt completion through each call. A provider keeps all lent backing valid for the entire callback, including across nested calls. A callback and its confined views cannot outlive the activation that supplies them. Ordinary feedback, provider failure and CoD abrupt completion remain distinct. Completion crosses the boundary with its original CoD meaning and observes the ordinary cleanup rules.
 
+For the direct `source_use` call and the checked `with_source` relay, a supported single-brace callback can inspect the live return of its lexical supplier. The private callback descriptor retains that supplier's completion through the native call. A nested provider has its own live descriptor and loans. Protected replacement is delivered after native cleanup, while ordinary feedback follows the generated provider interface. If a replacement is canceled by a caught failure, later observations use the restored supplier return.
+
 For [enum arguments, results and normal feedback](../../../design/TypedEnums.md#generated-c-exchange), generate an exact-width carrier and namespaced constants. Validate C-originating normal values before exposing them as CoD enum values. For the [compiler status workload](../../../design/TypedEnums.md#first-workload-and-acceptance), the launcher receives codes 0–7 through the ordinary result channel.
 
 ### Native package providers for nominal regions

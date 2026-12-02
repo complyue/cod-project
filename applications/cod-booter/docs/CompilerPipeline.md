@@ -155,6 +155,8 @@ The booter checks and emits `isa` for represented concrete types and finite-bits
 
 For an immediate scalar field return on the positive edge of an alternative test, name resolution records the common formal and the test site. Operand checking consumes that evidence together with the checked alternative, and object planning uses the field offset from the declared sum layout. A projection after an intervening operation that may replace the sum requires additional evidence beyond this profile. [Type membership and refinement](../../../design/SymbolicDynamicScope.md#type-membership-and-branch-refinement)
 
+The seed and booter accept short `true`, `false` and `null` arm heads. They accept a semicolon before the first or a later direct arm, including parenthesized heads. A single separator can end the previous item, and an explicit terminator can be followed by a prefixed arm. The reader records the existing pattern and body nodes with the ordinary guard and scope rules. Fixed-width integer patterns and additional short receiver forms remain separate implementation work. [Short case heads](../../../design/DomainLanguageDesign.md#short-case-heads-and-arm-separators)
+
 ### Array size and fixed addition views
 
 The booter exposes readonly `.size` on builtin one-dimensional arrays. A size read prepares the receiver once and returns its element count as `UInt64`. Ordinary callable names such as `len` resolve through the usual lexical and module rules.

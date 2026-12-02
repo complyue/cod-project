@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-02 — Read short literal case heads and leading arm separators
+
+<a id="k-booter-short-literal-case-20261202"></a>
+**K-BOOTER-SHORT-LITERAL-CASE-20261202.** [The readers](https://github.com/complyue/cod-project/commit/414bf440) recognize `true`, `false` and `null` before ordinary case-member lookup. A semicolon can prefix any recognized direct head, including the first and parenthesized heads. Case guards, scope and recovery use the ordinary arm path. The linked full, short and prefix controls all return 12, 11, 93, 0 and 1. The damaged input reports both malformed arms and preserves prior artifacts. The named guard arrow reaches ordinary argument checking, and the positional guard links in both booters. Integer literals and additional receiver modes remain the next reader and checking work. [D-07r255](design/DomainLanguageDesign.md#short-case-heads-and-arm-separators)
+
+## 2026-12-02 — Carry the lexical supplier return through native source use
+
+<a id="k-booter-native-supplier-return-20261202"></a>
+**K-BOOTER-NATIVE-SUPPLIER-RETURN-20261202.** [The booter](https://github.com/complyue/cod-project/commit/8bed6c09) retains the actual supplier completion for synchronous single-brace observation through the known native `source_use` call and `with_source` relay. Each nested descriptor retains its own loans and destination. The linked witnesses observe 7, deliver 7 after ordinary feedback or 9 after a protected replacement, and return 17 after a failed open. Two live providers observe 7/29/7 and each resumes before its close. A caught replacement failure restores the original observation. Both generations retain the ordinary callback cleanup behavior and preserve prior artifacts on the four located rejections. [Synchronous native calls](applications/cod-booter/docs/LLVMInterop.md#generated-c-providers-for-the-first-booter)
+
+## 2026-12-02 — Translate raw elements for admitted local named arrays
+
+<a id="k-seed-raw-named-arrays-20261202"></a>
+**K-SEED-RAW-NAMED-ARRAYS-20261202.** [The seed](https://github.com/complyue/cod-project/commit/435b0a9e) translates explicit raw fill for a local finite-bits named array in lexical or regional placement. A checked indexed destination precedes the source, and successful initialization writes the complete cell. A same-type readiness assertion selects the original place under its actual owner and preserves target access. The linked placed `VectorCells[UInt8]` returns 144 on success and preserves 71 after either a failed source or a bound rejection. The bound rejection skips that cell's source. The raw count control executes with zero or two elements and emits no fill loop. The grouped assertion selects once. Invalid reads, owner or access changes and unrepresented ordinary transport preserve prior artifacts on rejection. [Raw readiness](design/ConstructionAndAcquisition.md#raw-places-and-explicit-readiness-assertions)
+
+The integrated seed builds the complete booter. Both compiler generations check the source, match the generated C provider pair and reproduce the full self-object (`92a2ce19fe84a3536b09d257d713ef72d313dd0adb9100e0ecef8571baa6d91e`). The exact `ReserveCtor` workload still links all five modes in both generations. Dense declaration, provider and object peaks are 72,648, 73,388 and 96,404 KiB within existing budgets. The real Lexer and the damaged-input diagnostic and prior-artifact controls also pass.
+
 ## 2026-12-02 — Link the original reserve-first constructor workload
 
 <a id="k-booter-reserve-ctor-exact-20261202"></a>
