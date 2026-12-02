@@ -859,7 +859,7 @@ class BodyExtraction {
   std::map<size_t, Specialization> specializations_;
   std::map<std::pair<size_t, OwnerPlacements>, size_t> placement_instances_;
   std::map<std::pair<size_t, OwnerPlacement>, size_t> product_initializers_;
-  std::map<size_t, size_t> sum_initializers_;
+  std::map<std::pair<size_t, OwnerPlacement>, size_t> sum_initializers_;
   std::deque<BoundBody> bodies_;
   std::vector<LocalDefinition> local_definitions_;
   struct AmbientCall {
@@ -1141,9 +1141,9 @@ class BodyExtraction {
     return demand_body(id->second, at, {{input_owner(0), placement}});
   }
 
-  size_t sum_initializer(size_t base, const Location &at) {
+  size_t sum_initializer(size_t base, OwnerPlacement placement, const Location &at) {
     const auto next = declarations_.declarations_.methods.size() + generated_methods_;
-    const auto [id, first] = sum_initializers_.try_emplace(base, next);
+    const auto [id, first] = sum_initializers_.try_emplace(std::pair{base, placement}, next);
     if (first) {
       auto completed = declarations_.method(base);
       const auto constructor = *completed.sum_initializer;
@@ -1164,7 +1164,7 @@ class BodyExtraction {
       specializations_.emplace(next, Specialization{std::move(completed), {}});
       ++generated_methods_;
     }
-    return demand_body(id->second, at, {{input_owner(0), OwnerPlacement::lexical}});
+    return demand_body(id->second, at, {{input_owner(0), placement}});
   }
 
   bool ordinary_borrowed_result(const CheckedMethod &method) const {
@@ -5440,8 +5440,8 @@ class BodyExtraction {
           const auto owner = named_owner(expr.owner_name.empty() ? contextual_owner : expr.owner_name, expr.at, false, true);
           const auto type = Type{Type::sum, sum.source->name, selected.sum};
           op = aggregate_construction(type, owner, target, expr.at);
-          if (op.regional_storage || op.lexical_row_allocator)
-            implementation_gap(expr.at, "make by ctor with fallible sum placement");
+          if (op.lexical_row_allocator || !allocator_for(owner))
+            implementation_gap(expr.at, "make by ctor outside a fixed lexical or writable regional sum placement");
           op.sum_constructor = selected;
           op.owner_arguments.push_back(owner);
           return bind_sum_initializer(expr, std::move(op), binding, constructors);
@@ -6729,12 +6729,16 @@ class BodyExtraction {
                                               const InitializerOperands &input, CompletedOperand completed) {
       auto &operation = completed.operation;
       if (completed.method && operation.type != Type::never) {
+        const auto placement = operation.regional_storage ? OwnerPlacement::region : OwnerPlacement::lexical;
         const auto callee = operation.sum_constructor
-            ? extraction.sum_initializer(*completed.method, expr.at)
+            ? extraction.sum_initializer(*completed.method, placement, expr.at)
             : extraction.demand_body(*completed.method, expr.at);
         BoundCall edge{&expr, callee, {}};
-        if (operation.sum_constructor) edge.owners.emplace(0, Allocator{Allocator::lexical});
-        else if (input.prepared_loans) edge.owners = input.prepared_loans->allocators;
+        if (operation.sum_constructor) {
+          const auto owner = operation.owner_arguments.front();
+          if (const auto allocator = extraction.owner_facts(body).allocator_for(owner))
+            edge.owners.emplace(0, *allocator);
+        } else if (input.prepared_loans) edge.owners = input.prepared_loans->allocators;
         edge.replay = input.replay;
         body.calls.push_back(std::move(edge));
         operation.callee = callee;
