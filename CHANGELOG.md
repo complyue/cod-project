@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-02 — Observe normal completion in the booter's deferred actions
+
+<a id="k-booter-returning-completion-20261202"></a>
+**K-BOOTER-RETURNING-COMPLETION-20261202.** [The booter](https://github.com/complyue/cod-project/commit/0d9eb64641af4e9d5dc37c270f69bd3ba7d35491) checks and emits `if returning ()` in delayed blocks and bodyless visits of an ordinary callable or explicit scope, including supported supplier-owned registrations. Each condition observes that activation's completion at execution. A nested ordinary finally observes a return prepared for that destination. A queued failure and a supplier transfer passing through receiver cleanup retain their separate dispositions. [D-17 return state](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+Linked controls match the seed on natural void completion, escaping body failures, explicit replacement and cancellation, FIFO visits and nested finalizers, and outward return through a receiver. The reader records the bounded binding and owner forms. Bound patterns and synchronous callback observations requiring the supplier's completion record retain located checking limits. Placement errors and three damaged patterns preserve previous artifacts. The expired supplier-capture diagnostic has its own code so the ordinary here-slot error keeps its established text.
+
+The specialized seed builds the booter. Both generations check the full source and reproduce the C provider pair and self-object with SHA-256 `89ccea65043e86838876921c5821f13197a155a99374d7e91c9f6a0d284fb1f9`. On x86-64 Linux the dense declarations and object peaks are 73,096 and 96,292 KiB. The dense provider peaks at 73,940 KiB against 73,728 KiB. The predecessor also exceeded that budget at 73,912 KiB. The existing dense provider memory follow-up remains open.
+
 ## 2026-12-02 — Infer the supplier result before binding delayed observations
 
 <a id="k-seed-inferred-supplier-defer-20261202"></a>
