@@ -175,7 +175,6 @@ export func invoke_function_value() -> UInt8 { return 89:UInt8 }
 export func lexical_span_reserve() -> UInt8 { return 90:UInt8 }
 export func lexical_span_address() -> UInt8 { return 91:UInt8 }
 export func lexical_span_release() -> UInt8 { return 92:UInt8 }
-export proc "C" lexical_span_host() -> bool;
 
 export func has_native_adapter_name(opcode:UInt8) -> bool {
     return opcode == native_call() || opcode == native_construct() || opcode == native_destroy() ||

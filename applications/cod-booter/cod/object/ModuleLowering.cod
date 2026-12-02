@@ -148,7 +148,7 @@ using "./NativeCommands.cod" {
     text_literal, text_size, text_byte, text_slice, text_contains_nul, text_allocate, text_release,
     create_builder, append_builder_piece,
     lexical_extent, advance_words, reference_symbol_address, borrow_word_slot, array_data,
-    lexical_span_reserve, lexical_span_address, lexical_span_release, lexical_span_host,
+    lexical_span_reserve, lexical_span_address, lexical_span_release,
     region_acquire, region_reserve, region_address, region_release, region_locator,
     require_initialized_place, copy_completion, source_site, here_entry, invoke_here, pending_target, call_target,
     acquire_exception, exception_root, store_exception_field, load_exception_field, move_exception, release_exception,
@@ -157,6 +157,8 @@ using "./NativeCommands.cod" {
     native_entry, native_entry_parameter, unreachable_block, acquire_deferred_aggregate, retain_deferred_failure,
     acquire_defer_record, release_defer_record,
 };
+
+proc "C" lexical_span_host() -> bool;
 
 data ObjectNativeSite =
     NoNativeSite {} |
