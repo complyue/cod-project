@@ -7,6 +7,11 @@
 
 The seed-built compiler checks, emits and links the unchanged `ReserveCtor` in all five modes. It returns 40, 54, 71, 39 and 57. The failed constructor argument leaves the earlier publication of 71 live, and the refused retry skips marker 55. The comparison with available capacity reaches 55. The linked scalar controls cover widening and failure of either argument before native entry. The local and imported writable catch controls preserve adjacent field values, forward the same holder and release it once. Readonly, escaped and consumed transfers preserve prior artifacts on rejection.
 
+The self-built generation repeats the exact linked workload, writable catches, ordered scalar preparation, nullable publication, return, rethrow, deferred FIFO, array-slot and readiness controls. It checks the full compiler source, matches the seed's provider pair byte for byte and reproduces the full self-object (`74bfc4fc4db63780d17611e20f6c0779b7f0bd02a31a606cfa1ac57609f5e407`).
+
+<a id="k-booter-compact-completion-row-20261202"></a>
+**K-BOOTER-COMPACT-COMPLETION-ROW-20261202.** The checked route and four independent Boolean facts share a private completion word with named readers and updates. The dense fixture's completion mapping falls from 1,904,640 to 1,642,496 bytes. Dense declaration, provider and object peak RSS are 72,712, 73,508 and 96,024 KiB within the existing limits. The real Lexer fits its declaration and provider limits. The damaged dense input retains its diagnostic and prior artifacts.
+
 ## 2026-12-02 — Preserve nullable regional publication across constructor argument failure
 
 <a id="k-booter-relative-regional-pointer-20261202"></a>

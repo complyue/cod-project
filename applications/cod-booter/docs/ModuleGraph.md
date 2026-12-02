@@ -1121,6 +1121,7 @@ A return places the obligation in the pending normal result until all required c
 
 Check the local handoff and user relay, a joined owning result, and an explicit outer-holder throw from a nested catch. When only a later argument fails, the handler can still forward the first holder. When the entered callee fails, a caller retry must reject. When either can fail with the same type, the shared handler must also reject that retry. Pair an independent scalar field read with a retained field loan. Cover duplicate consumption, a nested call consuming an earlier operand, unsupported mixed arrivals, checked coverage and replacing cleanup. Replay affected declaration and provider inputs and preserve prior artifacts on rejection.
 
+<a id="reading-a-scalar-field-from-a-caught-exception"></a>
 ### Accessing a scalar field from a caught exception
 
 In `catch (actual:const Actual) { return actual.code }`, resolve `actual` to its lexical catch declaration and `Actual` to the pair identifying its defining module and declaration. The caught object is initialized. Check the requested field against the catch type’s schema. A broad catch can use only fields available through its static contract. A differently defined exception may legitimately declare its own `code` field. Reading that field gives no evidence that the handler covers a call’s checked failure.
