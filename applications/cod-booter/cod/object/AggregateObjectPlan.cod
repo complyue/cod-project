@@ -59,7 +59,7 @@ export data ObjectAggregateOperation =
     SnapshotProductLocal { words:UInt64, layout:UInt64, } |
     AcquireRegion { capacity:UInt64, words:UInt64, first:UInt64, } |
     BindRegion { input:UInt64, } |
-    ConstructReferenceRecord { owner_site:UInt64, words:UInt64, first:UInt64, root:UInt64, } |
+    ConstructReferenceRecord { owner_site:UInt64, words:UInt64, first:UInt64, root:UInt64, formal_region:bool, } |
     ReadProductRootReceiver { formal:UInt64, } |
     ProjectStoredReference { receiver:UInt64, owner_site:UInt64, offset:UInt64, extent:UInt64, nullable:bool, } |
     InitializeStoredReference { operand:UInt64, offset:UInt64, next:UInt64, nullable:bool, } |
@@ -402,7 +402,9 @@ func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:
     val next <- no_node();
     for (unused in 0:UInt64 .. at + 1:UInt64) {
         if (item == no_node()) {
-            plans[at] <- make ConstructReferenceRecord { owner_site <- owner_site; words <- words; first <- first; root <- root };
+            plans[at] <- make ConstructReferenceRecord {
+                owner_site <- owner_site; words <- words; first <- first; root <- root; formal_region <- false
+            };
             return no_node()
         };
         if (item >= at) return at;
@@ -432,7 +434,7 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
     layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I,
     local_types:const ModuleInterfaces in K, prefixes:const LayoutPrefixes in B,
     plans:ObjectAggregateSites in P, at:UInt64, record:const DeclaredType in D, owner_site:UInt64,
-    first:UInt64, last:UInt64) -> UInt64
+    first:UInt64, last:UInt64, formal_region:bool) -> UInt64
     where {const owner C, const owner N, const owner L, const owner I, const owner K, const owner B, owner P, const owner D} {
     val published <- prefixes.imported;
     val words <- object_extent(record, layouts, interfaces, published);
@@ -448,7 +450,9 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
     val nested <- no_node();
     for (unused in 0:UInt64 .. at + 1:UInt64) {
         if (item == no_node()) {
-            plans[at] <- make ConstructReferenceRecord { owner_site <- owner_site; words <- words; first <- first; root <- no_node() };
+            plans[at] <- make ConstructReferenceRecord {
+                owner_site <- owner_site; words <- words; first <- first; root <- no_node(); formal_region <- formal_region
+            };
             return no_node()
         };
         if (item >= at) return at;
@@ -863,10 +867,10 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             RegionReferenceInitializer -> {};
             RegionalArrayInitializer -> {};
             ReferenceRecordConstruction {
-                val record <-, val owner_site <-, val first <- first_initializer, val last <- last_initializer,
+                val record <-, val owner_site <-, val first <- first_initializer, val last <- last_initializer, val formal_region <-,
             } -> {
                 problem <- prepare_reference_record(cases, links, layouts, interfaces, local_types, prefixes,
-                    plans, at, record, owner_site, first, last);
+                    plans, at, record, owner_site, first, last, formal_region);
                 if (problem != no_node()) return problem
             };
             ReferenceFieldInitializer -> {};
