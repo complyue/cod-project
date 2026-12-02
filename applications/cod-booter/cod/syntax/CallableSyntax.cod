@@ -4,7 +4,7 @@ using "ASCII" ASCII {
 };
 using "./Lexer.cod" {
     const_word, exception_word, func_word, handle_word, here_word, identifier, init_word, in_word, not_word, own_word, owner_word,
-    ptr_word, ref_word, region_word, reserved_lexical_binder, reserved_module_name, throws_word, val_word, var_word,
+    ptr_word, raw_word, ref_word, region_word, reserved_lexical_binder, reserved_module_name, throws_word, val_word, var_word,
     where_word, within_word, punctuation, bottom_token,
 };
 using "./ParserInput.cod" {
@@ -64,12 +64,15 @@ export func parse_parameter(source:const SourceBytes in S, tokens:const Tokens i
     val width <- exception_binder_width(source, tokens, at, past);
     val reference_slot <- !field && at + 1:UInt64 < past && ref_word(source, tokens[at]) && var_word(source, tokens[at + 1:UInt64]);
     val const_prefix <- at + 1:UInt64 < past && const_word(source, tokens[at]);
+    val field_head <- if (field && const_prefix) { at + 1:UInt64 } else { at };
+    val raw_target <- field && field_head + 1:UInt64 < past &&
+        raw_word(source, tokens[field_head]) && ref_word(source, tokens[field_head + 1:UInt64]);
     val fixed_field <- field && const_prefix &&
         (ref_word(source, tokens[at + 1:UInt64]) || ptr_word(source, tokens[at + 1:UInt64]));
     val fixed_value <- !field && const_prefix && val_word(source, tokens[at + 1:UInt64]);
     val fixed_reference <- !field && const_prefix && !fixed_value && punct_at(source, tokens, at + 2:UInt64, past) == COLON;
-    val binding_const <- fixed_value || fixed_reference || fixed_field;
-    if (identity_only || reference_slot || binding_const) {
+    val binding_const <- fixed_value || fixed_reference || fixed_field || (raw_target && const_prefix);
+    if (identity_only || reference_slot || binding_const || raw_target) {
         if (identity_only) {
             result.next <- at + 2:UInt64;
             if (result.next >= past || !ref_word(source, tokens[result.next])) {
@@ -84,7 +87,8 @@ export func parse_parameter(source:const SourceBytes in S, tokens:const Tokens i
                     if (fixed_field && ptr_word(source, tokens[at + 1:UInt64])) { PointerFormal } else { ReferenceFormal }
                 }
             };
-            (result.next <- at + (if (fixed_reference) { 1:UInt64 } else { 2:UInt64 })):void
+            (result.next <- (if (raw_target) { field_head + 2:UInt64 }
+                else { at + (if (fixed_reference) { 1:UInt64 } else { 2:UInt64 }) })):void
         }
     } else {
         if (width != 0:UInt64) {
@@ -155,6 +159,7 @@ export func parse_parameter(source:const SourceBytes in S, tokens:const Tokens i
         binding <- make NodeId { revision <- result.revision; index <- binding; };
         mode <- kind;
         binding_const <- binding_const;
+        raw_target <- raw_target;
         field <- field;
         variadic_at <- suffix;
     });

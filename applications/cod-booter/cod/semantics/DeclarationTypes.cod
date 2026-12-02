@@ -37,7 +37,7 @@ using "./../syntax/ParserStorage.cod" {
     AstRow, ExprNodes, no_node, ungrouped, name_syntax,
     inspect_logical, LogicalSites, is_scope_block,
     inspect_group, direct_invocation, DirectCallSites, inspect_here_invocation, HereSites, block_tail, SequenceEntry,
-    first_sequence_entry, inspect_sequence_entry, formal_binding_is_fixed,
+    first_sequence_entry, inspect_sequence_entry, formal_binding_is_fixed, formal_raw_target,
     ConstructionSites, inspect_construction, AssignmentSites, inspect_assignment,
     inspect_type_annotation, BindingSites, inspect_binding, FormalSites, inspect_formal, DeclarationSites, inspect_declaration,
     syntax_first, syntax_past, LocalBindingSites, inspect_local_binding, ConditionalSites, inspect_conditional,
@@ -63,7 +63,7 @@ using "./../graph/ModuleExportStorage.cod" {
     ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, write_payload_row, enum_type, sum_type, constructor_type, checked_sum_constructor,
     ExceptionSchema { OrdinarySchema }, FamilyMembership { FixedMethods },
     InterfacePayload { SumInterface, BrandedArrayIndex, ConstructorReference, ConstructorInterface,
-        ConstructorField, CheckedExceptionFields, RebindableArrayField },
+        ConstructorField, CheckedExceptionFields, RebindableArrayField, RawArrayField },
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, NonBitsAggregate, CLayoutBitsRecord },
 };
 using "./AggregateSchemas.cod" AggregateFacts;
@@ -1108,9 +1108,16 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
         interfaces[next:InterfaceRow].name_past <- syntax_past(nodes, used, binding.name);
         interfaces[next:InterfaceRow].field_mode <- formal.mode;
         interfaces[next:InterfaceRow].target_readonly <- if (binding.readonly) { 1:UInt8 } else { 0:UInt8 };
-        if (formal.mode == ReferenceFormal && type.kind == array_type() &&
-            !formal_binding_is_fixed(nodes, revision, used, field)) {
-            (interfaces[next:InterfaceRow].payload <- make RebindableArrayField {}):void
+        if (formal.mode == ReferenceFormal && type.kind == array_type()) {
+            if (formal_raw_target(nodes, revision, used, field)) {
+                (interfaces[next:InterfaceRow].payload <- make RawArrayField {
+                    fixed <- formal_binding_is_fixed(nodes, revision, used, field)
+                }):void
+            } else {
+                if (!formal_binding_is_fixed(nodes, revision, used, field)) {
+                    (interfaces[next:InterfaceRow].payload <- make RebindableArrayField {}):void
+                }
+            }
         };
         if (object_exception_fields) {
             (object_exception_fields <- (formal.mode == ValueFormal || formal.mode == ExplicitValueFormal) &&

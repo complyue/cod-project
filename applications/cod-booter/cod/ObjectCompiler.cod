@@ -23,7 +23,7 @@ using "./graph/ModuleExportStorage.cod" {
 };
 using "./graph/ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind };
 using "./graph/ModuleIndex.cod" { Visits, ModuleIndex, PathVisits, no_visit };
-using "./StringTable.cod" { StringTable, StringEntry, StringEntries, StringBuckets, no_string };
+using "./StringTable.cod" { StringTable, StringEntries, StringBuckets, no_string };
 using "./graph/ModuleIndex.cod" VisitSlot { Vacant };
 using "./object/NativeCommands.cod" {
     NativeCommand, NativeCommands, NativeUnitRow, NativeUnitRows, NativeLiteralRange, NativeLiteralRanges,
@@ -150,9 +150,7 @@ func fresh_graph(capacity:UInt64, string_limit:UInt64) -> own region :GraphRoot 
     return make region GraphRoot(capacity -> capacity) {
         strings = make StringTable {
             bytes = make SourceBytes(0:UInt64, 0:UInt8);
-            entries = make StringEntries(0:UInt64, make StringEntry {
-                first <- 0:UInt64; past <- 0:UInt64; hash <- 0:UInt64
-            });
+            entries = make StringEntries(0:UInt64, raw);
             buckets = make StringBuckets(0:UInt64, no_string());
             used <- 0:UInt64; count <- 0:UInt64; limit <- string_limit
         };

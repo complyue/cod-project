@@ -164,7 +164,7 @@ export data ExprPayload =
     | AnnotatedBinding { name:NodeId, annotation:NodeId, readonly:bool, colon:UInt64, }
     | OwnerQualifiedType { target:NodeId, declared_owner:NodeId, anchor:UInt64, }
     | Formal {
-        previous:NodeLink, binding:NodeId, mode:FormalMode, binding_const:bool, field:bool, variadic_at:UInt64,
+        previous:NodeLink, binding:NodeId, mode:FormalMode, binding_const:bool, field:bool, raw_target:bool, variadic_at:UInt64,
       }
     | HereFormal { previous:NodeLink, signature:NodeId, }
     | OwnerConstraint { previous:NodeLink, declared_owner:NodeId, readonly:bool, }
@@ -1498,6 +1498,21 @@ export func formal_binding_is_fixed(nodes:const ExprNodes in N, revision:UInt64,
             }
         };
     };
+}
+
+export func formal_raw_target(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64) -> bool
+    where {const owner N} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> {
+            case syntax.payload of {
+                Formal { val binding <-, val raw_target <-, } ->
+                    raw_target && published_syntax_id(nodes, revision, at, binding);
+                _ -> false;
+            }
+        };
+        _ -> false;
+    }
 }
 
 export func explicit_value_result_type(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64)

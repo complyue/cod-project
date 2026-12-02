@@ -88,7 +88,7 @@ using "./../syntax/ParserStorage.cod" {
     SignatureSites, inspect_signature, find_signature_clause, signature_formals, explicit_value_result_type, ModuleSelectionSites,
         inspect_module_selection,
     DeclarationSyntax, formal_variadic_at,
-    BindingSites, inspect_binding, inspect_type_annotation, FormalSites, inspect_formal, formal_binding_is_fixed, is_scope_block,
+    BindingSites, inspect_binding, inspect_type_annotation, FormalSites, inspect_formal, formal_binding_is_fixed, formal_raw_target, is_scope_block,
     DeferSites, inspect_defer,
     LocalBindingSites, inspect_local_binding, fixed_reference_local,
     DirectCallSites, direct_invocation, CaseSites, CaseArmSites, inspect_case, inspect_case_arm,
@@ -1984,7 +1984,10 @@ func resolve_record_fields(source:const SourceBytes in S, nodes:const ExprNodes 
         if (inline_fields && mode == FieldTransfer && bindings[field].kind == 0:UInt8) {
             (state.inline_field_input <- assignment.input):void
         };
-        if (mode == FieldRebind) { (state.field_reference_initializer <- assignment.input):void };
+        if (mode == FieldRebind) {
+            state.field_reference_initializer <- assignment.input;
+            (work[assignment.input].array_use <- with_raw_array_binding(work[assignment.input].array_use)):void
+        };
         resolve_expression(source, nodes, bindings, work, state, assignment.input);
         state.inline_field_input <- previous_inline;
         state.field_reference_initializer <- previous_reference;
@@ -2671,6 +2674,10 @@ func resolve_assignment(source:const SourceBytes in S, nodes:const ExprNodes in 
     if (mode == PlaceTransfer && bindings[at].kind == 0:UInt8) {
         work[assignment.destination].array_use <- with_raw_slot_transfer(work[assignment.destination].array_use);
     };
+    if (mode == PlaceRebind) {
+        work[assignment.destination].array_use <- with_raw_array_binding(work[assignment.destination].array_use);
+        (work[assignment.input].array_use <- with_raw_array_binding(work[assignment.input].array_use)):void
+    };
     resolve_expression(source, nodes, bindings, work, state, assignment.destination);
     if (state.diagnostic != 0:UInt8) return;
     val previous_inline <- state.inline_field_input;
@@ -3280,6 +3287,9 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     return;
                 };
                 (DiscardedExpression { val operand <- operand, }) -> {
+                    if (published_syntax_id(nodes, state.syntax_revision, at, operand)) {
+                        (work[operand.index].array_use <- with_raw_array_binding(work[operand.index].array_use)):void
+                    };
                     resolve_child_expression(source, nodes, bindings, work, state, at, operand);
                     return;
                 };
@@ -4444,6 +4454,11 @@ func resolve_ordinary_formal(source:const SourceBytes in S, nodes:const ExprNode
     val owner_past <- if (names == (AggregateFields:FormalNameRole)) { (state.first) } else { (state.used) };
     resolve_type_annotation(source, nodes, bindings, work, state, binding.annotation, owner_past, false, false);
     if (state.diagnostic != 0:UInt8) return;
+    if (formal_raw_target(nodes, state.syntax_revision, state.syntax_used, parameter) &&
+        (!field || formal.mode != ReferenceFormal || bindings[binding.target_type].kind != array_type())) {
+        reject_name(state, parameter, unsupported_ordinary_construction());
+        return
+    };
     if ((formal.mode == PlaceFormal || formal.mode == InitializingPlaceFormal) &&
         (binding.readonly || bindings[binding.target_type].kind != builtin_string())) {
         reject_name(state, parameter, invalid_direct_string_place());

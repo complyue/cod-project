@@ -171,6 +171,7 @@ using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, descr
     local_sum_constructor, SumConstructorPosition,
     selected_brand_kind, brand_backing, positive_integer_fits, numeric_literal_code, integer_literal_fits, integer_literal_bits };
 using "./CaseSchemas.cod" {
+    stored_array_raw_target,
     ConstructorCaseFacts, prepare_imported_indexed_loan,
     ConstructorCaseFact { IndexedCaseSubject, DirectCaseSubject, ValueCaseSubject, FieldLoanCaseSubject, ReceiptCaseSubject, CaseSumFormal, ConstructedSumLoan, GuardedSumField, ValueProductFormal,
         CaseConstructor, CaseFieldReceipt, CaseProductField, CaseSumReceipt, CaseSumProjection,
@@ -2433,6 +2434,8 @@ func check_array_rebind(nodes:const ExprNodes in N, facts:OperandFacts in F,
     at:UInt64, destination:UInt64, input:UInt64, target_readonly:bool)
     -> UInt8 where {const owner N, owner F} {
     if (facts[input].kind == never_result()) { set_result(facts, at, never_result()); return 0:UInt8 };
+    if (array_payload_readiness(facts, input) == (RawArrayElements:PayloadReadiness) &&
+        array_payload_readiness(facts, destination) != (RawArrayElements:PayloadReadiness)) return raw_place_use_required();
     if (facts[input].kind != source_array_loan() || facts[input].reception != borrowed_ref() ||
         facts[input].array_element_identity != facts[destination].array_element_identity ||
         facts[input].array_element_module != facts[destination].array_element_module ||
@@ -9678,7 +9681,7 @@ func check_reference_record(nodes:const ExprNodes in N, facts:OperandFacts in F,
         case cases[item] of {
             ReferenceFieldInitializer {
                 val parent <- construction, val member <- field, val operand <-,
-                val target <-, val readonly <-, val nullable <-,
+                val target <-, val readonly <-, val nullable <-, val raw_target <-,
             } -> {
                 if (parent != at || operand >= item || (!imported && member >= used)) return invalid_operand_tree();
                 field <- member;
@@ -9687,6 +9690,9 @@ func check_reference_record(nodes:const ExprNodes in N, facts:OperandFacts in F,
                     set_result(facts, at, never_result());
                     return 0:UInt8
                 };
+                if (array_payload_readiness(facts, operand) != (ReadyPayload:PayloadReadiness) &&
+                    !(raw_target && array_payload_readiness(facts, operand) == (RawArrayElements:PayloadReadiness)))
+                    return raw_place_use_required();
                 if (nullable) {
                     diagnostic <- check_aggregate_pointer(nodes, facts, item, operand, owner_site,
                         if (readonly) { 1:UInt8 } else { 0:UInt8 }, target);
@@ -11371,12 +11377,15 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             };
             StoredArrayField {
                 val receiver <-, val owner_site <-, val record <-, val array_module <-, val array_identity <-,
-                val element <-, val index <-, val c_record <-, val target_readonly <-, val formal_owner <-,
+                val element <-, val index <-, val c_record <-, val target_readonly <-, val formal_owner <-, val receiver_flags <-,
             } -> {
                 if (receiver >= at) return unsupported_product_layout();
                 if (facts[receiver].kind == never_result()) { copy_fact(facts, at, receiver); return 0:UInt8 };
                 if (!checked_stored_reference(facts, receiver, owner_site, record)) return unproved_owner();
                 set_fact(facts, at, source_array_loan(), borrowed_ref(), facts[receiver].owner, array_identity, 0:UInt8);
+                if (stored_array_raw_target(receiver_flags)) {
+                    (facts[at].array_place <- with_array_payload_readiness(facts[at].array_place, (RawArrayElements:PayloadReadiness))):void
+                };
                 facts[at].identity_module <- array_module;
                 facts[at].array_index_module <- index.defining_module;
                 facts[at].array_index_identity <- index.identity;

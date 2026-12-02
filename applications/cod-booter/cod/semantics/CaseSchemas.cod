@@ -15,7 +15,7 @@ using "./../SourceAccess.cod" same_bytes;
 using "./../syntax/ParserStorage.cod" {
     AstRow, AstSlot { Occupied }, ExprPayload { Formal, RegionDefinition },
     ExprNodes, no_node, checked_ref_argument, block_tail, ungrouped, binds_local_storage, syntax_first, syntax_past, DeclarationSites, inspect_declaration,
-    SumArmSites, inspect_sum_arm, first_sequence_entry, FormalSites, inspect_formal, formal_binding_is_fixed,
+    SumArmSites, inspect_sum_arm, first_sequence_entry, FormalSites, inspect_formal, formal_binding_is_fixed, formal_raw_target,
     BindingSites, inspect_binding, DeclarationSyntax { ArrayTypeDeclaration, NativeRecord, NominalRecord, NominalSum, NamedRegion },
     SequenceSyntax { SumSequence }, FormalMode, FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal, ReferenceSlotFormal },
     FormalSyntax { OrdinaryFormal }, BindingSyntax { BareBinding, TypedBinding, InvalidBindingSyntax },
@@ -51,7 +51,7 @@ using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, find_interface, sum_type, enum_type, constructor_type, checked_aggregate_storage,
     AggregateStorage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate, UnprovedAggregate },
-    InterfacePayload { ConstructorField, RebindableArrayField }, ArrayReadCompletion { NoArrayRead }
+    InterfacePayload { ConstructorField, RebindableArrayField, RawArrayField }, ArrayReadCompletion { NoArrayRead }
 };
 
 export data ConstructorCaseFact =
@@ -75,7 +75,7 @@ export data ConstructorCaseFact =
     StoredArrayField {
         receiver:UInt64, owner_site:UInt64, field:UInt64, record:DeclaredType, array_module:UInt64, array_identity:UInt64,
         element:DeclaredType, index:ArrayIndexDomain, c_record:bool,
-        fixed:bool, target_readonly:bool, readonly_receiver:bool, formal_owner:bool,
+        fixed:bool, target_readonly:bool, receiver_flags:UInt64, formal_owner:bool,
     } |
     WritableLocalProductFormal { definition:UInt64, owner_site:UInt64, value_type:DeclaredType, } |
     WritableFieldUse {} |
@@ -135,7 +135,7 @@ export data ConstructorCaseFact =
         first_initializer:UInt64, last_initializer:UInt64,
     } |
     ReferenceFieldInitializer {
-        construction:UInt64, field:UInt64, operand:UInt64, target:DeclaredType, readonly:bool, nullable:bool,
+        construction:UInt64, field:UInt64, operand:UInt64, target:DeclaredType, readonly:bool, nullable:bool, raw_target:bool,
     } |
     ScalarFieldInitializer {
         construction:UInt64, field:UInt64, operand:UInt64, value_type:DeclaredType, readonly:bool,
@@ -421,7 +421,12 @@ data StoredReferenceType {
     fixed:bool,
     readonly:bool,
     nullable:bool,
+    raw_target:bool,
 }
+
+# The receiver's access and the selected array's readiness are independent.
+func stored_array_receiver_readonly(flags:UInt64) -> bool { return flags % 2:UInt64 != 0:UInt64 }
+export func stored_array_raw_target(flags:UInt64) -> bool { return flags >= 2:UInt64 }
 
 func remember_published_array(interfaces:const ModuleInterfaces in I, published:UInt64, header:UInt64,
     readonly:bool, array:StoredReferenceType in R) -> void
@@ -446,8 +451,10 @@ func read_published_array_field(interfaces:const ModuleInterfaces in I, publishe
     val header <- published_array_field_header(interfaces, published, field, array.index);
     if (header == no_node()) return false;
     remember_published_array(interfaces, published, header, interfaces[field:InterfaceRow].target_readonly != 0:UInt8, array);
+    array.raw_target <- case interfaces[field:InterfaceRow].payload of { RawArrayField -> true; _ -> false };
     array.fixed <- case interfaces[field:InterfaceRow].payload of {
         RebindableArrayField -> false;
+        RawArrayField { val fixed <-, } -> fixed;
         _ -> true
     };
     return true
@@ -465,6 +472,7 @@ func read_local_reference_field(nodes:const ExprNodes in N, names:const NameBind
         inspect_binding(nodes, revision, used, syntax.binding, binding) != TypedBinding ||
         binding.owner_name != no_node() || binding.target_type >= used) return false;
     val marker <- binding.target_type;
+    array.raw_target <- formal_raw_target(nodes, revision, used, field);
     val fixed <- formal_binding_is_fixed(nodes, revision, used, field);
     val module <- type_module(names, selected, marker, 0:UInt64);
     val identity <- type_identity(names, selected, marker);
@@ -576,7 +584,7 @@ func local_reference_field_record(nodes:const ExprNodes in N, names:const NameBi
         element_kind <- 0:UInt8; element_module <- 0:UInt64; element_identity <- no_node();
         index <- make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
         c_record <- false;
-        fixed <- false; readonly <- false; nullable <- false
+        fixed <- false; readonly <- false; nullable <- false; raw_target <- false
     };
     ref field_type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     ref readonly = make bool { false };
@@ -1539,12 +1547,12 @@ func prepare_lexical_bits_array(nodes:const ExprNodes in N, names:const NameBind
     if (inspect_binding(nodes, revision, used, local.binding, binding) == BareBinding) {
         case facts[input] of {
             StoredArrayField { val owner_site <-, val array_module <-, val identity <- array_identity,
-                               val element <-, val index <-, val target_readonly <-, val readonly_receiver <-, } -> {
+                               val element <-, val index <-, val target_readonly <-, val receiver_flags <-, } -> {
                 if ((element.kind != record_type() && element.kind != sum_type()) ||
                     (!local.declaration_const && index.identity == no_node())) return false;
                 facts[at] <- make BoundBitsArray {
                     owner_site <- owner_site; array_module <- array_module; array_type <- identity;
-                    element <- element; readonly <- target_readonly || readonly_receiver || binding.readonly
+                    element <- element; readonly <- target_readonly || stored_array_receiver_readonly(receiver_flags) || binding.readonly
                 };
                 return true
             };
@@ -1591,7 +1599,7 @@ func describe_prepared_bits_element(nodes:const ExprNodes in N, names:const Name
         return (NoLexicalArray:LexicalArrayAccess);
     case facts[indexed.target] of {
         StoredArrayField { val owner_site <-, val array_module <-, val array_identity <-,
-                           val schema <- element, val target_readonly <-, val readonly_receiver <-, } -> {
+                           val schema <- element, val target_readonly <-, val receiver_flags <-, } -> {
             if ((expected_kind != 0:UInt8 && schema.kind != expected_kind) || names[expression].kind != 0:UInt8)
                 return (NoLexicalArray:LexicalArrayAccess);
             loan.expression <- expression;
@@ -1603,7 +1611,9 @@ func describe_prepared_bits_element(nodes:const ExprNodes in N, names:const Name
             element.kind <- schema.kind;
             element.defining_module <- schema.defining_module;
             element.identity <- schema.identity;
-            return if (target_readonly || readonly_receiver) { (ReadonlyLexicalArray:LexicalArrayAccess) } else { (WritableLexicalArray:LexicalArrayAccess) }
+            return if (target_readonly || stored_array_receiver_readonly(receiver_flags)) {
+                (ReadonlyLexicalArray:LexicalArrayAccess)
+            } else { (WritableLexicalArray:LexicalArrayAccess) }
         };
         _ -> {}
     };
@@ -1777,7 +1787,9 @@ func remember_stored_reference_field(facts:ConstructorCaseFacts in F, site:UInt6
         index <- array.index;
         c_record <- array.c_record;
         fixed <- array.fixed; target_readonly <- array.readonly;
-        readonly_receiver <- readonly; formal_owner <- formal_owner
+        receiver_flags <- (if (readonly) { 1:UInt64 } else { 0:UInt64 }) +
+            (if (array.raw_target) { 2:UInt64 } else { 0:UInt64 });
+        formal_owner <- formal_owner
     }):void
 }
 
@@ -1840,7 +1852,7 @@ func prepare_stored_reference_field(source:const SourceBytes in S, nodes:const E
         element_kind <- 0:UInt8; element_module <- 0:UInt64; element_identity <- no_node();
         index <- make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
         c_record <- false;
-        fixed <- false; readonly <- false; nullable <- false
+        fixed <- false; readonly <- false; nullable <- false; raw_target <- false
     };
     ref field = make UInt64 { no_node() };
     if (read_stored_reference_member(source, nodes, names, selected, work, spellings, spelling_used,
@@ -2663,7 +2675,7 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
         element_kind <- 0:UInt8; element_module <- 0:UInt64; element_identity <- no_node();
         index <- make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
         c_record <- false;
-        fixed <- false; readonly <- false; nullable <- false
+        fixed <- false; readonly <- false; nullable <- false; raw_target <- false
     };
     ref target = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     ref readonly = make bool { false };
@@ -2718,7 +2730,7 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
             target.identity <- array.target_identity;
             (facts[item] <- make ReferenceFieldInitializer {
                 construction <- at; field <- field; operand <- assignment.input;
-                target <- target; readonly <- array.readonly; nullable <- array.nullable
+                target <- target; readonly <- array.readonly; nullable <- array.nullable; raw_target <- array.raw_target
             }):void
         } else {
             if (names[entry.item].kind != 0:UInt8)

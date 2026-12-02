@@ -401,6 +401,11 @@ export func ref_word(source:const SourceBytes in S, token:const Token in T) -> b
     return word_is(source, token, "ref")
 }
 
+export func raw_word(source:const SourceBytes in S, token:const Token in T) -> bool
+    where {const owner S, const owner T} {
+    return word_is(source, token, "raw")
+}
+
 export func val_word(source:const SourceBytes in S, token:const Token in T) -> bool
     where {const owner S, const owner T} {
     return word_is(source, token, "val")
