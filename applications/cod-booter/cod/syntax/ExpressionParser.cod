@@ -1432,9 +1432,9 @@ func parse_case_arm(source:const SourceBytes in S, tokens:const Tokens in T, nod
     } else { if (raw_ptr_head(source, tokens, at, past)) {
         result.next <- at + 2:UInt64;
         if (!parse_binding_name(source, tokens, nodes, result, past, false, false, false)) return;
-        val binding <- result.root;
-        append_syntax_node(nodes, result, tokens[at].first, syntax_past(nodes, result.used, binding),
-            make RawExtentCasePattern { binding <- make NodeId { revision <- result.revision; index <- binding }; });
+        val raw_binding <- result.root;
+        append_syntax_node(nodes, result, tokens[at].first, syntax_past(nodes, result.used, raw_binding),
+            make RawExtentCasePattern { binding <- make NodeId { revision <- result.revision; index <- raw_binding }; });
         if (result.diagnostic != 0:UInt8) return;
         (pattern <- result.root):void
     } else {
