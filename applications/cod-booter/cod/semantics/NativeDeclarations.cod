@@ -1275,7 +1275,7 @@ func remember_object_handle_symbol(names:const NameBindings in B, selected:const
             type_module <- type_module; type_identity <- type_identity; owner_site <- owner_site
         }):void
     } else {
-        (views[site] <- make ObjectHandleSymbolInstallation {
+        (views[site] <- make BoundHandleSymbolInstallation {
             symbol_module <- module; symbol_identity <- identity; acquisition <- acquisition
         }):void
     }
@@ -1372,7 +1372,7 @@ func trace_installed_handle(nodes:const ExprNodes in N, names:const NameBindings
 
 func check_effect_installation(nodes:const ExprNodes in N, names:const NameBindings in B,
                                selected:const SelectedExports in E, work:NameWork in W,
-                               views:SuppliedViews in V, emit_object:bool,
+                               views:SuppliedViews in V,
                                at:UInt64, used:UInt64, revision:UInt64, report:NativeDeclarationResult in R) -> bool
     where {const owner N, const owner B, const owner E, owner W, owner V, owner R} {
     return case nodes[at:AstRow] of {
@@ -1395,10 +1395,8 @@ func check_effect_installation(nodes:const ExprNodes in N, names:const NameBindi
                     };
                     if (!attach_handle_acquisition(nodes, names, selected, work, at, acquisition.index,
                         name.index, used, revision, report)) return false;
-                    if (emit_object) {
-                        remember_object_handle_symbol(names, selected, views, at, name.index,
-                            ungrouped(nodes, revision, used, acquisition.index), 0:UInt64, 0:UInt64, no_node())
-                    };
+                    remember_object_handle_symbol(names, selected, views, at, name.index,
+                        ungrouped(nodes, revision, used, acquisition.index), 0:UInt64, 0:UInt64, no_node());
                     true
                 };
                 (_) -> { true };
@@ -1422,7 +1420,7 @@ func check_handle_expressions(nodes:const ExprNodes in N, names:const NameBindin
         if (local_mode == OwnHandleBinding &&
             !attach_handle_acquisition(nodes, names, selected, work, at, local.initializer, no_node(), used, revision, report))
             return false;
-        if (!check_effect_installation(nodes, names, selected, work, views, emit_object,
+        if (!check_effect_installation(nodes, names, selected, work, views,
             at, used, revision, report)) return false;
     };
     ref acquired = make HandleConstructionSites { marker <- no_node(); arguments <- no_node(); actual_owner <- no_node(); };
@@ -1616,7 +1614,9 @@ export data SuppliedView =
     ObjectHandleSymbolRead {
         symbol_module:UInt64, symbol_identity:UInt64, type_module:UInt64, type_identity:UInt64, owner_site:UInt64,
     } |
-    ObjectHandleSymbolInstallation { symbol_module:UInt64, symbol_identity:UInt64, acquisition:UInt64, } |
+    BoundHandleSymbolInstallation { symbol_module:UInt64, symbol_identity:UInt64, acquisition:UInt64, } |
+    AmbientHandleSymbolRead { symbol_module:UInt64, symbol_identity:UInt64, type_module:UInt64, type_identity:UInt64,
+        call_site:UInt64, } |
     PreparedNativeOperation { definition:UInt64, actual_owner:UInt64, } |
     PreparedNativeLoanCall { module:UInt64, definition:UInt64, revision:UInt64,
         activation:UInt64, arity:UInt64, first:UInt64, object_header:UInt64, object_result:UInt8,
@@ -5942,6 +5942,54 @@ func remember_native_operand(views:SuppliedViews in V, argument:UInt64, call:UIn
     return
 }
 
+func prepare_ambient_handle_read(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, work:const NameWork in W, views:SuppliedViews in V,
+    parameter:const ModuleInterfaceRow in P, at:UInt64, input:UInt64, scope_module:UInt64,
+    used:UInt64, revision:UInt64, report:NativeDeclarationResult in R) -> bool
+    where {const owner N, const owner B, const owner E, const owner W, owner V, const owner P, owner R} {
+    val value <- ungrouped(nodes, revision, used, input);
+    if (value >= used || name_syntax(nodes, used, value) != SymbolicName ||
+        parameter.owner_readonly != 1:UInt8) return false;
+    val definition <- enclosing_callable(nodes, names, names[at].scope);
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
+    ref first = make UInt64 { no_node() };
+    if (definition >= used || names[definition].declaration != definition || work[definition].next_method != no_node() ||
+        inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable || callable.function_form ||
+        !signature_formals(nodes, revision, used, callable.signature, first) || first != no_node()) return false;
+    val binding <- names[value].declaration;
+    if (binding >= used) return false;
+    val module <- 0:UInt64;
+    val identity <- binding;
+    val handle_module <- 0:UInt64;
+    val handle_identity <- no_node();
+    if (names[value].kind == symbolic_selection()) {
+        if (selected[binding:AstRow].kind != symbol_export() || selected[binding:AstRow].shape != owning_handle()) return false;
+        module <- selected[binding:AstRow].origin_module;
+        identity <- selected[binding:AstRow].identity;
+        handle_module <- selected[binding:AstRow].owner_module;
+        (handle_identity <- selected[binding:AstRow].owner_identity):void
+    } else {
+        if (names[value].kind != native_symbol_binding()) return false;
+        ref declaration = make DeclarationSites {
+            name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
+            index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
+        };
+        if (inspect_declaration(nodes, revision, used, binding, declaration) != NativeSymbolDeclaration ||
+            !is_owning_handle(nodes, names, selected, declaration.value_type, used, revision)) return false;
+        handle_module <- type_module(names, selected, declaration.value_type, scope_module);
+        (handle_identity <- type_identity(names, selected, declaration.value_type)):void
+    };
+    if (handle_module != parameter.type_module || handle_identity != parameter.type_identity) {
+        reject_declaration(report, input, mismatched_handle_type());
+        return false
+    };
+    views[input] <- make AmbientHandleSymbolRead {
+        symbol_module <- module; symbol_identity <- identity;
+        type_module <- handle_module; type_identity <- handle_identity; call_site <- at
+    };
+    return true
+}
+
 func prepare_imported_native_loans(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, contracts:const ModuleInterfaces in C,
     work:const NameWork in W, views:SuppliedViews in V, published:UInt64, head:UInt64, at:UInt64, first:UInt64,
@@ -5985,19 +6033,25 @@ func prepare_imported_native_loans(nodes:const ExprNodes in N, names:const NameB
         owner_site <- no_node();
         if (kind == c_handle_type()) {
             if (!active_native_loan(nodes, names, selected, work, entry.item, loan, used, revision)) {
-                reject_declaration(report, entry.item, mismatched_actual_handle_owner());
-                return false
-            };
-            if (!match_selected_handle(nodes, names, selected, contracts[row:InterfaceRow], entry.item, loan, scope_module, report))
-                return false;
-            if (object_header != no_node()) {
-                value <- ungrouped(nodes, revision, used, entry.item);
-                if (name_syntax(nodes, used, value) == SymbolicName) {
-                    remember_object_handle_symbol(names, selected, views, entry.item, value, no_node(),
-                        contracts[row:InterfaceRow].type_module, contracts[row:InterfaceRow].type_identity, loan.owner)
+                if (marker != no_node() || arity != 1:UInt64 || roles != 1:UInt64 ||
+                    !prepare_ambient_handle_read(nodes, names, selected, work, views, contracts[row:InterfaceRow],
+                        at, entry.item, scope_module, used, revision, report)) {
+                    if (report.diagnostic == 0:UInt8)
+                        { reject_declaration(report, entry.item, mismatched_actual_handle_owner()) };
+                    return false
                 }
+            } else {
+                if (!match_selected_handle(nodes, names, selected, contracts[row:InterfaceRow], entry.item, loan, scope_module, report))
+                    return false;
+                if (object_header != no_node()) {
+                    value <- ungrouped(nodes, revision, used, entry.item);
+                    if (name_syntax(nodes, used, value) == SymbolicName) {
+                        remember_object_handle_symbol(names, selected, views, entry.item, value, no_node(),
+                            contracts[row:InterfaceRow].type_module, contracts[row:InterfaceRow].type_identity, loan.owner)
+                    }
+                };
+                (owner_site <- loan.owner):void
             };
-            (owner_site <- loan.owner):void
         };
         if (kind == array_type() && object_header == no_node()) {
             type <- (find_interface(contracts, published, contracts[row:InterfaceRow].type_module, contracts[row:InterfaceRow].type_identity)):UInt64;

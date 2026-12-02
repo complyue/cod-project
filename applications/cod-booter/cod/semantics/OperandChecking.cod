@@ -158,7 +158,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload { PrecedingAddition };
 using "./../syntax/ParserStorage.cod" { completion_syntax, CompletionSyntax { ReturnCompletion, ContinueCompletion } };
 using "./ExceptionTypes.cod" { ExceptionType, resolve_exception_type };
 using "./DeclarationDemand.cod" { DeclarationDemands, needs_body_check, needs_signature_check, published_local_family };
-using "./NativeDeclarations.cod" SuppliedView { ObjectHandleSymbolRead, ObjectHandleSymbolInstallation };
+using "./NativeDeclarations.cod" SuppliedView { ObjectHandleSymbolRead, AmbientHandleSymbolRead, BoundHandleSymbolInstallation };
 using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, ConstantEnumAssertion, ValueEnumAssertion, ConstantNumericAssertion, UnsignedValueAssertion };
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, describe_type, describe_record_member, lexical_builder_conforms,
@@ -364,6 +364,7 @@ func blocked_return_result() -> UInt8 { return 26:UInt8 }
 export func prepared_product_argument() -> UInt8 { return 27:UInt8 }
 func pending_return_operand() -> UInt8 { return 28:UInt8 }
 export func function_value_result() -> UInt8 { return 29:UInt8 }
+func ambient_native_operand() -> UInt8 { return 30:UInt8 }
 func unproved_generic_body() -> UInt8 { return 167:UInt8 }
 
 func nominal_source_loan(kind:UInt8) -> bool {
@@ -466,6 +467,7 @@ export func unproved_transfer_owner() -> UInt8 { return 44:UInt8; }
 export func unsupported_imported_call() -> UInt8 { return 45:UInt8; }
 func unsupported_imported_slot_call() -> UInt8 { return 49:UInt8; }
 export func unproved_text_receiver() -> UInt8 { return 50:UInt8; }
+export func unproved_ambient_handle() -> UInt8 { return 189:UInt8 }
 
 func ambiguous_value_call() -> UInt8 { return 46:UInt8; }
 func duplicate_value_signature() -> UInt8 { return 47:UInt8; }
@@ -3003,6 +3005,16 @@ func check_prepared_native_operand(nodes:const ExprNodes in N, names:const NameB
             if (role == no_node())
                 return prepare_native_scalar_operand(nodes, facts, argument, input, kind, module, identity);
             if (kind == c_handle_type()) {
+                if (owner == no_node() && argument == first && position == 0:UInt64 && const_owner &&
+                    facts[input].kind == ambient_native_operand() && facts[input].identity_module == module &&
+                    facts[input].identity == identity && (case views[input] of {
+                        AmbientHandleSymbolRead { val call_site <-, } -> call_site == at;
+                        _ -> false
+                    })) {
+                    set_fact(facts, argument, source_handle_loan(), borrowed_ref(), no_node(), identity, 0:UInt8);
+                    facts[argument].identity_module <- module;
+                    return 0:UInt8
+                };
                 if (owner >= used) return unproved_owner();
                 set_fact(facts, argument, source_handle_loan(), borrowed_ref(), owner, identity, 0:UInt8);
                 facts[argument].identity_module <- module;
@@ -10537,16 +10549,24 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 facts[at].identity_module <- type_module;
                 return 0:UInt8
             };
-            ObjectHandleSymbolInstallation { val acquisition <-, } -> {
-                if (acquisition >= at || links[acquisition].active != at) return unproved_operand();
-                if (facts[acquisition].kind == never_result()) {
-                    set_result(facts, at, never_result());
-                    return 0:UInt8
-                };
-                if (facts[acquisition].kind != source_handle_loan() || facts[acquisition].owner != at)
-                    return unproved_owner();
-                only_void(facts, at);
+            AmbientHandleSymbolRead { val type_module <-, val type_identity <-, val call_site <-, } -> {
+                if (call_site <= at || call_site >= used || type_identity == no_node()) return unproved_owner();
+                set_fact(facts, at, ambient_native_operand(), borrowed_ref(), no_node(), type_identity, 0:UInt8);
+                facts[at].identity_module <- type_module;
                 return 0:UInt8
+            };
+            BoundHandleSymbolInstallation { val acquisition <-, } -> {
+                if (!source_only) {
+                    if (acquisition >= at || links[acquisition].active != at) return unproved_operand();
+                    if (facts[acquisition].kind == never_result()) {
+                        set_result(facts, at, never_result());
+                        return 0:UInt8
+                    };
+                    if (facts[acquisition].kind != source_handle_loan() || facts[acquisition].owner != at)
+                        return unproved_owner();
+                    only_void(facts, at);
+                    return 0:UInt8
+                }
             };
             BoundHandleLoan -> {
                 if (!source_only) {

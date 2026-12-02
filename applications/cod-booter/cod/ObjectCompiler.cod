@@ -57,6 +57,10 @@ region GraphRoot {
     ref objects:ObjectPublications,
 }
 
+proc verify_active() -> UInt8 {
+    return llvm_verify(@llvmSession)
+}
+
 proc write_object(commands:const NativeCommands in G, units:const NativeUnitRows in G,
                   literals:const NativeLiteralRanges in G, spellings:const SourceBytes in G,
                   names:const SourceBytes in G, command_count:UInt64, unit_count:UInt64, literal_count:UInt64,
@@ -73,7 +77,7 @@ proc write_object(commands:const NativeCommands in G, units:const NativeUnitRows
         val constructed <- llvm_construct_units(@llvmSession, commands, units, literals, spellings, names,
                                                  command_count, unit_count, literal_count, spelling_size, name_size, functions);
         if (constructed != 0:UInt8) return report_failure(constructed, LoweringFailed);
-        val verified <- llvm_verify(@llvmSession);
+        val verified <- verify_active();
         if (verified != 0:UInt8) return report_failure(verified, FinishFailed);
         val emitted <- llvm_emit_object(@llvmSession, output:CString);
         if (emitted != 0:UInt8) return report_failure(emitted, FinishFailed);

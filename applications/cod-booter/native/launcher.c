@@ -454,6 +454,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: no applicable predecessor for '(+)'\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 188)
         fputs(": error: the selected '(+)' method needs an unresolved receiving interpretation\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 189)
+        fputs(": error: owning native handle effect has no proved live binding here\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 45)
         fputs(": error: selected callable has no supported native import signature\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 46)
