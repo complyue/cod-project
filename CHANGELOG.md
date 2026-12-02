@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-02 — Observe an inferred supplier return from a synchronous here body
+
+<a id="k-booter-inferred-supplier-return-20261202"></a>
+**K-BOOTER-INFERRED-SUPPLIER-RETURN-20261202.** [The seed and booter](https://github.com/complyue/cod-project/commit/a653768465d114def77cad794b348661971be986) can bind a return pattern in a single-brace body supplied by an inferred scalar full scope during its drain. The callback uses the supplier's completed type and reads its live return state. Independent outward returns join the supplier's other returns even if the callback is skipped. The callback's separately declared feedback type still governs its own delivery. [D-24 result join](design/CallableResultInference.md#unique-least-common-results) · [D-17 return-state inspection](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+The linked seed and both booter generations agree on observation, widening across a skipped callback, a dependent replacement and positional inline scalar feedback. An impossible annotation and missing required feedback reject at their original sites with previous artifacts intact. Native crossings and nested dependencies outside the represented pattern arms keep their existing limits.
+
+Both booter generations check the whole source, reproduce the seed's provider pair and emit the identical full object with SHA-256 `6be8894bf75dc447d3fb0dac303e082bd631e8cd9af547e52db29aeba9038c86`. Dense declaration, provider and object peaks were 71,612, 72,388 and 95,468 KiB over three runs. The dense, damaged dense and Lexer workloads all remained within their existing budgets.
+
 ## 2026-12-02 — Translate generic named arrays in the seed
 
 <a id="k-seed-generic-named-arrays-20261202"></a>
