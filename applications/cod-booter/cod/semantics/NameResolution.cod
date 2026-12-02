@@ -38,7 +38,7 @@ using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     LocalPublication, NominalSum, GenericProductDeclaration, ProcedureSymbolDeclaration, NamedRegion,
 };
 using "./../syntax/ParserStorage.cod" {
-    ProcedureTypeSites, inspect_procedure_type, module_item_publication,
+    ProcedureTypeSites, inspect_procedure_type, FunctionValueTypeSites, inspect_function_value_type, module_item_publication,
     ScopedProcedureSites, inspect_scoped_procedure, SignatureSyntax { ScopedProcedureHead },
 };
 using "./../syntax/ParserStorage.cod" CallableSyntax {
@@ -321,6 +321,8 @@ export func builtin_bottom() -> UInt8 { return 51:UInt8 }
 export func return_pattern_binding() -> UInt8 { return 52:UInt8 }
 export func inferred_return_guard() -> UInt8 { return 53:UInt8 }
 export func return_owner_pattern() -> UInt8 { return 54:UInt8 }
+export func function_value_annotation() -> UInt8 { return 55:UInt8 }
+export func function_value_reference() -> UInt8 { return 56:UInt8 }
 export func brand_type(kind:UInt8) -> bool {
     return kind == numeric_brand_type() || kind == opaque_brand_type()
 }
@@ -409,6 +411,7 @@ func missing_here_control() -> UInt8 { return 62:UInt8; }
 func unsupported_here_group_storage() -> UInt8 { return 63:UInt8; }
 func expired_supplier_binding() -> UInt8 { return 177:UInt8; }
 func return_inspection_outside_defer() -> UInt8 { return 180:UInt8 }
+func unsupported_function_value_type() -> UInt8 { return 181:UInt8 }
 export func unsupported_returning_condition() -> UInt8 { return 143:UInt8 }
 func owner_without_input() -> UInt8 { return 72:UInt8; }
 func owner_without_writable_input() -> UInt8 { return 73:UInt8; }
@@ -2627,7 +2630,25 @@ func resolve_return_operand(source:const SourceBytes in S, nodes:const ExprNodes
         }
     };
     resolve_expression(source, nodes, bindings, work, state, operand);
+    if (state.diagnostic == 0:UInt8 && callable.signature != no_node()) {
+        val selected <- ungrouped(nodes, state.syntax_revision, state.syntax_used, operand);
+        if (bindings[selected].kind == callable_binding() &&
+            returns_function_value(nodes, bindings, callable.signature, state.syntax_used, state.syntax_revision)) {
+            (bindings[selected].kind <- function_value_reference()):void
+        }
+    };
     (state.inline_field_input <- previous_input):void
+}
+
+func returns_function_value(nodes:const ExprNodes in N, bindings:const NameBindings in B, signature:UInt64,
+    used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B} {
+    ref clause = make UInt64 { no_node() };
+    ref sites = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
+    };
+    return find_signature_clause(nodes, revision, used, signature, ValueResultClause, clause) && clause != no_node() &&
+        inspect_signature(nodes, revision, used, clause, sites) == ValueResultClause &&
+        bindings[sites.annotation].kind == function_value_annotation()
 }
 
 func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
@@ -3806,6 +3827,8 @@ func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes i
     ref signature = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
     };
+    ref function_type = make FunctionValueTypeSites { input_tail <- no_node(); result_type <- no_node() };
+    ref output = make ProcedureTypeSites { name <- no_node(); mode <- ValueFormal; readonly <- false };
     val clause <- work[head].next;
     val shape <- InvalidSignature;
     for (unused in 0:UInt64 .. state.syntax_used) {
@@ -3822,15 +3845,27 @@ func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes i
             bind_private_region_result(source, nodes, bindings, work, state, clause, signature);
             return
         };
-        if (shape == ValueResultClause || shape == BorrowedResultClause || shape == PointerResultClause ||
-            shape == ThrowsSignatureClause || shape == ExceptionResultClause) {
-            resolve_type_annotation(source, nodes, bindings, work, state, signature.annotation, state.used);
+        if (shape == ValueResultClause && inspect_function_value_type(nodes, state.syntax_revision,
+            state.syntax_used, signature.annotation, function_type)) {
+            resolve_procedure_type_name(source, nodes, bindings, work, state, function_type.result_type, output);
             if (state.diagnostic != 0:UInt8) return;
-        } else {
-            if (shape != OwnerSignatureClause && shape != TypeSignatureClause) {
-                reject_name(state, clause, invalid_module_tree());
-                return;
+            if (function_type.input_tail != no_node() || signature.readonly || output.readonly ||
+                output.mode != ValueFormal || bindings[output.name].kind != builtin_void()) {
+                reject_name(state, signature.annotation, unsupported_function_value_type());
+                return
             };
+            remember(bindings, signature.annotation, signature.annotation, function_value_annotation())
+        } else {
+            if (shape == ValueResultClause || shape == BorrowedResultClause || shape == PointerResultClause ||
+                shape == ThrowsSignatureClause || shape == ExceptionResultClause) {
+                resolve_type_annotation(source, nodes, bindings, work, state, signature.annotation, state.used);
+                if (state.diagnostic != 0:UInt8) return;
+            } else {
+                if (shape != OwnerSignatureClause && shape != TypeSignatureClause) {
+                    reject_name(state, clause, invalid_module_tree());
+                    return
+                }
+            }
         };
         clause <- work[clause].next;
     };

@@ -1597,7 +1597,8 @@ export data SuppliedView =
     ObjectHandleSymbolInstallation { symbol_module:UInt64, symbol_identity:UInt64, acquisition:UInt64, } |
     PreparedNativeOperation { definition:UInt64, actual_owner:UInt64, } |
     PreparedNativeLoanCall { module:UInt64, definition:UInt64, revision:UInt64,
-        activation:UInt64, arity:UInt64, first:UInt64, object_header:UInt64, object_result:UInt8, requires_body:bool, function_form:bool, } |
+        activation:UInt64, arity:UInt64, first:UInt64, object_header:UInt64, object_result:UInt8,
+        requires_body:bool, function_form:bool, scalar_void:bool, } |
     PreparedNativeOperand { call_site:UInt64, revision:UInt64, position:UInt64, input:UInt64,
         kind:UInt8, owner_role:UInt64, owner_site:UInt64, type_module:UInt64, type_identity:UInt64,
         target_readonly:bool, owner_readonly:bool, object_width:UInt64, } |
@@ -4343,6 +4344,14 @@ export func has_object_native_call(views:const SuppliedViews in V, at:UInt64) ->
     }
 }
 
+export func prepared_native_scalar_void(views:const SuppliedViews in V, at:UInt64) -> bool where {const owner V} {
+    if (at >= intrinsic (len)(views)) return false;
+    return case views[at] of {
+        PreparedNativeLoanCall { val scalar_void <-, } -> scalar_void;
+        _ -> false
+    }
+}
+
 func remember_acquisition_failure(
     views:SuppliedViews in V, at:UInt64, failure:const ExceptionType in F) -> void
     where {owner V, const owner F} {
@@ -5627,13 +5636,15 @@ func check_native_operation_operand(nodes:const ExprNodes in N, names:const Name
     return true
 }
 
-func ordinary_native_handle_scalars(nodes:const ExprNodes in N, names:const NameBindings in B,
+enum OrdinaryNativeInputs:UInt8 { UnsupportedNativeInputs, ScalarNativeInputs, HandleNativeInputs, }
+
+func ordinary_native_inputs(nodes:const ExprNodes in N, names:const NameBindings in B,
                                     selected:const SelectedExports in E, work:const NameWork in W,
-                                    signature:UInt64, first:UInt64, used:UInt64, revision:UInt64) -> bool
+                                    signature:UInt64, first:UInt64, used:UInt64, revision:UInt64) -> OrdinaryNativeInputs
     where {const owner N, const owner B, const owner E, const owner W} {
     ref failure = make UInt64 { no_node() };
     if (!find_signature_clause(nodes, revision, used, signature, ThrowsSignatureClause, failure) ||
-        failure != no_node()) return false;
+        failure != no_node()) return (UnsupportedNativeInputs:OrdinaryNativeInputs);
     ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <-
         ValueFormal; };
     ref binding = make BindingSites {
@@ -5643,22 +5654,25 @@ func ordinary_native_handle_scalars(nodes:const ExprNodes in N, names:const Name
     val parameter <- first;
     val has_handle <- false;
     for (unused in 0:UInt64 .. used) {
-        if (parameter == no_node()) return has_handle;
-        if (!typed_formal(nodes, revision, used, parameter, formal, binding)) return false;
+        if (parameter == no_node()) {
+            return if (has_handle) { (HandleNativeInputs:OrdinaryNativeInputs) }
+                else { (ScalarNativeInputs:OrdinaryNativeInputs) }
+        };
+        if (!typed_formal(nodes, revision, used, parameter, formal, binding)) return (UnsupportedNativeInputs:OrdinaryNativeInputs);
         if (formal.mode == HandleFormal) {
             if (has_handle || binding.owner_name >= used ||
                 names[binding.owner_name].kind != owner_binding() ||
-                !native_handle_marker(names, selected, binding.target_type)) return false;
+                !native_handle_marker(names, selected, binding.target_type)) return (UnsupportedNativeInputs:OrdinaryNativeInputs);
             (has_handle <- true):void
         } else {
             if ((formal.mode != ValueFormal && formal.mode != ExplicitValueFormal) ||
                 binding.owner_name != no_node() ||
                 !source_call_scalar(native_value_kind(names, selected,
-                    binding.target_type))) return false
+                    binding.target_type))) return (UnsupportedNativeInputs:OrdinaryNativeInputs)
         };
         parameter <- work[parameter].next
     };
-    return false
+    return (UnsupportedNativeInputs:OrdinaryNativeInputs)
 }
 
 func imported_native_loan_profile(contracts:const ModuleInterfaces in C, published:UInt64, head:UInt64) -> bool
@@ -5870,7 +5884,9 @@ func prepare_imported_native_loans(nodes:const ExprNodes in N, names:const NameB
         revision <- revision; activation <- enclosing_callable(nodes, names, names[at].scope);
         arity <- arity; first <- first; object_header <- object_header;
         object_result <- if (object_header == no_node()) { 0:UInt8 } else { (contracts[head:InterfaceRow].result_kind) };
-        requires_body <- requires_body; function_form <- function_form
+        requires_body <- requires_body; function_form <- function_form;
+        scalar_void <- function_form && roles == 0:UInt64 && contracts[head:InterfaceRow].defining_module == scope_module &&
+            contracts[head:InterfaceRow].result_kind == builtin_void();
     };
     return true
 }
@@ -5921,7 +5937,7 @@ func prepare_local_native_loans(nodes:const ExprNodes in N, names:const NameBind
         if (argument == no_node() && parameter == no_node()) {
             views[at] <- make PreparedNativeLoanCall {
                 module <- 0:UInt64; definition <- definition; revision <- revision;
-                activation <- enclosing_callable(nodes, names, names[at].scope); arity <- position; first <- no_node(); object_header <- no_node(); object_result <- 0:UInt8; requires_body <- true; function_form <- true;
+                activation <- enclosing_callable(nodes, names, names[at].scope); arity <- position; first <- no_node(); object_header <- no_node(); object_result <- 0:UInt8; requires_body <- true; function_form <- true; scalar_void <- false;
             };
             return true
         };
@@ -6121,11 +6137,13 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
         val result <- work[at].value_kind;
         val scalar_function <- callable.function_form && native_loan_scalar_result(result) &&
             parameter < used && work[parameter].next < used;
-        val handle_and_scalars <- (!callable.function_form || scalar_function) &&
-            ordinary_native_handle_scalars(nodes, names, selected, work, callable.signature, parameter, used, revision);
-        val checked_proc <- !callable.function_form && handle_and_scalars;
+        val inputs <- if (!callable.function_form || scalar_function || result == builtin_void()) {
+            ordinary_native_inputs(nodes, names, selected, work, callable.signature, parameter, used, revision)
+        } else { (UnsupportedNativeInputs:OrdinaryNativeInputs) };
+        val scalar_void <- callable.function_form && result == builtin_void() && inputs == (ScalarNativeInputs:OrdinaryNativeInputs);
+        val checked_proc <- !callable.function_form && inputs == (HandleNativeInputs:OrdinaryNativeInputs);
         val checked_local <- callable.function_form || checked_proc;
-        val ordered <- scalar_function && handle_and_scalars;
+        val ordered <- scalar_void || (scalar_function && inputs == (HandleNativeInputs:OrdinaryNativeInputs));
         val expected <- 0:UInt8;
         val owner <- no_node();
         val actual_owner <- no_node();
@@ -6148,7 +6166,8 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
                     views[at] <- make PreparedNativeLoanCall {
                         module <- 0:UInt64; definition <- definition; revision <- revision;
                         activation <- enclosing_callable(nodes, names, names[at].scope);
-                        arity <- position; first <- no_node(); object_header <- no_node(); object_result <- 0:UInt8; requires_body <- false; function_form <- true
+                        arity <- position; first <- no_node(); object_header <- no_node(); object_result <- 0:UInt8;
+                        requires_body <- false; function_form <- true; scalar_void <- scalar_void
                     }
                 };
                 return true

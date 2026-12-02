@@ -170,6 +170,8 @@ export func acquire_deferred_aggregate() -> UInt8 { return 84:UInt8 }
 export func retain_deferred_failure() -> UInt8 { return 85:UInt8 }
 export func acquire_defer_record() -> UInt8 { return 86:UInt8 }
 export func release_defer_record() -> UInt8 { return 87:UInt8 }
+export func function_value_entry() -> UInt8 { return 88:UInt8 }
+export func invoke_function_value() -> UInt8 { return 89:UInt8 }
 
 export func has_native_adapter_name(opcode:UInt8) -> bool {
     return opcode == native_call() || opcode == native_construct() || opcode == native_destroy() ||

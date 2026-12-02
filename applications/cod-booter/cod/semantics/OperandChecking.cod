@@ -81,7 +81,7 @@ using "./../syntax/ParserStorage.cod" {
     inspect_assignment, AssignmentSites, ConstructionSites, inspect_construction,
     inspect_group, is_scope_block, SequenceEntry, inspect_sequence_entry, first_sequence_entry, block_tail,
     DeferSites, inspect_defer, syntax_first, syntax_past, owner_constraint_syntax, binds_local_storage, is_lexical_callable_definition,
-    CallableSites, inspect_callable, SignatureSites, inspect_signature, find_signature_clause, omits_callable_result,
+    CallableSites, inspect_callable, SignatureSites, inspect_signature, signature_formals, find_signature_clause, omits_callable_result,
     ScopedProcedureSites, inspect_scoped_procedure, ProcedureSymbolSites, inspect_procedure_symbol,
     ProcedureTypeSites, inspect_procedure_type,
     DeclarationSites, inspect_declaration, FormalSites, inspect_formal, formal_binding_is_fixed, BindingSites, inspect_binding, inspect_type_annotation,
@@ -123,7 +123,8 @@ using "./NameResolution.cod" {
     definition_name, transfer_name, record_initializer_label, array_type, here_receiver_binding, enum_value,
     generic_method_binding, uninstantiated_method, unsupported_generic_type,
     is_lexical_builder, lexical_builder_type,
-    return_pattern_binding, return_owner_pattern, LocalRuntimeState { ReadsObservedValue, ObservesReturnValue },
+    return_pattern_binding, return_owner_pattern, function_value_annotation, function_value_reference,
+    LocalRuntimeState { ReadsObservedValue, ObservesReturnValue },
 };
 using "./../graph/ModuleExports.cod" {
     SelectedExports, symbol_export, print_export_identity,
@@ -179,7 +180,9 @@ using "./NativeDeclarations.cod" {
     },
     published_enum_array_header, SourceArrayFormals { ArrayReferenceSlotFormal }
 };
-using "./NativeDeclarations.cod" { completed_niladic_source_kind, has_prepared_native_loans, has_object_native_call, stage_array_length_family };
+using "./NativeDeclarations.cod" {
+    completed_niladic_source_kind, has_prepared_native_loans, has_object_native_call, prepared_native_scalar_void, stage_array_length_family
+};
 using "./NativeDeclarations.cod" { prepared_workspace_loans, workspace_sum_output, published_array_field_record };
 using "./NativeDeclarations.cod" SuppliedView {
     NoSuppliedView,
@@ -339,6 +342,7 @@ export func rejected_return_result() -> UInt8 { return 25:UInt8 }
 func blocked_return_result() -> UInt8 { return 26:UInt8 }
 export func prepared_product_argument() -> UInt8 { return 27:UInt8 }
 func pending_return_operand() -> UInt8 { return 28:UInt8 }
+export func function_value_result() -> UInt8 { return 29:UInt8 }
 func unproved_generic_body() -> UInt8 { return 167:UInt8 }
 
 func nominal_source_loan(kind:UInt8) -> bool {
@@ -987,11 +991,14 @@ func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBinding
     };
     val shape <- SignatureHead;
     val failure_seen <- false;
+    val stores_function <- false;
     for (unused in 0:UInt64 .. used) {
         if (clause == no_node()) return;
         shape <- inspect_signature(nodes, revision, used, clause, signature);
         annotation <- signature.annotation;
-        if (shape == ValueResultClause) {
+        stores_function <- shape == ValueResultClause && names[annotation].kind == function_value_annotation();
+        if (stores_function) { set_result(facts, definition, function_value_result()) };
+        if (shape == ValueResultClause && !stores_function) {
             brand <- selected_brand_kind(names, selected, annotation);
             if (brand != 0:UInt8) {
                 set_fact(facts, definition, brand, independent_value(), no_node(),
@@ -1090,6 +1097,13 @@ func check_signature(nodes:const ExprNodes in N, names:const NameBindings in B, 
     if (report.diagnostic != 0:UInt8) return;
     check_signature_clauses(nodes, names, links, facts, selected, cases, report, definition,
         links[head].next, source_only, used, revision);
+    if (report.diagnostic == 0:UInt8 && facts[definition].kind == function_value_result() &&
+        (!module_callable || callable.body == no_node() || names[definition].declaration != definition ||
+         links[definition].next_method != no_node() || links[definition].active != no_node())) {
+        report.node <- head;
+        report.diagnostic <- unproved_result_contract();
+        return
+    };
     if (report.diagnostic != 0:UInt8 || facts[definition].kind != 0:UInt8) return;
     if (omits_callable_result(nodes, revision, used, callable.signature)) {
         if (source_only && !callable.function_form) {
@@ -3345,6 +3359,13 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
                            arguments:UInt64, used:UInt64, revision:UInt64, source_only:bool, mixed_aggregate_loan:bool) -> UInt8
     where {const owner S, const owner N, const owner B, const owner L, const owner E, owner F, owner O,
         const owner H, const owner C} {
+    if (facts[callee].kind == function_value_result()) {
+        if (arguments != no_node()) return wrong_argument_count();
+        val prepared_value <- ungrouped(nodes, revision, used, callee);
+        if (facts[prepared_value].call_definition >= used) return unproved_call_target();
+        only_void(facts, at);
+        return 0:UInt8
+    };
     val call_problem <- 0:UInt8;
     if (!source_only && at < intrinsic (len)(views)) {
         case views[at] of {
@@ -3437,7 +3458,9 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
         if (source_only && has_prepared_native_loans(views, at)) {
             val native_diagnostic <- check_prepared_native_loans(nodes, names, links, facts, views,
                 0:UInt64, provider, at, arguments, used, revision);
-            if (native_diagnostic == 0:UInt8 && facts[at].kind != never_result()) { (facts[at].loans_scoped_aggregate <- true):void };
+            if (native_diagnostic == 0:UInt8 && facts[at].kind != never_result() && !prepared_native_scalar_void(views, at)) {
+                (facts[at].loans_scoped_aggregate <- true):void
+            };
             return native_diagnostic
         };
         if (!source_only || !prepared_native_operation(views, at, provider)) return unproved_call_target();
@@ -3516,7 +3539,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
     # The callable and its callers publish only after the void proof succeeds.
     val permits_scoped_loan <- (!source_only && pending) ||
         (scalar_kind(facts[definition].kind) ||
-            facts[definition].kind == void_result()) &&
+            facts[definition].kind == void_result() || facts[definition].kind == function_value_result()) &&
         !borrowed_reception(facts[definition].reception);
     val loans_local_handle <- false;
     val loans_scoped_aggregate <- false;
@@ -6288,7 +6311,7 @@ func result_kind(nodes:const ExprNodes in N, facts:OperandFacts in F, value:UInt
 }
 
 func set_result(facts:OperandFacts in F, at:UInt64, kind:UInt8) -> void where {owner F} {
-    if (scalar_kind(kind)) {
+    if (scalar_kind(kind) || kind == function_value_result()) {
         set_fact(facts, at, kind, independent_value(), no_node(), 0:UInt64, 0:UInt8)
     } else {
         set_fact(facts, at, kind, 0:UInt8, no_node(), 0:UInt64, 0:UInt8);
@@ -7346,6 +7369,10 @@ func validate_return(nodes:const ExprNodes in N, names:const NameBindings in B, 
     if (facts[result_site].kind == 0:UInt8)
         return unproved_result_contract();
     if (value != no_node() && facts[value].kind == never_result()) return 0:UInt8;
+    if (facts[result_site].kind == function_value_result()) {
+        return if (value != no_node() && facts[value].kind == function_value_result()) { 0:UInt8 }
+            else { wrong_return_type() }
+    };
     if (facts[result_site].kind == never_result()) {
         if (value == no_node() || facts[value].kind == void_result()) return 0:UInt8;
         if (!scalar_kind(facts[value].kind) || facts[value].reception == borrowed_ref()) return bottom_return_preparation();
@@ -9497,6 +9524,23 @@ func apply_return_pattern(nodes:const ExprNodes in N, names:const NameBindings i
     return 0:UInt8
 }
 
+func check_function_value_entry(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    facts:OperandFacts in F, at:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, owner F} {
+    val definition <- names[at].declaration;
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    ref parameter = make UInt64 { no_node() };
+    ref failure = make UInt64 { no_node() };
+    if (definition >= used || links[definition].next_method != no_node() || links[definition].active != no_node() ||
+        inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable || !callable.function_form ||
+        callable.body == no_node() || facts[definition].kind != void_result() ||
+        !signature_formals(nodes, revision, used, callable.signature, parameter) || parameter != no_node() ||
+        !find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, failure) || failure != no_node())
+        return wrong_return_type();
+    set_result(facts, at, function_value_result());
+    return 0:UInt8
+}
+
 func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
                    selected:const SelectedExports in E, facts:OperandFacts in F, owners:CallOwners in O,
                    fields:const CaughtFieldUses in X, views:const SuppliedViews in H, products:const Products in M, arguments:const TypeKeys in M,
@@ -9507,6 +9551,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
         owner O, const owner X, const owner H, const owner M, const owner C, const owner I, owner Q} {
     if (at >= used) return invalid_operand_tree();
     if (links[at].type_selection == FoldedAssertionOperand) return 0:UInt8;
+    if (names[at].kind == function_value_reference())
+        return check_function_value_entry(nodes, names, links, facts, at, used, revision);
     val array_problem <- 0:UInt8;
     val contextual <- no_node();
     val actual_owner <- no_node();

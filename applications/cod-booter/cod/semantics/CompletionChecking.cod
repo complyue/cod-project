@@ -31,7 +31,7 @@ using "./NativeDeclarations.cod" SuppliedView {
     PreparedNativeSourceHere, PreparedSynchronousLoanHere, SourceLoanProcedureCall
 };
 using "./NativeDeclarations.cod" SuppliedView { OrdinaryHereCall };
-using "./NativeDeclarations.cod" { has_prepared_native_loans, has_object_native_call, prepared_synchronous_group,
+using "./NativeDeclarations.cod" { has_prepared_native_loans, has_object_native_call, prepared_native_scalar_void, prepared_synchronous_group,
     SuppliedView { BoundHandleLoan, PreparedObjectAcquisition, ObjectHandleSymbolInstallation } };
 using "./NativeDeclarations.cod" { SuppliedViews, read_acquisition_failure, source_literal_kind, array_reader_result_kind, checked_literal_call };
 using "./../syntax/ParserStorage.cod" {
@@ -87,7 +87,7 @@ using "./OperandChecking.cod" GenericOperand { NoGenericOperand };
 using "./OperandChecking.cod" {
     OperandFacts, ScopedTextOutcomes, source_handle_loan, nullable_ptr, borrowed_ref, never_result, void_result, scalar_u64, scalar_u8, declared_scalar, has_value_tail, allocated_source_array,
     unreachable_case_item, misses_case_arm, has_terminal_defer_before, present_target, absent_target, selected_target_presence,
-    owned_region_value, scalar_kind, independent_value, ordinary_argument_value, prepared_product_argument,
+    owned_region_value, scalar_kind, independent_value, function_value_result, ordinary_argument_value, prepared_product_argument,
 };
 using "./../graph/ModuleExports.cod" {
     exception_root_identity, null_pointer_identity, missing_return_identity, unexpected_case_identity, unhandled_defer_identity,
@@ -1625,10 +1625,21 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         (sites[at].can_continue <- 0:UInt8):void
     };
     if (invocation == OrdinaryInvocation) {
-        if (has_object_native_call(views, at)) {
-            if (sites[at].registration != no_node() || sites[at].delayed_action != no_node() ||
-                (sites[at].supplied_body != no_node() && facts[at].loans_local_handle))
+        if (facts[call.callee].kind == function_value_result()) {
+            val action <- sites[at].registration;
+            if (action >= used || names[action].repeated_defer || sites[at].supplied_body != no_node())
                 return unproved_deferred_error();
+            return 0:UInt8
+        };
+        val scalar_native <- prepared_native_scalar_void(views, at);
+        if (has_object_native_call(views, at) || scalar_native) {
+            val registration <- sites[at].registration;
+            if (registration != no_node() || sites[at].delayed_action != no_node()) {
+                if (!scalar_native || sites[at].supplied_body != no_node() ||
+                    (registration != no_node() && names[registration].repeated_defer)) return unproved_deferred_error()
+            } else {
+                if (sites[at].supplied_body != no_node() && facts[at].loans_local_handle) return unproved_deferred_error()
+            };
             return 0:UInt8
         };
         if (facts[at].loans_scoped_aggregate && has_prepared_native_loans(views, at) &&
