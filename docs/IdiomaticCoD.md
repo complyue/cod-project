@@ -13,6 +13,8 @@ dependencies are identified where needed. For a compact reference to the source 
 
 ## Design authority
 
+Guide revision 32 uses the [shared family terminology](../CHANGELOG.md#h-family-specializations-20261201) for bracketed type applications. The r31 semantic scope is **continued**.
+
 Guide revision 31 continues [D-DOC-IDIOMATICS](../design/DesignAuthorityRegistry.md#d-doc-idiomatics), P-694/P-695. The [namespace examples](#choose-the-public-interface-for-the-workflow) distinguish splitting private source from publishing an additional interface. [Design clarification](../CHANGELOG.md#h-namespace-private-decomposition-20261201)
 
 Guide revision 30 applies the [library namespace convention](../design/NamespaceModules.md#booter-cutover) to the ASCII scanner example. It keeps revision 29’s single-file namespace and worked module tree. The author chooses the module's public names and may publish one definition under several names. The guide continues [D-DOC-IDIOMATICS](../design/DesignAuthorityRegistry.md#d-doc-idiomatics), P-694/P-695. [Authoring guideline](IdiomaticsGuideline.md) · [Namespace decision](../CHANGELOG.md#h-namespace-private-selection-20261130) · [Shared glossary](CoDGlossary.md#general-context)
@@ -1640,7 +1642,7 @@ the operands' arithmetic first, including any overflow.
 
 Parenthesize an annotated expression to index it. In `(x:T)[i]`, `i` is a value supplied to
 the indexed read. In `x:T[i]`, the brackets supply a type argument to `T`, so an ordinary value
-named `i` fails there. For a generic type, `x:Table[K][i]` applies `Table` to the type `K` and
+named `i` fails there. For the type family `Table`, `x:Table[K][i]` applies the family to `K` and
 then indexes the annotated result. [Brackets in type heads](../design/DomainLanguageDesign.md#brackets-in-generic-type-heads)
 
 A spaced prefix `- 1` invokes negation, while `-1` is a signed literal. With the Julia power

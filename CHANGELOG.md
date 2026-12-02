@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-01 — Type family specializations and excluded element modes
+
+<a id="h-family-specializations-20261201"></a>
+**H-FAMILY-SPECIALIZATIONS-20261201.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the project user agreed to the shared type family terminology, common fields plus fields from a disjoint specialization, and the defining family's authority over representation. They requested explicit coverage of “刻意不声明 ptr 的 family” so a declaration of that element member rejects. [D-07 r248](design/DomainLanguageDesign.md#type-family-specializations), glossary edition 6 and registry r1454/P-813 extend the [r247 draft](https://github.com/complyue/cod-project/blob/91c304a3c4d618f2b8e31d5bf7eba3d99397092e/design/DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head). P-811/P-812 are **continued** for member identity, family forwarding and actual-owner placement. The guide and language references align terminology with their previous semantic coverage. An excluded mode rejects even in a field declaration without construction. One specialization can supply a shared constructor or method for several admitted member types. Ordinary overloads are selected for the resulting member. General priority rules and additional property predicates are outside this decision. PR #116 remains a draft.
+
 ## 2026-12-01 — Container family heads for design review
 
 <a id="h-container-family-heads-20261201"></a>

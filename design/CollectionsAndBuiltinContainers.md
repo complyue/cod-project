@@ -4,6 +4,8 @@ Design revision 28 · 2026-12-01 · Source design draft
 
 ## Design authority
 
+[Type family terminology](../CHANGELOG.md#h-family-specializations-20261201) is aligned editorially. The existing semantic scope and acceptance are **continued**.
+
 R28 distinguishes the [opt-in element-mode head](DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head) from ordinary type-only parameters. P-589/P-590 are **continued** for the deque, map and optional item. The proposed vector covers required-reference growth and value snapshots. [Design discussion](../CHANGELOG.md#h-container-family-heads-20261201)
 
 At r27 [Series as a container abstraction](#series-as-a-container-abstraction) applies the user's [H-606 decision](../CHANGELOG.md#h-series-container-interface-20261201). `series` is a CoD abstract type, not a builtin collection; concrete collections conform where appropriate. The one-dimensional builtin array boundary and library-defined higher-dimensional arrays continue.
@@ -73,7 +75,7 @@ Omitting `in r` selects the ordinary lexical destination. The ctor establishes t
 
 ### Container pointer results
 
-An ordinary generic type argument supplies a type. Each field, parameter or result declaration determines how it uses that type. For example, a private link can store an item of type `T` by value and declare its next link as a `ptr`. The generic deque and map store value items. The [optional container `Maybe[T]`](DomainLanguageDesign.md#positional-and-labeled-sum-payloads) uses the same rule for the item in `Just`. Its `Nothing` alternative holds zero items. These type-only declarations reject a binding mode such as `ref Node` or `ptr Node` as their argument. A family can expressly [declare the modes of an element parameter](DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head). Using a type argument grants only the [construction and transfer operations](ConstructionAndAcquisition.md#storage-eligibility-and-payload-transfer) available for that type. A finite-bits sum such as the booter’s `PackageResolution` transfers its tag and active payload.
+An ordinary type parameter takes a type argument. Each field, parameter or result declaration determines how it uses that type. For example, a private link can store an item of type `T` by value and declare its next link as a `ptr`. The generic deque and map store value items. The [optional container `Maybe[T]`](DomainLanguageDesign.md#positional-and-labeled-sum-payloads) uses the same rule for the item in `Just`. Its `Nothing` alternative holds zero items. These type-only declarations reject a binding mode such as `ref Node` or `ptr Node` as their argument. A family can expressly [declare the modes of an element parameter](DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head). Using a type argument grants only the [construction and transfer operations](ConstructionAndAcquisition.md#storage-eligibility-and-payload-transfer) available for that type. A finite-bits sum such as the booter’s `PackageResolution` transfers its tag and active payload.
 
 Deque pop and map lookup return a nullable pointer to **item storage**. Empty or missing gives null. On success the caller receives the item slot with its actual owner and permitted access and may match the result once in a [case](DomainLanguageDesign.md#case-expressions-and-branch-local-variables).
 
