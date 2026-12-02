@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Snapshot finite-bits product arguments for local calls
+
+<a id="k-booter-product-arguments-20261201"></a>
+**K-BOOTER-PRODUCT-ARGUMENTS-20261201.** [The booter](https://github.com/complyue/cod-project/commit/217ab0ac2c3daf366663a2e30729740680f98e6c) admits word-backed finite-bits products by value in fixed local calls. The completed nominal copy recipe snapshots each value at its written operand position. A repeated eager defer completes preparation before acquiring its record, then copies the value into the inline payload. Each call uses private formal storage through cleanup. [Bits layout](design/ConstructionAndAcquisition.md#bits-classification-and-representation-obligations) · [D-17 preparation](design/ExceptionControl.md#loop-control-snapshots-and-borrowing)
+
+The linked seed and both booter generations agree on exact nominal and nested product layout, operand order, isolated formal mutation, a cleanup read, and two independent deferred snapshots of one source product. A throwing later operand skips record acquisition. A refused acquisition leaves the earlier registration available. A same-layout independent nominal type rejects with prior provider files and object intact.
+
+The specialized seed builds the booter. Both booter generations check the full source, match the established C provider pair, and emit the same self-object with SHA-256 `95374a020cf047a5da839b4854b48659e61953aeffbf3386dd151b04f9027a3f`. The defer regressions and Lexer checks pass. Dense provider and object peaks are 73,508 and 96,144 KiB within their established budgets.
+
 ## 2026-12-01 — Save selected scalar borrows in repeated defers
 
 <a id="k-booter-repeated-borrows-20261201"></a>
