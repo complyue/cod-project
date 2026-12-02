@@ -53,7 +53,7 @@ using "./NameResolution.cod" {
     builtin_i64, builtin_u64, builtin_u32, builtin_u8, builtin_bool, builtin_string, builtin_c_string, text_type, owner_binding,
     brand_type, numeric_brand_type, opaque_brand_type,
 };
-using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, ConstantEnumAssertion, ValueEnumAssertion, ConstantNumericAssertion, UnsignedValueAssertion };
+using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, ConstantEnumAssertion, ValueEnumAssertion, ConstantNumericAssertion, UnsignedValueAssertion, FittedArrayHead };
 using "./../graph/ModuleExports.cod" {
     SelectedExports, callable_export, ordinary_callable_shape, record_export, array_export, enum_export, enum_spelling,
     sum_export, abstract_type_export, brand_export
@@ -817,7 +817,8 @@ func check_type_assertion(source:const SourceBytes in S, nodes:const ExprNodes i
     where {const owner S, const owner N, const owner B, const owner E, owner W, const owner P, const owner I, const owner Q, owner R} {
     val operand <- assertion.operand;
     ref actual = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- 0:UInt64; };
-    if (work[at].type_selection == ConstantEnumAssertion ||
+    # The shaped fit's extent and count must go through operand checking.
+    if (work[at].type_selection == FittedArrayHead || work[at].type_selection == ConstantEnumAssertion ||
         work[at].type_selection == ConstantNumericAssertion || work[at].type_selection == UnsignedValueAssertion) return true;
     if (work[at].type_selection == ValueEnumAssertion) {
         if (!trace_type(source, nodes, names, selected, work, spellings, interfaces, interface_count,
@@ -941,7 +942,8 @@ export func check_declared_expressions(source:const SourceBytes in S, nodes:cons
     val place_operation <- PlaceRebind;
     val subject <- no_node();
     for (at in 0:UInt64 .. used) {
-        if (required_site == no_node() && (work[at].integer_context != NoIntegerContext || uses_scalar_brand(names, selected, work, at))) {
+        if (required_site == no_node() && (work[at].integer_context != NoIntegerContext ||
+            work[at].type_selection == FittedArrayHead || uses_scalar_brand(names, selected, work, at))) {
             (required_site <- at):void
         };
         if (inspect_local_binding(nodes, revision, used, at, local) && local.mode != ExceptionLocal &&
