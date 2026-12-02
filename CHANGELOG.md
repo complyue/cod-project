@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Save selected scalar borrows in repeated defers
+
+<a id="k-booter-repeated-borrows-20261201"></a>
+**K-BOOTER-REPEATED-BORROWS-20261201.** [The booter](https://github.com/complyue/cod-project/commit/5e702e5ef5f0da5ea57dbfd41dec73e05c0e3ee4) admits scalar `ref` and nullable `ptr` operands from address-stable local and formal places for repeated fixed local defers. A successful registration retains the prepared address or null with the target's lifetime checked through the owning drain. The drain reads the saved target's live contents. [D-17 loop borrowing](design/ExceptionControl.md#loop-control-snapshots-and-borrowing) · [D-28 selected places](design/RegionalAndLexicalStorageRefactor.md#selected-addresses-across-allocation)
+
+Linked seed and booter controls agree on live reads of two saved targets after rebinding, forwarding through an owner role, writes through saved references, null delivery, checked selection before later operands, and exact record disposal after refusal. Borrowing a range index past its iteration or passing a readonly place to a writable formal rejects with prior provider and object files intact.
+
+The specialized seed builds the booter. Both booter generations check the full source, match the established C provider pair, and emit the same self-object with SHA-256 `3f1aae87a981894d6381732699f217c8fd3dac1ca9caa3ebcf5be029ec2d7708`. The existing defer regressions and Lexer checks pass. Dense provider and object peaks are 73,584 and 96,500 KiB within their established budgets.
+
 ## 2026-12-01 — Run repeated delayed blocks and bodyless handlers
 
 <a id="k-booter-repeated-delayed-20261201"></a>
