@@ -34,7 +34,7 @@ using "./../semantics/CaseSchemas.cod" {
         BitsValueResult, BitsReturnSnapshot, ValueCaseSubject,
         DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField, RegionFactory, RegionFactoryCallee,
         RegionReferenceInitializer, RegionalArrayInitializer,
-        ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer, StoredArrayField, StoredProductReference, StoredProductAlias, StoredExtentField, PlacedProductMember, ProductMemberInitializer, ProductMemberField, ProductMemberFormal, ProductMemberLocal
+        ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer, StoredArrayField, StoredProductReference, StoredProductAlias, StoredExtentField, PlacedProductMember, ProductMemberInitializer, ProductMemberField, ProductMemberRecordField, ProductMemberFormal, ProductMemberLocal
     }
 };
 
@@ -405,9 +405,9 @@ func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:
         next <- if (item == last) { no_node() } else { (links[item].next) };
         if (item != last && (next <= item || next > last)) return item;
         case cases[item] of {
-            ProductMemberInitializer { val construction <-, val operand <-, val offset <-, val kind <-, } -> {
+            ProductMemberInitializer { val construction <-, val operand <-, val offset <-, val target <-, } -> {
                 if (construction != at || operand >= item || offset >= words) return item;
-                if (kind == array_type()) {
+                if (target.kind == array_type() || target.kind == record_type()) {
                     (plans[item] <- make InitializeStoredReference {
                         operand <- operand; offset <- offset; next <- next; nullable <- false
                     }):void
@@ -883,6 +883,16 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 } else {
                     (plans[at] <- make ProjectBitsField { receiver <- receiver; offset <- offset; byte_offset <- false }):void
                 }
+            };
+            ProductMemberRecordField { val receiver <-, val owner_site <-, val offset <-, val target <-, } -> {
+                if (offset == no_node() ||
+                    declared_c_layout(layouts, interfaces, published, target.defining_module, target.identity)) return at;
+                words <- object_extent(target, layouts, interfaces, published);
+                if (words == 0:UInt64 || words > 1152921504606846975:UInt64) return at;
+                (plans[at] <- make ProjectStoredReference {
+                    receiver <- receiver; owner_site <- owner_site; offset <- offset;
+                    extent <- words * 8:UInt64; nullable <- false
+                }):void
             };
             StoredArrayField { val receiver <-, val owner_site <-, val record <-, val field <-, } -> {
                 offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, true);

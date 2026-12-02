@@ -3717,7 +3717,8 @@ func register_module(source:const SourceBytes in S, nodes:const ExprNodes in N, 
                 return
             };
             declare_module_name(source, nodes, bindings, work, state, declaration.name, form, kind);
-            if (generic_type_binding(kind)) {
+            if (generic_type_binding(kind) || kind == record_type() || kind == sum_type() ||
+                kind == enum_type() || kind == numeric_brand_type()) {
                 remember(bindings, form, form, kind)
             }
         };
