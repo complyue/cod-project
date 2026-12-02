@@ -11830,6 +11830,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             };
             PlacedProductMember { val member <-, val owner_site <-, val fields <-, val first <- first_initializer,
                 val last <- last_initializer, } -> {
+                facts[at].allocation_owner <- owner_site;
+                mark_allocation_before_initializers(facts, at);
                 return check_placed_product_member(nodes, facts, links, cases, at, member, owner_site, fields,
                     first, last, used)
             };

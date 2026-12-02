@@ -33,7 +33,7 @@ using "./../semantics/CaseSchemas.cod" {
         BitsValueResult, BitsReturnSnapshot, ValueCaseSubject,
         DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField, RegionFactory, RegionFactoryCallee,
         RegionReferenceInitializer, RegionalArrayInitializer,
-        ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer, StoredArrayField, StoredProductReference, StoredProductAlias, StoredExtentField, PlacedProductMember, ProductMemberInitializer, ProductMemberField
+        ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer, StoredArrayField, StoredProductReference, StoredProductAlias, StoredExtentField, PlacedProductMember, ProductMemberInitializer, ProductMemberField, ProductMemberFormal, ProductMemberLocal
     }
 };
 
@@ -392,13 +392,13 @@ func stored_extent_offset(layouts:const AggregateFacts in L, field:UInt64, modul
 func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
     plans:ObjectAggregateSites in P, at:UInt64, owner_site:UInt64, words:UInt64, first:UInt64, last:UInt64)
     -> UInt64 where {const owner C, const owner N, owner P} {
-    if (words == 0:UInt64 || words == no_node()) return first;
+    if (words == 0:UInt64 || words == no_node()) return at;
     val item <- first;
     val next <- no_node();
     for (unused in 0:UInt64 .. at + 1:UInt64) {
         if (item == no_node()) {
             plans[at] <- make ConstructReferenceRecord { owner_site <- owner_site; words <- words; first <- first };
-            return at
+            return no_node()
         };
         if (item >= at) return at;
         next <- if (item == last) { no_node() } else { (links[item].next) };
@@ -420,7 +420,7 @@ func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:
         };
         (item <- next):void
     };
-    return first
+    return at
 }
 
 func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
@@ -866,9 +866,12 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             };
             ReferenceFieldInitializer -> {};
             ValueFieldInitializer -> {};
+            ProductMemberFormal -> {};
+            ProductMemberLocal -> {};
+            ProductMemberInitializer -> {};
             PlacedProductMember { val owner_site <-, val words <-, val first <- first_initializer, val last <- last_initializer, } -> {
                 problem <- prepare_placed_product_fields(cases, links, plans, at, owner_site, words, first, last);
-                if (problem != at) return problem
+                if (problem != no_node()) return problem
             };
             ProductMemberField { val receiver <-, val owner_site <-, val offset <-, val kind <-, } -> {
                 if (offset == no_node()) return at;
