@@ -9,6 +9,7 @@ using "./../syntax/ParserStorage.cod" {
     ConditionalSites, inspect_conditional, AssignmentSites, inspect_assignment, AssignmentSyntax { PlaceTransfer },
     name_syntax, NameSyntax { OrdinaryName },
     inspect_protected, ProtectedSites, inspect_guard_clause, GuardClauseSites, inspect_handler, HandlerSites,
+    inspect_defer, DeferSites, DeferSyntax { DeferBody },
     GuardClauseSyntax { HandlerClause, CleanupClause },
 };
 using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable };
@@ -33,13 +34,15 @@ data TextNeed {
 }
 array TextNeeds[UInt64]:TextNeed;
 enum TextSupply:UInt8 { Incoming, Supplied, Unproved, }
+enum HandleUsePhase:UInt8 { UnavailableHandleUse, ImmediateHandleUse, DelayedHandleUse, }
 
 data TextUse {
     caller:UInt64, scope:UInt64, opaque:bool,
     later_family:UInt64, later_selected:UInt64, installation_prefix:UInt64,
     next_imported_family:UInt64, next_imported_selected:UInt64,
     next_local_family:UInt64, next_local_selected:UInt64,
-    handle_prefix:UInt64, fixed_handle_use:bool,
+    # A delayed use points to its registration, which holds the earlier prefix.
+    handle_prefix:UInt64, handle_phase:HandleUsePhase,
 }
 array TextUses[UInt64]:TextUse;
 
@@ -376,11 +379,13 @@ func collect_text_uses(nodes:const ExprNodes in N, names:const NameBindings in B
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    ref defer_sites = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
     val form <- ModuleCallable;
     val scope <- no_node();
     val method <- no_node();
     val family <- no_node();
     val key <- no_node();
+    val action <- no_node();
     val source_only <- demand.size != 0:UInt64;
     for (at in 0:UInt64 .. used) {
         uses[at].scope <- names[at].scope;
@@ -446,8 +451,22 @@ func collect_text_uses(nodes:const ExprNodes in N, names:const NameBindings in B
                 else { if (method < used) { (names[method].declaration) } else { no_node() } };
             if (method < used && invocation_reached(nodes, sites, at, used, revision)) {
                 uses[at].caller <- text_use_caller(nodes, names, demand, at, root, used);
-                uses[at].fixed_handle_use <- inspect_invocation(nodes, revision, used, at, call) == OrdinaryInvocation &&
-                    call.arguments == no_node();
+                if (inspect_invocation(nodes, revision, used, at, call) == OrdinaryInvocation &&
+                    call.arguments == no_node()) {
+                    if (!uses[at].opaque) {
+                        (uses[at].handle_phase <- ImmediateHandleUse:HandleUsePhase):void
+                    } else {
+                        action <- sites[at].delayed_action;
+                        if (action < used && scope < used && names[action].scope == scope &&
+                            !names[action].repeated_defer && can_continue(sites, action) &&
+                            sites[at].registration == no_node() && sites[at].supplied_body == no_node() &&
+                            sites[action].supplied_body == no_node() &&
+                            inspect_defer(nodes, revision, used, action, defer_sites) == DeferBody) {
+                            uses[at].handle_prefix <- action;
+                            (uses[at].handle_phase <- DelayedHandleUse:HandleUsePhase):void
+                        }
+                    }
+                };
                 if (source_only) {
                     case views[at] of {
                         BoundTextInvocation { val receiver <-, } -> {
@@ -468,9 +487,10 @@ func collect_text_uses(nodes:const ExprNodes in N, names:const NameBindings in B
                     if (call_site >= used) return at;
                     if (invocation_reached(nodes, sites, call_site, used, revision)) {
                         uses[at].caller <- text_use_caller(nodes, names, demand, at, root, used);
-                        uses[at].fixed_handle_use <- true;
-                        uses[at].opaque <- uses[at].opaque || sites[call_site].registration != no_node() ||
-                            sites[call_site].delayed_action != no_node() || sites[call_site].supplied_body != no_node();
+                        if (!uses[at].opaque && sites[call_site].registration == no_node() &&
+                            sites[call_site].delayed_action == no_node() && sites[call_site].supplied_body == no_node()) {
+                            (uses[at].handle_phase <- ImmediateHandleUse:HandleUsePhase):void
+                        };
                         key <- intern_text_need(needs, count, local_symbol_module(symbol_module, module),
                             symbol_identity, no_node(), no_node(), true);
                         uses[at].next_local_family <- needs[key].local_origin;
@@ -539,19 +559,31 @@ func prepared_text_supply(installations:const TextInstallations in A, uses:const
 func use_text_supply(scopes:const TextScopes in S, uses:const TextUses in U, installations:const TextInstallations in A,
     required:const TextNeed in K, at:UInt64, used:UInt64) -> TextSupply
     where {const owner S, const owner U, const owner A, const owner K} {
-    if (uses[at].opaque) return (Unproved:TextSupply);
     if (required.owning_handle) {
-        if (!uses[at].fixed_handle_use) return (Unproved:TextSupply);
         val prefix <- uses[at].handle_prefix;
+        val drain <- no_node();
+        case uses[at].handle_phase of {
+            ImmediateHandleUse -> {};
+            DelayedHandleUse -> {
+                drain <- uses[prefix].scope;
+                (prefix <- uses[prefix].handle_prefix):void
+            };
+            UnavailableHandleUse -> { return (Unproved:TextSupply); }
+        };
         for (step in 0:UInt64 .. used) {
             if (prefix == no_node()) return (Incoming:TextSupply);
             if (prefix >= used) return (Unproved:TextSupply);
-            if (installations[prefix].owning_handle && installation_matches(installations[prefix], required))
-                return (Supplied:TextSupply);
+            if (installations[prefix].owning_handle && installation_matches(installations[prefix], required)) {
+                # Later installs in this drain release before the delayed visit.
+                # An earlier install in the same drain remains live.
+                if (drain != no_node() && uses[prefix].scope != drain) return (Unproved:TextSupply);
+                return (Supplied:TextSupply)
+            };
             prefix <- uses[prefix].handle_prefix
         };
         return (Unproved:TextSupply)
     };
+    if (uses[at].opaque) return (Unproved:TextSupply);
     val scope <- uses[at].scope;
     val point <- at;
     val installation <- no_node();
@@ -850,7 +882,7 @@ export func check_scoped_effect_requirements(nodes:const ExprNodes in N, names:c
         later_family <- no_node(); later_selected <- no_node(); installation_prefix <- no_node();
         next_imported_family <- no_node(); next_imported_selected <- no_node();
         next_local_family <- no_node(); next_local_selected <- no_node();
-        handle_prefix <- no_node(); fixed_handle_use <- false
+        handle_prefix <- no_node(); handle_phase <- UnavailableHandleUse:HandleUsePhase
     });
     ref scopes = make TextScopes(used, make TextScope {
         reusable <- false; public_family <- false; scoped_handler <- false; family <- no_node();

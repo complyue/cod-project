@@ -4506,6 +4506,27 @@ export func prepared_native_scalar_void(views:const SuppliedViews in V, at:UInt6
     }
 }
 
+# Read the actual owner from the same prepared loan in source and object mode.
+export func prepared_deferred_handle_owner(views:const SuppliedViews in V, at:UInt64, revision:UInt64)
+    -> UInt64 where {const owner V} {
+    if (at >= views.size) return no_node();
+    return case views[at] of {
+        PreparedNativeLoanCall { val first <-, val arity <-, val origin <- revision, } -> {
+            if (arity == 1:UInt64 && origin == revision && first < at) {
+                case views[first] of {
+                    PreparedNativeOperand { val call_site <-, val origin <- revision, val kind <-, val owner_site <-,
+                        val owner_readonly <-, } ->
+                        if (call_site == at && origin == revision && kind == c_handle_type() && owner_readonly) {
+                            owner_site
+                        } else { no_node() };
+                    _ -> no_node()
+                }
+            } else { no_node() }
+        };
+        _ -> no_node()
+    }
+}
+
 func remember_acquisition_failure(
     views:SuppliedViews in V, at:UInt64, failure:const ExceptionType in F) -> void
     where {owner V, const owner F} {

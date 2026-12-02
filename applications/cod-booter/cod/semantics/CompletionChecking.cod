@@ -32,7 +32,8 @@ using "./NativeDeclarations.cod" SuppliedView {
     PreparedNativeSourceHere, PreparedSynchronousLoanHere, SourceLoanProcedureCall
 };
 using "./NativeDeclarations.cod" SuppliedView { OrdinaryHereCall };
-using "./NativeDeclarations.cod" { has_prepared_native_loans, has_object_native_call, prepared_native_scalar_void, prepared_synchronous_group,
+using "./NativeDeclarations.cod" { has_prepared_native_loans, has_object_native_call, prepared_native_scalar_void,
+    prepared_deferred_handle_owner, prepared_synchronous_group,
     SuppliedView { BoundHandleLoan, PreparedObjectAcquisition, BoundHandleSymbolInstallation } };
 using "./NativeDeclarations.cod" { SuppliedViews, read_acquisition_failure, source_literal_kind, array_reader_result_kind, checked_literal_call };
 using "./../syntax/ParserStorage.cod" {
@@ -1638,11 +1639,24 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             return 0:UInt8
         };
         val scalar_native <- prepared_native_scalar_void(views, at);
+        val registration <- sites[at].registration;
+        if (registration < used && has_prepared_native_loans(views, at)) {
+            if (sites[at].supplied_body != no_node() || names[registration].repeated_defer)
+                return unproved_deferred_error();
+            if (scalar_native) return 0:UInt8;
+            val eager_owner <- prepared_deferred_handle_owner(views, at, revision);
+            val eager_drain <- names[registration].scope;
+            # The prepared operand selects an earlier successful install.
+            # A fixed defer in that same drain runs before its native release.
+            if (eager_drain >= used || eager_owner >= at || names[eager_owner].scope != eager_drain ||
+                !can_continue(sites, eager_owner) ||
+                !(case views[eager_owner] of { BoundHandleSymbolInstallation -> true; _ -> false }))
+                return unproved_deferred_error();
+            return 0:UInt8
+        };
         if (has_object_native_call(views, at) || scalar_native) {
-            val registration <- sites[at].registration;
-            if (registration != no_node() || sites[at].delayed_action != no_node()) {
-                if (!scalar_native || sites[at].supplied_body != no_node() ||
-                    (registration != no_node() && names[registration].repeated_defer)) return unproved_deferred_error()
+            if (sites[at].delayed_action != no_node()) {
+                if (!scalar_native || sites[at].supplied_body != no_node()) return unproved_deferred_error()
             } else {
                 if (sites[at].supplied_body != no_node() && facts[at].loans_local_handle) return unproved_deferred_error()
             };
