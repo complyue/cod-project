@@ -10298,8 +10298,8 @@ func returning_arm_tail(nodes:const ExprNodes in N, body:UInt64, used:UInt64, re
         inspect_sequence_entry(nodes, revision, used, tail, entry) == BlockSequence
 }
 
-# A preceding call can wait while the driver's next range contributes the
-# terminal independent return. Keep the prefix and the dependent arm join open.
+# A sequence of calls can wait while the driver's next range contributes an
+# independent terminal return. Otherwise the entire arm waits for the result.
 func pending_consequent(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     test:UInt64, used:UInt64, revision:UInt64) -> UInt64 where {const owner N, const owner B, const owner L} {
     ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node() };
@@ -10310,24 +10310,22 @@ func pending_consequent(nodes:const ExprNodes in N, names:const NameBindings in 
         !returning_arm_tail(nodes, branch.consequent, used, revision, tail)) return no_node();
     ref value = make UInt64 { no_node() };
     val binding <- names[test].declaration;
-    val returned <- completion_syntax(nodes, tail.item) == ReturnCompletion &&
-        completion_operand(nodes, revision, used, tail.item, value);
-    if (tail.previous == no_node()) {
-        if (returned) {
-            if (return_operand_dependency(nodes, names, value, binding, used, revision) ==
-                DependentReturnOperand:ReturnOperand) return branch.consequent
-        } else {
-            if (postponed_pattern_call(nodes, names, links, tail.item, binding, used, revision))
-                return branch.consequent
-        };
-        return no_node()
+    val last <- branch.consequent;
+    if (completion_syntax(nodes, tail.item) == ReturnCompletion) {
+        if (!completion_operand(nodes, revision, used, tail.item, value)) return no_node();
+        val dependency <- return_operand_dependency(nodes, names, value, binding, used, revision);
+        if (dependency == OpenReturnOperand:ReturnOperand) return no_node();
+        if (dependency == IndependentReturnOperand:ReturnOperand) { (last <- tail.previous):void }
+    } else {
+        if (!postponed_pattern_call(nodes, names, links, tail.item, binding, used, revision)) return no_node()
     };
-    ref prefix = make SequenceEntry { previous <- no_node(); item <- no_node() };
-    if (returned && return_operand_dependency(nodes, names, value, binding, used, revision) ==
-        IndependentReturnOperand:ReturnOperand &&
-        inspect_sequence_entry(nodes, revision, used, tail.previous, prefix) == BlockSequence &&
-        prefix.previous == no_node() &&
-        postponed_pattern_call(nodes, names, links, prefix.item, binding, used, revision)) return tail.previous;
+    val item <- tail.previous;
+    for (unused in 0:UInt64 .. used) {
+        if (item == no_node()) return last;
+        if (inspect_sequence_entry(nodes, revision, used, item, tail) != BlockSequence ||
+            !postponed_pattern_call(nodes, names, links, tail.item, binding, used, revision)) return no_node();
+        item <- tail.previous
+    };
     return no_node()
 }
 
@@ -10399,7 +10397,10 @@ proc finish_inferred_return_patterns(source:const SourceBytes in S, nodes:const 
                 facts[branch.consequent].kind != pending_return_operand() ||
                 !returning_arm_tail(nodes, branch.consequent, used, revision, tail))
                 return operand_problem(report, test, invalid_operand_tree());
-            last <- if (tail.previous == no_node()) { branch.consequent } else { (tail.previous) };
+            # A partial arm marks the last postponed list entry as well.
+            last <- if (tail.previous != no_node() && facts[tail.previous].kind == pending_return_operand()) {
+                tail.previous
+            } else { branch.consequent };
             if (!check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, owners, fields,
                 views, products, arguments, cases, demand, generic, report, recovery, test + 1:UInt64,
                 last + 1:UInt64, used, revision, facts[test].case_context, scope)) return false;
