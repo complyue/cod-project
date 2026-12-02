@@ -78,6 +78,7 @@ export data ExprPayload =
     | ReferenceSymbol { name:NodeId, target:NodeId, owner_name:NodeId, readonly:bool, nullable:bool, }
     | Publication { name:NodeId, nature:ResourceNature, }
     | ArrayDefinition { name:NodeId, index_type:NodeId, element_type:NodeId, dimension_at:UInt64, }
+    | GenericArrayDefinition { name:NodeId, parameters:NodeId, index_type:NodeId, element_type:NodeId, }
     | EnumInteger { magnitude:UInt64, negative:bool, }
     | EnumMember { previous:NodeLink, name:NodeId, initializer:NodeLink, }
     | EnumDefinition { name:NodeId, backing:NodeId, member_tail:NodeId, }
@@ -1789,6 +1790,7 @@ export enum DeclarationSyntax:UInt8 {
     ProcedureSymbolDeclaration,
     NumericBrandDeclaration,
     OpaqueBrandDeclaration,
+    GenericArrayDeclaration,
 }
 
 export data DeclarationSites {
@@ -2013,6 +2015,17 @@ export func inspect_declaration(nodes:const ExprNodes in N, revision:UInt64, use
                     if (!declaration_name(nodes, revision, at, name, false, sites) ||
                         !optional_syntax_link(nodes, revision, at, parent, sites.parent_type)) return InvalidDeclaration:DeclarationSyntax;
                     HandleTypeDeclaration:DeclarationSyntax
+                };
+                GenericArrayDefinition { val name <-, val parameters <-, val index <- index_type, val element <- element_type, } -> {
+                    if (!declaration_name(nodes, revision, at, name, false, sites) ||
+                        !published_syntax_id(nodes, revision, at, parameters) ||
+                        type_list_count(nodes, parameters.index) == 0:UInt64 ||
+                        !published_syntax_id(nodes, revision, at, index) || !published_syntax_id(nodes, revision, at, element))
+                        return InvalidDeclaration:DeclarationSyntax;
+                    sites.entries <- parameters.index;
+                    sites.index_type <- index.index;
+                    sites.value_type <- element.index;
+                    GenericArrayDeclaration:DeclarationSyntax
                 };
                 (ArrayDefinition { val name <- name, val index <- index_type, val element <- element_type, }) -> {
                     if (!declaration_name(nodes, revision, at, name, false, sites) ||

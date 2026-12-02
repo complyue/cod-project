@@ -35,7 +35,7 @@ using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     OtherDeclaration, InvalidDeclaration, NominalRecord, NativeRecord, HandleTypeDeclaration, ArrayTypeDeclaration,
     EnumTypeDeclaration, AbstractTypeDeclaration, TypeSynonymDeclaration, NumericBrandDeclaration,
     OpaqueBrandDeclaration, NativeSymbolDeclaration, ReferenceSymbolDeclaration,
-    LocalPublication, NominalSum, GenericProductDeclaration, ProcedureSymbolDeclaration, NamedRegion,
+    LocalPublication, NominalSum, GenericProductDeclaration, GenericArrayDeclaration, ProcedureSymbolDeclaration, NamedRegion,
 };
 using "./../syntax/ParserStorage.cod" {
     ProcedureTypeSites, inspect_procedure_type, FunctionValueTypeSites, inspect_function_value_type, module_item_publication,
@@ -3211,6 +3211,10 @@ func register_module(source:const SourceBytes in S, nodes:const ExprNodes in N, 
         if (declaration_shape == InvalidDeclaration || selection_shape == InvalidSelection) {
             reject_name(state, form, invalid_module_tree());
             return;
+        };
+        if (declaration_shape == GenericArrayDeclaration) {
+            reject_name(state, declaration.name, unsupported_generic_type());
+            return
         };
         kind <- declaration_binding_kind(declaration_shape);
         if (kind != 0:UInt8) {
