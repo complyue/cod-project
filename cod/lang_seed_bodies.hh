@@ -7498,8 +7498,32 @@ class BodyExtraction {
       }
       if (operand.kind == Kind::field && (operand.text == "prefix" || operand.text == "leftover"))
         return known_raw_extent(*operand.children.front());
-      return operand.kind == Kind::typed_expression && operand.children.size() == 2 &&
-          known_raw_extent(*operand.children.front());
+      return operand.kind == Kind::typed_expression && (operand.declaration_kind == "raw ptr" ||
+          (operand.children.size() == 2 && known_raw_extent(*operand.children.front())));
+    }
+
+    CheckedOperation erase_extent(const Expression &expr) {
+      expect(resolve_annotation(*expr.annotation, expr.at) == Type::void_type, expr.at,
+             "a bounded erasure must select raw ptr void");
+      const auto &source = operand(expr, 0);
+      CheckedOperation op;
+      op.builtin = BuiltinOperation::erase_extent;
+      if (source.type == Type::never) return abrupt_place(std::move(op));
+      expect(source.view && declarations().bits_payload(source.type), expr.at,
+             "seed bounded erasure requires a selected fixed-layout bits place");
+      const auto owner = single_owner(source, expr.at);
+      expect(owner == named_owner(expr.owner_name, expr.at), expr.at,
+             "bounded erasure must preserve the selected place's actual owner");
+      expect(owner_placement(owner) == OwnerPlacement::region, expr.at,
+             "seed bounded erasure requires an actual region");
+      op.type = raw_extent_type();
+      op.operand_type = source.type;
+      op.owners.insert(owner);
+      op.view = true;
+      op.nullable_view = source.nullable_view;
+      op.read_only = source.read_only;
+      if (source.targets.contains(null_target)) op.targets.insert(null_target);
+      return op;
     }
 
     CheckedOperation fit_array(const Expression &expr) {
@@ -7528,6 +7552,7 @@ class BodyExtraction {
     }
 
     CheckedOperation typed_expression(const Expression &expr) {
+      if (expr.declaration_kind == "raw ptr") return erase_extent(expr);
       if (expr.children.size() == 2) {
         if (known_raw_extent(*expr.children.front())) return fit_array(expr);
         expect(expr.annotation->target && expr.children[1]->kind == Kind::name, expr.at,
@@ -7621,7 +7646,11 @@ class BodyExtraction {
         expect(base.view && !base.targets.contains(null_target), expr.at,
                "extent geometry requires a selected present range");
         CheckedOperation op;
-        if (expr.text == "nbytes" || expr.text == "alignment") {
+        if (expr.text == "size") {
+          expect(base.type.target->kind == Type::array, expr.at, "array size requires a typed fitted extent");
+          op.type = Type::uint64;
+          op.builtin = BuiltinOperation::extent_size;
+        } else if (expr.text == "nbytes" || expr.text == "alignment") {
           op.type = Type::uint64;
           op.builtin = expr.text == "nbytes" ? BuiltinOperation::extent_bytes : BuiltinOperation::extent_alignment;
         } else {

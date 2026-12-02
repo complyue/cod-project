@@ -687,6 +687,26 @@ class LLVMEmission {
     return descriptor;
   }
 
+  llvm::Value *emit_extent_erasure(const Expression &expr, const CheckedOperation &fact, bool discard) {
+    const auto &place = *expr.children.front();
+    const auto selected = prepare_reference(place);
+    if (!reachable()) return nullptr;
+    if (discard) return empty_scalar();
+    auto *start = b_.GetInsertBlock();
+    auto *present = block("erased.place.present"), *join = block("erased.place");
+    b_.CreateCondBr(b_.CreateIsNull(selected.address), join, present);
+    b_.SetInsertPoint(present);
+    auto *layout = inline_layout(fact.operand_type);
+    auto *bytes = integer(module_.getDataLayout().getTypeAllocSize(layout).getFixedValue());
+    auto *descriptor = extent_descriptor(regional_locator(selected.owner, selected.address), bytes);
+    b_.CreateBr(join);
+    b_.SetInsertPoint(join);
+    auto *result = b_.CreatePHI(b_.getPtrTy(), 2);
+    result->addIncoming(null_pointer(), start);
+    result->addIncoming(descriptor, present);
+    return result;
+  }
+
   llvm::Value *emit_array_fit(const Expression &expr, const CheckedOperation &fact, bool discard) {
     auto *erased = emit_expression(*expr.children.front(), Projection::target);
     if (!reachable()) return nullptr;
@@ -727,6 +747,7 @@ class LLVMEmission {
     if (!reachable()) return nullptr;
     if (discard) return empty_scalar();
     if (operation == BuiltinOperation::extent_bytes) return pack(extent_word(selection, extent_bytes), Type::uint64);
+    if (operation == BuiltinOperation::extent_size) return pack(extent_word(selection, extent_count), Type::uint64);
     auto *offset = extent_word(selection, extent_offset);
     if (operation == BuiltinOperation::extent_alignment) {
       constexpr auto guarantee = alignof(std::max_align_t);
@@ -4878,10 +4899,12 @@ class LLVMEmission {
       return eager_builtin(expr, arguments, operation);
     }
     if (fact.installs_handler) return install_scoped_effect(expr, fact);
+    if (fact.builtin == BuiltinOperation::erase_extent) return emit_extent_erasure(expr, fact, discard);
     if (fact.builtin == BuiltinOperation::fit_array) return emit_array_fit(expr, fact, discard);
     if (fact.builtin == BuiltinOperation::init_fitted_array) return emit_fitted_array_init(expr, fact, discard);
     if (fact.builtin == BuiltinOperation::extent_bytes || fact.builtin == BuiltinOperation::extent_alignment ||
-        fact.builtin == BuiltinOperation::extent_prefix || fact.builtin == BuiltinOperation::extent_leftover)
+        fact.builtin == BuiltinOperation::extent_prefix || fact.builtin == BuiltinOperation::extent_leftover ||
+        fact.builtin == BuiltinOperation::extent_size)
       return emit_extent_member(expr, fact.builtin, discard);
     if (fact.builtin == BuiltinOperation::array_length) {
       const auto &operand = *expr.children.front();

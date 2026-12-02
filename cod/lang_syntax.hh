@@ -2736,13 +2736,22 @@ class Parser {
       } else if (is(":")) {
         auto typed = make(Expression::Kind::typed_expression, expect(":"));
         typed->children.push_back(finish(std::move(left)));
-        const bool reference = take("ref");
-        if (reference) {
-          typed->declaration_kind = "ref";
-          typed->read_only = take("const");
+        if (is("raw") && is("ptr", 1)) {
+          expect("raw");
+          expect("ptr");
+          typed->declaration_kind = "raw ptr";
+          typed->annotation = parse_type();
+          expect("in");
+          typed->owner_name = ordinary_name().text;
+        } else {
+          const bool reference = take("ref");
+          if (reference) {
+            typed->declaration_kind = "ref";
+            typed->read_only = take("const");
+          }
+          typed->annotation = parse_type(nullptr, reference ? nullptr : typed.get());
+          if (reference && take("in")) typed->owner_name = ordinary_name().text;
         }
-        typed->annotation = parse_type(nullptr, reference ? nullptr : typed.get());
-        if (reference && take("in")) typed->owner_name = ordinary_name().text;
         left = finish(std::move(typed));
       } else if (is("[")) {
         auto index = make(Expression::Kind::index, expect("["));
