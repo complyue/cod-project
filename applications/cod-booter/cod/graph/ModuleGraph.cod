@@ -6,7 +6,7 @@ using "./../providers" {
 
 using "ASCII" ASCII { SPACE, LEFT_PAREN, RIGHT_PAREN, COLON };
 using "./../semantics/FormattingProcedures.cod" { prepare_formatting_procedures, finish_formatting_procedures };
-using "./../semantics/ScopedTextChecking.cod" check_scoped_text_requirements;
+using "./../semantics/ScopedTextChecking.cod" { check_scoped_effect_requirements, needs_ambient_handle_requirements };
 using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter };
 using "./ModuleExportStorage.cod" { InterfaceRow, ScopedRoutineContracts, ScopedRoutineExit, ScopedRoutineExits, ByteArrayFailures, ArrayReadCompletion { NoArrayRead } };
 using "./../syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
@@ -958,6 +958,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                             owners:CallOwners in W,
                         sites:CompletionSites in W, ref var commands:NativeCommands in W, ordinary_capacity:UInt64,
                         views:const SuppliedViews in H, routines:ScopedRoutineContracts in H, text:ScopedTextOutcomes in H,
+                        ambient_handles:bool,
                         cases:const ConstructorCaseFacts in H, aggregate:const AggregateFacts in H,
                         constructions:const ExceptionConstructionFacts in H, fields:const CaughtFieldUses in H,
                         local_types:const ModuleInterfaces in L, type_prefix:UInt64,
@@ -1002,22 +1003,24 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         checked <- checked && analyze_bound_declaration_completion(
             nodes, names, work, facts, views, demand, text, constructions, sites, result)
     };
-    if (checked && routines.size != 0:UInt64) {
-        ref exits = make ScopedRoutineExits(used, make ScopedRoutineExit {
+    if (checked && (routines.size != 0:UInt64 || ambient_handles)) {
+        ref exits = make ScopedRoutineExits(routines.size, make ScopedRoutineExit {
             available <- false; out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false
         });
-        complete_object_scoped_exits(nodes, names, work, views, facts, demand, sites, cases, text,
-            interfaces, interface_count, exits, used, revision);
-        if (text.size != 0:UInt64) {
+        if (routines.size != 0:UInt64) {
+            complete_object_scoped_exits(nodes, names, work, views, facts, demand, sites, cases, text,
+                interfaces, interface_count, exits, used, revision)
+        };
+        if (text.size != 0:UInt64 || ambient_handles) {
             ref operands = make OperandCheckResult { diagnostic <- 0:UInt8; node <- no_node() };
-            checked <- check_scoped_text_requirements(nodes, names, work, views, interfaces, facts, demand,
+            checked <- check_scoped_effect_requirements(nodes, names, work, views, interfaces, facts, demand,
                 sites, exits, routines, progress[0:UInt64].identity, result.frontend.tree.root, used, revision,
                 interface_count, operands);
             if (!checked) {
                 binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node)
             }
         };
-        if (checked) { publish_object_call_exits(nodes, names, exits, routines, used, revision) }
+        if (checked && routines.size != 0:UInt64) { publish_object_call_exits(nodes, names, exits, routines, used, revision) }
     };
     val storage <- if (checked) {
         first_c_storage_operation(views, facts, result.frontend.tree.used)
@@ -1167,7 +1170,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
                                     text_outcomes:ScopedTextOutcomes in H,
                                 members:const ConcreteMembers in M, cases:const ConstructorCaseFacts in C,
                                 module:UInt64, first:UInt64, caught_field:UInt64,
-                                first_imported_text:UInt64, executable:bool,
+                                first_imported_text:UInt64, executable:bool, ambient_handles:bool,
                                 plans:ExceptionConstructionFacts in H, fields:CaughtFieldUses in H,
                                 facts:OperandFacts in W, owners:CallOwners in W,
                                     sites:CompletionSites in W, entries:const GenericMethodEntries in G, method_count:UInt64,
@@ -1327,8 +1330,8 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         finish_closed_source_functions(nodes, names, work, views, facts, demand, sites, cases, text_outcomes, interfaces, routine_exits, used, revision);
         finish_text_writer_contracts(nodes, names, work, views, facts, sites, used, revision);
         finish_formatting_procedures(nodes, names, work, views, facts, sites, demand, routine_exits, module, used, revision);
-        if (routines.size != 0:UInt64 &&
-            !check_scoped_text_requirements(nodes, names, work, views, interfaces, facts, demand,
+        if ((routines.size != 0:UInt64 || ambient_handles) &&
+            !check_scoped_effect_requirements(nodes, names, work, views, interfaces, facts, demand,
                 sites, routine_exits, routines, module, result.frontend.tree.root, used, revision, interface_count, operands)) {
             binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node);
             return false
@@ -1909,6 +1912,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         return Rejected
     };
     val first_imported_text <- if (native) { no_node() } else { first_imported_text_use(views, used) };
+    val ambient_handles <- needs_ambient_handle_requirements(views, used);
     val needs_routine_contracts <- if (native) {
         required != no_node() || object_exit_exports(nodes, names, work, used, revision)
     } else {
@@ -1918,7 +1922,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         make NoInterfacePayload {});
     val needs_exception_path <- constructed != no_node() || caught_field != no_node() ||
         (!native && (required_site != no_node() || declared != no_node() || required != no_node() || source_helper != no_node() ||
-                     native_body_evidence != no_node() || needs_routine_contracts || byte_function != no_node() || array_slot_work != no_node() ||
+                     native_body_evidence != no_node() || needs_routine_contracts || ambient_handles ||
+                     byte_function != no_node() || array_slot_work != no_node() ||
                      result.requires_operand_checks));
     val needs_text_outcomes <- if (native) { required != no_node() } else { first_imported_text != no_node() };
     ref text = make ScopedTextOutcomes(if (needs_text_outcomes) { used } else { 0:UInt64 },
@@ -1942,7 +1947,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         try {
             (exception_checked <- check_graph_exception_body(source, nodes, selected, names, work, spellings,
                 spelling_size, published_interfaces, interface_count, aggregate_facts, views, routines, text,
-                members, cases, progress[0:UInt64].identity, constructed, caught_field, first_imported_text, native,
+                members, cases, progress[0:UInt64].identity, constructed, caught_field, first_imported_text, native, ambient_handles,
                 constructions, fields, facts, owners, sites, entries, method_count,
                 generic_bodies, generic_operations, generic_counts,
                 if (native) { progress[0:UInt64].function_base + used } else { no_node() },
@@ -1989,7 +1994,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         val checked_unit <- compile_graph_unit(source, lines, diagnostic, nodes, selected, names,
             work, published_interfaces, interface_count, spellings, spelling_size,
             progress, facts, owners, sites, commands, ordinary_capacity,
-            views, routines, text, cases, aggregate_facts,
+            views, routines, text, ambient_handles, cases, aggregate_facts,
             constructions, fields, staged_interfaces, native_prefix, members, entries, method_count,
             generic_bodies, generic_operations, generic_counts, generic_units, target, result, keys, key_first, key_past, run);
         if (checked_unit != Complete) return checked_unit;

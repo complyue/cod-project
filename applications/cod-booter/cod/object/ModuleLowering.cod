@@ -101,7 +101,7 @@ using "./../semantics/NameResolution.cod" {
 };
 using "./../semantics/NativeDeclarations.cod" { SuppliedViews, object_native_width, has_object_native_call,
     SuppliedView { PreparedObjectNativeHere, BoundReferenceSymbol, ObjectTextInstallation,
-        ObjectHandleSymbolRead, ObjectHandleSymbolInstallation } };
+        ObjectHandleSymbolRead, AmbientHandleSymbolRead, BoundHandleSymbolInstallation } };
 using "./../semantics/NativeDeclarations.cod" SuppliedView { PreparedNativeLoanCall, PreparedNativeOperand, PreparedObjectAcquisition };
 using "./HereObjectPlan.cod" {
     HereObjectSites, HereObjectSite, HereOwnerCaptures, HereOwnerCapture, needs_here_outcomes, collect_here_objects,
@@ -5903,7 +5903,8 @@ func first_reference_operation(views:const SuppliedViews in V, facts:const Opera
         if (case views[at] of {
             ObjectTextInstallation -> true;
             ObjectHandleSymbolRead -> true;
-            ObjectHandleSymbolInstallation -> true;
+            AmbientHandleSymbolRead -> true;
+            BoundHandleSymbolInstallation -> true;
             BoundReferenceSymbol -> is_current_reference(facts, at);
             _ -> false
         }) return at
@@ -5942,7 +5943,12 @@ func stage_reference_sites(names:const NameBindings in B, views:const SuppliedVi
                     references[at].identity <- identity;
                     (references[at].operation <- make ReadHandleSymbol {}):void
                 };
-                ObjectHandleSymbolInstallation { val origin <- symbol_module, val identity <- symbol_identity,
+                AmbientHandleSymbolRead { val origin <- symbol_module, val identity <- symbol_identity, } -> {
+                    references[at].module <- if (origin == 0:UInt64) { module } else { origin };
+                    references[at].identity <- identity;
+                    (references[at].operation <- make ReadHandleSymbol {}):void
+                };
+                BoundHandleSymbolInstallation { val origin <- symbol_module, val identity <- symbol_identity,
                     val acquisition <-, } -> {
                     if (acquisition >= at || names[at].scope >= used) return at;
                     references[at].module <- if (origin == 0:UInt64) { module } else { origin };
