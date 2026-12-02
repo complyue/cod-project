@@ -183,7 +183,7 @@ using "./CaseSchemas.cod" {
         DirectRegionAcquisition, RegionLocalAcquisition, RegionFactory, RegionFactoryCallee, RegionRootField,
         RegionReferenceInitializer, RegionalArrayInitializer,
         ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
-        StoredProductReference, StoredProductAlias, StoredExtentField, ProductMemberFormal,
+        StoredProductReference, StoredProductAlias, StoredRecordCaseReceiver, StoredExtentField, ProductMemberFormal,
         PlacedProductMember, ProductMemberInitializer, ProductMemberField, ProductMemberRecordField }
 }
 using "./ExceptionPayload.cod" {
@@ -7775,7 +7775,7 @@ func initialize_case_coverage(nodes:const ExprNodes in N, names:const NameBindin
         coverage.remaining <- count;
         return true
     };
-    if ((kind == source_sum_target() || kind == fitted_extent() || kind == erased_extent()) &&
+    if ((kind == source_sum_target() || kind == source_product_loan() || kind == fitted_extent() || kind == erased_extent()) &&
         facts[subject].reception == nullable_ptr()) {
         coverage.total <- 1:UInt64;
         coverage.remaining <- 1:UInt64;
@@ -7977,9 +7977,9 @@ func prepare_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B,
 }
 
 func prepare_reference_case(nodes:const ExprNodes in N, names:const NameBindings in B,
-                            selected:const SelectedExports in E, facts:OperandFacts in F,
+                            selected:const SelectedExports in E, facts:OperandFacts in F, cases:const ConstructorCaseFacts in C,
                             subject:UInt64, pattern:UInt64, used:UInt64, revision:UInt64) -> UInt8
-    where {const owner N, const owner B, const owner E, owner F} {
+    where {const owner N, const owner B, const owner E, owner F, const owner C} {
     ref binding = make UInt64 { no_node() };
     ref receiver = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
@@ -7993,9 +7993,19 @@ func prepare_reference_case(nodes:const ExprNodes in N, names:const NameBindings
     val mode <- facts[subject].reception;
     val identity <- 0:UInt64;
     val module <- 0:UInt64;
-    if (kind == source_sum_target() && mode == nullable_ptr()) {
+    if ((kind == source_sum_target() || kind == source_product_loan()) && mode == nullable_ptr()) {
         identity <- facts[subject].identity;
         module <- facts[subject].identity_module;
+        if (kind == source_product_loan()) {
+            if (!typed || pattern >= cases.size) return unsupported_case_pattern();
+            case cases[pattern] of {
+                StoredRecordCaseReceiver { val selected_subject <- subject, val owner_site <-, val target <-, } -> {
+                    if (selected_subject != subject || facts[subject].owner != owner_site ||
+                        identity != target.identity || module != target.defining_module) return invalid_operand_tree()
+                };
+                _ -> { return unsupported_case_pattern() }
+            }
+        };
         if (typed) {
             val required_identity <- type_identity(names, selected, target);
             if (required_identity == no_node()) return unsupported_case_pattern();
@@ -8075,7 +8085,7 @@ func prepare_case_pattern(source:const SourceBytes in S, nodes:const ExprNodes i
     where {const owner S, const owner N, const owner B, const owner L, const owner E, owner F, const owner C, owner M} {
     member <- no_node();
     if (mode == AnyCaseTarget || mode == NullCaseTarget) return 0:UInt8;
-    if (mode == ReferenceCaseTarget) return prepare_reference_case(nodes, names, selected, facts, subject, pattern, used, revision);
+    if (mode == ReferenceCaseTarget) return prepare_reference_case(nodes, names, selected, facts, cases, subject, pattern, used, revision);
     if (mode == RawExtentCaseTarget) {
         if ((facts[subject].kind != fitted_extent() && facts[subject].kind != erased_extent()) ||
             facts[subject].reception != nullable_ptr())
@@ -8319,6 +8329,8 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
     if (completed && kind != scalar_bool() && kind != scalar_enum() &&
         kind != null_literal() && kind != source_sum_target() && kind != independent_sum_bits() &&
         kind != fitted_extent() && kind != erased_extent() &&
+        !(kind == source_product_loan() && facts[subject].reception == nullable_ptr() && subject < cases.size &&
+          (case cases[subject] of { StoredProductReference { val nullable <-, } -> nullable; _ -> false })) &&
         !fixed_integer_kind(kind))
         return operand_problem(report, at, unsupported_case_subject());
     val imported_enum <- kind == scalar_enum() && facts[subject].identity_module != 0:UInt64;
