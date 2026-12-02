@@ -4149,7 +4149,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     ref action = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node(); };
     val defer_shape <- inspect_defer(nodes, state.syntax_revision, state.syntax_used, at, action);
     if (state.supplier_return != no_node() && defer_shape != NotADefer &&
-        (defer_shape != DeferCall || state.defer_head == no_node() || !names[at].repeated_defer)) {
+        (state.defer_head == no_node() || !names[at].repeated_defer)) {
         plan.diagnostic <- native_unsupported();
         return
     };

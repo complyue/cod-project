@@ -79,7 +79,7 @@ static const char *unsupported_source_form(uint32_t code) {
     case 48: return "repeated lexical construction in an ordinary loop body";
     case 51: return "repeated handle acquisition in an ordinary loop body";
     case 58: return "unproved C constructor operand type";
-    case 63: return "supplier-owned allocation or defer in a single-brace here body";
+    case 63: return "supplier-owned allocation in a single-brace here body";
     case 65: return "selection of an imported here signature";
     case 71: return "unproved native here feedback type";
     case 152: return "generic type instantiation";
@@ -171,6 +171,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: expected '(expression -> capacity)' in region construction\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 77)
         fputs(": error: catch annotation must name an exception type\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 64)
+        fputs(": error: supplier defer cannot capture this callback offer or enclosing catch binding\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 7)
         fputs(": error: native handle binding is unproved on this path\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 13)

@@ -248,6 +248,7 @@ data NameState {
     inside_type_argument:bool,
     has_closed_application:bool,
     delayed:UInt64,
+    supplier_delay:UInt64,
     guard:UInt64,
     finalizer:UInt64,
     loop_arm:bool,
@@ -376,6 +377,7 @@ func repeated_handle_acquisition() -> UInt8 { return 51:UInt8; }
 func declaration_in_here_group() -> UInt8 { return 61:UInt8; }
 func missing_here_control() -> UInt8 { return 62:UInt8; }
 func unsupported_here_group_storage() -> UInt8 { return 63:UInt8; }
+func expired_supplier_binding() -> UInt8 { return 64:UInt8; }
 func owner_without_input() -> UInt8 { return 72:UInt8; }
 func owner_without_writable_input() -> UInt8 { return 73:UInt8; }
 func invalid_direct_string_place() -> UInt8 { return 107:UInt8; }
@@ -677,6 +679,12 @@ func resolve_value(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     };
     val kind <- bindings[found].kind;
     val declaration <- bindings[found].declaration;
+    if ((kind == here_receiver_binding() || kind == exception_binding()) && state.supplier_delay != no_node() &&
+        syntax_first(nodes, state.syntax_used, declaration) < syntax_first(nodes, state.syntax_used, state.supplier_delay)) {
+        reject_name(state, name, expired_supplier_binding());
+        state.enclosing_defer <- state.supplier_delay;
+        return
+    };
     if (kind == loop_index()) {
         val deferred <- bindings[bindings[declaration].scope].guard_site;
         if (deferred != no_node() &&
@@ -1532,10 +1540,6 @@ func resolve_defer(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
         state.enclosing_defer <- state.delayed;
         return;
     } else {};
-    if (state.here_group && mode != DeferCall) {
-        reject_name(state, at, unsupported_here_group_storage());
-        return
-    };
     if (state.repeated || state.here_group) {
         bindings[at].repeated_defer <- true;
         (bindings[state.scope_node].mixed_defer <- true):void
@@ -1545,12 +1549,21 @@ func resolve_defer(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     val effect_prefix <- state.effect_prefix;
     val guard <- state.guard;
     val finalizer <- state.finalizer;
+    val supplier_delay <- state.supplier_delay;
+    val handoff <- state.handoff;
+    val here_group <- state.here_group;
     val owner_scope <- state.scope_node;
     val prior_delay <- bindings[owner_scope].guard_site;
     state.effect_prefix <- state.syntax_used;
     if (mode != DeferCall) {
         bindings[owner_scope].guard_site <- at;
         state.delayed <- at;
+        if (here_group) {
+            state.supplier_delay <- at;
+            (state.finalizer <- no_node()):void
+        };
+        state.here_group <- false;
+        state.handoff <- no_node();
         state.case_target <- no_node();
         (state.case_arm <- no_node()):void;
     };
@@ -1567,6 +1580,9 @@ func resolve_defer(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     state.finalizer <- finalizer;
     state.effect_prefix <- if (mode != DeferCall) { effect_prefix } else { (state.syntax_used) };
     state.delayed <- no_node();
+    state.supplier_delay <- supplier_delay;
+    state.handoff <- handoff;
+    state.here_group <- here_group;
     state.case_target <- case_target;
     state.case_arm <- case_arm;
     return;
@@ -4061,7 +4077,7 @@ func resolve_nested_callable(source:const SourceBytes in S, nodes:const ExprNode
         lexical_reference_initializer <- no_node(); field_reference_initializer <- no_node();
         runtime_floor <- if (is_function(nodes, definition)) { mark } else { (state.runtime_floor) };
         transfer_binding <- no_node(); transfer_resolved <- false; effect_prefix <- no_node();
-        delayed <- no_node(); guard <- no_node(); finalizer <- no_node(); loop_arm <- false; repeated <- false;
+        delayed <- no_node(); supplier_delay <- no_node(); guard <- no_node(); finalizer <- no_node(); loop_arm <- false; repeated <- false;
         here_group <- false; handoff <- no_node(); case_target <- no_node(); case_arm <- no_node();
         receiving_arm <- no_node(); diagnostic <- 0:UInt8;
         failed_node <- no_node(); enclosing_defer <- no_node();
@@ -4696,7 +4712,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         source_only <- declarations_only; local_sum_input <- no_node(); inline_field_input <- no_node();
         lexical_reference_initializer <- no_node(); field_reference_initializer <- no_node();
         transfer_binding <- no_node(); transfer_resolved <- false; effect_prefix <- no_node();
-        delayed <- no_node(); guard <- no_node(); finalizer <- no_node(); loop_arm <- false; repeated <- false;
+        delayed <- no_node(); supplier_delay <- no_node(); guard <- no_node(); finalizer <- no_node(); loop_arm <- false; repeated <- false;
         here_group <- false; handoff <- no_node(); case_target <- no_node(); case_arm <- no_node();
         receiving_arm <- no_node(); diagnostic <- 0:UInt8;
         failed_node <- no_node(); enclosing_defer <- no_node();

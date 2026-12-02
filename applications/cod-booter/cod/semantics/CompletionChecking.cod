@@ -642,6 +642,7 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
     ref caught = make HandlerSites { binding <- no_node(); body <- no_node(); };
     if (inspect_handler(nodes, revision, used, at, caught)) {
         if (staged) { (prefixes[at].catch_binding <- caught.binding):void };
+        sites[caught.binding].supplied_body <- sites[at].supplied_body;
         inherit_context(sites, at, caught.body, guard, at, replacing);
         return;
     };
@@ -933,8 +934,9 @@ func collecting_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     sites:const CompletionSites in X, at:UInt64, action:UInt64, used:UInt64, revision:UInt64) -> UInt64
     where {const owner N, const owner B, const owner F, const owner X} {
     val scope <- names[action].scope;
-    if (scope >= used || names[at].scope != scope || sites[action].supplied_body != no_node() ||
-        facts[scope].kind == owned_region_value()) return no_node();
+    # The action's lexical destination is independent of its registration
+    # route. A supplier registration also needs the checked attachment.
+    if (scope >= used || names[at].scope != scope || facts[scope].kind == owned_region_value()) return no_node();
     if (is_scope_block(nodes, scope)) {
         return if (sites[scope].delayed_action == no_node() && sites[scope].supplied_body == no_node()) {
             scope
@@ -981,7 +983,7 @@ func admit_collecting_call(nodes:const ExprNodes in N, names:const NameBindings 
     val action <- if (sites[at].registration != no_node()) { sites[at].registration } else { sites[at].delayed_action };
     if (action == no_node() || names[definition].object_body_deferred || !needs_body_check(demand, definition))
         return false;
-    val scope <- if (sites[at].registration != no_node() && sites[action].supplied_body != no_node()) {
+    val scope <- if (sites[action].supplied_body != no_node()) {
         supplier_defer_scope(nodes, names, facts, sites, views, at, action, used, revision)
     } else { collecting_scope(nodes, names, facts, sites, at, action, used, revision) };
     if (scope == no_node()) return false;
@@ -1722,7 +1724,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     if (defer_shape == DeferFallback || defer_shape == DeferCall || defer_shape == DeferBody) {
         val repeated <- names[at].repeated_defer;
         val handler <- defer_shape == DeferFallback;
-        val supplier_action <- defer_shape == DeferCall && repeated && sites[at].supplied_body != no_node();
+        val supplier_action <- sites[at].supplied_body != no_node();
         val drain <- if (supplier_action) {
             supplier_defer_scope(nodes, names, facts, sites, views, at, at, used, revision)
         } else {
@@ -1731,7 +1733,8 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         };
         if (drain == no_node() || (repeated && defer_shape == DeferCall &&
             !ready_repeated_defer(nodes, names, links, facts, deferred.invocation, drain, supplier_action, used, revision)) ||
-            (supplier_action && sites[deferred.invocation].event != enters_collecting_deferred_call()))
+            (supplier_action && (!repeated ||
+                (defer_shape == DeferCall && sites[deferred.invocation].event != enters_collecting_deferred_call()))))
             return unproved_deferred_error();
         record_registration(sites, drain, at);
         if (handler) { (sites[drain].event <- publishes_deferred_failures()):void };

@@ -259,6 +259,7 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
     val trailing <- no_node();
     val wrapper <- no_node();
     val deferred <- false;
+    val delayed <- no_node();
     val imported <- false;
     val requires_binding <- false;
     val actual_owner <- no_node();
@@ -336,7 +337,11 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
             _ -> {}
         };
         outline <- completes[at].supplied_body;
-        if (outline != no_node()) {
+        delayed <- completes[at].delayed_action;
+        # A supplier-delayed entry is emitted in the owning frame. It
+        # uses the bound places there after the group has returned.
+        if (outline != no_node() && (delayed >= used ||
+            completes[delayed].supplied_body != outline || !group_literal(here, outline))) {
             if (names[at].repeated_defer) {
                 if (!group_literal(here, outline)) return at;
                 (here[outline].supplier_drain <- true):void
