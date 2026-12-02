@@ -10,6 +10,7 @@ using "./../syntax/ParserStorage.cod" {
     SequenceSyntax { ArgumentSequence, HereReceiverSequence },
     NameSyntax { OrdinaryName },
 };
+using "./../semantics/NameResolution.cod" LocalRuntimeState { GuardsInitialization };
 using "./../semantics/NameResolution.cod" {
     NameBindings, NameWork, local_binding, formal_binding, loop_index, here_receiver_binding,
 };
@@ -387,7 +388,7 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                         if (facts[place].reservation != no_node() ||
                             !capturable_place(nodes, facts, used, place, binding, imported))
                             return at;
-                        requires_binding <- names[place].guarded_local != 0:UInt8;
+                        requires_binding <- names[place].runtime_state == GuardsInitialization;
                         if (requires_binding && !imported) return at;
                         if (here[outline].first_capture == no_node()) {
                             here[outline].next <- first_capture_outline;

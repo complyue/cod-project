@@ -32,6 +32,7 @@ export enum SyntaxRole:UInt8 {
 }
 
 export enum LocalMode:UInt8 { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal, }
+export enum ReturningMode:UInt8 { InferredReturnMode, ValueReturnMode, ReferenceReturnMode, PointerReturnMode, }
 export enum ArithmeticOperation:UInt8 { Addition, Subtraction, Multiplication, Division, Remainder, }
 export enum ComparisonRelation:UInt8 { Equal, Unequal, Less, AtMost, Greater, AtLeast, }
 export data BinaryOperands { left_operand:NodeId, right_operand:NodeId, operator_at:UInt64, }
@@ -118,7 +119,7 @@ export data ExprPayload =
     | BorrowHandleConstruction { marker:NodeId, arguments:NodeLink, actual_owner:NodeId, }
     | NullLiteral { owner_name:NodeLink, }
     | Conditional { condition:NodeId, consequent:NodeId, alternative:NodeId, }
-    | ReturningCondition { pattern:SourceSpan, }
+    | ReturningCondition { binding:NodeLink, owner_name:NodeLink, mode:ReturningMode, declaration_const:bool, }
     | ArrayLength { target:NodeId, intrinsic_at:UInt64, }
     | FieldSelection { target:NodeId, field:NodeId, dot_at:UInt64, }
     | IndexSelection { target:NodeId, index:NodeId, opening:UInt64, }
@@ -2536,6 +2537,31 @@ export func inspect_binary(nodes:const ExprNodes in N, revision:UInt64, used:UIn
 }
 
 export data ConditionalSites { test:UInt64, consequent:UInt64, alternative:UInt64, }
+
+export data ReturningSites {
+    binding:UInt64,
+    owner_name:UInt64,
+    mode:ReturningMode,
+    declaration_const:bool,
+}
+
+export func inspect_returning(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:ReturningSites in S) -> bool where {const owner N, owner S} {
+    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            ReturningCondition { val binding <-, val owner_name <-, val mode <-, val declaration_const <-, } -> {
+                if (!optional_syntax_link(nodes, revision, at, binding, sites.binding) ||
+                    !optional_syntax_link(nodes, revision, at, owner_name, sites.owner_name)) return false;
+                sites.mode <- mode;
+                sites.declaration_const <- declaration_const;
+                true
+            };
+            _ -> false
+        };
+        _ -> false
+    }
+}
 
 export func inspect_conditional(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                 sites:ConditionalSites in S) -> bool where {const owner N, owner S} {

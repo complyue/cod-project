@@ -9744,6 +9744,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     return check_return(nodes, names, facts, at, value.index, used, revision);
                 };
                 (ReturnVoid) -> { return check_return(nodes, names, facts, at, no_node(), used, revision); };
+                ReturningCondition -> {
+                    if (names[at].scope != no_node()) { set_result(facts, at, scalar_bool()); };
+                    return 0:UInt8
+                };
                 (ContinueValue) -> { return check_here_continue(nodes, names, links, facts, views, at,
                     used, revision); };
                 (ContinueVoid) -> { return check_here_continue(nodes, names, links, facts, views, at, used,

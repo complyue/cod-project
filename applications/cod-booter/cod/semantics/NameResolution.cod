@@ -14,7 +14,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     SymbolReference, SymbolicInvocation, HereInvocation, HereSupply, NamedArgument, ContinueValue, ContinueVoid, BreakValue, BreakVoid, RangeLoop,
     Parenthesized, Transfer, Rebind, InitializerTransfer, InitializerRebind, NamedConstruction,
     BooleanLiteral, EnumInteger, Negation, Conjunction, Disjunction, ArithmeticExpression, ComparisonExpression, Concatenation,
-    IndexSelection, FieldSelection, ArrayLength, DiscardedExpression, Conditional, TextLiteral,
+    IndexSelection, FieldSelection, ArrayLength, DiscardedExpression, Conditional, ReturningCondition, TextLiteral,
     RaisePending, RaiseValue, NamedThrow, NullLiteral, CaseFallthrough, CaseFailure, CaseExpression,
         CaseArm,
     LocalBinding, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction, BorrowHandleConstruction,
@@ -124,12 +124,14 @@ export enum ModuleNameUse:UInt8 {
     SelectedGenericType,
 }
 
+export enum LocalRuntimeState:UInt8 { NoLocalRuntimeState, GuardsInitialization, ObservesReturn, }
+
 export data NameBinding {
     kind:UInt8,
     # A using node records the category supplied by its checked export.
     imported_kind:UInt8,
     module_use:ModuleNameUse,
-    guarded_local:UInt8,
+    runtime_state:LocalRuntimeState,
     # This revision can bind the family but has no executable instance.
     object_body_deferred:bool,
     template_body:bool,
@@ -377,7 +379,9 @@ func repeated_handle_acquisition() -> UInt8 { return 51:UInt8; }
 func declaration_in_here_group() -> UInt8 { return 61:UInt8; }
 func missing_here_control() -> UInt8 { return 62:UInt8; }
 func unsupported_here_group_storage() -> UInt8 { return 63:UInt8; }
-func expired_supplier_binding() -> UInt8 { return 64:UInt8; }
+func expired_supplier_binding() -> UInt8 { return 177:UInt8; }
+func return_inspection_outside_defer() -> UInt8 { return 180:UInt8 }
+export func unsupported_returning_condition() -> UInt8 { return 143:UInt8 }
 func owner_without_input() -> UInt8 { return 72:UInt8; }
 func owner_without_writable_input() -> UInt8 { return 73:UInt8; }
 func invalid_direct_string_place() -> UInt8 { return 107:UInt8; }
@@ -1428,7 +1432,7 @@ func resolve_local(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     declare_name(source, nodes, bindings, work, state, binder_name(nodes, state.syntax_revision, state.syntax_used, binding.index), at, local_binding(), duplicate_binding());
     if (state.diagnostic == 0:UInt8 && state.guard != no_node()) {
         val scope <- state.scope_node;
-        bindings[at].guarded_local <- 1:UInt8;
+        bindings[at].runtime_state <- GuardsInitialization:LocalRuntimeState;
         bindings[at].guarded_local_link <- bindings[scope].guarded_local_link;
         (bindings[scope].guarded_local_link <- at):void;
     } else {};
@@ -2599,6 +2603,22 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                 };
                 DeferredClauses { val clause_tail <-, } -> {
                     resolve_defer(source, nodes, bindings, work, state, at, clause_tail, DeferFallback);
+                    return
+                };
+                ReturningCondition { val binding <-, val owner_name <-, } -> {
+                    if (state.delayed == no_node() ||
+                        enclosing_callable(nodes, bindings, state.scope_node) == no_node()) {
+                        reject_name(state, at, return_inspection_outside_defer());
+                        return
+                    };
+                    if (state.here_group ||
+                        (case binding of { LinkTo -> true; NoLink -> false }) ||
+                        (case owner_name of { LinkTo -> true; NoLink -> false })) {
+                        reject_name(state, at, unsupported_returning_condition());
+                        return
+                    };
+                    bindings[at].declaration <- state.scope_node;
+                    bindings[state.scope_node].runtime_state <- ObservesReturn:LocalRuntimeState;
                     return
                 };
                 (Conditional { val condition <- condition, val yes <- consequent, val no <- alternative, }) -> {
@@ -4670,7 +4690,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         bindings[at].imported_kind <- if (
             inspect_module_selection(nodes, tree.revision, tree.used, at, selection) == SelectionReady &&
             selection.mode != ReexportResource) { (selected[at:AstRow].kind) } else { 0:UInt8 };
-        bindings[at].guarded_local <- 0:UInt8;
+        bindings[at].runtime_state <- NoLocalRuntimeState:LocalRuntimeState;
         bindings[at].object_body_deferred <- false;
         bindings[at].template_body <- false;
         bindings[at].repeated_defer <- false;

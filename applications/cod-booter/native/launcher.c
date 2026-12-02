@@ -171,7 +171,7 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: expected '(expression -> capacity)' in region construction\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 77)
         fputs(": error: catch annotation must name an exception type\n", stderr);
-    else if (diagnostic->stage == 3 && diagnostic->code == 64)
+    else if (diagnostic->stage == 3 && diagnostic->code == 177)
         fputs(": error: supplier defer cannot capture this callback offer or enclosing catch binding\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 7)
         fputs(": error: native handle binding is unproved on this path\n", stderr);
@@ -228,7 +228,9 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
     else if (diagnostic->stage == 3 && diagnostic->code == 142)
         fputs(": error: declaration conflicts with a protected symbol name\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 143)
-        fputs(": error: on returning is outside the supported compiler profile\n", stderr);
+        fputs(": error: this if returning pattern or supplier route is outside the supported compiler profile\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 180)
+        fputs(": error: if returning requires deferred execution in a lexical return destination\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 146)
         fputs(": error: type synonym cycle has no defining type\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 148)

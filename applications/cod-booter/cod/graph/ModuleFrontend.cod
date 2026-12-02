@@ -61,6 +61,7 @@ using "./../semantics/NameResolution.cod" {
     builtin_void, builtin_bottom, native_scalar, expected_type_binding, procedure_symbol_binding,
     NameBindings, NameWork, NameResolutionResult, unsupported_module_declaration,
     unsupported_ordinary_construction, unsupported_generic_type, unsupported_pointer_result,
+    unsupported_returning_condition,
     unsupported_generic_constructor, unsupported_generic_export, generic_product_binding, product_application_binding,
     generic_method_binding, wrong_type_argument_count, invalid_module_tree, enclosing_callable, uninstantiated_method,
     ProductTypeRecovery, text_type, is_lexical_builder, owner_binding, ordinary_selection, record_type,
@@ -117,7 +118,6 @@ func unsupported_identity_reference() -> UInt8 { return 135:UInt8; }
 func unsupported_reserved_initializer() -> UInt8 { return 136:UInt8; }
 func unsupported_assertion_message() -> UInt8 { return 137:UInt8; }
 func unsupported_reference_identity() -> UInt8 { return 138:UInt8; }
-func unsupported_returning_condition() -> UInt8 { return 143:UInt8 }
 
 func constructing_throw_profile(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
     at:UInt64) -> UInt8 where {const owner N} {
@@ -328,7 +328,7 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                     }
                 };
                 ReferenceIdentity -> unsupported_reference_identity();
-                ReturningCondition -> unsupported_returning_condition();
+                ReturningCondition -> { (result.requires_operand_checks <- true):void; 0:UInt8 };
                 (Formal { val mode <- mode, val fixed <- binding_const, val field <-, val binding <-, }) -> {
                     if (mode == IdentityOnlyRefFormal) return unsupported_identity_reference();
                     if (fixed) {

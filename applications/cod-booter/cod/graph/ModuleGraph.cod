@@ -96,6 +96,7 @@ using "./../semantics/CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact { NoConstructorCase },
     needs_constructor_case_plan, needs_object_aggregate_plan, prepare_constructor_cases
 }
+using "./../semantics/NameResolution.cod" LocalRuntimeState { NoLocalRuntimeState };
 using "./../semantics/NameResolution.cod" {
     protected_symbol_name, unsupported_scoped_procedure,
     NameBinding, NameBindings, NameWorkSlot, NameWork, ProductTypeRecovery, record_type, c_entry,
@@ -2530,7 +2531,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         # The child visits only use dependency data. Allocate the binding
         # tables now from this revision's completed syntax prefix.
         ref names = make NameBindings(parsed_tree.used, make NameBinding {
-            kind <- 0:UInt8; imported_kind <- 0:UInt8; guarded_local <- 0:UInt8; object_body_deferred <- false; template_body <- false; declaration <- no_node();
+            kind <- 0:UInt8; imported_kind <- 0:UInt8; runtime_state <- NoLocalRuntimeState; object_body_deferred <- false; template_body <- false; declaration <- no_node();
             repeated_defer <- false; mixed_defer <- false;
             module_use <- LexicalName;
             scope <- no_node(); finalizer <- no_node(); guarded_local_link <- no_node(); guard_site <- no_node();

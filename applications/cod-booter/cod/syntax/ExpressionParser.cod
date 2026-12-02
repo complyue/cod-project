@@ -46,8 +46,9 @@ using "./ParserStorage.cod" ExprPayload {
     BooleanCasePattern, NullCasePattern, MemberCasePattern, ReferenceCasePattern, ConstructorCasePattern, CaseValueReceiver,
     CaseArm, CaseExpression, CaseFailure, CaseFallthrough,
 };
-using "./ParserStorage.cod" { LocalMode, ArithmeticOperation, ComparisonRelation, BinaryOperands, SourceSpan };
+using "./ParserStorage.cod" { LocalMode, ReturningMode, ArithmeticOperation, ComparisonRelation, BinaryOperands, SourceSpan };
 using "./ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal };
+using "./ParserStorage.cod" ReturningMode { InferredReturnMode, ValueReturnMode, ReferenceReturnMode, PointerReturnMode };
 using "./ParserStorage.cod" ArithmeticOperation {
     Addition, Subtraction, Multiplication, Division, Remainder
 };
@@ -99,7 +100,6 @@ func expected_symbol() -> UInt8 { return 18:UInt8; }
 func expected_binding_operator() -> UInt8 { return 21:UInt8; }
 func unsupported_fixed_reference_group() -> UInt8 { return 148:UInt8 }
 func expected_condition_open() -> UInt8 { return 27:UInt8; }
-func unsupported_returning_pattern() -> UInt8 { return 52:UInt8 }
 func expected_exception_initializer() -> UInt8 { return 32:UInt8; }
 func invalid_exception_placement() -> UInt8 { return 33:UInt8; }
 func duplicate_exception_placement() -> UInt8 { return 34:UInt8; }
@@ -818,6 +818,50 @@ func parse_null(source:const SourceBytes in S, tokens:const Tokens in T,
     append_syntax_node(nodes, result, first, tokens[at].past, make NullLiteral { owner_name <- make NoLink {}; });
 }
 
+func parse_returning_condition(source:const SourceBytes in S, tokens:const Tokens in T,
+    nodes:ExprNodes in A, result:ParseResult in R, head:UInt64, past:UInt64) -> void
+    where {const owner S, const owner T, owner A, owner R} {
+    ref binding = make NoLink {};
+    ref owner_name = make NoLink {};
+    val mode <- InferredReturnMode;
+    val declaration_const <- false;
+    val has_annotation <- false;
+    val start <- result.next;
+    if (start < past && punct_at(source, tokens, start, past) != RIGHT_PAREN && !in_word(source, tokens[start])) {
+        declaration_const <- const_word(source, tokens[start]);
+        if (declaration_const) { (result.next <- start + 1:UInt64):void }
+        val marker <- result.next;
+        if (marker < past) {
+            (mode <- if (val_word(source, tokens[marker])) { ValueReturnMode } else {
+                if (ref_word(source, tokens[marker])) { ReferenceReturnMode } else {
+                    if (ptr_word(source, tokens[marker])) { PointerReturnMode } else { InferredReturnMode }
+                }
+            }):void
+        }
+        if (mode != InferredReturnMode) { (result.next <- marker + 1:UInt64):void }
+        has_annotation <- punct_at(source, tokens, result.next + 1:UInt64, past) == COLON;
+        if (!parse_binding_name(source, tokens, nodes, result, past, mode == InferredReturnMode, true, false)) return;
+        binding = make LinkTo { node <- make NodeId { revision <- result.revision; index <- result.root } };
+        {}
+    }
+    if (!has_annotation && result.next < past && in_word(source, tokens[result.next])) {
+        result.next <- result.next + 1:UInt64;
+        if (!parse_identifier(source, tokens, nodes, result, past, expected_name())) return;
+        owner_name = make LinkTo { node <- make NodeId { revision <- result.revision; index <- result.root } };
+        {}
+    }
+    if (punct_at(source, tokens, result.next, past) != RIGHT_PAREN) {
+        result.diagnostic <- expected_close();
+        return
+    }
+    append_syntax_node(nodes, result, tokens[head].first, tokens[result.next].past, make ReturningCondition {
+        binding <- binding;
+        owner_name <- owner_name;
+        mode <- mode;
+        declaration_const <- declaration_const
+    })
+}
+
 func parse_conditional(source:const SourceBytes in S, tokens:const Tokens in T,
                        nodes:ExprNodes in A, result:ParseResult in R, past:UInt64) -> void
     where {const owner S, const owner T, owner A, owner R} {
@@ -835,13 +879,7 @@ func parse_conditional(source:const SourceBytes in S, tokens:const Tokens in T,
     val supplied <- result.supplied_here;
     val in_case <- result.case_control;
     if (observes_completion) {
-        if (punct_at(source, tokens, start, past) == RIGHT_PAREN) {
-            append_syntax_node(nodes, result, tokens[head].first, tokens[start].past, make ReturningCondition {
-                pattern <- make SourceSpan { first <- tokens[opening].first; past <- tokens[start].past }
-            })
-        } else {
-            (result.diagnostic <- unsupported_returning_pattern()):void
-        }
+        parse_returning_condition(source, tokens, nodes, result, head, past)
     } else {
         parse_expression_at(source, tokens, nodes, result, past, 1:UInt8)
     };

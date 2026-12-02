@@ -7,6 +7,7 @@ using "./../syntax/ParserStorage.cod" {
     NameSyntax { OrdinaryName }, SequenceSyntax { FormalSequence, ArgumentSequence },
     inspect_invocation, DirectCallSites, InvocationSyntax { EffectfulInvocation },
 };
+using "./../semantics/NameResolution.cod" LocalRuntimeState { GuardsInitialization };
 using "./../semantics/NameResolution.cod" {
     NameBindings, NameWork, enclosing_callable, procedure_symbol_binding,
     local_binding, formal_binding, loop_index, here_receiver_binding,
@@ -83,7 +84,7 @@ func add_capture(rows:ScopedObjectSites in R, captures:ScopedCaptures in R,
 func capture_source_word(names:const NameBindings in B, facts:const OperandFacts in F,
     rows:ScopedObjectSites in R, captures:ScopedCaptures in R, count:UInt64 in C,
     handler:UInt64, place:UInt64, use:UInt64) -> bool where {const owner B, const owner F, owner R, owner C} {
-    val guarded <- names[place].guarded_local != 0:UInt8;
+    val guarded <- names[place].runtime_state == GuardsInitialization;
     if (guarded) { (rows[use].operation <- make GuardedScopedCaptureUse {}):void };
     if (rows[place].word_seen_by == handler) return true;
     if (!capturable_word(facts, place)) return false;
