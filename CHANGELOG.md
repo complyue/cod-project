@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-02 — Retain regional instance managers and complete the linked publication workload
+
+<a id="k-booter-regional-instance-manager-20261202"></a>
+**K-BOOTER-REGIONAL-INSTANCE-MANAGER-20261202.** The checked closed product saves one required manager in a private slot-relative word before its written initializers. The original `VectorRootSelection` links at 1329. Initializer-side root rebinding preserves the first selection, and forwarding a runtime choice between two live instances gives 1329 or 2913. A writable instance can update its manager through a const owner. Readonly or unproved receiving uses retain earlier artifacts. [Owner root binding](design/RegionalOwnership.md#owner-root-binding-at-placement) · [Source](https://github.com/complyue/cod-project/commit/7004b3e63b351dc61b56f3e88983a83382e523a4)
+
+<a id="k-booter-formal-saved-extent-20261202"></a>
+**K-BOOTER-FORMAL-SAVED-EXTENT-20261202.** The checked regional actual of an owner formal supplies the same controller to reserve and initialize a non-bits `SavedExtent`. Reservation and initializer failures preserve the earlier publication and release the owner once. Native observers verify the exact stored span. [Fitted storage](design/ConstructionAndAcquisition.md#initialization-in-reused-storage) · [Source](https://github.com/complyue/cod-project/commit/a7c6b5aa4329aaee01dfed1425649f1cd92013fa)
+
+<a id="k-booter-retained-root-publication-20261202"></a>
+**K-BOOTER-RETAINED-ROOT-PUBLICATION-20261202.** A fixed local borrow retains the previously selected regional record when the writable root slot changes. The unchanged `VectorPublication` links in all five modes at 42, 73, 102, 103 and 1329. The native observer checks the old backing and failed publication. [Growth contract](design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload) · [Source](https://github.com/complyue/cod-project/commit/d6b3341b23e0a7126e6b3b3e24881d7fac30e556)
+
+<a id="k-booter-eager-dependency-defer-20261202"></a>
+**K-BOOTER-EAGER-DEPENDENCY-DEFER-20261202.** A contiguous retained dependency admits a fixed native scalar `defer` call. It evaluates operands in written order and saves their prepared values for shutdown. An abrupt operand leaves that action unregistered and preserves older reached actions. The linked invalid-native case reports the entry and cleanup sites and releases the original exception owner once. [Module shutdown](design/ModuleWorlds.md#module-dependency-cycles-and-initialization) · [Source](https://github.com/complyue/cod-project/commit/553e9dc89f5b900122d8592b8e826fd6768209cb)
+
 ## 2026-12-02 — Check imported startup procedures and regional formal array offers
 
 <a id="k-booter-startup-imported-reader-20261202"></a>
