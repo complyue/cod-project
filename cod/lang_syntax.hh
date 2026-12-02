@@ -225,7 +225,7 @@ struct Type {
               named, unit, quantity, product, region_schema, region, regional, array, reference, null_ref, abstract_type, arguments, parameter,
               exception, never, c_type_marker, native_handle, exception_holder, enumeration, string, c_string, builder_storage,
               sum, product_template, product_application, sum_template, sum_application, numeric_brand, opaque_brand,
-              array_template, array_application, int32 };
+              array_template, array_application, int32, raw_extent };
   Kind kind;
   std::string name;
   size_t identity = 0;
@@ -273,6 +273,11 @@ struct Type {
            ((!target && !other.target) || (target && other.target && *target == *other.target));
   }
 };
+inline Type raw_extent_type(Type target = Type::void_type) {
+  Type type{Type::raw_extent};
+  type.target = std::make_shared<Type>(std::move(target));
+  return type;
+}
 inline bool nominal_application(const Type &type) {
   return type.kind == Type::product_application || type.kind == Type::sum_application ||
       type.kind == Type::array_application;
@@ -380,6 +385,7 @@ inline std::string type_name(const Type &type) {
   case Type::region: return std::string(type.owned ? "own " : "") + "region" +
                            (type.target ? " :" + type_name(*type.target) : "");
   case Type::reference: return "stored reference to " + type_name(*type.target);
+  case Type::raw_extent: return "raw ptr " + type_name(*type.target);
   case Type::null_ref: return "null";
   case Type::arguments: return "variadic arguments";
   case Type::parameter: return "type parameter " + std::to_string(type.identity + 1);
@@ -1195,10 +1201,10 @@ class Parser {
     expect("}");
     return members;
   }
-  Type parse_type(Parameter *parameter = nullptr) {
+  Type parse_type(Parameter *parameter = nullptr, Expression *assertion = nullptr) {
     const auto at = peek().at;
     const ParseEntry entry(recursion_, at, "a type");
-    auto type = parse_type_impl(parameter);
+    auto type = parse_type_impl(parameter, assertion);
     type_depth(type, at);
     return type;
   }
@@ -1227,9 +1233,9 @@ class Parser {
     }
     return false;
   }
-  Type parse_type_impl(Parameter *parameter) {
+  Type parse_type_impl(Parameter *parameter, Expression *assertion) {
     if (take("(")) {
-      auto type = parse_type(parameter);
+      auto type = parse_type(parameter, assertion);
       expect(")");
       return type;
     }
@@ -1291,7 +1297,16 @@ class Parser {
     auto type = simple_type(token);
     parse_nominal_arguments(type);
     if (take("(")) {
+      // A named assertion can be a shaped fit. Keep a single-name argument
+      // available as the existing unit annotation until operand binding.
+      const bool shape = assertion && type.kind == Type::named;
+      if (shape && (peek().kind != TokenKind::identifier || !is(")", 1))) {
+        assertion->children.push_back(argument_operand(false, true, false));
+        expect(")");
+        return type;
+      }
       auto unit = name(TokenKind::identifier);
+      if (shape) assertion->children.push_back(finish(make(Expression::Kind::name, unit)));
       if (parameter) {
         parameter->automatic_conversion = take("*");
         if (is("<-") && !parameter->automatic_conversion)
@@ -1451,8 +1466,13 @@ class Parser {
     const bool owned_region = !not_init_ref && ownership_qualifier("region");
     if (owned_region) expect("own");
     const bool regional = !not_init_ref && !exception && take("region");
+    const bool raw = !protocol_field && !not_init_ref && !regional && !exception && is("raw") && is("ptr", 1);
     std::string mode;
-    if (not_init_ref) mode = "ref";
+    if (raw) {
+      expect("raw");
+      expect("ptr");
+      mode = "ptr";
+    } else if (not_init_ref) mode = "ref";
     else if (!regional && !exception && (is("ptr") || is("ref") || is("val") || (native_handles && is("handle") && !is(":", 1))))
       mode = tokens_[cursor_++].text;
     const bool place = !not_init_ref && caller_places && (mode == "val" || mode == "ref") &&
@@ -1467,12 +1487,14 @@ class Parser {
       type_separator();
       parameter.read_only = take("const");
       auto object = parse_type(&parameter);
-      parameter.type = exception ? exception_holder(std::move(object)) : std::move(object);
+      if (raw && object != Type::void_type) fail(param.at, "seed raw pointer formals require a bounded void extent");
+      parameter.type = raw ? raw_extent_type() : exception ? exception_holder(std::move(object)) : std::move(object);
     }
     parameter.declaration_kind = mode;
     if (place) parameter.caller_place = mode == "ref" ? Parameter::CallerPlace::reference_slot
         : initializes ? Parameter::CallerPlace::initializing : Parameter::CallerPlace::writable;
     if (take("in")) parameter.owner = ordinary_name().text;
+    if (raw && parameter.owner.empty()) fail(param.at, "a raw pointer formal requires an explicit owner");
     if (exception && !parameter.owner.empty()) fail(param.at, "an exception holder establishes its own owner");
     if (mode == "val" && !place && !parameter.owner.empty()) fail(param.at, "a val parameter has callee-local bits storage, not an external owner");
     if (!regional && !exception && mode.empty() && !parameter.owner.empty()) parameter.declaration_kind = "ref";
@@ -1992,6 +2014,10 @@ class Parser {
     return (is("ref", ahead) || is("val", ahead)) && cursor_ + ahead + 1 < tokens_.size() &&
            tokens_[cursor_ + ahead + 1].kind == TokenKind::identifier;
   }
+  bool starts_raw_ptr_case_receiver(size_t ahead = 0) const {
+    return is("raw", ahead) && is("ptr", ahead + 1) && cursor_ + ahead + 2 < tokens_.size() &&
+           tokens_[cursor_ + ahead + 2].kind == TokenKind::identifier;
+  }
   bool starts_short_receiver_arm(size_t ahead) const {
     if (!starts_direct_case_receiver(ahead)) return false;
     auto next = ahead + 2;
@@ -2041,6 +2067,7 @@ class Parser {
       return case_arm_separator(next);
     }
     if (first >= tokens_.size() || tokens_[first].kind != TokenKind::identifier) return false;
+    if (starts_raw_ptr_case_receiver(ahead)) return case_arm_separator(ahead + 3);
     if (case_arm_separator(ahead + 1) || starts_short_receiver_arm(ahead)) return true;
     if (!is("{", ahead + 1)) return false;
     const auto close = closing_delimiter_[first + 1];
@@ -2112,7 +2139,13 @@ class Parser {
     using K = Expression::Kind;
     auto arm = make(K::case_arm, short_head ? peek() : expect("("));
     if (!short_head && is(")")) arm->text = "_";
-    else if (starts_direct_case_receiver()) {
+    else if (starts_raw_ptr_case_receiver()) {
+      expect("raw");
+      expect("ptr");
+      auto binding = make(K::pointer, value_name());
+      binding->declaration_kind = "raw ptr";
+      arm->case_bindings.push_back(finish(std::move(binding)));
+    } else if (starts_direct_case_receiver()) {
       const bool value = take("val");
       if (!value) expect("ref");
       auto binding = make(K::pointer, value_name());
@@ -2457,9 +2490,12 @@ class Parser {
       expr->children.push_back(expression());
       return expr;
     }
-    if (is("ptr") || is("ref") || is("val") || (is("const") && (is("ptr", 1) || is("ref", 1) || is("val", 1)))) {
+    const bool raw_ptr = is("raw", qualifier) && is("ptr", qualifier + 1);
+    if (raw_ptr || is("ptr", qualifier) || is("ref", qualifier) || is("val", qualifier)) {
       const bool fixed = take("const");
-      const auto mode = tokens_[cursor_++].text;
+      if (raw_ptr) expect("raw");
+      const auto keyword = tokens_[cursor_++].text;
+      const auto mode = raw_ptr ? "raw ptr" : keyword;
       auto group = make(Expression::Kind::pointer_group, token);
       group->fixed_binding = fixed;
       group->declaration_kind = mode;
@@ -2705,13 +2741,22 @@ class Parser {
       } else if (is(":")) {
         auto typed = make(Expression::Kind::typed_expression, expect(":"));
         typed->children.push_back(finish(std::move(left)));
-        const bool reference = take("ref");
-        if (reference) {
-          typed->declaration_kind = "ref";
-          typed->read_only = take("const");
+        if (is("raw") && is("ptr", 1)) {
+          expect("raw");
+          expect("ptr");
+          typed->declaration_kind = "raw ptr";
+          typed->annotation = parse_type();
+          expect("in");
+          typed->owner_name = ordinary_name().text;
+        } else {
+          const bool reference = take("ref");
+          if (reference) {
+            typed->declaration_kind = "ref";
+            typed->read_only = take("const");
+          }
+          typed->annotation = parse_type(nullptr, reference ? nullptr : typed.get());
+          if (reference && take("in")) typed->owner_name = ordinary_name().text;
         }
-        typed->annotation = parse_type();
-        if (reference && take("in")) typed->owner_name = ordinary_name().text;
         left = finish(std::move(typed));
       } else if (is("[")) {
         auto index = make(Expression::Kind::index, expect("["));

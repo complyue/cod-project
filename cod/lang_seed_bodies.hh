@@ -1207,7 +1207,8 @@ class BodyExtraction {
     return method.result.borrowed() && !method.source->c_linkage && method.result.type &&
         (method.result.native_borrow() || text_type(*method.result.type) ||
          declarations_.declarations_.bits_payload(*method.result.type) ||
-         (method.here.empty() && reference_aggregate(*method.result.type)));
+         (method.here.empty() &&
+          (reference_aggregate(*method.result.type) || method.result.type->kind == Type::array)));
   }
 
   static bool fixed_eager_method(const CheckedProgram &program, const CheckedMethod &method) {
@@ -1448,6 +1449,8 @@ class BodyExtraction {
   }
 
   static bool ordinary_loan(const CheckedProgram &program, const Parameter &parameter, ArgumentMode mode, const Type &type) {
+    if (type.kind == Type::raw_extent)
+      return mode == ArgumentMode::borrowed_ptr && !parameter.selects_caller_place();
     if (materialized_exception(type))
       return mode == ArgumentMode::borrowed_ref && !parameter.owner.empty() &&
              !parameter.selects_caller_place();
@@ -3654,6 +3657,14 @@ class BodyExtraction {
         fail(at, "const owner cannot supply a writable native handle owner");
       if (program.builder_type(argument.type) && !role.read_only && facts.const_input_owner(owner))
         fail(at, "const owner cannot supply a writable builder owner");
+      const bool array_result_owner = target.result.type && target.result.type->kind == Type::array &&
+          target.result.owner == role.name;
+      if (argument.type.kind == Type::raw_extent || array_result_owner) {
+        expect(!deferred && !target.source->c_linkage && target.here.empty() &&
+               facts.owner_placement(owner) == OwnerPlacement::region, at,
+               "seed needs a synchronous bounded extent or array result in a selected region");
+        loans.placements.emplace(input_owner(loan.role), OwnerPlacement::region);
+      }
       if (loan.aggregate || exception_loan) {
         const auto placement = exception_loan ? std::optional{OwnerPlacement::region} : facts.owner_placement(owner);
         expect(placement.has_value(), at, "seed needs an admitted actual placement for an aggregate loan");
@@ -5556,6 +5567,10 @@ class BodyExtraction {
       return make_array(expr, type, binding);
     }
 
+    static bool raw_array_fill(const Expression &fill) {
+      return fill.kind == Kind::name && fill.text == "raw" && !fill.checked_ref_argument && !fill.spread;
+    }
+
     CheckedOperation make_array(const Expression &expr, const Type &type, ConstructionBinding *binding,
                                 bool contextual_region = false) {
       CheckedOperation op;
@@ -5577,7 +5592,7 @@ class BodyExtraction {
       const auto &array = declarations().arrays.at(type.identity);
       expect(declarations().bits_payload(array.element), expr.at, "array fill requires a finite bits element");
       const auto &fill = *expr.children.back();
-      const bool raw = fill.kind == Kind::name && fill.text == "raw" && !fill.checked_ref_argument && !fill.spread;
+      const bool raw = raw_array_fill(fill);
       op.type = op.operand_type = type;
       op.view = true;
       if (raw) op.readiness = PayloadReadiness::raw_elements;
@@ -5595,6 +5610,37 @@ class BodyExtraction {
                             (raw || prepare(fill, array.element, false, pending.fill));
       if (binding) binding->operands = pending;
       return completes ? std::move(op) : abrupt_place(std::move(op));
+    }
+
+    CheckedOperation init_fitted_array(const Expression &expr) {
+      CheckedOperation op;
+      op.builtin = BuiltinOperation::init_fitted_array;
+      const auto &candidate = operand(expr, 0);
+      if (candidate.type == Type::never) return abrupt_place(std::move(op));
+      expect(expr.children.size() == 3 && candidate.type.kind == Type::raw_extent &&
+             candidate.type.target->kind == Type::array &&
+             !candidate.targets.contains(null_target), expr.at,
+             "seed needs a present fitted array and its two initializer operands");
+      expect(!candidate.read_only, expr.at, "fitted array initialization requires a writable extent");
+      const auto owner = single_owner(candidate, expr.at);
+      expect(owner_placement(owner) == OwnerPlacement::region, expr.at,
+             "seed needs a fitted array in its actual region");
+      const auto &type = *candidate.type.target;
+      const auto &array = declarations().arrays.at(type.identity);
+      const auto &fill = *expr.children[2];
+      const bool raw = raw_array_fill(fill);
+      op.type = op.operand_type = type;
+      op.owners.insert(owner);
+      op.view = true;
+      op.discarded_view = true;
+      if (raw) op.readiness = PayloadReadiness::raw_elements;
+      const auto count = bind_array_operand(*expr.children[1], Type::uint64, true, nullptr);
+      if (std::get<OperandCompletion>(count) == OperandCompletion::abrupt) return abrupt_place(std::move(op));
+      if (!raw) {
+        const auto value = bind_array_operand(fill, array.element, false, nullptr);
+        if (std::get<OperandCompletion>(value) == OperandCompletion::abrupt) return abrupt_place(std::move(op));
+      }
+      return op;
     }
 
     const CheckedOperation &bits_copy_operand(const Expression &input) {
@@ -5790,6 +5836,7 @@ class BodyExtraction {
     static CheckedOperation reference_slot(const CheckedProgram &program, const std::vector<CheckedBinding> &bindings,
                                            const Expression &expr, const CheckedOperation &target,
                                            const CheckedOperation &destination) {
+      expect(target.type.kind != Type::raw_extent, expr.at, "seed admits fixed local bounded extent bindings");
       CheckedOperation op;
       op.type = op.operand_type = target.type;
       op.view = true;
@@ -6036,6 +6083,25 @@ class BodyExtraction {
 
     CheckedOperation declaration(const Expression &expr, bool fixed, const CheckedOperation *initializer = nullptr,
                                  const Type *destination = nullptr) {
+      if (expr.declaration_kind == "raw ptr") {
+        expect(!expr.receiving && !supplied_body() && expr.children.size() == 1 && expr.binding == "=",
+               expr.at, "seed needs an initialized local bounded extent");
+        const auto &source = extract(*expr.children.front());
+        if (source.type == Type::never) return abrupt_place();
+        expect(source.type.kind == Type::raw_extent && source.view, expr.at,
+               "raw pointer initialization requires a bounded extent");
+        if (expr.annotation)
+          expect(resolve_annotation(*expr.annotation, expr.at) == *source.type.target &&
+                 (expr.read_only || !source.read_only), expr.at,
+                 "a raw pointer binding must preserve its target type and access");
+        const auto owner = single_owner(source, expr.at);
+        if (!expr.owner_name.empty())
+          expect(owner == named_owner(expr.owner_name, expr.at), expr.at,
+                 "a raw pointer binding must preserve its actual owner");
+        const auto local = declare(expr.at, expr.text, source.type, false, source.read_only || expr.read_only, true, owner);
+        body_.instance.bindings.at(local.binding).nullable = source.targets.contains(null_target);
+        return local_declaration(source.type, local, false);
+      }
       const bool value = expr.declaration_kind == "val";
       const bool nullable = expr.declaration_kind == "ptr";
       expect((value || nullable || expr.declaration_kind == "ref") && expr.children.size() == 1 &&
@@ -6058,6 +6124,7 @@ class BodyExtraction {
       const auto type = destination ? *destination :
           expr.annotation ? resolve_annotation(*expr.annotation, expr.at) :
           initial->type == Type::never ? initial->operand_type : initial->type;
+      expect(type.kind != Type::raw_extent, expr.at, "a bounded extent needs a raw ptr binding");
       const bool receiving = bool(expr.receiving);
       if (value && initial && scalar_type(initial->type) && input.kind == Kind::make_object &&
           !input.initializer_block && !input.constructor_arguments) {
@@ -7437,7 +7504,74 @@ class BodyExtraction {
       return op;
     }
 
+    bool known_raw_extent(const Expression &expr) const {
+      const auto &operand = ungrouped_expression(expr);
+      if (operand.kind == Kind::name) {
+        const auto *local = std::get_if<Local>(find(operand.text));
+        return local && body_.instance.bindings.at(local->binding).type.kind == Type::raw_extent;
+      }
+      if (operand.kind == Kind::field && (operand.text == "prefix" || operand.text == "leftover"))
+        return known_raw_extent(*operand.children.front());
+      return operand.kind == Kind::typed_expression && (operand.declaration_kind == "raw ptr" ||
+          (operand.children.size() == 2 && known_raw_extent(*operand.children.front())));
+    }
+
+    CheckedOperation erase_extent(const Expression &expr) {
+      expect(resolve_annotation(*expr.annotation, expr.at) == Type::void_type, expr.at,
+             "a bounded erasure must select raw ptr void");
+      const auto &source = operand(expr, 0);
+      CheckedOperation op;
+      op.builtin = BuiltinOperation::erase_extent;
+      if (source.type == Type::never) return abrupt_place(std::move(op));
+      expect(source.view && declarations().bits_payload(source.type), expr.at,
+             "seed bounded erasure requires a selected fixed-layout bits place");
+      const auto owner = single_owner(source, expr.at);
+      expect(owner == named_owner(expr.owner_name, expr.at), expr.at,
+             "bounded erasure must preserve the selected place's actual owner");
+      expect(owner_placement(owner) == OwnerPlacement::region, expr.at,
+             "seed bounded erasure requires an actual region");
+      op.type = raw_extent_type();
+      op.operand_type = source.type;
+      op.owners.insert(owner);
+      op.view = true;
+      op.nullable_view = source.nullable_view;
+      op.read_only = source.read_only;
+      if (source.targets.contains(null_target)) op.targets.insert(null_target);
+      return op;
+    }
+
+    CheckedOperation fit_array(const Expression &expr) {
+      CheckedOperation op;
+      op.builtin = BuiltinOperation::fit_array;
+      const auto &source = operand(expr, 0);
+      if (source.type == Type::never) return abrupt_place(std::move(op));
+      expect(source.type.kind == Type::raw_extent && *source.type.target == Type::void_type,
+             expr.at, "array fit requires an erased bounded extent");
+      const auto owner = single_owner(source, expr.at);
+      expect(owner_placement(owner) == OwnerPlacement::region, expr.at,
+             "seed needs an erased extent in its actual region");
+      const auto &written = expr.annotation->target ? *expr.annotation->target : *expr.annotation;
+      const auto type = resolve_annotation(written, expr.at);
+      expect(type.kind == Type::array && declarations().bits_payload(declarations().arrays.at(type.identity).element),
+             expr.at, "seed needs the completed array layout for a shaped fit");
+      op.type = raw_extent_type(type);
+      op.operand_type = type;
+      op.owners.insert(owner);
+      op.view = op.nullable_view = true;
+      op.read_only = source.read_only;
+      op.targets.insert(null_target);
+      const auto count = bind_array_operand(*expr.children[1], Type::uint64, true, nullptr);
+      if (std::get<OperandCompletion>(count) == OperandCompletion::abrupt) return abrupt_place(std::move(op));
+      return op;
+    }
+
     CheckedOperation typed_expression(const Expression &expr) {
+      if (expr.declaration_kind == "raw ptr") return erase_extent(expr);
+      if (expr.children.size() == 2) {
+        if (known_raw_extent(*expr.children.front())) return fit_array(expr);
+        expect(expr.annotation->target && expr.children[1]->kind == Kind::name, expr.at,
+               "a shaped array fit requires a bounded raw ptr void operand");
+      }
       const auto type = resolve_annotation(*expr.annotation, expr.at);
       if (expr.declaration_kind == "ref") {
         const auto &input = *expr.children.front();
@@ -7524,6 +7658,25 @@ class BodyExtraction {
     }
 
     CheckedOperation field(const Expression &expr, const CheckedOperation &base) {
+      if (base.type.kind == Type::raw_extent) {
+        expect(base.view && !base.targets.contains(null_target), expr.at,
+               "extent geometry requires a selected present range");
+        CheckedOperation op;
+        if (expr.text == "size") {
+          expect(base.type.target->kind == Type::array, expr.at, "array size requires a typed fitted extent");
+          op.type = Type::uint64;
+          op.builtin = BuiltinOperation::extent_size;
+        } else if (expr.text == "nbytes" || expr.text == "alignment") {
+          op.type = Type::uint64;
+          op.builtin = expr.text == "nbytes" ? BuiltinOperation::extent_bytes : BuiltinOperation::extent_alignment;
+        } else {
+          expect(expr.text == "prefix" || expr.text == "leftover", expr.at, "unknown bounded extent member");
+          op = operand_result(base);
+          op.type = raw_extent_type();
+          op.builtin = expr.text == "prefix" ? BuiltinOperation::extent_prefix : BuiltinOperation::extent_leftover;
+        }
+        return op;
+      }
       using Read = CheckedOperation::ExceptionRead;
       if (base.exception_read && base.exception_read->part == Read::view) {
         if (expr.text == "cause") {
@@ -7624,7 +7777,7 @@ class BodyExtraction {
           (subject.view || subject.aggregate_value()));
       const bool enumeration = subject.type.kind == Type::enumeration;
       const bool borrowed = subject.view && (placement || declarations().bits_payload(subject.type) ||
-          (subject.owners.size() == 1 && (subject.type.kind == Type::array ||
+          (subject.owners.size() == 1 && (subject.type.kind == Type::array || subject.type.kind == Type::raw_extent ||
             (extraction_.reference_product(subject.type) &&
              owner_placement(*subject.owners.begin()).has_value()))));
       expect(sum || enumeration || subject.type == Type::boolean || fixed_integer(subject.type) || borrowed,
@@ -7801,6 +7954,9 @@ class BodyExtraction {
         const auto &binding = *arm.case_bindings.front();
         const bool snapshot = binding.declaration_kind == "val";
         if (!snapshot) expect(scan.borrowed, binding.at, "seed needs a borrowed target for a ref pattern");
+        const bool raw = scan.subject_type.kind == Type::raw_extent;
+        expect(raw == (binding.declaration_kind == "raw ptr"), binding.at,
+               "a bounded raw extent requires a raw ptr receiver");
         if (binding.annotation) {
           const auto annotation = resolve_annotation(*binding.annotation, binding.at);
           if (annotation != scan.subject_type && annotation.kind != Type::abstract_type &&
@@ -9917,6 +10073,7 @@ class BodyExtraction {
         expect(discard_iteration_result, expr.at, "seed needs an owning or discarded exception destination");
         return exception_construction(expr);
       case Kind::make_object: return make(expr);
+      case Kind::init_reserved: return init_fitted_array(expr);
       case Kind::region_binding: return bind_region(expr);
       case Kind::exception_binding: return bind_exception(expr);
       case Kind::native_handle_binding: return bind_native_handle(expr);
