@@ -2645,10 +2645,10 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             loans_scoped_aggregate <- false; case_receipt <- no_node();
             target_presence <- 0:UInt8; selection <- no_node(); discarded_result <- 0:UInt8; arm_result <- 0:UInt8;
             case_item <- 0:UInt8; case_match <- 0:UInt8; case_body <- 0:UInt8; case_guard <- 0:UInt8; case_resume <- 0:UInt8;
-            case_end <- 0:UInt8; case_presence <- 0:UInt8; case_selection <- no_node(); case_context <- no_node();
-            case_after_subject <- no_node(); case_discriminator <- 0:UInt8; case_may_be_absent <- 0:UInt8;
+            case_end <- 0:UInt8; case_flags <- 0:UInt64; case_selection <- no_node(); case_context <- no_node();
+            case_after_subject <- no_node();
             constant_value <- 0:UInt8; range_shape <- InvalidRange; scalar_backing <- 0:UInt8;
-            case_place_requires_read <- false; value_bits <- 0:UInt64;
+            value_bits <- 0:UInt64;
             case_excluded_at <- no_node(); case_exclusion_member <- no_node(); case_exclusion_previous <- no_node();
             case_exclusion_next <- no_node(); case_exit_link <- no_node(); case_exit_tail <- no_node();
             owner <- no_node(); identity <- 0:UInt64; reservation <- no_node(); product_words <- 0:UInt64; bits_product <- false; value_product <- false; product_field <- no_node();

@@ -115,6 +115,7 @@ using "./../semantics/OperandChecking.cod" {
     immutable_text_kind, has_value_tail, independent_value, local_place,
     nullable_ptr, borrowed_ref, borrowed_reception, null_literal, source_handle_loan, source_builder_loan, owned_region_value,
     unreachable_case_item, misses_case_arm, tests_case_arm, case_guard_passes, case_guard_declines, case_guard_tests,
+    case_loads_discriminator, case_discriminator_may_be_absent, case_place_requires_read,
     case_resumes_after_cleanup, present_target, absent_target, unknown_target, selected_target_presence, function_value_result,
 };
 using "./../semantics/CompletionChecking.cod" {
@@ -805,7 +806,7 @@ func lower_completed_bits(nodes:const ExprNodes in N, names:const NameBindings i
                           facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                           plan:NativePlan in P, state:LoweringState in R, at:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
-    if (facts[at].case_place_requires_read) {
+    if (case_place_requires_read(facts, at)) {
         lower_expression(nodes, names, links, interfaces, facts, sites, code, plan, state, at, true);
         return
     };
@@ -2229,9 +2230,9 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
     val mode <- facts[arm].case_match;
     val pattern <- syntax.pattern;
     val pattern_kind <- case_pattern(nodes, state.syntax_used, pattern);
-    val loads_target <- facts[arm].case_discriminator != 0:UInt8 &&
+    val loads_target <- case_loads_discriminator(facts, arm) &&
         (facts[subject].reception != independent_value() || facts[subject].kind == independent_sum_bits());
-    val test_presence <- loads_target && facts[arm].case_may_be_absent != 0:UInt8;
+    val test_presence <- loads_target && case_discriminator_may_be_absent(facts, arm);
     val next <- if (mode != misses_case_arm() || test_presence) { new_block(plan) } else { no_node() };
     val discriminator <- slot(subject);
     if (loads_target) {
@@ -2367,7 +2368,7 @@ func lower_case(nodes:const ExprNodes in N, names:const NameBindings in B, links
                  facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                  plan:NativePlan in P, state:LoweringState in R, at:UInt64, read_result:bool) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
-    if (facts[at].case_place_requires_read && !read_result && facts[at].discarded_result == 0:UInt8) {
+    if (case_place_requires_read(facts, at) && !read_result && facts[at].discarded_result == 0:UInt8) {
         plan.diagnostic <- native_unsupported();
         return
     };

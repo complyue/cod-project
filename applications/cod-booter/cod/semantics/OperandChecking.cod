@@ -263,16 +263,13 @@ export data OperandFact {
     case_guard:UInt8,
     case_resume:UInt8,
     case_end:UInt8,
-    case_presence:UInt8,
+    case_flags:UInt64,
     case_selection:UInt64,
     case_context:UInt64,
     case_after_subject:UInt64,
-    case_discriminator:UInt8,
-    case_may_be_absent:UInt8,
     constant_value:UInt8,
     range_shape:LiteralRange,
     scalar_backing:UInt8,
-    case_place_requires_read:bool,
     value_bits:UInt64,
     case_excluded_at:UInt64,
     case_exclusion_member:UInt64,
@@ -358,18 +355,64 @@ export func array_slot_alias(facts:const OperandFacts in F, at:UInt64)
     return (flags / 8:UInt64) % 2:UInt64 != 0:UInt64
 }
 
-func with_array_place_flag(flags:UInt64, bit:UInt64, enabled:bool) -> UInt64 {
+func with_operand_flag(flags:UInt64, bit:UInt64, enabled:bool) -> UInt64 {
     val old <- (flags / bit) % 2:UInt64 * bit;
     return flags - old + (if (enabled) { bit } else { 0:UInt64 })
 }
 
 func with_array_slot_loan(flags:UInt64, enabled:bool) -> UInt64 {
-    return with_array_place_flag(flags, 4:UInt64, enabled)
+    return with_operand_flag(flags, 4:UInt64, enabled)
 }
 
 func with_array_slot_alias(flags:UInt64, enabled:bool) -> UInt64 {
-    return with_array_place_flag(flags, 8:UInt64, enabled)
+    return with_operand_flag(flags, 8:UInt64, enabled)
 }
+
+# Bits 0–1 hold the selected presence code. Bits 2 and 3 control
+# discriminator loading, and bit 4 marks a case result that needs a read.
+func case_selected_presence(facts:const OperandFacts in F, at:UInt64)
+    -> UInt8 where {const owner F} {
+    val presence <- facts[at].case_flags % 4:UInt64;
+    if (presence == 1:UInt64) return present_target();
+    if (presence == 2:UInt64) return absent_target();
+    if (presence == 3:UInt64) return unknown_target();
+    return 0:UInt8
+}
+
+func set_case_presence(facts:OperandFacts in F, at:UInt64, presence:UInt8)
+    -> void where {owner F} {
+    val flags <- facts[at].case_flags;
+    val code:UInt64 <- presence;
+    (facts[at].case_flags <- flags - flags % 4:UInt64 + code):void
+}
+
+func reset_case_scan_flags(facts:OperandFacts in F, at:UInt64)
+    -> void where {owner F} {
+    val flags <- facts[at].case_flags;
+    val presence:UInt64 <- unknown_target();
+    (facts[at].case_flags <- flags - flags % 16:UInt64 + presence):void
+}
+
+export func case_loads_discriminator(facts:const OperandFacts in F, at:UInt64)
+    -> bool where {const owner F} {
+    return (facts[at].case_flags / 4:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+export func case_discriminator_may_be_absent(facts:const OperandFacts in F, at:UInt64)
+    -> bool where {const owner F} {
+    return (facts[at].case_flags / 8:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+export func case_place_requires_read(facts:const OperandFacts in F, at:UInt64)
+    -> bool where {const owner F} {
+    return (facts[at].case_flags / 16:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+func set_case_place_requires_read(facts:OperandFacts in F, at:UInt64, enabled:bool)
+    -> void where {owner F} {
+    (facts[at].case_flags <- with_operand_flag(facts[at].case_flags, 16:UInt64, enabled)):void
+}
+
 export data ScopedTextOutcome { out_of_memory:bool, invalid_slice:bool, numeric_fault:bool, bounds:bool, }
 export array ScopedTextOutcomes[UInt64]:ScopedTextOutcome;
 
@@ -564,7 +607,7 @@ func set_fact(facts:OperandFacts in F, at:UInt64, kind:UInt8, reception:UInt8,
     facts[at].checked_exception <- checked_exception;
     facts[at].identity_module <- 0:UInt64;
     facts[at].scalar_backing <- 0:UInt8;
-    facts[at].case_place_requires_read <- false;
+    set_case_place_requires_read(facts, at, false);
     facts[at].loans_local_handle <- false;
     facts[at].loans_scoped_aggregate <- false;
     facts[at].case_receipt <- no_node();
@@ -601,7 +644,7 @@ func copy_fact(facts:OperandFacts in F, destination:UInt64, source:UInt64) -> vo
              facts[source].identity, facts[source].checked_exception);
     facts[destination].identity_module <- facts[source].identity_module;
     facts[destination].scalar_backing <- facts[source].scalar_backing;
-    facts[destination].case_place_requires_read <- facts[source].case_place_requires_read;
+    set_case_place_requires_read(facts, destination, case_place_requires_read(facts, source));
     facts[destination].array_scalar <- facts[source].array_scalar;
     facts[destination].array_member <- facts[source].array_member;
     facts[destination].byte_place <- facts[source].byte_place;
@@ -1607,7 +1650,7 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
         facts[at].target_readonly <- readonly;
         return 0:UInt8;
     } else {};
-    if (facts[initializer].case_place_requires_read) return unproved_case_place_lifetime();
+    if (case_place_requires_read(facts, initializer)) return unproved_case_place_lifetime();
     if (binds_local_storage(nodes, initializer)) return unproved_operand();
     val reception <- if (pointer) { nullable_ptr() } else { borrowed_ref() };
     val fresh <- facts[initializer].reception == independent_value();
@@ -2317,7 +2360,7 @@ func check_local_rebind(nodes:const ExprNodes in N, names:const NameBindings in 
         set_result(facts, at, never_result());
         return 0:UInt8
     };
-    if (facts[input].case_place_requires_read) return unproved_case_place_lifetime();
+    if (case_place_requires_read(facts, input)) return unproved_case_place_lifetime();
     val null_input <- pointer && facts[input].kind == null_literal();
     if (!null_input) {
         val supplied <- facts[input].reception;
@@ -2413,7 +2456,7 @@ func check_array_rebind(nodes:const ExprNodes in N, facts:OperandFacts in F,
 func check_transfer_destination(
     nodes:const ExprNodes in N, facts:OperandFacts in F, destination:UInt64)
     -> UInt8 where {const owner N, owner F} {
-    if (facts[destination].case_place_requires_read) return unproved_case_place_lifetime();
+    if (case_place_requires_read(facts, destination)) return unproved_case_place_lifetime();
     val reception <- facts[destination].reception;
     val kind <- facts[destination].kind;
     if (!scalar_kind(kind)) return unproved_operand();
@@ -2529,7 +2572,7 @@ func check_argument_operand(nodes:const ExprNodes in N, facts:OperandFacts in F,
         facts[argument].identity_module <- module;
         return 0:UInt8;
     } else {};
-    if (facts[actual].case_place_requires_read) return unproved_case_place_lifetime();
+    if (case_place_requires_read(facts, actual)) return unproved_case_place_lifetime();
     if (kind == source_builder_loan() && facts[actual].reception != borrowed_ref())
         return unproved_nonnull_borrow();
     if (binds_local_storage(nodes, actual) ||
@@ -7160,9 +7203,9 @@ func merge_arm_result(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UI
     val reception <- if (nullable) { nullable_ptr() } else { borrowed_ref() };
     val present <- facts[at].target_presence;
     val selected <- facts[at].selection;
-    val scoped_place <- facts[at].case_place_requires_read || facts[arm].case_place_requires_read;
+    val scoped_place <- case_place_requires_read(facts, at) || case_place_requires_read(facts, arm);
     set_fact(facts, at, kind, reception, owner_site, identity, 0:UInt8);
-    facts[at].case_place_requires_read <- scoped_place;
+    set_case_place_requires_read(facts, at, scoped_place);
     facts[at].identity_module <- facts[arm].identity_module;
     facts[at].target_readonly <- readonly;
     facts[at].reservation <- reservation;
@@ -7271,7 +7314,7 @@ export func selected_target_presence(facts:const OperandFacts in F, at:UInt64) -
     for (unused in 0:UInt64 .. facts.size) {
         if (header == no_node()) return presence;
         if (facts[header].case_selection == selection &&
-            facts[header].case_presence != unknown_target()) return facts[header].case_presence;
+            case_selected_presence(facts, header) != unknown_target()) return case_selected_presence(facts, header);
         header <- facts[header].case_context;
     };
     return presence;
@@ -7706,8 +7749,8 @@ func match_case_arm(facts:OperandFacts in F, coverage:const CaseCoverage in V,
     val present_pattern <- direct_case_receiver(pattern);
     val had_present <- coverage.remaining != 0:UInt64;
     val had_absence <- coverage.absent;
-    facts[arm].case_discriminator <- if (member != no_node() && had_present) { 1:UInt8 } else { 0:UInt8 };
-    facts[arm].case_may_be_absent <- if (had_absence) { 1:UInt8 } else { 0:UInt8 };
+    val with_discriminator <- with_operand_flag(facts[arm].case_flags, 4:UInt64, member != no_node() && had_present);
+    facts[arm].case_flags <- with_operand_flag(with_discriminator, 8:UInt64, had_absence);
     if (member != no_node() && (!had_present || (coverage.only != no_node() && coverage.only != member) ||
         case_member_excluded(facts, coverage, member, coverage.imported_enum || pattern == IntegerCaseTarget))) return;
     if (null_pattern && !had_absence) return;
@@ -7718,7 +7761,7 @@ func match_case_arm(facts:OperandFacts in F, coverage:const CaseCoverage in V,
         (present_pattern && !had_absence) ||
         (member != no_node() && coverage.remaining == 1:UInt64 && !had_absence);
     facts[arm].case_match <- if (matches_all) { matches_case_arm() } else { tests_case_arm() };
-    facts[arm].case_presence <- case_presence(matches_present, matches_absence);
+    set_case_presence(facts, arm, case_presence(matches_present, matches_absence));
     facts[arm].case_selection <- facts[subject].selection;
     return;
 }
@@ -7760,8 +7803,8 @@ func check_case_place_lifetime(nodes:const ExprNodes in N, names:const NameBindi
     # or an arbitrary selected place needs a separate survival receipt.
     if (name_syntax(nodes, used, returned) == OrdinaryName && names[returned].declaration < pattern &&
         facts[returned].reception == local_place() && facts[returned].reservation == no_node() &&
-        !facts[returned].case_place_requires_read) return;
-    (facts[result].case_place_requires_read <- true):void
+        !case_place_requires_read(facts, returned)) return;
+    set_case_place_requires_read(facts, result, true)
 }
 
 func finish_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, facts:OperandFacts in F,
@@ -7847,7 +7890,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
     ref selection = make CaseSites { subject <- no_node(); items <- no_node(); };
     if (!inspect_case(nodes, revision, used, at, selection)) return operand_problem(report, at, invalid_operand_tree());
     val subject <- selection.subject;
-    if (facts[subject].case_place_requires_read) return operand_problem(report, subject, unproved_case_place_lifetime());
+    if (case_place_requires_read(facts, subject)) return operand_problem(report, subject, unproved_case_place_lifetime());
     val kind <- facts[subject].kind;
     val completed <- kind != never_result();
     val borrowed <- facts[subject].reception != independent_value();
@@ -7944,7 +7987,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
                 return true;
             } else {};
             if (facts[at].kind == 0:UInt8) { set_result(facts, at, never_result()); } else {};
-            if (facts[at].case_place_requires_read) { (facts[at].owner <- no_node()):void };
+            if (case_place_requires_read(facts, at)) { (facts[at].owner <- no_node()):void };
             return true;
         } else {};
         if (inspect_sequence_entry(nodes, revision, used, item, entry) != BlockSequence)
@@ -7973,7 +8016,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
                                              facts[expression].case_body != 0:UInt8, used, revision)):void;
         } else {
             if (reached) {
-                facts[item].case_presence <- case_presence(coverage.remaining != 0:UInt64, coverage.absent);
+                set_case_presence(facts, item, case_presence(coverage.remaining != 0:UInt64, coverage.absent));
                 (facts[item].case_selection <- facts[subject].selection):void;
             } else {};
             context <- enter_case_context(facts, outer, item);
@@ -8130,7 +8173,7 @@ export func has_value_tail(facts:const OperandFacts in F, definition:UInt64, bod
 
 func check_selected_return(nodes:const ExprNodes in N, facts:const OperandFacts in F, result:UInt64, value:UInt64)
     -> UInt8 where {const owner N, const owner F} {
-    if (facts[value].case_place_requires_read) return unproved_case_place_lifetime();
+    if (case_place_requires_read(facts, value)) return unproved_case_place_lifetime();
     val pointer <- facts[result].reception == nullable_ptr();
     val owner_site <- facts[value].owner;
     val expected_owner <- facts[result].owner;
@@ -10852,7 +10895,7 @@ func prove_distinct_null_owner(nodes:const ExprNodes in N, left:UInt64, right:UI
 func check_null_identity(nodes:const ExprNodes in N, names:const NameBindings in B, facts:OperandFacts in F,
     at:UInt64, left:UInt64, right:UInt64, negated:bool) -> UInt8
     where {const owner N, const owner B, owner F} {
-    if (facts[left].case_place_requires_read || facts[right].case_place_requires_read)
+    if (case_place_requires_read(facts, left) || case_place_requires_read(facts, right))
         return unproved_case_place_lifetime();
     val left_null <- facts[left].kind == null_literal();
     val right_null <- facts[right].kind == null_literal();
@@ -12804,12 +12847,10 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].case_guard <- 0:UInt8;
         facts[at].case_resume <- 0:UInt8;
         facts[at].case_end <- 0:UInt8;
-        facts[at].case_presence <- unknown_target();
+        reset_case_scan_flags(facts, at);
         facts[at].case_selection <- no_node();
         facts[at].case_context <- no_node();
         facts[at].case_after_subject <- no_node();
-        facts[at].case_discriminator <- 0:UInt8;
-        facts[at].case_may_be_absent <- 0:UInt8;
         facts[at].constant_value <- 0:UInt8;
         facts[at].range_shape <- InvalidRange;
         facts[at].value_bits <- 0:UInt64;
