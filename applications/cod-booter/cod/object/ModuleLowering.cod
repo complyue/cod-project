@@ -261,7 +261,8 @@ data ReferenceSite {
 array ReferenceSites[UInt64]:ReferenceSite;
 
 data LoweringState {
-    const ref lexical_span:const LexicalSpanPlan,
+    span_owner:UInt64,
+    span_role:UInt64,
     const ref adapters:const ObjectNativeSites,
     const ref here:const HereObjectSites,
     const ref here_owners:const HereOwnerCaptures,
@@ -860,7 +861,7 @@ func prepare_owner_address(nodes:const ExprNodes in N, facts:const OperandFacts 
     ref signature = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
     };
-    val operation <- if (owner_site == state.lexical_span.owner ||
+    val operation <- if (owner_site == state.span_owner ||
         (is_current_reference(facts, owner_site) && name_syntax(nodes, state.syntax_used, owner_site) == SymbolicName) ||
         inspect_signature(nodes, state.syntax_revision, state.syntax_used, owner_site, signature) == OwnerSignatureClause) {
         copy_word()
@@ -3173,13 +3174,13 @@ func reserve_array_extent(code:NativeCommands in C, plan:NativePlan in P, state:
 }
 
 func moving_array_owner(state:const LoweringState in R, owner_site:UInt64) -> bool where {const owner R} {
-    return owner_site != no_node() && (owner_site == state.lexical_span.owner || owner_site == state.lexical_span.role)
+    return owner_site != no_node() && (owner_site == state.span_owner || owner_site == state.span_role)
 }
 
 func span_anchor(code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R,
     facts:const OperandFacts in F, owner_site:UInt64) -> UInt64
     where {owner C, owner P, const owner R, const owner F} {
-    if (owner_site == state.lexical_span.owner) return slot(facts[owner_site].owner_chain);
+    if (owner_site == state.span_owner) return slot(facts[owner_site].owner_chain);
     return descriptor_load(code, plan, incoming_storage_view(facts, owner_site), 1:UInt64)
 }
 
@@ -5698,7 +5699,7 @@ func begin_lexical_owner(facts:const OperandFacts in F, code:NativeCommands in C
     val chain <- facts[scope].owner_chain;
     if (chain != no_node() &&
         (facts[scope].owner_requirement == ManagedAllocator || facts[scope].owner_requirement == LexicalAllocator)) {
-        if (scope == state.lexical_span.owner) {
+        if (scope == state.span_owner) {
             # The head and span record are outside the movable backing.
             val zero <- new_slot(plan);
             emit(code, plan, allocate_words(), slot(chain), 5:UInt64);
@@ -5715,7 +5716,7 @@ func release_lexical_owner(facts:const OperandFacts in F, code:NativeCommands in
     val chain <- facts[scope].owner_chain;
     if (chain != no_node() &&
         (facts[scope].owner_requirement == ManagedAllocator || facts[scope].owner_requirement == LexicalAllocator)) {
-        if (scope == state.lexical_span.owner) {
+        if (scope == state.span_owner) {
             val head <- new_slot(plan);
             emit(code, plan, lexical_span_release(), slot(chain), 0:UInt64);
             emit(code, plan, load_target(), head, slot(chain));
@@ -6496,7 +6497,8 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         }
     };
     const ref state = make LoweringState {
-        lexical_span = span;
+        span_owner <- span.owner;
+        span_role <- span.role;
         adapters = adapters;
         here = here;
         here_owners = here_owners;
