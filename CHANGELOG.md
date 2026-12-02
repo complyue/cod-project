@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-02 — Infer the supplier result before binding delayed observations
+
+<a id="k-seed-inferred-supplier-defer-20261202"></a>
+**K-SEED-INFERRED-SUPPLIER-DEFER-20261202.** [The seed](https://github.com/complyue/cod-project/commit/041ecb9c5bf5b96d34a97490a41e80b875980f15) admits delayed actions registered from a closed ordinary single-brace group in its inferred full-scope supplier. The extraction driver gathers independent return evidence from the action and joins it with the supplier's other returns. The retained pattern fragment binds against that completed contract. A deferred return reads or replaces the completion of the actual activation at drain. [D-24 result join](design/CallableResultInference.md#unique-least-common-results) · [D-17 return state](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+The linked seed and booter agree on the explicit-scope late read and the 18/21/18 widening case. Seed controls cover independent literal returns in both arms of a pending match, a dependent replacement, bare void returns, observation of an earlier replacement, and refusal preserving the successful prefix. A statically impossible concrete guard is diagnosed after the result join. Three negative controls preserve the previous LLVM IR and provider files. Guarded composite operands and continuations with unrepresented result evidence retain located limits. The booter reader still rejects bound return patterns.
+
+The specialized seed translates the full booter to byte-identical LLVM IR and C provider files. The existing supplier and scope-result controls pass.
+
 ## 2026-12-02 — Run delayed blocks and handlers in the supplier's drain
 
 <a id="k-booter-supplier-delayed-defer-20261202"></a>
