@@ -1365,13 +1365,13 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
     ref assertion = make ReadinessAssertionSites { operand <- no_node(); annotation <- no_node(); readonly <- false };
     if (local.mode == ReferenceLocal && inspect_ref_readiness_assertion(nodes, revision, used, initializer, assertion)) {
         if (facts[initializer].kind == never_result()) { copy_fact(facts, at, initializer); return 0:UInt8 };
-        val actual <- facts[initializer].owner;
-        if (required_owner != no_node() && actual != required_owner)
-            return owner_conflict(nodes, actual, required_owner);
+        val asserted_owner <- facts[initializer].owner;
+        if (required_owner != no_node() && asserted_owner != required_owner)
+            return owner_conflict(nodes, asserted_owner, required_owner);
         if (type_name != no_node()) {
-            ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
-            if (!describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, type) ||
-                !matches_element_type(facts, initializer, type)) return wrong_operand_type();
+            ref alias_type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+            if (!describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, alias_type) ||
+                !matches_element_type(facts, initializer, alias_type)) return wrong_operand_type();
             if (readonly == 0:UInt8 && facts[initializer].target_readonly != 0:UInt8)
                 return expected_writable_place()
         };
