@@ -43,7 +43,8 @@ inline bool bits_type(const Type &type) { return scalar_type(type) || (type.kind
 inline bool inline_aggregate_type(const Type &type) { return type.kind == Type::product || type.kind == Type::sum; }
 enum class BuiltinOperation {
   none, unary, binary, identity, null_test, array_length, array_transfer, reference_swap, bits_swap, print,
-  builder_append, text_size, text_byte, text_slice, raw_ref_assertion
+  builder_append, text_size, text_byte, text_slice, raw_ref_assertion,
+  fit_array, init_fitted_array, extent_bytes, extent_alignment, extent_prefix, extent_leftover
 };
 inline std::optional<BuiltinOperation> text_access(std::optional<cod_lang_export_kind> primitive) {
   if (primitive == COD_LANG_TEXT_SIZE_EXPORT) return BuiltinOperation::text_size;
