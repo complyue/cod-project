@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-02 — Require an arm for every executable direct case item
+
+<a id="h-case-body-items-20261202"></a>
+**H-CASE-BODY-ITEMS-20261202.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) specified “合格的arm之间出现 expr/stmt 也是parse时就识别，检查时reject” and confirmed “Yes, require an arm there too” after the final arm. [D-07 r257](design/DomainLanguageDesign.md#case-body-items) requires the parser to retain each misplaced item and the checker to reject it. P-828 supersedes the interleaved-statement permission and extends the [r256 first-arm rule](https://github.com/complyue/cod-project/blob/f10fd543346f8eb581c186a5da1ccca9e78c5e25/design/DomainLanguageDesign.md#before-the-first-case-arm). [Guideline r12](docs/IdiomaticsGuideline.md#formatting-case-arm-separators) continues the first-arm style choice, verbatim span and terminator ownership. An unconditional effect that should continue matching requires a wildcard arm with explicit fallthrough. A final wildcard can perform a trailing action and complete normally.
+
+The [pre-change booter](https://github.com/complyue/cod-project/tree/07d8e1b8b732c0a43aef528f4be8833603237461) linked both an intervening native observer call and its explicit wildcard/fallthrough replacement. For false it called the observer once and returned 20. For true it skipped the call and returned 10. It also accepted a bare call after exhaustive arms. Check before, between and after arms, including unreachable and multiple misplaced items, a statement with an internal arrow, intact later arms and unchanged prior artifacts. Verify the accepted explicit middle and final arms on both paths. Check that formatting preserves the erroneous bytes, diagnosis and token ownership on a second pass.
+
 ## 2026-12-02 — Format case separators from the first arm and recover a misplaced preceding expression
 
 <a id="h-first-case-arm-formatting-20261202"></a>
