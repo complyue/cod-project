@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-02 — Preserve field bounds on erasure and raw qualification through projection
+
+<a id="h-raw-projection-and-erasure-20261202"></a>
+**H-RAW-PROJECTION-AND-ERASURE-20261202.** The project user chose “就用 `envelope.cargo : raw ptr void in O`，不用另加 intrinsic” and specified that raw propagates to elements, field slots and derived references, with array size readable. [Human decision](codex://threads/01a237ef-bd3a-7ba3-b7a1-9091fb3c57ee)
+
+[D-14 r153→154](design/RegionalOwnership.md#fitting-and-reusing-storage), P-830, gives the written erasure for the [existing bounded fit](https://github.com/complyue/cod-project/blob/3f234aeb0b6a2ae1677dce4e8431486207acddb5/design/RegionalOwnership.md#fitting-and-reusing-storage). A 32-byte inline field admits a 24-byte fit and rejects a 40-byte fit. [D-22 r85→86](design/ConstructionAndAcquisition.md#raw-places-and-explicit-readiness-assertions) and [D-30 r40→41](design/CollectionsAndBuiltinContainers.md#slot-initialization-in-the-stringtable), P-831, apply a single raw place qualifier to the actual StringTable directory and its projections. Check stored and rebound views across modules, guarded reads, raw initialization, and fitted size before initialization. P-816/P-819/P-824 continue for author-responsibility UB, the array count, and construction/fit geometry.
+
 ## 2026-12-02 — Reuse idle lexical backing across activations
 
 <a id="h-lexical-span-retention-20261202"></a>
