@@ -9414,7 +9414,7 @@ func check_object_handle_binding(nodes:const ExprNodes in N, names:const NameBin
 }
 
 func apply_return_pattern(nodes:const ExprNodes in N, names:const NameBindings in B,
-    selected:const SelectedExports in E, facts:OperandFacts in F, at:UInt64, used:UInt64, revision:UInt64)
+    selected:const SelectedExports in E, facts:OperandFacts in F, at:UInt64, used:UInt64, revision:UInt64, source_only:bool)
     -> UInt8 where {const owner N, const owner B, const owner E, owner F} {
     ref pattern = make ReturningSites {
         binding <- no_node(); owner_name <- no_node(); mode <- InferredReturnMode; declaration_const <- false
@@ -9433,14 +9433,27 @@ func apply_return_pattern(nodes:const ExprNodes in N, names:const NameBindings i
     val pointer <- pattern.mode == PointerReturnMode;
     val borrowed <- pointer || pattern.mode == ReferenceReturnMode || owner_name != no_node();
     val owner_site <- facts[result].owner;
+    val matched_owner <- owner_site;
+    if (owner_name != no_node()) { (matched_owner <- names[owner_name].declaration):void };
     if (borrowed) {
         val mode <- facts[result].reception;
         if (!borrowed_reception(mode) || (pattern.binding != no_node() && pointer != (mode == nullable_ptr())))
             return unsealed_returning_value();
-        # Distinct owner roles can denote the same owner. This carrier can
-        # inspect a proved shared role without a dynamic identity comparison.
-        if (owner_site == no_node() || (owner_name != no_node() && names[owner_name].declaration != owner_site))
-            return unproved_owner();
+        if (owner_site == no_node()) return unproved_owner();
+        if (matched_owner != owner_site) {
+            if (!owner_parameter(nodes, owner_site) || !owner_parameter(nodes, matched_owner) ||
+                facts[owner_site].passes_owner == 0:UInt8 || facts[matched_owner].passes_owner == 0:UInt8)
+                return unproved_owner();
+            if (!source_only && (names[owner_site].scope != scope || names[matched_owner].scope != scope))
+                return unproved_owner();
+            # On a returning condition these two sites select the actual owners to compare.
+            facts[at].owner <- owner_site;
+            (facts[at].selection <- matched_owner):void;
+            if (!source_only) {
+                require_owner(facts, owner_site, (OwnerPlacement:OwnerRequirement));
+                require_owner(facts, matched_owner, (OwnerPlacement:OwnerRequirement))
+            }
+        };
         if (pattern.binding == no_node()) return 0:UInt8;
         if (kind != product_kind() && !scalar_kind(kind)) return unsealed_returning_value()
     } else {
@@ -9470,6 +9483,7 @@ func apply_return_pattern(nodes:const ExprNodes in N, names:const NameBindings i
     };
     if (borrowed) {
         copy_fact(facts, pattern.binding, result);
+        facts[pattern.binding].owner <- matched_owner;
         if (binding.readonly) { (facts[pattern.binding].target_readonly <- 1:UInt8):void };
         return 0:UInt8
     };
@@ -9943,7 +9957,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     set_result(facts, at, scalar_bool());
                     if (names[at].kind == return_owner_pattern() ||
                         (names[at].kind == return_pattern_binding() && !is_scope_block(nodes, names[at].scope))) {
-                        return apply_return_pattern(nodes, names, selected, facts, at, used, revision)
+                        return apply_return_pattern(nodes, names, selected, facts, at, used, revision, source_only)
                     };
                     return 0:UInt8
                 };
@@ -10510,7 +10524,7 @@ proc finish_inferred_return_patterns(source:const SourceBytes in S, nodes:const 
     val last <- no_node();
     for (unused in 0:UInt64 .. used) {
         if (test == no_node()) return finish_returning_actions(nodes, names, links, facts, report, first, used, revision);
-        diagnostic <- apply_return_pattern(nodes, names, selected, facts, test, used, revision);
+        diagnostic <- apply_return_pattern(nodes, names, selected, facts, test, used, revision, true);
         if (diagnostic != 0:UInt8) return operand_problem(report, test, diagnostic);
         if (names[test].runtime_state == ReadsObservedValue) {
             conditional <- names[test].guard_site;

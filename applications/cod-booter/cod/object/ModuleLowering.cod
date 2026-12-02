@@ -775,7 +775,8 @@ func incoming_storage_view(facts:const OperandFacts in F, owner_site:UInt64)
 
 # A placement-aware formal receives a private two-word view through the
 # existing owner argument. Forwarded views already cover the whole call.
-# A projection alone never takes the address of a lexical allocator.
+# A regional view carries the controller. A lexical view uses the address
+# of its extent-chain slot as identity, including when no allocation is needed.
 func prepare_call_owner(nodes:const ExprNodes in N, facts:const OperandFacts in F,
     code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R,
     operand:UInt64) -> void where {const owner N, const owner F, owner C, owner P, const owner R} {
@@ -801,7 +802,7 @@ func prepare_call_owner(nodes:const ExprNodes in N, facts:const OperandFacts in 
     val chain <- new_slot(plan);
     if (controller != no_node()) { emit(code, plan, copy_word(), base, controller) }
     else { emit(code, plan, word_constant(), base, 0:UInt64) };
-    if (requirement == ManagedAllocator && controller == no_node()) {
+    if (controller == no_node()) {
         prepare_owner_address(nodes, facts, code, plan, owner_site, chain,
             state.syntax_revision, state.syntax_used)
     } else { emit(code, plan, word_constant(), chain, 0:UInt64) };
@@ -2712,6 +2713,56 @@ func region_controller(state:const LoweringState in R, owner_site:UInt64) -> UIn
     }
 }
 
+# A compared owner is an established input role. A lexical-only allocator
+# formal already carries the identity directly.
+func lower_owner_identity(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    owner_site:UInt64) -> UInt64 where {const owner N, const owner F, owner C, owner P, owner R} {
+    val view <- incoming_storage_view(facts, owner_site);
+    if (view == no_node()) {
+        val direct <- new_slot(plan);
+        prepare_owner_address(nodes, facts, code, plan, owner_site, direct,
+            state.syntax_revision, state.syntax_used);
+        return direct
+    };
+    val identity <- descriptor_load(code, plan, view, 0:UInt64);
+    val lexical <- new_block(plan);
+    val ready <- new_block(plan);
+    command(code, plan, branch_equal(), identity, 0:UInt64, lexical, ready);
+    position(code, plan, state, lexical);
+    emit(code, plan, copy_word(), identity, descriptor_load(code, plan, view, 1:UInt64));
+    finish_block(code, plan, state, ready);
+    position(code, plan, state, ready);
+    return identity
+}
+
+func lower_returning_condition(nodes:const ExprNodes in N, names:const NameBindings in B,
+    facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, at:UInt64) -> void
+    where {const owner N, const owner B, const owner F, owner C, owner P, owner R} {
+    if (state.observed_normal == no_node() || names[at].scope != state.active_scope) {
+        plan.diagnostic <- native_unsupported();
+        return
+    };
+    if (facts[at].owner != no_node()) {
+        val compare <- new_block(plan);
+        val ready <- new_block(plan);
+        emit(code, plan, word_constant(), slot(at), 0:UInt64);
+        command(code, plan, branch_equal(), state.observed_ready, 0:UInt64, ready, compare);
+        position(code, plan, state, compare);
+        val returned <- lower_owner_identity(nodes, facts, code, plan, state, facts[at].owner);
+        val matched <- lower_owner_identity(nodes, facts, code, plan, state, facts[at].selection);
+        command(code, plan, compare_words(), slot(at), returned, matched, equal_words());
+        finish_block(code, plan, state, ready);
+        position(code, plan, state, ready);
+        return
+    };
+    emit(code, plan, copy_word(), slot(at), if (names[at].kind == return_pattern_binding() ||
+        names[at].kind == return_owner_pattern()) {
+        (state.observed_ready)
+    } else { (state.observed_normal) });
+}
+
 func store_reference_field(code:NativeCommands in C, plan:NativePlan in P,
     place:UInt64, target:UInt64, controller:UInt64) -> void where {owner C, owner P} {
     if (controller != no_node()) {
@@ -4194,14 +4245,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                     return;
                 };
                 ReturningCondition -> {
-                    if (state.observed_normal == no_node() || names[at].scope != state.active_scope) {
-                        plan.diagnostic <- native_unsupported();
-                        return
-                    };
-                    emit(code, plan, copy_word(), slot(at), if (names[at].kind == return_pattern_binding() ||
-                        names[at].kind == return_owner_pattern()) {
-                        (state.observed_ready)
-                    } else { (state.observed_normal) });
+                    lower_returning_condition(nodes, names, facts, code, plan, state, at);
                     return
                 };
                 () -> {};
