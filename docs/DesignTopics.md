@@ -10,7 +10,7 @@
 
 ## 1. 通用 collections API
 
-状态：远期后备
+[容器接口和内置集合的业务用例](../design/CollectionsAndBuiltinContainers.md#workloads-for-the-collection-design)已列入设计计划。类型族设计 PR 合并后，按用例开专项设计 PR。先用同一张装箱单区分顺序、去重与按键计数，再用异常批次验证成员交接和提前退出。具体接口签名在专项讨论中确定。[用户指定的顺序](../CHANGELOG.md#h-collection-design-direction-20261201)
 
 ### 已敲定的范围
 

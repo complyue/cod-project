@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-01 — Workload-led collection design and owner root view proposal
+
+<a id="h-collection-design-direction-20261201"></a>
+**H-COLLECTION-DESIGN-DIRECTION-20261201.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) the project user directed “考虑完整的 container interfaces 和builtin collections” and “这个pr定调，等合并了再开专项设计pr”. [D-30 r29](design/CollectionsAndBuiltinContainers.md#workloads-for-the-collection-design) relates each interface and builtin form in its current inventory to a consumer and an observable decision. [D-07 r249](design/DomainLanguageDesign.md#type-family-specializations) illustrates the established field rules with a measurement column. The user also requested consideration of an owner root name aliasing cast. [D-14 r149](design/RegionalOwnership.md#proposed-owner-root-alias-view) illustrates two root selections on one actual owner and leaves syntax and forwarding pending human review. P-811–P-813 and D-30’s confirmed contracts are **continued** from the [previous draft](https://github.com/complyue/cod-project/blob/de74bfd2d9b07a1411faf8e16bb02696d83a6c8c/design/DomainLanguageDesign.md#type-family-specializations). Registry r1455/P-814 records the design sequence. Individual collection APIs and compiler delivery remain separately scoped.
+
 ## 2026-12-01 — Type family specializations and excluded element modes
 
 <a id="h-family-specializations-20261201"></a>

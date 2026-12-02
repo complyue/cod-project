@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 148 · Recorded: 2026-12-01 · Status: design draft with scoped confirmed requirements.
+Design revision: 149 · Recorded: 2026-12-01 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+R149 opens the [owner root alias view](#proposed-owner-root-alias-view) for discussion. P-806/P-807 and P-812 are **continued** for multiple same-owner managers and structural placement. The spelling and preservation of the chosen root through later uses are pending human review. [Design direction](../CHANGELOG.md#h-collection-design-direction-20261201)
 
 R148 proposes [structural roots on a general owner](#structural-roots-on-general-owners) for the vector workload. P-806/P-807 continue for manager identity and storage. H-275 continues for region-specific binders. Acceptance distinguishes direct lexical placement, an outer visible root and a root with a foreign target. [Design discussion](../CHANGELOG.md#h-container-family-heads-20261201)
 
@@ -465,6 +467,25 @@ A [family head](DomainLanguageDesign.md#element-modes-and-placement-in-a-family-
 For example, let a full scope directly declare `ref reuser:Reuse` selecting its own manager, then place a vector there. Ordinary grouping preserves that placement owner. Placing another vector in a fresh inner full scope requires that inner owner to qualify independently. Merely seeing the outer name or declaring a local ref to the outer manager supplies no such evidence. An inner caller operating on the already placed outer vector uses the outer owner’s root.
 
 Check the shape at placement. Check readiness when an operation actually selects the root. Reading the vector’s length needs no manager access. A growth operation that uses the root selects its current manager once and uses the same instance for the old backing’s handoff. A later growth may select a subsequently rebound root. Failure while preparing the handoff leaves the old backing published under the [vector growth contract](ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload). A root access through a lexical owner retains the ordinary owner-relative selection across [backing growth](RegionalAndLexicalStorageRefactor.md#growth-transfer-and-failure).
+
+### Proposed owner root alias view
+
+A fulfillment service can keep two managers of the same `Reuse` type in one owner and use the same collection code with both. Suppose the collection requires a structural root named `reuser`. A candidate owner cast spells the required schema after `:` and maps an actual root to the required name with `as`, in the same direction as an import rename. The following illustrates proposed syntax for the owner position of `in`.
+
+```cod
+region CollectionStore { ref reuser:Reuse, }
+region FulfillmentStore { ref packing:Reuse, ref proofs:Reuse, }
+
+# r is a live FulfillmentStore. WorkList requires owner O:CollectionStore.
+ref picks = make WorkList() in (r:CollectionStore { packing as reuser })
+ref checks = make WorkList() in (r:CollectionStore { proofs as reuser })
+```
+
+Both lists reside in the same actual `r` and have the same member type. In the first view, `O.reuser` selects the live `r.packing` binding. In the second it selects `r.proofs`. The mapping aliases the root **name** to its existing binding. It performs no root write or manager allocation. In particular, rebinding `r.packing` later affects the next selection through the first view. An operation that already selected its manager finishes its handoff with that instance.
+
+Under this proposal, explicit names resolve against roots the supplier can already select. Other required names match directly. A missing source, two explicit mappings to one required name, insufficient access, a wrong mode or a foreign-owner manager fails when checking the view. A cast preserves lifetime, allocation and cleanup responsibility. A qualifying lexical owner can expose bindings declared directly in its full scope by the same rule. An opaque region offers no structural names for the cast. Matching by manager type alone cannot choose between the two roots.
+
+**Decision to test.** Pass `picks` and `checks` through the same helper and grow each later, after the placement expressions have finished. The proposed placement view keeps the original root *selection rule* available through the helper, so each operation sees the intended live root. Actual owner identity alone cannot distinguish the lists. Compare this with explicitly supplying the view again at a policy-using call. An inline field subsequently read through another path, or reopened in a DBMR, tests whether the mapping can be recovered from its declaration or must travel with the reference. Establish this before fixing the cast spelling, representation, or rules for joining two views of one owner. [Structural root access](GraphGrainedMemoryManagement.md#named-root-access-and-receiving-specifications) · [Multiple manager workload](ReuseImplementationPlan.md#required-manager-shape)
 
 ### Shared owner constraints across symbolic references
 

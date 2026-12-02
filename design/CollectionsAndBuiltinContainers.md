@@ -1,8 +1,10 @@
 # Collections and builtin containers
 
-Design revision 28 · 2026-12-01 · Source design draft
+Design revision 29 · 2026-12-01 · Source design draft
 
 ## Design authority
+
+R29 sets the [scope and workloads for the collection design](#workloads-for-the-collection-design). The project user requested that this PR establish the direction and that dedicated design PRs follow its merge. P-589/P-590, P-802–P-804 and the confirmed map-key and deque-slot guarantees are **continued**. P-814 records the design work. The workload rows identify decisions to make about each interface and its concrete providers. [User direction](../CHANGELOG.md#h-collection-design-direction-20261201)
 
 [Type family terminology](../CHANGELOG.md#h-family-specializations-20261201) is aligned editorially. The existing semantic scope and acceptance are **continued**.
 
@@ -60,6 +62,24 @@ At r7 [D-30-ARRAY-POLICY](DesignAuthorityRegistry.md#d-30-array-policy) assigns 
 - Candidate P-589 derives from C-10/C-54/C-65. A caller can tell when it is inspecting an element and when it takes responsibility for that element. P-590 depends on CoD’s existing index domains, target access, owner and generator rules. [Charter §§3.3, 4.1, 4.3 and 8.1](RegionalSemanticPlatformCharter.md)
 - The confirmed instance is the exception aggregate’s independently owned members and read-only enumeration. Its confirmation covers that instance. General collection conformance, operation names, storage layout, native lowering and ABI remain unqualified. [H-DEFER-MEMBER-TAKE-20261118](../CHANGELOG.md#h-defer-member-take-20261118)
 - The visitor mutation rule applies to indirect calls. Acceptance checks owner identity after compaction. The wider visitor contract remains pending. [Engineering review](../CHANGELOG.md#k-collection-visitor-proof-20261118)
+
+## Workloads for the collection design
+
+Design the collection interfaces and their builtin or library providers together. Start each focused design PR with a consumer, a call it needs to make, and an observable result that distinguishes two plausible contracts. The table is a work plan. Several of its consumers already appear in the project; the operations proposed for them still need design.
+
+| Interface or collection | Consumer and distinguishing observation |
+| --- | --- |
+| Ordered occurrences, growable sequence, list | The fulfillment catalog puts foldout F between plates A and B and can include F twice. The packing list must preserve both positions. For an editorial correction, move just the second occurrence. Determine whether editing needs a stable occurrence reference or whether a position and revision suffice before adding a list-specific operation. A growable provider must preserve the published prefix on failed growth. [Catalog workload](../docs/BuildingADatabaseServiceInCoD.md#1-publish-the-catalog-that-both-readers-need) |
+| Set, keyed map, optional lookup | For that edition the distinct-sheet report lists F once, and a packing tally maps F to two copies. Looking up an absent sheet must be distinguishable from a stored count of zero. Releasing the input containing the spelling must leave an inserted map key intact. Use the case to separate membership, enumeration order and key/value access. [Catalog workload](../docs/BuildingADatabaseServiceInCoD.md#1-publish-the-catalog-that-both-readers-need) · [Map keys](#interned-map-keys-and-iteration) |
+| FIFO queue, LIFO stack, deque | A packing station accepts ready orders A then B and takes A first. The booter's declaration walk pushes discovered definitions and pops the most recent first. Check which end each caller needs and retain an already popped item across the next push. These can be different interfaces backed by one deque. [Actual declaration walk](../applications/cod-booter/src/DeclarationDemand.cod) · [Detached pop](#container-pointer-results) |
+| Indexed storage, one-dimensional builtin array | Keep catalog availability counts in a named array indexed by sheet row. Reading the last row succeeds. An edition row with the same underlying integer is the wrong domain. A checked out-of-range write leaves the old counts intact. Work out writable access and bounds separately from growth. [Typed subscript requirements](ScalarUnitsAndIndexTypes.md#the-requirement) |
+| Readable `series`, slice/view | Two figures consume the same three logical samples, once through a contiguous column and once through a strided row view. Selecting the first visible point in the filtered figure must identify original row B, value 21, in both. This exercises logical order, index translation and the live owner without requiring contiguous data from every provider. [Linked figures](BUIAndBokehPortability.md#a-julia-view-used-by-two-figures) |
+| Traversal and fold, call-scoped variadic packs | A packing report totals a sequence of sheet occurrences, counts both foldouts and returns its seed for an empty edition. A report writer forwarding zero or several selected column names must preserve argument order and the receiving modes. Decide which read operations a pack can share under its call lifetime. [Fold](#fold-and-array-access) · [Pack forwarding](SymbolicDynamicScope.md#runtime-array-expansion-and-one-variadic-parameter) |
+| Visiting, taking and draining independently owned members | On a failed fulfillment run, inspect a batch of three cleanup failures, take the middle exception for a separate report and stop. The first and third stay in order. Releasing the batch releases those two owners, while the reporter keeps the removed one. This exercises the dedicated builtin `UnhandledDeferError.exceptions` and the difference between observing and taking responsibility. [Owning collection](#first-owning-instance) |
+
+For each interface, write the smallest signatures that serve its consumer and identify which concrete collections supply them. Specify element and index domains, mutation and observation, order, owner and access of a returned item, and what survives failure or early exit where those affect the example. Keep explicit the distinction between a language builtin, a bundled CoD collection and an application or other library provider. Use element-mode specialization or a structural owner requirement where two callers actually need different behavior. For example, an ordinary fixed-size read-only column has no reason to require a reuse manager.
+
+After the family-head PR merges, develop these workloads in focused design PRs. Start with the shared fulfillment catalog so that the sequence, set and map answer different questions about the very same records. Carry their decisions into the observation/removal and logical-series cases. Record each remaining interface or builtin and its outstanding consumer or operation here as the design progresses.
 
 ## Bootstrap linked deque
 

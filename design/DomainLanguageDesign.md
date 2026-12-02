@@ -1,12 +1,14 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 248
+Discussion revision: 249
 
 Recorded: 2026-12-01
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+R249 applies the r248 field and member rules to a nullable measurement column. P-811–P-813 are **continued**. The [collection work plan](CollectionsAndBuiltinContainers.md#workloads-for-the-collection-design) owns the broader design. [User direction](../CHANGELOG.md#h-collection-design-direction-20261201)
 
 R248 specifies [disjoint element-mode specializations](#type-family-specializations) and the [closed set of admitted element modes](#element-modes-and-placement-in-a-family-head). P-811/P-812 continue for member identity and placement. P-813 covers field selection and shared operations. [User decision](../CHANGELOG.md#h-family-specializations-20261201)
 
@@ -515,35 +517,19 @@ For a value element, inserting a finite-bits point from another owner transfers 
 
 A *type family specialization* describes the members selected by a narrower argument pattern. The defining module may use narrower `data` heads to give disjoint groups their own stored fields, constructors and methods. An abstract `type` family retains its interface role. Use *member type* for a particular type and *type application* for an expression such as `vector[E]` in a generic method. [Shared vocabulary](../docs/CoDGlossary.md#types-and-families)
 
-Consider a different library that deliberately admits all three modes. Its backing types below denote contiguous cells and a page directory respectively.
+A measurement table has a logical row for each sample time. One column must have a reading at every row. Another may start with all readings missing and accept late arrivals. A library can express both contracts in the same family. In this illustration `ReadingCells` stores contiguous entries and `ReadingPages` represents a page directory.
 
 ```cod
-data vector[(val | ref | ptr) E, owner O:VectorStore] {
-    size:UInt64,
-}
-
-data vector[(val | ref) E] {
-    ptr cells:VectorCells[E],
-}
-
-data vector[ptr E] {
-    ptr pages:VectorPages[E],
-}
+data ReadingColumn[(val | ref | ptr) E] { size:UInt64, }
+data ReadingColumn[(val | ref) E] { ptr cells:ReadingCells[E], }
+data ReadingColumn[ptr E] { ptr pages:ReadingPages[E], }
 ```
 
-The full head supplies the common fields and placement requirement once. The matching specialization adds its fields. Every member has `size`, so the family can define `len()` once. A `vector[ref Point]` has `cells` and stores selected targets in its owner. A `vector[ptr Point]` has `pages`; its length constructor can establish three logical null slots and allocate a page on the first non-null write. Its `clear_at(i)` can clear a slot while preserving length. Each constructor initializes the fields of the selected member.
+All three members can share `len()`. The nullable member's length constructor can establish three missing readings and populate the middle one on arrival, even if its measured value is zero. The observation is then missing, present zero, missing, with length three. A constructor for three required references would need live targets. Each constructor initializes its member's fields. The library can choose another representation in its own design. A caller depends on the published field and operation contracts.
 
-Check specialization heads for overlap at declaration. For example, `(val | ref) E` and `(ref | ptr) E` both claim `vector[ref Point]` and reject together. The full head contributes common declarations to every member and takes no part in that overlap check. The defining family determines each member's stored fields. Importing the same family through an adapter preserves them. Any future property that selects fields must have a stable answer for that member across callers.
+Check narrower heads for overlap at declaration. For example, `(val | ref) E` and `(ref | ptr) E` both claim `ReadingColumn[ref Reading]` and reject together. The full head contributes common declarations to every member. The defining family determines the stored fields across imports and aliases. Any future property that selects fields must have a stable answer for the member across callers.
 
-Member selection determines the available constructors and methods. Ordinary call overload resolution then uses the written arguments in the selected view. For example, the first two calls below can use one generic empty constructor. Only the nullable specialization in this library defines the length-only constructor.
-
-```cod
-ref a = make vector[val Point]() in r
-ref b = make vector[ref Point]() in r
-ref c = make vector[ptr Point](3) in r
-```
-
-Here `make vector[ref Point](3) in r` fails at constructor lookup for a valid member type. In the preceding two-mode library, even naming `vector[ptr Point]` fails at type formation. These are separate diagnostics.
+Member selection determines the available constructors and methods. Ordinary call overload resolution then uses the written arguments in the selected view. If only the nullable group declares a length-only constructor, `make ReadingColumn[ref Reading](3)` fails at constructor lookup for a valid member. In the earlier two-mode container, even naming `vector[ptr Point]` fails at type formation. [Collection design workloads](CollectionsAndBuiltinContainers.md#workloads-for-the-collection-design)
 
 #### Typed enums
 
