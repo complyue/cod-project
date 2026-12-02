@@ -3,7 +3,7 @@ using "./../syntax/ParserStorage.cod" { AstRow, region_holder_access, RegionHold
 using "./../syntax/ParserStorage.cod" AssignmentSyntax { AugmentedPlaceTransfer };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ExprPayload {
-    DiscardedExpression, CheckedTypeAssertion, TypeMembership, PredicateAssertion, RaisePending, RaiseValue, NamedThrow, BindSymbolEffect,
+    DiscardedExpression, CheckedTypeAssertion, RefReadinessAssertion, TypeMembership, PredicateAssertion, RaisePending, RaiseValue, NamedThrow, BindSymbolEffect,
         CaseFallthrough, CaseFailure
 };
 using "./../syntax/ParserStorage.cod" ExprPayload {
@@ -913,6 +913,11 @@ func direct_operand(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at
                 };
                 (CheckedTypeAssertion { val operand <- operand, }) -> {
                     if (!runtime_assertion || !published_syntax_id(nodes, revision, at, operand)) return false;
+                    child <- operand.index;
+                    true
+                };
+                RefReadinessAssertion { val operand <-, } -> {
+                    if (!published_syntax_id(nodes, revision, at, operand)) return false;
                     child <- operand.index;
                     true
                 };

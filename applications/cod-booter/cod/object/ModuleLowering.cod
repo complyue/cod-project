@@ -13,6 +13,7 @@ using "./AggregateObjectPlan.cod" {
 };
 using "./../semantics/OperandChecking.cod" { unsigned_conversion_extent, scalar_representation, unresolved_integer };
 using "./../semantics/OperandChecking.cod" IntegerConversion { NoIntegerCheck };
+using "./../semantics/OperandChecking.cod" PayloadReadiness { RawElementPlace };
 using "./../semantics/OperandChecking.cod" MembershipPlan { KnownNonmember, KnownMember, PresentMember, ConstructorMember };
 using "./../semantics/OperandChecking.cod" { generic_member_loan, source_sum_target, independent_sum_bits, source_array_loan, source_product_loan, independent_product_bits, received_product, received_sum };
 using "./../semantics/OperandChecking.cod" OwnerRequirement { ManagedAllocator, LexicalAllocator };
@@ -32,7 +33,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     OwningHandleBinding, BorrowedHandleBinding,
     RecordDefinition, GenericRecordDefinition, SumDefinition, ArrayDefinition, GenericArrayDefinition,
     RegionDefinition, Publication, ProcedureSymbol, TextLiteral, NullLiteral,
-    BlockSyntax, ScopeSyntax, DiscardedExpression, CheckedTypeAssertion, TypeMembership, PredicateAssertion, ProtectedBlock, CaseExpression,
+    BlockSyntax, ScopeSyntax, DiscardedExpression, CheckedTypeAssertion, RefReadinessAssertion, TypeMembership, PredicateAssertion, ProtectedBlock, CaseExpression,
     ReturningCondition,
     BreakValue, BreakVoid, ContinueValue, ContinueVoid, CaseFallthrough, CaseFailure, RaiseValue, RaisePending, NamedThrow,
 };
@@ -3134,20 +3135,23 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
         owner C, owner P, owner R} {
     lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, length);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
-    if (layout == no_node()) {
-        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, fill)
-    } else {
-        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, fill)
-    };
-    if (!state.live || plan.diagnostic != 0:UInt8) return;
-    val fill_value <- slot(fill);
-    if (layout != no_node() && aggregate_copy_needs_snapshot(facts[fill].kind)) {
-        fill_value <- new_slot(plan);
-        emit(code, plan, allocate_words(), fill_value, words);
-        if (facts[fill].c_record_storage) {
-            copy_c_record(code, plan, state, fill_value, slot(fill), c_layout, false, true)
+    val fill_value <- no_node();
+    if (fill != no_node()) {
+        if (layout == no_node()) {
+            lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, fill)
         } else {
-            copy_active_bits(code, plan, state, fill_value, slot(fill), layout)
+            lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, fill)
+        };
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        fill_value <- slot(fill);
+        if (layout != no_node() && aggregate_copy_needs_snapshot(facts[fill].kind)) {
+            fill_value <- new_slot(plan);
+            emit(code, plan, allocate_words(), fill_value, words);
+            if (facts[fill].c_record_storage) {
+                copy_c_record(code, plan, state, fill_value, slot(fill), c_layout, false, true)
+            } else {
+                copy_active_bits(code, plan, state, fill_value, slot(fill), layout)
+            }
         }
     };
 
@@ -3205,6 +3209,11 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
         position(code, plan, state, ready)
     };
 
+    if (fill == no_node()) {
+        emit(code, plan, store_target(), descriptor_word(code, plan, slot(at), 1:UInt64), header);
+        emit(code, plan, store_target(), slot(at), slot(length));
+        return
+    };
     val data <- new_slot(plan);
     val cursor <- new_slot(plan);
     val condition <- new_slot(plan);
@@ -3853,7 +3862,8 @@ func lower_group(nodes:const ExprNodes in N, names:const NameBindings in B, link
         emit(code, plan, word_constant(), slot(at), facts[at].value_bits);
         return
     };
-    if (facts[at].kind == null_literal() || facts[at].kind == source_sum_target() || facts[at].kind == independent_sum_bits() ||
+    if (facts[at].payload_readiness == RawElementPlace ||
+        facts[at].kind == null_literal() || facts[at].kind == source_sum_target() || facts[at].kind == independent_sum_bits() ||
         facts[at].kind == source_product_loan() || facts[at].kind == independent_product_bits() ||
         facts[at].kind == generic_member_loan() || facts[at].kind == source_array_loan() || facts[at].kind == source_handle_loan()) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, inside);
@@ -4594,6 +4604,15 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                     };
                     lower_assertion(nodes, names, links, interfaces, facts, sites, code, plan, state, at, operand.index, colon);
                     return;
+                };
+                RefReadinessAssertion { val operand <-, } -> {
+                    if (!published_syntax_id(nodes, state.syntax_revision, at, operand)) {
+                        plan.diagnostic <- invalid_native_module();
+                        return
+                    };
+                    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, operand.index);
+                    if (state.live) { emit(code, plan, copy_word(), slot(at), slot(operand.index)) };
+                    return
                 };
                 (TypeMembership { val operand <-, }) -> {
                     if (!published_syntax_id(nodes, state.syntax_revision, at, operand)) {

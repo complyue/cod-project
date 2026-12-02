@@ -3499,7 +3499,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
                     element.kind <- if (sum) { sum_type() } else { record_type() };
                     element.defining_module <- module;
                     element.identity <- identity;
-                    if (aggregate_initializer_syntax(nodes, names, fill, at, revision, construction) &&
+                    if (fill != no_node() && aggregate_initializer_syntax(nodes, names, fill, at, revision, construction) &&
                         !prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
                         fill, at, element, used, revision, report)) return false;
                     if (first == no_node()) { (first <- at):void }

@@ -124,6 +124,7 @@ export data ExprPayload =
     | FieldSelection { target:NodeId, field:NodeId, dot_at:UInt64, }
     | IndexSelection { target:NodeId, index:NodeId, opening:UInt64, }
     | CheckedTypeAssertion { operand:NodeId, annotation:NodeId, colon:UInt64, }
+    | RefReadinessAssertion { operand:NodeId, annotation:NodeId, readonly:bool, }
     | DiscardedExpression { operand:NodeId, colon:UInt64, }
     | TextLiteral { interior_zero:bool, }
     | PrecedingAddition { operator_at:UInt64, }
@@ -2936,6 +2937,27 @@ export func inspect_type_assertion(nodes:const ExprNodes in N, revision:UInt64, 
             }
         };
     };
+}
+
+export data ReadinessAssertionSites { operand:UInt64, annotation:UInt64, readonly:bool, }
+
+export func inspect_ref_readiness_assertion(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:ReadinessAssertionSites in R) -> bool where {const owner N, owner R} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            RefReadinessAssertion { val operand <-, val annotation <-, val readonly <-, } -> {
+                if (!published_syntax_id(nodes, revision, at, operand) ||
+                    !published_syntax_id(nodes, revision, at, annotation)) return false;
+                sites.operand <- operand.index;
+                sites.annotation <- annotation.index;
+                sites.readonly <- readonly;
+                true
+            };
+            _ -> false
+        };
+        _ -> false
+    }
 }
 
 export enum OwnerConstraintSyntax:UInt8 { NotOwnerConstraint, ReadonlyOwnerConstraint, WritableOwnerConstraint, }

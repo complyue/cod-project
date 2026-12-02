@@ -245,7 +245,7 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
                 }
             };
             ConstructArray { val fill <-, val layout <-, } -> {
-                if (layout != no_node()) {
+                if (fill != no_node() && layout != no_node()) {
                     copy <- copy_command_count(plans, layout);
                     commands <- add_commands(commands, copy);
                     if (aggregate_copy_needs_snapshot(facts[fill].kind)) {
