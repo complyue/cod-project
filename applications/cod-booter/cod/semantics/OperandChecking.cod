@@ -2060,7 +2060,7 @@ func check_augmented_transfer(nodes:const ExprNodes in N, facts:OperandFacts in 
     return 0:UInt8
 }
 
-func ordinary_argument_value(nodes:const ExprNodes in N, used:UInt64, revision:UInt64, argument:UInt64) -> UInt64
+export func ordinary_argument_value(nodes:const ExprNodes in N, used:UInt64, revision:UInt64, argument:UInt64) -> UInt64
     where {const owner N} {
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
     if (inspect_sequence_entry(nodes, revision, used, argument, entry) != ArgumentSequence) return no_node();

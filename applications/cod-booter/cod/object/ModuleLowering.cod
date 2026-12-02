@@ -796,6 +796,7 @@ func register_repeated_action(links:const NameWork in L, code:NativeCommands in 
     guard_word(code, plan, state, record, true, out_of_memory_identity(), source_at);
     val argument <- first;
     for (offset in defer_header_words() .. words) {
+        # The prepared word already holds either value bits or the selected borrow.
         emit(code, plan, store_target(), descriptor_word(code, plan, record, offset), slot(argument));
         (argument <- links[argument].next):void
     };

@@ -48,7 +48,7 @@ using "./../syntax/ParserStorage.cod" {
     inspect_protected, ProtectedSites, inspect_guard_clause, GuardClauseSites, inspect_handler, HandlerSites,
     first_sequence_entry, inspect_sequence_entry, SequenceEntry, inspect_case, inspect_case_arm, CaseSites, CaseArmSites,
     inspect_callable, CallableSites, inspect_scoped_procedure, ScopedProcedureSites,
-    find_signature_clause, module_tail, block_tail, is_scope_block, is_lexical_callable_definition,
+    find_signature_clause, inspect_signature, SignatureSites, module_tail, block_tail, is_scope_block, is_lexical_callable_definition,
     inspect_conditional, ConditionalSites, inspect_defer, DeferSites, inspect_binary, BinarySites,
     IndexSites, inspect_index_selection,
     inspect_local_binding, LocalBindingSites, inspect_invocation, DirectCallSites, inspect_field_selection, FieldSelectionSites,
@@ -61,7 +61,7 @@ using "./../syntax/ParserStorage.cod" SequenceSyntax {
 using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CEntry, InvalidCallable };
 using "./../syntax/ParserStorage.cod" native_installation_input;
 using "./../syntax/ParserStorage.cod" { HereSites, HereSyntax { HereReady }, inspect_here_invocation, inspect_here_actual };
-using "./../syntax/ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause, ValueResultClause };
+using "./../syntax/ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause, ValueResultClause, OwnerSignatureClause };
 using "./../syntax/ParserStorage.cod" {
     RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction
 };
@@ -77,13 +77,14 @@ using "./../syntax/ParserStorage.cod" GroupSyntax { ParenthesizedExpression };
 using "./../syntax/ParserStorage.cod" LiteralRange { EmptyLiteralRange, NonemptyLiteralRange, DynamicRange };
 using "./../syntax/ParserInput.cod" ParseResult;
 using "./NameResolution.cod" {
-    NameBindings, NameWork, enclosing_callable, exception_binding, procedure_symbol_binding,
+    NameBindings, NameWork, enclosing_callable, exception_binding, procedure_symbol_binding, formal_binding, local_binding,
 };
 using "./OperandChecking.cod" IntegerConversion { NoIntegerCheck, InexactInteger };
+using "./OperandChecking.cod" GenericOperand { NoGenericOperand };
 using "./OperandChecking.cod" {
     OperandFacts, ScopedTextOutcomes, source_handle_loan, nullable_ptr, borrowed_ref, never_result, void_result, scalar_u64, scalar_u8, declared_scalar, has_value_tail, allocated_source_array,
     unreachable_case_item, misses_case_arm, has_terminal_defer_before, present_target, absent_target, selected_target_presence,
-    owned_region_value, scalar_kind, independent_value,
+    owned_region_value, scalar_kind, independent_value, ordinary_argument_value,
 };
 using "./../graph/ModuleExports.cod" {
     exception_root_identity, null_pointer_identity, missing_return_identity, unexpected_case_identity, unhandled_defer_identity,
@@ -1022,9 +1023,50 @@ func record_registration(sites:CompletionSites in X, scope:UInt64, at:UInt64) ->
     return;
 }
 
-func ready_repeated_defer(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
-    invocation:UInt64, used:UInt64, revision:UInt64) -> bool
-    where {const owner N, const owner L, const owner F} {
+func owner_covers_repeated_drain(nodes:const ExprNodes in N, scope:UInt64, owner_site:UInt64,
+    used:UInt64, revision:UInt64) -> bool where {const owner N} {
+    if (owner_site == scope) return true;
+    if (owner_site >= used) return false;
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    if (inspect_callable(nodes, revision, used, scope, callable) == InvalidCallable) return false;
+    ref clause = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
+    };
+    val at <- callable.signature;
+    val shape <- inspect_signature(nodes, revision, used, at, clause);
+    for (unused in 0:UInt64 .. used) {
+        if (at >= used || at < owner_site) return false;
+        if (at == owner_site) return shape == OwnerSignatureClause;
+        if (clause.previous >= at) return false;
+        at <- clause.previous;
+        (shape <- inspect_signature(nodes, revision, used, at, clause)):void
+    };
+    return false
+}
+
+func stable_repeated_borrow(nodes:const ExprNodes in N, names:const NameBindings in B, facts:const OperandFacts in F,
+    argument:UInt64, scope:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner F} {
+    val actual <- ordinary_argument_value(nodes, used, revision, argument);
+    if (actual >= used || facts[actual].byte_place || facts[actual].reservation != no_node() ||
+        facts[argument].generic_operand != NoGenericOperand) return false;
+    val target <- ungrouped(nodes, revision, used, actual);
+    if (name_syntax(nodes, used, target) != OrdinaryName) return false;
+    val binding <- names[target].kind;
+    if (binding != formal_binding()) {
+        if (binding != local_binding()) return false;
+        ref local = make LocalBindingSites {
+            binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
+        };
+        if (!inspect_local_binding(nodes, revision, used, names[target].declaration, local)) return false
+    };
+    # Ordinary scalar locals and formals use stable word places on this route.
+    return owner_covers_repeated_drain(nodes, scope, facts[argument].owner, used, revision)
+}
+
+func ready_repeated_defer(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    facts:const OperandFacts in F, invocation:UInt64, scope:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner L, const owner F} {
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     val definition <- facts[invocation].call_definition;
     if (definition >= used || links[invocation].imported_function != no_node() ||
@@ -1034,10 +1076,14 @@ func ready_repeated_defer(nodes:const ExprNodes in N, links:const NameWork in L,
     ref first = make UInt64 { no_node() };
     if (!first_sequence_entry(nodes, revision, used, call.arguments, ArgumentSequence, first)) return false;
     val argument <- first;
+    val reception <- 0:UInt8;
     for (unused in 0:UInt64 .. used) {
         if (argument == no_node()) return true;
-        if (!scalar_kind(facts[argument].kind) || facts[argument].reception != independent_value() ||
-            facts[argument].owner_chain != no_node()) return false;
+        if (!scalar_kind(facts[argument].kind) || facts[argument].owner_chain != no_node()) return false;
+        reception <- facts[argument].reception;
+        if (reception != independent_value() &&
+            ((reception != borrowed_ref() && reception != nullable_ptr()) ||
+             !stable_repeated_borrow(nodes, names, facts, argument, scope, used, revision))) return false;
         (argument <- links[argument].next):void
     };
     return false
@@ -1627,7 +1673,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             collecting_scope(nodes, names, facts, sites, at, at, used, revision)
         } else { (names[at].scope) };
         if (drain == no_node() || (repeated && defer_shape == DeferCall &&
-            !ready_repeated_defer(nodes, links, facts, deferred.invocation, used, revision)))
+            !ready_repeated_defer(nodes, names, links, facts, deferred.invocation, drain, used, revision)))
             return unproved_deferred_error();
         record_registration(sites, drain, at);
         if (handler) { (sites[drain].event <- publishes_deferred_failures()):void };
