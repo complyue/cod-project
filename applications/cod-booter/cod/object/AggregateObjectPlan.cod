@@ -581,20 +581,23 @@ func field_erasure_bytes(cases:const ConstructorCaseFacts in C,
     projection:UInt64, local_types:const ModuleInterfaces in T, local:UInt64, module:UInt64) -> UInt64
     where {const owner C, const owner T} {
     if (projection >= cases.size) return 0:UInt64;
-    return case cases[projection] of {
-        InlineProductField { val record <-, val ordinal <-, val type <- value_type, } -> {{
+    val header <- 0:UInt64;
+    val field <- 0:UInt64;
+    val words <- 0:UInt64;
+    case cases[projection] of {
+        InlineProductField { val record <-, val ordinal <-, val type <- value_type, } -> {
             if (record.defining_module != 0:UInt64 || type.defining_module != 0:UInt64 ||
                 type.kind != record_type()) return 0:UInt64;
-            val header <- (find_interface(local_types, local, module, record.identity)):UInt64;
+            header <- (find_interface(local_types, local, module, record.identity)):UInt64;
             if (header >= local || local_types[header:InterfaceRow].interface_kind != record_type() ||
                 ordinal >= local_types[header:InterfaceRow].entry_count || ordinal >= local - header - 1:UInt64)
                 return 0:UInt64;
-            val field <- header + 1:UInt64 + ordinal;
-            val words <- local_types[field:InterfaceRow].object_words;
+            field <- header + 1:UInt64 + ordinal;
+            words <- local_types[field:InterfaceRow].object_words;
             if (words == 0:UInt64 || words > 1152921504606846975:UInt64) return 0:UInt64;
             return words * 8:UInt64
-        }};
-        _ -> 0:UInt64
+        };
+        _ -> { return 0:UInt64 }
     }
 }
 
