@@ -446,9 +446,7 @@ class LLVMEmission {
   llvm::Value *sum_field_target(const Expression &subject, const CheckedSchema::Field &field,
                                 llvm::Value *slot, bool regional) {
     if (!regional) return b_.CreateLoad(b_.getPtrTy(), slot);
-    auto *owner = selected_owner(subject);
-    auto *offset = b_.CreateLoad(b_.getInt64Ty(), slot);
-    return regional_target(owner, offset, regional_field_target_layout(field.type));
+    return load_regional_field(selected_owner(subject), slot, field);
   }
   llvm::Value *sum_tag_matches(llvm::Value *storage, SumConstructor constructor) {
     const auto &layout = sum_layout(constructor.sum);
@@ -1601,7 +1599,7 @@ class LLVMEmission {
         return;
       }
       if (const auto schema = program_->exception_types.at(category).schema)
-        emit_product_fields(expr, *schema, layout, payload, region);
+        emit_product_fields(expr, *schema, layout, payload, region, false);
     }, capacity, cause);
   }
   void emit_rethrow(const Expression &expr, const CheckedOperation &fact) {
@@ -3698,6 +3696,13 @@ class LLVMEmission {
                                b_.CreatePtrToInt(base, b_.getInt64Ty()));
     return b_.CreateSelect(b_.CreateIsNull(address), integer(UINT64_MAX), offset);
   }
+  llvm::Value *regional_field_word(llvm::Value *owner, llvm::Value *slot, llvm::Value *target,
+                                   bool nullable) {
+    if (!nullable) return regional_locator(owner, target);
+    auto *displacement = b_.CreateSub(b_.CreatePtrToInt(target, b_.getInt64Ty()),
+                                     b_.CreatePtrToInt(slot, b_.getInt64Ty()));
+    return b_.CreateSelect(b_.CreateIsNull(target), integer(0), displacement);
+  }
   llvm::Type *regional_field_target_layout(const Type &type) {
     if (text_type(type)) return b_.getInt64Ty();
     if (type.kind == Type::product) return regional_product_layout(type.identity);
@@ -3705,11 +3710,14 @@ class LLVMEmission {
     if (type.kind == Type::sum) return sum_layout(type.identity, true).storage;
     return inline_layout(type);
   }
-  llvm::Value *regional_target(llvm::Value *owner, llvm::Value *offset, llvm::Type *layout) {
+  llvm::Value *regional_target(llvm::Value *owner, llvm::Value *offset, llvm::Type *layout,
+                               llvm::Value *relative_to = nullptr) {
     auto *entry = b_.GetInsertBlock();
     auto *present = block("region.field.present"), *join = block("region.field.target");
-    b_.CreateCondBr(b_.CreateICmpNE(offset, integer(UINT64_MAX)), present, join);
+    const auto empty = relative_to ? std::uint64_t{0} : UINT64_MAX;
+    b_.CreateCondBr(b_.CreateICmpNE(offset, integer(empty)), present, join);
     b_.SetInsertPoint(present);
+    if (relative_to) offset = b_.CreateAdd(regional_locator(owner, relative_to), offset);
     const auto bytes = module_.getDataLayout().getTypeAllocSize(layout).getFixedValue();
     auto *address = region_address(owner, offset, integer(bytes));
     b_.CreateBr(join);
@@ -3718,6 +3726,11 @@ class LLVMEmission {
     target->addIncoming(null_pointer(), entry);
     target->addIncoming(address, present);
     return target;
+  }
+  llvm::Value *load_regional_field(llvm::Value *owner, llvm::Value *slot, const CheckedSchema::Field &field) {
+    auto *word = b_.CreateLoad(b_.getInt64Ty(), slot);
+    return regional_target(owner, word, regional_field_target_layout(field.type),
+                           field.storage == PlaceKind::pointer ? slot : nullptr);
   }
   llvm::Value *reserve_regional_row(llvm::Value *owner, llvm::Type *layout, const Location &at) {
     const auto &target = module_.getDataLayout();
@@ -4188,7 +4201,7 @@ class LLVMEmission {
     auto *member = b_.CreateStructGEP(layout, base, *fact.product_field);
     const auto &field = program_->schemas.at(schema).fields.at(*fact.product_field);
     if (projection != Projection::slot && field.stores_target())
-      member = regional_target(owner, b_.CreateLoad(b_.getInt64Ty(), member), regional_field_target_layout(field.type));
+      member = load_regional_field(owner, member, field);
     return {member, owner};
   }
   SelectedPlace prepare_reference(const Expression &source) {
@@ -4424,13 +4437,18 @@ class LLVMEmission {
   struct AssignmentDestination {
     llvm::Value *slot = nullptr;
     llvm::Value *regional_owner = nullptr;
+    bool regional_nullable_field = false;
   };
   AssignmentDestination prepare_assignment_destination(const Expression &expr) {
     auto *prepared = prepare_argument(expr, 0);
     if (!reachable()) return {};
     const auto &fact = checked_.at(&expr);
     auto *owner = expr.kind == Expression::Kind::rebind && fact.regional_storage ? selected_owner(expr) : nullptr;
-    return {view_address(prepared), owner};
+    if (!owner) return {view_address(prepared), nullptr};
+    const auto &destination = checked_.at(&ungrouped_expression(fact.argument(expr, 0)));
+    const bool nullable_field = destination.product_field &&
+        destination.operand_type.kind != Type::exception && fact.nullable_view;
+    return {view_address(prepared), owner, nullable_field};
   }
   llvm::Value *prepare_assignment_source(const Expression &expr) {
     const auto &assignment = checked_.at(&expr);
@@ -4452,7 +4470,8 @@ class LLVMEmission {
     if (checked_.at(&expr).operand_type.kind == Type::raw_extent)
       return store_extent(destination, prepared.regional_owner, target);
     if (prepared.regional_owner)
-      b_.CreateStore(regional_locator(prepared.regional_owner, target), destination);
+      b_.CreateStore(regional_field_word(prepared.regional_owner, destination, target,
+                                       prepared.regional_nullable_field), destination);
     else b_.CreateStore(target, destination);
     return target;
   }
@@ -4979,8 +4998,13 @@ class LLVMEmission {
     propagate(native_call(expr, methods_.at(method), method, std::move(arguments)));
     for (size_t i = 0; i < slots.size(); ++i) {
       auto *target = load(slots[i]);
-      auto *value = region ? regional_locator(region, target) : target;
-      b_.CreateStore(value, b_.CreateStructGEP(layout, destination, i));
+      if (region && fields[i].storage == PlaceKind::pointer) {
+        auto *field = b_.CreateStructGEP(layout, destination, i);
+        b_.CreateStore(regional_field_word(region, field, target, true), field);
+      } else {
+        auto *value = region ? regional_locator(region, target) : target;
+        b_.CreateStore(value, b_.CreateStructGEP(layout, destination, i));
+      }
     }
   }
 
@@ -5533,10 +5557,7 @@ class LLVMEmission {
           if (fact.regional_storage) {
             auto *owner = selected_owner(expr);
             if (description.type.kind == Type::raw_extent) field = load_stored_extent(slot, owner);
-            else {
-              auto *offset = b_.CreateLoad(b_.getInt64Ty(), slot);
-              field = regional_target(owner, offset, regional_field_target_layout(description.type));
-            }
+            else field = load_regional_field(owner, slot, description);
           } else field = b_.CreateLoad(b_.getPtrTy(), slot);
         }
         if (!read) return field;
@@ -5608,7 +5629,8 @@ class LLVMEmission {
             if (member.stores_target()) {
               auto *target = emit_expression(input, Projection::target);
               if (!reachable()) return nullptr;
-              b_.CreateStore(owner ? regional_locator(owner, target) : target, field);
+              auto *value = owner ? regional_field_word(owner, field, target, member.storage == PlaceKind::pointer) : target;
+              b_.CreateStore(value, field);
               continue;
             }
             const bool aggregate = inline_aggregate_type(type);
@@ -5751,7 +5773,7 @@ class LLVMEmission {
   }
 
   void emit_product_fields(const Expression &expr, size_t schema_id, llvm::StructType *layout,
-                           llvm::Value *address, llvm::Value *regional_owner) {
+                           llvm::Value *address, llvm::Value *regional_owner, bool slot_relative_nullable = true) {
     const auto &schema = program_->schemas.at(schema_id);
     for (const auto &initializer : expr.initializer_items()) {
       const auto &input = *initializer->children.back();
@@ -5767,18 +5789,19 @@ class LLVMEmission {
           store_extent(slot, regional_owner, descriptor);
           continue;
         }
+        const bool nullable = slot_relative_nullable && member.storage == PlaceKind::pointer;
         if (write.initialize_nested_product) {
           auto *target = reserve_regional_row(regional_owner, regional_product_layout(member.type.identity), input.at);
           emit_product_initializers(input, target, regional_owner);
           if (!reachable()) return;
-          b_.CreateStore(regional_locator(regional_owner, target), slot);
+          b_.CreateStore(regional_field_word(regional_owner, slot, target, nullable), slot);
           continue;
         }
         llvm::Value *offset;
         if (write.initialize_nested_array) {
           auto *target = emit_array_construction(input, false, regional_owner);
           if (!reachable()) return;
-          offset = regional_locator(regional_owner, target);
+          offset = regional_field_word(regional_owner, slot, target, nullable);
         } else if (write.allocates_scalar_field) {
           auto *scalar = native_type(member.type);
           const auto &data = module_.getDataLayout();
@@ -5788,10 +5811,11 @@ class LLVMEmission {
           if (!reachable()) return;
           auto *target = region_address(regional_owner, offset, bytes);
           assign_place(target, convert_result(*initializer, input, value), *initializer, &CheckedOperation::operand_type);
+          if (nullable) offset = regional_field_word(regional_owner, slot, target, true);
         } else {
           auto *target = emit_expression(input, Projection::target);
           if (!reachable()) return;
-          offset = regional_locator(regional_owner, target);
+          offset = regional_field_word(regional_owner, slot, target, nullable);
         }
         b_.CreateStore(offset, slot);
       } else if (member.direct_text_place()) {
