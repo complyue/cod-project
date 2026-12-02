@@ -45,7 +45,7 @@ using "./ParserStorage.cod" ExprPayload {
     CheckedTypeAssertion, TypeMembership, DiscardedExpression,
     TextLiteral, ArithmeticExpression, ComparisonExpression, ReferenceIdentity, Concatenation, BindSymbolEffect, InstallSymbolEffect,
     BooleanCasePattern, NullCasePattern, MemberCasePattern, ReferenceCasePattern, ConstructorCasePattern, CaseValueReceiver,
-    CaseArm, CaseExpression, CaseFailure, CaseFallthrough,
+    CaseArm, CaseExpression, CaseFailure, CaseFallthrough, MisplacedCaseItem, DeclaredPlaceAlias,
 };
 using "./ParserStorage.cod" { LocalMode, ReturningMode, ArithmeticOperation, ComparisonRelation, BinaryOperands, SourceSpan };
 using "./ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal };
@@ -65,7 +65,7 @@ using "./Lexer.cod" {
     catch_word, finally_word, try_word, const_word, behave_word, throw_word, symbol_name, in_word,
     ptr_word, val_word, null_word, return_word, void_word, if_word, returning_word, for_word, continue_word,
     break_word, else_word, true_word, false_word, c_linkage, not_word, case_word, of_word, fallthrough_word, effect_word,
-    quoted_text, multiline_text, punctuation, init_word, assert_word, is_word, default_word,
+    quoted_text, multiline_text, punctuation, init_word, assert_word, is_word, default_word, var_word,
 };
 using "./ParserStorage.cod" SyntaxRole {
     InitializerRole, BlockItemRole, ExpressionRole, ReferenceGroupEntryRole, ArgumentOperandRole,
@@ -73,7 +73,7 @@ using "./ParserStorage.cod" SyntaxRole {
 };
 using "./../SourceStorage.cod" { SourceBytes, Token };
 
-enum BlockItemMode:UInt8 { OrdinaryBlockItem, ConstructorInitializerItem, CaseBodyItem, DirectCaseArmItem, }
+enum BlockItemMode:UInt8 { OrdinaryBlockItem, ConstructorInitializerItem, MisplacedCaseBodyItem, DirectCaseArmItem, }
 
 data ParseControls { supplied_here:bool, case_control:bool }
 
@@ -247,6 +247,36 @@ func follows_braced_if(source:const SourceBytes in S, tokens:const Tokens in T,
     };
 }
 
+func parse_misplaced_case_body(source:const SourceBytes in S, tokens:const Tokens in T,
+    nodes:ExprNodes in A, result:ParseResult in R, past:UInt64) -> void
+    where {const owner S, const owner T, owner A, owner R} {
+    val at <- result.next;
+    if (at >= past || !var_word(source, tokens[at])) {
+        parse_next_expression(source, tokens, nodes, result, past);
+        return
+    };
+    result.next <- at + 1:UInt64;
+    if (result.next < past && reserved_lexical_binder(source, tokens[result.next])) {
+        result.diagnostic <- expected_name();
+        return
+    };
+    if (!parse_identifier(source, tokens, nodes, result, past, expected_name())) return;
+    val name <- result.root;
+    if (!punct_pair_at(source, tokens, result.next, past, MINUS, GREATER_THAN)) {
+        result.diagnostic <- expected_binding_operator();
+        return
+    };
+    result.next <- result.next + 1:UInt64;
+    parse_expression_at(source, tokens, nodes, result, past, 1:UInt8);
+    if (result.diagnostic != 0:UInt8) return;
+    val target <- result.root;
+    append_syntax_node(nodes, result, tokens[at].first, syntax_past(nodes, result.used, target),
+        make DeclaredPlaceAlias {
+            name <- make NodeId { revision <- result.revision; index <- name };
+            target <- make NodeId { revision <- result.revision; index <- target };
+        })
+}
+
 func parse_block_item(source:const SourceBytes in S, tokens:const Tokens in T,
                       nodes:ExprNodes in A, result:ParseResult in R,
                       past:UInt64, previous:UInt64, mode:BlockItemMode) -> bool
@@ -259,9 +289,10 @@ func parse_block_item(source:const SourceBytes in S, tokens:const Tokens in T,
     case mode of {
         OrdinaryBlockItem -> { parse_next_expression(source, tokens, nodes, result, past) };
         ConstructorInitializerItem -> { parse_constructor_initializer_item(source, tokens, nodes, result, past) };
-        CaseBodyItem -> { parse_next_expression(source, tokens, nodes, result, past) };
+        MisplacedCaseBodyItem -> { parse_misplaced_case_body(source, tokens, nodes, result, past) };
         DirectCaseArmItem -> { parse_case_arm(source, tokens, nodes, result, past) }
     };
+    val misplaced <- mode == (MisplacedCaseBodyItem:BlockItemMode) && result.diagnostic == 0:UInt8;
     if (result.diagnostic != 0:UInt8) {
         restore_controls(result, controls);
         if (!recover_syntax(source, tokens, nodes, result, start, past, BlockItemRole)) return false
@@ -288,6 +319,13 @@ func parse_block_item(source:const SourceBytes in S, tokens:const Tokens in T,
             end <- tokens[result.next].past;
             (result.next <- result.next + 1:UInt64):void
         }
+    };
+    if (misplaced) {
+        append_syntax_node(nodes, result, tokens[start].first, end,
+            make MisplacedCaseItem { expression <- make NodeId { revision <- result.revision; index <- expression }; });
+        if (result.diagnostic != 0:UInt8) return false;
+        result.reports <- result.reports + 1:UInt64;
+        (expression <- result.root):void
     };
     append_block_item(nodes, result, first, end, previous, expression);
     return result.diagnostic == 0:UInt8;
@@ -1118,17 +1156,49 @@ func parse_region_binding(source:const SourceBytes in S, tokens:const Tokens in 
     });
 }
 
+func case_arm_separator(source:const SourceBytes in S, tokens:const Tokens in T, at:UInt64, past:UInt64) -> bool
+    where {const owner S, const owner T} {
+    return punct_at(source, tokens, at, past) == PIPE ||
+        punct_pair_at(source, tokens, at, past, MINUS, GREATER_THAN)
+}
+
+func starts_case_ref_receiver(source:const SourceBytes in S, tokens:const Tokens in T, first:UInt64, past:UInt64) -> bool
+    where {const owner S, const owner T} {
+    return first + 1:UInt64 < past && ref_word(source, tokens[first]) && tokens[first + 1:UInt64].kind == identifier()
+}
+
+func starts_short_case_ref_arm(source:const SourceBytes in S, tokens:const Tokens in T, first:UInt64, past:UInt64) -> bool
+    where {const owner S, const owner T} {
+    if (!starts_case_ref_receiver(source, tokens, first, past)) return false;
+    val next <- first + 2:UInt64;
+    if (punct_at(source, tokens, next, past) != COLON) return case_arm_separator(source, tokens, next, past);
+    next <- next + 1:UInt64;
+    if (next < past && const_word(source, tokens[next])) { (next <- next + 1:UInt64):void };
+    if (next >= past || tokens[next].kind != identifier()) return false;
+    next <- next + 1:UInt64;
+    if (punct_at(source, tokens, next, past) == LEFT_BRACKET) {
+        val close <- closing_token(tokens, next, past);
+        if (close == no_node()) return false;
+        (next <- close + 1:UInt64):void
+    };
+    if (next < past && in_word(source, tokens[next])) {
+        next <- next + 1:UInt64;
+        if (next >= past || tokens[next].kind != identifier()) return false;
+        (next <- next + 1:UInt64):void
+    };
+    return case_arm_separator(source, tokens, next, past)
+}
+
 func starts_short_case_arm(source:const SourceBytes in S, tokens:const Tokens in T, first:UInt64, past:UInt64) -> bool
     where {const owner S, const owner T} {
     if (first >= past || tokens[first].kind != identifier()) return false;
     val next <- first + 1:UInt64;
-    if (punct_at(source, tokens, next, past) == PIPE ||
-        punct_pair_at(source, tokens, next, past, MINUS, GREATER_THAN)) return true;
+    if (case_arm_separator(source, tokens, next, past) ||
+        starts_short_case_ref_arm(source, tokens, first, past)) return true;
     if (punct_at(source, tokens, next, past) != LEFT_BRACE) return false;
     val close <- closing_token(tokens, next, past);
     if (close == no_node()) return false;
-    return punct_at(source, tokens, close + 1:UInt64, past) == PIPE ||
-        punct_pair_at(source, tokens, close + 1:UInt64, past, MINUS, GREATER_THAN)
+    return case_arm_separator(source, tokens, close + 1:UInt64, past)
 }
 
 # Grouped expressions and labelled arguments keep their usual grammar.
@@ -1302,9 +1372,9 @@ func parse_case_arm(source:const SourceBytes in S, tokens:const Tokens in T, nod
     val guard <- no_node();
     val at <- if (short) { head } else { head + 1:UInt64 };
     result.next <- at;
-    if (!short && at < past && ref_word(source, tokens[at]) && punct_at(source, tokens, at + 2:UInt64, past) == COLON) {
+    if (starts_case_ref_receiver(source, tokens, at, past)) {
         result.next <- at + 1:UInt64;
-        if (!parse_binding_name(source, tokens, nodes, result, past, true, true, false)) return;
+        if (!parse_binding_name(source, tokens, nodes, result, past, false, true, false)) return;
         val binding <- result.root;
         append_syntax_node(nodes, result, tokens[at].first, syntax_past(nodes, result.used, binding),
             make ReferenceCasePattern { binding <- make NodeId { revision <- result.revision; index <- binding }; });
@@ -1418,7 +1488,7 @@ func parse_case_items(source:const SourceBytes in S, tokens:const Tokens in T, n
     if (punct_at(source, tokens, open, past) != LEFT_BRACE) { result.diagnostic <- expected_block(); return; } else {};
     val last <- no_node();
     val close <- open;
-    val mode <- (CaseBodyItem:BlockItemMode);
+    val mode <- (MisplacedCaseBodyItem:BlockItemMode);
     result.next <- open + 1:UInt64;
     for (unused in result.next .. past + 1:UInt64) {
         close <- result.next;
@@ -1434,7 +1504,7 @@ func parse_case_items(source:const SourceBytes in S, tokens:const Tokens in T, n
         } else {};
         if (close >= past) { result.diagnostic <- expected_block_close(); return; } else {};
         mode <- if (starts_case_arm(source, tokens, close, past)) { (DirectCaseArmItem:BlockItemMode) }
-            else { (CaseBodyItem:BlockItemMode) };
+            else { (MisplacedCaseBodyItem:BlockItemMode) };
         if (!parse_block_item(source, tokens, nodes, result, past, last, mode)) return;
         last <- result.root;
     };

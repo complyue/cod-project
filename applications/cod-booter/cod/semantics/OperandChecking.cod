@@ -37,7 +37,7 @@ using "./../syntax/ParserStorage.cod" OwnerConstraintSyntax {
     NotOwnerConstraint, ReadonlyOwnerConstraint, WritableOwnerConstraint
 };
 using "./../syntax/ParserStorage.cod" FormalSyntax { OrdinaryFormal };
-using "./../syntax/ParserStorage.cod" BindingSyntax { TypedBinding, InvalidBindingSyntax };
+using "./../syntax/ParserStorage.cod" BindingSyntax { BareBinding, TypedBinding, InvalidBindingSyntax };
 using "./../syntax/ParserStorage.cod" FormalMode {
     ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal, PlaceFormal, InitializingPlaceFormal,
 };
@@ -7367,36 +7367,44 @@ func prepare_reference_case(nodes:const ExprNodes in N, names:const NameBindings
     ref receiver = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
     };
-    if (!inspect_reference_case(nodes, revision, used, pattern, binding) ||
-        inspect_binding(nodes, revision, used, binding, receiver) != TypedBinding) return invalid_operand_tree();
+    if (!inspect_reference_case(nodes, revision, used, pattern, binding)) return invalid_operand_tree();
+    val receiver_form <- inspect_binding(nodes, revision, used, binding, receiver);
+    val typed <- receiver_form == TypedBinding;
+    if (!typed && receiver_form != BareBinding) return invalid_operand_tree();
     val target <- receiver.target_type;
     val kind <- facts[subject].kind;
     val mode <- facts[subject].reception;
     val identity <- 0:UInt64;
     val module <- 0:UInt64;
     if (kind == source_sum_target() && mode == nullable_ptr()) {
-        identity <- type_identity(names, selected, target);
-        module <- type_module(names, selected, target, 0:UInt64);
-        if (identity == no_node()) return unsupported_case_pattern();
-        if (identity != facts[subject].identity || module != facts[subject].identity_module)
-            return impossible_case_type()
+        identity <- facts[subject].identity;
+        module <- facts[subject].identity_module;
+        if (typed) {
+            val required_identity <- type_identity(names, selected, target);
+            if (required_identity == no_node()) return unsupported_case_pattern();
+            if (identity != required_identity || module != type_module(names, selected, target, 0:UInt64))
+                return impossible_case_type()
+        }
     } else {
         if (!native_scalar(kind) || (mode != nullable_ptr() && mode != borrowed_ref() && mode != local_place()))
             return unsupported_case_pattern();
-        val required <- declared_scalar(names[target].kind);
-        if (required == 0:UInt8) return unsupported_case_pattern();
-        if (kind != required) return impossible_case_type()
+        if (typed) {
+            val required <- declared_scalar(names[target].kind);
+            if (required == 0:UInt8) return unsupported_case_pattern();
+            if (kind != required) return impossible_case_type()
+        }
     };
     if (facts[subject].reservation != no_node()) return unsupported_case_pattern();
     val owner_site <- facts[subject].owner;
     if (owner_site == no_node()) return unproved_owner();
     if (receiver.owner_name != no_node() && names[receiver.owner_name].declaration != owner_site)
         return owner_conflict(nodes, owner_site, names[receiver.owner_name].declaration);
-    if (facts[subject].target_readonly != 0:UInt8 && !receiver.readonly) return expected_writable_place();
+    val subject_readonly <- facts[subject].target_readonly != 0:UInt8;
+    if (typed && subject_readonly && !receiver.readonly) return expected_writable_place();
     set_fact(facts, pattern, kind, borrowed_ref(), owner_site, identity, 0:UInt8);
     facts[pattern].identity_module <- module;
     facts[pattern].byte_place <- facts[subject].byte_place;
-    facts[pattern].target_readonly <- if (receiver.readonly) { 1:UInt8 } else { 0:UInt8 };
+    facts[pattern].target_readonly <- if (subject_readonly || receiver.readonly) { 1:UInt8 } else { 0:UInt8 };
     return 0:UInt8
 }
 

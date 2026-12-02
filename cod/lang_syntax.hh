@@ -39,7 +39,7 @@ public:
 }
 
 enum class SyntaxRole { module_item, module_selection_item, block_item, binding_name, type_annotation,
-                        initializer, ref_group_item, argument_operand, condition, case_guard };
+                        initializer, ref_group_item, argument_operand, condition, case_guard, misplaced_case_item };
 struct SyntaxErrorReference {
   SyntaxRole role;
   size_t report;
@@ -1974,15 +1974,55 @@ class Parser {
     const auto close = delimiter - cursor_;
     return is("|", close + 1) || (is("->", close + 1) && (is("{", close + 2) || is("throw", close + 2)));
   }
+  bool case_arm_separator(size_t ahead) const {
+    return is("|", ahead) || is("->", ahead);
+  }
+  bool starts_case_ref_receiver(size_t ahead = 0) const {
+    return is("ref", ahead) && cursor_ + ahead + 1 < tokens_.size() &&
+           tokens_[cursor_ + ahead + 1].kind == TokenKind::identifier;
+  }
+  bool starts_short_case_ref_arm(size_t ahead) const {
+    if (!starts_case_ref_receiver(ahead)) return false;
+    auto next = ahead + 2;
+    if (!is(":", next)) return case_arm_separator(next);
+    ++next;
+    if (is("const", next)) ++next;
+    // The arrows in a callable type belong to the type, so only scan
+    // ordinary named or grouped target types here.
+    if (is("func", next) || is("proc", next) || is("function", next) || is("procedure", next))
+      return false;
+    const auto after_group = [&]() {
+      const auto close = closing_delimiter_[cursor_ + next];
+      if (close >= tokens_.size()) return false;
+      next = close + 1 - cursor_;
+      return true;
+    };
+    if (is("(", next)) {
+      if (!after_group()) return false;
+    } else {
+      if (cursor_ + next >= tokens_.size() || tokens_[cursor_ + next].kind != TokenKind::identifier)
+        return false;
+      ++next;
+      if (is("[", next) && !after_group()) return false;
+      if (is("(", next) && !after_group()) return false;
+    }
+    if (is("in", next)) {
+      ++next;
+      if (cursor_ + next >= tokens_.size() || tokens_[cursor_ + next].kind != TokenKind::identifier)
+        return false;
+      ++next;
+    }
+    return case_arm_separator(next);
+  }
   bool starts_short_case_arm(size_t ahead = 0) const {
     const auto first = cursor_ + ahead;
     if (first >= tokens_.size() || tokens_[first].kind != TokenKind::identifier) return false;
-    if (is("|", ahead + 1) || is("->", ahead + 1)) return true;
+    if (case_arm_separator(ahead + 1) || starts_short_case_ref_arm(ahead)) return true;
     if (!is("{", ahead + 1)) return false;
     const auto close = closing_delimiter_[first + 1];
     if (close >= tokens_.size()) return false;
     const auto next = close + 1 - cursor_;
-    return is("|", next) || is("->", next);
+    return case_arm_separator(next);
   }
   void case_reception(Expression &arm) {
     ReceivingHeader reception;
@@ -2048,14 +2088,15 @@ class Parser {
     using K = Expression::Kind;
     auto arm = make(K::case_arm, short_head ? peek() : expect("("));
     if (!short_head && is(")")) arm->text = "_";
-    else if (!short_head && is("ref") && is(":", 2) && tokens_[cursor_ + 1].kind == TokenKind::identifier) {
+    else if (starts_case_ref_receiver()) {
       expect("ref");
       auto binding = make(K::pointer, value_name());
       binding->declaration_kind = "ref";
-      expect(":");
-      binding->read_only = take("const");
-      binding->annotation = parse_type();
-      if (take("in")) binding->owner_name = ordinary_name().text;
+      if (take(":")) {
+        binding->read_only = take("const");
+        binding->annotation = parse_type();
+        if (take("in")) binding->owner_name = ordinary_name().text;
+      }
       arm->case_bindings.push_back(finish(std::move(binding)));
     } else {
       const bool literal = is("null") || is("true") || is("false");
@@ -2100,7 +2141,18 @@ class Parser {
       const auto saved = controls_;
       try {
         const bool short_head = starts_short_case_arm();
-        result->children.push_back(short_head || starts_full_case_arm() ? read_case_arm(short_head) : expression());
+        if (short_head || starts_full_case_arm()) {
+          result->children.push_back(read_case_arm(short_head));
+        } else {
+          auto item = is("assert") ? predicate_assertion() : expression();
+          auto span = tokens_[first].at;
+          span.span.past = is(";") ? peek().at.span.past : item->span.past;
+          const auto report = record_fault({span, "only arms are allowed as direct case items"});
+          auto misplaced = make(K::syntax_error, {TokenKind::invalid, {}, std::move(span)});
+          misplaced->syntax_error = SyntaxErrorReference{SyntaxRole::misplaced_case_item, report};
+          misplaced->children.push_back(std::move(item));
+          result->children.push_back(finish(std::move(misplaced)));
+        }
       } catch (const LocatedFailure &failure) {
         controls_ = saved;
         result->children.push_back(recover_operand(first, failure.diagnostic, SyntaxRole::block_item));

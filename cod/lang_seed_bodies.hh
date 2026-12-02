@@ -7731,18 +7731,21 @@ class BodyExtraction {
       if (ref_arm) {
         const auto &binding = *arm.case_bindings.front();
         expect(scan.borrowed, binding.at, "seed needs a borrowed target for a ref pattern");
-        const auto annotation = resolve_annotation(*binding.annotation, binding.at);
-        if (annotation != scan.subject_type && annotation.kind != Type::abstract_type &&
-            scan.subject_type.kind != Type::abstract_type)
-          fail(binding.at, "case pattern type " + match_type_name(declarations(), annotation, *binding.annotation) +
-                           " cannot match the subject type '" + type_name(scan.subject_type) + "'");
-        expect(annotation == scan.subject_type, binding.at, "seed needs an exact typed ref pattern");
+        if (binding.annotation) {
+          const auto annotation = resolve_annotation(*binding.annotation, binding.at);
+          if (annotation != scan.subject_type && annotation.kind != Type::abstract_type &&
+              scan.subject_type.kind != Type::abstract_type)
+            fail(binding.at, "case pattern type " + match_type_name(declarations(), annotation, *binding.annotation) +
+                             " cannot match the subject type '" + type_name(scan.subject_type) + "'");
+          expect(annotation == scan.subject_type, binding.at, "seed needs an exact typed ref pattern");
+        }
         const auto owner = single_owner(*scan.view, binding.at);
         if (!binding.owner_name.empty() && named_owner(binding.owner_name, binding.at) != owner)
           fail(binding.at, "ref pattern requires the subject's actual owner");
-        if (scan.view->read_only && !binding.read_only)
+        const bool read_only = binding.annotation ? binding.read_only : scan.view->read_only;
+        if (scan.view->read_only && !read_only)
           fail(binding.at, "a readonly target cannot supply a writable ref pattern");
-        const auto local = declare(binding.at, binding.text, scan.subject_type, false, binding.read_only,
+        const auto local = declare(binding.at, binding.text, scan.subject_type, false, read_only,
                                    binding.fixed_binding, owner);
         auto operation = place_operand(body_.instance, local);
         if (scan.replay) add_operation(body_.instance, binding, std::move(operation));

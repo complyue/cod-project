@@ -46,6 +46,8 @@ export data ExprPayload =
     | TypeListItem { previous:NodeLink, item:NodeId, count:UInt64, }
     | ParseReport { diagnostic:UInt8, }
     | ErrorReport { role:SyntaxRole, report:NodeId, }
+    | MisplacedCaseItem { expression:NodeId, }
+    | DeclaredPlaceAlias { name:NodeId, target:NodeId, }
     | BooleanLiteral { truth:bool, }
     | Negation { operand:NodeId, }
     | Conjunction { left_operand:NodeId, right_operand:NodeId, }
@@ -3335,6 +3337,7 @@ export func parse_report_code(nodes:const ExprNodes in N, used:UInt64, at:UInt64
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
                 (ParseReport { val code <- diagnostic, }) -> { code };
+                MisplacedCaseItem -> 57:UInt8;
                 _ -> 0:UInt8
             }
         };

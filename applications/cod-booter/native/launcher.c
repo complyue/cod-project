@@ -160,6 +160,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: case pattern is outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 49)
         fputs(": error: the unbraced throwing arm requires an unguarded catch-all\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 57)
+        fputs(": error: only arms are allowed as direct case items\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 50)
         fputs(": error: expected ref after not init\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 51)
