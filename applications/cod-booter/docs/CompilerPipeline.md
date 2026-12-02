@@ -155,7 +155,13 @@ The booter checks and emits `isa` for represented concrete types and finite-bits
 
 For an immediate scalar field return on the positive edge of an alternative test, name resolution records the common formal and the test site. Operand checking consumes that evidence together with the checked alternative, and object planning uses the field offset from the declared sum layout. A projection after an intervening operation that may replace the sum requires additional evidence beyond this profile. [Type membership and refinement](../../../design/SymbolicDynamicScope.md#type-membership-and-branch-refinement)
 
-The seed and booter accept short `true`, `false` and `null` arm heads. They accept a semicolon before the first or a later direct arm, including parenthesized heads. A single separator can end the previous item, and an explicit terminator can be followed by a prefixed arm. The reader records the existing pattern and body nodes with the ordinary guard and scope rules. Fixed-width integer patterns and additional short receiver forms remain separate implementation work. [Short case heads](../../../design/DomainLanguageDesign.md#short-case-heads-and-arm-separators)
+### Case heads and direct items
+
+The seed and booter accept short `true`, `false`, `null` and fixed-width integer arm heads. The linked integer profile covers `Int64` and `UInt8`, `UInt32` and `UInt64`. Matching compares the prepared subject with a checked literal in its type domain. The published `Int32` sample still needs the ordinary signed scalar profile for that width.
+
+Short and parenthesized `ref` receivers borrow the selected target through the guard and arm. A bare receiver takes the subject's type, actual owner and access. A written annotation keeps the existing type, owner and access checks. The other short receiver modes follow their consuming workloads.
+
+A semicolon may prefix any direct arm, including the first. A single separator can end the previous arm, and an explicit terminator can be followed by an arm prefix. Adjacent arms may omit the separator where the token grammar identifies the next head. A misplaced expression or declaration retains its written span through its own first terminator. Compilation reports that placement, continues through later independent syntax and preserves prior artifacts on rejection. Use a wildcard arm with explicit `fallthrough` to run an action and resume matching. Booter objects support the linked resumption cases. The seed reads those forms and retains its existing translation limit for arm resumption. [Short case heads](../../../design/DomainLanguageDesign.md#short-case-heads-and-arm-separators) · [Direct case items](../../../design/DomainLanguageDesign.md#case-body-items)
 
 ### Array size and fixed addition views
 
