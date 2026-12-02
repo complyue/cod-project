@@ -176,7 +176,7 @@ using "./CaseSchemas.cod" {
     ConstructorCaseFact { IndexedCaseSubject, DirectCaseSubject, ValueCaseSubject, FieldLoanCaseSubject, ReceiptCaseSubject, CaseSumFormal, ConstructedSumLoan, GuardedSumField, ValueProductFormal,
         CaseConstructor, CaseFieldReceipt, CaseProductField, CaseSumReceipt, CaseSumProjection,
         InlineProductFormal, WritableLocalProductFormal, InlineProductField, ArrayFieldRecordFormal, StoredArrayField,
-        StoredArrayElementReference, BitsPlaceTransfer, BitsValueResult,
+        StoredArrayElementReference, AssertedArrayElement, BitsPlaceTransfer, BitsValueResult,
         IndexedAggregateLoan, IndexedAggregateDestination, LexicalSumReference, ConstructedProductReference, LexicalSumRebind,
         FreshSumInvocation, AggregateLoanInvocation, FreshSumArgument, BitsConstruction, BitsFieldInitializer,
         DirectRegionAcquisition, RegionLocalAcquisition, RegionFactory, RegionFactoryCallee, RegionRootField,
@@ -9854,7 +9854,11 @@ func check_indexed_bits_transfer(names:const NameBindings in B, facts:OperandFac
             IndexedAggregateLoan { val consumer <-, val writable <-, } -> consumer == at && !writable;
             _ -> false
         });
-    if (!copied_product && !indexed_aggregate && (facts[input].kind != value_kind || facts[input].reception != independent_value() ||
+    val asserted_aggregate <- facts[input].kind == target_kind &&
+        facts[input].reception == borrowed_ref() && facts[input].target_presence == present_target() &&
+        array_payload_readiness(facts, input) == (ReadyPayload:PayloadReadiness) &&
+        (case cases[input] of { AssertedArrayElement -> true; _ -> false });
+    if (!copied_product && !indexed_aggregate && !asserted_aggregate && (facts[input].kind != value_kind || facts[input].reception != independent_value() ||
         (case cases[input] of { BitsConstruction { val transfer <-, } -> transfer != at; _ -> true })))
         return wrong_operand_type();
     only_void(facts, at);

@@ -73,6 +73,11 @@ func growing_extent(current:UInt64, required:UInt64) -> UInt64 {
     return required
 }
 
+func published_entry_hash(table:const StringTable in G, id:StringId) -> UInt64 where {const owner G} {
+    ref entry = table.entries[id] : ref const StringEntry in G;
+    return entry.hash
+}
+
 func vacant_bucket(buckets:const StringBuckets in G, hash:UInt64) -> UInt64 where {const owner G} {
     val capacity <- buckets.size;
     val slot <- hash % capacity;
@@ -106,14 +111,14 @@ export proc intern_string(table:StringTable in G, source:const SourceBytes in S,
     if (entries.size < count) {
         (entries = make StringEntries(growing_extent(entries.size, count), raw) in G):void;
         for (index in 0:UInt64 .. table.count) {
-            (entries[index:StringId] <- (table.entries[index:StringId] : ref const StringEntry in G)):void
+            (entries[index:StringId] <- table.entries[index:StringId] : ref const StringEntry in G):void
         };
     };
     val slot <- old_slot;
     if (bucket_capacity < count * 2:UInt64) {
         (buckets = make StringBuckets(growing_extent(bucket_capacity, count * 2:UInt64), no_string()) in G):void;
         for (index in 0:UInt64 .. table.count) {
-            (buckets[vacant_bucket(buckets, (entries[index:StringId] : ref const StringEntry in G).hash)] <- index:StringId):void
+            (buckets[vacant_bucket(buckets, published_entry_hash(table, index:StringId))] <- index:StringId):void
         };
         (slot <- vacant_bucket(buckets, hash)):void
     };

@@ -101,6 +101,7 @@ export data ConstructorCaseFact =
     LexicalSumReference { construction:UInt64, owner_site:UInt64, readonly:bool, } |
     ConstructedProductReference { construction:UInt64, owner_site:UInt64, readonly:bool, } |
     StoredArrayElementReference { input:UInt64, value_type:DeclaredType, readonly:bool, } |
+    AssertedArrayElement { value_type:DeclaredType, } |
     BitsPlaceTransfer { destination:UInt64, input:UInt64, value_type:DeclaredType, } |
     BoundBitsArray {
         owner_site:UInt64, array_module:UInt64, array_type:UInt64, element:DeclaredType, readonly:bool,
@@ -1665,6 +1666,7 @@ func prepare_asserted_aggregate_index(nodes:const ExprNodes in N, names:const Na
         (NoLexicalArray:LexicalArrayAccess))
         return false;
     remember_indexed_aggregate_loan(nodes, facts, at, loan, element, false);
+    facts[at] <- make AssertedArrayElement { value_type <- element };
     return true
 }
 
@@ -1703,7 +1705,6 @@ func prepare_stored_element_reference(nodes:const ExprNodes in N, names:const Na
 func prepare_asserted_element_reference(nodes:const ExprNodes in N, facts:ConstructorCaseFacts in F,
     local:const LocalBindingSites in K, at:UInt64, used:UInt64, revision:UInt64) -> void
     where {const owner N, owner F, const owner K} {
-    if (!local.declaration_const) return;
     val input <- local.initializer;
     ref assertion = make ReadinessAssertionSites { operand <- no_node(); annotation <- no_node(); readonly <- false };
     if (!inspect_ref_readiness_assertion(nodes, revision, used, input, assertion)) return;
@@ -3068,17 +3069,18 @@ func prepare_indexed_aggregate_copy(nodes:const ExprNodes in N, names:const Name
         const owner V, owner F, const owner S} {
     val destination <- assignment.destination;
     val input <- assignment.input;
+    val asserted <- case facts[input] of { AssertedArrayElement -> true; _ -> false };
     if (names[transfer].kind != 0:UInt8 || names[destination].kind != 0:UInt8 || names[input].kind != 0:UInt8 ||
         (case views[destination] of {
             IndexedArrayDestination { val at <- assignment, } -> at != transfer;
             ObjectScalarIndex { val writable <-, } -> !writable;
             _ -> true
-        }) || (case views[input] of {
+        }) || (!asserted && ((case views[input] of {
             IndexedArraySource { val at <- assignment, } -> at != transfer;
             ObjectScalarIndex { val writable <-, } -> writable;
             _ -> true
-        }) || (case facts[destination] of { NoConstructorCase -> false; _ -> true }) ||
-        (case facts[input] of { NoConstructorCase -> false; _ -> true })) return false;
+        }) || (case facts[input] of { NoConstructorCase -> false; _ -> true }))) ||
+        (case facts[destination] of { NoConstructorCase -> false; _ -> true })) return false;
     ref target = make IndexedCaseLoan {
         expression <- no_node(); array <- no_node(); index <- no_node(); owner_site <- no_node();
         array_module <- 0:UInt64; array_type <- no_node()
@@ -3091,8 +3093,16 @@ func prepare_indexed_aggregate_copy(nodes:const ExprNodes in N, names:const Name
     ref supplied = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     val object_copy <- case views[input] of { ObjectScalarIndex -> true; _ -> false };
     val expected <- if (object_copy) { 0:UInt8 } else { record_type() };
-    val prepared <- describe_prepared_bits_element(nodes, names, facts, input, used, revision,
-        expected, source, supplied) != (NoLexicalArray:LexicalArrayAccess);
+    val prepared <- case facts[input] of {
+        AssertedArrayElement { val type <- value_type, } -> {
+            supplied.kind <- type.kind;
+            supplied.defining_module <- type.defining_module;
+            (supplied.identity <- type.identity):void;
+            true
+        };
+        _ -> describe_prepared_bits_element(nodes, names, facts, input, used, revision,
+            expected, source, supplied) != (NoLexicalArray:LexicalArrayAccess);
+    };
     val slot_source <- false;
     if (!prepared && !describe_indexed_case_loan(nodes, names, selected, interfaces, published, input, used,
         revision, expected, ReferenceFormal, source, supplied)) {
@@ -3105,7 +3115,7 @@ func prepare_indexed_aggregate_copy(nodes:const ExprNodes in N, names:const Name
         supplied.kind, target, type) == (NoLexicalArray:LexicalArrayAccess) &&
         !describe_indexed_case_loan(nodes, names, selected, interfaces, published, destination, used,
             revision, supplied.kind, ReferenceFormal, target, type)) return false;
-    val formal <- names[source.array].declaration;
+    val formal <- if (asserted) { no_node() } else { (names[source.array].declaration) };
     val sum <- supplied.kind == sum_type();
     if ((!prepared && (formal >= views.size ||
         (case views[formal] of {
@@ -3118,7 +3128,7 @@ func prepare_indexed_aggregate_copy(nodes:const ExprNodes in N, names:const Name
             _ -> true
         }))) || type.identity != supplied.identity || type.defining_module != supplied.defining_module) return false;
     remember_indexed_aggregate_destination(nodes, facts, destination, transfer, assignment.input, target, type);
-    remember_indexed_aggregate_loan(nodes, facts, transfer, source, supplied, false);
+    if (!asserted) { remember_indexed_aggregate_loan(nodes, facts, transfer, source, supplied, false) };
     return true
 }
 
