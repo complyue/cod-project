@@ -3,7 +3,7 @@ using "./../syntax/ParserStorage.cod" {
     ExprNodes, no_node, is_here_formal, direct_invocation, DirectCallSites,
     CallableSites, inspect_callable, first_sequence_entry, signature_formals,
     HereSites, inspect_here_invocation, inspect_here_actual,
-    name_syntax,
+    name_syntax, ReturningSites, inspect_returning, ReturningMode { InferredReturnMode },
     DirectInvocationSyntax { DirectInvocationReady },
     CallableSyntax { ModuleCallable },
     HereSyntax { HereReady },
@@ -12,7 +12,7 @@ using "./../syntax/ParserStorage.cod" {
 };
 using "./../semantics/NameResolution.cod" LocalRuntimeState { GuardsInitialization };
 using "./../semantics/NameResolution.cod" {
-    NameBindings, NameWork, local_binding, formal_binding, loop_index, here_receiver_binding,
+    NameBindings, NameWork, local_binding, formal_binding, loop_index, here_receiver_binding, return_pattern_binding,
 };
 using "./../semantics/NativeDeclarations.cod" {
     SuppliedViews,
@@ -50,6 +50,8 @@ export data HereObjectSite {
     owners:UInt64,
     owner_seen_by:UInt64,
     supplier_drain:bool,
+    reads_supplier_return:bool,
+    lends_return_view:bool,
 }
 export array HereObjectSites[UInt64]:HereObjectSite;
 
@@ -252,6 +254,9 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
     ref here_syntax = make HereSites { call <- no_node(); supplied <- no_node(); receivers <- no_node(); body <- no_node(); full_scope <- false };
     ref direct = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     ref first = make UInt64 { no_node() };
+    ref returning = make ReturningSites {
+        binding <- no_node(); owner_name <- no_node(); mode <- InferredReturnMode; declaration_const <- false
+    };
     val order <- no_node();
     val outline <- no_node();
     val binding <- 0:UInt8;
@@ -260,6 +265,10 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
     val trailing <- no_node();
     val wrapper <- no_node();
     val deferred <- false;
+    val ordinary <- false;
+    val supplier_scope <- no_node();
+    val pattern_guard <- no_node();
+    val local_pattern <- false;
     val delayed <- no_node();
     val imported <- false;
     val requires_binding <- false;
@@ -275,11 +284,12 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                 here[at].next <- here_syntax.supplied;
                 (here[at].operation <- make HereWrappedLaunch { call <- here_syntax.call }):void;
             };
-            OrdinaryHereBody { val result <- result_kind, } -> {
+            OrdinaryHereBody { val result <- result_kind, val call <-, } -> {
+                ordinary <- case views[call] of { OrdinaryHereCall -> true; _ -> false };
                 if (completes[at].supplied_body != no_node() ||
                     !inspect_here_actual(nodes, revision, used, at, here_syntax) ||
-                    (!here_syntax.full_scope && (completes[at].delayed_action != no_node() ||
-                                                completes[at].replacing_try != no_node())) ||
+                    (!here_syntax.full_scope && !ordinary && (completes[at].delayed_action != no_node() ||
+                                                             completes[at].replacing_try != no_node())) ||
                     !first_sequence_entry(nodes, revision, used, here_syntax.receivers, HereReceiverSequence, first))
                     return at;
                 (here[at].operation <- make HereOutline {
@@ -352,11 +362,35 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                     case views[call] of { ImportedHereCall -> true; _ -> false };
                 _ -> false
             };
-            if (imported) {
+            if (group_literal(here, outline) && inspect_returning(nodes, revision, used, at, returning)) {
+                supplier_scope <- case here[outline].operation of {
+                    HereOutline { val body <-, } -> (names[body].scope);
+                    _ -> no_node()
+                };
+                if (supplier_scope >= used) return at;
+                if (names[at].scope == supplier_scope) {
+                    ordinary <- case views[outline] of {
+                        OrdinaryHereBody { val call <-, } ->
+                            case views[call] of { OrdinaryHereCall -> true; _ -> false };
+                        _ -> false
+                    };
+                    if (!ordinary) return at;
+                    here[outline].reads_supplier_return <- true;
+                    here[supplier_scope].lends_return_view <- true;
+                    if (facts[at].owner != no_node() &&
+                        (!capture_here_owner(cases, facts, completes, here, owners, owner_count, outline, facts[at].owner, used) ||
+                         !capture_here_owner(cases, facts, completes, here, owners, owner_count, outline, facts[at].selection, used)))
+                        return at
+                }
+            };
+            # Prepared owner arguments can use the supplier's owner words
+            # even when the group binds the target from its return state.
+            if (imported || group_literal(here, outline)) {
                 actual_owner <- if (facts[at].owner_chain == no_node()) { no_node() } else { (facts[at].owner) };
-                if (!capture_here_owner(cases, facts, completes, here, owners, owner_count, outline, actual_owner, used) ||
-                    !capture_here_owner(cases, facts, completes, here, owners, owner_count, outline,
-                        facts[at].allocation_owner, used)) return at;
+                if (!capture_here_owner(cases, facts, completes, here, owners, owner_count, outline, actual_owner, used))
+                    return at;
+                if (imported && !capture_here_owner(cases, facts, completes, here, owners, owner_count, outline,
+                    facts[at].allocation_owner, used)) return at;
                 if (at < intrinsic (len)(cases)) {
                     actual_owner <- case cases[at] of {
                         StoredArrayField { val owner_site <-, val formal_owner <-, } ->
@@ -376,7 +410,10 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                     binding == loop_index() || binding == here_receiver_binding()) {
                     place <- names[at].declaration;
                     if (place >= used) return at;
-                    if (completes[place].supplied_body != outline &&
+                    pattern_guard <- names[place].guard_site;
+                    local_pattern <- pattern_guard < used && completes[pattern_guard].supplied_body == outline &&
+                        names[pattern_guard].kind == return_pattern_binding() && names[pattern_guard].declaration == place;
+                    if (!local_pattern && completes[place].supplied_body != outline &&
                         !(case views[place] of {
                             OrdinaryHereReceiver -> true;
                             OrdinaryHereArrayReceiver { val call <-, } ->
