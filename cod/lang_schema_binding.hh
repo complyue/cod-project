@@ -107,6 +107,32 @@ inline EnumValue enum_literal_from_code(const CheckedProgram &program, const Typ
   fail(at, "integer code is not a member of enum " + enum_display_name(program, type, written));
 }
 
+inline std::string match_type_name(const CheckedProgram &program, const Type &type, const Type &written) {
+  const auto spelling = type_name(written);
+  const auto *application = program.member_application(type);
+  const auto name = type_name(application ? *application : type);
+  if (spelling == name) return "'" + spelling + "'";
+  const auto canonical = [&]() -> const Form * {
+    switch (type.kind) {
+    case Type::product: return program.schemas.at(type.identity).source;
+    case Type::sum: return program.sums.at(type.identity).source;
+    case Type::array: return program.arrays.at(type.identity).source;
+    case Type::enumeration: return program.enums.at(type.identity).source;
+    case Type::numeric_brand: case Type::opaque_brand: return program.brand_definitions.at(type.identity);
+    default: return nullptr;
+    }
+  }();
+  return "'" + spelling + "' (canonical " + (canonical ? canonical->at.filename() + "::" : "") + name + ")";
+}
+
+inline std::string sum_constructor_name(const CheckedProgram &program, VisibleSumConstructor constructor,
+                                        const std::string &spelling) {
+  const auto &source = *(constructor.generic ? program.sum_templates.at(constructor.nominal).source
+                                             : program.sums.at(constructor.nominal).source);
+  return "'" + spelling + "' (canonical " + source.at.filename() + "::" + source.name + "::" +
+      source.sum_alternatives.at(constructor.alternative).name.text + ")";
+}
+
 inline CasePattern bind_case_pattern(const CheckedProgram &program, const Type &subject, const Expression &arm,
                                      const std::map<std::string, VisibleSumConstructor> &constructors) {
   using K = CasePattern::Kind;
@@ -119,13 +145,9 @@ inline CasePattern bind_case_pattern(const CheckedProgram &program, const Type &
     if (visible == constructors.end())
       fail(arm.at, "'" + arm.text + "' is not a selected data constructor of '" + subject.name + "'");
     const auto selected = program.sum_constructor(visible->second, subject);
-    if (!selected) {
-      const auto &source = *(visible->second.generic ? program.sum_templates.at(visible->second.nominal).source
-                                                    : program.sums.at(visible->second.nominal).source);
-      fail(arm.at, "'" + arm.text + "' (canonical " + source.at.filename() + "::" + source.name + "::" +
-                   source.sum_alternatives.at(visible->second.alternative).name.text +
-                   ") is not a constructor of '" + subject.name + "'");
-    }
+    if (!selected)
+      fail(arm.at, sum_constructor_name(program, visible->second, arm.text) +
+                   " is not a constructor of '" + subject.name + "'");
     return {K::code, selected->alternative, *selected};
   }
   if (subject == Type::boolean) {

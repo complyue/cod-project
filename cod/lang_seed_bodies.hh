@@ -6076,9 +6076,10 @@ class BodyExtraction {
         const auto type = test.annotation ? resolve_annotation(*test.annotation, test.at) : *result.type;
         expect(!test.annotation || type != Type::void_type, test.at, "a return pattern cannot bind an explicitly void result");
         expect(!type.owned && type.kind != Type::exception_holder, test.at, "a return pattern cannot bind ownership");
-        if (test.annotation && type != *result.type &&
-            ((delayed_supplier_body() && sealed_result_) || (in_supplier_group && sealed_supplier_result_)))
-          fail(test.at, "return pattern type cannot match the supplier's result");
+        if (test.annotation && *result.type != Type::void_type && type != *result.type &&
+            type.kind != Type::abstract_type && result.type->kind != Type::abstract_type)
+          fail(test.at, "return pattern type " + match_type_name(declarations(), type, *test.annotation) +
+                        " cannot match the completed result type '" + type_name(*result.type) + "'");
         plan.possible = *result.type != Type::void_type && mode == result.mode && type == *result.type;
         if (!plan.possible) return op;
         if (value)
@@ -7010,11 +7011,18 @@ class BodyExtraction {
              "seed needs an established operand type for this 'isa' test");
       if (const auto *constructor = std::get_if<VisibleSumConstructor>(&target)) {
         op.sum_constructor = program.sum_constructor(*constructor, type);
+        if (!op.sum_constructor)
+          fail(expr.at, "membership test cannot match " +
+                        sum_constructor_name(program, *constructor, expr.annotation->name) +
+                        " on '" + type_name(type) + "'");
       } else {
         const auto &required = std::get<Type>(target);
         expect(type != Type::string || required != Type::c_string, expr.at,
                "seed needs a statically known text type for 'isa CString'");
         op.integer = program.conforms_to(type, required) || widens_text(type, required);
+        if (!op.integer && required.kind != Type::abstract_type)
+          fail(expr.at, "membership test cannot match " + match_type_name(program, required, *expr.annotation) +
+                        " on '" + type_name(type) + "'");
       }
       return op;
     }
@@ -7656,8 +7664,13 @@ class BodyExtraction {
       scopes_.emplace_back();
       if (ref_arm) {
         const auto &binding = *arm.case_bindings.front();
-        expect(scan.borrowed && resolve_annotation(*binding.annotation, binding.at) == scan.subject_type,
-               binding.at, "seed needs an exact typed ref pattern on a borrowed target");
+        expect(scan.borrowed, binding.at, "seed needs a borrowed target for a ref pattern");
+        const auto annotation = resolve_annotation(*binding.annotation, binding.at);
+        if (annotation != scan.subject_type && annotation.kind != Type::abstract_type &&
+            scan.subject_type.kind != Type::abstract_type)
+          fail(binding.at, "case pattern type " + match_type_name(declarations(), annotation, *binding.annotation) +
+                           " cannot match the subject type '" + type_name(scan.subject_type) + "'");
+        expect(annotation == scan.subject_type, binding.at, "seed needs an exact typed ref pattern");
         const auto owner = single_owner(*scan.view, binding.at);
         if (!binding.owner_name.empty() && named_owner(binding.owner_name, binding.at) != owner)
           fail(binding.at, "ref pattern requires the subject's actual owner");

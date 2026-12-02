@@ -400,8 +400,9 @@ export func wrong_argument_count() -> UInt8 { return 9:UInt8; }
 export func wrong_return_type() -> UInt8 { return 10:UInt8; }
 func unsealed_returning_value() -> UInt8 { return 181:UInt8 }
 func impossible_returning_type() -> UInt8 { return 182:UInt8 }
-func unsupported_returning_dependency() -> UInt8 { return 184:UInt8 }
 func bottom_return_preparation() -> UInt8 { return 183:UInt8 }
+func unsupported_returning_dependency() -> UInt8 { return 184:UInt8 }
+func impossible_case_type() -> UInt8 { return 185:UInt8 }
 export func unproved_call_target() -> UInt8 { return 11:UInt8; }
 export func operand_storage_exhausted() -> UInt8 { return 12:UInt8; }
 export func invalid_operand_tree() -> UInt8 { return 13:UInt8; }
@@ -6812,12 +6813,15 @@ func prepare_reference_case(nodes:const ExprNodes in N, names:const NameBindings
     if (kind == source_sum_target() && mode == nullable_ptr()) {
         identity <- type_identity(names, selected, target);
         module <- type_module(names, selected, target, 0:UInt64);
+        if (identity == no_node()) return unsupported_case_pattern();
         if (identity != facts[subject].identity || module != facts[subject].identity_module)
-            return wrong_operand_type()
+            return impossible_case_type()
     } else {
-        if (!native_scalar(kind) || kind != declared_scalar(names[target].kind) ||
-            (mode != nullable_ptr() && mode != borrowed_ref() && mode != local_place()))
-            return unsupported_case_pattern()
+        if (!native_scalar(kind) || (mode != nullable_ptr() && mode != borrowed_ref() && mode != local_place()))
+            return unsupported_case_pattern();
+        val required <- declared_scalar(names[target].kind);
+        if (required == 0:UInt8) return unsupported_case_pattern();
+        if (kind != required) return impossible_case_type()
     };
     if (facts[subject].reservation != no_node()) return unsupported_case_pattern();
     val owner_site <- facts[subject].owner;
