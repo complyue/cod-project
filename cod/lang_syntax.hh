@@ -430,6 +430,7 @@ struct Expression {
   bool scoped = false;
   bool trailing_here_body = false;
   bool case_resumes = false;
+  bool direct_case_fallthrough = false;
   bool case_breaks = false;
   bool integer_case_pattern = false;
   bool grouped_deferred_call = false;
@@ -3040,6 +3041,8 @@ class Parser {
     if (expr.kind == K::case_fallthrough) {
       if (!arm_body) fail(expr.at, "'fallthrough' requires an active case arm");
       arm_body->case_resumes = true;
+      expr.direct_case_fallthrough = arm_body->kind == K::block && !arm_body->scoped &&
+          !arm_body->children.empty() && arm_body->children.back().get() == &expr;
     }
     if (expr.kind == K::break_value || expr.kind == K::continue_value) {
       if (case_body) {
@@ -3084,6 +3087,7 @@ class Parser {
           delayed_entry || loop_body ? nullptr : case_item ? &expr : case_body,
           delayed_entry || case_item ? nullptr : selected_arm ? &child : arm_body, selected_arm);
       if (selected_arm) expr.case_resumes = child.case_resumes;
+      if (case_item && child.case_resumes) expr.case_resumes = true;
     }
     // A callable body executes in its own call scope, independently of where
     // its value is constructed. Loops inside it still need explicit scopes.

@@ -231,6 +231,7 @@ struct CheckedOperation {
   CasePattern case_pattern;
   std::vector<size_t> case_payload_fields;
   bool case_subject_may_be_null = false;
+  bool case_snapshots_scalar_subject = false;
   bool case_reaches_end = false;
   bool case_scope_resumes = false;
   bool case_arm_completes = false;
