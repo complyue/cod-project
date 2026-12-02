@@ -24,7 +24,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
 };
 using "./../syntax/ParserStorage.cod" NodeLink { NoLink, LinkTo };
 using "./../syntax/ParserStorage.cod" {
-    ReturningSites, inspect_returning, ReturningMode { InferredReturnMode, ValueReturnMode, ReferenceReturnMode }
+    ReturningSites, inspect_returning, ReturningMode { InferredReturnMode, ValueReturnMode, ReferenceReturnMode, PointerReturnMode }
 };
 using "./../syntax/ParserStorage.cod" SequenceSyntax {
     OtherSequenceSyntax, InvalidSequence, ModuleSequence, BlockSequence, ArgumentSequence, HereReceiverSequence, FormalSequence, ClauseSequence, EnumSequence, SumSequence,
@@ -2424,9 +2424,9 @@ func resolve_returning_pattern(source:const SourceBytes in S, nodes:const ExprNo
         return
     };
     val scope <- state.scope_node;
-    val borrowed <- pattern.mode == ReferenceReturnMode || pattern.owner_name != no_node();
-    if (state.here_group || (borrowed && is_scope_block(nodes, scope)) ||
-        (pattern.mode != InferredReturnMode && pattern.mode != ValueReturnMode && pattern.mode != ReferenceReturnMode)) {
+    val borrowed <- pattern.mode == ReferenceReturnMode || pattern.mode == PointerReturnMode ||
+        pattern.owner_name != no_node();
+    if (state.here_group || (borrowed && is_scope_block(nodes, scope))) {
         reject_name(state, at, unsupported_returning_condition());
         return
     };
@@ -3782,11 +3782,7 @@ func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes i
         if (clause == no_node()) return;
         shape <- inspect_signature(nodes, state.syntax_revision, state.syntax_used, clause, signature);
         if (!state.source_only) { (bindings[clause].scope <- state.scope_node):void };
-        if (shape == PointerResultClause) {
-            if (state.generic_method == no_node()) {
-                reject_name(state, clause, unsupported_pointer_result());
-                return
-            };
+        if (shape == PointerResultClause && state.generic_method != no_node()) {
             if (bindings[state.generic_method].kind == callable_binding()) {
                 (bindings[state.generic_method].kind <- generic_method_binding()):void
             };

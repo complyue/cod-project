@@ -36,7 +36,8 @@ using "./../syntax/ParserStorage.cod" FormalMode {
     ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal, PlaceFormal, InitializingPlaceFormal,
 };
 using "./../syntax/ParserStorage.cod" SignatureSyntax {
-    SignatureHead, ScopedProcedureHead, ValueResultClause, BorrowedResultClause, OwningRegionResultClause, ThrowsSignatureClause,
+    SignatureHead, ScopedProcedureHead, ValueResultClause, BorrowedResultClause, PointerResultClause,
+    OwningRegionResultClause, ThrowsSignatureClause,
     InvalidSignature, OtherSignatureSyntax,
 };
 using "./../syntax/ParserStorage.cod" DeclarationSyntax { NominalRecord, EnumTypeDeclaration };
@@ -87,7 +88,7 @@ using "./../syntax/ParserStorage.cod" {
     LocalBindingSites, inspect_local_binding, text_literal_syntax, DirectCallSites,
         direct_invocation, inspect_invocation,
     FieldSelectionSites, inspect_field_selection, ConditionalSites, inspect_conditional, BinarySites, inspect_binary,
-    ReturningSites, inspect_returning, ReturningMode { InferredReturnMode, ReferenceReturnMode },
+    ReturningSites, inspect_returning, ReturningMode { InferredReturnMode, ReferenceReturnMode, PointerReturnMode },
     CaseSites, inspect_case, AssertionSites, inspect_type_assertion, module_tail,
     reserves_storage, checked_ref_argument,
     RangeBounds, RangeSites, inspect_range_header, inspect_range_loop,
@@ -375,6 +376,7 @@ export func independent_value() -> UInt8 { return 1:UInt8; }
 export func local_place() -> UInt8 { return 2:UInt8; }
 export func borrowed_ref() -> UInt8 { return 3:UInt8; }
 export func nullable_ptr() -> UInt8 { return 4:UInt8; }
+export func borrowed_reception(mode:UInt8) -> bool { return mode == borrowed_ref() || mode == nullable_ptr() }
 export func readonly_exception() -> UInt8 { return 6:UInt8; }
 
 export func present_target() -> UInt8 { return 1:UInt8; }
@@ -938,7 +940,7 @@ func check_formals(nodes:const ExprNodes in N, names:const NameBindings in B, li
 
 func check_borrowed_result(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, facts:OperandFacts in F, definition:UInt64, clause:UInt64,
-    signature:const SignatureSites in S, source_only:bool, revision:UInt64, used:UInt64) -> UInt8
+    signature:const SignatureSites in S, pointer:bool, source_only:bool, revision:UInt64, used:UInt64) -> UInt8
     where {const owner N, const owner B, const owner E, owner F, const owner S} {
     ref type = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
@@ -951,13 +953,14 @@ func check_borrowed_result(nodes:const ExprNodes in N, names:const NameBindings 
     if (lexical_result != no_node() && (!source_only || lexical_result != owner_site))
         return unsupported_text_operation();
     val builder <- source_only && is_lexical_builder(nodes, names, target, revision, used);
+    if (pointer && !source_place_scalar(names[target].kind)) return unproved_result_contract();
     val kind <- if (builder) { source_builder_loan() } else { declared_borrow(names, facts, target) };
     val readonly <- signature.readonly;
     if (!builder && kind != product_kind() && !source_place_scalar(names[target].kind) &&
         (!immutable_text_kind(kind) || !readonly))
         return unproved_result_contract();
     if (!owner_parameter(nodes, owner_site)) return unproved_owner();
-    set_fact(facts, definition, kind, borrowed_ref(), owner_site,
+    set_fact(facts, definition, kind, if (pointer) { nullable_ptr() } else { borrowed_ref() }, owner_site,
         if (builder) { type_identity(names, selected, target) } else { nominal_identity(names, target) }, 0:UInt8);
     if (builder) {
         (facts[definition].identity_module <- type_module(names, selected, target, 0:UInt64)):void
@@ -1044,8 +1047,9 @@ func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBinding
                 _ -> { (report.diagnostic <- unproved_result_contract()):void }
             }
         };
-        if (shape == BorrowedResultClause) {
-            (report.diagnostic <- check_borrowed_result(nodes, names, selected, facts, definition, clause, signature, source_only, revision, used)):void;
+        if (shape == BorrowedResultClause || shape == PointerResultClause) {
+            (report.diagnostic <- check_borrowed_result(nodes, names, selected, facts, definition, clause,
+                signature, shape == PointerResultClause, source_only, revision, used)):void
         };
         if (shape == ThrowsSignatureClause) {
             if (failure_seen) {
@@ -1929,7 +1933,9 @@ func check_local_rebind(nodes:const ExprNodes in N, names:const NameBindings in 
     ref local = make LocalBindingSites {
         binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false;
     };
-    if (facts[destination].reception != borrowed_ref() || facts[destination].reservation != no_node())
+    val mode <- facts[destination].reception;
+    val pointer <- mode == nullable_ptr();
+    if (!borrowed_reception(mode) || facts[destination].reservation != no_node())
         return expected_writable_place();
     if (test != no_node() && names[test].kind == return_pattern_binding() && names[test].declaration == declaration) {
         ref pattern = make ReturningSites {
@@ -1938,7 +1944,7 @@ func check_local_rebind(nodes:const ExprNodes in N, names:const NameBindings in 
         if (!inspect_returning(nodes, revision, used, test, pattern) || pattern.declaration_const)
             return expected_writable_place()
     } else {
-        if (facts[destination].kind == product_kind() ||
+        if (pointer || facts[destination].kind == product_kind() ||
             !inspect_local_binding(nodes, revision, used, declaration, local) ||
             local.mode != ReferenceLocal || local.declaration_const) return expected_writable_place()
     };
@@ -1946,19 +1952,24 @@ func check_local_rebind(nodes:const ExprNodes in N, names:const NameBindings in 
         set_result(facts, at, never_result());
         return 0:UInt8
     };
-    if (binds_local_storage(nodes, input) || facts[input].reservation != no_node() ||
-        (facts[input].reception != borrowed_ref() && facts[input].reception != local_place()) ||
-        !same_operand_type(facts, destination, input)) return wrong_operand_type();
-    if (facts[destination].byte_place != facts[input].byte_place) return unproved_operand();
-    if (facts[destination].c_record_storage != facts[input].c_record_storage) return unsupported_product_layout();
+    val null_input <- pointer && facts[input].kind == null_literal();
+    if (!null_input) {
+        val supplied <- facts[input].reception;
+        if (binds_local_storage(nodes, input) || facts[input].reservation != no_node() ||
+            (supplied != borrowed_ref() && supplied != local_place() && !(pointer && supplied == nullable_ptr())) ||
+            !same_operand_type(facts, destination, input)) return wrong_operand_type();
+        if (facts[destination].byte_place != facts[input].byte_place) return unproved_operand();
+        if (facts[destination].c_record_storage != facts[input].c_record_storage) return unsupported_product_layout();
+    };
     val owner_site <- facts[destination].owner;
-    if (owner_site == no_node() || owner_site != facts[input].owner)
+    if (owner_site == no_node() || (owner_site != facts[input].owner && !(null_input && facts[input].owner == no_node())))
         return owner_conflict(nodes, owner_site, facts[input].owner);
-    if (facts[destination].target_readonly == 0:UInt8 && facts[input].target_readonly != 0:UInt8)
+    if (!null_input && facts[destination].target_readonly == 0:UInt8 && facts[input].target_readonly != 0:UInt8)
         return expected_writable_place();
-    set_fact(facts, at, facts[destination].kind, borrowed_ref(), owner_site, facts[destination].identity, 0:UInt8);
+    set_fact(facts, at, facts[destination].kind, mode, owner_site, facts[destination].identity, 0:UInt8);
     facts[at].identity_module <- facts[destination].identity_module;
     facts[at].byte_place <- facts[destination].byte_place;
+    if (pointer) { (facts[at].target_presence <- facts[input].target_presence):void };
     (facts[at].target_readonly <- facts[destination].target_readonly):void;
     return 0:UInt8
 }
@@ -2176,7 +2187,7 @@ func receipt_loan_signature(nodes:const ExprNodes in N, links:const NameWork in 
     # result. Preparing loans of existing places needs only the bound formals.
     if (result != void_result() && !scalar_kind(result) &&
         !(result == 0:UInt8 && facts[definition].omitted_result)) return false;
-    if (facts[definition].reception == borrowed_ref()) return false;
+    if (borrowed_reception(facts[definition].reception)) return false;
     val parameter <- first;
     val kind <- 0:UInt8;
     val reception <- 0:UInt8;
@@ -3505,7 +3516,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
     val permits_scoped_loan <- (!source_only && pending) ||
         (scalar_kind(facts[definition].kind) ||
             facts[definition].kind == void_result()) &&
-        facts[definition].reception != borrowed_ref();
+        !borrowed_reception(facts[definition].reception);
     val loans_local_handle <- false;
     val loans_scoped_aggregate <- false;
     val loans_array_slot <- false;
@@ -3537,7 +3548,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             };
             if (!can_enter) { set_result(facts, at, never_result()); return 0:UInt8 };
             if (!pending) { copy_fact(facts, at, definition) };
-            if (facts[definition].reception == borrowed_ref()) {
+            if (borrowed_reception(facts[definition].reception)) {
                 if (owners[result_owner].call_site != at) return unproved_owner();
                 (facts[at].owner <- owners[result_owner].actual_owner):void;
             };
@@ -5671,6 +5682,9 @@ func callable_interface_arity(nodes:const ExprNodes in N, links:const NameWork i
     facts:const OperandFacts in F, definition:UInt64, first:UInt64, used:UInt64, revision:UInt64, source_only:bool) -> UInt64
     where {const owner N, const owner L, const owner F} {
     val kind <- facts[definition].kind;
+    # The published scalar result row currently describes independent bits
+    # or a non-null loan with an owner role.
+    if (facts[definition].reception == nullable_ptr()) return no_node();
     if (immutable_text_kind(kind)) {
         if (first_owner_parameter(links, facts, first,
                                   facts[definition].owner, used) == no_node()) return no_node();
@@ -5917,7 +5931,7 @@ export func append_array_slot_interfaces(nodes:const ExprNodes in N, names:const
                             } };
                         if (result == 0:UInt8 || ((kind == scalar_enum() || kind == numeric_brand_type()) &&
                             facts[definition].identity == no_node()) ||
-                            facts[definition].reception == borrowed_ref() ||
+                            borrowed_reception(facts[definition].reception) ||
                             names[definition].declaration != definition || links[definition].next_method != no_node() ||
                             count >= intrinsic (len)(contracts) ||
                             !callable_formals(nodes, revision, used, definition, first) ||
@@ -6254,7 +6268,7 @@ func static_string(facts:const OperandFacts in F, at:UInt64) -> bool where {cons
 # List entries carry the reached normal tail type. Explicit discard still
 # checks that type, without imposing a read of the tail's target.
 func check_sequence_item(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
-    entry:const SequenceEntry in E) -> void
+    entry:const SequenceEntry in E, declares_callable:bool) -> void
     where {const owner N, owner F, const owner E} {
     val previous <- entry.previous;
     if (facts[entry.item].kind == pending_return_operand() ||
@@ -6275,15 +6289,17 @@ func check_sequence_item(nodes:const ExprNodes in N, facts:OperandFacts in F, at
     };
     val kind <- void_result();
     val callee <- facts[expression].call_definition;
-    # The sequence discards the call's payload. The invocation row still
-    # lacks a result until the selected definition is complete.
-    if (facts[expression].statement_operand && callee != no_node() && facts[callee].omitted_result) {
+    # A declaration has no runtime result and an intermediate pointer
+    # statement does not read the selected target.
+    if (declares_callable || (facts[expression].statement_operand &&
+        (facts[expression].reception == nullable_ptr() || (callee != no_node() && facts[callee].omitted_result)))) {
         only_void(facts, at);
         return
     };
     if (!binds_local_storage(nodes, expression)) {
         if (facts[at].arm_result != 0:UInt8 &&
-            (scalar_kind(facts[expression].kind) || static_string(facts, expression))) {
+            (scalar_kind(facts[expression].kind) || facts[expression].kind == null_literal() ||
+             static_string(facts, expression))) {
             copy_fact(facts, at, expression);
             return;
         } else {};
@@ -7076,7 +7092,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
             } else {};
         };
         if (diagnostic != 0:UInt8) return operand_problem(report, at, diagnostic);
-        check_sequence_item(nodes, facts, item, entry);
+        check_sequence_item(nodes, facts, item, entry, false);
         cursor <- item + 1:UInt64;
         item <- links[item].next;
     };
@@ -7205,16 +7221,43 @@ func check_scope_tail(facts:OperandFacts in F, scope:UInt64, tail:UInt64) -> UIn
     return diagnostic;
 }
 
-export func has_value_tail(facts:const OperandFacts in F, body:UInt64, function_form:bool) -> bool where {const owner F} {
-    return function_form && body != no_node() && scalar_kind(facts[body].kind);
+export func has_value_tail(facts:const OperandFacts in F, definition:UInt64, body:UInt64, function_form:bool)
+    -> bool where {const owner F} {
+    return function_form && body != no_node() && (scalar_kind(facts[body].kind) ||
+        (facts[definition].reception == nullable_ptr() && facts[body].kind == null_literal()))
 }
 
-func check_callable_tail(facts:const OperandFacts in F, definition:UInt64, callable:const CallableSites in C) -> UInt8
-    where {const owner F, const owner C} {
+func check_selected_return(nodes:const ExprNodes in N, facts:const OperandFacts in F, result:UInt64, value:UInt64)
+    -> UInt8 where {const owner N, const owner F} {
+    val pointer <- facts[result].reception == nullable_ptr();
+    val owner_site <- facts[value].owner;
+    val expected_owner <- facts[result].owner;
+    if (pointer && facts[value].kind == null_literal()) {
+        return if (owner_site == no_node() || owner_site == expected_owner) { 0:UInt8 }
+            else { owner_conflict(nodes, owner_site, expected_owner) }
+    };
+    val mode <- facts[value].reception;
+    if (!same_operand_type(facts, value, result) || (mode != borrowed_ref() && !(pointer && mode == nullable_ptr())))
+        return wrong_return_type();
+    if (scalar_kind(facts[result].kind) &&
+        (facts[value].byte_place || facts[value].reservation != no_node() ||
+         (!pointer && facts[value].target_presence != present_target()))) return unproved_nonnull_borrow();
+    if (owner_site != expected_owner) return owner_conflict(nodes, owner_site, expected_owner);
+    if (facts[value].target_readonly != 0:UInt8 && facts[result].target_readonly == 0:UInt8)
+        return expected_writable_place();
+    return 0:UInt8
+}
+
+func check_callable_tail(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    definition:UInt64, callable:const CallableSites in C) -> UInt8
+    where {const owner N, const owner F, const owner C} {
     if (!callable.function_form || facts[definition].omitted_result ||
         facts[definition].kind == never_result()) return 0:UInt8;
     val kind <- facts[callable.body].kind;
     if (kind == 0:UInt8) return unproved_result_contract();
+    if (facts[definition].reception == nullable_ptr() &&
+        has_value_tail(facts, definition, callable.body, true))
+        return check_selected_return(nodes, facts, definition, callable.body);
     if (scalar_kind(kind) && facts[definition].kind == void_result()) return value_tail_in_void_function();
     if (scalar_kind(kind) && !same_operand_type(facts, callable.body, definition) &&
         (facts[definition].reception != independent_value() ||
@@ -7278,18 +7321,8 @@ func validate_return(nodes:const ExprNodes in N, names:const NameBindings in B, 
         } else { wrong_return_type() }
     };
     if (facts[result_site].kind == product_kind() || facts[result_site].kind == source_builder_loan() ||
-        (scalar_kind(facts[result_site].kind) && facts[result_site].reception == borrowed_ref())) {
-        if (!same_operand_type(facts, value, result_site) || facts[value].reception != borrowed_ref())
-            return wrong_return_type();
-        if (scalar_kind(facts[result_site].kind) &&
-            (facts[value].byte_place || facts[value].reservation != no_node() ||
-             facts[value].target_presence != present_target())) return unproved_nonnull_borrow();
-        if (facts[value].owner != facts[result_site].owner)
-            return owner_conflict(nodes, facts[value].owner, facts[result_site].owner);
-        if (facts[value].target_readonly != 0:UInt8 && facts[result_site].target_readonly == 0:UInt8)
-            return expected_writable_place();
-        return 0:UInt8;
-    };
+        (scalar_kind(facts[result_site].kind) && borrowed_reception(facts[result_site].reception)))
+        return check_selected_return(nodes, facts, result_site, value);
     if (immutable_text_kind(facts[result_site].kind)) {
         if (!immutable_text_kind(facts[value].kind) ||
             (facts[result_site].kind == c_string_kind() && facts[value].kind != c_string_kind()))
@@ -7327,6 +7360,7 @@ func check_group(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
     };
     if (kind == product_kind()) return unsupported_product_layout();
     if (kind == void_result() || kind == never_result() || kind == exception_type() || immutable_text_kind(kind) ||
+        kind == null_literal() ||
         (kind == source_array_loan() && facts[inner].reception == borrowed_ref()) ||
         facts[inner].reception == nullable_ptr()) {
         copy_fact(facts, at, inner);
@@ -9350,10 +9384,13 @@ func apply_return_pattern(nodes:const ExprNodes in N, names:const NameBindings i
     val result <- if (inspect_scoped_procedure(nodes, revision, used, scope, handler)) { (handler.head) } else { scope };
     val kind <- facts[result].kind;
     val owner_name <- if (binding.owner_name == no_node()) { (pattern.owner_name) } else { (binding.owner_name) };
-    val borrowed <- pattern.mode == ReferenceReturnMode || owner_name != no_node();
+    val pointer <- pattern.mode == PointerReturnMode;
+    val borrowed <- pointer || pattern.mode == ReferenceReturnMode || owner_name != no_node();
     val owner_site <- facts[result].owner;
     if (borrowed) {
-        if (facts[result].reception != borrowed_ref()) return unsealed_returning_value();
+        val mode <- facts[result].reception;
+        if (!borrowed_reception(mode) || (pattern.binding != no_node() && pointer != (mode == nullable_ptr())))
+            return unsealed_returning_value();
         # Distinct owner roles can denote the same owner. This carrier can
         # inspect a proved shared role without a dynamic identity comparison.
         if (owner_site == no_node() || (owner_name != no_node() && names[owner_name].declaration != owner_site))
@@ -10032,7 +10069,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     val sequence <- inspect_sequence_entry(nodes, revision, used, at, entry);
     if (sequence == InvalidSequence) return invalid_operand_tree();
     if (sequence == BlockSequence || sequence == ModuleSequence) {
-        check_sequence_item(nodes, facts, at, entry);
+        check_sequence_item(nodes, facts, at, entry, sequence == ModuleSequence &&
+            names[entry.item].kind == callable_binding() && names[entry.item].declaration == entry.item);
         return 0:UInt8;
     };
     ref caught = make CatchSites { name <- no_node(); annotation <- no_node(); readonly <- false; };
@@ -10045,7 +10083,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     val callable_form <- inspect_callable(nodes, revision, used, at, callable);
     if (callable_form == InvalidCallable) return invalid_operand_tree();
     if (callable_form == ModuleCallable || callable_form == LexicalCallable || callable_form == CEntry)
-        return check_callable_tail(facts, at, callable);
+        return check_callable_tail(nodes, facts, at, callable);
     if (names[at].scope == no_node()) return 0:UInt8;
     ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node(); };
     if (inspect_type_assertion(nodes, revision, used, at, assertion)) {
@@ -10383,7 +10421,7 @@ func finish_pending_block(nodes:const ExprNodes in N, links:const NameWork in L,
         };
         if (facts[item].kind == pending_return_operand()) {
             if (inspect_sequence_entry(nodes, revision, used, item, entry) != BlockSequence) return false;
-            check_sequence_item(nodes, facts, item, entry);
+            check_sequence_item(nodes, facts, item, entry, false);
             if (facts[item].kind == pending_return_operand()) return false
         };
         item <- links[item].next
@@ -11103,6 +11141,9 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
             check_signature(nodes, names, links, facts, views, selected, cases, source_only,
                             form == ModuleCallable && needs_body_check(demand, at), report, at, tree.used, tree.revision, callable);
             if (report.diagnostic != 0:UInt8) return false;
+            if (callable.function_form && callable.body != no_node() && facts[at].reception == nullable_ptr()) {
+                (facts[callable.body].arm_result <- 1:UInt8):void
+            };
             has_omitted_result <- has_omitted_result || facts[at].omitted_result;
             if (form == ModuleCallable &&
                 transfer_name(source, nodes, definition_name(nodes, tree.revision, tree.used,

@@ -1208,7 +1208,7 @@ export func can_miss_return(nodes:const ExprNodes in N, facts:const OperandFacts
         return !find_signature_clause(nodes, revision, used, callable.signature, ValueResultClause, result_clause) ||
             result_clause == no_node()
     };
-    return facts[definition].kind != void_result() && !has_value_tail(facts, callable.body, callable.function_form);
+    return facts[definition].kind != void_result() && !has_value_tail(facts, definition, callable.body, callable.function_form);
 }
 
 func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSites in X,

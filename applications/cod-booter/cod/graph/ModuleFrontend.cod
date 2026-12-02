@@ -596,6 +596,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
     val annotation <- no_node();
     val selection <- no_node();
     val shape <- OtherSignatureSyntax;
+    val pointer <- false;
     val generic_diagnostic <- 0:UInt8;
     val scope <- no_node();
     for (at in 0:UInt64 .. used) {
@@ -646,16 +647,17 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
             return false
         };
         shape <- inspect_signature(nodes, revision, used, at, signature);
-        if (shape == PointerResultClause && bindings[at].kind != generic_method_binding()) {
-            binding_diagnostic(nodes, result, module_binding_failed(), unsupported_pointer_result(), at);
-            return false
-        };
-        if (shape == BorrowedResultClause) {
+        pointer <- shape == PointerResultClause;
+        if (shape == BorrowedResultClause || (pointer && bindings[at].kind != generic_method_binding())) {
             if (!inspect_type_annotation(nodes, revision, used, signature.annotation, target) || target.owner_name == no_node()) {
                 binding_diagnostic(nodes, result, module_binding_failed(), 101:UInt8, at);
                 return false;
             };
             marker <- target.target_type;
+            if (pointer && !source_place_scalar(bindings[marker].kind)) {
+                binding_diagnostic(nodes, result, module_binding_failed(), unsupported_pointer_result(), at);
+                return false
+            };
             text <- text_type(bindings[marker].kind);
             product <- bindings[marker].kind == record_type() || product_application_binding(bindings[marker].kind);
             if (!bindings[at].object_body_deferred &&
