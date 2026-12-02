@@ -104,6 +104,8 @@ using "./../graph/ModuleExportStorage.cod" ArrayReadCompletion {
 using "./NativeDeclarations.cod" { prepared_byte_function, prepared_array_length_call };
 using "./NativeDeclarations.cod" { source_call_allocates, SuppliedView { CheckedImportedArraySlotCall, BoundGenericCall } };
 
+export enum CheckedRoute:UInt8 { NoCheckedRoute, ExactCheckedRoute, OpenCheckedRoute, }
+
 export data CompletionSite {
     event:UInt8,
     presence:UInt8,
@@ -111,6 +113,9 @@ export data CompletionSite {
     local_return:UInt8,
     retains_caught:UInt8,
     forwarded_operand:UInt8,
+    # An additional route or a broad checked bound can hide an arrival
+    # behind the single category/destination used by ordinary completion.
+    checked_route:CheckedRoute,
     # The registration owning this delayed body, if any.
     delayed_action:UInt64,
     # The innermost supplying syntax site for this invoked body.
@@ -460,6 +465,7 @@ func initialize_site(sites:CompletionSites in X, at:UInt64) -> void where {owner
     sites[at].local_return <- 0:UInt8;
     sites[at].retains_caught <- 0:UInt8;
     sites[at].forwarded_operand <- 0:UInt8;
+    sites[at].checked_route <- NoCheckedRoute:CheckedRoute;
     sites[at].delayed_action <- no_node();
     sites[at].supplied_body <- no_node();
     sites[at].array_read_completion <- NoArrayRead;
@@ -1019,6 +1025,16 @@ func route_exception(nodes:const ExprNodes in N, names:const NameBindings in B,
                      module:UInt64, category:UInt64, checked:UInt8, event:UInt8) -> UInt8
     where {const owner N, const owner B, const owner L, const owner F, owner X} {
     val scope <- names[at].scope;
+    if (sites[at].guarded_by < used) {
+        if (sites[at].checked_route != (NoCheckedRoute:CheckedRoute) ||
+            (module == 0:UInt64 && category == exception_root_identity())) {
+            (sites[at].checked_route <- OpenCheckedRoute:CheckedRoute):void
+        } else {
+            if (checked_bound(module, category, checked)) {
+                (sites[at].checked_route <- ExactCheckedRoute:CheckedRoute):void
+            }
+        }
+    };
     sites[at].category_module <- module;
     val handler <- matching_handler(nodes, links, facts, sites, at, module, category, checked, used,
         revision);
