@@ -2219,9 +2219,9 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
                 return
             };
             mark_contextual_integer(nodes, work, count.item, at, state.syntax_revision);
-            val kind <- bindings[requested].kind;
-            if ((kind == array_type() || array_application_binding(kind) ||
-                 (kind == ordinary_selection() && bindings[bindings[requested].declaration].imported_kind == array_export())) &&
+            val array_kind <- bindings[requested].kind;
+            if ((array_kind == array_type() || array_application_binding(array_kind) ||
+                 (array_kind == ordinary_selection() && bindings[bindings[requested].declaration].imported_kind == array_export())) &&
                 !checked_ref_argument(nodes, tail) && is_raw_fill(source, nodes, at, fill.item)) {
                 remember(bindings, fill.item, at, raw_array_fill())
             };
