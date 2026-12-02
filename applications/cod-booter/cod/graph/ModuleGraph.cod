@@ -1811,7 +1811,7 @@ proc report_symbol_binder(source:const SourceBytes in S, lines:const SourceLines
             index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
         };
         val shape <- inspect_declaration(nodes, revision, used, declaration, declared);
-        if ((shape != NativeSymbolDeclaration && shape != ReferenceSymbolDeclaration) ||
+        if ((shape != NativeSymbolDeclaration && shape != ReferenceSymbolDeclaration && shape != ValueSymbolDeclaration) ||
             declared.name >= used || name_syntax(nodes, used, declared.name) != SymbolicName) return ScratchFailed;
         val definition_first <- syntax_first(nodes, used, declared.name);
         val definition_past <- syntax_past(nodes, used, declared.name);
