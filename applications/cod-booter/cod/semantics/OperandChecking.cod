@@ -4099,17 +4099,18 @@ func checked_source_parameter(contracts:const ModuleInterfaces in I, first:UInt6
 func checked_scalar_loan_result(contracts:const ModuleInterfaces in I, published:UInt64, header:UInt64)
     -> bool where {const owner I} {
     if (header >= published || published > intrinsic (len)(contracts)) return false;
-    const ref result = contracts[header:InterfaceRow];
-    val arity <- result.entry_count;
-    val role <- result.owner_role;
-    if (result.interface_kind != callable_binding() || result.membership != FixedMethods ||
-        result.callable_kind == NoCallableKind || result.has_here != 0:UInt8 ||
-        result.owner_count != 0:UInt64 || result.target_readonly > 1:UInt8 ||
-        !borrowed_reception(result.native_reception) ||
-        (result.result_kind != scalar_u64() && result.result_kind != scalar_bool()) ||
+    val row <- header:InterfaceRow;
+    val arity <- contracts[row].entry_count;
+    val role <- contracts[row].owner_role;
+    val kind <- contracts[row].result_kind;
+    if (contracts[row].interface_kind != callable_binding() || contracts[row].membership != FixedMethods ||
+        contracts[row].callable_kind == NoCallableKind || contracts[row].has_here != 0:UInt8 ||
+        contracts[row].owner_count != 0:UInt64 || contracts[row].target_readonly > 1:UInt8 ||
+        !borrowed_reception(contracts[row].native_reception) ||
+        (kind != scalar_u64() && kind != scalar_bool()) ||
         arity >= published - header || role >= arity) return false;
-    const ref anchor = contracts[(header + 1:UInt64 + role):InterfaceRow];
-    return anchor.owner_role == role && borrowed_reception(anchor.native_reception)
+    val anchor <- (header + 1:UInt64 + role):InterfaceRow;
+    return contracts[anchor].owner_role == role && borrowed_reception(contracts[anchor].native_reception)
 }
 
 func checked_source_call(contracts:const ModuleInterfaces in I, published:UInt64,

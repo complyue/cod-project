@@ -7068,12 +7068,12 @@ func stage_interface(nodes:const ExprNodes in N, names:const NameBindings in B,
         if (shape != ModuleCallable && shape != ModuleCallablePromise && shape != CProvider &&
             shape != CEntry)
             return no_node();
-        # The ordinary checked publisher owns these result and parameter rows.
-        if (shape == ModuleCallable && kind == callable_binding() &&
-            declares_scalar_loan(nodes, names, callable.signature, used, revision)) return count;
         result_kind <- if (inferred_void) { builtin_void() } else {
             declared_call_result(nodes, names, work, selected, form, used, revision, result_marker)
         };
+        # The ordinary checked publisher owns these result and parameter rows.
+        if (result_kind == 0:UInt8 && shape == ModuleCallable && kind == callable_binding() &&
+            declares_scalar_loan(nodes, names, callable.signature, used, revision)) return count;
         # The completed source/object callable publisher owns bottom results.
         if (kind == callable_binding() && result_kind == builtin_bottom()) return count;
         if (source_array_reader && shape == ModuleCallable && result_kind == 0:UInt8) {
