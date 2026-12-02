@@ -1,3 +1,4 @@
+using "./../semantics/OperandChecking.cod" { arm_result_mode, case_item_status, case_match_kind, case_guard_behavior, case_resume_mode, case_end_reachability, addition_call_kind, addition_copy_modes };
 using "./../semantics/OperandChecking.cod" { has_byte_place, uses_c_record_storage };
 using "./../semantics/OperandChecking.cod" { is_raw_array_element, array_slot_alias };
 using "./../semantics/OperandChecking.cod" { selected_addition_call, builtin_addition_call, ordinary_argument_value };
@@ -1685,7 +1686,7 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         plan.diagnostic <- invalid_native_module();
         return;
     };
-    if (facts[at].addition_call == builtin_addition_call()) {
+    if (addition_call_kind(facts, at) == builtin_addition_call()) {
         val second <- links[first_argument].next;
         ref binary = make BinarySites {
             left_operand <- ordinary_argument_value(nodes, state.syntax_used, state.syntax_revision, first_argument);
@@ -2016,7 +2017,7 @@ func lower_selected_addition(nodes:const ExprNodes in N, names:const NameBinding
     val right_words <- 0:UInt64;
     val left_layout <- no_node();
     val right_layout <- no_node();
-    if (facts[at].addition_copies != 0:UInt8) {
+    if (addition_copy_modes(facts, at) != 0:UInt8) {
         case state.aggregates[at] of {
             AdditionCopies { val lw <- left_words, val ll <- left_layout, val rw <- right_words, val rl <- right_layout, } -> {
                 left_words <- lw;
@@ -2055,7 +2056,7 @@ func lower_binary(nodes:const ExprNodes in N, names:const NameBindings in B, lin
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R, const owner I} {
     val left <- operands.left_operand;
     val right <- operands.right_operand;
-    if (facts[at].addition_call == selected_addition_call()) {
+    if (addition_call_kind(facts, at) == selected_addition_call()) {
         lower_selected_addition(nodes, names, links, interfaces, facts, sites, code, plan, state, at, left, right);
         return
     };
@@ -2128,7 +2129,7 @@ func lower_list_items(nodes:const ExprNodes in N, names:const NameBindings in B,
         expression <- entry.item;
         discarded_reservation <- reserves_storage(nodes, state.syntax_revision, state.syntax_used, expression) && (item != tail || destination == no_node());
         if (!discarded_reservation && scalar_kind(facts[item].kind) && facts[item].discarded_result == 0:UInt8) {
-            if ((facts[item].arm_result != 0:UInt8 || (item == tail && has_byte_place(facts, container))) &&
+            if ((arm_result_mode(facts, item) != 0:UInt8 || (item == tail && has_byte_place(facts, container))) &&
                 !(read_result && item == tail)) {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, expression);
             } else {
@@ -2296,7 +2297,7 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
                      facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                      plan:NativePlan in P, state:LoweringState in R, arm:UInt64, subject:UInt64, syntax:const CaseArmSites in I) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R, const owner I} {
-    val mode <- facts[arm].case_match;
+    val mode <- case_match_kind(facts, arm);
     val pattern <- syntax.pattern;
     val pattern_kind <- case_pattern(nodes, state.syntax_used, pattern);
     val loads_target <- case_loads_discriminator(facts, arm) &&
@@ -2351,7 +2352,7 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
         lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, guard);
         if (plan.diagnostic != 0:UInt8) return;
         if (state.live) {
-            val behavior <- facts[arm].case_guard;
+            val behavior <- case_guard_behavior(facts, arm);
             if (behavior == case_guard_tests()) {
                 val body <- new_block(plan);
                 command(code, plan, branch_equal(), slot(guard), 0:UInt64, next, body);
@@ -2394,7 +2395,7 @@ func lower_case_items(nodes:const ExprNodes in N, names:const NameBindings in B,
     val expression <- no_node();
     for (unused in 0:UInt64 .. syntax_len(nodes)) {
         if (item == no_node() || !state.live || plan.diagnostic != 0:UInt8) return;
-        if (facts[item].case_item == unreachable_case_item()) {
+        if (case_item_status(facts, item) == unreachable_case_item()) {
             plan.diagnostic <- unproved_callable_completion();
             return;
         } else {};
@@ -2471,7 +2472,7 @@ func lower_case(nodes:const ExprNodes in N, names:const NameBindings in B, links
     lower_case_items(nodes, names, links, interfaces, facts, sites, code, plan, state, choice);
     if (plan.diagnostic != 0:UInt8) return;
     val normal <- state.live;
-    if (normal && facts[at].case_end == 0:UInt8) {
+    if (normal && case_end_reachability(facts, at) == 0:UInt8) {
         plan.diagnostic <- unproved_callable_completion();
         return;
     } else {};
@@ -6238,7 +6239,7 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     val arm <- state.case_arm;
     ref selected_arm = make CaseArmSites { pattern <- no_node(); guard <- no_node(); body <- no_node(); arrow <- 0:UInt64; };
     val takes_scan <- inspect_case_arm(nodes, state.syntax_revision, state.syntax_used, arm, selected_arm) &&
-        selected_arm.body == scope && facts[scope].case_resume != 0:UInt8;
+        selected_arm.body == scope && case_resume_mode(facts, scope) != 0:UInt8;
     val scan_flag <- if (takes_scan) { new_slot(plan) } else { no_node() };
     state.active_scope <- scope;
     state.supplier_return <- no_node();
@@ -6269,7 +6270,7 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     lower_list(nodes, names, links, interfaces, facts, sites, code, plan, state, scope, BlockSequence, destination, false);
     if (plan.diagnostic != 0:UInt8) return;
     val normal <- state.live || state.local_return;
-    val scan_pending <- state.scope_scan_pending && facts[arm].case_resume == case_resumes_after_cleanup();
+    val scan_pending <- state.scope_scan_pending && case_resume_mode(facts, arm) == case_resumes_after_cleanup();
     if (state.live) {
         if (observes_value) {
             ref tail = make UInt64 { no_node() };

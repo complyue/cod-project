@@ -1,3 +1,4 @@
+using "./OperandChecking.cod" { case_item_status, case_match_kind, case_body_use, case_end_reachability, addition_call_kind };
 using "./OperandChecking.cod" { array_bounds_checked, has_byte_place, has_local_handle_loan, has_scoped_aggregate_loan };
 using "./OperandChecking.cod" array_slot_loan;
 using "./OperandChecking.cod" { selected_addition_call, builtin_addition_call };
@@ -759,10 +760,10 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (inspect_case_arm(nodes, revision, used, at, arm)) {
         inherit_context(sites, at, arm.guard, guard, incoming, replacing);
         inherit_context(sites, at, arm.body, guard, incoming, replacing);
-        if (arm.guard != no_node() && facts[at].case_match == misses_case_arm()) {
+        if (arm.guard != no_node() && case_match_kind(facts, at) == misses_case_arm()) {
             (sites[arm.guard].event <- skipped_operand()):void;
         };
-        if (facts[at].case_body == 0:UInt8) { (sites[arm.body].event <- skipped_operand()):void; };
+        if (case_body_use(facts, at) == 0:UInt8) { (sites[arm.body].event <- skipped_operand()):void; };
         return;
     };
     ref sequence = make SequenceEntry { previous <- no_node(); item <- no_node(); };
@@ -779,7 +780,7 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
                 }
             }
         };
-        if (role == BlockSequence && facts[at].case_item == unreachable_case_item()) {
+        if (role == BlockSequence && case_item_status(facts, at) == unreachable_case_item()) {
             (sites[sequence.item].event <- skipped_operand()):void;
         };
         return;
@@ -1561,7 +1562,7 @@ func case_can_complete(nodes:const ExprNodes in N, links:const NameWork in L, fa
                        choice:const CaseSites in I) -> bool
     where {const owner N, const owner L, const owner F, const owner X, const owner I} {
     if (!can_continue(sites, choice.subject)) return false;
-    if (facts[at].case_end != 0:UInt8 || has_case_break(sites, at)) return true;
+    if (case_end_reachability(facts, at) != 0:UInt8 || has_case_break(sites, at)) return true;
     ref item = make UInt64 { no_node() };
     if (!first_sequence_entry(nodes, revision, used, choice.items, BlockSequence, item)) return false;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
@@ -1569,7 +1570,7 @@ func case_can_complete(nodes:const ExprNodes in N, links:const NameWork in L, fa
     for (unused in 0:UInt64 .. used) {
         if (item == no_node()) return false;
         if (inspect_sequence_entry(nodes, revision, used, item, entry) != BlockSequence) return false;
-        if (inspect_case_arm(nodes, revision, used, entry.item, arm) && facts[entry.item].case_body != 0:UInt8 &&
+        if (inspect_case_arm(nodes, revision, used, entry.item, arm) && case_body_use(facts, entry.item) != 0:UInt8 &&
             can_continue(sites, arm.guard) && can_continue(sites, arm.body)) return true;
         item <- links[item].next;
     };
@@ -1821,7 +1822,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         sites[at].registration == no_node() && facts[at].kind == never_result()) {
         (sites[at].can_continue <- 0:UInt8):void
     };
-    if (facts[at].addition_call != 0:UInt8) {
+    if (addition_call_kind(facts, at) != 0:UInt8) {
         if (sites[at].registration != no_node() || sites[at].delayed_action != no_node() ||
             sites[at].supplied_body != no_node()) return unproved_deferred_error();
         return 0:UInt8
@@ -2155,9 +2156,9 @@ func record_array_reader_completion(nodes:const ExprNodes in N, facts:const Oper
         ref binary = make BinarySites {
             left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0:UInt64; arithmetic <- Addition; relation <- Equal
         };
-        if (facts[at].addition_call == builtin_addition_call() ||
+        if (addition_call_kind(facts, at) == builtin_addition_call() ||
             (inspect_binary(nodes, revision, used, at, binary) == ArithmeticBinary &&
-             facts[at].addition_call != selected_addition_call())) {
+             addition_call_kind(facts, at) != selected_addition_call())) {
             mark_completion_flag(sites, definition, numeric_fault_flag())
         };
     };

@@ -258,13 +258,6 @@ export data OperandFact {
     # Only admitted stable pointer holders and their copied selections get an identity.
     selection:UInt64,
     discarded_result:UInt8,
-    arm_result:UInt8,
-    case_item:UInt8,
-    case_match:UInt8,
-    case_body:UInt8,
-    case_guard:UInt8,
-    case_resume:UInt8,
-    case_end:UInt8,
     case_flags:UInt64,
     case_selection:UInt64,
     case_context:UInt64,
@@ -291,8 +284,6 @@ export data OperandFact {
     writable_text_place:UInt8,
     call_definition:UInt64,
     object_callee:UInt64,
-    addition_call:UInt8,
-    addition_copies:UInt8,
     generic_operand:GenericOperand,
     text_nul:UInt8,
     allocation_owner:UInt64,
@@ -317,6 +308,7 @@ export array OperandFacts[UInt64]:OperandFact;
 # regional extent alignment observation. Bits 6 through 10 hold index,
 # place-layout and loan facts. Bit 11 requires a regional owner. Bits 12
 # through 17 hold independent product, context and statement facts.
+# Bytes 3 and 4 retain the addition call and its copy modes.
 # set_fact clears bits 6 through 10 and the value-product flag.
 # copy_fact keeps its selective copies.
 export func integer_conversion(facts:const OperandFacts in F, at:UInt64)
@@ -390,6 +382,27 @@ export func array_slot_alias(facts:const OperandFacts in F, at:UInt64)
 func with_operand_flag(flags:UInt64, bit:UInt64, enabled:bool) -> UInt64 {
     val old <- (flags / bit) % 2:UInt64 * bit;
     return flags - old + (if (enabled) { bit } else { 0:UInt64 })
+}
+
+func with_operand_code(flags:UInt64, place:UInt64, code:UInt64) -> UInt64 {
+    val previous <- flags / place % 256:UInt64;
+    return flags - previous * place + (code % 256:UInt64) * place
+}
+
+export func addition_call_kind(facts:const OperandFacts in F, at:UInt64) -> UInt64 where {const owner F} {
+    return facts[at].operation_checks / 16777216:UInt64 % 256:UInt64
+}
+
+func set_addition_call(facts:OperandFacts in F, at:UInt64, code:UInt64) -> void where {owner F} {
+    (facts[at].operation_checks <- with_operand_code(facts[at].operation_checks, 16777216:UInt64, code)):void
+}
+
+export func addition_copy_modes(facts:const OperandFacts in F, at:UInt64) -> UInt64 where {const owner F} {
+    return facts[at].operation_checks / 4294967296:UInt64 % 256:UInt64
+}
+
+func set_addition_copies(facts:OperandFacts in F, at:UInt64, code:UInt64) -> void where {owner F} {
+    (facts[at].operation_checks <- with_operand_code(facts[at].operation_checks, 4294967296:UInt64, code)):void
 }
 
 export func has_bits_product(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
@@ -513,6 +526,64 @@ func with_array_slot_alias(flags:UInt64, enabled:bool) -> UInt64 {
 
 # Bits 0–1 hold the selected presence code. Bits 2 and 3 control
 # discriminator loading, and bit 4 marks a case result that needs a read.
+# Bytes 1 through 7 retain the independent arm and case codes. A new
+# scan starts with unknown presence and preserves the result-read bit.
+export func arm_result_mode(facts:const OperandFacts in F, at:UInt64) -> UInt64 where {const owner F} {
+    return facts[at].case_flags / 256:UInt64 % 256:UInt64
+}
+
+func set_arm_result(facts:OperandFacts in F, at:UInt64, code:UInt64) -> void where {owner F} {
+    (facts[at].case_flags <- with_operand_code(facts[at].case_flags, 256:UInt64, code)):void
+}
+
+export func case_item_status(facts:const OperandFacts in F, at:UInt64) -> UInt64 where {const owner F} {
+    return facts[at].case_flags / 65536:UInt64 % 256:UInt64
+}
+
+func set_case_item(facts:OperandFacts in F, at:UInt64, code:UInt64) -> void where {owner F} {
+    (facts[at].case_flags <- with_operand_code(facts[at].case_flags, 65536:UInt64, code)):void
+}
+
+export func case_match_kind(facts:const OperandFacts in F, at:UInt64) -> UInt64 where {const owner F} {
+    return facts[at].case_flags / 16777216:UInt64 % 256:UInt64
+}
+
+func set_case_match(facts:OperandFacts in F, at:UInt64, code:UInt64) -> void where {owner F} {
+    (facts[at].case_flags <- with_operand_code(facts[at].case_flags, 16777216:UInt64, code)):void
+}
+
+export func case_body_use(facts:const OperandFacts in F, at:UInt64) -> UInt64 where {const owner F} {
+    return facts[at].case_flags / 4294967296:UInt64 % 256:UInt64
+}
+
+func set_case_body(facts:OperandFacts in F, at:UInt64, code:UInt64) -> void where {owner F} {
+    (facts[at].case_flags <- with_operand_code(facts[at].case_flags, 4294967296:UInt64, code)):void
+}
+
+export func case_guard_behavior(facts:const OperandFacts in F, at:UInt64) -> UInt64 where {const owner F} {
+    return facts[at].case_flags / 1099511627776:UInt64 % 256:UInt64
+}
+
+func set_case_guard(facts:OperandFacts in F, at:UInt64, code:UInt64) -> void where {owner F} {
+    (facts[at].case_flags <- with_operand_code(facts[at].case_flags, 1099511627776:UInt64, code)):void
+}
+
+export func case_resume_mode(facts:const OperandFacts in F, at:UInt64) -> UInt64 where {const owner F} {
+    return facts[at].case_flags / 281474976710656:UInt64 % 256:UInt64
+}
+
+func set_case_resume(facts:OperandFacts in F, at:UInt64, code:UInt64) -> void where {owner F} {
+    (facts[at].case_flags <- with_operand_code(facts[at].case_flags, 281474976710656:UInt64, code)):void
+}
+
+export func case_end_reachability(facts:const OperandFacts in F, at:UInt64) -> UInt64 where {const owner F} {
+    return facts[at].case_flags / 72057594037927936:UInt64 % 256:UInt64
+}
+
+func set_case_end(facts:OperandFacts in F, at:UInt64, code:UInt64) -> void where {owner F} {
+    (facts[at].case_flags <- with_operand_code(facts[at].case_flags, 72057594037927936:UInt64, code)):void
+}
+
 func case_selected_presence(facts:const OperandFacts in F, at:UInt64)
     -> UInt8 where {const owner F} {
     val presence <- facts[at].case_flags % 4:UInt64;
@@ -533,7 +604,7 @@ func reset_case_scan_flags(facts:OperandFacts in F, at:UInt64)
     -> void where {owner F} {
     val flags <- facts[at].case_flags;
     val presence:UInt64 <- unknown_target();
-    (facts[at].case_flags <- flags - flags % 16:UInt64 + presence):void
+    (facts[at].case_flags <- flags / 16:UInt64 % 2:UInt64 * 16:UInt64 + presence):void
 }
 
 export func case_loads_discriminator(facts:const OperandFacts in F, at:UInt64)
@@ -7688,8 +7759,8 @@ func check_sequence_item(nodes:const ExprNodes in N, facts:OperandFacts in F, at
         return
     };
     if (previous != no_node() && facts[previous].kind == never_result()) {
-        if (facts[entry.item].case_resume == linked_case_resume()) {
-            (facts[entry.item].case_resume <- unreachable_case_resume()):void
+        if (case_resume_mode(facts, entry.item) == linked_case_resume()) {
+            set_case_resume(facts, entry.item, unreachable_case_resume())
         };
         set_result(facts, at, never_result());
         return;
@@ -7711,10 +7782,10 @@ func check_sequence_item(nodes:const ExprNodes in N, facts:OperandFacts in F, at
         return
     };
     if (!binds_local_storage(nodes, expression)) {
-        if (facts[at].arm_result != 0:UInt8 &&
+        if (arm_result_mode(facts, at) != 0:UInt8 &&
             (scalar_kind(facts[expression].kind) || facts[expression].kind == null_literal() ||
              facts[expression].kind == unresolved_integer() || static_string(facts, expression) ||
-             (facts[at].arm_result == conditional_arm_result() && borrowed_member_result(facts, expression)) ||
+             (arm_result_mode(facts, at) == conditional_arm_result() && borrowed_member_result(facts, expression)) ||
              (facts[expression].reception == nullable_ptr() &&
                 (facts[expression].kind == source_sum_target() || facts[expression].kind == source_product_loan())))) {
             copy_fact(facts, at, expression);
@@ -7732,7 +7803,7 @@ func sequence_result(facts:const OperandFacts in F, tail:UInt64) -> UInt8 where 
 }
 
 func apply_block_result(facts:OperandFacts in F, at:UInt64, tail:UInt64) -> void where {owner F} {
-    if (tail != no_node() && facts[at].arm_result != 0:UInt8) { copy_fact(facts, at, tail); } else {
+    if (tail != no_node() && arm_result_mode(facts, at) != 0:UInt8) { copy_fact(facts, at, tail); } else {
         val result <- sequence_result(facts, tail);
         if (scalar_kind(result)) { set_bits_result(facts, at, tail); } else { set_result(facts, at, result); }
     }
@@ -8149,7 +8220,7 @@ func case_resume_kind(nodes:const ExprNodes in N, names:const NameBindings in B,
     val full <- is_scope_block(nodes, body) && block_tail(nodes, revision, used, body, tail);
     for (unused in 0:UInt64 .. used) {
         if (scan == no_node()) return replaced_case_resume();
-        if (facts[scan].case_resume != unreachable_case_resume() &&
+        if (case_resume_mode(facts, scan) != unreachable_case_resume() &&
             case_transfer_survives(nodes, names, facts, scan, used, revision) &&
             (!full || !has_terminal_defer_before(nodes, links, facts, tail, syntax_first(nodes, used, scan), revision, used)))
             return case_resumes_after_cleanup();
@@ -8162,10 +8233,10 @@ func prepare_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B,
                       links:const NameWork in L, facts:OperandFacts in F, arm:UInt64, used:UInt64, revision:UInt64,
                       sites:const CaseArmSites in A) -> UInt8
     where {const owner N, const owner B, const owner L, owner F, const owner A} {
-    facts[arm].case_resume <- case_resume_kind(nodes, names, links, facts, arm, sites.body, used, revision);
+    set_case_resume(facts, arm, case_resume_kind(nodes, names, links, facts, arm, sites.body, used, revision));
     val behavior <- case_condition(nodes, facts, sites.guard, used, revision);
     if (behavior == 0:UInt8) return expected_boolean_condition();
-    facts[arm].case_guard <- behavior;
+    set_case_guard(facts, arm, behavior);
     return 0:UInt8;
 }
 
@@ -8393,7 +8464,7 @@ func match_case_arm(facts:OperandFacts in F, coverage:const CaseCoverage in V,
     val matches_all <- all_pattern || (null_pattern && !had_present) ||
         (present_pattern && !had_absence) ||
         (member != no_node() && coverage.remaining == 1:UInt64 && !had_absence);
-    facts[arm].case_match <- if (matches_all) { matches_case_arm() } else { tests_case_arm() };
+    set_case_match(facts, arm, if (matches_all) { matches_case_arm() } else { tests_case_arm() });
     set_case_presence(facts, arm, case_presence(matches_present, matches_absence));
     facts[arm].case_selection <- facts[subject].selection;
     return;
@@ -8444,15 +8515,15 @@ func finish_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, 
                      coverage:CaseCoverage in V, at:UInt64, arm:UInt64, member:UInt64, borrowed:bool, used:UInt64, revision:UInt64,
                      sites:const CaseArmSites in A, pattern:CasePatternSyntax) -> UInt8
     where {const owner N, const owner B, const owner L, owner F, owner V, const owner A} {
-    if (facts[arm].case_match == misses_case_arm()) return 0:UInt8;
+    if (case_match_kind(facts, arm) == misses_case_arm()) return 0:UInt8;
     val matches_present <- coverage.remaining != 0:UInt64 && pattern != NullCaseTarget;
     val matches_absence <- coverage.absent && (pattern == AnyCaseTarget || pattern == NullCaseTarget);
     val guard <- sites.guard;
-    val behavior <- facts[arm].case_guard;
+    val behavior <- case_guard_behavior(facts, arm);
     val body <- sites.body;
     val enters_body <- behavior != case_guard_exits() && behavior != case_guard_declines();
     val declines <- behavior == case_guard_declines() || behavior == case_guard_tests();
-    val falls_through <- enters_body && facts[arm].case_resume == case_resumes_after_cleanup();
+    val falls_through <- enters_body && case_resume_mode(facts, arm) == case_resumes_after_cleanup();
     if (declines || falls_through) {
         if (borrowed && matches_present && (case_may_write(nodes, links, guard, used, revision) ||
                                              (falls_through && case_may_write(nodes, links, body, used, revision)))) {
@@ -8468,7 +8539,7 @@ func finish_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, 
         };
     };
     if (!enters_body) return 0:UInt8;
-    facts[arm].case_body <- 1:UInt8;
+    set_case_body(facts, arm, 1:UInt8);
     if (pattern == ValueCaseTarget) {
         check_case_place_lifetime(nodes, names, facts, body, sites.pattern, used, revision)
     };
@@ -8619,7 +8690,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
             if (!completed) { set_result(facts, at, never_result()); return true; } else {};
             if (case_has_paths(coverage)) {
                 if (scalar_kind(facts[at].kind)) return operand_problem(report, at, incomplete_value_case());
-                facts[at].case_end <- 1:UInt8;
+                set_case_end(facts, at, 1:UInt8);
                 only_void(facts, at);
                 return true;
             } else {};
@@ -8631,7 +8702,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
             return operand_problem(report, at, invalid_operand_tree());
         expression <- entry.item;
         reached <- case_has_paths(coverage);
-        if (!reached) { (facts[item].case_item <- unreachable_case_item()):void; } else {};
+        if (!reached) { set_case_item(facts, item, unreachable_case_item()); } else {};
         if (inspect_case_arm(nodes, revision, used, expression, arm)) {
             mode <- case_pattern(nodes, used, arm.pattern);
             diagnostic <- prepare_case_pattern(source, nodes, names, links, selected, facts, views, cases,
@@ -8647,10 +8718,10 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
             diagnostic <- finish_case_arm(nodes, names, links, facts, coverage, at, expression, member, borrowed, used, revision, arm, mode);
             if (diagnostic != 0:UInt8) return operand_problem(report, at, diagnostic);
             diagnostic <- merge_case_breaks(nodes, names, facts, last_exit, at, arm.guard,
-                                            facts[expression].case_match != misses_case_arm(), used, revision);
+                                            case_match_kind(facts, expression) != misses_case_arm(), used, revision);
             if (diagnostic != 0:UInt8) return operand_problem(report, at, diagnostic);
             (diagnostic <- merge_case_breaks(nodes, names, facts, last_exit, at, arm.body,
-                                             facts[expression].case_body != 0:UInt8, used, revision)):void;
+                                             case_body_use(facts, expression) != 0:UInt8, used, revision)):void;
         } else {
             if (reached) {
                 set_case_presence(facts, item, case_presence(coverage.remaining != 0:UInt64, coverage.absent));
@@ -8716,7 +8787,7 @@ func merge_guard_result(nodes:const ExprNodes in N, facts:OperandFacts in F, at:
     val kind <- facts[arm].kind;
     if (discard && (scalar_kind(kind) || immutable_text_kind(kind)))
         return merge_result(facts, at, void_result(), 0:UInt64, 0:UInt64);
-    if (facts[at].arm_result == 0:UInt8 || !scalar_kind(kind)) return merge_result(facts, at, kind, facts[arm].identity, facts[arm].identity_module);
+    if (arm_result_mode(facts, at) == 0:UInt8 || !scalar_kind(kind)) return merge_result(facts, at, kind, facts[arm].identity, facts[arm].identity_module);
     if (facts[arm].reception == nullable_ptr() && facts[at].discarded_result == 0:UInt8)
         return unproved_nonnull_borrow();
     # A native result slot can hold either bits or a target. A guard with
@@ -8796,7 +8867,7 @@ func check_scope_tail(facts:OperandFacts in F, scope:UInt64, tail:UInt64) -> UIn
     val module <- if (tail == no_node()) { 0:UInt64 } else { (facts[tail].identity_module) };
     val diagnostic <- join_scope_result(facts, scope, kind, identity, module);
     if (diagnostic == 0:UInt8 && facts[scope].kind == 0:UInt8) {
-        if (kind == never_result() || facts[scope].case_resume != 0:UInt8) { set_result(facts, scope, never_result()); }
+        if (kind == never_result() || case_resume_mode(facts, scope) != 0:UInt8) { set_result(facts, scope, never_result()); }
         else { only_void(facts, scope); };
     } else {};
     return diagnostic;
@@ -9275,7 +9346,7 @@ func check_addition_use(nodes:const ExprNodes in N, names:const NameBindings in 
     if (choice.definition == no_node() && choice.interface == (no_node()):InterfaceRow) {
         diagnostic <- check_numeric_expression(nodes, facts, at, binary);
         if (diagnostic != 0:UInt8) return if (previous) { missing_preceding_operator() } else { diagnostic };
-        if (first_argument != no_node()) { (facts[at].addition_call <- builtin_addition_call()):void };
+        if (first_argument != no_node()) { set_addition_call(facts, at, builtin_addition_call()) };
         return 0:UInt8
     };
     ref parts = make AdditionSignature {
@@ -9309,9 +9380,9 @@ func check_addition_use(nodes:const ExprNodes in N, names:const NameBindings in 
     if (diagnostic != 0:UInt8) return diagnostic;
     diagnostic <- prepare_addition_operand(nodes, facts, right, second_argument, parts.right);
     if (diagnostic != 0:UInt8) return diagnostic;
-    facts[at].addition_call <- selected_addition_call();
-    facts[at].addition_copies <- (if (parts.left.kind == prepared_product_argument()) { 1:UInt8 } else { 0:UInt8 }) +
-        (if (parts.right.kind == prepared_product_argument()) { 2:UInt8 } else { 0:UInt8 });
+    set_addition_call(facts, at, selected_addition_call());
+    set_addition_copies(facts, at, (if (parts.left.kind == prepared_product_argument()) { 1:UInt8 } else { 0:UInt8 }) +
+        (if (parts.right.kind == prepared_product_argument()) { 2:UInt8 } else { 0:UInt8 }));
     return 0:UInt8
 }
 
@@ -9687,9 +9758,9 @@ func record_case_fallthrough(nodes:const ExprNodes in N, names:const NameBinding
     ref sites = make CaseArmSites { pattern <- no_node(); guard <- no_node(); body <- no_node(); arrow <- 0:UInt64; };
     if (!inspect_case_arm(nodes, revision, used, arm, sites)) return invalid_operand_tree();
     record_case_exit(facts, at, arm);
-    facts[at].case_resume <- linked_case_resume();
+    set_case_resume(facts, at, linked_case_resume());
     if (sites.body == scope && is_scope_block(nodes, scope)) {
-        (facts[scope].case_resume <- case_resumes_after_cleanup()):void;
+        set_case_resume(facts, scope, case_resumes_after_cleanup());
     } else {};
     return 0:UInt8;
 }
@@ -13268,7 +13339,7 @@ func discard_result(facts:OperandFacts in F, at:UInt64, mode:UInt8) -> void wher
 
 func inherit_result_use(facts:OperandFacts in F, parent:UInt64, child:UInt64) -> void where {owner F} {
     if (child == no_node()) return;
-    facts[child].arm_result <- facts[parent].arm_result;
+    set_arm_result(facts, child, arm_result_mode(facts, parent));
     facts[child].discarded_result <- facts[parent].discarded_result;
     return;
 }
@@ -13324,13 +13395,13 @@ func prepare_result_use(nodes:const ExprNodes in N, facts:OperandFacts in F, at:
     };
     ref arm = make CaseArmSites { pattern <- no_node(); guard <- no_node(); body <- no_node(); arrow <- 0:UInt64; };
     if (inspect_case_arm(nodes, revision, used, at, arm)) {
-        facts[arm.body].arm_result <- 1:UInt8;
+        set_arm_result(facts, arm.body, 1:UInt8);
         return;
     };
     ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node(); };
     if (inspect_conditional(nodes, revision, used, at, branch)) {
-        facts[branch.consequent].arm_result <- conditional_arm_result();
-        facts[branch.alternative].arm_result <- conditional_arm_result();
+        set_arm_result(facts, branch.consequent, conditional_arm_result());
+        set_arm_result(facts, branch.alternative, conditional_arm_result());
         if (is_statement_operand(facts, at) && is_braced_statement_guard(nodes, branch, used, revision)) {
             # The guard can join without a payload. Only ordinary discard
             # reaches its arms, so nested value joins still check their types.
@@ -13356,7 +13427,7 @@ func prepare_result_use(nodes:const ExprNodes in N, facts:OperandFacts in F, at:
             };
         };
     };
-    if (facts[at].discarded_result == 0:UInt8 && facts[at].arm_result == 0:UInt8) return;
+    if (facts[at].discarded_result == 0:UInt8 && arm_result_mode(facts, at) == 0:UInt8) return;
     ref child = make UInt64 { no_node() };
     if (inspect_group(nodes, revision, used, at, child) == ParenthesizedExpression ||
         (!is_scope_block(nodes, at) && block_tail(nodes, revision, used, at, child))) {
@@ -13882,13 +13953,6 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         if (!facts[at].fixed_value_signature) { set_fact(facts, at, 0:UInt8, 0:UInt8, no_node(), 0:UInt64, 0:UInt8) };
         facts[at].needs_target <- 0:UInt8;
         facts[at].discarded_result <- 0:UInt8;
-        facts[at].arm_result <- 0:UInt8;
-        facts[at].case_item <- 0:UInt8;
-        facts[at].case_match <- misses_case_arm();
-        facts[at].case_body <- 0:UInt8;
-        facts[at].case_guard <- 0:UInt8;
-        facts[at].case_resume <- 0:UInt8;
-        facts[at].case_end <- 0:UInt8;
         reset_case_scan_flags(facts, at);
         facts[at].case_selection <- no_node();
         facts[at].case_context <- no_node();
@@ -13905,8 +13969,6 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].last_initializer <- no_node();
         facts[at].call_definition <- no_node();
         facts[at].object_callee <- no_node();
-        facts[at].addition_call <- 0:UInt8;
-        facts[at].addition_copies <- 0:UInt8;
         facts[at].allocation_owner <- no_node();
         facts[at].generic_operand <- (NoGenericOperand:GenericOperand);
         facts[at].here_owner <- no_node();
@@ -13982,7 +14044,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
                             form == ModuleCallable && needs_body_check(demand, at), report, at, tree.used, tree.revision, callable);
             if (report.diagnostic != 0:UInt8) return false;
             if (callable.function_form && callable.body != no_node() && facts[at].reception == nullable_ptr()) {
-                (facts[callable.body].arm_result <- 1:UInt8):void
+                set_arm_result(facts, callable.body, 1:UInt8)
             };
             if (facts[at].omitted_result) { (omitted_results <- omitted_results + 1:UInt64):void };
             if (form == ModuleCallable &&

@@ -1,3 +1,4 @@
+using "./../semantics/OperandChecking.cod" { addition_call_kind, addition_copy_modes };
 using "./../providers" ABIStorageRows;
 using "./ObjectRecordLayouts.cod" c_record_layout;
 using "./../syntax/ParserStorage.cod" {
@@ -755,21 +756,21 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                     if (words == 0:UInt64) return at;
                     (plans[at] <- make ReceiveBitsCall { words <- words }):void
                 };
-                if (facts[at].addition_call == selected_addition_call() && facts[at].addition_copies != 0:UInt8 &&
+                if (addition_call_kind(facts, at) == selected_addition_call() && addition_copy_modes(facts, at) != 0:UInt8 &&
                     inspect_binary(nodes, revision, used, at, binary) == ArithmeticBinary) {
                     result_words <- case plans[at] of { ReceiveBitsCall { val words <-, } -> words; _ -> 0:UInt64 };
                     left_words <- 0:UInt64;
                     right_words <- 0:UInt64;
                     left_layout <- no_node();
                     right_layout <- no_node();
-                    if (facts[at].addition_copies % 2:UInt8 != 0:UInt8) {
+                    if (addition_copy_modes(facts, at) % 2:UInt8 != 0:UInt8) {
                         argument_type.defining_module <- facts[binary.left_operand].identity_module;
                         argument_type.identity <- facts[binary.left_operand].identity;
                         left_words <- object_extent(argument_type, layouts, interfaces, published);
                         left_layout <- copy_layout(argument_type, interfaces, local_types, prefixes, plans);
                         if (left_words == 0:UInt64 || left_layout == no_node()) return at
                     };
-                    if (facts[at].addition_copies >= 2:UInt8) {
+                    if (addition_copy_modes(facts, at) >= 2:UInt8) {
                         argument_type.defining_module <- facts[binary.right_operand].identity_module;
                         argument_type.identity <- facts[binary.right_operand].identity;
                         right_words <- object_extent(argument_type, layouts, interfaces, published);
