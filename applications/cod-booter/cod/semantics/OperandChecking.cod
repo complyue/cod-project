@@ -8143,8 +8143,12 @@ func check_addition_use(nodes:const ExprNodes in N, names:const NameBindings in 
         case interfaces[choice.interface].payload of {
             AdditionMethod { val a <- left, val b <- right, val fixed_context <-, val entry_admitted <-, } -> {
                 if (!entry_admitted || (receiver_change && !fixed_context)) return unresolved_operator_context();
-                parts.left <- a;
-                (parts.right <- b):void
+                parts.left.kind <- a.kind;
+                parts.left.module <- a.module;
+                parts.left.identity <- a.identity;
+                parts.right.kind <- b.kind;
+                parts.right.module <- b.module;
+                (parts.right.identity <- b.identity):void
             };
             _ -> { return invalid_operand_tree() }
         };

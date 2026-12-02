@@ -74,7 +74,7 @@ using "./ModuleExports.cod" {
     resolve_enum_selections, resolve_sum_selections, verify_aggregate_selections,
     invalid_export_tree, missing_module_export, wrong_export_kind, missing_enum_member, unproved_import_interpretation,
     CheckedSelections, CheckedSelection { UnpublishedSelection, SelectedResource },
-    checked_lexical_selection_kind, defining_symbol_row, symbol_export,
+    checked_lexical_selection_kind, defining_symbol_row, symbol_export, callable_export, addition_family_shape,
     StagedExportNames, StagedExportUses, SelectionSpelling { SourceSpelling, GraphSpelling },
     measure_module_selections, stage_module_selections, project_written_selections,
 };
@@ -2023,7 +2023,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     val count <- 0:UInt64;
     val conflict <- no_node();
-    if (!publish_module_exports(source, nodes, names, selected, work, checked_selections,
+    if (!publish_module_exports(source, nodes, names, selected, checked_selections,
         catalog_spellings, spellings, aggregate_facts, publication, used, result.frontend.tree.revision,
         staged, export_names, export_uses, callable_uses, count, conflict)) {
         if (conflict != no_node()) {
@@ -2036,10 +2036,20 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         return ScratchFailed;
     } else {};
     val named_count <- count;
-    if (!publish_namespace_bindings(source.size, nodes, names, selected, work, aggregate_facts, publication,
+    if (!publish_namespace_bindings(source.size, nodes, names, selected, aggregate_facts, publication,
             used, revision, staged, export_names, export_uses, named_count)) {
         report_scratch_error(diagnostic, 1:UInt32);
         return ScratchFailed
+    };
+    val addition_rows <- addition_interface_capacity(names, work, published_interfaces, interface_count, used);
+    if (addition_rows != 0:UInt64) {
+        val definition <- no_node();
+        for (at in 0:UInt64 .. named_count) {
+            definition <- staged[at:ExportRow].identity;
+            if (staged[at:ExportRow].origin_module == publication.module_identity &&
+                staged[at:ExportRow].kind == callable_export() && definition < used && work[definition].addition_method)
+                { (staged[at:ExportRow].shape <- addition_family_shape()):void }
+        }
     };
     val object_base <- if (native) { (progress[0:UInt64].function_base) } else { no_node() };
     val interfaces <- publish_interfaces(nodes, names, selected, work, views, routines, used, revision,
@@ -2079,7 +2089,6 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                                                result.frontend.tree.revision, publication.module_identity, interfaces, staged_interfaces)):void;
     } else {};
     if (interfaces != no_node()) {
-        val addition_rows <- addition_interface_capacity(names, work, published_interfaces, interface_count, used);
         if (addition_rows >= no_node() - interfaces) return ScratchFailed;
         if (addition_rows != 0:UInt64) {
             reserve_interfaces(staged_interfaces, interfaces, interfaces + addition_rows);
