@@ -46,6 +46,7 @@ using "./../syntax/ParserStorage.cod" {
     EnumMemberSites, inspect_enum_member, EnumIntegerSyntax, inspect_enum_integer, SumArmSites, inspect_sum_arm,
 };
 using "./NameResolution.cod" {
+    builtin_i32, IntegerContext { NoIntegerContext, DeclaredIntegerResult },
     NameBindings, NameWork, locate_record_field, formal_binding, local_binding,
     ordinary_selection, callable_binding, record_type, array_type, native_scalar, enum_value, find_enum_member, find_enum_code,
     is_lexical_builder, lexical_builder_record, lexical_builder_type, abstract_type_binding,
@@ -308,6 +309,7 @@ func trace_type(source:const SourceBytes in S, nodes:const ExprNodes in N, names
                     return true;
                 };
                 IntegerLiteral -> {
+                    if (work[at].integer_context == DeclaredIntegerResult) return false;
                     result.kind <- builtin_i64();
                     result.defining_module <- 0:UInt64;
                     result.identity <- 0:UInt64;
@@ -641,7 +643,7 @@ func prepare_selected_enum_value(names:const NameBindings in B, selected:const S
 }
 
 func integer_scalar(kind:UInt8) -> bool {
-    return kind == builtin_u8() || kind == builtin_u32() || kind == builtin_u64() || kind == builtin_i64()
+    return kind == builtin_u8() || kind == builtin_u32() || kind == builtin_u64() || kind == builtin_i64() || kind == builtin_i32()
 }
 
 export func selected_brand_kind(names:const NameBindings in B, selected:const SelectedExports in E, marker:UInt64)
@@ -681,16 +683,19 @@ export func positive_integer_fits(magnitude:UInt64, kind:UInt8) -> bool {
     if (kind == builtin_u64()) return true;
     if (kind == builtin_u8()) return magnitude <= 255:UInt64;
     if (kind == builtin_u32()) return magnitude <= 4294967295:UInt64;
+    if (kind == builtin_i32()) return magnitude <= 2147483647:UInt64;
     return kind == builtin_i64() && magnitude <= 9223372036854775807:UInt64
 }
 
 export func integer_literal_fits(magnitude:UInt64, negative:bool, kind:UInt8) -> bool {
+    if (negative && kind == builtin_i32()) return magnitude <= 2147483648:UInt64;
     if (negative) return kind == builtin_i64() && magnitude <= 9223372036854775808:UInt64;
     return positive_integer_fits(magnitude, kind)
 }
 
-export func integer_literal_bits(magnitude:UInt64, negative:bool) -> UInt64 {
+export func integer_literal_bits(magnitude:UInt64, negative:bool, kind:UInt8) -> UInt64 {
     if (!negative || magnitude == 0:UInt64) return magnitude;
+    if (kind == builtin_i32()) return 4294967296:UInt64 - magnitude;
     return no_node() - (magnitude - 1:UInt64)
 }
 
@@ -749,14 +754,14 @@ export func prepare_type_uses(source:const SourceBytes in S, nodes:const ExprNod
                         return declared_expression_failure(report, unproved_type_assertion(), marker);
                     if (!integer_literal_fits(literal.magnitude, literal.negative, representation))
                         return declared_expression_failure(report, numeric_literal_code(), operand);
-                    code <- integer_literal_bits(literal.magnitude, literal.negative);
+                    code <- integer_literal_bits(literal.magnitude, literal.negative, representation);
                     if (!direct) { mark_folded_assertion_operand(nodes, work, operand, used, revision) };
                     work[at].type_selection <- ConstantNumericAssertion;
                     work[at].enum_code <- code;
                     work[at].scalar_backing <- representation;
                     remember_type(work, at, wanted)
                 } else {
-                    if (representation != builtin_i64()) {
+                    if (representation != builtin_i64() && representation != builtin_i32()) {
                         work[at].type_selection <- UnsignedValueAssertion;
                         work[at].scalar_backing <- representation;
                         remember_type(work, at, wanted)
@@ -936,7 +941,7 @@ export func check_declared_expressions(source:const SourceBytes in S, nodes:cons
     val place_operation <- PlaceRebind;
     val subject <- no_node();
     for (at in 0:UInt64 .. used) {
-        if (required_site == no_node() && (work[at].contextual_integer || uses_scalar_brand(names, selected, work, at))) {
+        if (required_site == no_node() && (work[at].integer_context != NoIntegerContext || uses_scalar_brand(names, selected, work, at))) {
             (required_site <- at):void
         };
         if (inspect_local_binding(nodes, revision, used, at, local) && local.mode != ExceptionLocal &&

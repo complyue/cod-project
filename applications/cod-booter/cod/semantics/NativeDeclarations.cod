@@ -87,7 +87,7 @@ using "./NameResolution.cod" { source_call_scalar, source_place_scalar, declares
     record_type, array_type, c_constructor, c_operation, c_entry, callable_binding, owner_binding,
     ordinary_selection, symbolic_selection, native_symbol_binding, reference_symbol_binding, abstract_type_binding,
     has_exception_parent, lexical_builder_record, is_lexical_builder, lexical_builder_type, definition_name, native_scalar, builtin_type_kind, builtin_bool,
-    builtin_u8, builtin_u32, builtin_u64, builtin_i64, builtin_void, builtin_string, builtin_c_string, text_type,
+    builtin_u8, builtin_u32, builtin_u64, builtin_i64, builtin_i32, builtin_void, builtin_string, builtin_c_string, text_type,
     variadic_method_formal, unprovided_callable_promise, unsupported_ordinary_construction, unsupported_reference_slot_formal,
     local_sum_value_type,
     generic_type_binding, generic_array_binding, closed_array_binding, array_application_binding, generic_constructor_binding, generic_method_binding,
@@ -8349,7 +8349,7 @@ export func stage_object_native_interfaces(nodes:const ExprNodes in N, names:con
 
 export func object_native_width(kind:UInt8) -> UInt64 {
     if (kind == builtin_u8() || kind == builtin_bool()) return 1:UInt64;
-    if (kind == builtin_u32()) return 4:UInt64;
+    if (kind == builtin_u32() || kind == builtin_i32()) return 4:UInt64;
     if (kind == builtin_u64() || kind == builtin_i64()) return 8:UInt64;
     if (kind == builtin_void() || kind == c_handle_type()) return 0:UInt64;
     return no_node()

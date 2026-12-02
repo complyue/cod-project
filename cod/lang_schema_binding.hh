@@ -163,7 +163,7 @@ inline CasePattern bind_case_pattern(const CheckedProgram &program, const Type &
 
 inline CasePattern bind_integer_case_pattern(const CheckedProgram &program, const Type &subject,
                                              const Type &literal, const Expression &arm) {
-  if (!integral(subject) || !integral(literal))
+  if (!fixed_integer(subject) || !fixed_integer(literal))
     fail(arm.at, "an integer case pattern requires a fixed-width integer subject and literal type");
   const auto literal_name = [&] {
     return match_type_name(program, literal, arm.annotation ? *arm.annotation : literal);

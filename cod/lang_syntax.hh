@@ -225,7 +225,7 @@ struct Type {
               named, unit, quantity, product, region_schema, region, regional, array, reference, null_ref, abstract_type, arguments, parameter,
               exception, never, c_type_marker, native_handle, exception_holder, enumeration, string, c_string, builder_storage,
               sum, product_template, product_application, sum_template, sum_application, numeric_brand, opaque_brand,
-              array_template, array_application };
+              array_template, array_application, int32 };
   Kind kind;
   std::string name;
   size_t identity = 0;
@@ -288,15 +288,17 @@ inline bool floating(Type type) { return type.kind == Type::float32 || type.kind
 inline bool integral(Type type) {
   return type == Type::integer || type == Type::uint8 || type == Type::uint32 || type == Type::uint64;
 }
+inline bool fixed_integer(const Type &type) { return integral(type) || type == Type::int32; }
 inline bool branded(const Type &type) { return type.kind == Type::numeric_brand || type.kind == Type::opaque_brand; }
 inline Type brand_backing(const Type &type) { return branded(type) ? Type{type.scalar_backing} : type; }
 inline bool numeric(const Type &type) { return integral(type) || floating(type) || type.kind == Type::numeric_brand; }
+inline bool numeric_literal_type(const Type &type) { return numeric(type) || type == Type::int32; }
 inline bool supplies_enum_code(const Type &source, const Type &target) {
   return source.kind == Type::enumeration && source.scalar_backing != Type::void_type &&
       target == Type{source.scalar_backing};
 }
 inline bool explicit_scalar_conversion(const Type &from, const Type &to) {
-  if (from == to && branded(from)) return true;
+  if (from == to && (branded(from) || from == Type::int32)) return true;
   if (branded(from) && branded(to)) return false;
   if (from.kind == Type::opaque_brand || to.kind == Type::opaque_brand)
     return brand_backing(from) == brand_backing(to);
@@ -335,6 +337,7 @@ inline std::string type_name(const Type &type) {
   case Type::exception_holder: return "exception :" + type_name(*type.target);
   case Type::native_handle: return (type.owned ? "own handle " : "handle ") + type.name;
   case Type::integer: return "Int64";
+  case Type::int32: return "Int32";
   case Type::uint8: return "UInt8";
   case Type::uint32: return "UInt32";
   case Type::uint64: return "UInt64";
@@ -676,6 +679,7 @@ inline std::string_view infix_spelling(const Token &token) {
 
 inline std::optional<Type::Kind> builtin_numeric_type(std::string_view name) {
   if (name == "Int64") return Type::integer;
+  if (name == "Int32") return Type::int32;
   if (name == "UInt8") return Type::uint8;
   if (name == "UInt32") return Type::uint32;
   if (name == "UInt64") return Type::uint64;

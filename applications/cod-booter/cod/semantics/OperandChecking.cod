@@ -123,7 +123,8 @@ using "./../syntax/ParserStorage.cod" LiteralRange { EmptyLiteralRange, Nonempty
 using "./../syntax/ParserInput.cod" ParseResult;
 using "./NameResolution.cod" { c_operation, c_handle_type, handle_binding };
 using "./NameResolution.cod" {
-    NameBindings, NameWork, enclosing_callable, builtin_u64, builtin_u32, builtin_i64,
+    NameBindings, NameWork, enclosing_callable, builtin_u64, builtin_u32, builtin_i64, builtin_i32,
+    IntegerContext { PeerIntegerContext, DeclaredIntegerResult },
     builtin_void, builtin_bottom, builtin_bool, ordinary_selection, symbolic_selection, callable_binding, procedure_symbol_binding,
     selected_scoped_handler,
     formal_binding, local_binding, loop_index, exception_binding, find_enum_member,
@@ -375,6 +376,7 @@ func pending_return_operand() -> UInt8 { return 28:UInt8 }
 export func function_value_result() -> UInt8 { return 29:UInt8 }
 func ambient_native_operand() -> UInt8 { return 30:UInt8 }
 func scalar_i64() -> UInt8 { return 31:UInt8 }
+func scalar_i32() -> UInt8 { return 32:UInt8 }
 func unproved_generic_body() -> UInt8 { return 167:UInt8 }
 
 func nominal_source_loan(kind:UInt8) -> bool {
@@ -392,8 +394,12 @@ export func scalar_kind(kind:UInt8) -> bool {
     return kind == scalar_bool() || kind == scalar_enum() || brand_type(kind) || fixed_integer_kind(kind)
 }
 
+func signed_integer_kind(kind:UInt8) -> bool {
+    return kind == scalar_i64() || kind == scalar_i32()
+}
+
 func fixed_integer_kind(kind:UInt8) -> bool {
-    return kind == scalar_i64() || unsigned_rank(kind) != 0:UInt8
+    return signed_integer_kind(kind) || unsigned_rank(kind) != 0:UInt8
 }
 
 export func scalar_representation(facts:const OperandFacts in F, at:UInt64) -> UInt8 where {const owner F} {
@@ -653,6 +659,7 @@ export func declared_scalar(binding:UInt8) -> UInt8 {
     if (binding == builtin_u8()) return scalar_u8();
     if (binding == builtin_u32()) return scalar_u32();
     if (binding == builtin_i64()) return scalar_i64();
+    if (binding == builtin_i32()) return scalar_i32();
     if (binding == builtin_bool()) return scalar_bool();
     if (binding == enum_type()) return scalar_enum();
     if (brand_type(binding)) return binding;
@@ -4270,7 +4277,7 @@ func prepare_imported_brand_literal(nodes:const ExprNodes in N, links:NameWork i
         })) return;
     val backing <- published_brand_backing(contracts, published, formal:InterfaceRow, numeric_brand_type());
     if (backing == 0:UInt8) return;
-    links[literal].contextual_integer <- true;
+    links[literal].integer_context <- PeerIntegerContext;
     (links[argument].scalar_backing <- backing):void
 }
 
@@ -6305,6 +6312,7 @@ func interface_scalar(kind:UInt8) -> UInt8 {
     if (kind == scalar_u32()) return builtin_u32();
     if (kind == scalar_u64()) return builtin_u64();
     if (kind == scalar_i64()) return builtin_i64();
+    if (kind == scalar_i32()) return builtin_i32();
     if (kind == scalar_bool()) return builtin_bool();
     return 0:UInt8
 }
@@ -7522,7 +7530,7 @@ func prepare_integer_case(nodes:const ExprNodes in N, names:const NameBindings i
         if (written.kind != backing) return impossible_case_type()
     };
     if (!integer_literal_fits(literal.magnitude, literal.negative, backing)) return numeric_literal_code();
-    facts[pattern].value_bits <- integer_literal_bits(literal.magnitude, literal.negative);
+    facts[pattern].value_bits <- integer_literal_bits(literal.magnitude, literal.negative, backing);
     return 0:UInt8
 }
 
@@ -8535,7 +8543,7 @@ func complete_numeric_peer(facts:OperandFacts in F, operand:UInt64, peer:UInt64,
     -> UInt8 where {owner F} {
     val kind <- facts[peer].kind;
     if (facts[operand].kind != unresolved_integer() ||
-        (unsigned_rank(kind) == 0:UInt8 && !(allow_signed && kind == scalar_i64())))
+        (unsigned_rank(kind) == 0:UInt8 && !(allow_signed && signed_integer_kind(kind))))
         return 0:UInt8;
     return complete_integer_operand(facts, operand, kind, 0:UInt64, 0:UInt64,
         contextual_integer_backing(facts, peer))
@@ -10898,6 +10906,31 @@ func check_sum_constructor_use(nodes:const ExprNodes in N, names:const NameBindi
     return invalid_operand_tree()
 }
 
+func check_integer_operand(names:const NameBindings in B, links:const NameWork in L,
+    facts:OperandFacts in F, at:UInt64, magnitude:UInt64, negative:bool) -> UInt8
+    where {const owner B, const owner L, owner F} {
+    val scope <- names[at].scope;
+    if (scope == no_node()) return 0:UInt8;
+    val context <- links[at].integer_context;
+    if (context == PeerIntegerContext) {
+        set_result(facts, at, unresolved_integer());
+        facts[at].value_bits <- magnitude;
+        return 0:UInt8
+    };
+    val kind <- scalar_i64();
+    if (context == DeclaredIntegerResult) {
+        if (scope >= facts.size || facts[scope].kind != scalar_i32() ||
+            facts[scope].reception != independent_value()) return unproved_result_contract();
+        (kind <- scalar_i32()):void
+    };
+    val backing <- interface_scalar(kind);
+    if (!integer_literal_fits(magnitude, negative, backing)) return numeric_literal_code();
+    set_result(facts, at, kind);
+    facts[at].value_bits <- integer_literal_bits(magnitude, negative, backing);
+    facts[at].constant_value <- 1:UInt8;
+    return 0:UInt8
+}
+
 func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
                    selected:const SelectedExports in E, facts:OperandFacts in F, owners:CallOwners in O,
                    fields:const CaughtFieldUses in X, views:const SuppliedViews in H, products:const Products in M, arguments:const TypeKeys in M,
@@ -11319,21 +11352,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     return check_bound_assertion(nodes, links, facts, at, no_node(), source_only)
                 };
                 IntegerLiteral { val magnitude <-, } -> {
-                    if (names[at].scope == no_node()) return 0:UInt8;
-                    if (!links[at].contextual_integer && !positive_integer_fits(magnitude, builtin_i64()))
-                        return numeric_literal_code();
-                    set_result(facts, at, if (links[at].contextual_integer) { unresolved_integer() } else { scalar_i64() });
-                    facts[at].value_bits <- magnitude;
-                    facts[at].constant_value <- if (links[at].contextual_integer) { 0:UInt8 } else { 1:UInt8 };
-                    return 0:UInt8
+                    return check_integer_operand(names, links, facts, at, magnitude, false)
                 };
                 EnumInteger { val magnitude <-, val negative <-, } -> {
-                    if (names[at].scope == no_node()) return 0:UInt8;
-                    set_result(facts, at, scalar_i64());
-                    if (!integer_literal_fits(magnitude, negative, builtin_i64())) return numeric_literal_code();
-                    facts[at].value_bits <- integer_literal_bits(magnitude, negative);
-                    facts[at].constant_value <- 1:UInt8;
-                    return 0:UInt8
+                    return check_integer_operand(names, links, facts, at, magnitude, negative)
                 };
                 PrecedingAddition -> { return 0:UInt8 };
                 (Call { val callee <- callee, val arguments <- argument_tail, }) -> {

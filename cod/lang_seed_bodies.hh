@@ -1673,6 +1673,7 @@ class BodyExtraction {
       size_t next = 1;
       std::optional<CaseHeader> waiting = {};
       std::optional<CaseReplay> replay = {};
+      const Type *result_context = nullptr;
     };
     struct CaseGuard {
       CaseStatement statement;
@@ -5049,7 +5050,7 @@ class BodyExtraction {
 
     const CheckedOperation *contextual_numeric_operand(const Expression &expr, const Type &destination) {
       const auto &literal = ungrouped_expression(expr);
-      if (!numeric(destination)) return nullptr;
+      if (!numeric_literal_type(destination)) return nullptr;
       if (literal.kind == Kind::integer) {
         if (floating(brand_backing(destination))) {
           const auto numeral = integer_numeral(literal.text);
@@ -5264,9 +5265,9 @@ class BodyExtraction {
         case Kind::typed_expression: {
           expect(expr.declaration_kind.empty(), expr.at, "seed needs an ordinary scalar annotation in this type query");
           const auto type = annotation(*expr.annotation, expr.at);
-          expect(numeric(type) || branded(type), expr.at, "seed needs a scalar annotation in this type query");
+          expect(numeric_literal_type(type) || branded(type), expr.at, "seed needs a scalar annotation in this type query");
           const auto &input = ungrouped_expression(*expr.children.front());
-          if (numeric(type) && (input.kind == Kind::integer || input.kind == Kind::real))
+          if (numeric_literal_type(type) && (input.kind == Kind::integer || input.kind == Kind::real))
             return numeric_literal(input, type);
           const auto source = read(input);
           if (source.type == Type::never) return abrupt_place();
@@ -5952,6 +5953,8 @@ class BodyExtraction {
       if (result.type && result.mode == ResultMode::value && fixed_function_value(*result.type) &&
           ungrouped_expression(value).kind == Kind::name)
         return function_value_source(value, *result.type);
+      if (result.type == Type::int32 && result.mode == ResultMode::value)
+        return extract(value, false, false, OperandUse::expression, &*result.type);
       const auto *constructor = visible_constructor(ungrouped_expression(value));
       if (constructor && constructor->generic && result.type && result.mode == ResultMode::value)
         return contextual_initializer(value, {}, &*result.type);
@@ -7410,9 +7413,9 @@ class BodyExtraction {
         return result;
       }
       if (type.kind == Type::enumeration) return assert_enum(expr, type);
-      if (numeric(type) || branded(type)) {
+      if (numeric_literal_type(type) || branded(type)) {
         const auto &input = ungrouped_expression(*expr.children.front());
-        if (numeric(type) && (input.kind == Kind::integer || input.kind == Kind::real))
+        if (numeric_literal_type(type) && (input.kind == Kind::integer || input.kind == Kind::real))
           return numeric_literal(input, type);
         const auto &source = operand(expr, 0);
         if (source.type == Type::never) return abrupt_place();
@@ -7562,7 +7565,8 @@ class BodyExtraction {
       return op;
     }
 
-    CaseScan start_case(const Expression &expr, const CheckedOperation &subject, bool allow_scope) {
+    CaseScan start_case(const Expression &expr, const CheckedOperation &subject, bool allow_scope,
+                        const Type *result_context = nullptr) {
       const auto placement = declarations().reference_sum(subject.type) && subject.view && subject.owners.size() == 1
           ? owner_placement(*subject.owners.begin()) : std::nullopt;
       const bool sum = placement || (subject.type.kind == Type::sum && declarations().bits_payload(subject.type) &&
@@ -7572,7 +7576,7 @@ class BodyExtraction {
           (subject.owners.size() == 1 && (subject.type.kind == Type::array ||
             (extraction_.reference_product(subject.type) &&
              owner_placement(*subject.owners.begin()).has_value()))));
-      expect(sum || enumeration || subject.type == Type::boolean || integral(subject.type) || borrowed,
+      expect(sum || enumeration || subject.type == Type::boolean || fixed_integer(subject.type) || borrowed,
              expr.at, "seed needs a scalar, sum or an admitted borrowed case subject");
       BoundCase input{&expr, {}};
       input.nullable_subject = subject.targets.contains(null_target);
@@ -7581,6 +7585,7 @@ class BodyExtraction {
         expect(scalar_type(subject.type) && !subject.view, expr.at,
                "seed case fallthrough needs an independent scalar subject");
       CaseScan scan{std::move(input), subject.type, subject.view ? &subject : nullptr, supplied_, borrowed, sum, allow_scope};
+      scan.result_context = result_context;
       if ((enumeration || subject.type == Type::boolean || (sum && declarations().bits_payload(subject.type))) &&
           !expr.case_breaks && !expr.case_resumes &&
           std::ranges::all_of(std::span(expr.children).subspan(1), [&](const auto &arm) {
@@ -7818,7 +7823,7 @@ class BodyExtraction {
         require_executable_expression(value);
         finish_case_body(scan, {std::move(header), ScopeResultUse{call_full_scope(value)}});
       } else {
-        const auto &result = extract(value);
+        const auto &result = extract(value, false, false, OperandUse::expression, scan.result_context);
         finish_case_body(scan, {std::move(header), ArmValue{result.type, result.view}}, &result);
       }
     }
@@ -7874,8 +7879,9 @@ class BodyExtraction {
       return scan;
     }
 
-    CaseScan bind_case(const Expression &expr, const CheckedOperation &subject, bool allow_scope = false) {
-      return std::get<CaseScan>(bind_case_arms(start_case(expr, subject, allow_scope)));
+    CaseScan bind_case(const Expression &expr, const CheckedOperation &subject, bool allow_scope = false,
+                       const Type *result_context = nullptr) {
+      return std::get<CaseScan>(bind_case_arms(start_case(expr, subject, allow_scope, result_context)));
     }
 
     CheckedOperation complete_bound_case(CaseScan scan) {
@@ -7895,10 +7901,10 @@ class BodyExtraction {
       return apply_case(body_.instance, scan.input, result);
     }
 
-    CheckedOperation check_case(const Expression &expr) {
+    CheckedOperation check_case(const Expression &expr, const Type *result_context) {
       const auto &subject = extract(*expr.children.front(), false, false, OperandUse::case_subject);
       if (subject.type == Type::never) return abrupt_place();
-      return complete_bound_case(bind_case(expr, subject));
+      return complete_bound_case(bind_case(expr, subject, false, result_context));
     }
 
     bool returned_case_with_scopes(const Expression &value) const {
@@ -9181,7 +9187,8 @@ class BodyExtraction {
       const auto *returned = selection.returned_by;
       const bool allow_scope = selection.local || selection.operand ||
           (returned && returned->kind == Kind::return_value && returned_case_with_scopes(*selection.value));
-      return collect_case_arms(selection, start_case(*selection.site, subject, allow_scope), final);
+      const auto result_context = returned && result_contract().type == Type::int32 ? &*result_contract().type : nullptr;
+      return collect_case_arms(selection, start_case(*selection.site, subject, allow_scope, result_context), final);
     }
 
     BoundOperand bind_case_subject(const Expression &site, std::vector<OperandRecipe> &recipes) {
@@ -9819,7 +9826,8 @@ class BodyExtraction {
       case Kind::index: return bind_indexed_place(expr).operation;
       case Kind::field: return field(expr, extract(*expr.children.front(), false, false,
           expr.text == "size" ? OperandUse::array_view : OperandUse::expression));
-      case Kind::case_expression: return check_case(expr);
+      case Kind::case_expression:
+        return check_case(expr, result_context && *result_context == Type::int32 ? result_context : nullptr);
       case Kind::case_break:
         expect(expr.children.empty(), expr.at, "seed needs a payload-free case break");
         [[fallthrough]];
@@ -11293,7 +11301,9 @@ class BodyExtraction {
         auto &active = blocks_.back();
         if (!end) {
           BlockPause pause;
-          auto result = bind_block_statements(*active.block, active.next_statement, active.discard_result, &pause);
+          const auto *arm = std::get_if<CaseBlock>(&active.exit);
+          auto result = bind_block_statements(*active.block, active.next_statement, active.discard_result, &pause,
+                                              arm ? arm->scan.result_context : nullptr);
           if (!std::holds_alternative<std::monostate>(pause.next)) active.next_statement = pause.next_statement;
           if (auto *pending = std::get_if<PendingValue>(&pause.next)) return suspend_value(std::move(*pending));
           if (const auto *conditional = std::get_if<ConditionalStatement>(&pause.next)) {
