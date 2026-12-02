@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-02 — Run entry postpon blocks and fit selected regional fields
+
+<a id="k-booter-entry-postpon-20261202"></a>
+**K-BOOTER-ENTRY-POSTPON-20261202.** In both compiler generations the selected module runs its `postpon` suffix before the ordinary body. The retained command emits 17/73. The mixed root registrations emit 17/73/11/19, and abrupt startup emits 17/19 before exiting 70 with the `Stop` exception. Unreached registrations stay inert. The positional compiler object keeps its three CoD entry bridges and links with the actual native launcher as the only host `main`. Late-prefix bindings and malformed suffixes reject while retaining prior outputs. Dependency startup and module startup catches remain separate. [Module startup contract](design/ModuleWorlds.md#ordered-top-level-postpon-suffixes) · [Source](https://github.com/complyue/cod-project/commit/9242f1e3dc91c020f363c8e3bbcc014f0364dcb4)
+
+<a id="k-booter-bounded-regional-fit-20261202"></a>
+**K-BOOTER-BOUNDED-REGIONAL-FIT-20261202.** Both compiler generations check and link the exact selected-field `FitFieldBounds` through declarations, C providers and positional object emission. Its 32-byte field admits a 24-byte `UInt64` array with a captured shape and no second reservation. An oversized or unrepresentable count leaves the field unchanged. A fill failure runs the written effects, retains the old field and its neighbors, and returns 88 through the catch. Raw fill, readonly access, qualified null and a present allocation at offset zero pass. Located owner, access, unshaped, published and rebound controls preserve prior artifacts. The shared payload helper retains the fresh lexical-span storage path. [Fitted initialization](design/ConstructionAndAcquisition.md#initialization-in-reused-storage) · [Source](https://github.com/complyue/cod-project/commit/2c435de5be7530f0a1f861eb710cd7844624c571)
+
+Both generations check the complete compiler source and reproduce both C providers byte for byte. They emit the same self-object, SHA-256 `4a5ac40b81408de808d7e509759b4872138e47f57216eb265e578953eb09279d`. Independent flags share existing completion and operand words. The unchanged Dense512 maxima are 72,940, 73,520 and 96,612 KiB for declarations, providers and object emission, respectively.
+
 ## 2026-12-02 — Keep a bounded reuse offer in regional metadata
 
 <a id="k-seed-stored-reuse-offer-20261202"></a>
