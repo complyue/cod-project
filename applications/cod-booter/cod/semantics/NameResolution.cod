@@ -68,7 +68,7 @@ using "./../syntax/ParserStorage.cod" DeferSyntax { DeferCall, DeferBody, DeferF
 using "./../syntax/ParserStorage.cod" GuardClauseSyntax { InvalidGuardClause, HandlerClause, CleanupClause };
 using "./../syntax/ParserStorage.cod" CompletionSyntax { ReturnCompletion };
 using "./../syntax/ParserStorage.cod" GroupSyntax { InvalidGroup, ParenthesizedExpression };
-using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal };
+using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal, RawPointerLocal };
 using "./../syntax/ParserStorage.cod" DirectInvocationSyntax { DirectInvocationReady };
 using "./../syntax/ParserStorage.cod" ModuleSelectionMode { UseResource, ImportResource, ReexportResource };
 using "./../syntax/ParserStorage.cod" SelectionSyntax { InvalidSelection, SelectionReady };
@@ -1756,7 +1756,7 @@ func resolve_local(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     val readiness <- mode == ReferenceLocal && inspect_ref_readiness_assertion(nodes, state.syntax_revision,
         state.syntax_used, ungrouped(nodes, state.syntax_revision, state.syntax_used, initializer.index), assertion);
     resolve_annotation(source, nodes, bindings, work, state, binding.index,
-        mode == ReferenceLocal || mode == PointerLocal, readiness);
+        mode == ReferenceLocal || mode == PointerLocal || mode == RawPointerLocal, readiness);
     if (state.diagnostic != 0:UInt8) return;
     val previous_inline <- state.inline_field_input;
     if (mode == ReferenceLocal &&
@@ -3511,7 +3511,8 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     {{
                         ref cast = make AssertionSites { operand <- no_node(); annotation <- no_node() };
                         if (inspect_type_assertion(nodes, state.syntax_revision, at, callee.index, cast) &&
-                            bindings[cast.annotation].kind == array_type()) {
+                            (bindings[cast.annotation].kind == array_type() ||
+                             array_application_binding(bindings[cast.annotation].kind))) {
                             (work[callee.index].type_selection <- (FittedArrayHead:TypeAssertionSelection)):void
                         };
                     }};

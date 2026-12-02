@@ -1,4 +1,4 @@
-using "ASCII" ASCII { LOWER_B, LOWER_E, LOWER_F, LOWER_I, LOWER_L, LOWER_N, LOWER_O, LOWER_P, LOWER_R, LOWER_S, LOWER_T, LOWER_V, LOWER_X, LOWER_Y };
+using "ASCII" ASCII { LOWER_A, LOWER_B, LOWER_G, LOWER_M, LOWER_E, LOWER_F, LOWER_I, LOWER_L, LOWER_N, LOWER_O, LOWER_P, LOWER_R, LOWER_S, LOWER_T, LOWER_V, LOWER_X, LOWER_Y };
 using "./NameResolution.cod" sum_constructor_binding;
 using "./../syntax/ParserStorage.cod" {
     ModuleSelectionSites, inspect_module_selection, SelectionSyntax { SelectionReady },
@@ -54,7 +54,7 @@ using "./../syntax/ParserStorage.cod" ComparisonRelation { Equal, Unequal };
 using "./../syntax/ParserStorage.cod" InvocationSyntax { OrdinaryInvocation, EffectfulInvocation };
 using "./../syntax/ParserStorage.cod" TextLiteralSyntax { InteriorNulLiteral };
 using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CEntry };
-using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal };
+using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal, RawPointerLocal };
 using "./../syntax/ParserStorage.cod" TextLiteralSyntax { NulFreeLiteral };
 using "./../syntax/ParserStorage.cod" { DirectInvocationSyntax { DirectInvocationReady }, HereSites,
     inspect_here_invocation, inspect_here_actual, NamedArgumentSites, inspect_named_argument, NodeId,
@@ -319,7 +319,8 @@ export array OperandFacts[UInt64]:OperandFact;
 
 # The conversion occupies the low two bits. Bits 2 and 3 independently
 # record an enum assertion and a predicate assertion. Bit 4 marks
-# allocation before construction initializer effects.
+# allocation before construction initializer effects. Bit 5 records a
+# regional extent alignment observation.
 export func integer_conversion(facts:const OperandFacts in F, at:UInt64)
     -> IntegerConversion where {const owner F} {
     val code <- facts[at].operation_checks % 4:UInt64;
@@ -391,6 +392,11 @@ export func array_slot_alias(facts:const OperandFacts in F, at:UInt64)
 func with_operand_flag(flags:UInt64, bit:UInt64, enabled:bool) -> UInt64 {
     val old <- (flags / bit) % 2:UInt64 * bit;
     return flags - old + (if (enabled) { bit } else { 0:UInt64 })
+}
+
+export func observes_extent_alignment(facts:const OperandFacts in F, at:UInt64)
+    -> bool where {const owner F} {
+    return (facts[at].operation_checks / 32:UInt64) % 2:UInt64 != 0:UInt64
 }
 
 export func allocation_before_initializers(facts:const OperandFacts in F, at:UInt64)
@@ -1537,6 +1543,14 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
     val type_name <- binding.target_type;
     val value_binding <- local.mode == ValueLocal;
     val readonly <- if (binding.readonly || (value_binding && local.declaration_const)) { 1:UInt8 } else { 0:UInt8 };
+    if (local.mode == RawPointerLocal) {
+        if (facts[initializer].kind == never_result()) { copy_fact(facts, at, initializer); return 0:UInt8 };
+        if (type_name != no_node() || facts[initializer].kind != erased_extent() ||
+            facts[initializer].reception != nullable_ptr() || facts[initializer].owner == no_node())
+            return unproved_operand();
+        copy_fact(facts, at, initializer);
+        return 0:UInt8
+    };
     val pointer <- local.mode == PointerLocal;
     if (value_binding && binding.owner_name != no_node()) return unproved_operand();
     val required_owner <- if (binding.owner_name == no_node()) { no_node() } else { (names[binding.owner_name].declaration) };
@@ -2451,8 +2465,8 @@ func check_fit_count(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UIn
 }
 
 func check_array_fit(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
-    facts:OperandFacts in F, at:UInt64, callee:UInt64, arguments:UInt64, used:UInt64, revision:UInt64) -> UInt8
-    where {const owner N, const owner B, const owner E, owner F} {
+    facts:OperandFacts in F, views:const SuppliedViews in V, at:UInt64, callee:UInt64, arguments:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner E, owner F, const owner V} {
     ref head = make AssertionSites { operand <- no_node(); annotation <- no_node() };
     ref count = make SequenceEntry { previous <- no_node(); item <- no_node() };
     if (!inspect_type_assertion(nodes, revision, at, callee, head)) return invalid_operand_tree();
@@ -2465,14 +2479,33 @@ func check_array_fit(nodes:const ExprNodes in N, names:const NameBindings in B, 
         return 0:UInt8
     };
     if (facts[source].kind != erased_extent()) return wrong_operand_type();
-    val identity <- names[head.annotation].declaration;
-    ref element = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
-    if (!describe_local_u64_array_element(nodes, names, selected, identity, used, revision, element) ||
-        element.kind != builtin_u64()) return unsupported_product_layout();
+    val annotation <- head.annotation;
+    val identity <- names[annotation].declaration;
+    val member <- no_node();
+    val element_scalar <- scalar_u64();
+    if (array_application_binding(names[annotation].kind)) {
+        case views[annotation] of {
+            CheckedArrayMember { val checked_member <- member, val schema <-, } -> {
+                if (schema.element != ByteArrayElement || schema.index.identity != no_node() ||
+                    schema.index.backing != builtin_u64()) return unsupported_product_layout();
+                member <- checked_member;
+                (element_scalar <- scalar_u8()):void
+            };
+            _ -> { return unsupported_product_layout() }
+        }
+    } else {
+        ref element = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+        if (!describe_local_u64_array_element(nodes, names, selected, identity, used, revision, element) ||
+            element.kind != builtin_u64()) return unsupported_product_layout()
+    };
     val diagnostic <- check_fit_count(nodes, facts, count.item);
     if (diagnostic != 0:UInt8) return diagnostic;
     val owner_site <- facts[source].owner;
-    set_fact(facts, at, fitted_extent(), nullable_ptr(), owner_site, identity, 0:UInt8);
+    set_fact(facts, at, fitted_extent(), nullable_ptr(), owner_site,
+        if (member == no_node()) { identity } else { no_node() }, 0:UInt8);
+    facts[at].array_member <- member;
+    facts[at].array_scalar <- element_scalar;
+    facts[at].array_index_backing <- builtin_u64();
     facts[at].target_readonly <- facts[source].target_readonly;
     if (owner_parameter(nodes, owner_site)) { require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement) };
     return 0:UInt8
@@ -2499,15 +2532,18 @@ func check_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindin
     val diagnostic <- check_fit_count(nodes, facts, count.item);
     if (diagnostic != 0:UInt8) return diagnostic;
     val raw <- names[fill.item].kind == raw_array_fill() && names[fill.item].declaration == at;
+    val element <- facts[destination].array_scalar;
     if (!raw) {
+        val declared <- if (element == scalar_u8()) { builtin_u8() } else { builtin_u64() };
         diagnostic <- if (facts[fill.item].kind == unresolved_integer()) {
-            complete_integer_operand(facts, fill.item, scalar_u64(), 0:UInt64, 0:UInt64, builtin_u64())
-        } else { require_typed_bits(nodes, facts, fill.item, scalar_u64()) };
+            complete_integer_operand(facts, fill.item, element, 0:UInt64, 0:UInt64, declared)
+        } else { require_typed_bits(nodes, facts, fill.item, element) };
         if (diagnostic != 0:UInt8) return diagnostic
     };
     set_fact(facts, at, source_array_loan(), borrowed_ref(), facts[destination].owner, facts[destination].identity, 0:UInt8);
-    facts[at].array_scalar <- scalar_u64();
-    facts[at].array_index_backing <- builtin_u64();
+    facts[at].array_member <- facts[destination].array_member;
+    facts[at].array_scalar <- element;
+    facts[at].array_index_backing <- facts[destination].array_index_backing;
     if (raw) { (facts[at].array_place <- with_array_payload_readiness(0:UInt64, RawArrayElements:PayloadReadiness)):void };
     return 0:UInt8
 }
@@ -2528,6 +2564,15 @@ func check_extent_member(source:const SourceBytes in S, nodes:const ExprNodes in
     if (first > past || past > source.size) return invalid_operand_tree();
     val kind <- facts[receiver].kind;
     val residual <- kind == fit_residual();
+    if (!residual && past - first == 9:UInt64 && source[first] == LOWER_A &&
+        source[first + 1:UInt64] == LOWER_L && source[first + 2:UInt64] == LOWER_I &&
+        source[first + 3:UInt64] == LOWER_G && source[first + 4:UInt64] == LOWER_N &&
+        source[first + 5:UInt64] == LOWER_M && source[first + 6:UInt64] == LOWER_E &&
+        source[first + 7:UInt64] == LOWER_N && source[first + 8:UInt64] == LOWER_T) {
+        scalar_fact(facts, at, independent_value(), no_node());
+        (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 32:UInt64, true)):void;
+        return 0:UInt8
+    };
     val word <- no_node();
     if (past - first == 6:UInt64 && source[first] == LOWER_N && source[first + 1:UInt64] == LOWER_B &&
         source[first + 2:UInt64] == LOWER_Y && source[first + 3:UInt64] == LOWER_T &&
@@ -11888,7 +11933,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                         !published_syntax_id(nodes, revision, used, arguments)) return invalid_operand_tree();
                     if (names[at].scope == no_node()) return 0:UInt8;
                     if (links[callee.index].type_selection == FittedArrayHead)
-                        return check_array_fit(nodes, names, selected, facts, at, callee.index, arguments.index, used, revision);
+                        return check_array_fit(nodes, names, selected, facts, views, at, callee.index, arguments.index, used, revision);
                     if (bound_addition(source, nodes, names, links, selected, callee.index, used))
                         return check_written_addition(nodes, names, links, selected, facts, interfaces,
                             published, at, callee.index, arguments.index, used, revision);

@@ -6,7 +6,7 @@ using "./../syntax/ParserStorage.cod" { ReservationInitializerSites, inspect_res
 using "./../semantics/NameResolution.cod" TypeAssertionSelection { FittedArrayHead };
 using "./../semantics/NameResolution.cod" raw_array_fill;
 using "./../semantics/OperandChecking.cod" { erased_extent, fitted_extent, fit_residual,
-    extent_offset_word, extent_bytes_word, fit_count_word, fit_prefix_word, fit_suffix_word };
+    extent_offset_word, extent_bytes_word, fit_count_word, fit_prefix_word, fit_suffix_word, observes_extent_alignment };
 using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
@@ -156,7 +156,7 @@ using "./NativeCommands.cod" {
     create_builder, append_builder_piece,
     lexical_extent, advance_words, reference_symbol_address, borrow_word_slot, array_data,
     lexical_span_reserve, lexical_span_address, lexical_span_release,
-    region_acquire, region_reserve, region_address, region_release, region_locator,
+    region_acquire, region_reserve, region_address, region_release, region_locator, region_extent_alignment,
     require_initialized_place, copy_completion, source_site, here_entry, invoke_here, pending_target, call_target,
     acquire_exception, exception_root, store_exception_field, load_exception_field, move_exception, release_exception,
     pending_exception_owner, call_exception_owner, exception_name, native_argument, native_call, invalid_native_category,
@@ -3500,10 +3500,10 @@ func lower_byte_array_erasure(nodes:const ExprNodes in N, names:const NameBindin
     assemble_extent(code, plan, slot(at), offset, bytes)
 }
 
-# Placed CoD bits fields and the selected UInt64 array layout share
-# eight-byte alignment. The descriptor stays in the lexical activation.
+# The selected array layouts have an eight-byte aligned header. Fit
+# against the bounded offer using its owner-relative start and byte count.
 func select_array_fit(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    result:UInt64, extent:UInt64, count:UInt64) -> void where {owner C, owner P, owner R} {
+    result:UInt64, extent:UInt64, count:UInt64, element_stride:UInt64) -> void where {owner C, owner P, owner R} {
     val nonnull <- new_block(plan);
     val header_fits <- new_block(plan);
     val hit <- new_block(plan);
@@ -3511,33 +3511,42 @@ func select_array_fit(code:NativeCommands in C, plan:NativePlan in P, state:Lowe
     emit(code, plan, word_constant(), result, 0:UInt64);
     command(code, plan, branch_equal(), extent, 0:UInt64, done, nonnull);
     position(code, plan, state, nonnull);
+    val offset <- descriptor_load(code, plan, extent, extent_offset_word());
     val bytes <- descriptor_load(code, plan, extent, extent_bytes_word());
+    val alignment <- new_slot(plan);
+    val prefix <- new_slot(plan);
     val header <- new_slot(plan);
+    val minimum <- new_slot(plan);
     val stride <- new_slot(plan);
     val fits <- new_slot(plan);
     val available <- new_slot(plan);
     val maximum <- new_slot(plan);
+    emit(code, plan, word_constant(), alignment, 8:UInt64);
     emit(code, plan, word_constant(), header, 16:UInt64);
-    emit(code, plan, word_constant(), stride, 8:UInt64);
-    command(code, plan, compare_words(), fits, header, bytes, at_most_words());
+    emit(code, plan, word_constant(), stride, element_stride);
+    command(code, plan, checked_remainder(), prefix, offset, alignment, arithmetic_fault());
+    command(code, plan, checked_subtract(), prefix, alignment, prefix, arithmetic_fault());
+    command(code, plan, checked_remainder(), prefix, prefix, alignment, arithmetic_fault());
+    command(code, plan, checked_add(), minimum, header, prefix, arithmetic_fault());
+    command(code, plan, compare_words(), fits, minimum, bytes, at_most_words());
     command(code, plan, branch_equal(), fits, 0:UInt64, done, header_fits);
     position(code, plan, state, header_fits);
-    command(code, plan, checked_subtract(), available, bytes, header, arithmetic_fault());
+    command(code, plan, checked_subtract(), available, bytes, minimum, arithmetic_fault());
     command(code, plan, checked_divide(), maximum, available, stride, arithmetic_fault());
     command(code, plan, compare_words(), fits, count, maximum, at_most_words());
     command(code, plan, branch_equal(), fits, 0:UInt64, done, hit);
     position(code, plan, state, hit);
-    val offset <- descriptor_load(code, plan, extent, extent_offset_word());
-    val selected <- new_slot(plan);
+    val selected_offset <- new_slot(plan);
+    val payload <- new_slot(plan);
+    val selected_bytes <- new_slot(plan);
     val leftover <- new_slot(plan);
-    val prefix <- new_slot(plan);
-    command(code, plan, checked_multiply(), selected, count, stride, arithmetic_fault());
-    command(code, plan, checked_add(), selected, selected, header, arithmetic_fault());
-    command(code, plan, checked_subtract(), leftover, bytes, selected, arithmetic_fault());
-    emit(code, plan, word_constant(), prefix, 0:UInt64);
+    command(code, plan, checked_add(), selected_offset, offset, prefix, arithmetic_fault());
+    command(code, plan, checked_multiply(), payload, count, stride, arithmetic_fault());
+    command(code, plan, checked_add(), selected_bytes, payload, header, arithmetic_fault());
+    command(code, plan, checked_subtract(), leftover, available, payload, arithmetic_fault());
     emit(code, plan, allocate_words(), result, 5:UInt64);
-    emit(code, plan, store_target(), result, offset);
-    emit(code, plan, store_target(), descriptor_word(code, plan, result, extent_bytes_word()), selected);
+    emit(code, plan, store_target(), result, selected_offset);
+    emit(code, plan, store_target(), descriptor_word(code, plan, result, extent_bytes_word()), selected_bytes);
     emit(code, plan, store_target(), descriptor_word(code, plan, result, fit_count_word()), count);
     emit(code, plan, store_target(), descriptor_word(code, plan, result, fit_prefix_word()), prefix);
     emit(code, plan, store_target(), descriptor_word(code, plan, result, fit_suffix_word()), leftover);
@@ -3561,7 +3570,8 @@ func lower_array_fit(nodes:const ExprNodes in N, names:const NameBindings in B, 
     if (!state.live || plan.diagnostic != 0:UInt8) return;
     lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, count.item);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
-    select_array_fit(code, plan, state, slot(at), slot(cast.operand), slot(count.item))
+    val stride <- if (facts[at].array_scalar == scalar_u8()) { 1:UInt64 } else { 8:UInt64 };
+    select_array_fit(code, plan, state, slot(at), slot(cast.operand), slot(count.item), stride)
 }
 
 func lower_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -3601,8 +3611,10 @@ func lower_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindin
     val header <- new_slot(plan);
     emit(code, plan, word_constant(), header, 16:UInt64);
     command(code, plan, region_address(), slot(at), controller, offset, bytes);
+    val packed <- facts[at].array_scalar == scalar_u8();
+    val stride <- if (packed) { 1:UInt64 } else { 8:UInt64 };
     initialize_array_payload(code, plan, state, slot(at), shape, fill_value, header,
-        16:UInt64, 8:UInt64, 1:UInt64, no_node(), false, no_node())
+        16:UInt64, stride, 1:UInt64, no_node(), packed, no_node())
 }
 
 func lower_array_index(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -5234,6 +5246,11 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
         if (extent_descriptor(facts[receiver].kind)) {
             lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
             if (!state.live || plan.diagnostic != 0:UInt8) return;
+            if (observes_extent_alignment(facts, at)) {
+                val offset <- descriptor_load(code, plan, slot(receiver), extent_offset_word());
+                emit(code, plan, region_extent_alignment(), slot(at), offset);
+                return
+            };
             val descriptor_field <- descriptor_word(code, plan, slot(receiver), facts[at].word_offset);
             emit(code, plan, if (facts[at].kind == fit_residual()) { copy_word() } else { load_target() }, slot(at), descriptor_field);
             return

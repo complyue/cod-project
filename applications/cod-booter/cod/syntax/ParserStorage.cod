@@ -31,7 +31,7 @@ export enum SyntaxRole:UInt8 {
     ReferenceGroupEntryRole, ArgumentOperandRole, ModuleSelectionItemRole, ConditionRole, CaseGuardRole,
 }
 
-export enum LocalMode:UInt8 { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal, }
+export enum LocalMode:UInt8 { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal, RawPointerLocal, }
 export enum ReturningMode:UInt8 { InferredReturnMode, ValueReturnMode, ReferenceReturnMode, PointerReturnMode, }
 export enum ArithmeticOperation:UInt8 { Addition, Subtraction, Multiplication, Division, Remainder, }
 export enum ComparisonRelation:UInt8 { Equal, Unequal, Less, AtMost, Greater, AtLeast, }
