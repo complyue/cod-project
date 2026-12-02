@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-02 — Store raw StringTable entries and seal settled void results
+
+<a id="k-booter-raw-string-table-20261202"></a>
+**K-BOOTER-RAW-STRING-TABLE-20261202.** The compiler's graph directory uses an initialized named-array header with raw entries. Within the checked stored-array profile, fields, local aliases and rebinds retain the element readiness constraint and the actual owner and access. Lookup checks the published prefix before its same-type assertion. Insertion copies only published entries during growth, then writes the new entry before publishing its ID. The linked split probe returns 42. Capacities 208 and 392 preserve the old ID and bytes and expose no new ID. Capacity 400 grows and rehashes successfully. All three commands preserve prior objects and C providers on the entry and graph limit refusals. [Raw directory contract](design/CollectionsAndBuiltinContainers.md#slot-initialization-in-the-stringtable)
+
+<a id="k-booter-omitted-void-cleanup-20261202"></a>
+**K-BOOTER-OMITTED-VOID-CLEANUP-20261202.** An ordinary immediate child with one fixed deferred block can contribute a bare local return to an omitted outer void result when the completed drain proves an independently available no-value delivery. The two graph paths read the completed evidence before sealing the callable. The scope with surviving delivery links at 17 and 23. Explicit cancellation links at 23 on both inputs. The omitted canceled, correlated and unresolved-action controls reject without replacing the previous artifacts. [D-24 source](https://github.com/complyue/cod-project/commit/f3884f3253f367cd0f49e67295ec60e307f89417) · [Result and cleanup profile](applications/cod-booter/README.md#object-emission-for-named-arrays)
+
+Both booter generations check the complete compiler source, emit identical C providers, and produce the same self-object `6d6163bc2a99a27689dd7a46951dc20cb7b84b5b59cc1eada6a4380a605bf4a3`. Dense declaration, provider and object peaks stay within the established limits at 72,892, 73,664 and 96,192 KiB. The linked slot controls and the damaged-input artifact checks also pass.
+
 ## 2026-12-02 — Receive scalar values in short and full case arms
 
 <a id="k-booter-scalar-case-value-receivers-20261202"></a>
