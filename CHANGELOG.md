@@ -8,6 +8,9 @@
 <a id="k-booter-repeated-regional-member-slots-20261202"></a>
 **K-BOOTER-REPEATED-REGIONAL-MEMBER-SLOTS-20261202.** A typed nullable local retains the exact closed member identity and actual region across placement, rebinding and typed presence selection. Repeated braced placement and its array initializer consume checked regional storage. `LoopSlotSelection` returns 1329/2913 with seed-identical reservations. An abrupt initializer leaves its destination empty and preserves earlier managers. The nested full-block control also links, and wrong member or readonly receiver rejections retain prior outputs. [Owner root binding](design/RegionalOwnership.md#owner-root-binding-at-placement) · [Source](https://github.com/complyue/cod-project/commit/33ad3dde)
 
+<a id="k-booter-compact-case-and-context-facts-20261202"></a>
+**K-BOOTER-COMPACT-CASE-AND-CONTEXT-FACTS-20261202.** The operand workspace uses existing words for product, statement and context flags and for the case and addition codes. Each masked write preserves the other facts, and the case scan reset still preserves the result-read flag. The isolated self-built Dense512 maxima are 72,260 KiB for declarations, 73,232 KiB for providers and 96,108 KiB for object emission. Damaged input preserves earlier outputs on all three routes. [Source](https://github.com/complyue/cod-project/commit/c52f3097ee3bd8a8fcb690315d928cc1eaeba43e)
+
 ## 2026-12-02 — Retain regional instance managers and complete the linked publication workload
 
 <a id="k-booter-regional-instance-manager-20261202"></a>
