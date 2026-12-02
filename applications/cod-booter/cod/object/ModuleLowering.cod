@@ -6402,7 +6402,9 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         return false
     };
     ref span = make LexicalSpanPlan { owner <- no_node(); role <- no_node(); extra_commands <- 0:UInt64 };
-    if (entry && lexical_span_host()) {
+    # A direct C entry has its own activation even when the module has
+    # no synthesized program activation.
+    if (object_sites != 0:UInt64 && lexical_span_host()) {
         prepare_lexical_span(nodes, tree, names, links, facts, aggregates, span)
     };
     val command_capacity <- object_command_capacity(aggregates, facts, object_sites,

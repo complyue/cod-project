@@ -2,7 +2,7 @@ using "./AggregateObjectPlan.cod" { ObjectAggregateSites, ObjectAggregateOperati
 using "./../semantics/NameResolution.cod" { NameBindings, NameWork, array_receiver_use };
 using "./../semantics/OperandChecking.cod" {
     OperandFacts, scalar_kind, source_array_loan, borrowed_ref, independent_value,
-    present_target, array_slot_alias, array_slot_loan,
+    present_target, local_place, array_slot_alias, array_slot_loan,
     OwnerRequirement { ManagedAllocator, LexicalAllocator },
 };
 using "./../syntax/ParserStorage.cod" {
@@ -62,7 +62,8 @@ func fixed_span_call(nodes:const ExprNodes in N, tree:const ParseResult in T,
             candidate.role <- role;
             (matched <- true):void
         } else {
-            if (!scalar_kind(facts[formal].kind) || facts[formal].reception != independent_value()) return false;
+            if (!scalar_kind(facts[formal].kind) || facts[formal].reception != local_place() ||
+                facts[argument].reception != independent_value()) return false;
         };
         formal <- links[formal].next;
         argument <- links[argument].next
@@ -114,8 +115,12 @@ func represented_span_uses(nodes:const ExprNodes in N, tree:const ParseResult in
             (at != call.site && facts[at].call_definition == call.receiver)) return false;
         scope <- names[at].scope;
         if (scope != owner_site && scope != call.receiver) {
+            # A formal's spelling row repeats its declared type. It is not
+            # an executable use of the array passed to the formal.
             if (facts[at].kind == source_array_loan() &&
-                (facts[at].owner == owner_site || facts[at].owner == call.role)) return false
+                (facts[at].owner == owner_site || facts[at].owner == call.role) &&
+                !(scope == no_node() && names[at].declaration == call.formal &&
+                  name_syntax(nodes, tree.used, at) == (OrdinaryName:NameSyntax))) return false
         } else {
             owner <- owner_site;
             if (scope != owner_site) { (owner <- call.role):void };
