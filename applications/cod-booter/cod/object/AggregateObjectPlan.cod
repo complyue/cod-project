@@ -15,7 +15,8 @@ using "./../semantics/GenericTypes.cod" TypeCategory { BitsNominal };
 using "./../semantics/GenericBodyChecking.cod" { GenericBodyOperations, GenericBodyOperation { TransferGenericValue } };
 using "./../semantics/NameResolution.cod" { NameWork, record_type, named_region_schema, array_type };
 using "./../semantics/NativeDeclarations.cod" {
-    SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedGenericConstruction, ObjectScalarIndex },
+    SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedGenericConstruction, ObjectScalarIndex,
+        PreparedSumConstructor, PreparedSumConstruction, PreparedSumArgument, PreparedSumField },
     ArraySlotElement { ProductArrayElement, SumArrayElement, ByteArrayElement }, declared_c_layout,
 };
 using "./../semantics/OperandChecking.cod" {
@@ -24,7 +25,7 @@ using "./../semantics/OperandChecking.cod" {
 };
 using "./../semantics/CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
-        NoConstructorCase, CaseSumFormal, GuardedSumField, ValueProductFormal, InlineProductFormal, WritableLocalProductFormal, DirectCaseSubject, FieldLoanCaseSubject, CaseConstructor,
+        NoConstructorCase, CaseSumFormal, ConstructedSumLoan, GuardedSumField, ValueProductFormal, InlineProductFormal, WritableLocalProductFormal, DirectCaseSubject, FieldLoanCaseSubject, CaseConstructor,
         CaseFieldReceipt, LexicalSumReference, ConstructedProductReference, BoundBitsArray, StoredArrayElementReference,
         FreshSumArgument, FreshSumInvocation, ImportedFreshSumInvocation, BitsConstruction, BitsFieldInitializer, BitsPlaceTransfer, InlineProductField,
         IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation,
@@ -39,6 +40,10 @@ using "./../semantics/CaseSchemas.cod" {
 export data ObjectAggregateOperation =
     NoObjectAggregateOperation {} |
     ConstructNullFields { count:UInt64, } |
+    SumConstructorEntry { words:UInt64, first_field:UInt64, owner_role:UInt64, } |
+    SumConstructorField { offset:UInt64, } |
+    SumConstructorArgument { operand:UInt64, next_formal:UInt64, } |
+    CallSumConstructor { definition:UInt64, first:UInt64, ordered:UInt64, owner_site:UInt64, tag:UInt64, } |
     ConstructBits { words:UInt64, tag:UInt64, first:UInt64, } |
     DeliverBitsResult { layout:UInt64, } |
     SnapshotBitsReturn { words:UInt64, layout:UInt64, } |
@@ -202,6 +207,10 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
     val copy <- 0:UInt64;
     for (at in 0:UInt64 .. sites) {
         case plans[at] of {
+            CallSumConstructor -> { (commands <- add_commands(commands, 48:UInt64)):void };
+            SumConstructorEntry -> { (commands <- add_commands(commands, 2:UInt64)):void };
+            SumConstructorArgument -> { (commands <- add_commands(commands, 1:UInt64)):void };
+            SumConstructorField -> { (commands <- add_commands(commands, 1:UInt64)):void };
             ConstructNullFields { val count <-, } -> {
                 (commands <- add_commands(commands, 2:UInt64 + count * 2:UInt64)):void
             };
@@ -468,6 +477,30 @@ func prepare_allocation(views:const SuppliedViews in V, layouts:const AggregateF
     c_layouts:const ABIStorageRows in C, plans:ObjectAggregateSites in P, at:UInt64, use_c_layout:bool) -> bool
     where {const owner V, const owner L, const owner I, const owner K, const owner B, const owner C, owner P} {
     return case views[at] of {
+        PreparedSumConstructor { val words <-, val first_field <-, val owner_role <-, } -> {
+            if (words == 0:UInt64) return false;
+            (plans[at] <- make SumConstructorEntry {
+                words <- words; first_field <- first_field; owner_role <- owner_role
+            }):void;
+            true
+        };
+        PreparedSumField { val offset <-, } -> {
+            if (offset == 0:UInt64) return false;
+            (plans[at] <- make SumConstructorField { offset <- offset }):void;
+            true
+        };
+        PreparedSumArgument { val operand <-, val next_formal <-, } -> {
+            (plans[at] <- make SumConstructorArgument { operand <- operand; next_formal <- next_formal }):void;
+            true
+        };
+        PreparedSumConstruction { val definition <-, val first_argument <-,
+            val first_formal_argument <-, val owner_site <-, val tag <-, } -> {
+            (plans[at] <- make CallSumConstructor {
+                definition <- definition; first <- first_argument; ordered <- first_formal_argument;
+                owner_site <- owner_site; tag <- tag
+            }):void;
+            true
+        };
         PreparedGenericConstruction { val fields <- null_fields, } -> {
             if (fields > 1152921504606846975:UInt64) return false;
             (plans[at] <- make ConstructNullFields { count <- fields }):void;
@@ -666,6 +699,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 if (object_extent(type, layouts, interfaces, published) == 0:UInt64) return at
             };
             DirectCaseSubject -> {};
+            ConstructedSumLoan -> {};
             FieldLoanCaseSubject -> {};
             CaseConstructor -> {};
             LexicalSumReference -> {};

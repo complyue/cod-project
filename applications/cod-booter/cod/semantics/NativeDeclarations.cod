@@ -1,6 +1,6 @@
 using "./../graph/ModuleExportStorage.cod" ExportRow;
 using "./NameResolution.cod" TypeAssertionSelection { ConstantNumericAssertion };
-using "./NameResolution.cod" { owned_region_binding, size_member_spelling };
+using "./NameResolution.cod" { owned_region_binding, size_member_spelling, sum_constructor_binding };
 using "./GenericTypes.cod" { ConcreteMembers, TypeCategory { ScalarType, BitsNominal } };
 using "./../syntax/ParserStorage.cod" { FieldSelectionSites, inspect_field_selection };
 using "./NameResolution.cod" { brand_type, numeric_brand_type, builtin_bottom };
@@ -1599,7 +1599,14 @@ export data SuppliedView =
     ImportedHereCall { header:UInt64, supplier:UInt64, actual_owner:UInt64, } |
     OrdinaryHereCall { definition:UInt64, first_ordinary:UInt64, owner_role:UInt64, } |
     OrdinaryHereArgument { formal:UInt64, operand:UInt64, } |
-    OrdinaryHereLabel { operand:UInt64, } |
+    PreparedArgumentLabel { operand:UInt64, } |
+    PreparedSumConstructor { arm:UInt64, first_parameter:UInt64, first_field:UInt64, owner_role:UInt64, words:UInt64, } |
+    PreparedSumField { definition:UInt64, kind:UInt8, offset:UInt64, readonly:bool, initialization:UInt64, } |
+    PreparedSumFieldDestination { field:UInt64, } |
+    PreparedSumConstruction {
+        definition:UInt64, first_argument:UInt64, first_formal_argument:UInt64, owner_site:UInt64, tag:UInt64,
+    } |
+    PreparedSumArgument { formal:UInt64, operand:UInt64, next_formal:UInt64, } |
     OrdinaryHereWrapper {} |
     OrdinaryHereInvocation { formal:UInt64, } |
     PreparedSourceHereRelay { formal:UInt64, } |
@@ -4354,6 +4361,7 @@ export func first_source_call_profile(views:const SuppliedViews in V, used:UInt6
             prepared_array_inspector(views, site)) return site;
         if (case views[site] of {
             PreparedSourceLoanProcedure -> true;
+            PreparedSumConstructor -> true;
             ImportedTextPredicateCandidate -> true;
             ImportedProductWriterCandidate -> true;
             ImportedAggregateWriterCandidate -> true;
@@ -5245,6 +5253,284 @@ func find_labeled_formal(source:const SourceBytes in S, nodes:const ExprNodes in
     return no_node()
 }
 
+func prepare_sum_constructor_signature(nodes:const ExprNodes in N, names:const NameBindings in B,
+    work:const NameWork in W, aggregates:const AggregateFacts in A, views:SuppliedViews in V,
+    definition:UInt64, signature:UInt64, body:UInt64, used:UInt64, revision:UInt64, report:NativeDeclarationResult in R)
+    -> bool where {const owner N, const owner B, const owner W, const owner A, owner V, owner R} {
+    val arm <- names[definition].declaration;
+    ref syntax = make SumArmSites { name <- no_node(); previous <- no_node(); fields <- no_node() };
+    val first_parameter <- no_node();
+    val first_field <- no_node();
+    if (arm >= used || work[arm].declaring_sum >= used ||
+        aggregates[work[arm].declaring_sum].storage != CoDBitsAggregate ||
+        !inspect_sum_arm(nodes, revision, used, arm, syntax) ||
+        !signature_formals(nodes, revision, used, signature, first_parameter) ||
+        !first_sequence_entry(nodes, revision, arm, syntax.fields, FormalSequence, first_field)) {
+        reject_declaration(report, definition, unsupported_ordinary_construction());
+        return false
+    };
+    val result <- no_node();
+    val owner_role <- no_node();
+    if (!find_signature_clause(nodes, revision, used, signature, BorrowedResultClause, result)) {
+        reject_declaration(report, definition, unsupported_ordinary_construction());
+        return false
+    };
+    if (result != no_node()) {
+        ref clause = make SignatureSites {
+            previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
+        };
+        ref type = make BindingSites {
+            name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+        };
+        if (inspect_signature(nodes, revision, used, result, clause) != BorrowedResultClause ||
+            !inspect_type_annotation(nodes, revision, used, clause.annotation, type) || type.owner_name >= used) {
+            reject_declaration(report, result, unsupported_ordinary_construction());
+            return false
+        };
+        (owner_role <- names[type.owner_name].declaration):void
+    };
+    val parameter <- first_parameter;
+    for (unused in 0:UInt64 .. used) {
+        if (parameter == no_node()) {
+            return prepare_sum_constructor_fields(nodes, names, work, aggregates, views, definition, arm,
+                first_parameter, first_field, owner_role, aggregates[work[arm].declaring_sum].words, used, revision, report) &&
+                prepare_sum_field_initializers(nodes, names, work, views, definition, body, used, revision, report)
+        };
+        if (parameter >= used || !native_scalar(independent_formal_kind(nodes, names, parameter, used, revision))) {
+            reject_declaration(report, definition, invalid_native_parameter());
+            return false
+        };
+        (parameter <- work[parameter].next):void
+    };
+    reject_declaration(report, definition, unsupported_ordinary_construction());
+    return false
+}
+
+func prepare_sum_constructor_fields(nodes:const ExprNodes in N, names:const NameBindings in B,
+    work:const NameWork in W, aggregates:const AggregateFacts in A, views:SuppliedViews in V,
+    definition:UInt64, arm:UInt64, first_parameter:UInt64, first_field:UInt64, owner_role:UInt64, words:UInt64,
+    used:UInt64, revision:UInt64, report:NativeDeclarationResult in R)
+    -> bool where {const owner N, const owner B, const owner W, const owner A, owner V, owner R} {
+    ref field = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
+    ref type = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    val member <- first_field;
+    val kind <- 0:UInt8;
+    for (unused in 0:UInt64 .. used) {
+        if (member == no_node()) {
+            views[definition] <- make PreparedSumConstructor {
+                arm <- arm; first_parameter <- first_parameter; first_field <- first_field;
+                owner_role <- owner_role; words <- words
+            };
+            return true
+        };
+        if (!typed_parameter(nodes, revision, arm, member, true, field, type) ||
+            (field.mode != ValueFormal && field.mode != ExplicitValueFormal)) {
+            reject_declaration(report, member, unsupported_ordinary_construction());
+            return false
+        };
+        kind <- names[type.target_type].kind;
+        if (!native_scalar(kind)) {
+            reject_declaration(report, type.target_type, unsupported_ordinary_construction());
+            return false
+        };
+        views[member] <- make PreparedSumField {
+            definition <- definition; kind <- kind; offset <- aggregates[member].offset;
+            readonly <- formal_binding_is_fixed(nodes, revision, arm, member); initialization <- no_node()
+        };
+        (member <- work[member].next):void
+    };
+    reject_declaration(report, definition, unsupported_ordinary_construction());
+    return false
+}
+
+# A direct initialization dominates the remainder of the constructor body.
+# The completion checker separately checks whether any field is still owed
+# on delivery. Inner branches and delayed actions do not establish readiness.
+func prepare_sum_field_initializers(nodes:const ExprNodes in N, names:const NameBindings in B,
+    work:const NameWork in W, views:SuppliedViews in V, definition:UInt64, body:UInt64, used:UInt64,
+    revision:UInt64, report:NativeDeclarationResult in R) -> bool
+    where {const owner N, const owner B, const owner W, owner V, owner R} {
+    ref tail = make UInt64 { no_node() };
+    ref item = make UInt64 { no_node() };
+    if (body >= used || !block_tail(nodes, revision, used, body, tail) ||
+        !first_sequence_entry(nodes, revision, body, tail, BlockSequence, item)) {
+        reject_declaration(report, definition, unsupported_ordinary_construction());
+        return false
+    };
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64 };
+    val field <- no_node();
+    for (unused in 0:UInt64 .. used) {
+        if (item == no_node()) return true;
+        if (inspect_sequence_entry(nodes, revision, body, item, entry) != BlockSequence) {
+            reject_declaration(report, body, unsupported_ordinary_construction());
+            return false
+        };
+        if (inspect_assignment(nodes, revision, body, entry.item, assignment) == PlaceTransfer &&
+            names[entry.item].kind == 0:UInt8 && name_syntax(nodes, used, assignment.destination) == OrdinaryName) {
+            field <- names[assignment.destination].declaration;
+            if (field < assignment.destination) {
+                case views[field] of {
+                    PreparedSumField { val owner <- definition, val kind <-, val offset <-, val readonly <-,
+                        val initialization <-, } | owner == definition && initialization == no_node() -> {
+                        views[field] <- make PreparedSumField {
+                            definition <- definition; kind <- kind; offset <- offset; readonly <- readonly;
+                            initialization <- entry.item
+                        };
+                        (views[assignment.destination] <- make PreparedSumFieldDestination { field <- field }):void
+                    };
+                    _ -> {}
+                }
+            }
+        };
+        (item <- work[item].next):void
+    };
+    reject_declaration(report, body, unsupported_ordinary_construction());
+    return false
+}
+
+func bind_sum_constructor_arguments(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    work:const NameWork in W, views:SuppliedViews in V, slots:ArgumentSlots in M,
+    site:UInt64, first_formal:UInt64, first_argument:UInt64, used:UInt64, revision:UInt64,
+    first_ordered:UInt64 in O, report:NativeDeclarationResult in R)
+    -> bool where {const owner S, const owner N, const owner W, owner V, owner M, owner O, owner R} {
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref named = make NamedArgumentSites { operand <- no_node(); label <- no_node() };
+    val argument <- first_argument;
+    val positional <- first_formal;
+    val formal <- no_node();
+    val operand <- no_node();
+    val named_suffix <- false;
+    for (unused in 0:UInt64 .. used) {
+        if (argument == no_node()) {
+            return seal_sum_argument_order(work, views, slots, site, first_formal, first_ordered, used, report)
+        };
+        if (inspect_sequence_entry(nodes, revision, site, argument, entry) != ArgumentSequence ||
+            checked_ref_argument(nodes, argument)) {
+            reject_declaration(report, argument, invalid_native_parameter());
+            return false
+        };
+        operand <- entry.item;
+        formal <- positional;
+        if (inspect_named_argument(nodes, revision, argument, operand, named)) {
+            formal <- find_labeled_formal(source, nodes, work, named.label, first_formal, used, revision);
+            if (formal == no_node()) {
+                reject_declaration(report, named.label, unknown_argument_label());
+                return false
+            };
+            if (named.operand == no_node()) {
+                reject_declaration(report, operand, missing_call_argument());
+                return false
+            };
+            named_suffix <- named_suffix || formal != positional;
+            views[operand] <- make PreparedArgumentLabel { operand <- named.operand };
+            (operand <- named.operand):void
+        } else {
+            if (named_suffix) { reject_declaration(report, operand, 45:UInt8); return false }
+        };
+        if (formal == no_node()) {
+            reject_declaration(report, entry.item, extra_call_argument());
+            return false
+        };
+        if (slots[formal] != no_node()) {
+            reject_declaration(report, entry.item, duplicate_call_argument());
+            return false
+        };
+        slots[formal] <- argument;
+        views[argument] <- make PreparedSumArgument { formal <- formal; operand <- operand; next_formal <- no_node() };
+        if (formal == positional) { (positional <- work[formal].next):void };
+        (argument <- work[argument].next):void
+    };
+    reject_declaration(report, site, unsupported_ordinary_construction());
+    return false
+}
+
+func seal_sum_argument_order(work:const NameWork in W, views:SuppliedViews in V, slots:ArgumentSlots in M,
+    site:UInt64, first_formal:UInt64, first_ordered:UInt64 in O, used:UInt64, report:NativeDeclarationResult in R)
+    -> bool where {const owner W, owner V, owner M, owner O, owner R} {
+    val formal <- first_formal;
+    val argument <- no_node();
+    val next <- no_node();
+    first_ordered <- if (formal == no_node()) { no_node() } else { (slots[formal]) };
+    for (unused in 0:UInt64 .. used) {
+        if (formal == no_node()) return true;
+        argument <- slots[formal];
+        if (argument == no_node()) {
+            reject_declaration(report, site, missing_call_argument());
+            return false
+        };
+        slots[formal] <- no_node();
+        formal <- work[formal].next;
+        next <- if (formal == no_node()) { no_node() } else { (slots[formal]) };
+        case views[argument] of {
+            PreparedSumArgument { val operand <-, val formal <-, } -> {
+                (views[argument] <- make PreparedSumArgument {
+                    formal <- formal; operand <- operand; next_formal <- next
+                }):void
+            };
+            _ -> { reject_declaration(report, site, unsupported_ordinary_construction()); return false }
+        }
+    };
+    reject_declaration(report, site, unsupported_ordinary_construction());
+    return false
+}
+
+func prepare_sum_constructor_calls(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    names:const NameBindings in B, work:const NameWork in W, views:SuppliedViews in V,
+    used:UInt64, revision:UInt64, report:NativeDeclarationResult in R)
+    -> bool where {const owner S, const owner N, const owner B, const owner W, owner V, owner R} {
+    ref slots = make ArgumentSlots(used, no_node());
+    ref construction = make ConstructionSites {
+        requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
+        initializer <- no_node(); contents <- no_node();
+    };
+    val definition <- no_node();
+    val argument <- no_node();
+    val owner_site <- no_node();
+    ref first_ordered = make UInt64 { no_node() };
+    ref position = make SumConstructorPosition { count <- 0:UInt64; ordinal <- no_node() };
+    for (site in 0:UInt64 .. used) {
+        if (inspect_construction(nodes, revision, used, site, construction) == PositionalConstruction &&
+            construction.requested < site && names[construction.requested].kind == constructor_type() &&
+            names[construction.requested].declaration < used) {
+            definition <- work[names[construction.requested].declaration].next_method;
+            if (definition >= used ||
+                !first_sequence_entry(nodes, revision, site, construction.contents, ArgumentSequence, argument)) {
+                reject_declaration(report, site, unsupported_ordinary_construction());
+                return false
+            };
+            if (!check_callable_permissions(nodes, names, site,
+                checked_callable_kind(is_function(nodes, definition)), report)) return false;
+            case views[definition] of {
+                PreparedSumConstructor { val first_parameter <-, val arm <-, } -> {
+                    if (local_sum_constructor(nodes, names, work, work[arm].declaring_sum, construction.requested,
+                        used, revision, position) != arm ||
+                        !bind_sum_constructor_arguments(source, nodes, work, views, slots, site, first_parameter,
+                            argument, used, revision, first_ordered, report)) {
+                        if (report.diagnostic == 0:UInt8) {
+                            reject_declaration(report, site, unsupported_ordinary_construction())
+                        };
+                        return false
+                    };
+                    owner_site <- if (construction.placement == no_node()) { (names[site].scope) }
+                        else { (names[construction.placement].declaration) };
+                    (views[site] <- make PreparedSumConstruction {
+                        definition <- definition; first_argument <- argument; first_formal_argument <- first_ordered;
+                        owner_site <- owner_site; tag <- position.ordinal
+                    }):void
+                };
+                _ -> {
+                    reject_declaration(report, site, unsupported_ordinary_construction());
+                    return false
+                }
+            }
+        }
+    };
+    return true
+}
+
 func matches_forwarded_here(nodes:const ExprNodes in N, names:const NameBindings in B,
     work:const NameWork in W, views:const SuppliedViews in V, input:UInt64,
     expected:const HereContract in H, used:UInt64, revision:UInt64) -> bool
@@ -5416,7 +5702,7 @@ func bind_ordinary_here_call(source:const SourceBytes in S, nodes:const ExprNode
                 return false
             };
             named_suffix <- named_suffix || formal != positional;
-            views[input] <- make OrdinaryHereLabel { operand <- named.operand };
+            views[input] <- make PreparedArgumentLabel { operand <- named.operand };
             (input <- named.operand):void
         } else {
             if (named_suffix) { reject_declaration(report, input, 45:UInt8); return false }
@@ -5497,7 +5783,7 @@ func prepare_ordinary_here_calls(source:const SourceBytes in S, nodes:const Expr
     ref named = make NamedArgumentSites { operand <- no_node(); label <- no_node() };
     for (at in 0:UInt64 .. used) {
         if (inspect_named_argument(nodes, revision, used, at, named) &&
-            !(case views[at] of { OrdinaryHereLabel -> true; _ -> false })) {
+            !(case views[at] of { PreparedArgumentLabel -> true; _ -> false })) {
             reject_declaration(report, at, 45:UInt8);
             return false
         };
@@ -7014,6 +7300,7 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
     val form <- InvalidCallable;
     val definition <- no_node();
     val ordinary_here_work <- false;
+    val sum_constructor_work <- false;
     val formal_shape <- InvalidFormal;
     val kind <- 0:UInt8;
     for (at in 0:UInt64 .. used) {
@@ -7057,6 +7344,10 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
                 check_handle_formals(nodes, names, work, selected, views, callable.signature,
                                      c_entry(), used, revision, report)
             };
+        } else { if (names[at].kind == sum_constructor_binding()) {
+            if (!prepare_sum_constructor_signature(nodes, names, work, facts, views,
+                at, callable.signature, callable.body, used, revision, report)) return false;
+            (sum_constructor_work <- true):void
         } else {
             if (form == ModuleCallable || form == LexicalCallable) {
                 definition <- names[at].declaration;
@@ -7064,10 +7355,12 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
                 check_handle_formals(nodes, names, work, selected, views, callable.signature,
                                      callable_binding(), used, revision, report);
             } else {};
-        };
+        } };
         if (report.diagnostic != 0:UInt8) return false;
     };
-    val prepared <- check_handle_expressions(nodes, names, selected, work, views, used, revision, emit_object, report) &&
+    val prepared <- (!sum_constructor_work ||
+        prepare_sum_constructor_calls(source, nodes, names, work, views, used, revision, report)) &&
+        check_handle_expressions(nodes, names, selected, work, views, used, revision, emit_object, report) &&
         (!ordinary_here_work || prepare_ordinary_here_calls(source, nodes, names, selected, work, views, used, revision, report)) &&
         prepare_local_calls(nodes, names, selected, interfaces, interface_used,
             work, views, used, revision, emit_object, report) &&

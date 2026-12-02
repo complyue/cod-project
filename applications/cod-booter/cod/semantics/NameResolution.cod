@@ -342,6 +342,7 @@ export func size_member_spelling() -> UInt8 { return 57:UInt8 }
 export func generic_array_binding() -> UInt8 { return 58:UInt8 }
 export func applied_array_binding() -> UInt8 { return 59:UInt8 }
 export func closed_array_binding() -> UInt8 { return 60:UInt8 }
+export func sum_constructor_binding() -> UInt8 { return 61:UInt8 }
 export func brand_type(kind:UInt8) -> bool {
     return kind == numeric_brand_type() || kind == opaque_brand_type()
 }
@@ -1144,9 +1145,9 @@ func resolve_type_annotation(source:const SourceBytes in S, nodes:const ExprNode
     resolve_type_name(source, nodes, bindings, work, state, sites.target_type);
     if (state.diagnostic == 0:UInt8 && sites.owner_name != no_node()) {
         val kind <- bindings[sites.target_type].kind;
-        val placed_array <- local_reference && (kind == array_type() || array_application_binding(kind) ||
+        val placed_reference <- local_reference && (kind == sum_type() || kind == array_type() || array_application_binding(kind) ||
             (kind == ordinary_selection() && bindings[bindings[sites.target_type].declaration].imported_kind == array_export()));
-        resolve_owner(source, nodes, bindings, work, state, sites.owner_name, owner_past, placed_array);
+        resolve_owner(source, nodes, bindings, work, state, sites.owner_name, owner_past, placed_reference);
     };
 }
 
@@ -1983,6 +1984,30 @@ export func is_lexical_builder(nodes:const ExprNodes in N, bindings:const NameBi
     return kind == ordinary_selection() && bindings[declaration].imported_kind == lexical_builder_export();
 }
 
+func resolve_sum_construction(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
+    work:NameWork in W, state:NameState in R, at:UInt64, construction:const ConstructionSites in C,
+    shape:ConstructionSyntax) -> bool
+    where {const owner S, const owner N, owner B, owner W, owner R, const owner C} {
+    val requested <- construction.requested;
+    if (construction.queried_operand != no_node() || name_syntax(nodes, state.syntax_used, requested) != OrdinaryName)
+        return false;
+    val found <- lookup(source, nodes, work, requested, 0:UInt64, state.used);
+    if (found == no_node() || bindings[found].kind != constructor_type()) return false;
+    val arm <- bindings[found].declaration;
+    if (shape != PositionalConstruction && work[arm].next_method == no_node()) return false;
+    if (shape != PositionalConstruction || work[arm].next_method == no_node()) {
+        reject_name(state, at, unsupported_constructor_initializer());
+        return true
+    };
+    remember(bindings, requested, arm, constructor_type());
+    if (construction.placement != no_node()) {
+        resolve_owner(source, nodes, bindings, work, state, construction.placement, state.used, true);
+        if (state.diagnostic != 0:UInt8) return true
+    };
+    resolve_list(source, nodes, bindings, work, state, construction.contents, false);
+    return true
+}
+
 func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                           work:NameWork in W, state:NameState in R, at:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
@@ -2007,6 +2032,7 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         reject_name(state, at, invalid_module_tree());
         return;
     };
+    if (resolve_sum_construction(source, nodes, bindings, work, state, at, construction, shape)) return;
     val requested <- construction.requested;
     val inline_sum <- state.inline_field_input == at && state.local_sum_input != at;
     if ((state.local_sum_input == at || inline_sum) &&
@@ -2647,7 +2673,7 @@ func record_immediate_membership_read(nodes:const ExprNodes in N, bindings:const
     if (!inspect_type_membership(nodes, revision, used, guard, membership) ||
         bindings[membership.target].kind != constructor_type()) return;
     val subject <- ungrouped(nodes, revision, used, membership.operand);
-    if (name_syntax(nodes, used, subject) != OrdinaryName || bindings[subject].kind != formal_binding()) return;
+    if (name_syntax(nodes, used, subject) != OrdinaryName || (bindings[subject].kind != formal_binding() && bindings[subject].kind != local_binding())) return;
     if (is_scope_block(nodes, consequent)) return;
     val returned <- consequent;
     ref tail = make UInt64 { no_node() };
@@ -2666,7 +2692,7 @@ func record_immediate_membership_read(nodes:const ExprNodes in N, bindings:const
     ref field = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
     if (inspect_field_selection(nodes, revision, used, expression, field) &&
         name_syntax(nodes, used, field.receiver) == OrdinaryName &&
-        bindings[field.receiver].kind == formal_binding() &&
+        bindings[field.receiver].kind == bindings[subject].kind &&
         bindings[field.receiver].declaration == bindings[subject].declaration) {
         (work[expression].membership_guard <- guard):void
     }
@@ -3846,6 +3872,7 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
     val found <- no_node();
     val family <- no_node();
     val product <- no_node();
+    val arm <- no_node();
     val variadic <- false;
     val inherited <- (UnprovedMembership:FamilyMembership);
     val candidate <- no_node();
@@ -3889,9 +3916,17 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
                 # The product is the root of its constructor family.
                 work[product].next_method <- form;
                 remember(bindings, form, product, generic_constructor_binding());
+            } else { if (found != no_node() && bindings[found].kind == constructor_type()) {
+                arm <- bindings[found].declaration;
+                if (work[arm].next_method != no_node() || sites.body == no_node() ||
+                    module_item_publication(nodes, state.syntax_used, item)) {
+                    reject_name(state, form, unsupported_constructor_initializer());
+                    return
+                };
+                work[arm].next_method <- form;
+                remember(bindings, form, arm, sum_constructor_binding())
             } else {
-                if ((found != no_node() && bindings[found].kind == constructor_type()) ||
-                    (found == no_node() && selected[name:AstRow].constructor_selection != no_node())) {
+                if (found == no_node() && selected[name:AstRow].constructor_selection != no_node()) {
                     reject_name(state, form, unsupported_constructor_initializer());
                     return;
                 };
@@ -3966,7 +4001,7 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
                 };
                 if (state.diagnostic != 0:UInt8) return;
                 remember(bindings, form, bindings[name].declaration, callable_binding());
-            } };
+            } } };
             if (state.diagnostic != 0:UInt8) return
         };
         item <- work[item].next;
@@ -4377,26 +4412,24 @@ func check_owner_inputs(nodes:const ExprNodes in N, bindings:const NameBindings 
 }
 
 func bind_constructor_fields(source:const SourceBytes in S, nodes:const ExprNodes in N,
-    bindings:const NameBindings in B, work:NameWork in W, state:NameState in R, product:UInt64) -> void
+    bindings:const NameBindings in B, work:NameWork in W, state:NameState in R, declaration:UInt64, fields:UInt64) -> void
     where {const owner S, const owner N, const owner B, owner W, owner R} {
-    ref sites = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node() };
     val revision <- state.syntax_revision;
     val used <- state.syntax_used;
     val field <- no_node();
-    if (!inspect_generic_product(nodes, revision, used, product, sites) ||
-        !first_sequence_entry(nodes, revision, product, sites.fields, FormalSequence, field)) {
-        reject_name(state, product, invalid_module_tree());
+    if (!first_sequence_entry(nodes, revision, declaration, fields, FormalSequence, field)) {
+        reject_name(state, declaration, invalid_module_tree());
         return
     };
     ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
     val name <- no_node();
     for (unused in 0:UInt64 .. used) {
         if (field == no_node()) return;
-        if (inspect_formal(nodes, revision, product, field, formal) != OrdinaryFormal) {
+        if (inspect_formal(nodes, revision, declaration, field, formal) != OrdinaryFormal) {
             reject_name(state, field, invalid_module_tree());
             return
         };
-        name <- binder_name(nodes, revision, product, formal.binding);
+        name <- binder_name(nodes, revision, declaration, formal.binding);
         if (name == no_node() || bindings[name].kind != formal_binding() || bindings[name].declaration != field) {
             reject_name(state, field, invalid_module_tree());
             return
@@ -4411,7 +4444,7 @@ func bind_constructor_fields(source:const SourceBytes in S, nodes:const ExprNode
         state.used <- state.used + 1:UInt64;
         field <- work[field].next
     };
-    reject_name(state, product, invalid_module_tree())
+    reject_name(state, declaration, invalid_module_tree())
 }
 
 func bind_generic_constructor(source:const SourceBytes in S, nodes:const ExprNodes in N,
@@ -4449,14 +4482,76 @@ func bind_generic_constructor(source:const SourceBytes in S, nodes:const ExprNod
     };
     check_owner_inputs(nodes, bindings, work, state, head, formals, destination);
     if (state.diagnostic == 0:UInt8) {
-        bind_constructor_fields(source, nodes, bindings, work, state, product)
+        ref fields = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node() };
+        if (!inspect_generic_product(nodes, revision, used, product, fields)) {
+            reject_name(state, product, invalid_module_tree());
+            return
+        };
+        bind_constructor_fields(source, nodes, bindings, work, state, product, fields.fields)
     }
+}
+
+func bind_sum_constructor(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, work:NameWork in W, state:NameState in R, definition:UInt64,
+    signature:UInt64, head:UInt64, formals:UInt64, type_parameters:bool) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R} {
+    val arm <- bindings[definition].declaration;
+    val revision <- state.syntax_revision;
+    val used <- state.syntax_used;
+    ref fields = make SumArmSites { name <- no_node(); previous <- no_node(); fields <- no_node() };
+    if (type_parameters || !inspect_sum_arm(nodes, revision, used, arm, fields)) {
+        reject_name(state, definition, unsupported_constructor_initializer());
+        return
+    };
+    ref clause = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
+    };
+    ref type = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    val result <- signature;
+    val destination <- no_node();
+    val shape <- InvalidSignature;
+    val previous <- no_node();
+    for (unused in 0:UInt64 .. used) {
+        if (result == head) {
+            check_owner_inputs(nodes, bindings, work, state, head, formals, destination);
+            if (state.diagnostic == 0:UInt8) {
+                bind_constructor_fields(source, nodes, bindings, work, state, arm, fields.fields)
+            };
+            return
+        };
+        shape <- inspect_signature(nodes, revision, used, result, clause);
+        previous <- clause.previous;
+        if (shape == BorrowedResultClause) {
+            if (clause.readonly || !inspect_type_annotation(nodes, revision, used, clause.annotation, type) ||
+                bindings[type.target_type].kind != sum_type() ||
+                bindings[type.target_type].declaration != work[arm].declaring_sum ||
+                type.owner_name == no_node() || bindings[type.owner_name].kind != owner_binding()) {
+                reject_name(state, result, unsupported_constructor_initializer());
+                return
+            };
+            destination <- bindings[type.owner_name].declaration;
+            if (inspect_signature(nodes, revision, used, destination, clause) != OwnerSignatureClause || clause.readonly) {
+                reject_name(state, result, unsupported_constructor_initializer());
+                return
+            }
+        } else {
+            if (shape != OwnerSignatureClause && shape != ThrowsSignatureClause) {
+                reject_name(state, result, unsupported_constructor_initializer());
+                return
+            }
+        };
+        (result <- previous):void
+    };
+    reject_name(state, definition, invalid_module_tree())
 }
 
 func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                            work:NameWork in W, state:NameState in R, definition:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
     val constructor <- bindings[definition].kind == generic_constructor_binding();
+    val sum_constructor <- bindings[definition].kind == sum_constructor_binding();
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     val mode <- inspect_callable(nodes, state.syntax_revision, state.syntax_used, definition, callable);
     ref head = make UInt64 { no_node() };
@@ -4493,10 +4588,15 @@ func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes 
         bind_generic_constructor(source, nodes, bindings, work, state, definition, callable, head, header.parameter_tail);
         if (state.diagnostic != 0:UInt8) return
     };
+    if (sum_constructor) {
+        bind_sum_constructor(source, nodes, bindings, work, state, definition, callable.signature,
+            head, header.parameter_tail, type_parameters);
+        if (state.diagnostic != 0:UInt8) return
+    };
     if (callable.body != no_node()) {
         resolve_expression(source, nodes, bindings, work, state, callable.body);
     };
-    if (state.diagnostic == 0:UInt8 && !constructor && mode != CProvider && mode != CEntry) {
+    if (state.diagnostic == 0:UInt8 && !constructor && !sum_constructor && mode != CProvider && mode != CEntry) {
         val result_owner <- lexical_result_owner(nodes, bindings, work, callable, header.parameter_tail, state.syntax_revision, state.syntax_used);
         if (result_owner != no_node()) {
             ref result = make UInt64 { no_node() };
@@ -4949,6 +5049,31 @@ func resolve_module_types(source:const SourceBytes in S, nodes:const ExprNodes i
     };
 }
 
+func check_sum_publication(nodes:const ExprNodes in N, work:const NameWork in W, state:NameState in R,
+    definition:UInt64, site:UInt64) -> void where {const owner N, const owner W, owner R} {
+    ref shape = make DeclarationSites {
+        name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
+        index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
+    };
+    if (inspect_declaration(nodes, state.syntax_revision, state.syntax_used, definition, shape) != NominalSum)
+        return;
+    ref first = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, state.syntax_revision, state.syntax_used, shape.entries, SumSequence, first)) {
+        reject_name(state, site, invalid_module_tree());
+        return
+    };
+    val arm <- first;
+    for (unused in 0:UInt64 .. state.syntax_used) {
+        if (arm == no_node()) return;
+        if (work[arm].next_method != no_node()) {
+            reject_name(state, site, unsupported_constructor_initializer());
+            return
+        };
+        (arm <- work[arm].next):void
+    };
+    reject_name(state, site, invalid_module_tree())
+}
+
 func resolve_publication(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                           work:const NameWork in W, state:NameState in R, name:UInt64) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
@@ -4966,6 +5091,10 @@ func resolve_publication(source:const SourceBytes in S, nodes:const ExprNodes in
     if (bindings[found].kind == procedure_symbol_binding()) {
         reject_name(state, name, unsupported_procedure_symbol());
         return
+    };
+    if (bindings[found].kind == sum_type()) {
+        check_sum_publication(nodes, work, state, bindings[found].declaration, name);
+        if (state.diagnostic != 0:UInt8) return
     };
     remember(bindings, name, bindings[found].declaration, bindings[found].kind);
 }
@@ -5009,7 +5138,7 @@ func resolve_procedure_symbol_signature(source:const SourceBytes in S, nodes:con
 }
 
 func resolve_module_form(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
-                         work:NameWork in W, state:NameState in R, form:UInt64, definitions:bool) -> void
+                         work:NameWork in W, state:NameState in R, form:UInt64, definitions:bool, published:bool) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     val mode <- inspect_callable(nodes, state.syntax_revision, state.syntax_used, form, callable);
@@ -5070,6 +5199,10 @@ func resolve_module_form(source:const SourceBytes in S, nodes:const ExprNodes in
         resolve_procedure_symbol_signature(source, nodes, bindings, work, state, declaration.entries, declaration.value_type);
         return
     };
+    if (published && shape == NominalSum) {
+        check_sum_publication(nodes, work, state, form, form);
+        return
+    };
     if (shape == LocalPublication) {
         resolve_publication(source, nodes, bindings, work, state, declaration.name);
     };
@@ -5086,7 +5219,8 @@ func resolve_module_bodies(source:const SourceBytes in S, nodes:const ExprNodes 
             reject_name(state, item, invalid_module_tree());
             return;
         };
-        resolve_module_form(source, nodes, bindings, work, state, entry.item, definitions);
+        resolve_module_form(source, nodes, bindings, work, state, entry.item, definitions,
+            definitions && module_item_publication(nodes, state.syntax_used, item));
         if (state.diagnostic != 0:UInt8) return;
         item <- work[item].next;
     };

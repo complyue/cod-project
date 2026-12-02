@@ -27,7 +27,8 @@ using "./ExceptionConstructionFacts.cod" {
     ExceptionConstructionFacts, ExceptionConstructionFact { ConstructedException, ExceptionFieldInitializer, ExceptionInitializerTargetRead },
 };
 using "./NativeDeclarations.cod" SuppliedView {
-    OrdinaryHereBody, OrdinaryHereWrapper, OrdinaryHereLabel, ImportedHereCall,
+    OrdinaryHereBody, OrdinaryHereWrapper, PreparedArgumentLabel, ImportedHereCall,
+    PreparedSumConstructor, PreparedSumField, PreparedSumConstruction,
     OrdinaryHereArgument, OrdinaryHereInvocation, HereFormalContract,
     PreparedNativeSourceHere, PreparedSynchronousLoanHere, SourceLoanProcedureCall
 };
@@ -452,6 +453,7 @@ func unproved_numeric_fault_route() -> UInt8 { return 21:UInt8; }
 func bottom_may_complete() -> UInt8 { return 22:UInt8 }
 func missing_scope_value() -> UInt8 { return 23:UInt8 }
 func unproved_scope_suffix() -> UInt8 { return 24:UInt8 }
+func incomplete_sum_constructor() -> UInt8 { return 25:UInt8 }
 
 func initialize_site(sites:CompletionSites in X, at:UInt64) -> void where {owner X} {
     sites[at].event <- 0:UInt8;
@@ -733,7 +735,7 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     if (at < views.size) {
         case views[at] of {
-            OrdinaryHereLabel { val input <- operand, } -> {
+            PreparedArgumentLabel { val input <- operand, } -> {
                 inherit_context(sites, at, input, guard, incoming, replacing);
                 return
             };
@@ -1521,6 +1523,25 @@ func exception_initialization(constructions:const ExceptionConstructionFacts in 
     return InvalidExceptionInitializers:ExceptionInitialization
 }
 
+func check_sum_constructor_delivery(links:const NameWork in L, views:const SuppliedViews in H,
+    sites:const CompletionSites in X, first:UInt64, body:UInt64, used:UInt64) -> UInt8
+    where {const owner L, const owner H, const owner X} {
+    if (!can_continue(sites, body) || has_bottom_drain(sites, body)) return 0:UInt8;
+    val field <- first;
+    for (unused in 0:UInt64 .. used) {
+        if (field == no_node()) return 0:UInt8;
+        case views[field] of {
+            PreparedSumField { val initialization <-, } -> {
+                if (initialization == no_node() || !can_continue(sites, initialization))
+                    return incomplete_sum_constructor()
+            };
+            _ -> { return invalid_completion_tree() }
+        };
+        (field <- links[field].next):void
+    };
+    return invalid_completion_tree()
+}
+
 func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
                  facts:const OperandFacts in F, views:const SuppliedViews in H,
                  demand:const DeclarationDemands in D, constructions:const ExceptionConstructionFacts in E,
@@ -1532,6 +1553,15 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         sites[at].can_continue <- 0:UInt8;
         return 0:UInt8;
     } else {};
+    if (at < views.size) {
+        case views[at] of {
+            PreparedSumConstructor { val first_field <-, } -> {
+                return check_sum_constructor_delivery(links, views, sites, first_field,
+                    completion_body(nodes, at, revision, used), used)
+            };
+            _ -> {}
+        }
+    };
     sites[at].presence <- selected_target_presence(facts, at);
     val delayed <- sites[at].registration != no_node() || sites[at].delayed_action != no_node() ||
         sites[at].supplied_body != no_node();
@@ -1597,7 +1627,11 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         val regional <- region_holder_access(nodes, owner_site) != NotRegionHolder ||
             inspect_region_construction(nodes, revision, used, owner_site, acquisition);
         val category <- if (regional) { region_capacity_identity() } else { out_of_memory_identity() };
-        return route_failure(nodes, names, links, facts, sites, at, used, revision, category, 0:UInt8, possible_failure())
+        val allocation_diagnostic <- route_failure(nodes, names, links, facts, sites, at, used, revision,
+            category, 0:UInt8, possible_failure());
+        if (allocation_diagnostic != 0:UInt8 || !(at < views.size && (case views[at] of {
+            PreparedSumConstruction -> true; _ -> false
+        }))) return allocation_diagnostic
     };
     ref failure = make ExceptionType {
         defining_module <- 0:UInt64; declaration <- no_node(); checked <- false;
