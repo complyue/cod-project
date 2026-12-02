@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-02 — Check imported startup procedures and regional formal array offers
+
+<a id="k-booter-startup-imported-reader-20261202"></a>
+**K-BOOTER-STARTUP-IMPORTED-READER-20261202.** Declaration checking and C provider emission now consume the completed defining procedure for the documented imported startup Reader. The linked recovery runs the Reader's defer, releases the exception owner once, serves 8080 and enters the command. Normal startup serves 7070. The logging-only fallback reports the unsupplied read and preserves accepted artifacts. The scoped import profile retains the procedure kind and unchecked outcome. [Startup recovery](design/ModuleWorlds.md#module-dependency-cycles-and-initialization) · [Source](https://github.com/complyue/cod-project/commit/eb4b7c33377d5b7300120b686c35dba6c47d5d28)
+
+<a id="k-booter-formal-owner-array-erasure-20261202"></a>
+**K-BOOTER-FORMAL-OWNER-ARRAY-ERASURE-20261202.** A fixed private procedure can erase the contiguous backing of a named byte array that it constructed through a proved regional formal owner. The checked same-role offer input supports direct and forwarded calls. The linked geometry is 24 bytes at count eight and 16 bytes at count zero. Lexical actuals, a different owner role, insufficient access and unproved backing preserve accepted artifacts. [Whole-object erasure](design/RegionalOwnership.md#fitting-and-reusing-storage) · [Source](https://github.com/complyue/cod-project/commit/f6de26c495994ec9eab801c283db47e27d8d1dcb)
+
 ## 2026-12-02 — Supply fixed scalar startup symbols and retain nullable record views
 
 <a id="k-booter-fixed-startup-scalar-symbol-20261202"></a>
