@@ -11,6 +11,7 @@ using "./ParserInput.cod" {
     ParseResult, append_syntax_node, append_qualified_type, exception_binder_width,
     expected_name, expected_type, parse_binding_name,
     parse_identifier, parse_named_type, parse_module_name, parse_resource_name, punct_at, punct_pair_at,
+    parse_structural_owner_constraint,
 };
 using "./ParserStorage.cod" {
     ExprNodes, Tokens, NodeId, syntax_first, syntax_past, exception_result_node, no_node, ref_result_node,
@@ -483,6 +484,8 @@ func parse_owner_clause(source:const SourceBytes in S, tokens:const Tokens in T,
     if (!parse_identifier(source, tokens, nodes, result, past, expected_name())) return false;
     val owner_name <- result.root;
     val first <- tokens[at].first;
+    if (punct_at(source, tokens, result.next, past) == COLON)
+        return parse_structural_owner_constraint(source, tokens, nodes, result, past, previous, first, readonly);
     ref preceding = make NoLink {};
     if (previous != no_node()) {
         preceding = make LinkTo { node <- make NodeId { revision <- result.revision; index <- previous; }; };

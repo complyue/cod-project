@@ -57,7 +57,9 @@ using "./../syntax/ParserStorage.cod" CallableSyntax {
 using "./../syntax/ParserStorage.cod" SignatureSyntax {
     SignatureHead, ValueResultClause, BorrowedResultClause, ExceptionResultClause, ThrowsSignatureClause,
     TypeSignatureClause, OwnerSignatureClause, InvalidSignature, OtherSignatureSyntax, PointerResultClause, OwningRegionResultClause,
+    StructuralOwnerSignatureClause,
 };
+using "./../syntax/ParserStorage.cod" { structural_owner_constraint, adapted_owner_view };
 using "./../syntax/ParserStorage.cod" BindingSyntax { BareBinding, InvalidBindingSyntax, TypedBinding };
 using "./../syntax/ParserStorage.cod" FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal,
     PlaceFormal, InitializingPlaceFormal, HandleFormal, ReferenceSlotFormal };
@@ -564,6 +566,7 @@ export func wrong_type_argument_count() -> UInt8 { return 155:UInt8; }
 func missing_type_arguments() -> UInt8 { return 156:UInt8; }
 export func unsupported_generic_constructor() -> UInt8 { return 157:UInt8; }
 export func unsupported_generic_export() -> UInt8 { return 158:UInt8; }
+export func unsupported_structural_owner() -> UInt8 { return 230:UInt8; }
 
 func reject_name(state:NameState in R, node:UInt64, diagnostic:UInt8) -> void where {owner R} {
     state.diagnostic <- diagnostic;
@@ -2216,6 +2219,10 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         initializer <- no_node(); contents <- no_node();
     };
     val shape <- inspect_construction(nodes, state.syntax_revision, state.syntax_used, at, construction);
+    if (adapted_owner_view(nodes, construction.placement)) {
+        reject_name(state, construction.placement, unsupported_structural_owner());
+        return
+    };
     if (state.repeated && (state.here_group || state.local_sum_input != at ||
         (shape != BracedConstruction && shape != StorageReservation) || construction.placement != no_node() ||
         construction.queried_operand != no_node())) {
@@ -4431,6 +4438,10 @@ func bind_constraint_names(source:const SourceBytes in S, nodes:const ExprNodes 
     for (unused in 0:UInt64 .. state.syntax_used) {
         if (clause == no_node()) return;
         shape <- inspect_signature(nodes, state.syntax_revision, state.syntax_used, clause, signature);
+        if (shape == StructuralOwnerSignatureClause) {
+            reject_name(state, clause, unsupported_structural_owner());
+            return
+        };
         if (shape == InvalidSignature || shape == OtherSignatureSyntax || shape == SignatureHead) {
             reject_name(state, clause, invalid_module_tree());
             return;
@@ -5294,6 +5305,10 @@ func bind_generic_product_fields(source:const SourceBytes in S, nodes:const Expr
     ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node() };
     if (!inspect_generic_product(nodes, state.syntax_revision, state.syntax_used, form, product)) {
         reject_name(state, form, invalid_module_tree());
+        return
+    };
+    if (structural_owner_constraint(nodes, product.parameters)) {
+        reject_name(state, product.parameters, unsupported_structural_owner());
         return
     };
     if (!bind_generic_parameters(source, nodes, bindings, work, state, form, product.parameters)) return;

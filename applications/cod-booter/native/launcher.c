@@ -170,6 +170,10 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: module startup catches are outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 205)
         fputs(": error: a postpon body requires single braces\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 231)
+        fputs(": error: expected 'as' between the actual and required owner roots\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 232)
+        fputs(": error: expected '(owner:Schema { actual as required })'\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 206)
         fputs(": error: this binding is established after the postpon suffix runs\n", stderr);
     else if (diagnostic->stage == 5 && diagnostic->code == 207)
@@ -178,6 +182,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: dependency startup requires a retained module activation here\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 209)
         fputs(": error: dependency startup requires an ordinary command entry in this object profile\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 230)
+        fputs(": error: structural owner binding is outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 50)
         fputs(": error: expected ref after not init\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 51)

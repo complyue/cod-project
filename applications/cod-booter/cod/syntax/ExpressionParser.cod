@@ -34,6 +34,7 @@ using "./ParserStorage.cod" ExprPayload {
     RangeHeader, RangeLoop, Parenthesized, Transfer, AugmentedTransfer, Rebind,
     InitializerTransfer, InitializerRebind,
     NamedConstruction, ExceptionConstruction, ReserveStorage, PositionalInitializer, BracedInitializer,
+    OwnerRootView, OwnerRootRename,
     ExceptionFields, CapacityPlacement, CausePlacement, ConstructionTypeQuery, NamedThrow,
     BooleanLiteral, Negation, Conjunction, Disjunction,
     RaisePending, RaiseValue, RaiseWithCause, RethrowWithCause, CatchBinding, CatchHandler, CatchClause,
@@ -66,7 +67,7 @@ using "./Lexer.cod" {
     catch_word, finally_word, try_word, const_word, behave_word, throw_word, symbol_name, in_word,
     ptr_word, raw_word, val_word, null_word, return_word, void_word, if_word, returning_word, for_word, continue_word,
     break_word, else_word, true_word, false_word, c_linkage, not_word, case_word, of_word, fallthrough_word, effect_word,
-    quoted_text, multiline_text, punctuation, init_word, assert_word, is_word, default_word, var_word,
+    quoted_text, multiline_text, punctuation, init_word, assert_word, is_word, default_word, var_word, as_word,
 };
 using "./ParserStorage.cod" SyntaxRole {
     InitializerRole, BlockItemRole, ExpressionRole, ReferenceGroupEntryRole, ArgumentOperandRole,
@@ -2422,6 +2423,81 @@ func parse_region_construction(source:const SourceBytes in S, tokens:const Token
     });
 }
 
+func parse_owner_root_rename(source:const SourceBytes in S, tokens:const Tokens in T,
+    nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, previous:UInt64) -> bool
+    where {const owner S, const owner T, owner A, owner R} {
+    if (!parse_identifier(source, tokens, nodes, result, past, expected_name())) return false;
+    val actual <- result.root;
+    if (result.next >= past || !as_word(source, tokens[result.next])) {
+        result.diagnostic <- 231:UInt8;
+        return false
+    };
+    result.next <- result.next + 1:UInt64;
+    if (!parse_identifier(source, tokens, nodes, result, past, expected_name())) return false;
+    val required <- result.root;
+    ref link = make NoLink {};
+    if (previous != no_node()) {
+        link = make LinkTo { node <- make NodeId { revision <- result.revision; index <- previous } };
+        {}
+    };
+    append_syntax_node(nodes, result, syntax_first(nodes, result.used, actual), syntax_past(nodes, result.used, required),
+        make OwnerRootRename {
+            previous <- link;
+            actual <- make NodeId { revision <- result.revision; index <- actual };
+            required <- make NodeId { revision <- result.revision; index <- required }
+        });
+    return result.diagnostic == 0:UInt8
+}
+
+func parse_owner_root_renames(source:const SourceBytes in S, tokens:const Tokens in T,
+    nodes:ExprNodes in A, result:ParseResult in R, past:UInt64) -> bool
+    where {const owner S, const owner T, owner A, owner R} {
+    val previous <- no_node();
+    val delimiter <- 0:UInt8;
+    for (unused in result.next .. past) {
+        if (!parse_owner_root_rename(source, tokens, nodes, result, past, previous)) return false;
+        delimiter <- punct_at(source, tokens, result.next, past);
+        if (delimiter == COMMA) { (result.next <- result.next + 1:UInt64):void }
+        else { if (delimiter != RIGHT_BRACE) { result.diagnostic <- 232:UInt8; return false } };
+        if (punct_at(source, tokens, result.next, past) == RIGHT_BRACE) {
+            result.next <- result.next + 1:UInt64;
+            return true
+        };
+        previous <- result.root
+    };
+    result.diagnostic <- 232:UInt8;
+    return false
+}
+
+func parse_construction_owner(source:const SourceBytes in S, tokens:const Tokens in T,
+    nodes:ExprNodes in A, result:ParseResult in R, past:UInt64) -> bool
+    where {const owner S, const owner T, owner A, owner R} {
+    val open <- result.next;
+    if (punct_at(source, tokens, open, past) != LEFT_PAREN)
+        return parse_identifier(source, tokens, nodes, result, past, expected_name());
+    result.next <- open + 1:UInt64;
+    if (!parse_identifier(source, tokens, nodes, result, past, expected_name())) return false;
+    val actual <- result.root;
+    if (punct_at(source, tokens, result.next, past) != COLON) { result.diagnostic <- 232:UInt8; return false };
+    result.next <- result.next + 1:UInt64;
+    if (!parse_named_type(source, tokens, nodes, result, past)) return false;
+    val schema <- result.root;
+    if (punct_at(source, tokens, result.next, past) != LEFT_BRACE) { result.diagnostic <- 232:UInt8; return false };
+    result.next <- result.next + 1:UInt64;
+    if (!parse_owner_root_renames(source, tokens, nodes, result, past)) return false;
+    val renames <- result.root;
+    val close <- result.next;
+    if (punct_at(source, tokens, close, past) != RIGHT_PAREN) { result.diagnostic <- 232:UInt8; return false };
+    append_syntax_node(nodes, result, tokens[open].first, tokens[close].past, make OwnerRootView {
+        actual_owner <- make NodeId { revision <- result.revision; index <- actual };
+        schema <- make NodeId { revision <- result.revision; index <- schema };
+        renames <- make NodeId { revision <- result.revision; index <- renames }
+    });
+    if (result.diagnostic != 0:UInt8) return false;
+    result.next <- close + 1:UInt64;
+    return true
+}
+
 func parse_construction(source:const SourceBytes in S, tokens:const Tokens in T,
                         nodes:ExprNodes in A, result:ParseResult in R, past:UInt64) -> void
     where {const owner S, const owner T, owner A, owner R} {
@@ -2467,7 +2543,7 @@ func parse_construction(source:const SourceBytes in S, tokens:const Tokens in T,
     } else {
         if (result.next < past && in_word(source, tokens[result.next])) {
             result.next <- result.next + 1:UInt64;
-            if (!parse_identifier(source, tokens, nodes, result, past, expected_name())) return;
+            if (!parse_construction_owner(source, tokens, nodes, result, past)) return;
             (placement <- result.root):void;
         } else {};
     };

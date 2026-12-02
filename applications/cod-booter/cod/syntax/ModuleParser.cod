@@ -15,7 +15,8 @@ using "./ExpressionParser.cod" {
 using "./ParserInput.cod" {
     ParseResult, punct_at, punct_pair_at, append_syntax_node, append_module_item, append_module, parse_identifier,
     parse_module_name, parse_resource_name, reset_parse_result, expected_name, expected_type, expected_c_linkage,
-    closing_token, recover_syntax, recover_syntax_until, seed_lexical_reports, parse_type_parameters, parse_named_type, starts_postpon,
+    closing_token, recover_syntax, recover_syntax_until, seed_lexical_reports, parse_type_parameters, parse_product_parameters,
+    parse_named_type, starts_postpon,
 };
 using "./CallableSyntax.cod" {
     expected_owner_clause, parse_constraints, parse_parameter, parse_procedure_symbol_type
@@ -476,7 +477,7 @@ func parse_nominal_type(source:const SourceBytes in S, tokens:const Tokens in T,
     if (!parse_module_name(source, tokens, nodes, result, past)) return;
     val name <- result.root;
     val generic <- !abstract && !native && punct_at(source, tokens, result.next, past) == LEFT_BRACKET;
-    if (generic && !parse_type_parameters(source, tokens, nodes, result, past)) return;
+    if (generic && !parse_product_parameters(source, tokens, nodes, result, past)) return;
     val parameters <- result.root;
     if (!generic && !native && punct_pair_at(source, tokens, result.next, past, EQUAL, COLON)) {
         result.next <- result.next + 1:UInt64;
