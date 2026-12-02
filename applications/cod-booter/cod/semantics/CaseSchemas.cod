@@ -1,3 +1,5 @@
+using "./GenericTypes.cod" { ConcreteMembers, find_member_field,
+    TypeCategory { ConcreteArrayType, ScalarType }, };
 using "./NameResolution.cod" { is_array_construction, is_repeated_indexed_initializer };
 using "./NativeDeclarations.cod" {
     SuppliedViews, prepared_writable_product_formal, describe_byte_array,
@@ -5,7 +7,8 @@ using "./NativeDeclarations.cod" {
     published_array_field_header, published_array_field_record, published_workspace_array, declared_c_layout,
     ArrayIndexDomain, read_published_array_index,
     SuppliedView { BrandedArraySchema, PreparedArrayConstruction, ArraySlotFormal, IndexedArrayDestination, IndexedArraySource, ObjectScalarIndex,
-        ImportedWorkspaceSumWriterCandidate, PreparedSumConstructor, PreparedSumConstruction }, ArraySlotElement { ProductArrayElement, SumArrayElement },
+        ImportedWorkspaceSumWriterCandidate, PreparedSumConstructor, PreparedSumConstruction,
+        CompletedProductMember, BoundPlacedMemberInitializer }, ArraySlotElement { ProductArrayElement, SumArrayElement },
     unsupported_owning_region_result
 };
 using "./NameResolution.cod" { brand_type, numeric_brand_type, size_member_spelling };
@@ -25,6 +28,7 @@ using "./../syntax/ParserStorage.cod" {
     AssignmentSites, inspect_assignment, AssignmentSyntax { PlaceTransfer, PlaceRebind, FieldTransfer, FieldRebind },
     ConstructionSites, inspect_construction, ConstructionSyntax { BracedConstruction, StorageReservation },
     RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction,
+    region_holder_access, RegionHolderAccess { WritableRegionHolder }, GenericProductSites, inspect_generic_product,
     OwnerConstraintSyntax { ReadonlyOwnerConstraint, WritableOwnerConstraint, NotOwnerConstraint },
     CaseSites, inspect_case, CaseArmSites, inspect_case_arm, case_pattern,
     MembershipSites, inspect_type_membership,
@@ -149,6 +153,20 @@ export data ConstructorCaseFact =
     StoredExtentField {
         receiver:UInt64, owner_site:UInt64, field:UInt64, record:DeclaredType,
         formal_owner:bool, readonly:bool, fixed:bool,
+    } |
+    ProductMemberFormal { definition:UInt64, member:UInt64, owner_site:UInt64, readonly:bool, } |
+    ProductMemberLocal { construction:UInt64, owner_site:UInt64, } |
+    PlacedProductMember {
+        member:UInt64, owner_site:UInt64, words:UInt64, fields:UInt64,
+        first_initializer:UInt64, last_initializer:UInt64,
+    } |
+    ProductMemberInitializer {
+        construction:UInt64, declaration:UInt64, operand:UInt64, offset:UInt64,
+        kind:UInt8, array_member:UInt64, readonly:bool,
+    } |
+    ProductMemberField {
+        receiver:UInt64, member:UInt64, owner_site:UInt64, offset:UInt64, kind:UInt8, array_member:UInt64,
+        readonly:bool, fixed:bool, formal_owner:bool,
     };
 export array ConstructorCaseFacts[UInt64]:ConstructorCaseFact;
 
@@ -686,6 +704,19 @@ func prepare_case_loan_formals(nodes:const ExprNodes in N, names:const NameBindi
             facts[formal] <- make ValueProductFormal { definition <- definition; value_type <- type };
             work[definition].value_product_signature <- true;
             if (first == no_node()) { (first <- formal):void }
+        };
+        if (prepared && parameter.mode == ReferenceFormal && binding.owner_name < used &&
+            names[binding.owner_name].kind == owner_binding() && binding.target_type < views.size) {
+            case views[binding.target_type] of {
+                CompletedProductMember { val member <-, } -> {
+                    owner_site <- names[binding.owner_name].declaration;
+                    facts[formal] <- make ProductMemberFormal {
+                        definition <- definition; member <- member; owner_site <- owner_site; readonly <- binding.readonly
+                    };
+                    if (first == no_node()) { (first <- formal):void }
+                };
+                _ -> {}
+            }
         };
         pointer <- parameter.mode == PointerFormal;
         if (prepared && (parameter.mode == ReferenceFormal || (pointer && binding.readonly)) && binding.owner_name < used &&
@@ -1825,6 +1856,83 @@ func remember_stored_reference_field(facts:ConstructorCaseFacts in F, site:UInt6
     }):void
 }
 
+func locate_product_member_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    work:const NameWork in W, members:const ConcreteMembers in M, module:UInt64, member:UInt64,
+    name:UInt64, used:UInt64, revision:UInt64) -> UInt64
+    where {const owner S, const owner N, const owner W, const owner M} {
+    if (member >= members.products.size || !members.products[member].complete ||
+        members.products[member].module != module) return no_node();
+    val definition <- members.products[member].declaration;
+    ref schema = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node() };
+    if (!inspect_generic_product(nodes, revision, used, definition, schema)) return no_node();
+    ref ordinal = make UInt64 { no_node() };
+    val declaration <- locate_named_field(source, nodes, work, schema.fields, name, revision, used, ordinal);
+    if (declaration == no_node() || formal_raw_target(nodes, revision, used, declaration)) return no_node();
+    return find_member_field(members.fields, members.products[member].first_field, declaration)
+}
+
+# The current placed path admits independent scalar words and a required
+# closed byte array with the ordinary UInt64 index domain.
+func member_field_kind(members:const ConcreteMembers in M, field:UInt64) -> UInt8 where {const owner M} {
+    const ref target = members.fields[field].target;
+    val mode <- members.fields[field].mode;
+    if (mode == ValueFormal || mode == ExplicitValueFormal) {
+        if (target.category == ScalarType && (target.type_kind == builtin_u64() ||
+            target.type_kind == builtin_u8() || target.type_kind == builtin_bool())) return target.type_kind;
+        return 0:UInt8
+    };
+    if (mode != ReferenceFormal || target.category != ConcreteArrayType ||
+        target.identity >= members.arrays.size || !members.arrays[target.identity].complete) return 0:UInt8;
+    const ref array = members.arrays[target.identity];
+    if (array.index.category != ScalarType || array.index.type_kind != builtin_u64() ||
+        array.element.category != ScalarType || array.element.type_kind != builtin_u8()) return 0:UInt8;
+    return array_type()
+}
+
+func prepare_product_member_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    names:const NameBindings in B, work:const NameWork in W, members:const ConcreteMembers in M, module:UInt64,
+    facts:ConstructorCaseFacts in F, site:UInt64, used:UInt64, revision:UInt64, report:DeclaredExpressionResult in R)
+    -> bool where {const owner S, const owner N, const owner B, const owner W, const owner M, owner F, owner R} {
+    ref selection = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
+    if (!inspect_field_selection(nodes, revision, used, site, selection)) return true;
+    val receiver <- selection.receiver;
+    val origin <- names[receiver].declaration;
+    if (origin >= receiver || (names[receiver].kind != formal_binding() && names[receiver].kind != local_binding()))
+        return true;
+    val member <- no_node();
+    val owner_site <- no_node();
+    val formal_owner <- false;
+    case facts[origin] of {
+        ProductMemberFormal { val product <- member, val owner <- owner_site, } -> {
+            member <- product;
+            owner_site <- owner;
+            (formal_owner <- true):void
+        };
+        ProductMemberLocal { val construction <-, val owner <- owner_site, } -> {
+            case facts[construction] of {
+                PlacedProductMember { val product <- member, } -> {
+                    member <- product;
+                    (owner_site <- owner):void
+                };
+                _ -> {}
+            }
+        };
+        _ -> {}
+    };
+    if (member == no_node()) return true;
+    val field <- locate_product_member_field(source, nodes, work, members, module, member, selection.field, used, revision);
+    if (field == no_node()) return case_problem(report, selection.field, unknown_inline_field());
+    val kind <- member_field_kind(members, field);
+    if (kind == 0:UInt8) return case_problem(report, selection.field, unsupported_bits_construction());
+    facts[site] <- make ProductMemberField {
+        receiver <- receiver; member <- member; owner_site <- owner_site; kind <- kind;
+        offset <- members.fields[field].object_offset;
+        array_member <- if (kind == array_type()) { (members.fields[field].target.identity) } else { no_node() };
+        readonly <- members.fields[field].readonly; fixed <- members.fields[field].fixed; formal_owner <- formal_owner
+    };
+    return true
+}
+
 func prepare_stored_reference_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
     names:const NameBindings in B, selected:const SelectedExports in E, work:const NameWork in W,
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
@@ -2806,6 +2914,66 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
     return case_problem(report, at, unsupported_bits_construction())
 }
 
+func prepare_placed_product_member(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    names:const NameBindings in B, work:const NameWork in W, members:const ConcreteMembers in M, module:UInt64,
+    facts:ConstructorCaseFacts in F, at:UInt64, member:UInt64, owner_site:UInt64, used:UInt64,
+    revision:UInt64, report:DeclaredExpressionResult in R) -> bool
+    where {const owner S, const owner N, const owner B, const owner W, const owner M, owner F, owner R} {
+    if (member >= members.products.size || owner_site >= at ||
+        region_holder_access(nodes, owner_site) != WritableRegionHolder ||
+        !(case facts[owner_site] of { RegionLocalAcquisition -> true; _ -> false }))
+        return case_problem(report, at, unsupported_bits_construction());
+    ref syntax = make ConstructionSites {
+        requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
+        initializer <- no_node(); contents <- no_node()
+    };
+    ref first = make UInt64 { no_node() };
+    ref last = make UInt64 { no_node() };
+    if (inspect_construction(nodes, revision, used, at, syntax) != BracedConstruction ||
+        !block_tail(nodes, revision, at, syntax.contents, last) ||
+        !first_sequence_entry(nodes, revision, at, last, BlockSequence, first))
+        return case_problem(report, at, unsupported_bits_construction());
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64 };
+    val item <- first;
+    val field <- no_node();
+    val kind <- 0:UInt8;
+    val mode <- FieldTransfer;
+    for (unused in 0:UInt64 .. used) {
+        if (item == no_node()) {
+            facts[at] <- make PlacedProductMember {
+                member <- member; owner_site <- owner_site; words <- members.products[member].object_words;
+                fields <- members.products[member].field_count; first_initializer <- first; last_initializer <- last
+            };
+            return true
+        };
+        if (inspect_sequence_entry(nodes, revision, at, item, entry) != BlockSequence)
+            return case_problem(report, item, unsupported_bits_construction());
+        mode <- inspect_assignment(nodes, revision, at, entry.item, assignment);
+        if ((mode != FieldRebind && mode != FieldTransfer) ||
+            names[assignment.destination].kind != record_initializer_label())
+            return case_problem(report, entry.item, unsupported_bits_construction());
+        field <- locate_product_member_field(source, nodes, work, members, module, member,
+            assignment.destination, used, revision);
+        if (field == no_node()) return case_problem(report, assignment.destination, unknown_inline_field());
+        kind <- member_field_kind(members, field);
+        if (kind == 0:UInt8 || (mode == FieldRebind) != (kind == array_type()))
+            return case_problem(report, assignment.destination, unsupported_bits_construction());
+        (facts[item] <- make ProductMemberInitializer {
+            construction <- at; declaration <- members.fields[field].declaration; operand <- assignment.input;
+            offset <- members.fields[field].object_offset; kind <- kind;
+            array_member <- if (kind == array_type()) { (members.fields[field].target.identity) } else { no_node() };
+            readonly <- members.fields[field].readonly
+        }):void;
+        if (item == last) { (item <- no_node()):void } else {
+            if (work[item].next <= item || work[item].next > last)
+                return case_problem(report, item, unsupported_bits_construction());
+            (item <- work[item].next):void
+        }
+    };
+    return case_problem(report, at, unsupported_bits_construction())
+}
+
 func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNodes in N,
     names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W, spellings:const SourceBytes in G,
@@ -2820,6 +2988,15 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
     };
     val shape <- inspect_binding(nodes, revision, at, local.binding, binding);
+    if (input < at) {
+        case facts[input] of {
+            PlacedProductMember { val owner_site <-, } -> {
+                facts[at] <- make ProductMemberLocal { construction <- input; owner_site <- owner_site };
+                return true
+            };
+            _ -> {}
+        }
+    };
     if (input < at && local.declaration_const && shape == BareBinding) {
         val origin <- names[input].declaration;
         val formal <- if (origin < input &&
@@ -3388,6 +3565,8 @@ export func needs_constructor_case_plan(nodes:const ExprNodes in N, names:const 
         };
         if (inspect_formal(nodes, revision, used, at, formal) == OrdinaryFormal &&
             inspect_binding(nodes, revision, used, formal.binding, binding) == TypedBinding) {
+            if (formal.mode == ReferenceFormal && binding.target_type < views.size &&
+                (case views[binding.target_type] of { CompletedProductMember -> true; _ -> false })) return true;
             if (value_product_annotation(names, selected, formal.mode, binding, used) ||
                 readonly_nullable_sum_parameter(names, selected, formal.mode, binding, used)) return true;
             if (formal.mode == ReferenceFormal && binding.owner_name < used && binding.target_type < used &&
@@ -3497,9 +3676,9 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
     names:const NameBindings in B, selected:const SelectedExports in E, work:NameWork in W,
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
     published:UInt64, aggregate:const AggregateFacts in A, facts:ConstructorCaseFacts in F, views:const SuppliedViews in V,
-    used:UInt64, revision:UInt64, emit_object:bool, first:UInt64 in P, report:DeclaredExpressionResult in R) -> bool
+    members:const ConcreteMembers in M, module:UInt64, used:UInt64, revision:UInt64, emit_object:bool, first:UInt64 in P, report:DeclaredExpressionResult in R) -> bool
     where {const owner S, const owner N, const owner B, const owner E, owner W,
-           const owner G, const owner A, owner F, const owner V, owner P, owner R} {
+           const owner G, const owner A, owner F, const owner V, const owner M, owner P, owner R} {
     if (facts.size == 0:UInt64) return true;
     if (used > facts.size) return case_problem(report, no_node(), unproved_sum_subject());
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
@@ -3565,6 +3744,8 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
                 aggregate, facts, at, field, used, revision, report)) return false;
             if (first == no_node()) { (first <- at):void }
         };
+        if (!prepare_product_member_field(source, nodes, names, work, members, module,
+            facts, at, used, revision, report)) return false;
         prepare_stored_reference_field(source, nodes, names, selected, work, spellings, spelling_used,
             interfaces, published, aggregate, views, facts, at, used, revision);
         if (completion_syntax(nodes, at) == ReturnCompletion &&
@@ -3583,6 +3764,11 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             }
         };
         case views[at] of {
+            BoundPlacedMemberInitializer { val member <-, val owner_site <-, } -> {
+                if (!prepare_placed_product_member(source, nodes, names, work, members, module,
+                    facts, at, member, owner_site, used, revision, report)) return false;
+                if (first == no_node()) { (first <- at):void }
+            };
             ArraySlotFormal {
                 val kind <- element, val owner_site <-, val type_module <-, val type_identity <-,
                 val module <- element_module, val identity <- element_identity, val index <- index_identity, val readonly <-,

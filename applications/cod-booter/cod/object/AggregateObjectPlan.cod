@@ -33,7 +33,7 @@ using "./../semantics/CaseSchemas.cod" {
         BitsValueResult, BitsReturnSnapshot, ValueCaseSubject,
         DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField, RegionFactory, RegionFactoryCallee,
         RegionReferenceInitializer, RegionalArrayInitializer,
-        ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer, StoredArrayField, StoredProductReference, StoredProductAlias, StoredExtentField
+        ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer, StoredArrayField, StoredProductReference, StoredProductAlias, StoredExtentField, PlacedProductMember, ProductMemberInitializer, ProductMemberField
     }
 };
 
@@ -387,6 +387,40 @@ func stored_extent_offset(layouts:const AggregateFacts in L, field:UInt64, modul
     if (module != 0:UInt64 || field >= layouts.size || layouts[field].words != 2:UInt64)
         return no_node();
     return layouts[field].offset
+}
+
+func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
+    plans:ObjectAggregateSites in P, at:UInt64, owner_site:UInt64, words:UInt64, first:UInt64, last:UInt64)
+    -> UInt64 where {const owner C, const owner N, owner P} {
+    if (words == 0:UInt64 || words == no_node()) return first;
+    val item <- first;
+    val next <- no_node();
+    for (unused in 0:UInt64 .. at + 1:UInt64) {
+        if (item == no_node()) {
+            plans[at] <- make ConstructReferenceRecord { owner_site <- owner_site; words <- words; first <- first };
+            return at
+        };
+        if (item >= at) return at;
+        next <- if (item == last) { no_node() } else { (links[item].next) };
+        if (item != last && (next <= item || next > last)) return item;
+        case cases[item] of {
+            ProductMemberInitializer { val construction <-, val operand <-, val offset <-, val kind <-, } -> {
+                if (construction != at || operand >= item || offset >= words) return item;
+                if (kind == array_type()) {
+                    (plans[item] <- make InitializeStoredReference {
+                        operand <- operand; offset <- offset; next <- next; nullable <- false
+                    }):void
+                } else {
+                    (plans[item] <- make InitializeBitsField {
+                        operand <- operand; offset <- offset; layout <- no_node(); next <- next
+                    }):void
+                }
+            };
+            _ -> { return item }
+        };
+        (item <- next):void
+    };
+    return first
 }
 
 func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
@@ -832,6 +866,20 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             };
             ReferenceFieldInitializer -> {};
             ValueFieldInitializer -> {};
+            PlacedProductMember { val owner_site <-, val words <-, val first <- first_initializer, val last <- last_initializer, } -> {
+                problem <- prepare_placed_product_fields(cases, links, plans, at, owner_site, words, first, last);
+                if (problem != at) return problem
+            };
+            ProductMemberField { val receiver <-, val owner_site <-, val offset <-, val kind <-, } -> {
+                if (offset == no_node()) return at;
+                if (kind == array_type()) {
+                    (plans[at] <- make ProjectStoredReference {
+                        receiver <- receiver; owner_site <- owner_site; offset <- offset; extent <- 16:UInt64; nullable <- false
+                    }):void
+                } else {
+                    (plans[at] <- make ProjectBitsField { receiver <- receiver; offset <- offset; byte_offset <- false }):void
+                }
+            };
             StoredArrayField { val receiver <-, val owner_site <-, val record <-, val field <-, } -> {
                 offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, true);
                 if (offset == no_node()) return at;

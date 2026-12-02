@@ -1771,7 +1771,9 @@ export data SuppliedView =
         target_identity:UInt64, readonly:bool, nullable:bool, } |
     PreparedAcquisitionFailure { nominal:ExceptionType, } |
     PreparedObjectAcquisition { nominal:ExceptionType, header:UInt64, first:UInt64, arity:UInt64,
-        parent:UInt64, marker:UInt64, owner_site:UInt64, };
+        parent:UInt64, marker:UInt64, owner_site:UInt64, } |
+    CompletedProductMember { member:UInt64, } |
+    BoundPlacedMemberInitializer { member:UInt64, owner_site:UInt64, };
 export array SuppliedViews[UInt64]:SuppliedView;
 
 func describe_byte_array_formal(nodes:const ExprNodes in N, names:const NameBindings in B,
