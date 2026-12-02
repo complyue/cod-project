@@ -2798,7 +2798,8 @@ class Parser {
 
   static void normalize_assignment_calls(Expression &expr) {
     using K = Expression::Kind;
-    if (expr.kind == K::call && !expr.has_here_body() && (expr.text == "=" || expr.text == "<-")) {
+    if (expr.kind == K::call && !expr.preceding_operator && !expr.has_here_body() &&
+        (expr.text == "=" || expr.text == "<-")) {
       if (expr.children.size() != 2) fail(expr.at, "assignment requires a destination and a source");
       expr.kind = expr.text == "=" ? K::rebind : K::transfer;
     }

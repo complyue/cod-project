@@ -2165,7 +2165,8 @@ class ModuleBinder {
         program_.native_entries.push_back({id, std::move(native_inputs), *prepared.result.type});
       }
       auto &view = program_.families[*prepared.family];
-      if (!symbol && eager_operation(prepared.operation)) prepared.preceding_operator_family = view.imported_from;
+      if (!symbol && (eager_operation(prepared.operation) || prepared.string_place_transfer()))
+        prepared.preceding_operator_family = view.imported_from;
       auto &family = view.methods;
       std::optional<size_t> replaced;
       for (const auto other : family) {

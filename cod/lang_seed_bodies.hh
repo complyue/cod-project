@@ -1188,7 +1188,8 @@ class BodyExtraction {
     const auto &source = *method.source;
     const bool eager = fixed_eager_method(declarations_.declarations_, method);
     expect(source.body && !source.implicit_scope && !source.supplied_scope && !source.supplied_group &&
-           !source.case_scan_scope && !source.symbolic && (!method.interpretation || eager) &&
+           !source.case_scan_scope && !source.symbolic &&
+           (!method.interpretation || eager || method.string_place_transfer()) &&
            !method.sum_initializer && !method.exception_initializer &&
            (method.operation.empty() || method.operation == "<-" || eager) &&
            method.type_parameters.empty() && source.captures.empty() &&
@@ -3733,7 +3734,9 @@ class BodyExtraction {
              input.at, "String transfer requires a readonly, non-null text target");
       expect(facts.owner_placement(destination_owner).has_value(),
              expr.at, "seed needs an established placement for the String destination");
-      if (!selected || selected->methods.empty()) fail(expr.at, "a String transfer requires a visible '<-' method");
+      if (!selected || selected->methods.empty())
+        fail(expr.at, expr.preceding_operator ? "no applicable String transfer predecessor for '<-'" :
+                                              "a String transfer requires a visible '<-' method");
       expect(selected->declarations.empty(), expr.at, "seed needs a complete visible String transfer family");
       const auto source_owner = single_owner(source, input.at);
 
@@ -3752,6 +3755,8 @@ class BodyExtraction {
         if (auto loans = text_policy_loans(facts, method, destination_owner, source_owner, expr.at))
           applicable.emplace_back(id, std::move(*loans));
       }
+      if (applicable.empty() && expr.preceding_operator)
+        fail(expr.at, "no applicable initializing String transfer predecessor for '<-'");
       if (applicable.empty())
         fail(expr.at, initializing ? "no applicable init val var String transfer method" :
                                     "no applicable String transfer method for these operands");
@@ -3814,6 +3819,26 @@ class BodyExtraction {
       auto completed = complete_text_policy(extraction_, extraction_.owner_facts(body_), expr, selected,
           {type, destination_owner, field}, source, form_.kind, initializing);
       return apply_text_policy(extraction_, body_, expr, selected, replay_inputs(expr.at), std::move(completed));
+    }
+
+    CheckedOperation preceding_string_transfer(const Expression &expr, const CheckedMethod &wrapper,
+                                                const CheckedFamily *preceding) {
+      expect(wrapper.string_place_transfer() && wrapper.input_parameters().front().initializes_caller_place() &&
+             !body_.outline && !expr.has_here_body() && expr.children.size() == 2 &&
+             std::ranges::none_of(expr.children, [](const auto &argument) {
+               return argument->spread || argument->checked_ref_argument || argument->kind == Kind::named_argument;
+             }), expr.at, "seed needs positional delegation of its initializing String caller place");
+      const auto &target = operand(expr, 0);
+      if (target.type == Type::never) return abrupt_write_target(expr);
+      const auto &cell = body_.instance.operations.at(&ungrouped_expression(*expr.children.front()));
+      const auto input_place = body_.instance.frame.inputs.front().place;
+      expect(cell.place == input_place && direct_text_place(cell) && !cell.fixed_binding,
+             expr.children.front()->at, "String transfer delegation requires the writable caller field");
+      // The slot argument forwards the cell even when it has no current text
+      // selection. An initializing predecessor owes the store on completion.
+      const auto owner = single_owner(cell, expr.children.front()->at);
+      const auto &source = operand(expr, 1);
+      return bind_text_policy(expr, preceding, cell.type, owner, true, source, true);
     }
 
     static void bind_bits_result(const Type &type, CheckedOperation &operation) {
@@ -3892,10 +3917,15 @@ class BodyExtraction {
       const auto *lexical = lexical_method();
       const auto *selected = family(expr.text);
       if (expr.preceding_operator) {
-        expect(lexical && lexical->operation == expr.text && eager_operation(expr.text), expr.at,
-               "seed needs default within its fixed eager operator definition");
+        expect(lexical && lexical->operation == expr.text, expr.at,
+               "default must name the enclosing operator");
         const auto predecessor = lexical->preceding_operator_family;
         selected = predecessor ? &declarations().families.at(*predecessor) : nullptr;
+        if (expr.text == "<-") {
+          expect(!deferred, expr.at, "String transfer delegation completes within the current invocation");
+          return preceding_string_transfer(expr, *lexical, selected);
+        }
+        expect(eager_operation(expr.text), expr.at, "seed needs default within its fixed eager operator definition");
       } else if (lexical && selected &&
                  extraction_.declarations_.receiving_view_affects(lexical->interpretation, *selected)) {
         const auto name = selected->methods.empty() ? "'" + expr.text + "'" :
