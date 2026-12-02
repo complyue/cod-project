@@ -1875,7 +1875,7 @@ func locate_product_member_field(source:const SourceBytes in S, nodes:const Expr
     if (member >= products.size || !products[member].complete ||
         products[member].module != module) return no_node();
     val definition <- products[member].declaration;
-    ref schema = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node() };
+    ref schema = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node() };
     if (!inspect_generic_product(nodes, revision, used, definition, schema)) return no_node();
     ref ordinal = make UInt64 { no_node() };
     val declaration <- locate_named_field(source, nodes, work, schema.fields, name, revision, used, ordinal);

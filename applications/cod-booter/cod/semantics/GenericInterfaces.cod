@@ -191,22 +191,20 @@ func append_required_root(nodes:const ExprNodes in N, names:const NameBindings i
 func stage_product_recipe(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
     work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, site:UInt64) -> bool
     where {const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
-    ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node() };
+    ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node() };
     if (!inspect_generic_product(nodes, writer.revision, writer.used, site, product)) return false;
     val start <- writer.next;
     if (!append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64, make NoInterfacePayload {})) return false;
     ref requirement = make StructuralOwnerSites {
         parameters <- no_node(); name <- no_node(); schema <- no_node(); readonly <- false
     };
-    val parameters <- product.parameters;
-    if (inspect_structural_owner(nodes, writer.revision, writer.used, parameters, requirement)) {
-        (parameters <- requirement.parameters):void
+    val count <- type_list_count(nodes, product.parameters);
+    if (!append_type_parameters(nodes, work, interfaces, writer, site, product.parameters, count)) return false;
+    if (product.owner_constraint != no_node()) {
+        if (!inspect_structural_owner(nodes, writer.revision, writer.used, product.owner_constraint, requirement) ||
+            !append_required_root(nodes, names, selected, work, interfaces, writer, names[requirement.schema].declaration))
+            return false
     };
-    val count <- type_list_count(nodes, parameters);
-    if (!append_type_parameters(nodes, work, interfaces, writer, site, parameters, count)) return false;
-    if (requirement.schema != no_node() &&
-        !append_required_root(nodes, names, selected, work, interfaces, writer, names[requirement.schema].declaration))
-        return false;
     if (!append_members(nodes, names, selected, work, interfaces, writer, product.fields, true)) return false;
     write_payload_row(interfaces, start, writer.module, site, generic_product_interface(), writer.next - start - 1:UInt64,
         syntax_first(nodes, site, product.name), syntax_past(nodes, site, product.name),
@@ -349,7 +347,7 @@ func local_product_field(source:const SourceBytes in S, nodes:const ExprNodes in
     if (marker >= writer.used || !product_application_binding(names[marker].kind)) return no_node();
     val product <- names[marker].declaration;
     if (product >= writer.used || names[product].kind != generic_product_binding()) return no_node();
-    ref recipe = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node() };
+    ref recipe = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node() };
     if (!inspect_generic_product(nodes, writer.revision, writer.used, product, recipe)) return no_node();
     return find_named_field(source, nodes, work, recipe.fields, label, writer.revision, writer.used)
 }

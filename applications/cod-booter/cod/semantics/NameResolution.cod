@@ -1107,7 +1107,7 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
                     (parameters <- array.entries):void
                 }
             } else {
-                ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node() };
+                ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node() };
                 if (inspect_generic_product(nodes, revision, used, declaration, product)) {
                     (parameters <- product.parameters):void
                 }
@@ -4858,7 +4858,7 @@ func bind_generic_constructor(source:const SourceBytes in S, nodes:const ExprNod
     };
     check_owner_inputs(nodes, bindings, work, state, head, formals, destination);
     if (state.diagnostic == 0:UInt8) {
-        ref fields = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node() };
+        ref fields = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node() };
         if (!inspect_generic_product(nodes, revision, used, product, fields)) {
             reject_name(state, product, invalid_module_tree());
             return
@@ -5331,7 +5331,7 @@ func bind_generic_parameters(source:const SourceBytes in S, nodes:const ExprNode
 func bind_generic_product_fields(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:NameBindings in B, work:NameWork in W, state:NameState in R, form:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
-    ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node() };
+    ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node() };
     if (!inspect_generic_product(nodes, state.syntax_revision, state.syntax_used, form, product)) {
         reject_name(state, form, invalid_module_tree());
         return
@@ -5339,19 +5339,18 @@ func bind_generic_product_fields(source:const SourceBytes in S, nodes:const Expr
     ref owner_requirement = make StructuralOwnerSites {
         parameters <- no_node(); name <- no_node(); schema <- no_node(); readonly <- false
     };
-    val parameters <- product.parameters;
-    if (inspect_structural_owner(nodes, state.syntax_revision, state.syntax_used, parameters, owner_requirement)) {
-        if (owner_requirement.parameters == no_node()) {
-            reject_name(state, parameters, unsupported_structural_owner());
+    if (product.owner_constraint != no_node()) {
+        if (!inspect_structural_owner(nodes, state.syntax_revision, state.syntax_used, product.owner_constraint, owner_requirement) ||
+            product.parameters == no_node()) {
+            reject_name(state, product.owner_constraint, unsupported_structural_owner());
             return
         };
         resolve_region_schema(source, nodes, bindings, work, state, owner_requirement.schema);
-        if (state.diagnostic != 0:UInt8) return;
-        (parameters <- owner_requirement.parameters):void
+        if (state.diagnostic != 0:UInt8) return
     };
-    if (!bind_generic_parameters(source, nodes, bindings, work, state, form, parameters)) return;
+    if (!bind_generic_parameters(source, nodes, bindings, work, state, form, product.parameters)) return;
     if (owner_requirement.name != no_node()) {
-        declare_name(source, nodes, bindings, work, state, owner_requirement.name, product.parameters,
+        declare_name(source, nodes, bindings, work, state, owner_requirement.name, product.owner_constraint,
             owner_binding(), duplicate_binding());
         if (state.diagnostic != 0:UInt8) return
     };

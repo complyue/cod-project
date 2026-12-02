@@ -1880,7 +1880,7 @@ func read_procedure_symbol_declaration(nodes:const ExprNodes in N, revision:UInt
 }
 
 export data TypeApplicationSites { name:UInt64, arguments:UInt64, }
-export data GenericProductSites { name:UInt64, parameters:UInt64, fields:UInt64, }
+export data GenericProductSites { name:UInt64, parameters:UInt64, fields:UInt64, owner_constraint:UInt64, }
 
 export func type_list_count(nodes:const ExprNodes in N, at:UInt64) -> UInt64 where {const owner N} {
     if (at >= nodes.size) return 0:UInt64;
@@ -1920,10 +1920,18 @@ func read_generic_product(nodes:const ExprNodes in N, revision:UInt64, at:UInt64
     if (!published_syntax_id(nodes, revision, at, name) ||
         name_syntax(nodes, at, name.index) != (OrdinaryName:NameSyntax) ||
         !published_syntax_id(nodes, revision, at, parameters) ||
-        (type_list_count(nodes, parameters.index) == 0:UInt64 && !structural_owner_constraint(nodes, parameters.index)) ||
         !optional_syntax_link(nodes, revision, at, fields, sites.fields)) return false;
     sites.name <- name.index;
     sites.parameters <- parameters.index;
+    sites.owner_constraint <- no_node();
+    if (type_list_count(nodes, parameters.index) == 0:UInt64) {
+        ref owner = make StructuralOwnerSites {
+            parameters <- no_node(); name <- no_node(); schema <- no_node(); readonly <- false
+        };
+        if (!inspect_structural_owner(nodes, revision, at, parameters.index, owner)) return false;
+        sites.parameters <- owner.parameters;
+        sites.owner_constraint <- parameters.index
+    };
     return true
 }
 
@@ -3117,17 +3125,6 @@ export func inspect_structural_owner(nodes:const ExprNodes in N, revision:UInt64
                 sites.readonly <- readonly;
                 true
             };
-            _ -> false
-        };
-        _ -> false
-    }
-}
-
-export func structural_owner_constraint(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
-    if (at >= nodes.size) return false;
-    return case nodes[at:AstRow] of {
-        Occupied { val syntax <- node, } -> case syntax.payload of {
-            StructuralOwnerConstraint -> true;
             _ -> false
         };
         _ -> false
