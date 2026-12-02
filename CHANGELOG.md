@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Choose examples from the original workload
+
+<a id="h-design-motivating-examples-20261202"></a>
+**H-DESIGN-MOTIVATING-EXAMPLES-20261202.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the user gave the general rule “注意不要用 vector 这种通用 collection ，除非本来的业务目的恰好符合 motivating example”. [Project guidance](AGENTS.md#before-coding) extends [D-30 r31’s workload distinction](https://github.com/complyue/cod-project/blob/cc6ae96c67ce53c81ca2d4c7306743d4657ab7f0/design/CollectionsAndBuiltinContainers.md#candidate-for-type-family-specialization) to future syntax and semantics discussions. P-814 continues. The user also proposed considering `raw` alongside `init`. [D-30 r32](design/CollectionsAndBuiltinContainers.md#open-question-about-slot-initialization) records the open question for focused design.
+
 ## 2026-12-02 — Keep specialization research separate from vector delivery
 
 <a id="h-vector-and-specialization-scope-20261202"></a>

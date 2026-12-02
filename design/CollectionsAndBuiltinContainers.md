@@ -1,8 +1,10 @@
 # Collections and builtin containers
 
-Design revision 31 · 2026-12-02 · Source design draft
+Design revision 32 · 2026-12-02 · Source design draft
 
 ## Design authority
+
+R32 continues P-814’s workload-led review and records an open question about typed backing in the StringTable directory. The example-selection rule also applies to syntax and semantics discussions outside collection design. [User direction](../CHANGELOG.md#h-design-motivating-examples-20261202)
 
 R31 distinguishes the [telemetry candidate](#candidate-for-type-family-specialization) from the established vector workload. P-814’s necessity review and the existing D-30 contracts are **continued**. [User direction](../CHANGELOG.md#h-vector-and-specialization-scope-20261202)
 
@@ -87,6 +89,12 @@ Apply this explicitly to cleanup failures. The [existing exception aggregate](Ex
 For each interface, write the smallest signatures that serve its consumer and identify which concrete collections supply them. Specify element and index domains, mutation and observation, order, owner and access of a returned item, and what survives failure or early exit where those affect the example. Keep explicit the distinction between a language builtin, a bundled CoD collection and an application or other library provider. Use element-mode specialization or a structural owner requirement where two callers actually need different behavior. For example, an ordinary fixed-size read-only column has no reason to require a reuse manager.
 
 After the family-head PR merges, develop these workloads in focused design PRs. Start with the shared fulfillment catalog so that the sequence, set and map answer different questions about the very same records. Assess the proposed observation/removal and logical-series operations against their own consumers. Record each remaining interface or builtin and its outstanding consumer or operation here as the design progresses.
+
+### Open question about slot initialization
+
+The compiler's StringTable needs room for new spellings while lookup may expose only fully initialized entries. Consider the next unused directory slot. Interning can select it as a destination, initialize the entry and then publish its ID. If preparation fails before publication, earlier IDs still resolve and lookup cannot expose the unfinished slot. The directory can reserve capacity without initializing every entry at creation. [StringTable capacity](../applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options)
+
+The proposed `raw` qualifier would describe a typed place with no promise of payload readiness on entry or on normal return. A helper could leave such a slot untouched. A helper accepting an `init` destination promises to complete its initialization on every successful return. The open design question is how a later lookup establishes ordinary readable access from the table’s published-prefix invariant. Compare existing readiness evidence with a narrowly scoped assertion by the implementation, and settle the consequence of a false assertion before adopting it. [Existing initialization contracts](ConstructionAndAcquisition.md#bounded-init-obligations-and-nullability)
 
 ### Candidate for type family specialization
 
