@@ -1530,6 +1530,11 @@ func resolve_handler_with_installation_join(source:const SourceBytes in S, nodes
                                           state:NameState in R, handler:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
     val incoming <- state.effect_prefix;
+    if (incoming == state.syntax_used) {
+        # Keep the opaque entry distinct from a later join inside the catch.
+        work[handler].effect_prefix <- incoming;
+        (state.effect_prefix <- handler):void
+    };
     resolve_handler(source, nodes, bindings, work, state, handler);
     join_effect_prefix(state, incoming)
 }
