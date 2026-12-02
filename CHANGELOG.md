@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Shared methods follow the defining family’s admitted modes
+
+<a id="h-family-method-mode-coverage-20261202"></a>
+**H-FAMILY-METHOD-MODE-COVERAGE-20261202.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) preferred that `len` “automatically follow the family’s admitted modes” and delegated the choice where the engineering cost is comparable, with “不是完全追求 terse，而是追求 concise”. [D-07 r252](design/DomainLanguageDesign.md#element-mode-coverage-in-a-shared-method) selects that default after inspecting the [published seed matcher](https://github.com/complyue/cod-project/blob/107b2dce0d6ebc60fbdc3cf0a2e51a43a90d1a35/cod/lang_declarations.hh#L338-L355) and [booter member keys](https://github.com/complyue/cod-project/blob/107b2dce0d6ebc60fbdc3cf0a2e51a43a90d1a35/applications/cod-booter/src/GenericTypes.cod#L6-L31). Both alternatives need a mode-preserving canonical substitution. Their incremental difference for a shared receiver is the source of the mode domain. P-817 extends [r251’s element-mode family contract](https://github.com/complyue/cod-project/blob/107b2dce0d6ebc60fbdc3cf0a2e51a43a90d1a35/design/DomainLanguageDesign.md#type-family-specializations). The comparison is a source-based engineering assessment. Compiler implementation and the wider collection design remain separate.
+
 ## 2026-12-02 — Full first-edition collection design and review order
 
 <a id="h-collection-v1-scope-20261202"></a>

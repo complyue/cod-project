@@ -1,12 +1,14 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 251
+Discussion revision: 252
 
 Recorded: 2026-12-02
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+R252 defines [element-mode coverage in a shared method](#element-mode-coverage-in-a-shared-method) under [D-07-CONTAINER-HEADS](DesignAuthorityRegistry.md#d-07-container-heads), P-817. The r251 member identities, family specializations, owner rules and ordinary overload selection are **continued**. [UX decision and engineering basis](../CHANGELOG.md#h-family-method-mode-coverage-20261202)
 
 R251 distinguishes family syntax examples from the approved vector workload. P-811–P-815 are **continued**. The [collection candidate](CollectionsAndBuiltinContainers.md#candidate-for-type-family-specialization) identifies a real difference in element operations and the simpler design to compare. [Scope clarification](../CHANGELOG.md#h-vector-and-specialization-scope-20261202)
 
@@ -529,6 +531,31 @@ All three members can share `len()`. The nullable member's length constructor ca
 Check narrower heads for overlap at declaration. For example, `(val | ref) E` and `(ref | ptr) E` both claim `ReadingColumn[ref Reading]` and reject together. The full head contributes common declarations to every member. The defining family determines the stored fields across imports and aliases. Any future property that selects fields must have a stable answer for the member across callers.
 
 Member selection determines the available constructors and methods. Ordinary call overload resolution then uses the written arguments in the selected view. If only the nullable group declares a length-only constructor, `make ReadingColumn[ref Reading](3)` fails at constructor lookup for a valid member. In the earlier two-mode field family, even naming `ReportField[ptr Exemplar]` fails at type formation. [Collection design workloads](CollectionsAndBuiltinContainers.md#workloads-for-the-collection-design)
+
+#### Element-mode coverage in a shared method
+
+A shared method can state that it accepts any admitted member of a family. In a method’s input pattern, a bare method parameter `E` occupying an element-mode position in `F[E]` binds the actual member’s **mode and underlying type**. Its domain comes from that position of the defining family in the selected revision. The `where` clause introduces the name once.
+
+```cod
+func len(field:const ReportField[E] in O) -> UInt64
+    where {E, const owner O} {
+    return field.size
+}
+```
+
+The histogram exporter can call this method on both its counts and its exemplars. If the family later admits `ptr`, the same declaration covers the new members when compiled against that revision. It reads the shared size, so the presence of any particular exemplar is immaterial. The qualifier `const` applies to the field being inspected. Element mode describes what the field stores.
+
+| Method input pattern | What the author asks to match |
+| --- | --- |
+| `ReportField[E]` with `where {E}` | Every mode admitted in that position. Forwarding `E` into another mode-aware position preserves both components. |
+| `ReportField[ref T]` with `where {T}` | Required-reference elements only. Here `T` binds the underlying type. Use `ReportField[val T]` for an explicitly value-only method. |
+| `ReportField[E]` with `where {(val \| ref) E}` | An explicitly bounded group. Adding `ptr` to the family leaves this method’s coverage at `val` and `ref`. |
+
+The shorthand is specific to matching a method binder in a mode-aware input position. A concrete type application such as `ReportField[UInt64]` still denotes `ReportField[val UInt64]`. An ordinary type-only family parameter continues to take a type. Two mode-aware input patterns that use the same `E` must agree on both components. For example, `ReportField[val Reading]` and `ReportField[ref Reading]` cannot jointly satisfy two `ReportField[E]` inputs. A method expressly relating those two cases can write `ReportField[val T]` and `ReportField[ref T]` to share only the underlying type.
+
+The resolved signature determines coverage. In the measurement example, a method that uses `ReadingColumn.cells` can declare the narrower `val | ref` group that provides the field. If a broad method is checked for a `ptr` member that lacks `cells`, report the invalid field access. Silently dropping `ptr` from its signature would hide an error and could change overload selection. Renames preserve the defining family, and any newly applicable overload follows the ordinary specificity and ambiguity rules.
+
+Both spellings can use the same bound method pattern. With automatic coverage its mode set comes from the selected family parameter. A written restriction supplies the additional filter. For each actual input the concrete member already determines its mode. Record the family-head dependency so a change to the admitted modes refreshes the affected signature and its checks. This requires no mode search in method bodies, runtime test of a collection element, or source pass restart. The bootstrapping work common to both spellings includes carrying mode in the canonical application and method substitution wherever it distinguishes members. The current seed matches the family and its ordered arguments, and the booter’s admitted generic call profile obtains its substitution from a prepared concrete receiver. [Seed member matching](https://github.com/complyue/cod-project/blob/107b2dce0d6ebc60fbdc3cf0a2e51a43a90d1a35/cod/lang_declarations.hh#L2203-L2228) · [Booter receiver matching](https://github.com/complyue/cod-project/blob/107b2dce0d6ebc60fbdc3cf0a2e51a43a90d1a35/applications/cod-booter/src/OperandChecking.cod#L8036-L8062) · [Booter method instance lookup](https://github.com/complyue/cod-project/blob/107b2dce0d6ebc60fbdc3cf0a2e51a43a90d1a35/applications/cod-booter/src/OperandChecking.cod#L8333-L8349)
 
 #### Typed enums
 
