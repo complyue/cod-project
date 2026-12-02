@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Drain repeated eager calls from ordinary ranges
+
+<a id="k-booter-repeated-range-defer-20261201"></a>
+**K-BOOTER-REPEATED-RANGE-DEFER-20261201.** [The booter](https://github.com/complyue/cod-project/commit/b519c9ddce38780fa887b907c30027a3a6cf9d90) prepares each fixed local scalar call before it acquires a record. The owning activation links the record on success and drains fixed calls, repeated occurrences and implicit releases in reverse registration order. A failed operand or record allocation preserves the previously registered prefix. Per-iteration full scopes drain independently. [D-17 loop accumulation](design/ExceptionControl.md#deferred-work-and-accumulation)
+
+Linked controls cover zero iterations, two repeated sites, recursion, implicit region release, forced registration refusal, checked forwarding, aggregate refusal, and a fatal arithmetic failure that still runs older actions. The residual FIFO retains the body exception separately and can take several occurrences from the same site. Borrowed loop indices, delayed loop-index reads and an uncovered checked failure reject with prior files intact. The two-site recursion probe uses the same emitted object for both counts. Four and eight live single-argument records request 224 and 448 bytes from the booter runtime allocator. Repeated delayed bodies, repeated bodyless handlers and non-scalar saved operands retain located limits.
+
+The specialized seed builds the booter. Both booter generations check the full source, match the established C provider pair, and emit the same self-object with SHA-256 `2fb4044dcc15d01a92c4dfc09211f26cd49f9bb85e29a9ae7c561fc9c79cb46c`. Fixed deferred coverage, FIFO and protected-return controls pass. Dense provider and object peaks are 73,696 and 95,792 KiB. The Lexer checks meet their existing budgets.
+
 ## 2026-12-01 — Check deferred failures against the owning drain
 
 <a id="k-booter-checked-defer-20261201"></a>
