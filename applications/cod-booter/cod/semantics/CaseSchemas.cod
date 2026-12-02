@@ -15,7 +15,7 @@ using "./../syntax/ParserStorage.cod" {
     ExprNodes, no_node, checked_ref_argument, block_tail, ungrouped, binds_local_storage, syntax_first, syntax_past, DeclarationSites, inspect_declaration,
     SumArmSites, inspect_sum_arm, first_sequence_entry, FormalSites, inspect_formal, formal_binding_is_fixed,
     BindingSites, inspect_binding, DeclarationSyntax { ArrayTypeDeclaration, NativeRecord, NominalRecord, NominalSum, NamedRegion },
-    SequenceSyntax { SumSequence }, FormalMode, FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, ReferenceSlotFormal },
+    SequenceSyntax { SumSequence }, FormalMode, FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal, ReferenceSlotFormal },
     FormalSyntax { OrdinaryFormal }, BindingSyntax { BareBinding, TypedBinding, InvalidBindingSyntax },
     LocalBindingSites, inspect_local_binding, LocalMode { ReferenceLocal, ValueLocal },
     IndexSites, inspect_index_selection, owner_constraint_syntax,
@@ -25,6 +25,7 @@ using "./../syntax/ParserStorage.cod" {
     RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction,
     OwnerConstraintSyntax { ReadonlyOwnerConstraint, WritableOwnerConstraint, NotOwnerConstraint },
     CaseSites, inspect_case, CaseArmSites, inspect_case_arm, case_pattern,
+    MembershipSites, inspect_type_membership,
     CasePatternSyntax { NamedCaseMember, ConstructorCaseTarget, AnyCaseTarget },
     ConstructorCaseSites, inspect_constructor_case, CaseReceiverSites, inspect_case_value_receiver,
     SequenceEntry, inspect_sequence_entry, SequenceSyntax { ArgumentSequence, BlockSequence, CaseReceiverSequence, FormalSequence },
@@ -41,7 +42,7 @@ using "./NameResolution.cod" {
     owner_binding, local_binding, callable_binding, native_scalar, record_initializer_label, enclosing_callable, local_sum_value_type,
     readonly_sum_loan_parameter
 };
-using "./../graph/ModuleExports.cod" { SelectedExports, array_export, record_export, callable_export, ordinary_callable_shape };
+using "./../graph/ModuleExports.cod" { SelectedExports, array_export, record_export, sum_export, callable_export, ordinary_callable_shape };
 using "./DeclarationTypes.cod" { DeclaredType, DeclaredExpressionResult, describe_type, describe_record_member, local_sum_constructor, SumConstructorPosition, remember_type, type_module, type_identity };
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./../graph/ModuleExportStorage.cod" {
@@ -60,7 +61,8 @@ export data ConstructorCaseFact =
     ValueCaseSubject { expression:UInt64, value_type:DeclaredType, count:UInt64, } |
     FieldLoanCaseSubject { expression:UInt64, receiver:UInt64, count:UInt64, } |
     ReceiptCaseSubject { expression:UInt64, receipt:UInt64, arm:UInt64, count:UInt64, } |
-    CaseSumFormal { definition:UInt64, owner_site:UInt64, readonly:bool, value_type:DeclaredType, } |
+    CaseSumFormal { definition:UInt64, owner_site:UInt64, readonly:bool, nullable:bool, value_type:DeclaredType, } |
+    GuardedSumField { receiver:UInt64, guard:UInt64, tag:UInt64, field:UInt64, module:UInt64, value_type:DeclaredType, } |
     ValueProductFormal { definition:UInt64, value_type:DeclaredType, } |
     InlineProductFormal {
         definition:UInt64, owner_site:UInt64, value_type:DeclaredType,
@@ -153,6 +155,17 @@ func value_product_annotation(names:const NameBindings in B, selected:const Sele
          selected[(names[at].declaration):AstRow].kind == record_export())
 }
 
+func readonly_nullable_sum_parameter(names:const NameBindings in B, selected:const SelectedExports in E,
+    mode:FormalMode, binding:const BindingSites in S, used:UInt64) -> bool
+    where {const owner B, const owner E, const owner S} {
+    if (mode != PointerFormal || !binding.readonly || binding.owner_name >= used || binding.target_type >= used)
+        return false;
+    val target <- binding.target_type;
+    if (names[target].kind == sum_type()) return true;
+    val selection <- names[target].declaration;
+    return names[target].kind == ordinary_selection() && selection < used && selected[selection:AstRow].kind == sum_export()
+}
+
 export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W, used:UInt64, revision:UInt64)
     -> bool where {const owner N, const owner B, const owner E, const owner W} {
@@ -180,7 +193,8 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
         }) return true;
         if (inspect_formal(nodes, revision, used, at, formal) == OrdinaryFormal &&
             inspect_binding(nodes, revision, used, formal.binding, binding) == TypedBinding) {
-            if (value_product_annotation(names, selected, formal.mode, binding, used)) return true;
+            if (value_product_annotation(names, selected, formal.mode, binding, used) ||
+                readonly_nullable_sum_parameter(names, selected, formal.mode, binding, used)) return true;
             if (names[at].scope == no_node() && formal.mode == ReferenceFormal &&
                 formal_binding_is_fixed(nodes, revision, used, at) &&
                 binding.readonly && binding.target_type < used &&
@@ -339,10 +353,10 @@ export func prepare_imported_indexed_loan(nodes:const ExprNodes in N, names:cons
 }
 
 func remember_sum_formal(facts:ConstructorCaseFacts in F, formal:UInt64, definition:UInt64,
-    owner_site:UInt64, readonly:bool, type:const DeclaredType in T) -> void
+    owner_site:UInt64, readonly:bool, nullable:bool, type:const DeclaredType in T) -> void
     where {owner F, const owner T} {
     facts[formal] <- make CaseSumFormal {
-        definition <- definition; owner_site <- owner_site; readonly <- readonly; value_type <- type
+        definition <- definition; owner_site <- owner_site; readonly <- readonly; nullable <- nullable; value_type <- type
     };
     return
 }
@@ -573,6 +587,7 @@ func prepare_case_loan_formals(nodes:const ExprNodes in N, names:const NameBindi
     val required <- ReadonlyOwnerConstraint;
     val storage <- CLayoutBitsRecord;
     val prepared <- false;
+    val pointer <- false;
     for (unused in 0:UInt64 .. used) {
         if (formal >= used) return;
         prepared <- inspect_formal(nodes, revision, used, formal, parameter) == OrdinaryFormal &&
@@ -586,21 +601,22 @@ func prepare_case_loan_formals(nodes:const ExprNodes in N, names:const NameBindi
             facts[formal] <- make ValueProductFormal { definition <- definition; value_type <- type };
             if (first == no_node()) { (first <- formal):void }
         };
-        if (prepared && parameter.mode == ReferenceFormal && binding.owner_name < used &&
+        pointer <- parameter.mode == PointerFormal;
+        if (prepared && (parameter.mode == ReferenceFormal || (pointer && binding.readonly)) && binding.owner_name < used &&
             names[binding.owner_name].kind == owner_binding() &&
             describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, type)) {
             owner_site <- names[binding.owner_name].declaration;
-            if (owner_site < used && remember_array_field_record_formal(nodes, names, selected, interfaces,
+            if (!pointer && owner_site < used && remember_array_field_record_formal(nodes, names, selected, interfaces,
                 published, aggregate, views, work, facts, formal, definition, owner_site, binding.readonly, type, used, revision)) {
                 if (first == no_node()) { (first <- formal):void }
             } else {};
             if (owner_site < used && case_bits_type(type, aggregate, interfaces, published)) {
                 if (type.kind == sum_type()) {
-                    remember_sum_formal(facts, formal, definition, owner_site, binding.readonly, type);
+                    remember_sum_formal(facts, formal, definition, owner_site, binding.readonly, pointer, type);
                     (work[definition].sum_loan_formals <- true):void
                 } else {
                     required <- if (binding.readonly) { ReadonlyOwnerConstraint } else { WritableOwnerConstraint };
-                    if (type.kind == record_type() && owner_constraint_syntax(nodes, owner_site) == required) {
+                    if (!pointer && type.kind == record_type() && owner_constraint_syntax(nodes, owner_site) == required) {
                         if (binding.readonly || writable_product) {
                             remember_inline_product_formal(facts, formal, definition, owner_site, binding.readonly,
                                 writable_product, type)
@@ -747,6 +763,56 @@ func case_problem(report:DeclaredExpressionResult in R, node:UInt64, diagnostic:
 func unproved_sum_subject() -> UInt8 { return 139:UInt8 }
 func unselected_case_constructor() -> UInt8 { return 140:UInt8 }
 func unproved_case_field() -> UInt8 { return 141:UInt8 }
+
+func prepare_guarded_sum_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    names:const NameBindings in B, selected:const SelectedExports in E, work:const NameWork in W,
+    spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
+    published:UInt64, facts:ConstructorCaseFacts in F, at:UInt64, used:UInt64, revision:UInt64,
+    report:DeclaredExpressionResult in R) -> bool
+    where {const owner S, const owner N, const owner B, const owner E, const owner W, const owner G, owner F, owner R} {
+    val guard <- work[at].membership_guard;
+    ref selection = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
+    ref membership = make MembershipSites { operand <- no_node(); target <- no_node() };
+    if (guard >= at || !inspect_type_membership(nodes, revision, used, guard, membership) ||
+        !inspect_field_selection(nodes, revision, used, at, selection))
+        return case_problem(report, at, unproved_case_field());
+    val formal <- names[selection.receiver].declaration;
+    if (formal >= selection.receiver) return case_problem(report, at, unproved_case_field());
+    ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+    ref position = make SumConstructorPosition { count <- 0:UInt64; ordinal <- no_node() };
+    ref sum = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+    val admitted <- case facts[formal] of {
+        CaseSumFormal { val readonly <-, val nullable <-, val actual <- value_type, } | readonly && nullable -> {
+            sum.kind <- actual.kind;
+            sum.defining_module <- actual.defining_module;
+            sum.identity <- actual.identity;
+            true
+        };
+        _ -> false
+    };
+    if (!admitted) return true;
+    val module <- sum.defining_module;
+    val constructor <- if (module == 0:UInt64) {
+        local_sum_constructor(nodes, names, work, sum.identity, membership.target, used, revision, position)
+    } else {
+        published_case_constructor(selected, interfaces, published, sum, membership.target, position)
+    };
+    # The operand checker diagnoses an impossible test before its arm.
+    if (constructor == no_node()) return true;
+    val field <- if (module == 0:UInt64) {
+        local_case_field(source, nodes, names, selected, work, constructor, selection.field, used, revision, type)
+    } else {
+        published_case_field(source, nodes, spellings, spelling_used, interfaces, published,
+            constructor, selection.field, used, type)
+    };
+    if (field == no_node() || !native_scalar(type.kind))
+        return case_problem(report, selection.field, unproved_case_field());
+    (facts[at] <- make GuardedSumField {
+        receiver <- selection.receiver; guard <- guard; tag <- position.ordinal;
+        field <- field; module <- module; value_type <- type;
+    }):void;
+    return true
+}
 
 func remember_case_subject(facts:ConstructorCaseFacts in F, at:UInt64,
     loan:const IndexedCaseLoan in R, type:const DeclaredType in R, count:UInt64)
@@ -915,8 +981,8 @@ func prepare_direct_sum_case(source:const SourceBytes in S, nodes:const ExprNode
     if (formal >= subject) return case_problem(report, subject, unproved_sum_subject());
     ref count = make UInt64 { 0:UInt64 };
     return case facts[formal] of {
-        CaseSumFormal { val readonly <- readonly, val sum <- value_type, } -> {
-            if (!readonly) return true;
+        CaseSumFormal { val readonly <-, val nullable <-, val sum <- value_type, } -> {
+            if (!readonly || nullable) return true;
             count <- sum_case_extent(nodes, work, interfaces, published, sum, used, revision);
             if (count == 0:UInt64) return case_problem(report, subject, unproved_sum_subject());
             if (!prepare_case_arms(source, nodes, names, selected, work, spellings, spelling_used,
@@ -2739,7 +2805,8 @@ func prepare_formal_sum_write(nodes:const ExprNodes in N, names:const NameBindin
     val input <- assignment.input;
     if (formal >= destination) return case_problem(report, destination, wrong_construction_type());
     return case facts[formal] of {
-        CaseSumFormal { val type <- value_type, } -> {
+        CaseSumFormal { val readonly <-, val nullable <-, val type <- value_type, } -> {
+            if (readonly || nullable) return case_problem(report, destination, wrong_construction_type());
             if (!prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
                 input, at, type, used, revision, report)) return false;
             facts[at] <- make BitsPlaceTransfer { destination <- destination; input <- input; value_type <- type };
@@ -3106,7 +3173,8 @@ export func needs_constructor_case_plan(nodes:const ExprNodes in N, names:const 
         };
         if (inspect_formal(nodes, revision, used, at, formal) == OrdinaryFormal &&
             inspect_binding(nodes, revision, used, formal.binding, binding) == TypedBinding) {
-            if (value_product_annotation(names, selected, formal.mode, binding, used)) return true;
+            if (value_product_annotation(names, selected, formal.mode, binding, used) ||
+                readonly_nullable_sum_parameter(names, selected, formal.mode, binding, used)) return true;
             if (formal.mode == ReferenceFormal && binding.owner_name < used && binding.target_type < used &&
                 (!binding.readonly || !is_function(nodes, names[at].scope)) &&
                 (names[binding.target_type].kind == record_type() ||
@@ -3209,6 +3277,11 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
     };
     val scope <- no_node();
     for (at in 0:UInt64 .. used) {
+        if (work[at].membership_guard != no_node()) {
+            if (!prepare_guarded_sum_field(source, nodes, names, selected, work, spellings, spelling_used,
+                interfaces, published, facts, at, used, revision, report)) return false;
+            if (first == no_node()) { (first <- at):void }
+        };
         if (inspect_region_binding(nodes, revision, used, at, acquisition_site)) {
             if (!prepare_region_local(nodes, names, work, aggregate, facts, at, acquisition_site, used, revision, report))
                 return false;

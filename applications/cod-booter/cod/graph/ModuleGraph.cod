@@ -2544,7 +2544,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             receiver_import <- NoReceiverCallables;
             effect_prefix <- no_node();
             case_schema_prepared <- false; declaring_sum <- no_node();
-            enclosing_case_arm <- no_node(); arm_case <- no_node();
+            enclosing_case_arm <- no_node(); membership_guard <- no_node(); arm_case <- no_node();
             sum_loan_formals <- false; array_construction <- false; contextual_integer <- false; branded_formals <- false;
             repeated_indexed_initializer <- false;
             inline_sum_initializer <- false;

@@ -21,7 +21,7 @@ using "./../semantics/OperandChecking.cod" {
 };
 using "./../semantics/CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
-        NoConstructorCase, CaseSumFormal, ValueProductFormal, InlineProductFormal, WritableLocalProductFormal, DirectCaseSubject, FieldLoanCaseSubject, CaseConstructor,
+        NoConstructorCase, CaseSumFormal, GuardedSumField, ValueProductFormal, InlineProductFormal, WritableLocalProductFormal, DirectCaseSubject, FieldLoanCaseSubject, CaseConstructor,
         CaseFieldReceipt, LexicalSumReference, ConstructedProductReference, BoundBitsArray, StoredArrayElementReference,
         FreshSumArgument, FreshSumInvocation, ImportedFreshSumInvocation, BitsConstruction, BitsFieldInitializer, BitsPlaceTransfer, InlineProductField,
         IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation,
@@ -611,6 +611,11 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
             BitsFieldInitializer -> {};
             CaseSumFormal { val type <- value_type, } -> {
                 if (object_extent(type, layouts, interfaces, published) == 0:UInt64) return at
+            };
+            GuardedSumField { val receiver <-, val field <-, val module <-, } -> {
+                offset <- field_word_offset(module, field, layouts, interfaces, published, true);
+                if (offset == no_node()) return at;
+                (plans[at] <- make ProjectBitsField { receiver <- receiver; offset <- offset; byte_offset <- false }):void
             };
             BitsConstruction { val type <- value_type, val tag <-, val first <- first_initializer, val last <- last_initializer, } -> {
                 problem <- prepare_construction(cases, links, facts, layouts, interfaces, local_types,

@@ -155,7 +155,7 @@ using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, descr
     selected_brand_kind, brand_backing, positive_integer_fits, numeric_literal_code };
 using "./CaseSchemas.cod" {
     ConstructorCaseFacts, prepare_imported_indexed_loan,
-    ConstructorCaseFact { IndexedCaseSubject, DirectCaseSubject, ValueCaseSubject, FieldLoanCaseSubject, ReceiptCaseSubject, CaseSumFormal, ValueProductFormal,
+    ConstructorCaseFact { IndexedCaseSubject, DirectCaseSubject, ValueCaseSubject, FieldLoanCaseSubject, ReceiptCaseSubject, CaseSumFormal, GuardedSumField, ValueProductFormal,
         CaseConstructor, CaseFieldReceipt, CaseProductField, CaseSumReceipt, CaseSumProjection,
         InlineProductFormal, WritableLocalProductFormal, InlineProductField, ArrayFieldRecordFormal, StoredArrayField,
         StoredArrayElementReference, BitsPlaceTransfer, SumValueResult,
@@ -741,12 +741,14 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                 facts[formal].target_readonly <- if (binding.readonly || fixed_value) { 1:UInt8 } else { 0:UInt8 };
                 return 0:UInt8
             };
-            CaseSumFormal { val bound <- definition, val owner_site <- owner_site, val readonly <- readonly,
+            CaseSumFormal { val bound <- definition, val owner_site <-, val readonly <-, val nullable <-,
                             val type <- value_type, } -> {
-                if (bound != definition || form != ReferenceFormal || binding.readonly != readonly ||
+                if (bound != definition || form != (if (nullable) { PointerFormal } else { ReferenceFormal }) ||
+                    binding.readonly != readonly ||
                     binding.owner_name >= used || names[binding.owner_name].declaration != owner_site ||
                     !owner_parameter(nodes, owner_site)) return unproved_owner();
-                set_fact(facts, formal, source_sum_target(), borrowed_ref(), owner_site, type.identity, 0:UInt8);
+                set_fact(facts, formal, source_sum_target(),
+                    if (nullable) { nullable_ptr() } else { borrowed_ref() }, owner_site, type.identity, 0:UInt8);
                 facts[formal].identity_module <- type.defining_module;
                 facts[formal].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 };
                 return 0:UInt8
@@ -1211,6 +1213,12 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
     val pointer <- local.mode == PointerLocal;
     if (value_binding && binding.owner_name != no_node()) return unproved_operand();
     val required_owner <- if (binding.owner_name == no_node()) { no_node() } else { (names[binding.owner_name].declaration) };
+    if (pointer && type_name != no_node()) {
+        ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+        if (describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, type) &&
+            type.kind == sum_type())
+            return check_local_sum_pointer(nodes, facts, at, initializer, required_owner, readonly, type)
+    };
     if (facts[initializer].kind == source_builder_loan()) {
         if (local.mode != ReferenceLocal) return unsupported_text_operation();
         val actual <- facts[initializer].owner;
@@ -1363,6 +1371,34 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
         (facts[at].selection <- if (selection == no_node()) { at } else { selection }):void;
     } else {};
     return 0:UInt8;
+}
+
+func check_local_sum_pointer(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
+    input:UInt64, required_owner:UInt64, readonly:UInt8, type:const DeclaredType in T) -> UInt8
+    where {const owner N, owner F, const owner T} {
+    if (facts[input].kind == never_result()) {
+        set_result(facts, at, never_result());
+        return 0:UInt8
+    };
+    val absent <- facts[input].kind == null_literal();
+    if (!absent) {
+        if (facts[input].kind != source_sum_target() || facts[input].identity != type.identity ||
+            facts[input].identity_module != type.defining_module) return wrong_operand_type();
+        if (!borrowed_reception(facts[input].reception) || facts[input].reservation != no_node())
+            return unproved_owner();
+        if (readonly == 0:UInt8 && facts[input].target_readonly != 0:UInt8) return expected_writable_place()
+    };
+    val owner_site <- facts[input].owner;
+    if (owner_site == no_node() && absent) { (owner_site <- required_owner):void };
+    if (owner_site == no_node()) return unproved_owner();
+    if (required_owner != no_node() && required_owner != owner_site)
+        return owner_conflict(nodes, owner_site, required_owner);
+    set_fact(facts, at, source_sum_target(), nullable_ptr(), owner_site, type.identity, 0:UInt8);
+    facts[at].identity_module <- type.defining_module;
+    facts[at].target_readonly <- readonly;
+    facts[at].target_presence <- if (absent) { absent_target() } else { (facts[input].target_presence) };
+    facts[at].selection <- at;
+    return 0:UInt8
 }
 
 func require_widening_u64(nodes:const ExprNodes in N, facts:OperandFacts in F, operand:UInt64) -> UInt8
@@ -2221,6 +2257,7 @@ func receipt_loan_signature(nodes:const ExprNodes in N, links:const NameWork in 
     val product <- no_node();
     val scalar_input <- false;
     val scoped_reference <- false;
+    val nullable_sum <- false;
     ref syntax = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
     for (unused in 0:UInt64 .. used) {
         if (parameter == no_node()) return true;
@@ -2252,8 +2289,11 @@ func receipt_loan_signature(nodes:const ExprNodes in N, links:const NameWork in 
                 if (scalar_input) {
                     if (reception != local_place() && (procedure_call || reception != borrowed_ref())) return false
                 } else {
+                    nullable_sum <- !procedure_call && kind == source_sum_target() &&
+                        reception == nullable_ptr() && facts[parameter].target_readonly != 0:UInt8;
                     if ((kind != source_array_loan() && kind != source_sum_target() &&
-                         kind != source_product_loan() && kind != string_kind()) || reception != borrowed_ref())
+                         kind != source_product_loan() && kind != string_kind()) ||
+                        (reception != borrowed_ref() && !nullable_sum))
                         return false;
                     if (procedure_call && kind != source_array_loan() && kind != source_product_loan() &&
                         !((kind == string_kind() || (mixed_aggregate_loan && kind == source_sum_target())) &&
@@ -2557,9 +2597,13 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
             if (!source_only && facts[actual].c_record_storage != facts[formal].c_record_storage)
                 return unsupported_product_layout()
         };
-        if (facts[actual].reception != borrowed_ref() ||
+        val nullable_sum <- kind == source_sum_target() && facts[formal].reception == nullable_ptr();
+        val actual_reception <- facts[actual].reception;
+        if (kind == source_sum_target() && actual_reception == nullable_ptr() && !nullable_sum)
+            return unproved_nonnull_borrow();
+        if ((actual_reception != borrowed_ref() && !(nullable_sum && actual_reception == nullable_ptr())) ||
             ((mixed_aggregate_loan || scoped_aggregate_call) &&
-                (facts[actual].target_presence != present_target() || facts[actual].reservation != no_node())))
+                ((!nullable_sum && facts[actual].target_presence != present_target()) || facts[actual].reservation != no_node())))
             return unproved_owner();
         if (facts[actual].target_readonly != 0:UInt8 && facts[formal].target_readonly == 0:UInt8)
             return expected_writable_place();
@@ -9586,6 +9630,17 @@ func check_membership_constructor(nodes:const ExprNodes in N, names:const NameBi
     return 0:UInt8
 }
 
+func check_guarded_sum_field(facts:OperandFacts in F, at:UInt64, receiver:UInt64, guard:UInt64, tag:UInt64,
+    type:UInt8) -> UInt8 where {owner F} {
+    if (receiver >= at || guard >= receiver || facts[guard].membership != (ConstructorMember:MembershipPlan) ||
+        facts[guard].value_bits != tag || facts[receiver].kind != source_sum_target() ||
+        facts[receiver].reception != nullable_ptr()) return unsupported_product_layout();
+    val kind <- declared_scalar(type);
+    if (!native_scalar(kind)) return unsupported_product_layout();
+    set_result(facts, at, kind);
+    return 0:UInt8
+}
+
 func check_type_membership(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     selected:const SelectedExports in E, facts:OperandFacts in F, interfaces:const ModuleInterfaces in I,
     published:UInt64, at:UInt64, operand:UInt64, target:UInt64, used:UInt64, revision:UInt64) -> UInt8
@@ -9926,6 +9981,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 facts[at].target_readonly <- if (target_readonly) { 1:UInt8 } else { (facts[receiver].target_readonly) };
                 if (!source_only && formal_owner) { require_owner(facts, owner_site, (OwnerPlacement:OwnerRequirement)) };
                 return 0:UInt8
+            };
+            GuardedSumField { val receiver <-, val guard <-, val tag <-, val type <- value_type, } -> {
+                return check_guarded_sum_field(facts, at, receiver, guard, tag, type.kind)
             };
             InlineProductField {
                 val receiver <- receiver, val field <- field, val ordinal <- ordinal,

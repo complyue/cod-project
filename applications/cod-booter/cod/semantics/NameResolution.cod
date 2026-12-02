@@ -84,6 +84,7 @@ using "./../syntax/ParserStorage.cod" {
     LocalBindingSites, inspect_local_binding, fixed_reference_local,
     DirectCallSites, direct_invocation, CaseSites, CaseArmSites, inspect_case, inspect_case_arm,
     ConstructorCaseSites, inspect_constructor_case, case_pattern,
+    MembershipSites, inspect_type_membership,
     BoundHandleSites, HandleConstructionSites, inspect_handle_binding, inspect_handle_construction, inspect_group,
     RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction,
     ProtectedSites, inspect_protected, GuardClauseSites, inspect_guard_clause, CatchSites, inspect_catch_binding,
@@ -183,6 +184,7 @@ export data NameWorkSlot {
     case_schema_prepared:bool,
     declaring_sum:UInt64,
     enclosing_case_arm:UInt64,
+    membership_guard:UInt64,
     arm_case:UInt64,
     sum_loan_formals:bool,
     array_construction:bool,
@@ -1130,6 +1132,7 @@ func link_entries(nodes:const ExprNodes in N, work:NameWork in W, revision:UInt6
         work[at].case_schema_prepared <- false;
         work[at].declaring_sum <- no_node();
         work[at].enclosing_case_arm <- no_node();
+        work[at].membership_guard <- no_node();
         work[at].arm_case <- no_node();
         work[at].sum_loan_formals <- false;
         work[at].array_construction <- false;
@@ -2539,6 +2542,39 @@ func resolve_returning_pattern(source:const SourceBytes in S, nodes:const ExprNo
     return
 }
 
+func record_immediate_membership_read(nodes:const ExprNodes in N, bindings:const NameBindings in B,
+    work:NameWork in W, revision:UInt64, used:UInt64, test:UInt64, consequent:UInt64) -> void
+    where {const owner N, const owner B, owner W} {
+    val guard <- ungrouped(nodes, revision, used, test);
+    ref membership = make MembershipSites { operand <- no_node(); target <- no_node() };
+    if (!inspect_type_membership(nodes, revision, used, guard, membership) ||
+        bindings[membership.target].kind != constructor_type()) return;
+    val subject <- ungrouped(nodes, revision, used, membership.operand);
+    if (name_syntax(nodes, used, subject) != OrdinaryName || bindings[subject].kind != formal_binding()) return;
+    if (is_scope_block(nodes, consequent)) return;
+    val returned <- consequent;
+    ref tail = make UInt64 { no_node() };
+    ref item = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    # Only the immediately executed field read has this proof. There is no
+    # intervening write, argument preparation, callback or other body entry.
+    if (block_tail(nodes, revision, used, consequent, tail)) {
+        if (tail == no_node() || inspect_sequence_entry(nodes, revision, used, tail, item) != BlockSequence ||
+            item.previous != no_node()) return;
+        (returned <- item.item):void
+    };
+    ref operand = make UInt64 { no_node() };
+    if (completion_syntax(nodes, returned) != ReturnCompletion ||
+        !completion_operand(nodes, revision, used, returned, operand) || operand == no_node()) return;
+    val expression <- ungrouped(nodes, revision, used, operand);
+    ref field = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
+    if (inspect_field_selection(nodes, revision, used, expression, field) &&
+        name_syntax(nodes, used, field.receiver) == OrdinaryName &&
+        bindings[field.receiver].kind == formal_binding() &&
+        bindings[field.receiver].declaration == bindings[subject].declaration) {
+        (work[expression].membership_guard <- guard):void
+    }
+}
+
 func resolve_conditional(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                          work:NameWork in W, state:NameState in R, at:UInt64,
                          condition:const NodeId in Q, consequent:const NodeId in C, alternative:const NodeId in A)
@@ -2563,6 +2599,10 @@ func resolve_conditional(source:const SourceBytes in S, nodes:const ExprNodes in
     };
     state.guard <- consequent.index;
     resolve_child_expression(source, nodes, bindings, work, state, at, consequent);
+    if (state.diagnostic == 0:UInt8) {
+        record_immediate_membership_read(nodes, bindings, work, state.syntax_revision,
+            state.syntax_used, condition.index, consequent.index)
+    };
     if (has_binding) {
         state.used <- prior_used;
         (state.first <- prior_first):void
