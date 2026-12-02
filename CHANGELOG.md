@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-02 — Admit call sequences in deferred return patterns
+
+<a id="k-booter-returning-call-sequence-20261202"></a>
+**K-BOOTER-RETURNING-CALL-SEQUENCE-20261202.** [The seed and booter](https://github.com/complyue/cod-project/commit/0d0b7016081d0ae664319dc8e22cafca38e6276a) admit a sequence of direct calls with scalar operands in a pending matched arm. The calls can precede a dependent replacement, an independent terminal return or normal completion. The existing operand driver checks the postponed calls once after result completion. An independent terminal operand contributes to the result join before those calls are checked. [D-24 result join](design/CallableResultInference.md#unique-least-common-results) · [D-17 return state](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+Linked controls preserve written call order. Skipping registration still selects the widened overload when the arm supplies independent `UInt64` evidence. An exception in the second call skips the third and the replacement return, then reaches the aggregate catch after older cleanup. Overflow preparing that call also skips entry and runs older cleanup before fatal propagation. An impossible pattern and nested control with independent returns retain their located diagnostics and prior artifacts.
+
+The specialized seed builds the booter. Both generations check the full source, reproduce the C provider pair and emit the same self-object with SHA-256 `796feb1ffc61f4e96929c862e38c6c849ec3e70b36874fef4082144fb79c5a44`. The three-run dense declarations, provider and object peaks on x86-64 Linux are 71,836, 73,040 and 95,408 KiB. The Lexer and damaged dense cases also fit their existing budgets.
+
 ## 2026-12-02 — Size dependency-edge workspace from the token scan
 
 <a id="k-booter-edge-workspace-20261202"></a>
