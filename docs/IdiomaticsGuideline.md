@@ -1,8 +1,10 @@
 # Idiomatics guideline
 
-Guideline revision: 10 · Updated: 2026-12-01
+Guideline revision: 11 · Updated: 2026-12-02
 
 ## Design authority
+
+At r11 [D-10-FORMAT-POLICY](../design/DesignAuthorityRegistry.md#d-10-format-policy) specifies [case-arm separators](#formatting-case-arm-separators) under P-827. The original source and round-trip requirements of r10 are **continued**, including source spans for recovery. [User decision](../CHANGELOG.md#h-first-case-arm-formatting-20261202)
 
 At r10 the [source retention decision](../CHANGELOG.md#h-graph-strings-and-formatter-source-20261201) qualifies the production formatter’s input under [D-10-FORMAT-POLICY](../design/DesignAuthorityRegistry.md#d-10-format-policy). P-696/P-697/P-723 continue for canonical style and preservation of the parsed program. The booter shares source span conventions for its own consumers.
 
@@ -233,6 +235,49 @@ A semicolon alone does not discard a value tail.
 Use all other confirmed style rules consistently. Bring unconfirmed formatting details to design
 discussion when needed; do not invent extra options or exceptions to the 100-column limit. This
 decision concerns CoD source and does not impose a line-width gate on Markdown prose or links.
+
+### Formatting case-arm separators
+
+The first direct arm selects the style for its own `case`. Apply that style to every direct arm,
+including when the input mixes styles. A nested case makes its own choice.
+
+| First direct arm | Formatter output |
+| --- | --- |
+| Has a leading `;` | Put `;` at the start of every arm. At an arm boundary that needs a separator, the leading `;` supplies it. |
+| Has no leading `;` | Omit optional arm separators. Put each separator needed to preserve the parse at the end of the preceding item. |
+
+For example, a minus sign can continue the preceding result expression. These are the two
+formatted spellings of the same arms.
+
+```cod
+case code of {
+    ; 0 -> 10
+    ; -1 -> 20
+    ; _ -> code
+}
+```
+
+```cod
+case code of {
+    0 -> 10;
+    -1 -> 20
+    _ -> code
+}
+```
+
+Use the parsed items and their original tokens to find the first arm's prefix. A
+[misplaced expression before it](../design/DomainLanguageDesign.md#before-the-first-case-arm)
+is emitted verbatim through its own terminating semicolon when present. In `audit(); true ->`,
+that token belongs to the expression even if it was written on a separate line. In
+`audit(); ; true ->`, the second token selects prefixed arms. Keep comments with their source
+occurrences, ordinary statements in order and construct terminators such as the one in
+`_ -> throw;` with their constructs.
+
+Check both styles on mixed input, including a nested case with the other style. Formatting twice
+must give identical text. Reparse a valid result to the same case items and control. On the
+misplaced-expression example, retain the offending bytes and diagnostic and still format the arms.
+An author can express the action as `_ -> { audit(); fallthrough }`. Introducing that control
+flow is an author edit.
 
 ## Coverage review
 
