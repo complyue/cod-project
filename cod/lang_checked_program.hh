@@ -179,6 +179,7 @@ struct CheckedOperation {
   bool repeated_defer = false;
   struct ReturnTest {
     bool possible = true;
+    bool needs_prepared_value = false;
     std::optional<std::pair<size_t, size_t>> compared_owners = {};
   };
   std::optional<ReturnTest> return_test = {};

@@ -4904,10 +4904,11 @@ class LLVMEmission {
       llvm::Value *matches;
       if (reads_supplier_return_) {
         auto *transfer = visible_supplier_return();
-        auto *base = b_.CreateLoad(b_.getInt1Ty(), supplier_observation_field(fact.binding ? supplier_has_value : supplier_normal));
-        // A matching value plan already requires a nonvoid supplier result.
+        auto *base = b_.CreateLoad(b_.getInt1Ty(), supplier_observation_field(
+            plan.needs_prepared_value ? supplier_has_value : supplier_normal));
+        // A plan that needs a payload already requires a nonvoid supplier result.
         matches = b_.CreateOr(b_.CreateIsNotNull(transfer), base);
-      } else matches = fact.binding ? observed_return_->has_value : observed_return_->normal;
+      } else matches = plan.needs_prepared_value ? observed_return_->has_value : observed_return_->normal;
       if (plan.compared_owners) {
         const auto [result_owner, written_owner] = *plan.compared_owners;
         auto *result = owner_identity(result_owner, expr.at);

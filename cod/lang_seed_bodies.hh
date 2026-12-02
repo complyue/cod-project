@@ -5791,6 +5791,7 @@ class BodyExtraction {
         fail(test.at, "a return pattern needs a visible owner");
       const auto owner = test.owner_name.empty() ? std::nullopt
           : std::optional{named_owner(test.owner_name, test.at, in_supplier_group)};
+      plan.needs_prepared_value = !test.binding.empty() || owner.has_value();
       if (!test.binding.empty()) {
         const bool value = test.declaration_kind == "val" ||
             (test.declaration_kind.empty() && !owner);
