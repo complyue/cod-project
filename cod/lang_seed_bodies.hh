@@ -5397,6 +5397,8 @@ class BodyExtraction {
     };
 
     Type construction_type(const Expression &expr) const {
+      if (expr.owner_root_view)
+        implementation_gap(expr.at, "construction in an adapted structural owner view");
       if (!expr.construction_type_query) {
         expect(expr.annotation.has_value(), expr.at, "seed needs a declared construction type");
         return resolve_annotation(*expr.annotation, expr.at);

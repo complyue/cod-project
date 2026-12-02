@@ -407,6 +407,11 @@ struct PipelineEndpoints {
   std::optional<Connection> source, consumer;
 };
 
+struct OwnerRootView {
+  Type schema;
+  std::vector<std::pair<Token, Token>> aliases;
+};
+
 struct Expression {
   enum class Kind { integer, real, boolean, name, symbol, unary, binary, call, value_call, perform, behave, effect,
                     block, grouped, conditional, return_test, field, range_for, index, null_ref,
@@ -445,6 +450,7 @@ struct Expression {
   bool grouped_deferred_call = false;
   std::string declaration_kind = {};
   std::string owner_name = {};
+  std::optional<OwnerRootView> owner_root_view;
   std::shared_ptr<ReceivingHeader> receiving = {};
   std::vector<std::unique_ptr<Expression>> case_bindings;
   std::unique_ptr<PipelineEndpoints> endpoints = {};
@@ -550,6 +556,7 @@ struct OwnerParameter {
   std::optional<Type> root;
   Location at;
   bool explicit_parameter = false, read_only = false;
+  bool structural_root = false;
 };
 struct SymbolOwner { std::string name; Type root; Location at; };
 struct SymbolReference {
@@ -624,6 +631,7 @@ struct Form {
   std::vector<TypeParameter> type_parameters;
   std::vector<Type> throws_types;
   std::vector<OwnerParameter> owner_parameters;
+  std::optional<OwnerParameter> placement_owner;
   std::shared_ptr<SymbolOwner> symbol_owner;
   std::optional<SymbolReference> symbol_reference;
   std::optional<Token> reference_region;
@@ -823,6 +831,7 @@ class Parser {
       }
       const auto include_type = [&](const Type &type) { depth = std::max(depth, type_depth(type, node->at) + 1); };
       if (node->annotation) include_type(*node->annotation);
+      if (node->owner_root_view) include_type(node->owner_root_view->schema);
       if (node->receiving) for (const auto &item : node->receiving->items)
         if (item.annotation) include_type(*item.annotation);
       if (node->definition) {
@@ -1216,9 +1225,19 @@ class Parser {
     do { type.parameters.push_back(parse_type()); } while (take(","));
     expect("]");
   }
-  void nominal_type_parameters(Form &form) {
+  void nominal_type_parameters(Form &form, bool allow_placement = false) {
     std::set<std::string> names;
     do {
+      if (allow_placement && is("owner") && is(":", 2)) {
+        expect("owner");
+        const auto owner = ordinary_name();
+        if (!names.insert(owner.text).second)
+          fail(owner.at, "duplicate placement owner '" + owner.text + "'");
+        type_separator();
+        form.placement_owner = OwnerParameter{owner.text, parse_type(), owner.at};
+        form.placement_owner->structural_root = true;
+        break;
+      }
       auto parameter = ordinary_name();
       if (!names.insert(parameter.text).second)
         fail(parameter.at, "duplicate type parameter '" + parameter.text + "'");
@@ -1597,6 +1616,10 @@ class Parser {
         auto owner = ordinary_name();
         OwnerParameter parameter{owner.text, {}, owner.at, false, read_only};
         if (regional) { type_separator(); parameter.root = parse_type(); }
+        else if (take(":")) {
+          parameter.root = parse_type();
+          parameter.structural_root = true;
+        }
         form.owner_parameters.push_back(std::move(parameter));
       } else {
         auto parameter = ordinary_name();
@@ -2364,7 +2387,22 @@ class Parser {
           expr->constructor_arguments = true;
           arguments(*expr, false);
         }
-        if (take("in")) expr->owner_name = ordinary_name().text;
+        if (take("in")) {
+          const bool adapted = take("(");
+          expr->owner_name = ordinary_name().text;
+          if (adapted) {
+            type_separator();
+            auto &view = expr->owner_root_view.emplace(OwnerRootView{parse_type(), {}});
+            expect("{");
+            do {
+              auto actual = ordinary_name();
+              expect("as");
+              view.aliases.emplace_back(std::move(actual), ordinary_name());
+            } while (take(",") && !is("}"));
+            expect("}");
+            expect(")");
+          }
+        }
         if (expr->constructor_arguments) return expr;
         if (!is("{")) return expr;
         expr->initializer_block = true;
@@ -3478,7 +3516,7 @@ public:
           return;
         }
         if (data && !region && !form->c_data && take("[")) {
-          nominal_type_parameters(*form);
+          nominal_type_parameters(*form, true);
           if (!is("{") && !is("=")) fail(peek().at, "a generic data head requires fields or sum alternatives");
         }
         if (!data && take("=")) {

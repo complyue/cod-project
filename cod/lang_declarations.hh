@@ -1330,6 +1330,8 @@ class ModuleBinder {
     const auto first_array = program_.arrays.size();
     const auto first_sum = program_.sums.size();
     for (const auto &form : source.forms()) {
+      if (form->placement_owner)
+        implementation_gap(form->placement_owner->at, "an instance-bound structural owner requirement");
       if (form->kind == Form::Kind::sum_data) {
         register_sum_type(*form);
         continue;
@@ -1866,6 +1868,7 @@ class ModuleBinder {
       }
       std::set<std::string> owners;
       for (const auto &owner : form->owner_parameters) {
+        if (owner.structural_root) implementation_gap(owner.at, "a structural receiving owner requirement");
         if (owner.root || owner.explicit_parameter) implementation_gap(owner.at, "region-specific owner parameters");
         owners.insert(owner.name);
       }
