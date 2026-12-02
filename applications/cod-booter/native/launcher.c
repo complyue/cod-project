@@ -238,6 +238,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: return pattern type cannot match the completed result type\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 184)
         fputs(": error: this return pattern arm needs independent result evidence outside the supported operand profile\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 201)
+        fputs(": error: the selected case place has no proved lifetime beyond its arm\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 185)
         fputs(": error: case pattern type cannot match the subject type\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 194)

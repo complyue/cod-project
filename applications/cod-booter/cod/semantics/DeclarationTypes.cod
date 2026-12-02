@@ -10,7 +10,7 @@ using "./../syntax/ParserStorage.cod" BindingSyntax { TypedBinding };
 using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal, ExceptionLocal };
 using "./../syntax/ParserStorage.cod" SignatureSyntax { OwnerSignatureClause };
 using "./../syntax/ParserStorage.cod" CasePatternSyntax {
-    TrueCaseTarget, FalseCaseTarget, NullCaseTarget, NamedCaseMember, ReferenceCaseTarget, IntegerCaseTarget
+    TrueCaseTarget, FalseCaseTarget, NullCaseTarget, NamedCaseMember, IntegerCaseTarget
 };
 using "./../syntax/ParserStorage.cod" TextLiteralSyntax { InteriorNulLiteral };
 using "./../syntax/ParserStorage.cod" BinarySyntax { ComparisonBinary };
@@ -42,7 +42,7 @@ using "./../syntax/ParserStorage.cod" {
     inspect_type_annotation, BindingSites, inspect_binding, FormalSites, inspect_formal, DeclarationSites, inspect_declaration,
     syntax_first, syntax_past, LocalBindingSites, inspect_local_binding, ConditionalSites, inspect_conditional,
     FieldSelectionSites, inspect_field_selection, SignatureSites, inspect_signature, AssertionSites, inspect_type_assertion, TypedIntegerSites, inspect_typed_integer, integer_type_first,
-    CaseSites, inspect_case, CaseArmSites, inspect_case_arm, case_pattern, text_literal_syntax, BinarySites, inspect_binary,
+    CaseSites, inspect_case, CaseArmSites, inspect_case_arm, case_pattern, direct_case_receiver, text_literal_syntax, BinarySites, inspect_binary,
     EnumMemberSites, inspect_enum_member, EnumIntegerSyntax, inspect_enum_integer, SumArmSites, inspect_sum_arm,
 };
 using "./NameResolution.cod" {
@@ -893,7 +893,7 @@ func check_case_declaration(source:const SourceBytes in S, nodes:const ExprNodes
         if (inspect_case_arm(nodes, revision, used, entry.item, arm)) {
             pattern <- arm.pattern;
             mode <- case_pattern(nodes, used, pattern);
-            if (pattern != no_node() && mode != NullCaseTarget && mode != ReferenceCaseTarget && mode != IntegerCaseTarget) {
+            if (pattern != no_node() && mode != NullCaseTarget && !direct_case_receiver(mode) && mode != IntegerCaseTarget) {
                 if (!known) return declared_expression_failure(report, unproved_case_subject(), operand);
                 code <- check_case_pattern(source, nodes, names, work, spellings, interfaces, interface_count, pattern, subject, used, revision);
                 if (code != 0:UInt8) return declared_expression_failure(report, code, pattern);

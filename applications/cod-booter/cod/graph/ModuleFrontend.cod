@@ -45,7 +45,7 @@ using "./../syntax/ParserStorage.cod" {
     DeclarationSites, inspect_declaration, CallableSites, inspect_callable, ModuleSelectionSites, inspect_module_selection,
     SignatureSites, inspect_signature, BindingSites, inspect_binding, inspect_type_annotation, CatchSites, inspect_catch_binding,
     NamedThrowSites, inspect_named_throw, TypeApplicationSites, inspect_type_application, type_list_count,
-    case_pattern, CasePatternSyntax { ReferenceCaseTarget },
+    case_pattern, direct_case_receiver,
     ProcedureSymbolSites, inspect_procedure_symbol, ProcedureTypeSites, inspect_procedure_type,
     ScopedProcedureSites, inspect_scoped_procedure, FormalSites, inspect_formal,
     FormalSyntax { OrdinaryFormal }, published_syntax_id,
@@ -629,7 +629,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
                 return false
             }
         };
-        if (!result.requires_operand_checks && case_pattern(nodes, used, at) == ReferenceCaseTarget) {
+        if (!result.requires_operand_checks && direct_case_receiver(case_pattern(nodes, used, at))) {
             scope <- enclosing_callable(nodes, bindings, bindings[at].scope);
             if (scope >= used || !uninstantiated_method(bindings[scope].kind)) {
                 (result.requires_operand_checks <- true):void

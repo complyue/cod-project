@@ -12,7 +12,7 @@ using "./../syntax/ParserStorage.cod" {
 };
 using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CEntry };
 using "./../syntax/ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause, ValueResultClause };
-using "./../syntax/ParserStorage.cod" { case_pattern, CasePatternSyntax { ReferenceCaseTarget, IntegerCaseTarget } };
+using "./../syntax/ParserStorage.cod" { case_pattern, direct_case_receiver, CasePatternSyntax { ReferenceCaseTarget, IntegerCaseTarget } };
 using "./NameResolution.cod" {
     NameBindings, NameWork, IntegerContext { NoIntegerContext }, enclosing_callable, callable_binding, function_value_reference, local_binding, formal_binding, record_type,
     builtin_bool, builtin_u8, numeric_brand_type,
@@ -738,7 +738,7 @@ export func discover_declaration_demand(
                 links[site].integer_context != NoIntegerContext || uses_scalar_brand(names, selected, links, site) ||
                 native_loan_requires_body(views, site) || read_acquisition_failure(views, site, failure) ||
                 inspect_named_throw(nodes, revision, used, site, construction) ||
-                pattern == ReferenceCaseTarget || pattern == IntegerCaseTarget ||
+                direct_case_receiver(pattern) || pattern == IntegerCaseTarget ||
                 predicate_operand(nodes, revision, used, site) != no_node() ||
                 (inspect_local_binding(nodes, revision, used, site, local) && local.declaration_const &&
                     (local.mode == ValueLocal || local.mode == ReferenceLocal)) ||
