@@ -1,8 +1,22 @@
 # Collections and builtin containers
 
-Design revision 27 · 2026-12-01 · Source design draft
+Design revision 33 · 2026-12-02 · Source design draft
 
 ## Design authority
+
+R33 adopts the [raw readiness assertion](ConstructionAndAcquisition.md#raw-places-and-explicit-readiness-assertions) for the StringTable example. P-814 continues for the collection design work. P-816 specifies the author’s responsibility. [User decision](../CHANGELOG.md#h-raw-readiness-assertion-20261202)
+
+R32 continues P-814’s workload-led review and records an open question about typed backing in the StringTable directory. The example-selection rule also applies to syntax and semantics discussions outside collection design. [User direction](../CHANGELOG.md#h-design-motivating-examples-20261202)
+
+R31 distinguishes the [telemetry candidate](#candidate-for-type-family-specialization) from the established vector workload. P-814’s necessity review and the existing D-30 contracts are **continued**. [User direction](../CHANGELOG.md#h-vector-and-specialization-scope-20261202)
+
+R30 requires the [next focused design review](#workloads-for-the-collection-design) to establish the necessity and business value of each proposed abstraction. P-814 continues for workload-led design. The existing D-17 aggregate remains separately qualified. [Human direction](../CHANGELOG.md#h-collection-necessity-20261202)
+
+R29 sets the [scope and workloads for the collection design](#workloads-for-the-collection-design). The project user requested that this PR establish the direction and that dedicated design PRs follow its merge. P-589/P-590, P-802–P-804 and the confirmed map-key and deque-slot guarantees are **continued**. P-814 records the design work. The workload rows identify decisions to make about each interface and its concrete providers. [User direction](../CHANGELOG.md#h-collection-design-direction-20261201)
+
+[Type family terminology](../CHANGELOG.md#h-family-specializations-20261201) is aligned editorially. The existing semantic scope and acceptance are **continued**.
+
+R28 distinguishes the [opt-in element-mode head](DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head) from ordinary type-only parameters. P-589/P-590 are **continued** for the deque, map and optional item. The proposed vector covers required-reference growth and value snapshots. [Design discussion](../CHANGELOG.md#h-container-family-heads-20261201)
 
 At r27 [Series as a container abstraction](#series-as-a-container-abstraction) applies the user's [H-606 decision](../CHANGELOG.md#h-series-container-interface-20261201). `series` is a CoD abstract type, not a builtin collection; concrete collections conform where appropriate. The one-dimensional builtin array boundary and library-defined higher-dimensional arrays continue.
 
@@ -57,6 +71,43 @@ At r7 [D-30-ARRAY-POLICY](DesignAuthorityRegistry.md#d-30-array-policy) assigns 
 - The confirmed instance is the exception aggregate’s independently owned members and read-only enumeration. Its confirmation covers that instance. General collection conformance, operation names, storage layout, native lowering and ABI remain unqualified. [H-DEFER-MEMBER-TAKE-20261118](../CHANGELOG.md#h-defer-member-take-20261118)
 - The visitor mutation rule applies to indirect calls. Acceptance checks owner identity after compaction. The wider visitor contract remains pending. [Engineering review](../CHANGELOG.md#k-collection-visitor-proof-20261118)
 
+## Workloads for the collection design
+
+Design the collection interfaces and their builtin or library providers together. Start each focused design PR with a consumer, a call it needs to make, and an observable result that distinguishes two plausible contracts. The table is a work plan. Several of its consumers already appear in the project; the operations proposed for them still need design.
+
+| Interface or collection | Consumer and distinguishing observation |
+| --- | --- |
+| Ordered occurrences, growable sequence, list | The fulfillment catalog puts foldout F between plates A and B and can include F twice. The packing list must preserve both positions. For an editorial correction, move just the second occurrence. Determine whether editing needs a stable occurrence reference or whether a position and revision suffice before adding a list-specific operation. A growable provider must preserve the published prefix on failed growth. [Catalog workload](../docs/BuildingADatabaseServiceInCoD.md#1-publish-the-catalog-that-both-readers-need) |
+| Set, keyed map, optional lookup | For that edition the distinct-sheet report lists F once, and a packing tally maps F to two copies. Looking up an absent sheet must be distinguishable from a stored count of zero. Releasing the input containing the spelling must leave an inserted map key intact. Use the case to separate membership, enumeration order and key/value access. [Catalog workload](../docs/BuildingADatabaseServiceInCoD.md#1-publish-the-catalog-that-both-readers-need) · [Map keys](#interned-map-keys-and-iteration) |
+| FIFO queue, LIFO stack, deque | A packing station accepts ready orders A then B and takes A first. The booter's declaration walk pushes discovered definitions and pops the most recent first. Check which end each caller needs and retain an already popped item across the next push. These can be different interfaces backed by one deque. [Actual declaration walk](../applications/cod-booter/src/DeclarationDemand.cod) · [Detached pop](#container-pointer-results) |
+| Indexed storage, one-dimensional builtin array | Keep catalog availability counts in a named array indexed by sheet row. Reading the last row succeeds. An edition row with the same underlying integer is the wrong domain. A checked out-of-range write leaves the old counts intact. Work out writable access and bounds separately from growth. [Typed subscript requirements](ScalarUnitsAndIndexTypes.md#the-requirement) |
+| Readable `series`, slice/view | Two figures consume the same three logical samples, once through a contiguous column and once through a strided row view. Selecting the first visible point in the filtered figure must identify original row B, value 21, in both. This exercises logical order, index translation and the live owner without requiring contiguous data from every provider. [Linked figures](BUIAndBokehPortability.md#a-julia-view-used-by-two-figures) |
+| Traversal and fold, call-scoped variadic packs | A packing report totals a sequence of sheet occurrences, counts both foldouts and returns its seed for an empty edition. A report writer forwarding zero or several selected column names must preserve argument order and the receiving modes. Decide which read operations a pack can share under its call lifetime. [Fold](#fold-and-array-access) · [Pack forwarding](SymbolicDynamicScope.md#runtime-array-expansion-and-one-variadic-parameter) |
+
+**Necessity comes first in the next focused PR.** For each candidate, identify the actual caller, what it must accomplish, and what the simplest existing operation fails to deliver. Keep the narrower solution when it serves the business need. Omitting an interface is a valid outcome. A worked example that merely exercises a proposed API does not establish demand for it.
+
+Apply this explicitly to cleanup failures. The [existing exception aggregate](ExceptionControl.md#region-and-members-of-unhandleddefererror) preserves errors raised by separate cleanup actions, with their payloads and traces, until they can be reported or individually extracted. That explains the aggregate’s custody rule. It does not establish demand for a general collection of independently owned elements. The next PR should compare ordinary reporting and the dedicated inspection/extraction API with an identified business operation that needs something more. Defer generalization if no such operation is found.
+
+For each interface, write the smallest signatures that serve its consumer and identify which concrete collections supply them. Specify element and index domains, mutation and observation, order, owner and access of a returned item, and what survives failure or early exit where those affect the example. Keep explicit the distinction between a language builtin, a bundled CoD collection and an application or other library provider. Use element-mode specialization or a structural owner requirement where two callers actually need different behavior. For example, an ordinary fixed-size read-only column has no reason to require a reuse manager.
+
+After the family-head PR merges, develop these workloads in focused design PRs. Start with the shared fulfillment catalog so that the sequence, set and map answer different questions about the very same records. Assess the proposed observation/removal and logical-series operations against their own consumers. Record each remaining interface or builtin and its outstanding consumer or operation here as the design progresses.
+
+<a id="open-question-about-slot-initialization"></a>
+
+### Slot initialization in the StringTable
+
+The compiler's StringTable needs room for new spellings while lookup may expose only fully initialized entries. Consider the next unused directory slot. Interning can select it as a destination, initialize the entry and then publish its ID. If preparation fails before publication, earlier IDs still resolve and lookup cannot expose the unfinished slot. The directory can reserve capacity without initializing every entry at creation. [StringTable capacity](../applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options)
+
+An intern hit returns the existing ID and may leave the next raw slot untouched. On a miss, the table completes the entry and directory slot before extending the published prefix. A later lookup checks the ID against that prefix. The table author can then explicitly assert the selected slot’s readiness and expose an ordinary readonly entry. The assertion depends on every publishing path maintaining the prefix invariant. If a path publishes an unfinished slot and lookup asserts its readiness, that assertion has undefined behavior. [Raw places and explicit readiness assertions](ConstructionAndAcquisition.md#raw-places-and-explicit-readiness-assertions)
+
+### Candidate for type family specialization
+
+A metrics exporter gives a concrete use for different element operations. In OpenTelemetry a histogram data point includes both `bucket_counts` (repeated unsigned counts) and `exemplars` (repeated messages). The C++ Protobuf API for a repeated number takes its value on append. For a repeated message it can create a new element and return a mutable pointer for the caller to populate. No null element is required by either operation. [OpenTelemetry histogram schema](https://github.com/open-telemetry/opentelemetry-proto/blob/9bff3f876f1eac8ea1171789acb50032260f6a49/opentelemetry/proto/metrics/v1/metrics.proto#L483-L505) · [Repeated numeric fields](https://protobuf.dev/reference/cpp/cpp-generated/#repeatednumeric) · [Repeated message fields](https://protobuf.dev/reference/cpp/cpp-generated/#repeatedmessage)
+
+A CoD codec could model the first operation with value slots and the second with required references to report-owned entries. A repeated-field family could share length and ordering while giving the two groups distinct construction APIs. This is a candidate library design. Protobuf itself uses distinct C++ container types. The focused review should compare an ordinary count sequence plus an exemplar builder against a single family and identify a caller that benefits from the common family identity. Encoding a nested message alone does not require a CoD reference element.
+
+The fulfillment catalog demonstrates ordered occurrences, membership and tallying. The plotting workload demonstrates reading a contiguous column and a strided view through `series`. Both already have useful interfaces without selecting field layouts by element mode. The nullable measurement column in the language discussion is a syntax illustration. The planned growable vector exercises [backing growth and Reuse](ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload); none of these example API shapes is a prerequisite for delivering it.
+
 ## Bootstrap linked deque
 
 The first public generic linked collection for the booter is a deque parameterized by its element type, implemented in CoD with private nodes. Insertion and removal at either end serve FIFO queues and LIFO stacks. The bootstrap plan omits a separate public list. A second interface would need a caller with a distinct operation, such as splicing at a known interior position. The [booter roadmap](../applications/cod-booter/README.md#booter-source-ergonomics) sets seed acceptance and the order of the regional storage manager and growable vector.
@@ -71,7 +122,7 @@ Omitting `in r` selects the ordinary lexical destination. The ctor establishes t
 
 ### Container pointer results
 
-An ordinary generic type argument supplies a type. Each field, parameter or result declaration determines how it uses that type. For example, a private link can store an item of type `T` by value and declare its next link as a `ptr`. The generic deque and map store value items. The [optional container `Maybe[T]`](DomainLanguageDesign.md#positional-and-labeled-sum-payloads) uses the same rule for the item in `Just`. Its `Nothing` alternative holds zero items. Supplying a binding mode such as `ref Node` or `ptr Node` as the element type is outside this contract. Using a type argument grants only the [construction and transfer operations](ConstructionAndAcquisition.md#storage-eligibility-and-payload-transfer) available for that type. A finite-bits sum such as the booter’s `PackageResolution` transfers its tag and active payload.
+An ordinary type parameter takes a type argument. Each field, parameter or result declaration determines how it uses that type. For example, a private link can store an item of type `T` by value and declare its next link as a `ptr`. The generic deque and map store value items. The [optional container `Maybe[T]`](DomainLanguageDesign.md#positional-and-labeled-sum-payloads) uses the same rule for the item in `Just`. Its `Nothing` alternative holds zero items. These type-only declarations reject a binding mode such as `ref Node` or `ptr Node` as their argument. A family can expressly [declare the modes of an element parameter](DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head). Using a type argument grants only the [construction and transfer operations](ConstructionAndAcquisition.md#storage-eligibility-and-payload-transfer) available for that type. A finite-bits sum such as the booter’s `PackageResolution` transfers its tag and active payload.
 
 Deque pop and map lookup return a nullable pointer to **item storage**. Empty or missing gives null. On success the caller receives the item slot with its actual owner and permitted access and may match the result once in a [case](DomainLanguageDesign.md#case-expressions-and-branch-local-variables).
 

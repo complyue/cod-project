@@ -1,12 +1,22 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 246
+Discussion revision: 251
 
-Recorded: 2026-12-01
+Recorded: 2026-12-02
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+R251 distinguishes family syntax examples from the approved vector workload. P-811–P-815 are **continued**. The [collection candidate](CollectionsAndBuiltinContainers.md#candidate-for-type-family-specialization) identifies a real difference in element operations and the simpler design to compare. [Scope clarification](../CHANGELOG.md#h-vector-and-specialization-scope-20261202)
+
+R250 aligns family placement with the [instance root binding](RegionalOwnership.md#owner-root-binding-at-placement). P-811/P-813 continue for family identity and fields. [User decision](../CHANGELOG.md#h-instance-root-binding-20261202)
+
+R249 applies the r248 field and member rules to a nullable measurement column. P-811–P-813 are **continued**. The [collection work plan](CollectionsAndBuiltinContainers.md#workloads-for-the-collection-design) owns the broader design. [User direction](../CHANGELOG.md#h-collection-design-direction-20261201)
+
+R248 specifies [disjoint element-mode specializations](#type-family-specializations) and the [closed set of admitted element modes](#element-modes-and-placement-in-a-family-head). P-811/P-812 continue for member identity and placement. P-813 covers field selection and shared operations. [User decision](../CHANGELOG.md#h-family-specializations-20261201)
+
+R247 proposes [element modes and a placement role](#element-modes-and-placement-in-a-family-head) for opt-in families. P-18/P-229 continue for ordinary type parameters and nominal family identity. The vector example distinguishes a value snapshot from a retained reference. Selecting groups of operations by member type is a further design question. [Design discussion](../CHANGELOG.md#h-container-family-heads-20261201)
 
 At r246 [D-07](DesignAuthorityRegistry.md#d-07) records the confirmed permission for abstract types to have multiple nominal abstract parents. Concrete data's explicit multiple conformance remains distinct. The [`series` container decision](../CHANGELOG.md#h-series-container-interface-20261201) places Series in the CoD container-interface plan. [Abstract inheritance decision](../CHANGELOG.md#h-multiple-abstract-parents-20261201)
 
@@ -153,7 +163,7 @@ H-247 defines export as publication of an identity under an alias. H-248 require
 
 H-375 confirms actual-type family dispatch, including abstract parameters and results; direct method selection is an optimization. H-376 requires WPO/AOT coverage before execution of the selected composition. H-396 directs shared native method bodies and local micro-dispatch, using concrete-type discriminators and proven facts at call sites; coverage does not require tuple-specific method bodies. The remaining H-251 questions concern physical type evidence, ABI and reflection, not whether a valid abstract call may dispatch dynamically. [Concrete-type evidence](ModuleWorlds.md#actual-type-dispatch-and-concrete-type-evidence) and [D-21](AheadOfTimeExecutionPreparation.md) separate that mechanism work from the settled behavior. Static parallel module interpretations coexist independently of the AOT/JIT strategy.
 
-H-257/H-258 requires nearest lexical callee lookup, shadowing warnings, distinct callable identities and signature-only declarations, and separate evaluated bits/storage places. Declarations require parameter/result signatures and permit generic type parameters and varargs. H-256 reserves fraction comments; H-260/H-261 requires representation-independent quantities and lossless widening. D-16 remains the fraction compatibility constraint; current compiler coverage is recorded separately.
+H-257/H-258 requires nearest lexical callee lookup, shadowing warnings, distinct callable identities and signature-only declarations, and separate evaluated bits/storage places. Declarations require parameter/result signatures and permit type parameters and varargs. H-256 reserves fraction comments; H-260/H-261 requires representation-independent quantities and lossless widening. D-16 remains the fraction compatibility constraint; current compiler coverage is recorded separately.
 
 ## Confirmed direction
 
@@ -419,11 +429,11 @@ A super-call requires the implicit receiver of an OO member method, field access
 
 #### Type families and member types
 
-The generic ADT declaration `data deque[T] { … }` introduces the **type family** `deque`. Like a method family, a type family has its own nominal identity and can be selected under a new name. Its individual members retain their own identities. A type application selects a **member type** by its ordered type arguments. With `UInt64` supplied, `deque[UInt64]` is a **concrete member type**. An object made by `make deque[UInt64]()` is an **instance** of that type.
+The declaration `data deque[T] { … }` introduces the **type family** `deque`. Like a method family, a type family has its own nominal identity and can be selected under a new name. Its individual members retain their own identities. A type application selects a **member type** by its ordered type arguments. With `UInt64` supplied, `deque[UInt64]` is a **concrete member type**. An object made by `make deque[UInt64]()` is an **instance** of that type.
 
 In a discussion of kinds, `deque` is a *unary type constructor* of kind `Type → Type`. In a signature, `deque[T]` applies that constructor to an in-scope parameter. In the declaration head, `T` introduces the parameter. Method overload selection applies when an operation is called. Forming `deque[UInt64]` needs only the family and the type argument.
 
-**Identity rule.** Two applications denote the same member type exactly when their type family identities and corresponding canonical type arguments agree. A transparent synonym for `UInt64` selects the same member. `deque[Int64]` selects a different member. Argument order matters for families with several parameters. Storage owner, field layout and code sharing do not enter this identity.
+**Identity rule.** Two applications denote the same member type exactly when their type family identities and corresponding canonical arguments agree, including the chosen mode of any declared element-mode parameter. A transparent synonym for `UInt64` selects the same member. `deque[Int64]` selects a different member. Argument order matters for families with several parameters. Storage owner, field layout and code sharing do not enter this identity.
 
 Suppose `first.cod` and `second.cod` each declare and export their own `deque[T]`, with identical definitions. A consumer can select each under its own name.
 
@@ -436,7 +446,9 @@ using "./second.cod" deque as OtherQueue
 
 For a sum, `Maybe[UInt64]` is a member type of `Maybe`. `Just` and `Nothing` are alternatives of that sum. Use *type-level function* for a computation on types. The proposal for such computations builds on [static module parameters for mixin](TypeLevelProgramming.md#module-parameters-and-nominal-identity).
 
-#### Brackets in generic type heads
+<a id="brackets-in-generic-type-heads"></a>
+
+#### Brackets in type family heads
 
 A generic product declares its type parameters in square brackets after its name. In a declared type, brackets after a nominal type name supply its ordered type arguments. This applies to fields, lexical bindings, parameters and results, including nested applications. A construction head can supply those arguments before its ordinary initializer and optional placement.
 
@@ -473,6 +485,50 @@ val first <- cells[0]
 ```
 
 In a named array declaration with one bracket group, the group declares the index domain. With two successive groups, the first binds the family's ordered type parameters and the second declares its single index domain. Here `VectorCells[UInt8]` is a concrete member type with `UInt8` elements and `UInt64` indices. Its identity is determined by the defining family and its canonical type argument. The ordinary named-array construction takes a length and fill value. For positive `n`, the indexed read in the example yields zero. A multi-axis indexed read uses ordinary library dispatch. [Builtin array rank](CollectionsAndBuiltinContainers.md#builtin-containers-and-related-forms)
+
+#### Element modes and placement in a family head
+
+A family declares which element modes it admits. Consider the following *candidate* for repeated fields in a telemetry report. A bucket count is appended by value. For an exemplar the report builder can return a writable reference to the new entry so the caller can fill its measurement and trace information. The [collection design](CollectionsAndBuiltinContainers.md#candidate-for-type-family-specialization) compares this option with two dedicated collections. The names below illustrate CoD syntax.
+
+```cod
+array FieldSlots[(val | ref) E][UInt64]:E
+data ReportField[(val | ref) E] {
+    size:UInt64,
+    ptr slots:FieldSlots[E],
+}
+
+data HistogramFields {
+    ptr counts:ReportField[UInt64],
+    ptr examples:ReportField[ref Exemplar],
+}
+data Bad { ptr examples:ReportField[ptr Exemplar], }   # Rejected at the application
+```
+
+`ReportField[UInt64]` abbreviates `ReportField[val UInt64]`. For a given underlying type the value and required-reference modes select distinct member types. Forwarding `E` into `FieldSlots[E]` preserves its mode. An ordinary parameter such as `T` in `Link[T]` still takes only a type. With this two-mode head, naming `ReportField[ptr Exemplar]` fails before constructor or method lookup. The outer `ptr examples` is a field binding with its own nullability. A rename or synonym preserves the admitted modes. The mode constraint concerns the immediate element; fields inside its type follow their own declarations.
+
+A value slot receives its element under ordinary transfer rules. A required-reference slot binds an initialized target in the containing owner. Relocating the backing preserves that selected target, and retiring the backing alone never surrenders the pointee. Spare capacity contributes no logical elements. A positive-length ordinary array of required references still requires a valid fill.
+
+An author whose collection needs a root can bind its placement owner alongside its type parameter, as in `data WorkList[T, owner O:CollectionStore] { size:UInt64, }`. The placement requirement applies to an instance, including an empty or inline instance. The family takes one written type argument and its member identity is independent of the actual owner. Subsequent reuse uses the instance’s [root binding](RegionalOwnership.md#owner-root-binding-at-placement). Element-mode selection and a structural placement requirement can be used independently or in the same head.
+
+<a id="specializing-the-operations-of-a-type-family"></a>
+
+#### Type family specializations
+
+A *type family specialization* describes the members selected by a narrower argument pattern. The defining module may use narrower `data` heads to give disjoint groups their own stored fields, constructors and methods. An abstract `type` family retains its interface role. Use *member type* for a particular type and *type application* for an expression such as `vector[E]` in a generic method. [Shared vocabulary](../docs/CoDGlossary.md#types-and-families)
+
+As a syntax illustration, a measurement table has a logical row for each sample time. One column must have a reading at every row. Another may start with all readings missing and accept late arrivals. A library can express both contracts in the same family. In this illustration `ReadingCells` stores contiguous entries and `ReadingPages` represents a page directory.
+
+```cod
+data ReadingColumn[(val | ref | ptr) E] { size:UInt64, }
+data ReadingColumn[(val | ref) E] { ptr cells:ReadingCells[E], }
+data ReadingColumn[ptr E] { ptr pages:ReadingPages[E], }
+```
+
+All three members can share `len()`. The nullable member's length constructor can establish three missing readings and populate the middle one on arrival, even if its measured value is zero. The observation is then missing, present zero, missing, with length three. A constructor for three required references would need live targets. Each constructor initializes its member's fields. Choosing paged storage would need separate evidence about the actual workload. A missing reading can also be encoded as a value. A caller depends on the published field and operation contracts.
+
+Check narrower heads for overlap at declaration. For example, `(val | ref) E` and `(ref | ptr) E` both claim `ReadingColumn[ref Reading]` and reject together. The full head contributes common declarations to every member. The defining family determines the stored fields across imports and aliases. Any future property that selects fields must have a stable answer for the member across callers.
+
+Member selection determines the available constructors and methods. Ordinary call overload resolution then uses the written arguments in the selected view. If only the nullable group declares a length-only constructor, `make ReadingColumn[ref Reading](3)` fails at constructor lookup for a valid member. In the earlier two-mode field family, even naming `ReportField[ptr Exemplar]` fails at type formation. [Collection design workloads](CollectionsAndBuiltinContainers.md#workloads-for-the-collection-design)
 
 #### Typed enums
 
