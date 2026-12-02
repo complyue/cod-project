@@ -44,7 +44,7 @@ func append_recipe(interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, s
     first:UInt64, past:UInt64, value:const InterfacePayload in P) -> bool
     where {owner I, owner W, const owner P} {
     val row <- writer.next;
-    if (row >= intrinsic (len)(interfaces)) {
+    if (row >= interfaces.size) {
         writer.exhausted <- true;
         return false
     };
@@ -547,7 +547,7 @@ func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes 
             };
             if (writer.exhausted) return false;
             seal_callable_recipe(nodes, interfaces, writer, start, site, name, count, constructor_of,
-                callable.function_form, null_initialization, method_exit, intrinsic (len)(source));
+                callable.function_form, null_initialization, method_exit, source.size);
             return true
         };
         shape <- inspect_signature(nodes, writer.revision, site, clause, syntax);

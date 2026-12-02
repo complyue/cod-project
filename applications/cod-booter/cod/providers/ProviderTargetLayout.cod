@@ -12,7 +12,7 @@ func record_layout_index() -> UInt64 { 5:UInt64 }
 export func host_layout_entries() -> UInt64 { return 6:UInt64 }
 
 export func host_record_alignment(layouts:const ABITypeLayouts in A) -> UInt64 where {const owner A} {
-    if (intrinsic (len)(layouts) != host_layout_entries()) return 0:UInt64;
+    if (layouts.size != host_layout_entries()) return 0:UInt64;
     return layouts[record_layout_index()].alignment
 }
 
@@ -36,7 +36,7 @@ proc measure_primitive(handle target:ProviderLayout in L, representation:ABIRepr
 
 export proc measure_provider_types(handle target:ProviderLayout in L, layouts:ABITypeLayouts in A)
     -> UInt64 where {const owner L, owner A} {
-    if (intrinsic (len)(layouts) != host_layout_entries()) return 0:UInt64;
+    if (layouts.size != host_layout_entries()) return 0:UInt64;
     measure_primitive(target, ABIInt8, layouts);
     measure_primitive(target, ABIInt32, layouts);
     measure_primitive(target, ABIInt64, layouts);

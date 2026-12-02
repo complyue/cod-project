@@ -33,7 +33,7 @@ using "./../object/NativeCommands.cod" { NativeCommands, NativeUnitRows, declare
 
 export func primitive_names(source:const SourceBytes in S, nodes:const ExprNodes in N, used:UInt64)
     -> bool where {const owner S, const owner N} {
-    if (used > intrinsic (len)(nodes)) return false;
+    if (used > nodes.size) return false;
     val first <- 0:UInt64;
     val past <- 0:UInt64;
     for (at in 0:UInt64 .. used) {
@@ -41,7 +41,7 @@ export func primitive_names(source:const SourceBytes in S, nodes:const ExprNodes
         if (name_syntax(nodes, used, at) == OrdinaryName) {
             first <- syntax_first(nodes, used, at);
             past <- syntax_past(nodes, used, at);
-            if (first >= past || past > intrinsic (len)(source) ||
+            if (first >= past || past > source.size ||
                 operator_past(source, first, past) != first) return false
         }
     };
@@ -70,7 +70,7 @@ export func primitive_definition_namespace(source:const SourceBytes in S,
 
 func completed_primitive_namespace(visits:const Visits in G, used:UInt64, module:UInt64) -> bool
     where {const owner G} {
-    if (module == 0:UInt64 || module > used || used > intrinsic (len)(visits)) return false;
+    if (module == 0:UInt64 || module > used || used > visits.size) return false;
     return case visits[(module - 1:UInt64):VisitId] of {
         Checked { val primitive <- primitive_namespace, } -> primitive;
         _ -> false
@@ -83,8 +83,8 @@ export func primitive_receiver_namespace(source:const SourceBytes in S, nodes:co
     names:const NameBindings in B, links:const NameWork in L, dependencies:const SelectedExports in E,
     visits:const Visits in G, visit_used:UInt64, used:UInt64, revision:UInt64) -> bool
     where {const owner S, const owner N, const owner B, const owner L, const owner E, const owner G} {
-    if (!primitive_names(source, nodes, used) || used > intrinsic (len)(names) ||
-        used > intrinsic (len)(links) || used > intrinsic (len)(dependencies)) return false;
+    if (!primitive_names(source, nodes, used) || used > names.size ||
+        used > links.size || used > dependencies.size) return false;
     ref named = make ModuleSelectionSites {
         path <- no_node(); resource <- no_node(); local <- no_node(); members <- no_node();
         symbolic <- false; mode <- UseResource; nature <- OrdinaryResource
@@ -153,8 +153,8 @@ func scalar_expression(nodes:const ExprNodes in N, names:const NameBindings in B
 export func checked_scalar_body(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, operands:const OperandFacts in F, definition:UInt64, used:UInt64,
     revision:UInt64) -> bool where {const owner N, const owner B, const owner L, const owner F} {
-    if (definition >= used || used > intrinsic (len)(nodes) || used > intrinsic (len)(names) ||
-        used > intrinsic (len)(links) || used > intrinsic (len)(operands) ||
+    if (definition >= used || used > nodes.size || used > names.size ||
+        used > links.size || used > operands.size ||
         names[definition].declaration != definition || links[definition].next_method != no_node() ||
         operands[definition].kind != scalar_u64() || operands[definition].reception != independent_value())
         return false;
@@ -185,7 +185,7 @@ export func checked_scalar_body(nodes:const ExprNodes in N, names:const NameBind
 
 export func scalar_body_signature(interfaces:const ModuleInterfaces in I, head:UInt64, past:UInt64)
     -> bool where {const owner I} {
-    if (head >= past || past > intrinsic (len)(interfaces) ||
+    if (head >= past || past > interfaces.size ||
         interfaces[head:InterfaceRow].interface_kind != callable_binding() ||
         interfaces[head:InterfaceRow].value_kind != 0:UInt8 || interfaces[head:InterfaceRow].result_kind != scalar_u64() ||
         interfaces[head:InterfaceRow].callable_kind != CheckedFunction || interfaces[head:InterfaceRow].owner_count != 0:UInt64 ||
@@ -203,7 +203,7 @@ export func scalar_body_signature(interfaces:const ModuleInterfaces in I, head:U
 
 func declares_scalar_body(commands:const NativeCommands in C, count:UInt64, ordinal:UInt64, arity:UInt64)
     -> bool where {const owner C} {
-    if (ordinal == no_node() || count > intrinsic (len)(commands)) return false;
+    if (ordinal == no_node() || count > commands.size) return false;
     val declared <- false;
     val defined <- false;
     for (at in 0:UInt64 .. count) {
@@ -225,7 +225,7 @@ export func mark_scalar_bodies(nodes:const ExprNodes in N, names:const NameBindi
     links:const NameWork in L, operands:const OperandFacts in F, used:UInt64, revision:UInt64,
     interfaces:ModuleInterfaces in I, count:UInt64, commands:const NativeCommands in C, command_count:UInt64) -> bool
     where {const owner N, const owner B, const owner L, const owner F, owner I, const owner C} {
-    if (count > intrinsic (len)(interfaces)) return false;
+    if (count > interfaces.size) return false;
     val header <- 0:UInt64;
     for (unused in 0:UInt64 .. count) {
         if (header == count) return true;
@@ -267,7 +267,7 @@ func completed_callable_context(visits:const Visits in G, module:UInt64) -> bool
 func published_callable_context(visits:const Visits in G, interfaces:const ModuleInterfaces in G, first:UInt64, past:UInt64,
     limit:UInt64, site:const ObjectExportSite in P, visit_used:UInt64)
     -> UInt64 where {const owner G, const owner P} {
-    if (first > past || past > limit || limit > intrinsic (len)(interfaces)) return no_node();
+    if (first > past || past > limit || limit > interfaces.size) return no_node();
     val header <- first;
     val found <- no_node();
     for (unused in first .. past) {
@@ -306,8 +306,8 @@ func incoming_callable_context(visits:const Visits in G, exports:const ModuleExp
     site:const ObjectExportSite in E) -> UInt64
     where {const owner G, const owner L, const owner E} {
     if (site.publisher == 0:UInt64 || site.publisher > limits.visits ||
-        limits.visits > intrinsic (len)(visits) || site.row >= limits.exports ||
-        limits.exports > intrinsic (len)(exports) || site.defining_module == 0:UInt64 ||
+        limits.visits > visits.size || site.row >= limits.exports ||
+        limits.exports > exports.size || site.defining_module == 0:UInt64 ||
         site.defining_module > limits.visits || site.declaration == no_node()) return no_node();
     if (exports[site.row].publishing_module != site.publisher ||
         exports[site.row].origin_module != site.defining_module ||
@@ -347,8 +347,8 @@ func verified_scalar_ordinal(interfaces:const ModuleInterfaces in G, units:const
 export func completed_scalar_ordinal(visits:const Visits in G, interfaces:const ModuleInterfaces in G,
     units:const NativeUnitRows in G, limits:const ObjectPrefixes in P, module:UInt64, definition:UInt64)
     -> UInt64 where {const owner G, const owner P} {
-    if (module == 0:UInt64 || module > limits.visits || limits.visits > intrinsic (len)(visits) ||
-        limits.units > intrinsic (len)(units) || definition == no_node()) return no_node();
+    if (module == 0:UInt64 || module > limits.visits || limits.visits > visits.size ||
+        limits.units > units.size || definition == no_node()) return no_node();
     val header <- (find_interface(interfaces, limits.interfaces, module, definition)):UInt64;
     if (header == no_node()) return no_node();
     return case visits[(module - 1:UInt64):VisitId] of {
@@ -422,8 +422,8 @@ export func prepare_callable_uses(source:const SourceBytes in S, catalog:const S
     -> bool where {const owner S, const owner B, const owner F, const owner G, const owner L,
                    owner P, owner W, owner R} {
     problem <- no_node();
-    if (selected_used > intrinsic (len)(selections) || selected_used > intrinsic (len)(proof) ||
-        module == 0:UInt64 || module > limits.visits || used > intrinsic (len)(work)) return false;
+    if (selected_used > selections.size || selected_used > proof.size ||
+        module == 0:UInt64 || module > limits.visits || used > work.size) return false;
     ref view = make ObjectExportSite {
         row <- (no_node()):ExportRow; shape <- 0:UInt8; publisher <- 0:UInt64;
         defining_module <- 0:UInt64; declaration <- no_node()
@@ -475,7 +475,7 @@ export func prepare_callable_uses(source:const SourceBytes in S, catalog:const S
 func publish_callable_view(proof:const CallableUseProofs in P, use:UInt64, revision:UInt64,
     interfaces:ModuleInterfaces in F, header:UInt64, selection_row:ExportRow, publisher:UInt64,
     defining_module:UInt64, declaration:UInt64) -> bool where {const owner P, owner F} {
-    if (use >= intrinsic (len)(proof)) return false;
+    if (use >= proof.size) return false;
     case proof[use] of {
         CheckedCallableUse {
             val chosen_revision <- revision, val origin <- defining_module, val method <- declaration,
@@ -504,12 +504,12 @@ func needs_callable_view(exports:const ModuleExports in E, uses:const StagedExpo
 export func publish_callable_views(exports:const ModuleExports in E, uses:const StagedExportUses in E,
     proof:const CallableUseProofs in P, export_count:UInt64, export_base:UInt64, publisher:UInt64, revision:UInt64,
     executable:bool, interfaces:ModuleInterfaces in F, first:UInt64) -> UInt64 where {const owner E, const owner P, owner F} {
-    if (export_count > intrinsic (len)(exports) || export_count > intrinsic (len)(uses) ||
-        export_count > no_node() - export_base || first > intrinsic (len)(interfaces)) return no_node();
+    if (export_count > exports.size || export_count > uses.size ||
+        export_count > no_node() - export_base || first > interfaces.size) return no_node();
     val next <- first;
     for (at in 0:UInt64 .. export_count) {
         if (needs_callable_view(exports, uses, proof, at, publisher, revision, executable)) {
-            if (next >= intrinsic (len)(interfaces) ||
+            if (next >= interfaces.size ||
                 !publish_callable_view(proof, uses[at], revision, interfaces, next, (export_base + at):ExportRow, publisher,
                     exports[at:ExportRow].origin_module, exports[at:ExportRow].identity)) return no_node();
             (next <- next + 1:UInt64):void

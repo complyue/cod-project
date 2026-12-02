@@ -64,7 +64,7 @@ func local_schema(nodes:const ExprNodes in N, names:const NameBindings in B,
             no_node(); readonly <- false;
     };
     val kind <- 0:UInt8;
-    for (index in 0:UInt64 .. intrinsic (len)(fields)) {
+    for (index in 0:UInt64 .. fields.size) {
         if (inspect_formal(nodes, revision, record, at, formal) != OrdinaryFormal ||
             (formal.mode != ValueFormal && formal.mode != ExplicitValueFormal) ||
             inspect_binding(nodes, revision, at, formal.binding, binding) != TypedBinding ||
@@ -83,7 +83,7 @@ func imported_schema(interfaces:const ModuleInterfaces in I, head:UInt64, spelli
     -> bool where {const owner I, owner F} {
     val first <- head + 1:UInt64;
     val kind <- 0:UInt8;
-    for (row in first .. first + intrinsic (len)(fields)) {
+    for (row in first .. first + fields.size) {
         if ((interfaces[row:InterfaceRow].field_mode != ValueFormal &&
             interfaces[row:InterfaceRow].field_mode != ExplicitValueFormal) ||
             interfaces[row:InterfaceRow].interface_kind != 0:UInt8 || interfaces[row:InterfaceRow].target_readonly > 1:UInt8 ||
@@ -101,7 +101,7 @@ export func select_payload_field(source:const SourceBytes in S, first:UInt64, pa
     names:const SourceBytes in N,
                   fields:const PayloadFields in F) -> UInt64
     where {const owner S, const owner N, const owner F} {
-    for (index in 0:UInt64 .. intrinsic (len)(fields)) {
+    for (index in 0:UInt64 .. fields.size) {
         if (same_bytes(source, first, past, names, fields[index].first,
             fields[index].past)) return index;
     };
@@ -115,7 +115,7 @@ export func find_payload_schema(nodes:const ExprNodes in N, work:const NameWork 
                                     revision:UInt64,
                                 schema:PayloadSchema in R) -> bool
     where {const owner N, const owner W, const owner F, const owner I, const owner T, owner R} {
-    if (type.defining_module == 0:UInt64 || used > intrinsic (len)(work)) return false;
+    if (type.defining_module == 0:UInt64 || used > work.size) return false;
     if (type.defining_module == module) {
         val record <- type.declaration;
         ref declaration = make DeclarationSites {
@@ -123,7 +123,7 @@ export func find_payload_schema(nodes:const ExprNodes in N, work:const NameWork 
                 no_node();
             index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
         };
-        if (record >= intrinsic (len)(aggregates) || aggregates[record].storage != CLayoutBitsRecord ||
+        if (record >= aggregates.size || aggregates[record].storage != CLayoutBitsRecord ||
             inspect_declaration(nodes, revision, used, record, declaration) != NominalRecord ||
             !first_sequence_entry(nodes, revision, record, declaration.entries, FormalSequence,
                 schema.local_first))
@@ -149,7 +149,7 @@ export func read_payload_schema(nodes:const ExprNodes in N, names:const NameBind
                                     fields:PayloadFields in F)
     -> bool where {const owner N, const owner B, const owner W, const owner I, const owner T,
         const owner Q, owner F} {
-    if (intrinsic (len)(fields) != schema.count) return false;
+    if (fields.size != schema.count) return false;
     if (schema.imported_header == no_node())
         return local_schema(nodes, names, work, type.declaration, schema.local_first, used,
             revision, fields);
@@ -227,8 +227,8 @@ export func prepare_caught_fields(source:const SourceBytes in S, nodes:const Exp
     -> UInt8 where {const owner S, const owner N, const owner B, const owner W, const owner E,
         const owner A,
                  const owner P, const owner I, owner F, owner R} {
-    if (used > intrinsic (len)(uses) || used > intrinsic (len)(names) ||
-        spelling_used > intrinsic (len)(spellings))
+    if (used > uses.size || used > names.size ||
+        spelling_used > spellings.size)
         return unknown_exception_field();
     ref selection = make FieldSelectionSites { receiver <- no_node(); field <- no_node(); };
     val binding <- no_node();

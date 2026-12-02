@@ -1,6 +1,7 @@
 using "./../graph/ModuleExportStorage.cod" ExportRow;
 using "./NameResolution.cod" TypeAssertionSelection { ConstantNumericAssertion };
-using "./NameResolution.cod" owned_region_binding;
+using "./NameResolution.cod" { owned_region_binding, size_member_spelling };
+using "./../syntax/ParserStorage.cod" { FieldSelectionSites, inspect_field_selection };
 using "./NameResolution.cod" { brand_type, numeric_brand_type, builtin_bottom };
 using "./../syntax/ParserStorage.cod" BindingSyntax { InvalidBindingSyntax };
 using "./../graph/ModuleExportStorage.cod" SourceWriter;
@@ -61,7 +62,7 @@ using "./../syntax/ParserStorage.cod" OwnerConstraintSyntax { NotOwnerConstraint
 using "./../syntax/ParserStorage.cod" ExprPayload { HereSupply, NamedArgument };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ExprPayload {
-    IntegerLiteral, BooleanLiteral, BindSymbolEffect, InstallSymbolEffect, ScopedProcedureDefinition, ArrayDefinition, ArrayLength, NameReference,
+    IntegerLiteral, BooleanLiteral, BindSymbolEffect, InstallSymbolEffect, ScopedProcedureDefinition, ArrayDefinition, NameReference,
     ComparisonExpression, Conjunction, Disjunction, Negation, Conditional, ArithmeticExpression
 };
 using "./../syntax/ParserStorage.cod" NameSyntax { OrdinaryName, SymbolicName };
@@ -1311,7 +1312,7 @@ func same_native_symbol(names:const NameBindings in B, selected:const SelectedEx
     val b <- names[right].declaration;
     if (left_kind == native_symbol_binding()) return a == b && a != no_node();
     return left_kind == symbolic_selection() &&
-        a < intrinsic (len)(selected) && b < intrinsic (len)(selected) &&
+        a < selected.size && b < selected.size &&
         selected[a:AstRow].kind == symbol_export() && selected[b:AstRow].kind == symbol_export() &&
         selected[a:AstRow].origin_module == selected[b:AstRow].origin_module &&
         selected[a:AstRow].identity == selected[b:AstRow].identity
@@ -1722,7 +1723,7 @@ func describe_local_u64_array_element(nodes:const ExprNodes in N, names:const Na
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
     };
-    return used <= intrinsic (len)(names) &&
+    return used <= names.size &&
         inspect_declaration(nodes, revision, used, declaration, schema) == ArrayTypeDeclaration &&
         schema.index_type < used && schema.value_type < used &&
         names[schema.index_type].kind == builtin_u64() &&
@@ -1865,7 +1866,7 @@ func checked_bits_sum(contracts:const ModuleInterfaces in C, published:UInt64,
     -> bool where {const owner C, const owner A, const owner T} {
     if (type.kind != sum_type()) return false;
     return if (type.defining_module == 0:UInt64) {
-        type.identity < intrinsic (len)(aggregate) && aggregate[type.identity].storage == CoDBitsAggregate
+        type.identity < aggregate.size && aggregate[type.identity].storage == CoDBitsAggregate
     } else {
         checked_aggregate_storage(contracts, published, type.defining_module, type.identity, sum_type()) == CoDBitsAggregate
     }
@@ -1876,7 +1877,7 @@ func checked_bits_record(contracts:const ModuleInterfaces in C, published:UInt64
     -> bool where {const owner C, const owner A, const owner T} {
     if (type.kind != record_type()) return false;
     val storage <- if (type.defining_module == 0:UInt64) {
-        if (type.identity >= intrinsic (len)(aggregate)) return false;
+        if (type.identity >= aggregate.size) return false;
         (aggregate[type.identity].storage)
     } else {
         checked_aggregate_storage(contracts, published, type.defining_module, type.identity, record_type())
@@ -1896,7 +1897,7 @@ func checked_sum_array_type(nodes:const ExprNodes in N, names:const NameBindings
             checked_bits_sum(contracts, published, aggregate, element)
     };
     val selection <- names[marker].declaration;
-    return names[marker].kind == ordinary_selection() && selection < intrinsic (len)(selected) &&
+    return names[marker].kind == ordinary_selection() && selection < selected.size &&
         selected[selection:AstRow].kind == array_export() &&
         published_sum_array(contracts, published, selected[selection:AstRow].origin_module, selected[selection:AstRow].identity)
 }
@@ -1967,7 +1968,7 @@ func describe_slot_array(nodes:const ExprNodes in N, names:const NameBindings in
     aggregate:const AggregateFacts in A, marker:UInt64, used:UInt64, revision:UInt64,
     proof:ArraySlotType in F) -> UInt8
     where {const owner N, const owner B, const owner E, const owner C, const owner A, owner F} {
-    if (marker >= used || used > intrinsic (len)(names)) return 0:UInt8;
+    if (marker >= used || used > names.size) return 0:UInt8;
     if (names[marker].kind != array_type()) {
         val selection <- names[marker].declaration;
         if (names[marker].kind != ordinary_selection() || selection >= used ||
@@ -2013,7 +2014,7 @@ func describe_slot_array(nodes:const ExprNodes in N, names:const NameBindings in
     } else {
         if (element.kind != builtin_u8() && element.kind != builtin_u64() && element.kind != builtin_bool() &&
             (element.kind != sum_type() || element.defining_module != 0:UInt64 || element.identity >= used ||
-             element.identity >= intrinsic (len)(aggregate) ||
+             element.identity >= aggregate.size ||
              aggregate[element.identity].storage != (CoDBitsAggregate:AggregateStorage))) return 0:UInt8;
         proof.element_module <- 0:UInt64;
         (proof.element_identity <- if (element.kind == sum_type()) { (element.identity) } else { no_node() }):void
@@ -2104,7 +2105,7 @@ func describe_branded_array(nodes:const ExprNodes in N, names:const NameBindings
     if (kind != builtin_u8() && kind != builtin_u64() && kind != builtin_bool()) {
         if (kind != record_type() && kind != sum_type()) return 0:UInt8;
         val storage <- if (element.defining_module == 0:UInt64) {
-            if (element.identity >= used || element.identity >= intrinsic (len)(aggregate)) return 0:UInt8;
+            if (element.identity >= used || element.identity >= aggregate.size) return 0:UInt8;
             (aggregate[element.identity].storage)
         } else {
             checked_aggregate_storage(contracts, published, element.defining_module, element.identity, kind)
@@ -2203,7 +2204,7 @@ func workspace_slot_element(element:ArraySlotElement) -> UInt8 {
 export func declared_c_layout(aggregate:const AggregateFacts in A, interfaces:const ModuleInterfaces in I,
     published:UInt64, module:UInt64, identity:UInt64) -> bool where {const owner A, const owner I} {
     if (module == 0:UInt64) {
-        return identity < intrinsic (len)(aggregate) && aggregate[identity].declared_c &&
+        return identity < aggregate.size && aggregate[identity].declared_c &&
             aggregate[identity].storage == CLayoutBitsRecord
     };
     val head <- (find_interface(interfaces, published, module, identity)):UInt64;
@@ -2281,7 +2282,7 @@ func prepare_array_slot_formal(nodes:const ExprNodes in N, names:const NameBindi
 export enum SourceArrayFormals:UInt8 { NoSourceArrayFormal, EnumArrayLoanFormal, ArrayReferenceSlotFormal, }
 
 export func branded_aggregate_array_formal(views:const SuppliedViews in V, at:UInt64) -> bool where {const owner V} {
-    if (at >= intrinsic (len)(views)) return false;
+    if (at >= views.size) return false;
     return case views[at] of {
         ArraySlotFormal { val index <- index_identity, val kind <- element, } ->
             index != no_node() &&
@@ -2299,7 +2300,7 @@ export func prepared_array_signature(nodes:const ExprNodes in N, work:const Name
     val profile <- (NoSourceArrayFormal:SourceArrayFormals);
     for (unused in 0:UInt64 .. used) {
         if (at == no_node()) return profile;
-        if (at >= used || at >= intrinsic (len)(views)) return (NoSourceArrayFormal:SourceArrayFormals);
+        if (at >= used || at >= views.size) return (NoSourceArrayFormal:SourceArrayFormals);
         case views[at] of {
             ArraySlotFormal { val passes_slot <- slot, val element <-, } -> {
                 if (passes_slot) return (ArrayReferenceSlotFormal:SourceArrayFormals);
@@ -2451,7 +2452,7 @@ func prepare_source_array_construction(nodes:const ExprNodes in N, names:const N
 }
 
 func has_array_slot_body(views:const SuppliedViews in V, at:UInt64) -> bool where {const owner V} {
-    if (at >= intrinsic (len)(views)) return false;
+    if (at >= views.size) return false;
     return case views[at] of {
         CheckedArraySlotBody -> true;
         _ -> false
@@ -2460,7 +2461,7 @@ func has_array_slot_body(views:const SuppliedViews in V, at:UInt64) -> bool wher
 
 export func finish_array_slot_body(views:SuppliedViews in V, at:UInt64,
     failures:const ByteArrayFailures in F) -> bool where {owner V, const owner F} {
-    if (at >= intrinsic (len)(views)) return false;
+    if (at >= views.size) return false;
     val empty <- case views[at] of {
         NoSuppliedView -> true;
         _ -> false
@@ -2472,7 +2473,7 @@ export func finish_array_slot_body(views:SuppliedViews in V, at:UInt64,
 
 export func first_array_slot_work(views:const SuppliedViews in V, used:UInt64) -> UInt64
     where {const owner V} {
-    if (used > intrinsic (len)(views)) return no_node();
+    if (used > views.size) return no_node();
     for (at in 0:UInt64 .. used) {
         case views[at] of {
             PreparedArrayConstruction -> { return at };
@@ -2487,7 +2488,7 @@ export func first_array_slot_work(views:const SuppliedViews in V, used:UInt64) -
 
 export func prepared_array_construction(views:const SuppliedViews in V, at:UInt64) -> bool
     where {const owner V} {
-    if (at >= intrinsic (len)(views)) return false;
+    if (at >= views.size) return false;
     return case views[at] of {
         PreparedArrayConstruction -> true;
         _ -> false
@@ -2713,12 +2714,12 @@ func prepare_scalar_function(nodes:const ExprNodes in N, names:const NameBinding
 }
 
 export func prepared_scalar_function(views:const SuppliedViews in V, site:UInt64) -> bool where {const owner V} {
-    return site < intrinsic (len)(views) && (case views[site] of { PreparedScalarFunction -> true; _ -> false })
+    return site < views.size && (case views[site] of { PreparedScalarFunction -> true; _ -> false })
 }
 
 export func checked_scalar_call(views:const SuppliedViews in V, site:UInt64) -> bool
     where {const owner V} {
-    return site < intrinsic (len)(views) && (case views[site] of {
+    return site < views.size && (case views[site] of {
         CheckedScalarFunctionCall -> true;
         CheckedScalarPredicateCall -> true;
         _ -> false
@@ -2726,12 +2727,12 @@ export func checked_scalar_call(views:const SuppliedViews in V, site:UInt64) -> 
 }
 
 export func prepared_scalar_predicate(views:const SuppliedViews in V, site:UInt64) -> bool where {const owner V} {
-    return site < intrinsic (len)(views) && (case views[site] of { PreparedScalarPredicate -> true; _ -> false })
+    return site < views.size && (case views[site] of { PreparedScalarPredicate -> true; _ -> false })
 }
 
 export func source_literal_kind(views:const SuppliedViews in V, definition:UInt64) -> UInt8
     where {const owner V} {
-    if (definition >= intrinsic (len)(views)) return 0:UInt8;
+    if (definition >= views.size) return 0:UInt8;
     return case views[definition] of {
         PreparedScalarLiteral { val kind <-, } -> (kind);
         _ -> 0:UInt8
@@ -2742,7 +2743,7 @@ export func source_literal_kind(views:const SuppliedViews in V, definition:UInt6
 # a leaf receipt for another wrapper in this profile.
 export func completed_niladic_source_kind(views:const SuppliedViews in V, definition:UInt64) -> UInt8
     where {const owner V} {
-    if (definition >= intrinsic (len)(views)) return 0:UInt8;
+    if (definition >= views.size) return 0:UInt8;
     return case views[definition] of {
         PreparedScalarLiteral { val kind <-, } -> { kind };
         BoundNiladicScalarReturn { val kind <-, val callee <-, } ->
@@ -2756,14 +2757,10 @@ func returns_formal_length(nodes:const ExprNodes in N, names:const NameBindings 
     where {const owner N, const owner B} {
     val value <- single_return_value(nodes, body, used, revision);
     if (value >= used) return false;
-    return case nodes[value:AstRow] of {
-        Occupied { val syntax <- node, } -> case syntax.payload of {
-            ArrayLength { val target <-, } -> published_syntax_id(nodes, revision, value, target) &&
-                names[target.index].kind == formal_binding() && names[target.index].declaration == formal;
-            _ -> false
-        };
-        Vacant -> false
-    }
+    ref member = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
+    return inspect_field_selection(nodes, revision, value + 1:UInt64, value, member) &&
+        names[member.field].kind == size_member_spelling() &&
+        names[member.receiver].kind == formal_binding() && names[member.receiver].declaration == formal
 }
 
 # The complete supported signature has one readonly owner and an independent
@@ -2828,7 +2825,7 @@ func prepare_array_length_method(nodes:const ExprNodes in N, names:const NameBin
 
 export func prepared_array_length_call(views:const SuppliedViews in V, at:UInt64)
     -> bool where {const owner V} {
-    return at < intrinsic (len)(views) && (case views[at] of {
+    return at < views.size && (case views[at] of {
         ImportedArrayLengthCall -> true;
         _ -> false
     })
@@ -2911,7 +2908,7 @@ func prepare_array_reader(nodes:const ExprNodes in N, names:const NameBindings i
 export func forwarded_array_reader(views:const SuppliedViews in V, definition:UInt64) -> UInt64 where {const owner V} {
     return case views[definition] of {
         PreparedArrayReaderForward { val declared_array <-, val callee <-, } -> {
-            if (callee >= intrinsic (len)(views)) return no_node();
+            if (callee >= views.size) return no_node();
             return case views[callee] of {
                 PreparedArrayReaderLeaf { val target <- declared_array, } ->
                     if (target == declared_array) { callee } else { no_node() };
@@ -3086,7 +3083,7 @@ func prepare_readonly_reader(nodes:const ExprNodes in N, names:const NameBinding
 
 export func array_reader_result_kind(views:const SuppliedViews in V, site:UInt64) -> UInt8
     where {const owner V} {
-    if (site >= intrinsic (len)(views)) return 0:UInt8;
+    if (site >= views.size) return 0:UInt8;
     return case views[site] of {
         PreparedArrayReaderLeaf -> builtin_u64();
         ReadonlyTextPredicate -> builtin_bool();
@@ -3097,7 +3094,7 @@ export func array_reader_result_kind(views:const SuppliedViews in V, site:UInt64
 
 export func readonly_indexed_byte_reader(views:const SuppliedViews in V, site:UInt64) -> bool
     where {const owner V} {
-    return site < intrinsic (len)(views) && (case views[site] of { ReadonlyIndexedByteReader -> true; _ -> false })
+    return site < views.size && (case views[site] of { ReadonlyIndexedByteReader -> true; _ -> false })
 }
 
 # A query receives independent scalar values and readonly loans grouped
@@ -3237,7 +3234,7 @@ func prepare_readonly_query(nodes:const ExprNodes in N, names:const NameBindings
     ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     if (!describe_type(nodes, names, selected, record, 0:UInt64, revision, used, type) || type.kind != record_type()) return;
     val storage <- if (type.defining_module == 0:UInt64) {
-        if (type.identity >= used || type.identity >= intrinsic (len)(aggregate)) return;
+        if (type.identity >= used || type.identity >= aggregate.size) return;
         (aggregate[type.identity].storage)
     } else {
         checked_aggregate_storage(contracts, published, type.defining_module, type.identity, record_type())
@@ -3250,7 +3247,7 @@ func prepare_readonly_query(nodes:const ExprNodes in N, names:const NameBindings
 
 export func prepared_readonly_query(views:const SuppliedViews in V, site:UInt64) -> bool
     where {const owner V} {
-    return site < intrinsic (len)(views) &&
+    return site < views.size &&
         (case views[site] of {
             PreparedReadonlyQuery -> true;
             PreparedByteFunction { val enum_result <-, } -> !enum_result;
@@ -3260,7 +3257,7 @@ export func prepared_readonly_query(views:const SuppliedViews in V, site:UInt64)
 
 export func prepared_array_procedure(views:const SuppliedViews in V, site:UInt64) -> bool
     where {const owner V} {
-    return site < intrinsic (len)(views) &&
+    return site < views.size &&
         (case views[site] of {
             PreparedArrayProcedure -> true;
             PreparedSourceLoanProcedure { val array_profile <-, } -> array_profile;
@@ -3270,7 +3267,7 @@ export func prepared_array_procedure(views:const SuppliedViews in V, site:UInt64
 
 export func checked_source_array_call(views:const SuppliedViews in V, site:UInt64) -> bool
     where {const owner V} {
-    return site < intrinsic (len)(views) && (case views[site] of {
+    return site < views.size && (case views[site] of {
         CheckedReadonlyCall -> true;
         CheckedWriterCall -> true;
         CheckedParserWriterCall -> true;
@@ -3285,7 +3282,7 @@ export func checked_source_array_call(views:const SuppliedViews in V, site:UInt6
 
 export func source_call_allocates(views:const SuppliedViews in V, site:UInt64) -> bool
     where {const owner V} {
-    return site < intrinsic (len)(views) && (case views[site] of {
+    return site < views.size && (case views[site] of {
         CheckedArrayCall { val allocates <-, } -> allocates;
         CheckedWorkspaceWriterCall { val allocates <-, } -> allocates;
         _ -> false
@@ -3294,12 +3291,12 @@ export func source_call_allocates(views:const SuppliedViews in V, site:UInt64) -
 
 export func checked_literal_call(views:const SuppliedViews in V, site:UInt64) -> bool
     where {const owner V} {
-    return site < intrinsic (len)(views) && (case views[site] of { CheckedLiteralCall -> true; _ -> false })
+    return site < views.size && (case views[site] of { CheckedLiteralCall -> true; _ -> false })
 }
 
 export func readonly_reader_needs_body(views:const SuppliedViews in V, site:UInt64) -> bool
     where {const owner V} {
-    if (site >= intrinsic (len)(views)) return false;
+    if (site >= views.size) return false;
     return case views[site] of {
         ReadonlyTextPredicate -> true;
         ReadonlyTextPredicateBody -> true;
@@ -3999,13 +3996,13 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
 }
 
 export func prepared_workspace_writer(views:const SuppliedViews in V, site:UInt64) -> bool where {const owner V} {
-    return site < intrinsic (len)(views) && (case views[site] of { PreparedWorkspaceWriter -> true; _ -> false })
+    return site < views.size && (case views[site] of { PreparedWorkspaceWriter -> true; _ -> false })
 }
 
 # Find the writable sum position in a completed workspace writer's rows.
 export func workspace_sum_output(contracts:const ModuleInterfaces in C, published:UInt64, header:UInt64)
     -> UInt64 where {const owner C} {
-    if (header >= published || published > intrinsic (len)(contracts)) return no_node();
+    if (header >= published || published > contracts.size) return no_node();
     val count <- contracts[header:InterfaceRow].entry_count;
     if (contracts[header:InterfaceRow].source_writer != WorkspaceWriter ||
         contracts[header:InterfaceRow].array_read_completion == NoArrayRead ||
@@ -4021,7 +4018,7 @@ export func workspace_sum_output(contracts:const ModuleInterfaces in C, publishe
 }
 
 export func prepared_workspace_loans(views:const SuppliedViews in V, site:UInt64) -> bool where {const owner V} {
-    return site < intrinsic (len)(views) && (case views[site] of {
+    return site < views.size && (case views[site] of {
         PreparedWorkspaceLoans -> true;
         PreparedWorkspaceWriter -> true;
         _ -> false
@@ -4162,24 +4159,24 @@ func prepare_array_inspector(nodes:const ExprNodes in N, names:const NameBinding
 }
 
 export func prepared_array_inspector(views:const SuppliedViews in V, site:UInt64) -> bool where {const owner V} {
-    return site < intrinsic (len)(views) && (case views[site] of { PreparedArrayInspector -> true; _ -> false })
+    return site < views.size && (case views[site] of { PreparedArrayInspector -> true; _ -> false })
 }
 
 export func prepared_parser_writer(views:const SuppliedViews in V, site:UInt64) -> bool where {const owner V} {
-    return site < intrinsic (len)(views) && (case views[site] of { PreparedParserWriter -> true; _ -> false })
+    return site < views.size && (case views[site] of { PreparedParserWriter -> true; _ -> false })
 }
 
 export func prepared_aggregate_writer(views:const SuppliedViews in V, site:UInt64) -> bool where {const owner V} {
-    return site < intrinsic (len)(views) && (case views[site] of { PreparedAggregateWriter -> true; _ -> false })
+    return site < views.size && (case views[site] of { PreparedAggregateWriter -> true; _ -> false })
 }
 
 export func prepared_product_writer(views:const SuppliedViews in V, site:UInt64) -> bool where {const owner V} {
-    return site < intrinsic (len)(views) && (case views[site] of { PreparedProductWriter -> true; _ -> false })
+    return site < views.size && (case views[site] of { PreparedProductWriter -> true; _ -> false })
 }
 
 export func prepared_writable_product_formal(views:const SuppliedViews in V, site:UInt64) -> bool
     where {const owner V} {
-    return site < intrinsic (len)(views) && (case views[site] of {
+    return site < views.size && (case views[site] of {
         PreparedProductWriter -> true;
         PreparedProductWriterHelper -> true;
         PreparedWorkspaceWriter -> true;
@@ -4243,7 +4240,7 @@ func prepare_byte_function(nodes:const ExprNodes in N, names:const NameBindings 
 
 export func prepared_byte_function(views:const SuppliedViews in V, at:UInt64, require_enum:bool)
     -> bool where {const owner V} {
-    if (at >= intrinsic (len)(views)) return false;
+    if (at >= views.size) return false;
     return case views[at] of {
         PreparedByteFunction { val enum_result <-, } -> { !require_enum || enum_result };
         _ -> false
@@ -4268,7 +4265,7 @@ export func finish_byte_function(views:SuppliedViews in V, at:UInt64, completion
 
 func published_array_read_completion(views:const SuppliedViews in V, at:UInt64)
     -> ArrayReadCompletion where {const owner V} {
-    if (at >= intrinsic (len)(views)) return NoArrayRead;
+    if (at >= views.size) return NoArrayRead;
     return case views[at] of {
         PreparedByteFunction { val completion <-, } -> completion;
         CheckedArrayReaderForward { val completion <-, } -> completion;
@@ -4286,7 +4283,7 @@ func published_array_read_completion(views:const SuppliedViews in V, at:UInt64)
 export func read_acquisition_failure(
     views:const SuppliedViews in V, at:UInt64, failure:ExceptionType in F) -> bool
     where {const owner V, owner F} {
-    if (at >= intrinsic (len)(views)) return false;
+    if (at >= views.size) return false;
     return case views[at] of {
         (PreparedAcquisitionFailure { val type <- nominal, }) -> {
             failure.defining_module <- type.defining_module;
@@ -4307,7 +4304,7 @@ export func read_acquisition_failure(
 
 export func has_prepared_native_loans(views:const SuppliedViews in V, at:UInt64) -> bool
     where {const owner V} {
-    if (at >= intrinsic (len)(views)) return false;
+    if (at >= views.size) return false;
     return case views[at] of {
         PreparedNativeLoanCall -> true;
         _ -> false
@@ -4316,7 +4313,7 @@ export func has_prepared_native_loans(views:const SuppliedViews in V, at:UInt64)
 
 export func native_loan_requires_body(views:const SuppliedViews in V, at:UInt64) -> bool
     where {const owner V} {
-    if (at >= intrinsic (len)(views)) return false;
+    if (at >= views.size) return false;
     return case views[at] of {
         PreparedNativeLoanCall { val requires_body <-, } -> requires_body;
         _ -> false
@@ -4327,7 +4324,7 @@ export func native_loan_requires_body(views:const SuppliedViews in V, at:UInt64)
 # appropriate callable permissions and completed operands.
 export func prepared_native_scalar_call(views:const SuppliedViews in V, at:UInt64,
     revision:UInt64, procedure_context:bool) -> bool where {const owner V} {
-    if (at >= intrinsic (len)(views)) return false;
+    if (at >= views.size) return false;
     return case views[at] of {
         PreparedNativeLoanCall { val origin <- revision, val function_form <-, } ->
             (function_form || procedure_context) && origin == revision;
@@ -4336,7 +4333,7 @@ export func prepared_native_scalar_call(views:const SuppliedViews in V, at:UInt6
 }
 
 export func has_object_native_call(views:const SuppliedViews in V, at:UInt64) -> bool where {const owner V} {
-    if (at >= intrinsic (len)(views)) return false;
+    if (at >= views.size) return false;
     return case views[at] of {
         PreparedNativeLoanCall { val header <- object_header, } -> header != no_node();
         _ -> false
@@ -4376,7 +4373,7 @@ func read_local_constructor_failure(
 func read_imported_constructor_failure(
     contracts:const ModuleInterfaces in C, published:UInt64, head:UInt64, failure:ExceptionType in F)
     -> bool where {const owner C, owner F} {
-    if (published > intrinsic (len)(contracts) || head >= published ||
+    if (published > contracts.size || head >= published ||
         contracts[head:InterfaceRow].interface_kind != c_constructor()) return false;
     val module <- contracts[head:InterfaceRow].failure_module;
     failure.defining_module <- module;
@@ -4404,7 +4401,7 @@ export data HereContract {
 export func inspect_here_contract(views:const SuppliedViews in V, formal:UInt64,
     contract:HereContract in C) -> bool
     where {const owner V, owner C} {
-    if (formal >= intrinsic (len)(views)) return false;
+    if (formal >= views.size) return false;
     return case views[formal] of {
         (HereFormalContract { val first <- first_parameter, val kind <- result_kind,
                               val module <- result_module, val identity <- result_identity, val ordinary <-, val owner_role <-, }) -> {
@@ -4425,7 +4422,7 @@ export data HandleContract { marker:UInt64, owner_site:UInt64, readonly:bool, }
 export func inspect_handle_contract(views:const SuppliedViews in V, site:UInt64,
     contract:HandleContract in H) -> bool
     where {const owner V, owner H} {
-    if (site >= intrinsic (len)(views)) return false;
+    if (site >= views.size) return false;
     return case views[site] of {
         (BoundHandleLoan { val marker <- marker, val owner_site <- owner_site, val readonly <-
             readonly, }) -> {
@@ -4620,7 +4617,7 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     val offers <- 0:UInt64;
     ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
-    for (unused in 0:UInt64 .. intrinsic (len)(nodes)) {
+    for (unused in 0:UInt64 .. nodes.size) {
         if (expected == no_node() || receiver == no_node()) {
             if (expected == receiver) {
                 attach_here_body(work, at, sites);
@@ -4822,7 +4819,7 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
 
 export func prepared_synchronous_group(views:const SuppliedViews in V, wrapper:UInt64)
     -> bool where {const owner V} {
-    if (wrapper >= intrinsic (len)(views)) return false;
+    if (wrapper >= views.size) return false;
     return case views[wrapper] of {
         PreparedSynchronousHere { val full_scope <-, } -> !full_scope;
         _ -> false
@@ -4941,7 +4938,7 @@ func check_forwarded_here_call(nodes:const ExprNodes in N, names:const NameBindi
 
 export func prepared_here_formal(views:const SuppliedViews in V,
     at:UInt64) -> UInt64 where {const owner V} {
-    if (at >= intrinsic (len)(views)) return no_node();
+    if (at >= views.size) return no_node();
     return case views[at] of {
         (PreparedHereInvocation { val formal <- formal, }) -> { formal };
         _ -> no_node()
@@ -4951,7 +4948,7 @@ export func prepared_here_formal(views:const SuppliedViews in V,
 export func prepared_native_operation(views:const SuppliedViews in V, at:UInt64,
     definition:UInt64) -> bool
     where {const owner V} {
-    if (at >= intrinsic (len)(views)) return false;
+    if (at >= views.size) return false;
     return case views[at] of {
         (PreparedNativeOperation { val selected <- definition, val actual <- actual_owner, }) -> {
             selected == definition && actual != no_node()
@@ -5438,7 +5435,7 @@ func here_completion_destination(nodes:const ExprNodes in N, names:const NameBin
 
 export func prepared_source_here_relay(views:const SuppliedViews in V, at:UInt64) -> UInt64
     where {const owner V} {
-    if (at >= intrinsic (len)(views)) return no_node();
+    if (at >= views.size) return no_node();
     return case views[at] of {
         PreparedSourceHereRelay { val formal <-, } -> formal;
         _ -> no_node()
@@ -5663,7 +5660,7 @@ func ordinary_native_handle_scalars(nodes:const ExprNodes in N, names:const Name
 
 func imported_native_loan_profile(contracts:const ModuleInterfaces in C, published:UInt64, head:UInt64) -> bool
     where {const owner C} {
-    if (published > intrinsic (len)(contracts) || head >= published) return false;
+    if (published > contracts.size || head >= published) return false;
     val arity <- contracts[head:InterfaceRow].entry_count;
     if (arity >= published - head) return false;
     val kind <- contracts[head:InterfaceRow].callable_kind;
@@ -6301,7 +6298,7 @@ export func prepare_object_array_operands(nodes:const ExprNodes in N, names:cons
 # requirements. A writable trailing sum needs a place before operand checking.
 func has_object_sum_output(contracts:const ModuleInterfaces in C, published:UInt64, header:UInt64)
     -> bool where {const owner C} {
-    if (header >= published || published > intrinsic (len)(contracts) ||
+    if (header >= published || published > contracts.size ||
         contracts[header:InterfaceRow].interface_kind != callable_binding() ||
         contracts[header:InterfaceRow].membership != FixedMethods || contracts[header:InterfaceRow].native_function == no_node() ||
         contracts[header:InterfaceRow].has_here != 0:UInt8) return false;
@@ -6319,7 +6316,7 @@ export func prepare_module_calls(nodes:const ExprNodes in N, names:const NameBin
                                    aggregate:const AggregateFacts in A, work:NameWork in W, views:SuppliedViews in V,
                                    used:UInt64, revision:UInt64, emit_object:bool, report:NativeDeclarationResult in R) -> bool
     where {const owner N, const owner B, const owner E, const owner C, const owner A, owner W, owner V, owner R} {
-    if (used > intrinsic (len)(views)) {
+    if (used > views.size) {
         reject_declaration(report, no_node(), invalid_native_callback());
         return false
     };
@@ -6534,7 +6531,7 @@ func text_writer_signature(nodes:const ExprNodes in N, names:const NameBindings 
 }
 
 export func prepared_text_writer(views:const SuppliedViews in V, at:UInt64) -> bool where {const owner V} {
-    return at < intrinsic (len)(views) && (case views[at] of {
+    return at < views.size && (case views[at] of {
         PreparedTextWriterMethod -> true;
         CheckedTextWriterMethod -> true;
         _ -> false
@@ -6616,7 +6613,7 @@ export func check_module_interfaces(
     first_required:UInt64 in A, report:NativeDeclarationResult in R) -> bool
     where {const owner N, const owner B, const owner E, const owner C, owner W, owner V, owner A,
            owner R} {
-    if (used > intrinsic (len)(views)) {
+    if (used > views.size) {
         reject_declaration(report, no_node(), invalid_native_failure());
         return false
     };
@@ -6694,7 +6691,7 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
                                       report:NativeDeclarationResult in R) -> bool
     where {const owner S, const owner N, owner B, owner W, const owner E, const owner I, owner F, owner V,
         owner R} {
-    if (used > intrinsic (len)(views)) {
+    if (used > views.size) {
         reject_declaration(report, no_node(), invalid_native_callback());
         return false;
     };
@@ -7043,7 +7040,7 @@ func stage_interface(nodes:const ExprNodes in N, names:const NameBindings in B,
                      inferred_void:bool, source_loan_procedure:bool,
                      used:UInt64, revision:UInt64) -> UInt64
     where {const owner N, const owner B, const owner E, const owner W, owner C} {
-    val limit <- intrinsic (len)(contracts);
+    val limit <- contracts.size;
     if (count >= limit) return no_node();
     val next <- count + 1:UInt64;
     ref parameter = make UInt64 { no_node() };
@@ -7303,7 +7300,7 @@ export func stage_array_length_family(names:const NameBindings in B, work:const 
     where {const owner B, const owner W, const owner V, owner C} {
     val count <- array_length_method_count(names, work, views, head, used);
     if (count == 0:UInt64) return first;
-    val limit <- intrinsic (len)(contracts);
+    val limit <- contracts.size;
     if (first >= limit || count >= limit - first) return no_node();
     write_interface_header(contracts[first:InterfaceRow], defining_module, head,
         array_length_family_interface(), builtin_u64(), count);
@@ -7505,7 +7502,7 @@ func prepare_object_text_operations(nodes:const ExprNodes in N, names:const Name
 }
 
 export func prepared_formatting_method(views:const SuppliedViews in V, method:UInt64) -> bool where {const owner V} {
-    return method < intrinsic (len)(views) && (case views[method] of { PreparedFormattingMethod -> true; _ -> false })
+    return method < views.size && (case views[method] of { PreparedFormattingMethod -> true; _ -> false })
 }
 
 # Publish a range only after the defining visit completes each member.
@@ -7513,7 +7510,7 @@ func stage_source_text_family(nodes:const ExprNodes in N, names:const NameBindin
     selected:const SelectedExports in E, work:const NameWork in W, views:const SuppliedViews in V, routines:const ScopedRoutineContracts in T, head:UInt64, used:UInt64,
     defining_module:UInt64, revision:UInt64, object_base:UInt64, contracts:ModuleInterfaces in C, first:UInt64) -> UInt64
     where {const owner N, const owner B, const owner E, const owner W, const owner V, const owner T, owner C} {
-    if (first >= intrinsic (len)(contracts)) return no_node();
+    if (first >= contracts.size) return no_node();
     val next <- first + 1:UInt64;
     val method <- head;
     val marker <- no_node();
@@ -7541,9 +7538,9 @@ func stage_source_text_family(nodes:const ExprNodes in N, names:const NameBindin
         if (marker == no_node()) return first;
         builder <- is_lexical_builder(nodes, names, marker, revision, used);
         numeric <- names[marker].kind == builtin_u64();
-        if (object_base == no_node() && (method >= intrinsic (len)(routines) ||
+        if (object_base == no_node() && (method >= routines.size ||
             !(case routines[method] of { CheckedTextReceiver -> true; _ -> false }))) return first;
-        if (next >= intrinsic (len)(contracts)) return no_node();
+        if (next >= contracts.size) return no_node();
         write_interface_header(contracts[next:InterfaceRow], defining_module, method, 0:UInt8, builtin_void(), 0:UInt64);
         contracts[next:InterfaceRow].value_kind <- if (numeric) { builtin_u64() }
             else { if (builder) { lexical_builder_type() } else { builtin_string() } };
@@ -7597,7 +7594,7 @@ func stage_text_writer_family(names:const NameBindings in B, work:const NameWork
     base:UInt64, contracts:ModuleInterfaces in C, first:UInt64) -> UInt64
     where {const owner B, const owner W, const owner V, owner C} {
     if (!prepared_text_writer(views, head)) return first;
-    if (first >= intrinsic (len)(contracts)) return no_node();
+    if (first >= contracts.size) return no_node();
     val method <- head;
     val row <- first + 1:UInt64;
     for (unused in 0:UInt64 .. used) {
@@ -7612,7 +7609,7 @@ func stage_text_writer_family(names:const NameBindings in B, work:const NameWork
         case views[method] of {
             CheckedTextWriterMethod { val target_module <-, val target_identity <-, val piece_module <-,
                                       val piece_identity <-, val string_piece <-, val out_of_memory <-, } -> {
-                if (row >= intrinsic (len)(contracts)) return no_node();
+                if (row >= contracts.size) return no_node();
                 write_interface_header(contracts[row:InterfaceRow], module, method, 0:UInt8, builtin_void(), 0:UInt64);
                 if (base != no_node()) { (contracts[row:InterfaceRow].native_function <- base + method):void };
                 contracts[row:InterfaceRow].value_kind <- if (string_piece) { builtin_string() } else { lexical_builder_type() };
@@ -8016,7 +8013,7 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                             CheckedScalarFunction -> true;
                             _ -> false
                         };
-                        scoped_routine <- at < intrinsic (len)(routines) && (case routines[at] of {
+                        scoped_routine <- at < routines.size && (case routines[at] of {
                             CheckedTextReceiver -> true;
                             CheckedLocalTextRoutine -> true;
                             _ -> false
@@ -8250,7 +8247,7 @@ func local_symbol_spelling(source:const SourceBytes in S, nodes:const ExprNodes 
     if (defining >= used || name_syntax(nodes, used, defining) != SymbolicName) return false;
     val defining_first <- syntax_first(nodes, used, defining);
     val defining_past <- syntax_past(nodes, used, defining);
-    return defining_first < defining_past && defining_past <= intrinsic (len)(source) &&
+    return defining_first < defining_past && defining_past <= source.size &&
         same_bytes(source, first, past, source, defining_first + 1:UInt64, defining_past)
 }
 
@@ -8270,12 +8267,12 @@ export func publish_module_exports(source:const SourceBytes in S, nodes:const Ex
            const owner K, const owner G, const owner F, const owner P, const owner V, owner X, owner C} {
     conflict <- no_node();
     if (publication.module_identity == 0:UInt64 || publication.module_identity == no_node() ||
-        used > intrinsic (len)(nodes) ||
-        used > intrinsic (len)(names) || used > intrinsic (len)(selected) || used > intrinsic (len)(facts) ||
-        count > intrinsic (len)(exports) || intrinsic (len)(spellings) != intrinsic (len)(exports) ||
-        intrinsic (len)(uses) != intrinsic (len)(exports) ||
-        publication.selection_count > intrinsic (len)(selections) ||
-        publication.graph_spelling_count > intrinsic (len)(graph))
+        used > nodes.size ||
+        used > names.size || used > selected.size || used > facts.size ||
+        count > exports.size || spellings.size != exports.size ||
+        uses.size != exports.size ||
+        publication.selection_count > selections.size ||
+        publication.graph_spelling_count > graph.size)
         return false;
     val next <- count;
     val name <- no_node();
@@ -8325,7 +8322,7 @@ export func publish_module_exports(source:const SourceBytes in S, nodes:const Ex
         };
         if (name != no_node()) {
             past <- syntax_past(nodes, used, name);
-            if (next == intrinsic (len)(exports) || past > intrinsic (len)(source)) return false;
+            if (next == exports.size || past > source.size) return false;
             if (selection) {
                 if (!publish_selection(selected, at, exports, next)) return false;
                 (uses[next] <- selected[at:AstRow].checked_resource):void
@@ -8394,7 +8391,7 @@ export func publish_namespace_bindings(source_size:UInt64, nodes:const ExprNodes
                 (selection.local)
             } else { definition_name(nodes, revision, used, form) };
             if (name < used && names[name].declaration == form) {
-                if (next >= intrinsic (len)(exports)) return false;
+                if (next >= exports.size) return false;
                 if (publish_declaration(nodes, names, selected, facts, publication, name, exports, next, used, revision)) {
                     first <- syntax_first(nodes, used, name) +
                         if (name_syntax(nodes, used, name) == SymbolicName) { 1:UInt64 } else { 0:UInt64 };

@@ -60,10 +60,10 @@ export proc report_symbol_rejection(source:const SourceBytes in S, lines:const S
     where {const owner S, owner D, const owner K, const owner M, const owner N, owner Q} {
     if (diagnostic_budget_full(run)) return DiagnosticsIncomplete;
     const val finding <- run[0:UInt64].retained;
-    if (finding == no_node() || first >= past || past > intrinsic (len)(source) ||
-        key_first >= key_past || key_past > intrinsic (len)(keys) ||
-        module_first >= module_past || module_past > intrinsic (len)(module_key) ||
-        definition_first >= definition_past || definition_past > intrinsic (len)(definition))
+    if (finding == no_node() || first >= past || past > source.size ||
+        key_first >= key_past || key_past > keys.size ||
+        module_first >= module_past || module_past > module_key.size ||
+        definition_first >= definition_past || definition_past > definition.size)
         return ScratchFailed;
     ref start = make SourcePosition { line <- 0:UInt64; column <- 0:UInt64; };
     ref end = make SourcePosition { line <- 0:UInt64; column <- 0:UInt64; };

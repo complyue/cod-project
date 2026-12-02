@@ -71,7 +71,7 @@ func object_extent(type:const DeclaredType in T, layouts:const AggregateFacts in
     interfaces:const ModuleInterfaces in I, published:UInt64) -> UInt64
     where {const owner T, const owner L, const owner I} {
     if (type.defining_module == 0:UInt64) {
-        if (type.identity >= intrinsic (len)(layouts)) return 0:UInt64;
+        if (type.identity >= layouts.size) return 0:UInt64;
         return layouts[type.identity].words
     };
     val header <- (find_interface(interfaces, published, type.defining_module, type.identity)):UInt64;
@@ -83,7 +83,7 @@ func field_word_offset(module:UInt64, field:UInt64, layouts:const AggregateFacts
     interfaces:const ModuleInterfaces in I, published:UInt64, single_word:bool) -> UInt64
     where {const owner L, const owner I} {
     if (module == 0:UInt64) {
-        if (field >= intrinsic (len)(layouts) || layouts[field].words == 0:UInt64 ||
+        if (field >= layouts.size || layouts[field].words == 0:UInt64 ||
             (single_word && layouts[field].words != 1:UInt64)) return no_node();
         return layouts[field].offset
     };
@@ -406,7 +406,7 @@ func c_layout_for_record(interfaces:const ModuleInterfaces in I, local_types:con
     where {const owner I, const owner K, const owner B, const owner T, const owner C} {
     val row <- c_record_layout(interfaces, prefixes.imported, local_types, prefixes.local,
         prefixes.module, record.defining_module, record.identity);
-    return if (row < intrinsic (len)(c_layouts) && c_layouts[row].size != 0:UInt64) { row } else { no_node() }
+    return if (row < c_layouts.size && c_layouts[row].size != 0:UInt64) { row } else { no_node() }
 }
 
 # Storage layout completion has already selected each field and its width.
@@ -414,7 +414,7 @@ func c_layout_for_record(interfaces:const ModuleInterfaces in I, local_types:con
 func plan_c_record_copy(c_layouts:const ABIStorageRows in C, prefixes:const LayoutPrefixes in B,
     plans:ObjectAggregateSites in P, record:UInt64, fields:UInt64) -> UInt64
     where {const owner C, const owner B, owner P} {
-    if (record == no_node() || fields == 0:UInt64 || fields >= intrinsic (len)(c_layouts) - record)
+    if (record == no_node() || fields == 0:UInt64 || fields >= c_layouts.size - record)
         return no_node();
     val base <- prefixes.operations + prefixes.imported + prefixes.local;
     val recipe <- base + record;
@@ -494,8 +494,8 @@ func prepare_generic_copies(operations:const GenericBodyOperations in O, used:UI
     interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in L,
     prefixes:const LayoutPrefixes in B, first:UInt64, plans:ObjectAggregateSites in P) -> bool
     where {const owner O, const owner I, const owner L, const owner B, owner P} {
-    if (used > intrinsic (len)(operations) || first > intrinsic (len)(plans) ||
-        used > intrinsic (len)(plans) - first) return false;
+    if (used > operations.size || first > plans.size ||
+        used > plans.size - first) return false;
     ref nominal = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     val recipe <- no_node();
     for (at in 0:UInt64 .. used) {
@@ -525,7 +525,7 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
     plans:ObjectAggregateSites in P) -> UInt64
     where {const owner C, const owner N, const owner F, const owner L, const owner I, const owner K,
            const owner A, const owner O, owner P} {
-    val used <- intrinsic (len)(cases);
+    val used <- cases.size;
     ref prefixes = make LayoutPrefixes { operations <- used; imported <- published; local <- local; module <- module };
     val at <- no_node();
     val offset <- no_node();

@@ -26,7 +26,7 @@ export data InitializationControlResult {
 
 func flag_value(flags:const InitializationFlags in F, history:UInt64, slot:UInt64) -> UInt64 where {const owner F} {
     val update <- history;
-    for (unused in 0:UInt64 .. intrinsic (len)(flags)) {
+    for (unused in 0:UInt64 .. flags.size) {
         if (update == no_node()) return no_node();
         if (flags[update].slot == slot) return flags[update].value;
         update <- flags[update].previous;
@@ -37,7 +37,7 @@ func flag_value(flags:const InitializationFlags in F, history:UInt64, slot:UInt6
 func matching_flags(flags:const InitializationFlags in F, first:UInt64, second:UInt64) -> bool where {const owner F} {
     val update <- first;
     val slot <- no_node();
-    for (unused in 0:UInt64 .. intrinsic (len)(flags)) {
+    for (unused in 0:UInt64 .. flags.size) {
         if (update == no_node() || update == second) return true;
         slot <- flags[update].slot;
         if (flag_value(flags, first, slot) != flag_value(flags, second, slot)) return false;
@@ -57,7 +57,7 @@ func append_flag(flags:InitializationFlags in F, result:InitializationControlRes
                  slot:UInt64, value:UInt64) -> UInt64 where {owner F} {
     if (flag_value(flags, history, slot) == value) return history;
     val next <- result.flags;
-    if (next >= intrinsic (len)(flags)) {
+    if (next >= flags.size) {
         result.exhausted <- true;
         return no_node()
     };
@@ -85,7 +85,7 @@ func state_for(states:InitializationStates in F, flags:const InitializationFlags
     val existing <- existing_state(states, flags, heads[operation], result.states, history);
     if (existing != no_node()) return existing;
     val next <- result.states;
-    if (next >= intrinsic (len)(states)) {
+    if (next >= states.size) {
         result.exhausted <- true;
         return no_node()
     };
@@ -104,8 +104,8 @@ export func complete_initialization_control(
     states:InitializationStates in F, flags:InitializationFlags in F,
     heads:InitializationIndices in F, roots:InitializationIndices in F, result:InitializationControlResult in F)
     -> bool where {const owner O, owner F} {
-    val used <- intrinsic (len)(operations);
-    if (used != intrinsic (len)(entries) || used != intrinsic (len)(heads) || used != intrinsic (len)(roots)) return false;
+    val used <- operations.size;
+    if (used != entries.size || used != heads.size || used != roots.size) return false;
     val root <- no_node();
     for (at in 0:UInt64 .. used) {
         root <- entries[at];
@@ -121,7 +121,7 @@ export func complete_initialization_control(
     val first <- no_node();
     val second <- no_node();
     val write_input <- no_node();
-    for (state in 0:UInt64 .. intrinsic (len)(states)) {
+    for (state in 0:UInt64 .. states.size) {
         if (state == result.states) return true;
         at <- states[state].operation;
         history <- states[state].history;

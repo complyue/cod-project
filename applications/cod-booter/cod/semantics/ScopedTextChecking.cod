@@ -352,7 +352,7 @@ func record_text_successors(nodes:const ExprNodes in N, names:const NameBindings
 func text_use_caller(nodes:const ExprNodes in N, names:const NameBindings in B,
     demand:const DeclarationDemands in D, at:UInt64, root:UInt64, used:UInt64)
     -> UInt64 where {const owner N, const owner B, const owner D} {
-    val caller <- if (at < intrinsic (len)(demand)) { (demand[at].scope) }
+    val caller <- if (at < demand.size) { (demand[at].scope) }
         else { enclosing_callable(nodes, names, names[at].scope) };
     return if (caller < used) { caller } else { root }
 }
@@ -372,7 +372,7 @@ func collect_text_uses(nodes:const ExprNodes in N, names:const NameBindings in B
     val scope <- no_node();
     val method <- no_node();
     val family <- no_node();
-    val source_only <- intrinsic (len)(demand) != 0:UInt64;
+    val source_only <- demand.size != 0:UInt64;
     for (at in 0:UInt64 .. used) {
         uses[at].scope <- names[at].scope;
         uses[at].opaque <- sites[at].registration != no_node() || sites[at].delayed_action != no_node() ||
@@ -432,7 +432,7 @@ func collect_text_uses(nodes:const ExprNodes in N, names:const NameBindings in B
                 }
             };
             method <- facts[at].call_definition;
-            family <- if (at < intrinsic (len)(demand)) { (demand[at].callee) }
+            family <- if (at < demand.size) { (demand[at].callee) }
                 else { if (method < used) { (names[method].declaration) } else { no_node() } };
             if (method < used && invocation_reached(nodes, sites, at, used, revision)) {
                 uses[at].caller <- text_use_caller(nodes, names, demand, at, root, used);
@@ -695,7 +695,7 @@ func collect_outstanding_text_need(scopes:const TextScopes in S, rows:const Text
     val at <- no_node();
     for (item in 0:UInt64 .. count) {
         at <- rows[item].pending;
-        if (scopes[scopes[at].family].public_family && at < intrinsic (len)(exits) && exits[at].available) {
+        if (scopes[scopes[at].family].public_family && at < exits.size && exits[at].available) {
             collect_routine_need(routines[at], key, rows[at].origin)
         } else {
             if (scopes[scopes[at].family].public_family ||
@@ -732,7 +732,7 @@ func stage_text_contracts(scopes:const TextScopes in S, routines:const RoutineNe
                 }):void
             }
         } else {
-            if (source_only && scopes[at].public_family && at < intrinsic (len)(exits) && exits[at].available) {
+            if (source_only && scopes[at].public_family && at < exits.size && exits[at].available) {
                 (contracts[at] <- make CheckedLocalTextRoutine {
                     out_of_memory <- exits[at].out_of_memory; invalid_slice <- exits[at].invalid_slice;
                     numeric_fault <- exits[at].numeric_fault; bounds <- exits[at].bounds
@@ -774,7 +774,7 @@ export func check_scoped_text_requirements(nodes:const ExprNodes in N, names:con
     module:UInt64, root:UInt64, used:UInt64, revision:UInt64, published:UInt64, report:OperandCheckResult in R)
     -> bool where {const owner N, const owner B, const owner L, const owner V, const owner I, const owner F,
         const owner D, const owner X, const owner E, owner C, owner R} {
-    val source_only <- intrinsic (len)(demand) != 0:UInt64;
+    val source_only <- demand.size != 0:UInt64;
     ref local_count = make UInt64 { 0:UInt64 };
     val first <- scoped_text_uses(views, facts, used, source_only, local_count);
     if (first == no_node()) return true;

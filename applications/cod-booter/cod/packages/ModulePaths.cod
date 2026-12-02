@@ -11,7 +11,7 @@ func cod_suffix(path:const SourceBytes in P, first:UInt64, past:UInt64)
 
 export func entry_target(path:const SourceBytes in P, first:UInt64, past:UInt64)
     -> bool where {const owner P} {
-    if (first >= past || past > intrinsic (len)(path) || past - first < 12:UInt64) return false;
+    if (first >= past || past > path.size || past - first < 12:UInt64) return false;
     val name <- past - 12:UInt64;
     return (name == first || path[name - 1:UInt64] == 47:UInt8) && cod_suffix(path, name, past) &&
         path[name] == 95:UInt8 && path[name + 1:UInt64] == 95:UInt8 &&
@@ -22,7 +22,7 @@ export func entry_target(path:const SourceBytes in P, first:UInt64, past:UInt64)
 
 export func namespace_descendant(keys:const SourceBytes in P, parent_first:UInt64, parent_past:UInt64,
                                  target_first:UInt64, target_past:UInt64) -> bool where {const owner P} {
-    val limit <- intrinsic (len)(keys);
+    val limit <- keys.size;
     if (parent_first >= parent_past || parent_past > limit || parent_past - parent_first <= 12:UInt64 ||
         target_first >= target_past || target_past > limit) return false;
     val name <- parent_past - 12:UInt64;
@@ -52,7 +52,7 @@ export func write_module_target(path:const SourceBytes in P, first:UInt64, past:
     -> void where {const owner P, owner T} {
     val length <- past - first;
     for (at in first .. past) { target[at - first] <- path[at] };
-    if (length == intrinsic (len)(target)) return;
+    if (length == target.size) return;
     # /__modu__.cod
     target[length] <- 47:UInt8;
     target[length + 1:UInt64] <- 95:UInt8;
@@ -79,7 +79,7 @@ func invalid_segment(path:const SourceBytes in P, first:UInt64, past:UInt64) -> 
 
 export func classify_module_path(path:const SourceBytes in P, first:UInt64, past:UInt64)
     -> ModulePathKind where {const owner P} {
-    if (first >= past || past > intrinsic (len)(path)) return InvalidPath:ModulePathKind;
+    if (first >= past || past > path.size) return InvalidPath:ModulePathKind;
     if (past - first >= 2:UInt64 && path[first] == 46:UInt8 && path[first + 1:UInt64] == 47:UInt8) {
         if (past - first == 2:UInt64) return InvalidPath:ModulePathKind;
         for (at in first + 2:UInt64 .. past) {

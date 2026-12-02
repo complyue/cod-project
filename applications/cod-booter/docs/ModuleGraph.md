@@ -583,7 +583,7 @@ The growth helper can use the same source with either placement. Its caller has 
 ```cod
 proc grow_visits(ref var modules:Visits in G, used:UInt64, capacity:UInt64) -> void
     where {owner G} {
-    assert used <= intrinsic (len)(modules);
+    assert used <= modules.size;
     assert used <= capacity;
     ref replacement = make Visits(capacity, make Vacant {}) in G;
     for (i in 0u64 .. used) { replacement[i] <- modules[i]; }

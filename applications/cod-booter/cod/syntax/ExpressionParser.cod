@@ -40,7 +40,7 @@ using "./ParserStorage.cod" ExprPayload {
     BareReferenceBinding, ReferenceGroupItem, ReferenceBindingGroup, InitializeReservation, PredicateAssertion,
     LocalCallableSlot, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction, BorrowHandleConstruction,
     OwningRegionBinding, RegionConstruction,
-    NullLiteral, Conditional, ReturningCondition, ArrayLength, FieldSelection, IndexSelection,
+    NullLiteral, Conditional, ReturningCondition, FieldSelection, IndexSelection,
     CheckedTypeAssertion, DiscardedExpression,
     TextLiteral, ArithmeticExpression, ComparisonExpression, ReferenceIdentity, Concatenation, BindSymbolEffect, InstallSymbolEffect,
     BooleanCasePattern, NullCasePattern, MemberCasePattern, ReferenceCasePattern, ConstructorCasePattern, CaseValueReceiver,
@@ -59,7 +59,7 @@ using "./ParserStorage.cod" NameSyntax { OrdinaryName };
 using "./ParserStorage.cod" BindingSyntax { TypedBinding };
 using "./Lexer.cod" {
     exception_word, own_word, handle_word, ref_word, make_word, typeof_word, from_word,
-    rethrow_word, reserved_value_name, intrinsic_word, len_word, reserved_lexical_binder, reserved_module_name, proc_word,
+    rethrow_word, reserved_value_name, reserved_lexical_binder, reserved_module_name, proc_word,
     func_word, region_word, capacity_word, identifier, integer_literal, real_literal, defer_word,
     catch_word, finally_word, try_word, const_word, behave_word, throw_word, symbol_name, in_word,
     ptr_word, val_word, null_word, return_word, void_word, if_word, returning_word, for_word, continue_word,
@@ -109,7 +109,6 @@ func expected_handle_owner() -> UInt8 { return 38:UInt8; }
 func expected_here_receiver() -> UInt8 { return 39:UInt8; }
 func duplicate_here_body() -> UInt8 { return 40:UInt8; }
 func expected_index_close() -> UInt8 { return 42:UInt8; }
-func expected_array_length_query() -> UInt8 { return 43:UInt8; }
 func expected_case_of() -> UInt8 { return 46:UInt8; }
 func expected_case_arrow() -> UInt8 { return 47:UInt8; }
 func invalid_text_literal() -> UInt8 { return 113:UInt8; }
@@ -1112,31 +1111,6 @@ func parse_region_binding(source:const SourceBytes in S, tokens:const Tokens in 
     });
 }
 
-func parse_array_length(source:const SourceBytes in S, tokens:const Tokens in T,
-                        nodes:ExprNodes in A, result:ParseResult in R, past:UInt64) -> void
-    where {const owner S, const owner T, owner A, owner R} {
-    val start <- result.next;
-    val selected <- start + 2:UInt64;
-    val open <- start + 4:UInt64;
-    if (open >= past || punct_at(source, tokens, start + 1:UInt64, past) != LEFT_PAREN ||
-        !len_word(source, tokens[selected]) || punct_at(source, tokens, start + 3:UInt64, past) != RIGHT_PAREN ||
-        punct_at(source, tokens, open, past) != LEFT_PAREN) {
-        result.diagnostic <- expected_array_length_query();
-        return;
-    } else {};
-    result.next <- open + 1:UInt64;
-    parse_expression_at(source, tokens, nodes, result, past, 1:UInt8);
-    if (result.diagnostic != 0:UInt8) return;
-    val operand <- result.root;
-    val close <- result.next;
-    if (punct_at(source, tokens, close, past) != RIGHT_PAREN) { result.diagnostic <- expected_close(); return; } else {};
-    append_syntax_node(nodes, result, tokens[start].first, tokens[close].past, make ArrayLength {
-        target <- make NodeId { revision <- result.revision; index <- operand; };
-        intrinsic_at <- tokens[selected].first;
-    });
-    if (result.diagnostic == 0:UInt8) { (result.next <- close + 1:UInt64):void; } else {};
-}
-
 func starts_short_case_arm(source:const SourceBytes in S, tokens:const Tokens in T, first:UInt64, past:UInt64) -> bool
     where {const owner S, const owner T} {
     if (first >= past || tokens[first].kind != identifier()) return false;
@@ -1526,7 +1500,7 @@ func parse_text_literal(source:const SourceBytes in S, tokens:const Tokens in T,
     val end <- tokens[result.next].past;
     val multiline <- tokens[result.next].kind == multiline_text();
     val delimiter <- if (multiline) { 3:UInt64 } else { 1:UInt64 };
-    if (end < first || end - first < 2:UInt64 * delimiter || end > intrinsic (len)(source)) {
+    if (end < first || end - first < 2:UInt64 * delimiter || end > source.size) {
         result.diagnostic <- invalid_text_literal();
         return
     };
@@ -1779,7 +1753,6 @@ func parse_primary(source:const SourceBytes in S, tokens:const Tokens in T,
     if (ptr_word(source, tokens[at])) { parse_local_binding(source, tokens, nodes, result, past, PointerLocal, false); return; } else {};
     if (null_word(source, tokens[at])) { parse_null(source, tokens, nodes, result, past); return; } else {};
     if (behave_word(source, tokens[at])) { parse_behave(source, tokens, nodes, result, past); return; } else {};
-    if (intrinsic_word(source, tokens[at])) { parse_array_length(source, tokens, nodes, result, past); return; } else {};
     if (tokens[at].kind == symbol_name()) { (parse_symbol(tokens, nodes, result, past)):void; return; } else {};
     if (punct_at(source, tokens, at, past) == LEFT_BRACE) { # '{'
         parse_block(source, tokens, nodes, result, past);
@@ -2619,11 +2592,11 @@ func parse_prefix(source:const SourceBytes in S, tokens:const Tokens in T,
 func augmented_operation(source:const SourceBytes in S, tokens:const Tokens in T,
                          at:UInt64, past:UInt64, arithmetic:ArithmeticOperation in A)
     -> bool where {const owner S, const owner T, owner A} {
-    if (at >= past || at >= intrinsic (len)(tokens) || tokens[at].kind != punctuation())
+    if (at >= past || at >= tokens.size || tokens[at].kind != punctuation())
         return false;
     val first <- tokens[at].first;
     val end <- tokens[at].past;
-    if (first >= end || end - first != 4:UInt64 || end > intrinsic (len)(source) ||
+    if (first >= end || end - first != 4:UInt64 || end > source.size ||
         source[first] != LESS_THAN || source[first + 1:UInt64] != MINUS || source[first + 2:UInt64] != COLON)
         return false;
     val op <- source[first + 3:UInt64];

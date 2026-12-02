@@ -33,7 +33,7 @@ func native_group(ordinal:UInt64) -> UInt8 {
 
 export func provider_record_layout_needed(rows:const ModuleInterfaces in G, used:UInt64) -> bool
     where {const owner G} {
-    if (used > intrinsic (len)(rows)) return false;
+    if (used > rows.size) return false;
     val head <- 0:UInt64;
     val count <- 0:UInt64;
     val array_head <- no_node();
@@ -188,7 +188,7 @@ func check_provider_record(rows:const ModuleInterfaces in G, spellings:const Sou
 export func provider_boundary_error(rows:const ModuleInterfaces in G, spellings:const SourceBytes in G,
                                     prefix:const ProviderPrefixes in R) -> UInt32
     where {const owner G, const owner R} {
-    if (prefix.interfaces > intrinsic (len)(rows) || prefix.spellings > intrinsic (len)(spellings)) return 2:UInt32;
+    if (prefix.interfaces > rows.size || prefix.spellings > spellings.size) return 2:UInt32;
     val head <- 0:UInt64;
     val past <- 0:UInt64;
     val status <- 0:UInt32;
@@ -269,8 +269,8 @@ export proc render_provider_pair(header:StringBuilder in H, stubs:StringBuilder 
                                  keys:const SourceBytes in G, spellings:const SourceBytes in G, rows:const ModuleInterfaces in G,
                                  prefix:const ProviderPrefixes in R)
     -> bool where {owner H, owner S, const owner L, const owner G, const owner R} {
-    if (prefix.modules > intrinsic (len)(visits) || prefix.keys > intrinsic (len)(keys) ||
-        prefix.spellings > intrinsic (len)(spellings)) return false;
+    if (prefix.modules > visits.size || prefix.keys > keys.size ||
+        prefix.spellings > spellings.size) return false;
     ref features = make ProviderPreamble {
         boolean_results <- false;
         here_steps <- false; incoming_loans <- false; incoming_text <- false;

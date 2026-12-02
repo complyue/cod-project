@@ -67,7 +67,7 @@ export data ConcreteMembers {
 
 export func find_member_field(fields:const MemberFields in M, first:UInt64, declaration:UInt64)
     -> UInt64 where {const owner M} {
-    val capacity <- intrinsic (len)(fields);
+    val capacity <- fields.size;
     val site <- first;
     for (unused in 0:UInt64 .. capacity) {
         if (site >= capacity) return no_node();

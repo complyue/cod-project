@@ -66,7 +66,7 @@ export array DeclarationDemands[UInt64]:DeclarationDemand;
 
 export func needs_body_check(demand:const DeclarationDemands in D, at:UInt64) -> bool
     where {const owner D} {
-    val extent <- intrinsic (len)(demand);
+    val extent <- demand.size;
     if (extent == 0:UInt64) return true;
     if (at >= extent) return false;
     if (demand[at].body) return true;
@@ -76,12 +76,12 @@ export func needs_body_check(demand:const DeclarationDemands in D, at:UInt64) ->
 
 export func needs_signature_check(demand:const DeclarationDemands in D, at:UInt64) -> bool
     where {const owner D} {
-    val extent <- intrinsic (len)(demand);
+    val extent <- demand.size;
     return extent == 0:UInt64 || (at < extent && demand[at].signature)
 }
 
 func selects_caught_field(fields:const CaughtFieldUses in F, at:UInt64) -> bool where {const owner F} {
-    if (at >= intrinsic (len)(fields)) return false;
+    if (at >= fields.size) return false;
     return case fields[at] of {
         CaughtField -> true;
         _ -> false
@@ -155,7 +155,7 @@ func collect_aggregate_loan_demand(nodes:const ExprNodes in N, names:const NameB
     revision:UInt64, mixed_aggregate:bool in P) -> bool
     where {const owner N, const owner B, const owner W, const owner C, owner P} {
     mixed_aggregate <- false;
-    if (intrinsic (len)(cases) == 0:UInt64) return false;
+    if (cases.size == 0:UInt64) return false;
     ref argument = make UInt64 { no_node() };
     if (!first_sequence_entry(nodes, revision, used, tail, ArgumentSequence, argument)) return false;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
@@ -164,7 +164,7 @@ func collect_aggregate_loan_demand(nodes:const ExprNodes in N, names:const NameB
     for (unused in 0:UInt64 .. used) {
         if (argument >= used || inspect_sequence_entry(nodes, revision, used, argument, entry) != ArgumentSequence)
             return false;
-        if (entry.item < intrinsic (len)(cases)) {
+        if (entry.item < cases.size) {
             case cases[entry.item] of {
                 # Check the body for writable indexed loans, including when
                 # the array schema came from a published dependency.
@@ -185,7 +185,7 @@ func collect_aggregate_loan_demand(nodes:const ExprNodes in N, names:const NameB
         };
         if (names[entry.item].kind == formal_binding()) {
             receipt <- names[entry.item].declaration;
-            if (receipt < intrinsic (len)(cases)) {
+            if (receipt < cases.size) {
                 case cases[receipt] of {
                     InlineProductFormal { val readonly <-, val demand_on_use <-, } -> {
                         if (!readonly && demand_on_use) { (needs_receipt <- true):void }
@@ -200,11 +200,11 @@ func collect_aggregate_loan_demand(nodes:const ExprNodes in N, names:const NameB
         };
         if (names[entry.item].kind == local_binding()) {
             receipt <- names[entry.item].declaration;
-            if (receipt < entry.item && receipt < intrinsic (len)(cases)) {
+            if (receipt < entry.item && receipt < cases.size) {
                 case cases[receipt] of {
                     ConstructedProductReference -> { (mixed_aggregate <- true):void };
                     StoredProductAlias { val formal <-, } -> {
-                        if (formal < intrinsic (len)(cases) &&
+                        if (formal < cases.size &&
                             (case cases[formal] of { ArrayFieldRecordFormal -> true; _ -> false })) {
                             mixed_aggregate <- true;
                             (needs_receipt <- true):void
@@ -318,7 +318,7 @@ data TextBodyDemand {
 array TextBodyDemands[UInt64]:TextBodyDemand;
 
 func text_call_profile(views:const SuppliedViews in V, at:UInt64) -> bool where {const owner V} {
-    return at < intrinsic (len)(views) && (case views[at] of {
+    return at < views.size && (case views[at] of {
         ImportedSourceTextCall -> true;
         ImportedTextWriterCall -> true;
         _ -> false
@@ -381,7 +381,7 @@ func array_holder_contract(nodes:const ExprNodes in N, names:const NameBindings 
 
     if (names[clause.annotation].kind == builtin_bool() ||
         selected_brand_kind(names, selected, clause.annotation) == numeric_brand_type()) {
-        return first < intrinsic (len)(cases) &&
+        return first < cases.size &&
             (case cases[first] of { ArrayFieldRecordFormal -> true; _ -> false })
     };
     ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
@@ -392,7 +392,7 @@ func array_holder_contract(nodes:const ExprNodes in N, names:const NameBindings 
     val formal <- first;
     val next <- no_node();
     for (unused in 0:UInt64 .. used) {
-        if (formal >= intrinsic (len)(cases)) return false;
+        if (formal >= cases.size) return false;
         if (case cases[formal] of {
             ArrayFieldRecordFormal { val readonly <-, } -> !readonly;
             _ -> false
@@ -479,8 +479,8 @@ export func discover_declaration_demand(
     root:UInt64, first_imported_text:UInt64, used:UInt64, revision:UInt64, problem:UInt64 in P) -> bool
     where {const owner N, const owner B, const owner W, const owner E, const owner F, const owner V,
            const owner I, const owner A, const owner C, owner D, owner P} {
-    if (used > intrinsic (len)(nodes) || used > intrinsic (len)(names) ||
-        used > intrinsic (len)(links) || used > intrinsic (len)(demand)) return false;
+    if (used > nodes.size || used > names.size ||
+        used > links.size || used > demand.size) return false;
     ref tail = make UInt64 { no_node() };
     if (used == 0:UInt64 || root != used - 1:UInt64 || !module_tail(nodes, revision, used, root, tail)) {
         problem <- root;
@@ -559,7 +559,7 @@ export func discover_declaration_demand(
     for (site in 0:UInt64 .. used) {
         scope <- enclosing_callable(nodes, names, names[site].scope);
         demand[site].scope <- scope;
-        if (intrinsic (len)(cases) != 0:UInt64) {
+        if (cases.size != 0:UInt64) {
             definition <- published_local_family(nodes, names, site, used, revision);
             if (array_holder_contract(nodes, names, links, selected, cases, definition, used, revision)) {
                 demand[definition].slot_body <- true;
@@ -576,7 +576,7 @@ export func discover_declaration_demand(
             return false
         };
         if (scope >= used || (!names[scope].template_body && !uninstantiated_method(names[scope].kind))) {
-            if (site < intrinsic (len)(cases) &&
+            if (site < cases.size &&
                 (case cases[site] of { SumValueResult -> true; _ -> false }) &&
                 !require_receipt_body(demand, site, count, receipt_count, used)) {
                 problem <- site;
@@ -585,7 +585,7 @@ export func discover_declaration_demand(
             checked_call <- links[site].imported_interface != (no_node()):InterfaceRow &&
                 (links[site].imported_failure_checked != 0:UInt8 || links[site].expects_here != 0:UInt8 ||
                  (links[site].imported_array_read_completion != NoArrayRead && links[site].imported_kind == enum_type()) ||
-                 (site < intrinsic (len)(views) && (case views[site] of {
+                 (site < views.size && (case views[site] of {
                      CheckedScalarFunctionCall -> true;
                      SourceLoanProcedureCall -> true;
                      ImportedProductWriter -> true; CheckedArrayCall -> true; CheckedImportedArraySlotCall -> true;
@@ -594,7 +594,7 @@ export func discover_declaration_demand(
                      CheckedReadonlyCall { val aggregate_loan <-, } -> aggregate_loan;
                      _ -> false
                  })));
-            if (site < intrinsic (len)(views) && (case views[site] of {
+            if (site < views.size && (case views[site] of {
                 ImportedSourceTextCall -> true;
                 ImportedTextWriterCall -> true;
                 _ -> false
@@ -626,7 +626,7 @@ export func discover_declaration_demand(
                     return false
                 };
                 demand[site].callee <- definition;
-                if (site < intrinsic (len)(cases)) {
+                if (site < cases.size) {
                     (demand[site].aggregate_body_dependency <- case cases[site] of {
                         AggregateLoanInvocation { val target <- definition, } -> target == definition;
                         _ -> false
@@ -648,7 +648,7 @@ export func discover_declaration_demand(
                         (checked_call <- true):void
                     };
                     if (needs_receipt ||
-                        (site < intrinsic (len)(cases) && (case cases[site] of {
+                        (site < cases.size && (case cases[site] of {
                             FreshSumInvocation { val selected <- definition, } -> selected == definition;
                             _ -> false
                         }))) {
@@ -666,14 +666,14 @@ export func discover_declaration_demand(
                 problem <- site;
                 return false
             };
-            if (site < intrinsic (len)(views) &&
+            if (site < views.size &&
                 (case views[site] of { PreparedGenericConstruction -> true; BoundGenericCall -> true; _ -> false }) &&
                 (scope >= used || (scope != root && !local_body(nodes, revision, used, scope, callable)) ||
                  !require_body(demand, scope, count, used, scope != root))) {
                 problem <- site;
                 return false
             };
-            if (site < intrinsic (len)(views)) {
+            if (site < views.size) {
                 case views[site] of {
                     OrdinaryHereCall { val target <- definition, } -> {
                         if (!require_body(demand, target, count, used, true)) { problem <- site; return false };
@@ -684,7 +684,7 @@ export func discover_declaration_demand(
                     _ -> {}
                 }
             };
-            aggregate_operation <- site < intrinsic (len)(cases) &&
+            aggregate_operation <- site < cases.size &&
                 (case cases[site] of {
                     BitsConstruction { val consumer <- transfer, val type <- value_type, } ->
                         type.defining_module == 0:UInt64 && type.kind == sum_type() && consumer > site &&

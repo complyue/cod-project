@@ -86,9 +86,9 @@ func read_flag_write(opcode:UInt8, a:UInt64, b:UInt64, c:UInt64, op:Initializati
 func resolve_edge(labels:const InitializationIndices in L, operations:const InitializationOperations in O,
                   reference:UInt64, from_label:bool, activation:UInt64) -> UInt64 where {const owner L, const owner O} {
     if (reference == no_node()) return no_node();
-    if (from_label && reference >= intrinsic (len)(labels)) return no_node();
+    if (from_label && reference >= labels.size) return no_node();
     val target <- if (from_label) { (labels[reference]) } else { reference };
-    if (target >= intrinsic (len)(operations) || operations[target].activation != activation) return no_node();
+    if (target >= operations.size || operations[target].activation != activation) return no_node();
     return target
 }
 
@@ -100,9 +100,9 @@ export func extract_initialization_flow(
     entries:InitializationIndices in F, reset_seen:InitializationTags in F, demanded:InitializationTags in F) -> bool
     where {const owner C, const owner P, owner F} {
     val used <- plan.used;
-    if (used > intrinsic (len)(code) || used != intrinsic (len)(operations) ||
-        used != intrinsic (len)(entries) || plan.labels != intrinsic (len)(labels) ||
-        intrinsic (len)(reset_seen) != intrinsic (len)(demanded)) return false;
+    if (used > code.size || used != operations.size ||
+        used != entries.size || plan.labels != labels.size ||
+        reset_seen.size != demanded.size) return false;
     val activation <- no_node();
     val constant_slot <- no_node();
     val constant_value <- no_node();
@@ -138,7 +138,7 @@ export func extract_initialization_flow(
                     { (operations[at].first <- at + 1:UInt64):void };
                 read_flag_write(opcode, a, b, c, operations[at]);
                 if (initialization_access(opcode) && c != 0:UInt64) {
-                    if (c >= intrinsic (len)(demanded)) return false;
+                    if (c >= demanded.size) return false;
                     access <- access_kind(opcode);
                     operations[at].access <- access;
                     operations[at].tag <- c;
@@ -177,7 +177,7 @@ export func extract_initialization_flow(
         operations[at].first <- resolved_first;
         (operations[at].second <- resolved_second):void
     };
-    for (tag in 1:UInt64 .. intrinsic (len)(demanded)) {
+    for (tag in 1:UInt64 .. demanded.size) {
         if (demanded[tag] && !reset_seen[tag]) return false
     };
     return true

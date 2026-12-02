@@ -30,10 +30,10 @@ export func exception_schema(type:const ExceptionType in T) -> ExceptionSchema w
 # by canonical builtin identity, including a renamed selection.
 export func selected_exception_parent(names:const NameBindings in B, selected:const SelectedExports in E,
     parent_site:UInt64) -> ExceptionSchema where {const owner B, const owner E} {
-    if (parent_site >= intrinsic (len)(names) || names[parent_site].kind != ordinary_selection())
+    if (parent_site >= names.size || names[parent_site].kind != ordinary_selection())
         return OrdinarySchema;
     val parent <- names[parent_site].declaration;
-    if (parent >= intrinsic (len)(selected) || selected[parent:AstRow].kind != exception_type_export() ||
+    if (parent >= selected.size || selected[parent:AstRow].kind != exception_type_export() ||
         selected[parent:AstRow].origin_module != 0:UInt64) return OrdinarySchema;
     val root <- selected[parent:AstRow].identity;
     if (root == exception_root_identity()) return CheckedExceptionSchema;
@@ -64,12 +64,12 @@ export func resolve_exception_type(nodes:const ExprNodes in N, names:const NameB
                                        defining_module:UInt64,
                                    used:UInt64, revision:UInt64, result:ExceptionType in R) -> bool
     where {const owner N, const owner B, const owner E, owner R} {
-    if (marker >= used || used > intrinsic (len)(names)) return false;
+    if (marker >= used || used > names.size) return false;
     val identity <- names[marker].declaration;
     if (names[marker].kind == record_type())
         return inspect_local_exception(nodes, names, selected, identity, defining_module, used,
             revision, result);
-    if (names[marker].kind != ordinary_selection() || identity >= intrinsic (len)(selected))
+    if (names[marker].kind != ordinary_selection() || identity >= selected.size)
         return false;
     val row <- selected[identity:AstRow].kind;
     val origin <- selected[identity:AstRow].origin_module;

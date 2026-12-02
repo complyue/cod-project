@@ -75,7 +75,7 @@ export func growth_capacity(current:UInt64, required:UInt64) -> UInt64 {
 
 proc reserve_visits(index:ModuleIndex in G, required:UInt64) -> void where {owner G} {
     const ref rows = index.visits;
-    val current <- intrinsic (len)(rows);
+    val current <- rows.size;
     if (required <= current) return;
     ref replacement = make Visits(growth_capacity(current, required), make Vacant) in G;
     for (row in 0:UInt64 .. index.used) { (replacement[row:VisitId] <- rows[row:VisitId]):void };
@@ -91,9 +91,9 @@ export proc lookup_path(handle path:PathOwner in P, strings:const StringTable in
     val id <- no_visit();
     ref span = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
     path_key(path) (key) => {
-        (canonical <- find_string(table, key, 0:UInt64, intrinsic (len)(key))):void;
+        (canonical <- find_string(table, key, 0:UInt64, key.size)):void;
         if (canonical != no_string() && string_span(table, canonical, span)) {
-            if ((canonical:UInt64) < intrinsic (len)(mapping.by_string)) {
+            if ((canonical:UInt64) < mapping.by_string.size) {
                 (id <- mapping.by_string[canonical]):void
             }
         };
@@ -107,7 +107,7 @@ export proc lookup_path(handle path:PathOwner in P, strings:const StringTable in
 
 proc associate_path(key:const SourceBytes in P, entry_allowed:bool, strings:StringTable in G, paths:ModuleIndex in G,
                     id:VisitId, result:KeyLookup in R) -> CompilerStatus where {const owner P, owner G, owner R} {
-    val length <- intrinsic (len)(key);
+    val length <- key.size;
     if (length == 0:UInt64) return ScratchFailed;
     if (!entry_allowed && entry_target(key, 0:UInt64, length)) return Rejected;
     val existing <- result.canonical;
@@ -120,7 +120,7 @@ proc associate_path(key:const SourceBytes in P, entry_allowed:bool, strings:Stri
         (past <- first + length):void
     } else { if (first >= past || past > strings.used) return ScratchFailed };
     ref mapping = paths.by_string;
-    val current <- intrinsic (len)(mapping);
+    val current <- mapping.size;
     if ((index:UInt64) >= current) {
         (mapping = make PathVisits(growth_capacity(current, (index:UInt64) + 1:UInt64), no_visit()) in G):void;
         for (row in 0:UInt64 .. current) { (mapping[row:StringId] <- paths.by_string[row:StringId]):void }
@@ -168,7 +168,7 @@ export func visit_has_membership(visits:const Visits in G, id:VisitId) -> bool w
 
 export func visit_rejection(visits:const Visits in G, id:VisitId, result:VisitFailure in F)
     -> bool where {const owner G, owner F} {
-    if ((id:UInt64) >= intrinsic (len)(visits)) return false;
+    if ((id:UInt64) >= visits.size) return false;
     return case visits[id] of {
         FailedVisit { val failure <-, } -> {
             result.rejection <- failure.rejection;
@@ -181,7 +181,7 @@ export func visit_rejection(visits:const Visits in G, id:VisitId, result:VisitFa
 
 export proc mark_failed_visit(visits:Visits in G, id:VisitId, failure:const VisitFailure in F)
     -> bool where {owner G, const owner F} {
-    if ((id:UInt64) >= intrinsic (len)(visits) || failure.rejection == 0:UInt8) return false;
+    if ((id:UInt64) >= visits.size || failure.rejection == 0:UInt8) return false;
     case visits[id] of {
         Visiting { val first <- key_first, val past <- key_past, val opening <- revision, } -> {
             visits[id] <- make FailedVisit {
@@ -207,7 +207,7 @@ export data CanonicalKeyRange { first:UInt64, past:UInt64, }
 export func earliest_profile_stop(visits:const Visits in G, used:UInt64, key_used:UInt64,
     interface_used:UInt64,
                                  selected:UInt64 in R) -> bool where {const owner G, owner R} {
-    if (used > intrinsic (len)(visits)) return false;
+    if (used > visits.size) return false;
     val order <- no_node();
     selected <- no_node();
     for (id in 0:UInt64 .. used) {
@@ -233,7 +233,7 @@ export func earliest_profile_stop(visits:const Visits in G, used:UInt64, key_use
 
 export func checked_module_key(visits:const Visits in G, used:UInt64, key_used:UInt64, module:UInt64,
                                key:CanonicalKeyRange in K) -> bool where {const owner G, owner K} {
-    if (module == 0:UInt64 || module > used || used > intrinsic (len)(visits)) return false;
+    if (module == 0:UInt64 || module > used || used > visits.size) return false;
     return case visits[(module - 1:UInt64):VisitId] of {
         (Checked { val first <- key_first, val past <- key_past, }) -> {
             if (first >= past || past > key_used) return false;
@@ -247,7 +247,7 @@ export func checked_module_key(visits:const Visits in G, used:UInt64, key_used:U
 
 export func published_module_key(visits:const Visits in G, used:UInt64, key_used:UInt64, module:UInt64,
     key:CanonicalKeyRange in K) -> bool where {const owner G, owner K} {
-    if (module == 0:UInt64 || module > used || used > intrinsic (len)(visits)) return false;
+    if (module == 0:UInt64 || module > used || used > visits.size) return false;
     return case visits[(module - 1:UInt64):VisitId] of {
         StructuralOnly { val first <- key_first, val past <- key_past, } -> {
             if (first >= past || past > key_used) return false;
@@ -275,7 +275,7 @@ func record_selection_ranges(ranges:ModuleSelectionRanges in R, export_used:UInt
 export func checked_module_selections(
     visits:const Visits in G, used:UInt64, module:UInt64, export_used:UInt64, default_used:UInt64,
     ranges:ModuleSelectionRanges in R) -> bool where {const owner G, owner R} {
-    if (module == 0:UInt64 || module > used || used > intrinsic (len)(visits)) return false;
+    if (module == 0:UInt64 || module > used || used > visits.size) return false;
     return case visits[(module - 1:UInt64):VisitId] of {
         (Checked {
             val first_export <- exports_first,
@@ -297,7 +297,7 @@ export func checked_module_selections(
 
 export func contains_checked_interface(visits:const Visits in G, used:UInt64,
     module:UInt64, row:UInt64, published:UInt64) -> bool where {const owner G} {
-    if (module == 0:UInt64 || module > used || used > intrinsic (len)(visits)) return false;
+    if (module == 0:UInt64 || module > used || used > visits.size) return false;
     return case visits[(module - 1:UInt64):VisitId] of {
         Checked { val first <- interfaces_first, val past <- interfaces_past, } ->
             first <= row && row < past && past <= published;
@@ -307,7 +307,7 @@ export func contains_checked_interface(visits:const Visits in G, used:UInt64,
 
 export func contains_checked_object_function(visits:const Visits in G, used:UInt64,
     module:UInt64, definition:UInt64, ordinal:UInt64) -> bool where {const owner G} {
-    if (module == 0:UInt64 || module > used || used > intrinsic (len)(visits)) return false;
+    if (module == 0:UInt64 || module > used || used > visits.size) return false;
     return case visits[(module - 1:UInt64):VisitId] of {
         Checked { val linked <- object, } -> case linked of {
             CompletedVisitObject { val first <- functions_first, val past <- functions_past, } ->
@@ -328,7 +328,7 @@ export proc mark_checked(visits:Visits in G, id:VisitId, ranges:const ModuleSele
     interfaces_first:UInt64, interfaces_past:UInt64, inherited:bool,
     primitive_namespace:bool, object:const VisitObject in O) -> bool
     where {owner G, const owner R, const owner O} {
-    if ((id:UInt64) >= intrinsic (len)(visits) || ranges.exports_first > ranges.exports_past || ranges.exports_past > ranges.private_past ||
+    if ((id:UInt64) >= visits.size || ranges.exports_first > ranges.exports_past || ranges.exports_past > ranges.private_past ||
         ranges.defaults_first > ranges.defaults_past || interfaces_first > interfaces_past) return false;
     case visits[id] of {
         (Visiting { val first <- key_first, val past <- key_past, val opening <- revision, }) -> {
@@ -358,7 +358,7 @@ export proc mark_structural_only(visits:Visits in G, id:VisitId, ranges:const Mo
                                  interfaces_first:UInt64, interfaces_past:UInt64,
                                      stop:const VariadicProfileStop in F)
     -> bool where {owner G, const owner F, const owner R} {
-    if ((id:UInt64) >= intrinsic (len)(visits) || ranges.exports_first > ranges.exports_past || ranges.exports_past > ranges.private_past ||
+    if ((id:UInt64) >= visits.size || ranges.exports_first > ranges.exports_past || ranges.exports_past > ranges.private_past ||
         ranges.defaults_first > ranges.defaults_past ||
         interfaces_first >= interfaces_past ||
         stop.first_byte >= stop.past_byte || stop.first.line == 0:UInt64) return false;

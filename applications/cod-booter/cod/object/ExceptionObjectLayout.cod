@@ -53,8 +53,8 @@ func describe_layout(rows:const ModuleInterfaces in I, header:UInt64, graph_head
     ordinal:UInt64, fields:ExceptionFieldLayouts in F, layout:ExceptionObjectLayout in R) -> bool
     where {const owner I, owner F, owner R} {
     val count <- rows[header:InterfaceRow].entry_count;
-    val retain_fields <- intrinsic (len)(fields) != 0:UInt64;
-    if (retain_fields && intrinsic (len)(fields) != count) return false;
+    val retain_fields <- fields.size != 0:UInt64;
+    if (retain_fields && fields.size != count) return false;
     val category <- exception_category(rows, header, graph_header);
     if (category == no_node() || (ordinal != no_node() && ordinal >= count)) return false;
     # The runtime prefix contains the category, creation site and cause locator.
@@ -123,7 +123,7 @@ export func describe_native_failure(published:const ModuleInterfaces in I, prefi
 export func first_object_exception(nodes:const ExprNodes in N, facts:const OperandFacts in F,
     constructions:const ExceptionConstructionFacts in E, fields:const CaughtFieldUses in E,
     used:UInt64, revision:UInt64) -> UInt64 where {const owner N, const owner F, const owner E} {
-    if (intrinsic (len)(constructions) != 0:UInt64 || intrinsic (len)(fields) != 0:UInt64) return 0:UInt64;
+    if (constructions.size != 0:UInt64 || fields.size != 0:UInt64) return 0:UInt64;
     ref caught = make CatchSites { name <- no_node(); annotation <- no_node(); readonly <- false };
     for (at in 0:UInt64 .. used) {
         if (facts[at].kind == exception_type() && facts[at].identity_module != 0:UInt64 &&
@@ -142,7 +142,7 @@ func prepare_exception_writes(constructions:const ExceptionConstructionFacts in 
         case constructions[field_site] of {
             ExceptionFieldInitializer { val parent <- construction, val field <-, val input <-, val next <-, } -> {
                 if (parent != at || input >= field_site || (next != no_node() && next <= field_site) ||
-                    field >= intrinsic (len)(fields)) return field_site;
+                    field >= fields.size) return field_site;
                 operations[field_site] <- make ObjectExceptionWrite {
                     offset <- fields[field].offset; width <- fields[field].width; input <- input; next <- next;
                     checked_read <- case constructions[input] of { ExceptionInitializerTargetRead -> true; _ -> false }
@@ -199,7 +199,7 @@ export func prepare_object_exceptions(nodes:const ExprNodes in N, facts:const Op
             if (category == no_node()) return at;
             (operations[at] <- make ObjectExceptionCatch { tag <- category }):void
         };
-        if (at < intrinsic (len)(fields)) {
+        if (at < fields.size) {
             case fields[at] of {
                 CaughtField { val binding <-, val receiver <-, val nominal <-, val ordinal <-, val kind <-, } -> {
                     if (receiver >= at || binding >= at || completion[binding].supplied_body != completion[at].supplied_body ||
@@ -214,7 +214,7 @@ export func prepare_object_exceptions(nodes:const ExprNodes in N, facts:const Op
                 _ -> {}
             }
         };
-        if (at < intrinsic (len)(constructions)) {
+        if (at < constructions.size) {
             case constructions[at] of {
                 ConstructedException { val nominal <-, val first <- first_initializer, val name_first <-, val name_past <-, } -> {
                     if (nominal.defining_module == module) {

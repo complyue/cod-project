@@ -79,7 +79,7 @@ func default_public_row(
     val first <- syntax_first(nodes, used, name) +
         if (name_syntax(nodes, used, name) == SymbolicName) { 1:UInt64 } else { 0:UInt64 };
     val past <- syntax_past(nodes, used, name);
-    if (first >= past || past > intrinsic (len)(source)) return no_node();
+    if (first >= past || past > source.size) return no_node();
     for (row in first_row .. past_row) {
         if (exports[row:ExportRow].kind != 0:UInt8 && exports[row:ExportRow].publishing_module == module &&
             selected_spelling_matches(names[row], source, catalog, graph, graph_used,
@@ -97,7 +97,7 @@ func stage_default(
         if (defaults[at].local_row == row && defaults[at].members.first_ordinal == members.first_ordinal &&
             defaults[at].members.past_ordinal == members.past_ordinal) return true
     };
-    if (next >= intrinsic (len)(defaults)) return false;
+    if (next >= defaults.size) return false;
     defaults[next].local_row <- row:ExportRow;
     defaults[next].nature <- nature;
     defaults[next].members.first_ordinal <- members.first_ordinal;
@@ -197,10 +197,10 @@ export func stage_module_defaults(
     defaults:StagedDefaultExports in D, count:UInt64 in C, problem:UInt64 in C)
     -> DefaultPublicationStatus
     where {const owner S, const owner N, const owner E, const owner B, const owner G, owner D, owner C} {
-    if (used > intrinsic (len)(nodes) || first_row > past_row ||
-        past_row > intrinsic (len)(exports) || past_row > intrinsic (len)(names) ||
-        graph_used > intrinsic (len)(graph) || count > intrinsic (len)(defaults) ||
-        local_count > intrinsic (len)(local_interfaces) || published_count > intrinsic (len)(published))
+    if (used > nodes.size || first_row > past_row ||
+        past_row > exports.size || past_row > names.size ||
+        graph_used > graph.size || count > defaults.size ||
+        local_count > local_interfaces.size || published_count > published.size)
         return InvalidDefaultTree:DefaultPublicationStatus;
     ref marks = make DefaultMarkOrder(used, no_node());
     ref mark = make DefaultMarkSites {
@@ -254,7 +254,7 @@ export func stage_module_defaults(
                     if (exports[row:ExportRow].origin_module == module) {
                         head <- (find_interface(local_interfaces, local_count, module, exports[row:ExportRow].identity)):UInt64;
                         nested <- stage_enum_defaults(source, nodes, used, revision, mark.members, source,
-                            intrinsic (len)(source), local_interfaces, local_count, head, row, defaults, count, next, problem)
+                            source.size, local_interfaces, local_count, head, row, defaults, count, next, problem)
                     } else {
                         head <- (find_interface(published, published_count, exports[row:ExportRow].origin_module, exports[row:ExportRow].identity)):UInt64;
                         nested <- stage_enum_defaults(source, nodes, used, revision, mark.members, graph,
@@ -307,9 +307,9 @@ export func copy_module_defaults(
     defaults:DefaultExportRefs in G, first:UInt64, past:UInt64)
     -> bool where {const owner F, owner G} {
     if (module == 0:UInt64 || export_first > export_past || export_past == no_node() ||
-        export_past - export_first > intrinsic (len)(staged_exports) ||
-        first > past || past > intrinsic (len)(defaults) || past - first != count ||
-        count > intrinsic (len)(staged)) return false;
+        export_past - export_first > staged_exports.size ||
+        first > past || past > defaults.size || past - first != count ||
+        count > staged.size) return false;
     val row <- (no_node()):ExportRow;
     for (offset in 0:UInt64 .. count) {
         row <- staged[offset].local_row;

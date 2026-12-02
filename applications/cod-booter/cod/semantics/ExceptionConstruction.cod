@@ -53,7 +53,7 @@ func prepare_initializers(source:const SourceBytes in S, nodes:const ExprNodes i
     ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node();
         operator_at <- 0:UInt64; };
     val field <- no_node();
-    val field_count <- intrinsic (len)(fields);
+    val field_count <- fields.size;
     ref initialized = make FieldReadiness(field_count, false);
     val ready <- 0:UInt64;
     val abrupt <- false;
@@ -128,9 +128,9 @@ export proc check_exception_construction(source:const SourceBytes in S, nodes:co
         no_node(); };
     ref type = make ExceptionType { defining_module <- 0:UInt64; declaration <- no_node(); checked <-
         false; };
-    if (used > intrinsic (len)(work) || used > intrinsic (len)(arguments) ||
-        used > intrinsic (len)(plans) ||
-        spelling_used > intrinsic (len)(spellings) ||
+    if (used > work.size || used > arguments.size ||
+        used > plans.size ||
+        spelling_used > spellings.size ||
         !inspect_named_throw(nodes, revision, used, site, syntax) || syntax.cause != no_node() ||
         !resolve_exception_type(nodes, names, selected, syntax.requested, module, used, revision,
             type) ||

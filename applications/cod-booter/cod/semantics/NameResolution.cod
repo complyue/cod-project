@@ -5,8 +5,8 @@ using "./../SourceStorage.cod" SourceBytes;
 using "./../SourceAccess.cod" { len, same_bytes };
 using "./../syntax/Lexer.cod" { operator_past, bottom_spelling };
 using "ASCII" ASCII {
-    UPPER_C, UPPER_F, UPPER_I, UPPER_S, UPPER_U, LOWER_A, LOWER_B, LOWER_D, LOWER_G, LOWER_I,
-    LOWER_L, LOWER_N, LOWER_O, LOWER_R, LOWER_T, LOWER_V, DIGIT_2, DIGIT_3, DIGIT_4, DIGIT_6, DIGIT_8
+    UPPER_C, UPPER_F, UPPER_I, UPPER_S, UPPER_U, LOWER_A, LOWER_B, LOWER_D, LOWER_E, LOWER_G, LOWER_I,
+    LOWER_L, LOWER_N, LOWER_O, LOWER_R, LOWER_S, LOWER_T, LOWER_V, LOWER_Z, DIGIT_2, DIGIT_3, DIGIT_4, DIGIT_6, DIGIT_8
 };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ExprPayload {
@@ -14,7 +14,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     SymbolReference, SymbolicInvocation, HereInvocation, HereSupply, NamedArgument, ContinueValue, ContinueVoid, BreakValue, BreakVoid, RangeLoop,
     Parenthesized, Transfer, Rebind, InitializerTransfer, InitializerRebind, NamedConstruction,
     BooleanLiteral, EnumInteger, Negation, Conjunction, Disjunction, ArithmeticExpression, ComparisonExpression, Concatenation,
-    IndexSelection, FieldSelection, ArrayLength, DiscardedExpression, Conditional, ReturningCondition, TextLiteral,
+    IndexSelection, FieldSelection, DiscardedExpression, Conditional, ReturningCondition, TextLiteral,
     RaisePending, RaiseValue, NamedThrow, NullLiteral, CaseFallthrough, CaseFailure, CaseExpression,
         CaseArm,
     LocalBinding, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction, BorrowHandleConstruction,
@@ -321,6 +321,9 @@ export func builtin_bottom() -> UInt8 { return 51:UInt8 }
 export func return_pattern_binding() -> UInt8 { return 52:UInt8 }
 export func inferred_return_guard() -> UInt8 { return 53:UInt8 }
 export func return_owner_pattern() -> UInt8 { return 54:UInt8 }
+# The selector spelling is settled here. The operand check still selects the
+# operation from the actual receiver type.
+export func size_member_spelling() -> UInt8 { return 55:UInt8 }
 export func brand_type(kind:UInt8) -> bool {
     return kind == numeric_brand_type() || kind == opaque_brand_type()
 }
@@ -506,8 +509,8 @@ export func apply_module_name_uses(selections:const CheckedSelections in F, sele
     where {const owner F, const owner T, const owner W, owner B, owner E, const owner I, owner R} {
     report.node <- no_node();
     report.diagnostic <- invalid_module_tree();
-    if (selected_used > intrinsic (len)(selections) || tree.used > intrinsic (len)(work) ||
-        tree.used > intrinsic (len)(bindings) || tree.used > intrinsic (len)(selected)) return false;
+    if (selected_used > selections.size || tree.used > work.size ||
+        tree.used > bindings.size || tree.used > selected.size) return false;
     for (at in 0:UInt64 .. tree.used) {
         if (bindings[at].module_use != (LexicalName:ModuleNameUse)) {
             report.node <- at;
@@ -553,8 +556,8 @@ export func project_module_selection_candidates(
     selected_used:UInt64, tree:const ParseResult in T, work:NameWork in W)
     -> UInt64 where {const owner S, const owner N, const owner B, const owner G, const owner F,
                    const owner T, owner W} {
-    if (tree.used > syntax_len(nodes) || tree.used > intrinsic (len)(work) ||
-        selected_used > intrinsic (len)(selections) || graph_used > intrinsic (len)(graph))
+    if (tree.used > syntax_len(nodes) || tree.used > work.size ||
+        selected_used > selections.size || graph_used > graph.size)
         return tree.root;
     val first <- 0:UInt64;
     val past <- 0:UInt64;
@@ -569,7 +572,7 @@ export func project_module_selection_candidates(
             integer_type_first(nodes, at) != no_node()) {
             first <- spelling_start(nodes, at);
             past <- spelling_end(source, nodes, at);
-            if (first >= past || past > intrinsic (len)(source)) return at;
+            if (first >= past || past > source.size) return at;
             candidate <- find_selected_name(selections, selected_used, tree.revision,
                 source, catalog, graph, graph_used, first, past);
             if (candidate != no_node()) {
@@ -591,6 +594,15 @@ export func project_module_selection_candidates(
         }
     };
     return no_node()
+}
+
+func is_size_member(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    used:UInt64, name:UInt64) -> bool where {const owner S, const owner N} {
+    val first <- syntax_first(nodes, used, name);
+    val past <- syntax_past(nodes, used, name);
+    return first <= past && past <= len(source) && past - first == 4:UInt64 &&
+        source[first] == LOWER_S && source[first + 1:UInt64] == LOWER_I &&
+        source[first + 2:UInt64] == LOWER_Z && source[first + 3:UInt64] == LOWER_E
 }
 
 func same_name(source:const SourceBytes in S, nodes:const ExprNodes in N, left:UInt64, right:UInt64) -> bool
@@ -2798,6 +2810,9 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                         reject_name(state, at, invalid_module_tree());
                         return;
                     };
+                    if (is_size_member(source, nodes, at, field.index)) {
+                        (bindings[field.index].kind <- size_member_spelling()):void
+                    };
                     if (name_syntax(nodes, at, target.index) == OrdinaryName) {
                         bindings[target.index].scope <- state.scope_node;
                         bindings[target.index].finalizer <- state.finalizer;
@@ -2806,10 +2821,6 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     } else {
                         resolve_expression(source, nodes, bindings, work, state, target.index)
                     };
-                    return;
-                };
-                (ArrayLength { val target <- target, }) -> {
-                    resolve_child_expression(source, nodes, bindings, work, state, at, target);
                     return;
                 };
                 (DiscardedExpression { val operand <- operand, }) -> {
@@ -3238,7 +3249,7 @@ func complete_synonym(start:UInt64, edges:const TypeSynonymEdges in E, completed
     val at <- start;
     val kind <- 0:UInt8;
     val declaration <- no_node();
-    for (index in 0:UInt64 .. intrinsic (len)(path)) {
+    for (index in 0:UInt64 .. path.size) {
         completed[at].visiting <- true;
         path[index] <- at;
         kind <- edges[at].kind;
@@ -3504,7 +3515,7 @@ func published_family_membership(interfaces:const ModuleInterfaces in I, publish
 func selected_family_membership(selected:const SelectedExports in E, site:UInt64,
     interfaces:const ModuleInterfaces in I, published:UInt64) -> FamilyMembership
     where {const owner E, const owner I} {
-    if (site >= intrinsic (len)(selected)) return (UnprovedMembership:FamilyMembership);
+    if (site >= selected.size) return (UnprovedMembership:FamilyMembership);
     return published_family_membership(interfaces, published, selected[site:AstRow].kind, selected[site:AstRow].shape,
         selected[site:AstRow].origin_module, selected[site:AstRow].identity)
 }
@@ -3512,7 +3523,7 @@ func selected_family_membership(selected:const SelectedExports in E, site:UInt64
 func checked_selection_membership(selections:const CheckedSelections in C, used:UInt64, at:UInt64,
     revision:UInt64, interfaces:const ModuleInterfaces in I, published:UInt64) -> FamilyMembership
     where {const owner C, const owner I} {
-    if (at >= used || used > intrinsic (len)(selections)) return (UnprovedMembership:FamilyMembership);
+    if (at >= used || used > selections.size) return (UnprovedMembership:FamilyMembership);
     return case selections[at] of {
         SelectedResource {
             val origin <- revision, val kind <- export_kind, val shape <- shape,
@@ -4799,12 +4810,12 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
     report.enclosing_defer <- no_node();
     report.has_closed_application <- false;
     report.diagnostic <- invalid_module_tree();
-    if (selected_used > intrinsic (len)(selections) || tree.diagnostic != 0:UInt8 || tree.used == 0:UInt64 || tree.used > syntax_len(nodes) ||
+    if (selected_used > selections.size || tree.diagnostic != 0:UInt8 || tree.used == 0:UInt64 || tree.used > syntax_len(nodes) ||
         tree.root != tree.used - 1:UInt64) return false;
     ref first = make UInt64 { no_node() };
     if (!first_module_item(nodes, tree.revision, tree.used, tree.root, first)) return false;
-    if (intrinsic (len)(bindings) < tree.used || intrinsic (len)(work) < tree.used ||
-        intrinsic (len)(selected) < tree.used) {
+    if (bindings.size < tree.used || work.size < tree.used ||
+        selected.size < tree.used) {
         report.diagnostic <- name_storage_exhausted();
         return false;
     } else {};

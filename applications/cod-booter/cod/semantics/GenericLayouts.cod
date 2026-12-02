@@ -75,7 +75,7 @@ func append_field(members:ConcreteMembers in M, layouts:Layouts in W, product:UI
     declaration:UInt64, target:const TypeKey in T, mode:FormalMode, readonly:bool, fixed:bool, words:UInt64)
     -> bool where {owner M, owner W, owner R, const owner T} {
     val row <- layouts.field_count;
-    if (row >= intrinsic (len)(members.fields)) {
+    if (row >= members.fields.size) {
         (layouts.exhausted <- true):void;
         return false
     };
@@ -181,7 +181,7 @@ func complete_application(local:const ModuleInterfaces in L, imported:const Modu
         }
     };
     val product <- layouts.product_count;
-    if (product >= intrinsic (len)(members.products)) {
+    if (product >= members.products.size) {
         (layouts.exhausted <- true):void;
         return no_node()
     };
@@ -232,7 +232,7 @@ func read_type(rows:const ModuleInterfaces in I, local:const ModuleInterfaces in
         };
         RecipeApplication { val defining_module <-, val declaration <-, val arguments <-, } -> {
             first <- layouts.argument_count;
-            if (arguments == 0:UInt64 || arguments > intrinsic (len)(members.arguments) - first) {
+            if (arguments == 0:UInt64 || arguments > members.arguments.size - first) {
                 (layouts.exhausted <- arguments != 0:UInt64):void;
                 return false
             };
@@ -331,7 +331,7 @@ func apply_constructor_requests(local:const ModuleInterfaces in L, local_count:U
     val product <- no_node();
     val site <- no_node();
     val code <- 0:UInt8;
-    for (at in 0:UInt64 .. intrinsic (len)(requests)) {
+    for (at in 0:UInt64 .. requests.size) {
         product <- selected[at];
         if (product != no_node()) {
             site <- requests[at].site;
@@ -368,11 +368,11 @@ export func complete_generic_constructions(local:const ModuleInterfaces in L, lo
     requests:const GenericConstructionRequests in Q, members:ConcreteMembers in M, object_layout:bool, views:SuppliedViews in V,
     report:NativeDeclarationResult in R) -> bool
     where {const owner L, const owner G, const owner Q, owner M, owner V, owner R} {
-    if (local_count >= term_past || term_past > intrinsic (len)(local) ||
-        imported_count > intrinsic (len)(imported) || term_past > no_node() - imported_count) return false;
+    if (local_count >= term_past || term_past > local.size ||
+        imported_count > imported.size || term_past > no_node() - imported_count) return false;
     val capacity <- term_past + imported_count;
-    if (intrinsic (len)(members.products) < capacity || intrinsic (len)(members.arguments) < capacity ||
-        intrinsic (len)(members.fields) < capacity) return false;
+    if (members.products.size < capacity || members.arguments.size < capacity ||
+        members.fields.size < capacity) return false;
     ref layouts = make Layouts {
         product_count <- 0:UInt64; argument_count <- 0:UInt64; field_count <- 0:UInt64; exhausted <- false
     };
@@ -381,8 +381,8 @@ export func complete_generic_constructions(local:const ModuleInterfaces in L, lo
     };
     ref cursor = make TypeCursor { next <- no_node(); past <- no_node(); parameters <- no_node(); substitution <- no_node() };
     ref result = make TypeKey { category <- (UnknownType:TypeCategory); type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
-    ref selected = make RequestMembers(intrinsic (len)(requests), no_node());
-    for (at in 0:UInt64 .. intrinsic (len)(requests)) {
+    ref selected = make RequestMembers(requests.size, no_node());
+    for (at in 0:UInt64 .. requests.size) {
         if (requests[at].first != no_node()) {
             cursor.next <- requests[at].first;
             cursor.past <- requests[at].past;

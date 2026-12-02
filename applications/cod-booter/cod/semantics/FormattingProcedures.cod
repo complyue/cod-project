@@ -279,7 +279,7 @@ func collect_format_bodies(nodes:const ExprNodes in N, names:const NameBindings 
     module:UInt64, used:UInt64, revision:UInt64) -> void
     where {const owner N, const owner B, const owner V, const owner F, const owner X, const owner D,
         owner C, owner P} {
-    val executable <- intrinsic (len)(demand) == 0:UInt64;
+    val executable <- demand.size == 0:UInt64;
     val selected_writer <- no_node();
     for (method in 0:UInt64 .. used) {
         case views[method] of {
@@ -484,7 +484,7 @@ export func finish_formatting_procedures(nodes:const ExprNodes in N, names:const
         symbol_module <- no_node(); symbol_identity <- no_node(); receiver_module <- no_node(); receiver_identity <- no_node();
         out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false
     };
-    if (intrinsic (len)(demand) != 0:UInt64) {
+    if (demand.size != 0:UInt64) {
         for (method in 0:UInt64 .. used) {
             if (bodies[method].available && prepared_formatting_method(views, method)) {
                 reset_format_outcome(outcome);

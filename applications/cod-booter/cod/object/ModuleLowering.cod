@@ -23,7 +23,7 @@ using "./../semantics/GenericBodyChecking.cod" {
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
 using "./../syntax/ParserStorage.cod" ExprPayload {
-    IntegerLiteral, TypedIntegerLiteral, NameReference, ArrayLength, Call, EmptyCall, ReturnValue, ReturnVoid, RangeLoop, Parenthesized, BooleanLiteral,
+    IntegerLiteral, TypedIntegerLiteral, NameReference, Call, EmptyCall, ReturnValue, ReturnVoid, RangeLoop, Parenthesized, BooleanLiteral,
     ModuleSelection, BulkModuleSelection, DefaultPublicSet, CallableDefinition, CEntryDefinition, CProviderDeclaration,
     HandleType, EnumDefinition, TypeSynonym,
     OwningHandleBinding, BorrowedHandleBinding,
@@ -326,7 +326,7 @@ func command(code:NativeCommands in C, plan:NativePlan in P, opcode:UInt8,
              a:UInt64, b:UInt64, c:UInt64, d:UInt64) -> void where {owner C, owner P} {
     if (plan.diagnostic != 0:UInt8) return;
     val at <- plan.used;
-    if (at == intrinsic (len)(code)) {
+    if (at == code.size) {
         plan.diagnostic <- native_command_capacity();
         return;
     } else {};
@@ -360,7 +360,7 @@ func storage_operation(code:NativeCommands in C, plan:NativePlan in P, opcode:UI
 func initialize_guarded_locals(names:const NameBindings in B, code:NativeCommands in C, plan:NativePlan in P,
                                 scope:UInt64) -> void where {const owner B, owner C, owner P} {
     val declaration <- names[scope].guarded_local_link;
-    for (unused in 0:UInt64 .. intrinsic (len)(names)) {
+    for (unused in 0:UInt64 .. names.size) {
         if (declaration == no_node()) return;
         storage_operation(code, plan, unbind_local(), 0:UInt64, 0:UInt64, declaration, declaration);
         declaration <- names[declaration].guarded_local_link;
@@ -547,11 +547,11 @@ func observe_finalizer_return(code:NativeCommands in C, plan:NativePlan in P, st
 }
 
 func lends_return_view(state:const LoweringState in R) -> bool where {const owner R} {
-    return state.active_scope < intrinsic (len)(state.here) && state.here[state.active_scope].lends_return_view
+    return state.active_scope < state.here.size && state.here[state.active_scope].lends_return_view
 }
 
 func reads_supplier_return(state:const LoweringState in R) -> bool where {const owner R} {
-    return state.supplier_return != no_node() && state.active_function < intrinsic (len)(state.here) &&
+    return state.supplier_return != no_node() && state.active_function < state.here.size &&
         state.here[state.active_function].reads_supplier_return
 }
 
@@ -742,7 +742,7 @@ func lower_dispatch(nodes:const ExprNodes in N, links:const NameWork in L,
             return;
         } else {};
         if (facts[caught.binding].identity_module != 0:UInt64) {
-            if (caught.binding >= intrinsic (len)(state.exceptions)) {
+            if (caught.binding >= state.exceptions.size) {
                 plan.diagnostic <- native_unsupported();
                 return
             };
@@ -855,7 +855,7 @@ func prepare_owner_address(nodes:const ExprNodes in N, facts:const OperandFacts 
 
 func incoming_storage_view(facts:const OperandFacts in F, owner_site:UInt64)
     -> UInt64 where {const owner F} {
-    if (owner_site >= intrinsic (len)(facts) || facts[owner_site].passes_owner == 0:UInt8 ||
+    if (owner_site >= facts.size || facts[owner_site].passes_owner == 0:UInt8 ||
         facts[owner_site].owner_chain == no_node() || facts[owner_site].owner_requirement == LexicalAllocator)
         return no_node();
     return slot(facts[owner_site].owner_chain)
@@ -948,7 +948,7 @@ func register_fixed_action(code:NativeCommands in C, plan:NativePlan in P, state
 
 func deferred_argument_words(state:const LoweringState in R, argument:UInt64) -> UInt64
     where {const owner R} {
-    if (argument >= intrinsic (len)(state.aggregates)) return 1:UInt64;
+    if (argument >= state.aggregates.size) return 1:UInt64;
     return case state.aggregates[argument] of {
         SnapshotProductArgument { val words <-, } -> words;
         _ -> 1:UInt64
@@ -990,7 +990,7 @@ func register_repeated_action(links:const NameWork in L, code:NativeCommands in 
             return
         };
         destination <- descriptor_word(code, plan, record, offset);
-        layout <- if (argument < intrinsic (len)(state.aggregates)) {
+        layout <- if (argument < state.aggregates.size) {
             case state.aggregates[argument] of {
                 SnapshotProductArgument { val recipe <- layout, } -> recipe;
                 _ -> no_node()
@@ -1013,7 +1013,7 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, argument:UInt64, actual:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
            owner C, owner P, owner R} {
-    if (argument < intrinsic (len)(state.aggregates)) {
+    if (argument < state.aggregates.size) {
         case state.aggregates[argument] of {
             SnapshotProductArgument { val words <-, val layout <-, } -> {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
@@ -1247,7 +1247,7 @@ func emit_here_entry(links:const NameWork in L, code:NativeCommands in C, plan:N
 }
 
 func planned_here_call(state:const LoweringState in R, at:UInt64) -> UInt64 where {const owner R} {
-    if (at >= intrinsic (len)(state.here)) return no_node();
+    if (at >= state.here.size) return no_node();
     return case state.here[at].operation of {
         HereLaunch -> at;
         HereEnter -> at;
@@ -1295,7 +1295,7 @@ func emit_here_call(links:const NameWork in L, facts:const OperandFacts in F, co
 }
 
 func sum_call_words(state:const LoweringState in R, call:UInt64) -> UInt64 where {const owner R} {
-    if (call >= intrinsic (len)(state.aggregates)) return 0:UInt64;
+    if (call >= state.aggregates.size) return 0:UInt64;
     return case state.aggregates[call] of {
         ReceiveSumCall { val words <-, } -> words;
         _ -> 0:UInt64
@@ -1303,7 +1303,7 @@ func sum_call_words(state:const LoweringState in R, call:UInt64) -> UInt64 where
 }
 
 func sum_result_layout(state:const LoweringState in R, definition:UInt64) -> UInt64 where {const owner R} {
-    if (definition >= intrinsic (len)(state.aggregates)) return no_node();
+    if (definition >= state.aggregates.size) return no_node();
     return case state.aggregates[definition] of {
         DeliverSumResult { val layout <-, } -> layout;
         _ -> no_node()
@@ -1311,7 +1311,7 @@ func sum_result_layout(state:const LoweringState in R, definition:UInt64) -> UIn
 }
 
 func planned_lexical_procedure(state:const LoweringState in R, definition:UInt64) -> bool where {const owner R} {
-    return definition < intrinsic (len)(state.scoped) &&
+    return definition < state.scoped.size &&
         (case state.scoped[definition].operation of { LexicalProcedure -> true; _ -> false })
 }
 
@@ -1518,7 +1518,7 @@ func lower_native_provider_call(nodes:const ExprNodes in N, names:const NameBind
 # An owning binding registers an action. Its pair is stored at the acquisition,
 # while the binding's slot is reserved for the already existing cleanup flag.
 func native_handle_word(state:const LoweringState in R, declaration:UInt64) -> UInt64 where {const owner R} {
-    if (declaration < intrinsic (len)(state.adapters)) {
+    if (declaration < state.adapters.size) {
         case state.adapters[declaration] of {
             NativeHandleRelease { val acquisition <-, } -> { return slot(acquisition) };
             _ -> {}
@@ -1608,7 +1608,7 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
                 plan:NativePlan in P, state:LoweringState in R, at:UInt64, arguments:UInt64, first:UInt64, symbolic:bool) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
     val descriptor <- no_node();
-    if (!symbolic && at < intrinsic (len)(state.adapters)) {
+    if (!symbolic && at < state.adapters.size) {
         case state.adapters[at] of {
             NativeAdapterCall -> {
                 lower_native_provider_call(nodes, names, links, interfaces, facts, sites, code, plan, state, at, first);
@@ -1732,7 +1732,7 @@ func lower_transfer_call(nodes:const ExprNodes in N, names:const NameBindings in
 }
 
 func prepared_scoped_capture(state:const LoweringState in R, use:UInt64) -> bool where {const owner R} {
-    return use < intrinsic (len)(state.scoped) &&
+    return use < state.scoped.size &&
         (case state.scoped[use].operation of { GuardedScopedCaptureUse -> true; _ -> false })
 }
 
@@ -1759,7 +1759,7 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
                       plan:NativePlan in P, state:LoweringState in R, at:UInt64,
                       place:UInt64, input:UInt64, rebind:bool) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
-    if (rebind && place < intrinsic (len)(state.aggregates)) {
+    if (rebind && place < state.aggregates.size) {
         case state.aggregates[place] of {
             ProjectStoredReference { val receiver <-, val owner_site <-, val offset <-, val extent <-, } -> {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
@@ -2086,7 +2086,7 @@ func lower_conditional(nodes:const ExprNodes in N, names:const NameBindings in B
 
 func receive_case_bits(state:LoweringState in R, code:NativeCommands in C, plan:NativePlan in P,
     subject:UInt64, pattern:UInt64) -> void where {owner R, owner C, owner P} {
-    val used <- intrinsic (len)(state.aggregates);
+    val used <- state.aggregates.size;
     if (pattern >= used) return;
     val first <- case state.aggregates[pattern] of {
         ReceiveBitsFields { val first <-, } -> first;
@@ -2827,7 +2827,7 @@ func copy_c_record(code:NativeCommands in C, plan:NativePlan in P, state:const L
 }
 
 func region_controller(state:const LoweringState in R, owner_site:UInt64) -> UInt64 where {const owner R} {
-    if (owner_site >= intrinsic (len)(state.aggregates)) return no_node();
+    if (owner_site >= state.aggregates.size) return no_node();
     return case state.aggregates[owner_site] of {
         BindRegion { val input <-, } -> slot(input);
         AcquireRegion -> slot(owner_site);
@@ -3517,7 +3517,7 @@ func lower_return(nodes:const ExprNodes in N, names:const NameBindings in B, lin
     if (carries_value) {
         val layout <- no_node();
         val words <- 0:UInt64;
-        if (at < intrinsic (len)(state.aggregates)) {
+        if (at < state.aggregates.size) {
             case state.aggregates[at] of {
                 SnapshotSumReturn { val copy <- layout, val size <- words, } -> {
                     layout <- copy;
@@ -3887,7 +3887,7 @@ func establish_reference(nodes:const ExprNodes in N, facts:const OperandFacts in
 
 func open_reference_scope(code:NativeCommands in C, plan:NativePlan in P,
     state:const LoweringState in R, scope:UInt64) -> void where {owner C, owner P, const owner R} {
-    if (scope >= intrinsic (len)(state.references)) return;
+    if (scope >= state.references.size) return;
     val group <- state.references[scope].first_group;
     for (unused in 0:UInt64 .. state.syntax_used) {
         if (group == no_node()) return;
@@ -3898,7 +3898,7 @@ func open_reference_scope(code:NativeCommands in C, plan:NativePlan in P,
 
 func restore_references(code:NativeCommands in C, plan:NativePlan in P,
     state:LoweringState in R, scope:UInt64) -> void where {owner C, owner P, owner R} {
-    if (scope >= intrinsic (len)(state.references)) return;
+    if (scope >= state.references.size) return;
     val group <- state.references[scope].first_group;
     val restore <- no_node();
     val done <- no_node();
@@ -3952,7 +3952,7 @@ func establish_scoped_handler(code:NativeCommands in C, plan:NativePlan in P,
 func open_effect_scope(code:NativeCommands in C, plan:NativePlan in P,
     state:const LoweringState in R, scope:UInt64) -> void where {owner C, owner P, const owner R} {
     open_reference_scope(code, plan, state, scope);
-    if (scope >= intrinsic (len)(state.scoped)) return;
+    if (scope >= state.scoped.size) return;
     val handler <- state.scoped[scope].first_restore;
     for (unused in 0:UInt64 .. state.syntax_used) {
         if (handler == no_node()) return;
@@ -3967,7 +3967,7 @@ func open_effect_scope(code:NativeCommands in C, plan:NativePlan in P,
 func restore_effects(code:NativeCommands in C, plan:NativePlan in P,
     state:LoweringState in R, scope:UInt64) -> void where {owner C, owner P, owner R} {
     restore_references(code, plan, state, scope);
-    if (scope >= intrinsic (len)(state.scoped)) return;
+    if (scope >= state.scoped.size) return;
     val handler <- state.scoped[scope].first_restore;
     val restore <- no_node();
     val done <- no_node();
@@ -4027,7 +4027,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (at >= state.syntax_used) { plan.diagnostic <- invalid_native_module(); return; };
     plan.node <- at;
     val cell <- no_node();
-    if (at < intrinsic (len)(state.scoped)) {
+    if (at < state.scoped.size) {
         case state.scoped[at].operation of {
             ScopedHandler { val symbol_site <-, val installed <-, } -> {
                 establish_scoped_handler(code, plan, state, at, symbol_site, installed);
@@ -4041,7 +4041,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             _ -> {}
         }
     };
-    if (at < intrinsic (len)(state.references)) {
+    if (at < state.references.size) {
         case state.references[at].operation of {
             ReadHandleSymbol -> {
                 emit(code, plan, load_target(), slot(at), reference_cell(code, plan, state, at));
@@ -4075,7 +4075,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             _ -> {}
         }
     };
-    if (at < intrinsic (len)(state.adapters)) {
+    if (at < state.adapters.size) {
         case state.adapters[at] of {
             NativeAdapterAcquisition { val header <-, val first <-, val arity <-, val parent <-,
                 val tag <-, val size <-, val alignment <-, } -> {
@@ -4086,7 +4086,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             _ -> {}
         }
     };
-    if (at < intrinsic (len)(state.exceptions)) {
+    if (at < state.exceptions.size) {
         case state.exceptions[at] of {
             ObjectExceptionRaise { val size <-, val alignment <-, val tag <-, val first <-,
                                    val name_first <-, val name_past <-, } -> {
@@ -4104,7 +4104,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             _ -> {}
         }
     };
-    if (at < intrinsic (len)(state.aggregates)) {
+    if (at < state.aggregates.size) {
         case state.aggregates[at] of {
             ConstructNullFields { val count <-, } -> {
                 lower_null_fields(code, plan, slot(at), count);
@@ -4174,7 +4174,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
         val outline <- no_node();
         case state.here[at].operation of {
             HereWrappedLaunch { val call <- call, } -> {
-                if (call < intrinsic (len)(state.adapters)) {
+                if (call < state.adapters.size) {
                     case state.adapters[call] of {
                         NativeHereAdapterCall { val header <-, val supplier <-, val shape <-, } -> {
                             lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, supplier);
@@ -4217,13 +4217,6 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 (NameReference) -> {
                     lower_bound_name(nodes, names, links, interfaces, facts, sites, code, plan, state, at);
                     return;
-                };
-                ArrayLength { val target <-, } -> {
-                    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, target.index);
-                    if (state.live && plan.diagnostic == 0:UInt8) {
-                        emit(code, plan, load_target(), slot(at), slot(target.index))
-                    };
-                    return
                 };
                 (ModuleSelection) -> { return; };
                 DefaultPublicSet -> { return; };
@@ -4475,6 +4468,14 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     ref selection = make FieldSelectionSites { receiver <- no_node(); field <- no_node(); };
     if (inspect_field_selection(nodes, state.syntax_revision, state.syntax_used, at, selection)) {
+        val receiver <- selection.receiver;
+        if (facts[receiver].kind == source_array_loan() || facts[receiver].kind == never_result()) {
+            lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
+            if (state.live && plan.diagnostic == 0:UInt8) {
+                emit(code, plan, load_target(), slot(at), slot(receiver))
+            };
+            return
+        };
         lower_place_address(nodes, names, links, interfaces, facts, sites, code, plan, state, at);
         if (state.live && immutable_text_kind(facts[at].kind) && facts[at].discarded_result == 0:UInt8) {
             emit(code, plan, load_target(), slot(at), slot(at));
@@ -5046,11 +5047,11 @@ func finish_deferred_invocation(code:NativeCommands in C, plan:NativePlan in P, 
 
 func drain_native_handle(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     action:UInt64, next:UInt64) -> bool where {owner C, owner P, owner R} {
-    if (action >= intrinsic (len)(state.adapters)) return false;
+    if (action >= state.adapters.size) return false;
     val resource <- no_node();
     case state.adapters[action] of {
         NativeHandleRelease { val header <-, val acquisition <-, } -> {
-            if (action < intrinsic (len)(state.references) && (case state.references[action].operation of {
+            if (action < state.references.size && (case state.references[action].operation of {
                 InstallHandleSymbol -> true;
                 _ -> false
             })) {
@@ -5077,7 +5078,7 @@ func restore_deferred_arguments(links:const NameWork in L, code:NativeCommands i
         if (argument == no_node()) return;
         width <- deferred_argument_words(state, argument);
         command(code, plan, offset_address(), slot(argument), record, offset, 0:UInt64);
-        if (!(argument < intrinsic (len)(state.aggregates) && (case state.aggregates[argument] of {
+        if (!(argument < state.aggregates.size && (case state.aggregates[argument] of {
             SnapshotProductArgument -> true;
             _ -> false
         }))) {
@@ -5466,7 +5467,7 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
     ref first = make UInt64 { no_node() };
     val is_handler <- false;
     val result_kind <- facts[scope].kind;
-    if (scope < intrinsic (len)(state.scoped)) {
+    if (scope < state.scoped.size) {
         case state.scoped[scope].operation of {
             ScopedHandler { val body <-, val parameter <- first_parameter, val result <-, } -> {
                 callable.body <- body;
@@ -5695,7 +5696,7 @@ func module_command_supported(names:const NameBindings in B, sites:const Complet
     where {const owner B, const owner S, const owner E} {
     if (sites[at].event == skipped_operand() || names[at].scope == no_node() ||
         names[at].kind != exception_binding() || sites[at].forwarded_operand != 0:UInt8) return true;
-    return at < intrinsic (len)(exceptions) && (case exceptions[at] of {
+    return at < exceptions.size && (case exceptions[at] of {
         ObjectExceptionReceiver -> true;
         _ -> false
     });
@@ -5823,8 +5824,8 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
     ref first = make UInt64 { no_node() };
     if (tree.diagnostic != 0:UInt8 || tree.used == 0:UInt64 || tree.used > syntax_len(nodes) || tree.root != tree.used - 1:UInt64 ||
         !first_module_item(nodes, tree.revision, tree.used, tree.root, first)) return false;
-    if (intrinsic (len)(names) < tree.used || intrinsic (len)(links) < tree.used ||
-        intrinsic (len)(facts) < tree.used || intrinsic (len)(sites) < tree.used) return false;
+    if (names.size < tree.used || links.size < tree.used ||
+        facts.size < tree.used || sites.size < tree.used) return false;
     plan.diagnostic <- 0:UInt8;
     plan.slots <- slot(tree.used);
     plan.here_outcomes <- needs_here_outcomes(nodes, views, tree.used);
@@ -5861,7 +5862,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
             return false
         }
     };
-    val object_sites <- intrinsic (len)(cases);
+    val object_sites <- cases.size;
     val aggregate_work <- object_sites != 0:UInt64 || operation_count != 0:UInt64;
     if (aggregate_work && (published > no_node() - object_sites ||
         type_prefix > no_node() - object_sites - published)) {
@@ -5869,7 +5870,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         return false
     };
     val ordinary_sites <- if (!aggregate_work) { 0:UInt64 } else { object_sites + published + type_prefix };
-    val physical_sites <- intrinsic (len)(c_layouts);
+    val physical_sites <- c_layouts.size;
     if (physical_sites > no_node() - ordinary_sites) {
         plan.diagnostic <- native_command_capacity();
         return false
@@ -6100,7 +6101,7 @@ func write_checked_activations(nodes:const ExprNodes in N, tree:const ParseResul
     for (at in 0:UInt64 .. tree.used) {
         plan.node <- at;
         if (!module_command_supported(names, sites, state.exceptions, at)) { plan.diagnostic <- native_unsupported(); return false; } else {};
-        if (at < intrinsic (len)(state.scoped)) {
+        if (at < state.scoped.size) {
             case state.scoped[at].operation of {
                 LexicalProcedure { val arity <-, } -> {
                     command(code, plan, declare_function(), base + at, arity + state.scoped[at].captures, 0:UInt64, 0:UInt64)
@@ -6144,7 +6145,7 @@ func write_checked_activations(nodes:const ExprNodes in N, tree:const ParseResul
     if (entry) { command(code, plan, declare_function(), base + tree.root, 0:UInt64, 1:UInt64, 0:UInt64); };
     val scoped_handler <- false;
     for (at in 0:UInt64 .. tree.used) {
-        scoped_handler <- at < intrinsic (len)(state.scoped) &&
+        scoped_handler <- at < state.scoped.size &&
             (case state.scoped[at].operation of { ScopedHandler -> true; LexicalProcedure -> true; _ -> false });
         form <- inspect_callable(nodes, tree.revision, tree.used, at, callable);
         if ((!names[at].object_body_deferred && (form == ModuleCallable || form == CEntry)) ||

@@ -12,7 +12,7 @@ using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ExprPayload {
     NameReference, BooleanLiteral, IntegerLiteral, Negation, Conjunction, Disjunction, Parenthesized,
     Transfer, ComparisonExpression, ArithmeticExpression, DiscardedExpression, FieldSelection, IndexSelection,
-    ArrayLength, Conditional, ReturningCondition, BlockSyntax, ScopeSyntax, BlockItem, ArgumentItem, ReturnVoid, ReturnValue, LocalBinding, TextLiteral,
+    Conditional, ReturningCondition, BlockSyntax, ScopeSyntax, BlockItem, ArgumentItem, ReturnVoid, ReturnValue, LocalBinding, TextLiteral,
     RangeHeader, RangeLoop, AnnotatedBinding, Call, EmptyCall, NamedConstruction, BracedInitializer, ReserveStorage,
     InitializerTransfer, InitializerRebind, AugmentedTransfer,
     ProtectedBlock, CatchClause, CatchHandler, CatchBinding,
@@ -522,7 +522,7 @@ func checked_unsigned_arithmetic_kind(kind:UInt8) -> bool {
 
 func prepared_synchronous_here(views:const SuppliedViews in V, site:UInt64, call:UInt64)
     -> bool where {const owner V} {
-    if (site >= intrinsic (len)(views)) return false;
+    if (site >= views.size) return false;
     return case views[site] of {
         PreparedSynchronousHere { val invocation <- call, } -> call == no_node() || invocation == call;
         _ -> false
@@ -572,7 +572,7 @@ func lexical_text_acquisition(nodes:const ExprNodes in N, facts:const OperandFac
 func completed_local_case_break(names:const NameBindings in B, sites:const CompletionSites in X, at:UInt64) -> bool
     where {const owner B, const owner X} {
     val target <- names[at].declaration;
-    return target < intrinsic (len)(sites) && names[at].scope == names[target].scope &&
+    return target < sites.size && names[at].scope == names[target].scope &&
         names[at].finalizer == names[target].finalizer &&
         !can_continue(sites, at) && sites[target].case_break != 0:UInt8
 }
@@ -583,7 +583,7 @@ func checked_function_operation(nodes:const ExprNodes in N, names:const NameBind
     at:UInt64, callee:UInt64, stops_before_entry:bool, checked_call:bool, text_acquisition:bool) -> bool
     where {const owner N, const owner B, const owner F, const owner V, const owner X, const owner C} {
     if (facts[at].constant_value != 0:UInt8) return true;
-    if (at < intrinsic (len)(cases) &&
+    if (at < cases.size &&
         (case cases[at] of {
             ConstructedProductReference -> true;
             LexicalSumReference -> true;
@@ -614,13 +614,12 @@ func checked_function_operation(nodes:const ExprNodes in N, names:const NameBind
             DiscardedExpression -> true;
             FieldSelection -> true;
             IndexSelection -> facts[at].checks_array_bounds || facts[at].kind == never_result();
-            ArrayLength -> true;
             NamedConstruction -> text_acquisition || lexical_array_allocation(names, facts, views, at) ||
                 lexical_generic_construction(names, facts, views, at) ||
                 (facts[at].kind == independent_sum_bits() &&
                  (case views[at] of { EmptySumArrayFill -> true; _ -> false })) ||
                 (facts[at].allocation_owner == no_node() &&
-                ((at < intrinsic (len)(cases) && (case cases[at] of { BitsConstruction -> true; _ -> false })) ||
+                ((at < cases.size && (case cases[at] of { BitsConstruction -> true; _ -> false })) ||
                  completed_lexical_bits_target(facts, at, names[at].scope)));
             CheckedTypeAssertion -> facts[at].constant_value != 0:UInt8 ||
                 facts[at].kind == declared_scalar(enum_type()) || facts[at].kind == never_result() ||
@@ -708,7 +707,7 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
     where {const owner N, const owner B, const owner W, const owner V, const owner F,
         const owner D, const owner X, const owner C, const owner T, const owner I, owner P, owner E} {
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
-    val executable <- intrinsic (len)(demand) == 0:UInt64;
+    val executable <- demand.size == 0:UInt64;
     val result <- 0:UInt8;
     for (definition in 0:UInt64 .. used) {
         if ((executable || demand[definition].receipt_body) && names[definition].kind == callable_binding() &&
@@ -956,7 +955,7 @@ func complete_function_effects(nodes:const ExprNodes in N, names:const NameBindi
     propagate_function_effect(calls, local, outcomes, used, EscapingBounds:FunctionEffect);
     propagate_function_effect(calls, local, outcomes, used, FatalArithmetic:FunctionEffect);
     propagate_function_effect(calls, local, outcomes, used, LexicalAllocation:FunctionEffect);
-    if (intrinsic (len)(demand) != 0:UInt64) {
+    if (demand.size != 0:UInt64) {
         propagate_function_effect(calls, local, outcomes, used, TextStorage:FunctionEffect)
     };
     propagate_function_effect(calls, local, outcomes, used, TextAllocation:FunctionEffect);

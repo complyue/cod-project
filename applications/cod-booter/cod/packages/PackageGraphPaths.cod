@@ -98,8 +98,8 @@ func claim_length(
     root:const SourceBytes in R, first:UInt64, past:UInt64,
     spelling:const SourceBytes in F, start:UInt64, end:UInt64)
     -> UInt64 where {const owner R, const owner F} {
-    if (first >= past || past > intrinsic (len)(root) || root[first] != 47:UInt8 ||
-        start >= end || end > intrinsic (len)(spelling) || spelling[start] == 47:UInt8)
+    if (first >= past || past > root.size || root[first] != 47:UInt8 ||
+        start >= end || end > spelling.size || spelling[start] == 47:UInt8)
         return 0:UInt64;
     for (at in first .. past) { if (root[at] == 0:UInt8) return 0:UInt64 };
     for (at in start .. end) { if (spelling[at] == 0:UInt8) return 0:UInt64 };
@@ -134,7 +134,7 @@ proc report_claims(
     -> CompilerStatus where {const owner S, owner D, owner G, const owner F,
                               const owner E, const owner L, const owner R} {
     val start <- edge.spelling_first;
-    val end <- intrinsic (len)(spelling);
+    val end <- spelling.size;
     val left_length <- claim_length(left, left_first, left_past, spelling, start, end);
     val right_length <- claim_length(right, right_first, right_past, spelling, start, end);
     if (left_length == 0:UInt64 || right_length == 0:UInt64) return ScratchFailed;
@@ -165,8 +165,8 @@ proc finish_package_lookup(
     -> CompilerStatus where {const owner S, owner D, owner P, owner G, const owner F,
                               const owner E, const owner B} {
     val start <- edge.spelling_first;
-    val end <- intrinsic (len)(spelling);
-    val length <- intrinsic (len)(bundle);
+    val end <- spelling.size;
+    val length <- bundle.size;
     val probe <- probe_package_module(bundle, 0:UInt64, length, spelling, start, end);
     if (probe != 0:UInt64 && probe != absent_module())
         return lookup_failure(report_package_issue(
@@ -201,7 +201,7 @@ proc prepare_resolved_module(
     run:DiagnosticRuns in G) -> UInt8 where {const owner S, owner D, owner P, owner G, const owner F, const owner E} {
     val selected <- row_count;
     case probe_package_roots(rows, paths, row_count, path_used, spelling,
-        edge.spelling_first, intrinsic (len)(spelling)) of {
+        edge.spelling_first, spelling.size) of {
         (MissingModule) -> {};
         (SearchFailed { val os_error <-, }) -> {
             return report_package_issue(

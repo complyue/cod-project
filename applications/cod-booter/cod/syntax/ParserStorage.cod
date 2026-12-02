@@ -120,7 +120,6 @@ export data ExprPayload =
     | NullLiteral { owner_name:NodeLink, }
     | Conditional { condition:NodeId, consequent:NodeId, alternative:NodeId, }
     | ReturningCondition { binding:NodeLink, owner_name:NodeLink, mode:ReturningMode, declaration_const:bool, }
-    | ArrayLength { target:NodeId, intrinsic_at:UInt64, }
     | FieldSelection { target:NodeId, field:NodeId, dot_at:UInt64, }
     | IndexSelection { target:NodeId, index:NodeId, opening:UInt64, }
     | CheckedTypeAssertion { operand:NodeId, annotation:NodeId, colon:UInt64, }
@@ -197,7 +196,7 @@ export array ExprNodes[AstRow]:AstSlot;
 
 export func published_syntax_id(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
                                 id:const NodeId in I) -> bool where {const owner N, const owner I} {
-    if (id.revision != revision or id.index >= used or id.index >= intrinsic (len)(nodes))
+    if (id.revision != revision or id.index >= used or id.index >= nodes.size)
         return false;
     return case nodes[id.index:AstRow] of {
         Vacant -> false;
@@ -207,7 +206,7 @@ export func published_syntax_id(nodes:const ExprNodes in N, revision:UInt64, use
 
 func syntax_boundary(nodes:const ExprNodes in N, used:UInt64, at:UInt64, begin:bool) -> UInt64
     where {const owner N} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return no_node();
+    if (at >= used || at >= nodes.size) return no_node();
     return case nodes[at:AstRow] of {
         (Vacant) -> { no_node() };
         (Occupied { val syntax <- node, }) -> {
@@ -304,7 +303,7 @@ func accepts_here_body(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
 }
 
 export func reference_here_receiver(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
-    if (at >= intrinsic (len)(nodes)) return false;
+    if (at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         Vacant -> false;
         Occupied { val syntax <- node, } -> case syntax.payload of {
@@ -318,7 +317,7 @@ export data NamedArgumentSites { operand:UInt64, label:UInt64, }
 
 export func inspect_named_argument(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
     at:UInt64, sites:NamedArgumentSites in R) -> bool where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         Vacant -> false;
         Occupied { val syntax <- node, } -> case syntax.payload of {
@@ -343,7 +342,7 @@ export func inspect_here_actual(nodes:const ExprNodes in N, revision:UInt64, use
 
 export func inspect_here_invocation(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                     sites:HereSites in R) -> HereSyntax where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return (InvalidHere:HereSyntax);
+    if (at >= used || at >= nodes.size) return (InvalidHere:HereSyntax);
     return case nodes[at:AstRow] of {
         (Vacant) -> { (InvalidHere:HereSyntax) };
         (Occupied { val syntax <- node, }) -> {
@@ -399,7 +398,7 @@ func read_sequence_links(nodes:const ExprNodes in N, revision:UInt64, at:UInt64,
 
 export func inspect_sequence_entry(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                    entry:SequenceEntry in E) -> SequenceSyntax where {const owner N, owner E} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return (InvalidSequence:SequenceSyntax);
+    if (at >= used || at >= nodes.size) return (InvalidSequence:SequenceSyntax);
     return case nodes[at:AstRow] of {
         (Vacant) -> { (InvalidSequence:SequenceSyntax) };
         (Occupied { val syntax <- node, }) -> {
@@ -541,7 +540,7 @@ export data ProcedureTypeSites { name:UInt64, mode:FormalMode, readonly:bool, }
 
 export func inspect_procedure_type(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                    sites:ProcedureTypeSites in R) -> bool where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
@@ -597,7 +596,7 @@ func read_procedure_symbol(nodes:const ExprNodes in N, revision:UInt64, at:UInt6
 
 export func inspect_procedure_symbol(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                      sites:ProcedureSymbolSites in R) -> bool where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
@@ -620,7 +619,7 @@ export func first_module_item(nodes:const ExprNodes in N, revision:UInt64, used:
 
 export func module_tail(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, root:UInt64, tail:UInt64 in R) -> bool
     where {const owner N, owner R} {
-    if (root >= used || root >= intrinsic (len)(nodes)) return false;
+    if (root >= used || root >= nodes.size) return false;
     return case nodes[root:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -634,7 +633,7 @@ export func module_tail(nodes:const ExprNodes in N, revision:UInt64, used:UInt64
 
 export func block_tail(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64, tail:UInt64 in R) -> bool
     where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -676,7 +675,7 @@ export func linear_void_body(nodes:const ExprNodes in N, revision:UInt64, used:U
 
 export func braced_reference_group(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64) -> bool
     where {const owner N} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
     val tail <- no_node();
     return case nodes[at:AstRow] of {
@@ -716,7 +715,7 @@ func block_item_tail(nodes:const ExprNodes in N, revision:UInt64, at:UInt64,
 }
 
 export func module_item_publication(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> bool where {const owner N} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -734,7 +733,7 @@ export data DirectCallSites { callee:UInt64, arguments:UInt64, }
 export func direct_invocation(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                               sites:DirectCallSites in C) -> DirectInvocationSyntax
     where {const owner N, owner C} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return (InvalidInvocation:DirectInvocationSyntax);
+    if (at >= used || at >= nodes.size) return (InvalidInvocation:DirectInvocationSyntax);
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
     return case nodes[at:AstRow] of {
         (Vacant) -> { (InvalidInvocation:DirectInvocationSyntax) };
@@ -762,7 +761,7 @@ export func direct_invocation(nodes:const ExprNodes in N, revision:UInt64, used:
 }
 
 export func checked_ref_argument(nodes:const ExprNodes in N, argument:UInt64) -> bool where {const owner N} {
-    if (argument >= intrinsic (len)(nodes)) return false;
+    if (argument >= nodes.size) return false;
     return case nodes[argument:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -813,7 +812,7 @@ export data DefaultMarkSites {
 }
 
 export func name_syntax(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> NameSyntax where {const owner N} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return NotAName:NameSyntax;
+    if (at >= used || at >= nodes.size) return NotAName:NameSyntax;
     return case nodes[at:AstRow] of {
         (Vacant) -> { NotAName:NameSyntax };
         (Occupied { val syntax <- node, }) -> {
@@ -879,7 +878,7 @@ export enum MemberSelectionSyntax:UInt8 { InvalidMemberSelector, AllSelectedMemb
 
 export func inspect_member_selector(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                     tail:UInt64 in R) -> MemberSelectionSyntax where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return InvalidMemberSelector:MemberSelectionSyntax;
+    if (at >= used || at >= nodes.size) return InvalidMemberSelector:MemberSelectionSyntax;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
     return case nodes[at:AstRow] of {
         (Vacant) -> { InvalidMemberSelector:MemberSelectionSyntax };
@@ -917,7 +916,7 @@ func prepare_selection_sites(nodes:const ExprNodes in N, revision:UInt64, at:UIn
 
 export func inspect_module_selection(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                      sites:ModuleSelectionSites in R) -> SelectionSyntax where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return InvalidSelection:SelectionSyntax;
+    if (at >= used || at >= nodes.size) return InvalidSelection:SelectionSyntax;
     return case nodes[at:AstRow] of {
         (Vacant) -> { InvalidSelection:SelectionSyntax };
         (Occupied { val syntax <- node, }) -> {
@@ -943,7 +942,7 @@ export func inspect_module_selection(nodes:const ExprNodes in N, revision:UInt64
 export func inspect_bulk_selection(
     nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64, sites:BulkSelectionSites in S)
     -> SelectionSyntax where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return InvalidSelection:SelectionSyntax;
+    if (at >= used || at >= nodes.size) return InvalidSelection:SelectionSyntax;
     return case nodes[at:AstRow] of {
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
@@ -986,7 +985,7 @@ func default_mark_link(nodes:const ExprNodes in N, revision:UInt64, at:UInt64, l
 export func inspect_default_set(
     nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64, tail:UInt64 in T) -> SelectionSyntax
     where {const owner N, owner T} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return InvalidSelection:SelectionSyntax;
+    if (at >= used || at >= nodes.size) return InvalidSelection:SelectionSyntax;
     return case nodes[at:AstRow] of {
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
@@ -1005,7 +1004,7 @@ export func inspect_default_set(
 export func inspect_default_mark(
     nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64, sites:DefaultMarkSites in S)
     -> bool where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
@@ -1033,7 +1032,7 @@ export func inspect_default_mark(
 
 export func module_item_defaulted(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> bool
     where {const owner N} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
@@ -1075,7 +1074,7 @@ export enum LiteralRange:UInt8 { InvalidRange, DynamicRange, EmptyLiteralRange, 
 
 export func inspect_range_header(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                  bounds:RangeBounds in B) -> bool where {const owner N, owner B} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -1109,7 +1108,7 @@ func read_empty_range(nodes:const ExprNodes in N, revision:UInt64, at:UInt64, em
 
 export func inspect_range_loop(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                range:RangeSites in R) -> bool where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -1149,7 +1148,7 @@ export data AugmentedTransferSites {
 export func inspect_augmented_transfer(
     nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64, sites:AugmentedTransferSites in R)
     -> bool where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Occupied { val expression <- node, }) -> {
             case expression.payload of {
@@ -1182,7 +1181,7 @@ func checked_assignment_sites(nodes:const ExprNodes in N, revision:UInt64, at:UI
 
 export func inspect_assignment(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                sites:AssignmentSites in R) -> AssignmentSyntax where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return InvalidAssignment:AssignmentSyntax;
+    if (at >= used || at >= nodes.size) return InvalidAssignment:AssignmentSyntax;
     return case nodes[at:AstRow] of {
         (Vacant) -> { InvalidAssignment:AssignmentSyntax };
         (Occupied { val syntax <- node, }) -> {
@@ -1211,7 +1210,7 @@ export func inspect_assignment(nodes:const ExprNodes in N, revision:UInt64, used
 
 # Named operators are compared by spelling during binding.
 export func named_operator_at(nodes:const ExprNodes in N, at:UInt64) -> UInt64 where {const owner N} {
-    if (at >= intrinsic (len)(nodes)) return no_node();
+    if (at >= nodes.size) return no_node();
     return case nodes[at:AstRow] of {
         (Vacant) -> { no_node() };
         (Occupied { val syntax <- node, }) -> {
@@ -1282,7 +1281,7 @@ func is_named_type(nodes:const ExprNodes in N, at:UInt64) -> bool where {const o
 
 export func inspect_type_annotation(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                     sites:BindingSites in S) -> bool where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     sites.annotation <- at;
     sites.owner_name <- no_node();
     return case nodes[at:AstRow] of {
@@ -1308,7 +1307,7 @@ export func inspect_type_annotation(nodes:const ExprNodes in N, revision:UInt64,
 
 export func inspect_binding(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                             sites:BindingSites in S) -> BindingSyntax where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return InvalidBindingSyntax:BindingSyntax;
+    if (at >= used || at >= nodes.size) return InvalidBindingSyntax:BindingSyntax;
     val named <- false;
     val typed <- false;
     return case nodes[at:AstRow] of {
@@ -1356,7 +1355,7 @@ export func inspect_binding(nodes:const ExprNodes in N, revision:UInt64, used:UI
 }
 
 export func is_here_formal(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> bool where {const owner N} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -1400,7 +1399,7 @@ func valid_prefixed_formal(nodes:const ExprNodes in N, revision:UInt64, at:UInt6
 
 export func inspect_formal(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                             sites:FormalSites in R) -> FormalSyntax where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return InvalidFormal:FormalSyntax;
+    if (at >= used || at >= nodes.size) return InvalidFormal:FormalSyntax;
     return case nodes[at:AstRow] of {
         (Vacant) -> { InvalidFormal:FormalSyntax };
         (Occupied { val syntax <- node, }) -> {
@@ -1454,7 +1453,7 @@ export func formal_variadic_at(nodes:const ExprNodes in N, revision:UInt64, used
 
 export func formal_binding_is_fixed(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64) -> bool
     where {const owner N} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -1471,7 +1470,7 @@ export func formal_binding_is_fixed(nodes:const ExprNodes in N, revision:UInt64,
 
 export func explicit_value_result_type(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64)
     -> UInt64 where {const owner N} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return no_node();
+    if (at >= used || at >= nodes.size) return no_node();
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             ValueResult { val previous <-, val type_name <-, val explicit_value <-, } -> {
@@ -1539,7 +1538,7 @@ func read_signature_header(nodes:const ExprNodes in N, revision:UInt64, at:UInt6
 
 export func inspect_signature(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                               sites:SignatureSites in S) -> SignatureSyntax where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return InvalidSignature:SignatureSyntax;
+    if (at >= used || at >= nodes.size) return InvalidSignature:SignatureSyntax;
     return case nodes[at:AstRow] of {
         (Vacant) -> { InvalidSignature:SignatureSyntax };
         (Occupied { val syntax <- node, }) -> {
@@ -1595,7 +1594,7 @@ export func inspect_signature(nodes:const ExprNodes in N, revision:UInt64, used:
 
 export func find_signature_clause(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, tail:UInt64,
                                   desired:SignatureSyntax, found:UInt64 in F) -> bool where {const owner N, owner F} {
-    if (tail >= used || tail >= intrinsic (len)(nodes)) return false;
+    if (tail >= used || tail >= nodes.size) return false;
     ref sites = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
     };
@@ -1667,7 +1666,7 @@ func read_scoped_procedure(nodes:const ExprNodes in N, revision:UInt64, at:UInt6
 
 export func inspect_scoped_procedure(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                      sites:ScopedProcedureSites in R) -> bool where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
@@ -1701,7 +1700,7 @@ func read_callable_definition(nodes:const ExprNodes in N, revision:UInt64, at:UI
 
 export func inspect_callable(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                               sites:CallableSites in S) -> CallableSyntax where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return InvalidCallable:CallableSyntax;
+    if (at >= used || at >= nodes.size) return InvalidCallable:CallableSyntax;
     return case nodes[at:AstRow] of {
         (Vacant) -> { InvalidCallable:CallableSyntax };
         (Occupied { val syntax <- node, }) -> {
@@ -1801,7 +1800,7 @@ export data TypeApplicationSites { name:UInt64, arguments:UInt64, }
 export data GenericProductSites { name:UInt64, parameters:UInt64, fields:UInt64, }
 
 export func type_list_count(nodes:const ExprNodes in N, at:UInt64) -> UInt64 where {const owner N} {
-    if (at >= intrinsic (len)(nodes)) return 0:UInt64;
+    if (at >= nodes.size) return 0:UInt64;
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             TypeListItem { val count <-, } -> count;
@@ -1813,7 +1812,7 @@ export func type_list_count(nodes:const ExprNodes in N, at:UInt64) -> UInt64 whe
 
 export func inspect_type_application(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
     sites:TypeApplicationSites in S) -> bool where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             AppliedType { val name <-, val arguments <-, } -> {
@@ -1847,7 +1846,7 @@ func read_generic_product(nodes:const ExprNodes in N, revision:UInt64, at:UInt64
 
 export func inspect_generic_product(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
     sites:GenericProductSites in S) -> bool where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             GenericRecordDefinition { val name <-, val parameters <-, val fields <-, } ->
@@ -1878,7 +1877,7 @@ func is_sum_arm(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owne
 
 export func inspect_sum_arm(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64, sites:SumArmSites in S)
     -> bool where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -1941,7 +1940,7 @@ func valid_value_symbol(nodes:const ExprNodes in N, revision:UInt64, at:UInt64,
 
 export func inspect_declaration(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                  sites:DeclarationSites in S) -> DeclarationSyntax where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return InvalidDeclaration:DeclarationSyntax;
+    if (at >= used || at >= nodes.size) return InvalidDeclaration:DeclarationSyntax;
     return case nodes[at:AstRow] of {
         (Vacant) -> { InvalidDeclaration:DeclarationSyntax };
         (Occupied { val syntax <- node, }) -> {
@@ -2060,7 +2059,7 @@ export data RegionBindingSites {
 
 export func inspect_region_binding(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                     sites:RegionBindingSites in S) -> bool where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -2085,7 +2084,7 @@ export enum RegionHolderAccess:UInt8 { NotRegionHolder, ReadonlyRegionHolder, Wr
 
 export func region_holder_access(nodes:const ExprNodes in N, at:UInt64) -> RegionHolderAccess
     where {const owner N} {
-    if (at >= intrinsic (len)(nodes)) return NotRegionHolder:RegionHolderAccess;
+    if (at >= nodes.size) return NotRegionHolder:RegionHolderAccess;
     return case nodes[at:AstRow] of {
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
@@ -2107,7 +2106,7 @@ export data RegionConstructionSites {
 
 export func inspect_region_construction(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                          sites:RegionConstructionSites in S) -> bool where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -2144,7 +2143,7 @@ func read_handle_binding(nodes:const ExprNodes in N, revision:UInt64, at:UInt64,
 
 export func inspect_handle_binding(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                    sites:BoundHandleSites in S) -> HandleBindingSyntax where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return InvalidHandleBinding:HandleBindingSyntax;
+    if (at >= used || at >= nodes.size) return InvalidHandleBinding:HandleBindingSyntax;
     return case nodes[at:AstRow] of {
         (Vacant) -> { InvalidHandleBinding:HandleBindingSyntax };
         (Occupied { val syntax <- node, }) -> {
@@ -2164,7 +2163,7 @@ export func inspect_handle_binding(nodes:const ExprNodes in N, revision:UInt64, 
 export func native_installation_input(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
                                       at:UInt64, input:UInt64 in R) -> bool
     where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> {
             case syntax.payload of {
@@ -2194,7 +2193,7 @@ func read_handle_constructor(nodes:const ExprNodes in N, revision:UInt64, at:UIn
 
 export func inspect_handle_construction(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                         sites:HandleConstructionSites in S) -> HandleConstructionSyntax where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return InvalidHandleConstruction:HandleConstructionSyntax;
+    if (at >= used || at >= nodes.size) return InvalidHandleConstruction:HandleConstructionSyntax;
     return case nodes[at:AstRow] of {
         (Vacant) -> { InvalidHandleConstruction:HandleConstructionSyntax };
         (Occupied { val syntax <- node, }) -> {
@@ -2224,7 +2223,7 @@ export data CaseArmSites { pattern:UInt64, guard:UInt64, body:UInt64, arrow:UInt
 
 export func inspect_case(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                          sites:CaseSites in S) -> bool where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -2243,7 +2242,7 @@ export func inspect_case(nodes:const ExprNodes in N, revision:UInt64, used:UInt6
 
 export func inspect_case_arm(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                              sites:CaseArmSites in S) -> bool where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -2278,7 +2277,7 @@ func is_case_value_receiver(nodes:const ExprNodes in N, at:UInt64) -> bool where
 
 export func inspect_case_value_receiver(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                         sites:CaseReceiverSites in R) -> bool where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -2330,7 +2329,7 @@ func valid_case_receiver_sequence(nodes:const ExprNodes in N, revision:UInt64, p
 
 export func inspect_constructor_case(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                      sites:ConstructorCaseSites in R) -> bool where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -2356,7 +2355,7 @@ export data ProtectedSites { body:UInt64, clauses:UInt64, discarded:bool, }
 
 export func inspect_protected(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                               sites:ProtectedSites in R) -> bool where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -2380,7 +2379,7 @@ export data GuardClauseSites { target:UInt64, previous:UInt64, }
 
 export func inspect_guard_clause(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                  sites:GuardClauseSites in R) -> GuardClauseSyntax where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return InvalidGuardClause:GuardClauseSyntax;
+    if (at >= used || at >= nodes.size) return InvalidGuardClause:GuardClauseSyntax;
     return case nodes[at:AstRow] of {
         (Vacant) -> { InvalidGuardClause:GuardClauseSyntax };
         (Occupied { val syntax <- node, }) -> {
@@ -2407,7 +2406,7 @@ export data CatchSites { name:UInt64, annotation:UInt64, readonly:bool, }
 
 export func inspect_catch_binding(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                    sites:CatchSites in C) -> bool where {const owner N, owner C} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -2430,7 +2429,7 @@ export data HandlerSites { binding:UInt64, body:UInt64, }
 
 export func inspect_handler(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                              sites:HandlerSites in R) -> bool where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -2453,7 +2452,7 @@ export data EnumIntegerSyntax { magnitude:UInt64, negative:bool, }
 
 export func inspect_enum_member(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                 sites:EnumMemberSites in R) -> bool where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -2473,7 +2472,7 @@ export func inspect_enum_member(nodes:const ExprNodes in N, revision:UInt64, use
 
 export func inspect_enum_integer(nodes:const ExprNodes in N, used:UInt64, at:UInt64,
                                  literal:EnumIntegerSyntax in R) -> bool where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -2511,7 +2510,7 @@ func binary_children(nodes:const ExprNodes in N, revision:UInt64, at:UInt64,
 
 export func inspect_binary(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                             sites:BinarySites in S) -> BinarySyntax where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return InvalidBinary:BinarySyntax;
+    if (at >= used || at >= nodes.size) return InvalidBinary:BinarySyntax;
     return case nodes[at:AstRow] of {
         (Vacant) -> { InvalidBinary:BinarySyntax };
         (Occupied { val syntax <- node, }) -> {
@@ -2547,7 +2546,7 @@ export data ReturningSites {
 
 export func inspect_returning(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
     sites:ReturningSites in S) -> bool where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             ReturningCondition { val binding <-, val owner_name <-, val mode <-, val declaration_const <-, } -> {
@@ -2565,7 +2564,7 @@ export func inspect_returning(nodes:const ExprNodes in N, revision:UInt64, used:
 
 export func inspect_conditional(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                 sites:ConditionalSites in S) -> bool where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -2589,7 +2588,7 @@ export data LocalBindingSites { binding:UInt64, initializer:UInt64, mode:LocalMo
 
 export func inspect_local_binding(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                   sites:LocalBindingSites in S) -> bool where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -2623,7 +2622,7 @@ export data FieldSelectionSites { receiver:UInt64, field:UInt64, }
 
 export func inspect_field_selection(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                     sites:FieldSelectionSites in R) -> bool where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -2671,7 +2670,7 @@ export data DeferSites { operand:UInt64, invocation:UInt64, clauses:UInt64, }
 
 export func inspect_defer(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                            sites:DeferSites in S) -> DeferSyntax where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return InvalidDefer:DeferSyntax;
+    if (at >= used || at >= nodes.size) return InvalidDefer:DeferSyntax;
     return case nodes[at:AstRow] of {
         (Vacant) -> { InvalidDefer:DeferSyntax };
         (Occupied { val syntax <- node, }) -> {
@@ -2705,7 +2704,7 @@ export data IndexSites { target:UInt64, index:UInt64, }
 
 export func inspect_index_selection(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
     at:UInt64, sites:IndexSites in R) -> bool where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> {
             case syntax.payload of {
@@ -2730,7 +2729,7 @@ export enum CasePatternSyntax:UInt8 {
 
 export func inspect_reference_case(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
     at:UInt64, binding:UInt64 in B) -> bool where {const owner N, owner B} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             ReferenceCasePattern { val receiver <- binding, } -> {
@@ -2746,7 +2745,7 @@ export func inspect_reference_case(nodes:const ExprNodes in N, revision:UInt64, 
 
 export func case_pattern(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> CasePatternSyntax where {const owner N} {
     if (at == no_node()) return AnyCaseTarget:CasePatternSyntax;
-    if (at >= used || at >= intrinsic (len)(nodes)) return InvalidCasePattern:CasePatternSyntax;
+    if (at >= used || at >= nodes.size) return InvalidCasePattern:CasePatternSyntax;
     return case nodes[at:AstRow] of {
         (Vacant) -> { InvalidCasePattern:CasePatternSyntax };
         (Occupied { val syntax <- node, }) -> {
@@ -2767,7 +2766,7 @@ export func case_pattern(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> 
 export enum TextLiteralSyntax:UInt8 { NotTextLiteral, NulFreeLiteral, InteriorNulLiteral, }
 
 export func text_literal_syntax(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> TextLiteralSyntax where {const owner N} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return NotTextLiteral:TextLiteralSyntax;
+    if (at >= used || at >= nodes.size) return NotTextLiteral:TextLiteralSyntax;
     return case nodes[at:AstRow] of {
         (Vacant) -> { NotTextLiteral:TextLiteralSyntax };
         (Occupied { val syntax <- node, }) -> {
@@ -2783,7 +2782,7 @@ export func text_literal_syntax(nodes:const ExprNodes in N, used:UInt64, at:UInt
 
 export func predicate_operand(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64)
     -> UInt64 where {const owner N} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return no_node();
+    if (at >= used || at >= nodes.size) return no_node();
     return case nodes[at:AstRow] of {
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
@@ -2801,7 +2800,7 @@ export func predicate_operand(nodes:const ExprNodes in N, revision:UInt64, used:
 # A plain annotation contributes one type-name use at the numeral's site.
 # Preserve its byte span independently of the enclosing expression.
 export func integer_type_first(nodes:const ExprNodes in N, at:UInt64) -> UInt64 where {const owner N} {
-    if (at >= intrinsic (len)(nodes)) return no_node();
+    if (at >= nodes.size) return no_node();
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             TypedIntegerLiteral { val written_type <-, } -> written_type.first;
@@ -2812,7 +2811,7 @@ export func integer_type_first(nodes:const ExprNodes in N, at:UInt64) -> UInt64 
 }
 
 export func integer_type_past(nodes:const ExprNodes in N, at:UInt64) -> UInt64 where {const owner N} {
-    if (at >= intrinsic (len)(nodes)) return no_node();
+    if (at >= nodes.size) return no_node();
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             TypedIntegerLiteral { val written_type <-, } -> written_type.past;
@@ -2826,7 +2825,7 @@ export data TypedIntegerSites { magnitude:UInt64, annotation:UInt64 }
 
 export func inspect_typed_integer(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
     sites:TypedIntegerSites in R) -> bool where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             TypedIntegerLiteral { val magnitude <-, val annotation <-, val written_type <-, } -> {
@@ -2855,7 +2854,7 @@ export data AssertionSites { operand:UInt64, annotation:UInt64, }
 
 export func inspect_type_assertion(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                    sites:AssertionSites in R) -> bool where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -2876,7 +2875,7 @@ export func inspect_type_assertion(nodes:const ExprNodes in N, revision:UInt64, 
 export enum OwnerConstraintSyntax:UInt8 { NotOwnerConstraint, ReadonlyOwnerConstraint, WritableOwnerConstraint, }
 
 export func owner_constraint_syntax(nodes:const ExprNodes in N, at:UInt64) -> OwnerConstraintSyntax where {const owner N} {
-    if (at >= intrinsic (len)(nodes)) return NotOwnerConstraint:OwnerConstraintSyntax;
+    if (at >= nodes.size) return NotOwnerConstraint:OwnerConstraintSyntax;
     return case nodes[at:AstRow] of {
         (Vacant) -> { NotOwnerConstraint:OwnerConstraintSyntax };
         (Occupied { val syntax <- node, }) -> {
@@ -2891,7 +2890,7 @@ export func owner_constraint_syntax(nodes:const ExprNodes in N, at:UInt64) -> Ow
 }
 
 export func binds_local_storage(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
-    if (at >= intrinsic (len)(nodes)) return false;
+    if (at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -2916,7 +2915,7 @@ export data NamedThrowSites { requested:UInt64, fields:UInt64, cause:UInt64, }
 
 export func inspect_named_throw(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                 sites:NamedThrowSites in R) -> bool where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -3028,7 +3027,7 @@ func read_construction_type(nodes:const ExprNodes in N, revision:UInt64, at:UInt
 
 export func inspect_construction(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                  sites:ConstructionSites in R) -> ConstructionSyntax where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return InvalidConstruction:ConstructionSyntax;
+    if (at >= used || at >= nodes.size) return InvalidConstruction:ConstructionSyntax;
     return case nodes[at:AstRow] of {
         (Vacant) -> { InvalidConstruction:ConstructionSyntax };
         (Occupied { val syntax <- node, }) -> {
@@ -3058,7 +3057,7 @@ export func reserves_storage(nodes:const ExprNodes in N, revision:UInt64, used:U
 export enum BooleanSyntax:UInt8 { OtherBooleanSyntax, LiteralFalse, LiteralTrue, }
 
 export func boolean_literal(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> BooleanSyntax where {const owner N} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return OtherBooleanSyntax:BooleanSyntax;
+    if (at >= used || at >= nodes.size) return OtherBooleanSyntax:BooleanSyntax;
     return case nodes[at:AstRow] of {
         (Vacant) -> { OtherBooleanSyntax:BooleanSyntax };
         (Occupied { val syntax <- node, }) -> {
@@ -3097,7 +3096,7 @@ func logical_operands(nodes:const ExprNodes in N, revision:UInt64, at:UInt64,
 
 export func inspect_logical(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                             sites:LogicalSites in S) -> LogicalSyntax where {const owner N, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return InvalidLogical:LogicalSyntax;
+    if (at >= used || at >= nodes.size) return InvalidLogical:LogicalSyntax;
     return case nodes[at:AstRow] of {
         (Vacant) -> { InvalidLogical:LogicalSyntax };
         (Occupied { val syntax <- node, }) -> {
@@ -3136,7 +3135,7 @@ export enum GroupSyntax:UInt8 { OtherGroupSyntax, InvalidGroup, ParenthesizedExp
 
 export func inspect_group(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                           inner:UInt64 in R) -> GroupSyntax where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return InvalidGroup:GroupSyntax;
+    if (at >= used || at >= nodes.size) return InvalidGroup:GroupSyntax;
     return case nodes[at:AstRow] of {
         (Vacant) -> { InvalidGroup:GroupSyntax };
         (Occupied { val syntax <- node, }) -> {
@@ -3153,7 +3152,7 @@ export func inspect_group(nodes:const ExprNodes in N, revision:UInt64, used:UInt
 }
 
 export func ungrouped(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64) -> UInt64 where {const owner N} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return no_node();
+    if (at >= used || at >= nodes.size) return no_node();
     val current <- at;
     ref inner = make UInt64 { no_node() };
     val shape <- InvalidGroup:GroupSyntax;
@@ -3167,7 +3166,7 @@ export func ungrouped(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, 
 }
 
 export func is_invocation(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> bool where {const owner N} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -3182,7 +3181,7 @@ export func is_invocation(nodes:const ExprNodes in N, used:UInt64, at:UInt64) ->
 }
 
 export func is_function(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
-    if (at >= intrinsic (len)(nodes)) return false;
+    if (at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         Vacant -> false;
         (Occupied { val syntax <- node, }) -> {
@@ -3197,7 +3196,7 @@ export func is_function(nodes:const ExprNodes in N, at:UInt64) -> bool where {co
 }
 
 export func is_scope_block(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
-    if (at >= intrinsic (len)(nodes)) return false;
+    if (at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
@@ -3212,7 +3211,7 @@ export func is_scope_block(nodes:const ExprNodes in N, at:UInt64) -> bool where 
 export enum CompletionSyntax:UInt8 { NotACompletion, ReturnCompletion, ContinueCompletion, BreakCompletion, }
 
 export func completion_syntax(nodes:const ExprNodes in N, at:UInt64) -> CompletionSyntax where {const owner N} {
-    if (at >= intrinsic (len)(nodes)) return NotACompletion:CompletionSyntax;
+    if (at >= nodes.size) return NotACompletion:CompletionSyntax;
     return case nodes[at:AstRow] of {
         (Vacant) -> { NotACompletion:CompletionSyntax };
         (Occupied { val syntax <- node, }) -> {
@@ -3238,7 +3237,7 @@ func ready_completion_value(nodes:const ExprNodes in N, revision:UInt64, at:UInt
 
 export func completion_operand(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64, operand:UInt64 in R) -> bool
     where {const owner N, owner R} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     operand <- no_node();
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
@@ -3257,15 +3256,15 @@ export func completion_operand(nodes:const ExprNodes in N, revision:UInt64, used
 }
 
 export func len(tokens:const Tokens in T) -> UInt64 where {const owner T} {
-    return intrinsic (len)(tokens);
+    return tokens.size;
 }
 
 func len(nodes:const ExprNodes in N) -> UInt64 where {const owner N} {
-    return intrinsic (len)(nodes);
+    return nodes.size;
 }
 
 export func parse_report_code(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> UInt8 where {const owner N} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return 0:UInt8;
+    if (at >= used || at >= nodes.size) return 0:UInt8;
     return case nodes[at:AstRow] of {
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
@@ -3280,7 +3279,7 @@ export func parse_report_code(nodes:const ExprNodes in N, used:UInt64, at:UInt64
 export func inspect_error_report(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                 role:SyntaxRole in R, report:UInt64 in S) -> bool
     where {const owner N, owner R, owner S} {
-    if (at >= used || at >= intrinsic (len)(nodes)) return false;
+    if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {

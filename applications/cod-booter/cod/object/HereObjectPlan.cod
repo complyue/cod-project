@@ -81,7 +81,7 @@ func chain_length(links:const NameWork in L, first:UInt64, used:UInt64) -> UInt6
 }
 
 func group_literal(here:const HereObjectSites in H, at:UInt64) -> bool where {const owner H} {
-    if (at >= intrinsic (len)(here)) return false;
+    if (at >= here.size) return false;
     return case here[at].operation of {
         HereOutline { val full <- full_scope, } -> !full;
         _ -> false
@@ -165,7 +165,7 @@ func capturable_place(nodes:const ExprNodes in N, facts:const OperandFacts in F,
 
 func regional_here_owner(cases:const ConstructorCaseFacts in C, owner_site:UInt64) -> bool
     where {const owner C} {
-    return owner_site < intrinsic (len)(cases) &&
+    return owner_site < cases.size &&
         (case cases[owner_site] of { RegionLocalAcquisition -> true; _ -> false })
 }
 
@@ -178,7 +178,7 @@ func capture_here_owner(cases:const ConstructorCaseFacts in I, facts:const Opera
     if (owner_site == outline || completes[owner_site].supplied_body == outline ||
         here[owner_site].owner_seen_by == outline) return true;
     val chain <- facts[owner_site].owner_chain;
-    if (chain == no_node() || count >= intrinsic (len)(owners) ||
+    if (chain == no_node() || count >= owners.size ||
         regional_here_owner(cases, owner_site)) return false;
     owners[count] <- make HereOwnerCapture { word <- slot(chain); next <- here[outline].first_owner };
     here[owner_site].owner_seen_by <- outline;
@@ -391,7 +391,7 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                     return at;
                 if (imported && !capture_here_owner(cases, facts, completes, here, owners, owner_count, outline,
                     facts[at].allocation_owner, used)) return at;
-                if (at < intrinsic (len)(cases)) {
+                if (at < cases.size) {
                     actual_owner <- case cases[at] of {
                         StoredArrayField { val owner_site <-, val formal_owner <-, } ->
                             if (formal_owner || regional_here_owner(cases, owner_site)) { owner_site } else { no_node() };

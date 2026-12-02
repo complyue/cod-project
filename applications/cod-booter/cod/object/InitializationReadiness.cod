@@ -55,7 +55,7 @@ func seed_influence(uses:const InitializationIndices in I, first_use:UInt64, tag
                     marks:InitializationIndices in W, work:InitializationIndices in W, count:UInt64 in W) -> void
     where {const owner I, owner W} {
     val use <- first_use;
-    for (unused in 0:UInt64 .. intrinsic (len)(uses)) {
+    for (unused in 0:UInt64 .. uses.size) {
         if (use == no_node()) return;
         add_influence(marks, work, count, tag, use);
         (use <- uses[use]):void
@@ -70,7 +70,7 @@ func visit_predecessors(operations:const InitializationOperations in O, states:c
     val edge <- first_edge;
     val previous <- no_node();
     val from <- no_node();
-    for (unused in 0:UInt64 .. intrinsic (len)(pred_links)) {
+    for (unused in 0:UInt64 .. pred_links.size) {
         if (edge == no_node()) return origin;
         previous <- edge / 2:UInt64;
         from <- states[previous].operation;
@@ -98,7 +98,7 @@ func collect_influence(operations:const InitializationOperations in O, states:co
     val state <- no_node();
     val at <- no_node();
     val reset <- false;
-    for (item in 0:UInt64 .. intrinsic (len)(work)) {
+    for (item in 0:UInt64 .. work.size) {
         if (item == count) return;
         state <- work[item];
         at <- states[state].operation;
@@ -131,7 +131,7 @@ func complete_unready(operations:const InitializationOperations in O, states:con
     };
     val state <- no_node();
     val at <- no_node();
-    for (item in 0:UInt64 .. intrinsic (len)(work)) {
+    for (item in 0:UInt64 .. work.size) {
         if (item == count) return;
         state <- work[item];
         at <- states[state].operation;
@@ -178,7 +178,7 @@ export func complete_initialization_readiness(
 export func check_initialization(operations:const InitializationOperations in O,
                                  rejected:const InitializationTags in P, result:InitializationResult in R) -> bool
     where {const owner O, const owner P, owner R} {
-    for (at in 0:UInt64 .. intrinsic (len)(operations)) {
+    for (at in 0:UInt64 .. operations.size) {
         if (rejected[at]) {
             result.node <- operations[at].site;
             result.diagnostic <- if (operations[at].access == PromiseWrite) { incomplete_place_initialization() }

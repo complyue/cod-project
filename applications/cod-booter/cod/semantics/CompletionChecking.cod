@@ -6,7 +6,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
         CaseFallthrough, CaseFailure
 };
 using "./../syntax/ParserStorage.cod" ExprPayload {
-    ArrayLength, IndexSelection, NameReference, IntegerLiteral, TypedIntegerLiteral, BooleanLiteral, ComparisonExpression,
+    IndexSelection, NameReference, IntegerLiteral, TypedIntegerLiteral, BooleanLiteral, ComparisonExpression,
     ReturningCondition, Conditional, Disjunction, Conjunction, Parenthesized, FieldSelection, EmptyCall,
     CaseExpression, CaseArm, ConstructorCasePattern, ReferenceCasePattern, CaseValueReceiver, BlockSyntax, BlockItem, ReturnValue,
     Call, ArgumentItem, RangeHeader, RangeLoop, LocalBinding, ArithmeticExpression,
@@ -187,7 +187,7 @@ export data CompletionRecovery {
 
 export func recovery_body_available(recovery:const CompletionRecoverySites in R, at:UInt64) -> bool
     where {const owner R} {
-    val extent <- intrinsic (len)(recovery);
+    val extent <- recovery.size;
     if (extent == 0:UInt64) return true;
     if (at >= extent) return false;
     val body <- recovery[at].body;
@@ -303,7 +303,7 @@ func complete_checked_drains(sites:CompletionSites in X, prefixes:const DrainPre
     facts:const OperandFacts in F, links:const NameWork in L, recovery:const CompletionRecoverySites in P,
     report:CompletionCheckResult in R, used:UInt64) -> bool
     where {owner X, const owner J, const owner F, const owner L, const owner P, owner R} {
-    if (intrinsic (len)(prefixes) == 0:UInt64) return true;
+    if (prefixes.size == 0:UInt64) return true;
     val count <- 0:UInt64;
     for (at in 0:UInt64 .. used) {
         if (sites[at].cleanup_flags == checked_drain_arrival() && recovery_body_available(recovery, at)) {
@@ -380,7 +380,7 @@ func retain_checked_drain_failures(nodes:const ExprNodes in N, sites:const Compl
         if (sites[at].cleanup_flags == rejected_checked_drain() && recovery_body_available(recovery, at)) {
             report.diagnostic <- uncovered_deferred_failure();
             report.node <- at;
-            if (intrinsic (len)(recovery) == 0:UInt64) {
+            if (recovery.size == 0:UInt64) {
                 if (state.remaining != 0:UInt64) { (state.resume_after <- at):void };
                 return false
             };
@@ -505,7 +505,7 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
                      sites:CompletionSites in X, prefixes:DrainPrefixes in J,
                      at:UInt64, used:UInt64, revision:UInt64) -> void
     where {const owner N, const owner B, const owner F, const owner V, owner X, owner J} {
-    val staged <- at < intrinsic (len)(prefixes);
+    val staged <- at < prefixes.size;
     val prefix <- sites[at].destination;
     if (staged && prefix < at) {
         prefixes[at].before <- prefix;
@@ -729,7 +729,7 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
         call <- no_node(); supplied <- no_node(); receivers <- no_node();
         body <- no_node(); full_scope <- false
     };
-    if (at < intrinsic (len)(views)) {
+    if (at < views.size) {
         case views[at] of {
             OrdinaryHereLabel { val input <- operand, } -> {
                 inherit_context(sites, at, input, guard, incoming, replacing);
@@ -754,7 +754,7 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     if (inspect_here_invocation(nodes, revision, used, at, supplied) == HereReady) {
         inherit_context(sites, at, supplied.call, guard, incoming, replacing);
-        if (at < intrinsic (len)(views) &&
+        if (at < views.size &&
             (case views[at] of { OrdinaryHereWrapper -> true; _ -> false })) {
             inherit_context(sites, at, supplied.supplied, guard, incoming, replacing)
         } else {
@@ -850,11 +850,6 @@ func direct_operand(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
-                ArrayLength { val target <-, } -> {
-                    if (!published_syntax_id(nodes, revision, at, target)) return false;
-                    child <- target.index;
-                    true
-                };
                 (BindSymbolEffect { val input <-, }) -> {
                     if (!published_syntax_id(nodes, revision, at, input)) return false;
                     (child <- input.index):void;
@@ -953,13 +948,13 @@ func supplier_defer_scope(nodes:const ExprNodes in N, names:const NameBindings i
     used:UInt64, revision:UInt64) -> UInt64
     where {const owner N, const owner B, const owner F, const owner X, const owner V} {
     val outline <- sites[action].supplied_body;
-    if (outline >= intrinsic (len)(views) || sites[outline].supplied_body != no_node() ||
+    if (outline >= views.size || sites[outline].supplied_body != no_node() ||
         sites[outline].delayed_action != no_node()) return no_node();
     val opening <- case views[outline] of {
         OrdinaryHereBody { val call <-, } -> call;
         _ -> no_node()
     };
-    if (opening >= intrinsic (len)(views) || sites[opening].registration != no_node() ||
+    if (opening >= views.size || sites[opening].registration != no_node() ||
         sites[opening].delayed_action != no_node() ||
         !(case views[opening] of { OrdinaryHereCall -> true; _ -> false })) return no_node();
     ref syntax = make HereSites {
@@ -1324,9 +1319,9 @@ func check_call_completion(nodes:const ExprNodes in N, names:const NameBindings 
 
 func synchronous_object_loan_group(views:const SuppliedViews in V, body:UInt64)
     -> bool where {const owner V} {
-    if (body >= intrinsic (len)(views)) return false;
+    if (body >= views.size) return false;
     return case views[body] of {
-        OrdinaryHereBody { val call <-, } -> call < intrinsic (len)(views) &&
+        OrdinaryHereBody { val call <-, } -> call < views.size &&
             (case views[call] of { ImportedHereCall -> true; _ -> false });
         _ -> false
     }
@@ -1334,7 +1329,7 @@ func synchronous_object_loan_group(views:const SuppliedViews in V, body:UInt64)
 
 func synchronous_loan_group(views:const SuppliedViews in V, body:UInt64)
     -> bool where {const owner V} {
-    if (body >= intrinsic (len)(views)) return false;
+    if (body >= views.size) return false;
     return prepared_synchronous_group(views, body) || synchronous_object_loan_group(views, body) ||
         (case views[body] of { PreparedSynchronousLoanHere -> true; _ -> false })
 }
@@ -1493,8 +1488,8 @@ func supports_immediate_numeric_exit(nodes:const ExprNodes in N, names:const Nam
 
 func requires_byte_completion(views:const SuppliedViews in V, demand:const DeclarationDemands in D,
     definition:UInt64) -> bool where {const owner V, const owner D} {
-    return if (intrinsic (len)(demand) == 0:UInt64) { prepared_byte_function(views, definition, false) }
-        else { definition < intrinsic (len)(demand) && demand[definition].requires_byte_completion }
+    return if (demand.size == 0:UInt64) { prepared_byte_function(views, definition, false) }
+        else { definition < demand.size && demand[definition].requires_byte_completion }
 }
 
 enum ExceptionInitialization:UInt8 { InitializedException, AbruptExceptionInitializer, InvalidExceptionInitializers, }
@@ -1546,7 +1541,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         record_registration(sites, names[at].scope, at);
         return 0:UInt8
     };
-    val initializer_read <- at < intrinsic (len)(constructions) && (case constructions[at] of {
+    val initializer_read <- at < constructions.size && (case constructions[at] of {
         ExceptionInitializerTargetRead -> true;
         _ -> false
     });
@@ -1586,7 +1581,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         return route_failure(nodes, names, links, facts, sites, at, used, revision,
             index_out_of_bounds_identity(), 0:UInt8, possible_failure());
     if (facts[at].allocation_owner != no_node()) {
-        val generic <- at < intrinsic (len)(views) && (case views[at] of { BoundGenericCall -> true; _ -> false });
+        val generic <- at < views.size && (case views[at] of { BoundGenericCall -> true; _ -> false });
         if ((allocated_source_array(facts, at) || generic) && delayed) return unproved_deferred_error();
         val owner_site <- facts[at].allocation_owner;
         ref acquisition = make RegionConstructionSites {
@@ -1600,7 +1595,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     ref failure = make ExceptionType {
         defining_module <- 0:UInt64; declaration <- no_node(); checked <- false;
     };
-    if (at < intrinsic (len)(views) && (case views[at] of {
+    if (at < views.size && (case views[at] of {
         BoundHandleLoan { val owner_site <-, } -> owner_site == at && facts[at].kind == source_handle_loan();
         ObjectHandleSymbolInstallation -> true;
         _ -> false
@@ -1609,7 +1604,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         record_registration(sites, names[at].scope, at);
         return 0:UInt8
     };
-    if (delayed && at < intrinsic (len)(views) && (case views[at] of {
+    if (delayed && at < views.size && (case views[at] of {
         PreparedObjectAcquisition -> true;
         _ -> false
     })) return unproved_deferred_error();
@@ -1652,7 +1647,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             if (native_supplier != no_node()) {
                 if (facts[at].loans_local_handle || facts[at].loans_array_slot) return unproved_deferred_error();
                 if (facts[at].loans_scoped_aggregate &&
-                    !(at < intrinsic (len)(views) && native_supplier < intrinsic (len)(views) &&
+                    !(at < views.size && native_supplier < views.size &&
                         (case views[at] of {
                             SourceLoanProcedureCall ->
                                 (case views[native_supplier] of { PreparedNativeSourceHere -> true; _ -> false });
@@ -1672,11 +1667,11 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             return 0:UInt8;
         };
         val slice <- facts[at].text_intrinsic == text_slice_export();
-        val text_oom <- at < intrinsic (len)(text) && text[at].out_of_memory;
-        val text_bounds <- at < intrinsic (len)(text) && text[at].bounds;
-        if (at < intrinsic (len)(text) && text[at].numeric_fault &&
+        val text_oom <- at < text.size && text[at].out_of_memory;
+        val text_bounds <- at < text.size && text[at].bounds;
+        if (at < text.size && text[at].numeric_fault &&
             !supports_immediate_numeric_exit(nodes, names, views, sites, at, used)) return unproved_numeric_fault_route();
-        if ((text_oom || slice || text_bounds || (at < intrinsic (len)(text) && text[at].invalid_slice)) &&
+        if ((text_oom || slice || text_bounds || (at < text.size && text[at].invalid_slice)) &&
             (sites[at].registration != no_node() || sites[at].delayed_action != no_node()))
             return unproved_deferred_error();
         if (slice && sites[at].supplied_body != no_node()) return unproved_deferred_error();
@@ -1754,7 +1749,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     val completion <- completion_syntax(nodes, at);
     if (completion == BreakCompletion) {
         val destination <- names[at].declaration;
-        if (destination < intrinsic (len)(views) && (case views[destination] of {
+        if (destination < views.size && (case views[destination] of {
             OrdinaryHereBody -> true;
             OrdinaryHereWrapper -> true;
             _ -> false
@@ -1784,7 +1779,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
                 };
                 (NamedThrow) -> {
                     sites[at].can_continue <- 0:UInt8;
-                    if (at >= intrinsic (len)(constructions)) return unproved_throw_operand();
+                    if (at >= constructions.size) return unproved_throw_operand();
                     return case constructions[at] of {
                         (ConstructedException { val failure <- nominal, val first <- first_initializer, }) -> {
                             case exception_initialization(constructions, sites, at, first) of {
@@ -1883,7 +1878,6 @@ func array_reader_operation(nodes:const ExprNodes in N, facts:const OperandFacts
             Conjunction -> true;
             Parenthesized -> true;
             FieldSelection -> true;
-            ArrayLength -> true;
             ArithmeticExpression -> numeric_reader &&
                 (facts[at].kind == scalar_u64() || facts[at].kind == scalar_u8() || facts[at].kind == never_result());
             Call -> literal_call || (result == builtin_bool() && (prepared_array_length_call(views, at) ||
@@ -2166,7 +2160,7 @@ func scope_item_path(nodes:const ExprNodes in N, names:const NameBindings in B, 
         };
         return OpenScopePath:ScopePath
     };
-    if (at < intrinsic (len)(views)) {
+    if (at < views.size) {
         case views[at] of {
             OrdinaryHereInvocation { val formal <-, } -> {
                 if (formal != route.formal || sites[at].registration != no_node() ||
@@ -2248,12 +2242,12 @@ func scope_here_path(nodes:const ExprNodes in N, names:const NameBindings in B, 
     ref first = make UInt64 { no_node() };
     if (inspect_callable(nodes, revision, used, definition, receiver) != ModuleCallable ||
         receiver.body == no_node() ||
-        !signature_formals(nodes, revision, used, receiver.signature, first) || first >= intrinsic (len)(views))
+        !signature_formals(nodes, revision, used, receiver.signature, first) || first >= views.size)
         return OpenScopePath:ScopePath;
     val formal <- first;
     if (!(case views[formal] of { HereFormalContract -> true; _ -> false })) return OpenScopePath:ScopePath;
     val next <- links[formal].next;
-    if (next < intrinsic (len)(views) && (case views[next] of { HereFormalContract -> true; _ -> false }))
+    if (next < views.size && (case views[next] of { HereFormalContract -> true; _ -> false }))
         return OpenScopePath:ScopePath;
     val actual <- supplied;
     if (actual == no_node()) {
@@ -2266,7 +2260,7 @@ func scope_here_path(nodes:const ExprNodes in N, names:const NameBindings in B, 
     ref group = make HereSites {
         call <- no_node(); supplied <- no_node(); receivers <- no_node(); body <- no_node(); full_scope <- false
     };
-    if (actual >= intrinsic (len)(views) ||
+    if (actual >= views.size ||
         !(case views[actual] of { OrdinaryHereBody { val opening <- call, } -> opening == call; _ -> false }) ||
         !inspect_here_actual(nodes, revision, used, actual, group) || group.full_scope ||
         names[group.body].scope != scope) return OpenScopePath:ScopePath;
@@ -2305,11 +2299,11 @@ func scope_suffix_path(nodes:const ExprNodes in N, names:const NameBindings in B
         at <- entry.item;
         call <- no_node();
         supplied <- no_node();
-        if (at < intrinsic (len)(views) && (case views[at] of { OrdinaryHereWrapper -> true; _ -> false })) {
+        if (at < views.size && (case views[at] of { OrdinaryHereWrapper -> true; _ -> false })) {
             if (inspect_here_invocation(nodes, revision, used, at, attached) != HereReady) return OpenScopePath:ScopePath;
             call <- attached.call;
             (supplied <- attached.supplied):void
-        } else { if (at < intrinsic (len)(views) && (case views[at] of { OrdinaryHereCall -> true; _ -> false })) {
+        } else { if (at < views.size && (case views[at] of { OrdinaryHereCall -> true; _ -> false })) {
             (call <- at):void
         } };
         if (call == no_node()) {
@@ -2499,7 +2493,7 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
                     invocation_reached(nodes, sites, at, used, revision) &&
                         (imported_array_escapes(views, at, category) ||
                             (!facts[at].loans_array_slot && links[at].imported_array_read_completion == NoArrayRead &&
-                             !(at < intrinsic (len)(views) &&
+                             !(at < views.size &&
                                (case views[at] of { CheckedImportedArraySlotCall -> true; _ -> false }))))
                 } else { can_continue(sites, at) });
             # A routed regional placement has a second unchecked exit. It
@@ -2518,8 +2512,8 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
             # The completed slice also has an invalid-range/UTF-8 exit.
             # Its catch test is independent of the recorded allocation exit.
             invalid_slice <- slice_summary && (facts[at].text_intrinsic == text_slice_export() ||
-                (at < intrinsic (len)(text) && text[at].invalid_slice)) && invocation_reached(nodes, sites, at, used, revision);
-            text_bounds <- text_bounds_summary && at < intrinsic (len)(text) && text[at].bounds &&
+                (at < text.size && text[at].invalid_slice)) && invocation_reached(nodes, sites, at, used, revision);
+            text_bounds <- text_bounds_summary && at < text.size && text[at].bounds &&
                 invocation_reached(nodes, sites, at, used, revision);
             if (needs_body_check(demand, at) && (imported || allocation || broad_rethrow || replacement || invalid_slice || text_bounds) &&
                 (array_summary || sites[at].replacing_try == no_node()) &&
@@ -2577,7 +2571,7 @@ func collect_failure_edges(nodes:const ExprNodes in N, names:const NameBindings 
 
 func independent_failure_path(proofs:const DeferredProofs in P, definition:UInt64, at:UInt64)
     -> bool where {const owner P} {
-    if (intrinsic (len)(proofs) == 0:UInt64) return true;
+    if (proofs.size == 0:UInt64) return true;
     val prefix <- proofs[definition].prefix;
     return prefix == no_node() || (at < prefix && proofs[at].ordinary_site)
 }
@@ -2602,7 +2596,7 @@ func add_failure_callers(edges:const EscapingFailureEdges in E, reached:ReachedF
     val count <- pending;
     val use <- edges[base + definition].first_use;
     val caller <- no_node();
-    for (unused in 0:UInt64 .. intrinsic (len)(reached)) {
+    for (unused in 0:UInt64 .. reached.size) {
         if (use == no_node()) return count;
         caller <- edges[base + use].caller;
         if (independent_failure_path(proofs, caller, use)) {
@@ -2618,7 +2612,7 @@ func complete_escaping_failures(edges:const EscapingFailureEdges in E, reached:R
     proofs:const DeferredProofs in P, base:UInt64, initial:UInt64)
     -> UInt64 where {const owner E, owner W, const owner P} {
     val count <- initial;
-    for (item in 0:UInt64 .. intrinsic (len)(reached)) {
+    for (item in 0:UInt64 .. reached.size) {
         if (item == count) return count;
         (count <- add_failure_callers(edges, reached, proofs, base, reached[item].order, count)):void
     };
@@ -2946,12 +2940,12 @@ func prepare_completion_context(nodes:const ExprNodes in N, tree:const ParseResu
     ref tail = make UInt64 { no_node() };
     if (tree.diagnostic != 0:UInt8 || tree.used == 0:UInt64 || tree.used > syntax_len(nodes) || tree.root != tree.used - 1:UInt64 ||
         !module_tail(nodes, tree.revision, tree.used, tree.root, tail)) return false;
-    val construction_count <- intrinsic (len)(constructions);
-    val prefix_count <- intrinsic (len)(prefixes);
+    val construction_count <- constructions.size;
+    val prefix_count <- prefixes.size;
     if ((prefix_count != 0:UInt64 && prefix_count < tree.used) ||
         (construction_count != 0:UInt64 && construction_count < tree.used) ||
-        intrinsic (len)(names) < tree.used || intrinsic (len)(links) < tree.used ||
-        intrinsic (len)(facts) < tree.used || intrinsic (len)(sites) < tree.used) {
+        names.size < tree.used || links.size < tree.used ||
+        facts.size < tree.used || sites.size < tree.used) {
         report.diagnostic <- completion_storage_exhausted();
         return false;
     } else {};
@@ -2961,7 +2955,7 @@ func prepare_completion_context(nodes:const ExprNodes in N, tree:const ParseResu
     val drain <- no_node();
     ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
     for (at in 0:UInt64 .. tree.used) {
-        if (at < intrinsic (len)(prefixes)) {
+        if (at < prefixes.size) {
             drain <- names[at].scope;
             if (drain < tree.used &&
                 inspect_defer(nodes, tree.revision, tree.used, at, deferred) == DeferFallback) {
@@ -3009,7 +3003,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
                                     state:CompletionRecovery in A, report:CompletionCheckResult in R) -> bool
     where {const owner N, const owner T, const owner B, const owner L, const owner F, const owner H, const owner Q,
            const owner D, const owner E, owner X, owner J, owner P, owner A, owner R} {
-    val recovering <- intrinsic (len)(recovery) != 0:UInt64;
+    val recovering <- recovery.size != 0:UInt64;
     val can_recover <- recovering || state.remaining != 0:UInt64;
     val first <- 0:UInt64;
     val resuming_drain_findings <- false;
@@ -3064,7 +3058,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
                 withhold_completion_body(recovery, at);
                 (state.outstanding <- true):void
             } else {
-                if (at < intrinsic (len)(demand) && demand[at].slot_body) { (slot_bodies <- true):void };
+                if (at < demand.size && demand[at].slot_body) { (slot_bodies <- true):void };
                 report.diagnostic <- check_event(
                     nodes, names, links, facts, views, demand, constructions, sites, at, tree.used, tree.revision, text);
                 if (report.diagnostic == 0:UInt8 && facts[at].scope_void_suffix &&
@@ -3104,12 +3098,12 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
                     retain_completion_rejection(nodes, recovery, state, at, report.diagnostic, tree.used, tree.revision)
                 } else {
                     deferred_aggregates <- deferred_aggregates || sites[at].event == publishes_deferred_failures();
-                    text_bounds <- text_bounds || (at < intrinsic (len)(text) && text[at].bounds);
+                    text_bounds <- text_bounds || (at < text.size && text[at].bounds);
                     text_slice <- text_slice || (facts[at].text_intrinsic == text_slice_export() &&
-                        sites[at].event == possible_failure()) || (at < intrinsic (len)(text) && text[at].invalid_slice);
+                        sites[at].event == possible_failure()) || (at < text.size && text[at].invalid_slice);
                     builder_append <- builder_append || ((facts[at].text_intrinsic == builder_append_export() ||
                         facts[at].text_method != no_node()) && sites[at].event == possible_failure());
-                    definition <- if (at < intrinsic (len)(demand)) { (demand[at].scope) } else { no_node() };
+                    definition <- if (at < demand.size) { (demand[at].scope) } else { no_node() };
                     if (definition < tree.used && definition != at &&
                         sites[definition].array_read_completion != NoArrayRead) {
                         reader_result <- array_reader_result_kind(views, definition);
@@ -3163,7 +3157,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
         };
         (state.first_scope_suffix <- no_node()):void
     };
-    if (intrinsic (len)(prefixes) != 0:UInt64) {
+    if (prefixes.size != 0:UInt64) {
         if (!resuming_drain_findings &&
             !complete_checked_drains(sites, prefixes, facts, links, recovery, report, tree.used)) return false;
         if (!retain_checked_drain_failures(nodes, sites, recovery, state, report, first_drain_finding, tree.used, tree.revision)) {

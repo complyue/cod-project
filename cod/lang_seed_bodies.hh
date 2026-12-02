@@ -3808,12 +3808,7 @@ class BodyExtraction {
       }
       if (expr.intrinsic && expr.text == "len") {
         expect(expr.children.size() == 1, expr.at, "array length requires one operand");
-        const auto &array = operand(expr, 0);
-        if (array.type != Type::never)
-          expect(array.view && array.type.kind == Type::array, expr.at, "array length requires an array view");
-        op.type = array.type == Type::never ? Type::never : Type::uint64;
-        op.builtin = BuiltinOperation::array_length;
-        return op;
+        return array_size(expr, operand(expr, 0));
       }
       if (!expr.intrinsic)
         if (const auto *local = std::get_if<LocalProcedure>(find(expr.text)))
@@ -5129,6 +5124,7 @@ class BodyExtraction {
         case Kind::field: {
           const auto base = read(*expr.children.front());
           if (base.type == Type::never) return abrupt_place();
+          if (base.type.kind == Type::array && expr.text == "size") return array_size(expr, base);
           if (base.type.kind == Type::sum) return sum_field_operand(program(), expr, base, placement);
           return product_field_operand(program(), expr, base, placement);
         }
@@ -7209,9 +7205,19 @@ class BodyExtraction {
       return op;
     }
 
+    static CheckedOperation array_size(const Expression &expr, const CheckedOperation &array) {
+      if (array.type != Type::never)
+        expect(array.view && array.type.kind == Type::array, expr.at, "array size requires a live array view");
+      CheckedOperation op;
+      op.type = array.type == Type::never ? Type::never : Type::uint64;
+      op.builtin = BuiltinOperation::array_length;
+      return op;
+    }
+
     static CheckedOperation stored_field(const CheckedProgram &program, const OwnerFacts &facts,
                                          const Expression &expr, const CheckedOperation &base) {
       if (base.type == Type::never) return abrupt_place();
+      if (base.type.kind == Type::array && expr.text == "size") return array_size(expr, base);
       const auto placement = [&](size_t owner) { return facts.owner_placement(owner); };
       if (base.type.kind == Type::sum) return sum_field_operand(program, expr, base, placement);
       return product_field_operand(program, expr, base, placement);

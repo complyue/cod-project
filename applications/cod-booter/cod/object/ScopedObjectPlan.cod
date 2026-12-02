@@ -71,7 +71,7 @@ func capturable_word(facts:const OperandFacts in F, place:UInt64) -> bool where 
 func add_capture(rows:ScopedObjectSites in R, captures:ScopedCaptures in R,
     count:UInt64 in C, handler:UInt64, word:UInt64, binding:UInt64, use:UInt64)
     -> bool where {owner R, owner C} {
-    if (count >= intrinsic (len)(captures)) return false;
+    if (count >= captures.size) return false;
     captures[count] <- make ScopedCapture {
         word <- word; binding <- binding; use <- use; next <- rows[handler].first_capture
     };

@@ -126,7 +126,7 @@ export proc write_provider_view(header:StringBuilder in H, stubs:StringBuilder i
                                interfaces:const ModuleInterfaces in G, used:UInt64, array_row:UInt64,
                                spellings:const SourceBytes in G, spelling_used:UInt64) -> bool
     where {owner H, owner S, const owner L, const owner N, const owner G} {
-    if (used > intrinsic (len)(interfaces) || spelling_used > intrinsic (len)(spellings) ||
+    if (used > interfaces.size || spelling_used > spellings.size ||
         array_row >= used || interfaces[array_row:InterfaceRow].interface_kind != array_type() ||
         interfaces[array_row:InterfaceRow].value_kind != 0:UInt8 || interfaces[array_row:InterfaceRow].entry_count != 0:UInt64) return false;
     val element <- interfaces[array_row:InterfaceRow].element_kind;

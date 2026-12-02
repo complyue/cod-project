@@ -203,19 +203,9 @@ func touch_word(source:const SourceBytes in S, token:const Token in T) -> bool
     return word_is(source, token, "touch")
 }
 
-export func intrinsic_word(source:const SourceBytes in S, token:const Token in T) -> bool
-    where {const owner S, const owner T} {
-    return word_is(source, token, "intrinsic")
-}
-
-export func len_word(source:const SourceBytes in S, token:const Token in T) -> bool
-    where {const owner S, const owner T} {
-    return word_is(source, token, "len")
-}
-
 export func reserved_value_name(source:const SourceBytes in S, token:const Token in T) -> bool
     where {const owner S, const owner T} {
-    return module_only_name(source, token) || touch_word(source, token) || intrinsic_word(source, token) ||
+    return module_only_name(source, token) || touch_word(source, token) ||
         true_word(source, token) || false_word(source, token) || null_word(source, token) || not_word(source, token) ||
         func_word(source, token) || proc_word(source, token) || ref_word(source, token) || ptr_word(source, token) ||
         val_word(source, token) || const_word(source, token) || make_word(source, token) || return_word(source, token) ||
@@ -577,7 +567,7 @@ func symbolic_source_byte(byte:UInt8) -> bool {
 
 export func operator_past(source:const SourceBytes in S, first:UInt64, past:UInt64) -> UInt64
     where {const owner S} {
-    if (first >= past || past > intrinsic (len)(source) || !symbolic_source_byte(source[first]))
+    if (first >= past || past > source.size || !symbolic_source_byte(source[first]))
         return first;
     for (at in first + 1:UInt64 .. past) {
         if (!symbolic_source_byte(source[at])) return at

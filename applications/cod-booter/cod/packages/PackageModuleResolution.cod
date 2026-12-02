@@ -15,7 +15,7 @@ export proc probe_package_roots(
     rows:const PackageSourceRoots in G, paths:const SourceBytes in G, row_count:UInt64, path_used:UInt64,
     module:const SourceBytes in M, first:UInt64, past:UInt64)
     -> val PackageResolution where {const owner G, const owner M} {
-    if (row_count > intrinsic (len)(rows) || path_used > intrinsic (len)(paths) ||
+    if (row_count > rows.size || path_used > paths.size ||
         classify_module_path(module, first, past) != PackagePath) {
         return make SearchFailed { os_error <- 0:UInt64 }
     };

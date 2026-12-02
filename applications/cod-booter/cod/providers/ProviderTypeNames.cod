@@ -17,7 +17,7 @@ export data ProviderPrefixes {
 export proc emit_provider_interface_name(spellings:const SourceBytes in G, spelling_used:UInt64,
                                          rows:const ModuleInterfaces in G, head:UInt64)
     -> bool where {const owner G} {
-    if (spelling_used > intrinsic (len)(spellings) || head >= intrinsic (len)(rows) ||
+    if (spelling_used > spellings.size || head >= rows.size ||
         rows[head:InterfaceRow].name_past > spelling_used) return false;
     return emit_provider_identifier(spellings, rows[head:InterfaceRow].name_first, rows[head:InterfaceRow].name_past);
 }
@@ -50,10 +50,10 @@ export proc emit_checked_provider_enum_name(visits:const Visits in G, keys:const
                                             spellings:const SourceBytes in G, rows:const ModuleInterfaces in G,
                                             prefix:const ProviderPrefixes in R, head:UInt64)
     -> bool where {const owner G, const owner R} {
-    if (prefix.interfaces > intrinsic (len)(rows) || head >= prefix.interfaces ||
+    if (prefix.interfaces > rows.size || head >= prefix.interfaces ||
         rows[head:InterfaceRow].interface_kind != enum_type() || rows[head:InterfaceRow].entry_count >= prefix.interfaces - head ||
-        prefix.spellings > intrinsic (len)(spellings) || rows[head:InterfaceRow].name_past > prefix.spellings ||
-        prefix.keys > intrinsic (len)(keys)) return false;
+        prefix.spellings > spellings.size || rows[head:InterfaceRow].name_past > prefix.spellings ||
+        prefix.keys > keys.size) return false;
     ref entry = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64; };
     ref origin = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64; };
     if (!checked_module_key(visits, prefix.modules, prefix.keys, 1:UInt64, entry) ||

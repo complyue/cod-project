@@ -7,11 +7,11 @@ using "./NativeDeclarations.cod" {
         ImportedWorkspaceSumWriterCandidate }, ArraySlotElement { ProductArrayElement, SumArrayElement },
     unsupported_owning_region_result
 };
-using "./NameResolution.cod" { brand_type, numeric_brand_type };
+using "./NameResolution.cod" { brand_type, numeric_brand_type, size_member_spelling };
 using "./../SourceStorage.cod" SourceBytes;
 using "./../SourceAccess.cod" same_bytes;
 using "./../syntax/ParserStorage.cod" {
-    AstRow, AstSlot { Occupied }, ExprPayload { ArrayLength, Formal, RegionDefinition },
+    AstRow, AstSlot { Occupied }, ExprPayload { Formal, RegionDefinition },
     ExprNodes, no_node, checked_ref_argument, block_tail, ungrouped, binds_local_storage, syntax_first, syntax_past, DeclarationSites, inspect_declaration,
     SumArmSites, inspect_sum_arm, first_sequence_entry, FormalSites, inspect_formal, formal_binding_is_fixed,
     BindingSites, inspect_binding, DeclarationSyntax { ArrayTypeDeclaration, NativeRecord, NominalRecord, NominalSum, NamedRegion },
@@ -168,10 +168,10 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
             case_pattern(nodes, used, at) == ConstructorCaseTarget)
             return true;
         if (inspect_field_selection(nodes, revision, used, at, field) &&
-            inspect_field_selection(nodes, revision, used, field.receiver, field)) return true;
+            (names[field.field].kind == size_member_spelling() ||
+             inspect_field_selection(nodes, revision, used, field.receiver, field))) return true;
         if (case nodes[at:AstRow] of {
             Occupied { val syntax <- node, } -> case syntax.payload of {
-                ArrayLength -> true;
                 RegionDefinition -> true;
                 Formal { val mode <-, } -> mode == ReferenceSlotFormal;
                 _ -> false
@@ -248,7 +248,7 @@ func describe_published_array_element(names:const NameBindings in B, selected:co
     interfaces:const ModuleInterfaces in G, published:UInt64, marker:UInt64, expected_kind:UInt8, element:DeclaredType in T) -> bool
     where {const owner B, const owner E, const owner G, owner T} {
     val selection <- names[marker].declaration;
-    if (names[marker].kind != ordinary_selection() || selection >= intrinsic (len)(selected) ||
+    if (names[marker].kind != ordinary_selection() || selection >= selected.size ||
         selected[selection:AstRow].kind != array_export()) return false;
     val head <- (find_interface(interfaces, published, selected[selection:AstRow].origin_module, selected[selection:AstRow].identity)):UInt64;
     if (head == no_node() || interfaces[head:InterfaceRow].interface_kind != array_type() ||
@@ -306,7 +306,7 @@ func case_bits_type(type:const DeclaredType in T, aggregate:const AggregateFacts
     val kind <- type.kind;
     if (kind != record_type() && kind != sum_type()) return false;
     val storage <- if (type.defining_module == 0:UInt64) {
-        if (type.identity >= intrinsic (len)(aggregate)) return false;
+        if (type.identity >= aggregate.size) return false;
         (aggregate[type.identity].storage)
     } else {
         checked_aggregate_storage(interfaces, published, type.defining_module, type.identity, kind)
@@ -323,7 +323,7 @@ export func prepare_imported_indexed_loan(nodes:const ExprNodes in N, names:cons
     where {const owner N, const owner B, const owner E, const owner I, const owner A, owner F} {
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     if (inspect_sequence_entry(nodes, revision, used, argument, entry) != ArgumentSequence ||
-        entry.item >= intrinsic (len)(facts)) return;
+        entry.item >= facts.size) return;
     ref loan = make IndexedCaseLoan {
         expression <- no_node(); array <- no_node(); index <- no_node(); owner_site <- no_node();
         array_module <- 0:UInt64; array_type <- no_node();
@@ -427,7 +427,7 @@ func read_local_reference_field(nodes:const ExprNodes in N, names:const NameBind
     };
     ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
     ref element = make DeclaredType { kind <- builtin_u8(); defining_module <- 0:UInt64; identity <- no_node() };
-    val branded <- module == 0:UInt64 && identity < intrinsic (len)(views) && case views[identity] of {
+    val branded <- module == 0:UInt64 && identity < views.size && case views[identity] of {
         BrandedArraySchema { val schema <- element, val domain <- index, } -> {
             element.kind <- schema.kind;
             element.defining_module <- schema.defining_module;
@@ -656,9 +656,9 @@ func published_case_constructor(selected:const SelectedExports in E,
     interfaces:const ModuleInterfaces in I, published:UInt64, sum:const DeclaredType in T,
     spelling:UInt64, position:SumConstructorPosition in P) -> UInt64
     where {const owner E, const owner I, const owner T, owner P} {
-    if (spelling >= intrinsic (len)(selected)) return no_node();
+    if (spelling >= selected.size) return no_node();
     val site <- selected[spelling:AstRow].constructor_selection;
-    if (site >= intrinsic (len)(selected)) return no_node();
+    if (site >= selected.size) return no_node();
     val head <- (find_interface(interfaces, published, sum.defining_module, sum.identity)):UInt64;
     if (head == no_node() || selected[site:AstRow].sum_head != head) return no_node();
     val chosen <- selected[spelling:AstRow].constructor_row;
@@ -696,12 +696,12 @@ func published_named_field(source:const SourceBytes in S, nodes:const ExprNodes 
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
     published:UInt64, head:UInt64, selector:UInt64, used:UInt64)
     -> UInt64 where {const owner S, const owner N, const owner G} {
-    if (published > intrinsic (len)(interfaces) || head >= published ||
+    if (published > interfaces.size || head >= published ||
         interfaces[head:InterfaceRow].entry_count >= published - head ||
-        spelling_used > intrinsic (len)(spellings)) return no_node();
+        spelling_used > spellings.size) return no_node();
     val first <- syntax_first(nodes, used, selector);
     val past <- syntax_past(nodes, used, selector);
-    if (first >= past || past > intrinsic (len)(source)) return no_node();
+    if (first >= past || past > source.size) return no_node();
     for (field in head + 1:UInt64 .. head + 1:UInt64 + interfaces[head:InterfaceRow].entry_count) {
         if (interfaces[field:InterfaceRow].name_first >= interfaces[field:InterfaceRow].name_past ||
             interfaces[field:InterfaceRow].name_past > spelling_used) return no_node();
@@ -1377,7 +1377,7 @@ func prepare_lexical_bits_array(nodes:const ExprNodes in N, names:const NameBind
     local:const LocalBindingSites in L, used:UInt64, revision:UInt64) -> bool
     where {const owner N, const owner B, const owner V, owner F, const owner L} {
     val input <- local.initializer;
-    if (input >= at || input >= intrinsic (len)(views)) return false;
+    if (input >= at || input >= views.size) return false;
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node();
         owner_name <- no_node(); readonly <- false
@@ -2292,7 +2292,7 @@ func published_bits_schema(names:const NameBindings in B, selected:const Selecte
     };
     if (expected.kind != record_type() || names[requested].kind != ordinary_selection()) return no_node();
     val declaration <- names[requested].declaration;
-    if (declaration >= intrinsic (len)(selected) || selected[declaration:AstRow].kind != record_export() ||
+    if (declaration >= selected.size || selected[declaration:AstRow].kind != record_export() ||
         selected[declaration:AstRow].origin_module != expected.defining_module ||
         selected[declaration:AstRow].identity != expected.identity) return no_node();
     val head <- (find_interface(interfaces, published, expected.defining_module, expected.identity)):UInt64;
@@ -2497,7 +2497,7 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
             };
             if (root_initializer) {
                 child <- assignment.input;
-                if (array.target_kind != array_type() || child >= intrinsic (len)(views) ||
+                if (array.target_kind != array_type() || child >= views.size ||
                     !(case views[child] of {
                         PreparedArrayConstruction { val placement <-, } -> placement == no_node();
                         _ -> false
@@ -2672,7 +2672,7 @@ func prepare_slot_sum_input(nodes:const ExprNodes in N, names:const NameBindings
     if (arm >= used || names[transfer].kind != 0:UInt8)
         return case_problem(report, input, unproved_sum_subject());
     val sum <- work[arm].declaring_sum;
-    if (sum >= used || sum >= intrinsic (len)(aggregate) ||
+    if (sum >= used || sum >= aggregate.size ||
         aggregate[sum].storage != (CoDBitsAggregate:AggregateStorage))
         return case_problem(report, input, unproved_sum_subject());
     ref type = make DeclaredType { kind <- sum_type(); defining_module <- 0:UInt64; identity <- sum };
@@ -2880,7 +2880,7 @@ func prepare_indexed_aggregate_copy(nodes:const ExprNodes in N, names:const Name
             revision, supplied.kind, ReferenceFormal, target, type)) return false;
     val formal <- names[source.array].declaration;
     val sum <- supplied.kind == sum_type();
-    if ((!prepared && (formal >= intrinsic (len)(views) ||
+    if ((!prepared && (formal >= views.size ||
         (case views[formal] of {
             ArraySlotFormal {
                 val slot <-, val element <-, val owner_site <-, val type_module <-, val type_identity <-,
@@ -3169,8 +3169,8 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
     used:UInt64, revision:UInt64, emit_object:bool, first:UInt64 in P, report:DeclaredExpressionResult in R) -> bool
     where {const owner S, const owner N, const owner B, const owner E, owner W,
            const owner G, const owner A, owner F, const owner V, owner P, owner R} {
-    if (intrinsic (len)(facts) == 0:UInt64) return true;
-    if (used > intrinsic (len)(facts)) return case_problem(report, no_node(), unproved_sum_subject());
+    if (facts.size == 0:UInt64) return true;
+    if (used > facts.size) return case_problem(report, no_node(), unproved_sum_subject());
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     val mode <- ModuleCallable;
     val has_factory <- false;

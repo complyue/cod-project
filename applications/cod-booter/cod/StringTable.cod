@@ -30,7 +30,7 @@ func text_hash(source:const SourceBytes in S, first:UInt64, past:UInt64) -> UInt
 
 func string_bucket(table:const StringTable in G, source:const SourceBytes in S,
     first:UInt64, past:UInt64, hash:UInt64) -> UInt64 where {const owner G, const owner S} {
-    val capacity <- intrinsic (len)(table.buckets);
+    val capacity <- table.buckets.size;
     if (capacity == 0:UInt64) return 0:UInt64;
     val slot <- hash % capacity;
     val id <- no_string();
@@ -46,9 +46,9 @@ func string_bucket(table:const StringTable in G, source:const SourceBytes in S,
 
 export func find_string(table:const StringTable in G, source:const SourceBytes in S,
     first:UInt64, past:UInt64) -> StringId where {const owner G, const owner S} {
-    if (first > past || past > intrinsic (len)(source)) return no_string();
+    if (first > past || past > source.size) return no_string();
     val slot <- string_bucket(table, source, first, past, text_hash(source, first, past));
-    if (slot >= intrinsic (len)(table.buckets)) return no_string();
+    if (slot >= table.buckets.size) return no_string();
     return table.buckets[slot]
 }
 
@@ -67,7 +67,7 @@ func growing_extent(current:UInt64, required:UInt64) -> UInt64 {
 }
 
 func vacant_bucket(buckets:const StringBuckets in G, hash:UInt64) -> UInt64 where {const owner G} {
-    val capacity <- intrinsic (len)(buckets);
+    val capacity <- buckets.size;
     val slot <- hash % capacity;
     for (probe in 0:UInt64 .. capacity) {
         if (buckets[slot] == no_string()) return slot;
@@ -78,10 +78,10 @@ func vacant_bucket(buckets:const StringBuckets in G, hash:UInt64) -> UInt64 wher
 
 export proc intern_string(table:StringTable in G, source:const SourceBytes in S,
     first:UInt64, past:UInt64) -> StringId where {owner G, const owner S} {
-    if (first > past || past > intrinsic (len)(source)) return no_string();
+    if (first > past || past > source.size) return no_string();
     val hash <- text_hash(source, first, past);
     val old_slot <- string_bucket(table, source, first, past, hash);
-    val bucket_capacity <- intrinsic (len)(table.buckets);
+    val bucket_capacity <- table.buckets.size;
     if (old_slot < bucket_capacity && table.buckets[old_slot] != no_string()) return table.buckets[old_slot];
     if (table.count >= table.limit || table.count >= 4611686018427387903:UInt64) return no_string();
     val count <- table.count + 1:UInt64;
@@ -92,12 +92,12 @@ export proc intern_string(table:StringTable in G, source:const SourceBytes in S,
     ref bytes = table.bytes;
     ref entries = table.entries;
     ref buckets = table.buckets;
-    if (intrinsic (len)(bytes) < required) {
-        (bytes = make SourceBytes(growing_extent(intrinsic (len)(bytes), required), 0:UInt8) in G):void;
+    if (bytes.size < required) {
+        (bytes = make SourceBytes(growing_extent(bytes.size, required), 0:UInt8) in G):void;
         for (index in 0:UInt64 .. table.used) { (bytes[index] <- table.bytes[index]):void };
     };
-    if (intrinsic (len)(entries) < count) {
-        (entries = make StringEntries(growing_extent(intrinsic (len)(entries), count),
+    if (entries.size < count) {
+        (entries = make StringEntries(growing_extent(entries.size, count),
             make StringEntry { first <- 0:UInt64; past <- 0:UInt64; hash <- 0:UInt64; }) in G):void;
         for (index in 0:UInt64 .. table.count) {
             (entries[index:StringId] <- table.entries[index:StringId]):void

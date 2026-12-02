@@ -4734,6 +4734,13 @@ class LLVMEmission {
       return eager_builtin(expr, arguments, operation);
     }
     if (fact.installs_handler) return install_scoped_effect(expr, fact);
+    if (fact.builtin == BuiltinOperation::array_length) {
+      const auto &operand = *expr.children.front();
+      auto *address = emit_expression(operand, Projection::target);
+      if (!reachable()) return nullptr;
+      address = checked_address(address, operand, expr.at);
+      return discard ? empty_scalar() : pack(array_length(address), Type::uint64);
+    }
     switch (expr.kind) {
     case K::membership: return emit_membership(expr, fact, discard);
     case K::grouped: {
@@ -4881,15 +4888,6 @@ class LLVMEmission {
         fail_path(ExceptionCategory::out_of_memory, expr.at);
         b_.SetInsertPoint(ready);
         return empty_scalar();
-      }
-      if (fact.builtin == BuiltinOperation::array_length) {
-        const auto &operand = *expr.children.front();
-        auto *address = emit_expression(operand, Projection::target);
-        if (!reachable()) return nullptr;
-        address = checked_address(address, operand, expr.at);
-        if (discard) return empty_scalar();
-        auto *length = array_length(address);
-        return pack(length, Type::uint64);
       }
       std::vector<llvm::Value *> current_owners;
       auto *value = emit_ordinary_call(expr, current_owners);

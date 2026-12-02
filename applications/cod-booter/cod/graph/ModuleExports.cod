@@ -82,15 +82,15 @@ export func selected_spelling_matches(
     catalog:const SourceBytes in B, graph:const SourceBytes in G, graph_used:UInt64,
     name:const SourceBytes in M, first:UInt64, past:UInt64)
     -> bool where {const owner L, const owner S, const owner B, const owner G, const owner M} {
-    if (first >= past || past > intrinsic (len)(name) || graph_used > intrinsic (len)(graph))
+    if (first >= past || past > name.size || graph_used > graph.size)
         return false;
     return case spelling of {
         (SourceSpelling { val range <- span, }) -> {
-            range.first < range.past && range.past <= intrinsic (len)(source) &&
+            range.first < range.past && range.past <= source.size &&
                 same_bytes(source, range.first, range.past, name, first, past)
         };
         (CatalogSpelling { val range <- span, }) -> {
-            range.first < range.past && range.past <= intrinsic (len)(catalog) &&
+            range.first < range.past && range.past <= catalog.size &&
                 same_bytes(catalog, range.first, range.past, name, first, past)
         };
         (GraphSpelling { val range <- span, }) -> {
@@ -105,7 +105,7 @@ export func selected_name_matches(
     source:const SourceBytes in S, catalog:const SourceBytes in B, graph:const SourceBytes in G,
     graph_used:UInt64, first:UInt64, past:UInt64)
     -> bool where {const owner F, const owner S, const owner B, const owner G} {
-    if (index >= used || used > intrinsic (len)(selections)) return false;
+    if (index >= used || used > selections.size) return false;
     return case selections[index] of {
         (SelectedResource { val origin <- revision, val spelling <- local, val verb <- mode, }) -> {
             origin == revision && verb != ReexportResource &&
@@ -121,7 +121,7 @@ export func find_selected_name(
     source:const SourceBytes in S, catalog:const SourceBytes in B, graph:const SourceBytes in G,
     graph_used:UInt64, first:UInt64, past:UInt64)
     -> UInt64 where {const owner F, const owner S, const owner B, const owner G} {
-    if (used > intrinsic (len)(selections)) return no_node();
+    if (used > selections.size) return no_node();
     for (index in 0:UInt64 .. used) {
         if (selected_name_matches(selections, used, index, revision, source,
             catalog, graph, graph_used, first, past)) return index
@@ -156,8 +156,8 @@ export func compare_selected_bindings(
     source:const SourceBytes in S, catalog:const SourceBytes in B,
     graph:const SourceBytes in G, graph_used:UInt64)
     -> SelectionComparison where {const owner F, const owner S, const owner B, const owner G} {
-    if (before >= used || after >= used || used > intrinsic (len)(selections) ||
-        graph_used > intrinsic (len)(graph))
+    if (before >= used || after >= used || used > selections.size ||
+        graph_used > graph.size)
         return UnprovedSelection:SelectionComparison;
     return case selections[before] of {
         (SelectedResource {
@@ -172,10 +172,10 @@ export func compare_selected_bindings(
                     val new_origin <- defining_module, val new_identity <- identity,
                 }) -> {
                     if (old_revision != revision || new_revision != revision ||
-                        !bounded_selection_spelling(old_name, intrinsic (len)(source),
-                            intrinsic (len)(catalog), graph_used) ||
-                        !bounded_selection_spelling(new_name, intrinsic (len)(source),
-                            intrinsic (len)(catalog), graph_used))
+                        !bounded_selection_spelling(old_name, source.size,
+                            catalog.size, graph_used) ||
+                        !bounded_selection_spelling(new_name, source.size,
+                            catalog.size, graph_used))
                         return UnprovedSelection:SelectionComparison;
                     if (old_mode == ReexportResource || new_mode == ReexportResource ||
                         !same_selection_spelling(old_name, new_name, source, catalog, graph, graph_used))
@@ -199,9 +199,9 @@ func validate_checked_selections(
     source:const SourceBytes in S, catalog:const SourceBytes in B, graph:const SourceBytes in G,
     graph_used:UInt64, report:ExportResolutionResult in R)
     -> bool where {const owner F, const owner T, const owner S, const owner B, const owner G, owner R} {
-    if (used > intrinsic (len)(selections) || graph_used > intrinsic (len)(graph)) return false;
-    val source_size <- intrinsic (len)(source);
-    val catalog_size <- intrinsic (len)(catalog);
+    if (used > selections.size || graph_used > graph.size) return false;
+    val source_size <- source.size;
+    val catalog_size <- catalog.size;
     val comparison <- DistinctSpelling:SelectionComparison;
     for (after in 0:UInt64 .. used) {
         report.node <- case selections[after] of {
@@ -271,7 +271,7 @@ export func text_slice_export() -> UInt8 { return 17:UInt8; }
 # carried by a re-export. The remaining meanings belong only to source rows.
 func first_source_export_kind() -> UInt8 { return 128:UInt8; }
 func valid_builtin_catalog(exports:const ModuleExports in B) -> bool where {const owner B} {
-    for (at in 0:UInt64 .. intrinsic (len)(exports)) {
+    for (at in 0:UInt64 .. exports.size) {
         if (exports[at:ExportRow].kind == 0:UInt8 || exports[at:ExportRow].kind >= first_source_export_kind())
             return false
     };
@@ -306,7 +306,7 @@ export func print_export_identity() -> UInt64 { return 0:UInt64; }
 
 func export_nature(exports:const ModuleExports in E, row:UInt64, nature:ResourceNature in R)
     -> bool where {const owner E, owner R} {
-    if (row >= intrinsic (len)(exports) || exports[row:ExportRow].kind == 0:UInt8) return false;
+    if (row >= exports.size || exports[row:ExportRow].kind == 0:UInt8) return false;
     if (exports[row:ExportRow].kind != symbol_export()) {
         nature <- OrdinaryResource;
         return true
@@ -370,7 +370,7 @@ func selection_profile(mode:ModuleSelectionMode, kind:UInt8, shape:UInt8, member
 func valid_graph_public_row(
     exports:const ModuleExports in G, first:UInt64, past:UInt64, row:UInt64, module:UInt64, spelling_used:UInt64)
     -> bool where {const owner G} {
-    return row >= first && row < past && row < intrinsic (len)(exports) &&
+    return row >= first && row < past && row < exports.size &&
         exports[row:ExportRow].publishing_module == module && exports[row:ExportRow].kind != 0:UInt8 &&
         exports[row:ExportRow].name_first < exports[row:ExportRow].name_past && exports[row:ExportRow].name_past <= spelling_used
 }
@@ -386,9 +386,9 @@ export func measure_bulk_selection(
     ranges:const ModuleSelectionRanges in R, view:PublicView, module:UInt64, spelling_used:UInt64,
     count:UInt64 in C) -> UInt8 where {const owner G, const owner R, owner C} {
     if (module == 0:UInt64 || ranges.exports_first > ranges.exports_past ||
-        ranges.exports_past > intrinsic (len)(exports) ||
+        ranges.exports_past > exports.size ||
         ranges.defaults_first > ranges.defaults_past ||
-        ranges.defaults_past > intrinsic (len)(defaults)) return unproved_module_exports();
+        ranges.defaults_past > defaults.size) return unproved_module_exports();
     if (view == DefaultPublic && ranges.defaults_first == ranges.defaults_past)
         return missing_module_export();
     val first <- if (view == DefaultPublic) { (ranges.defaults_first) } else { (ranges.exports_first) };
@@ -450,7 +450,7 @@ export func append_bulk_selections(
     val measured <- measure_bulk_selection(exports, defaults, ranges, view, module,
                                            spelling_used, past);
     if (measured != 0:UInt8) return measured;
-    if (past > intrinsic (len)(selected)) return export_storage_exhausted();
+    if (past > selected.size) return export_storage_exhausted();
     val first <- if (view == DefaultPublic) { (ranges.defaults_first) } else { (ranges.exports_first) };
     val row <- no_node();
     val diagnostic <- 0:UInt8;
@@ -497,7 +497,7 @@ func same_module_path(source:const SourceBytes in S, first:UInt64, past:UInt64,
 
 func builtin_path(source:const SourceBytes in S, first:UInt64, past:UInt64) -> bool where {const owner S} {
     # Quoted path escapes can only produce quote or backslash.
-    return past >= first && past - first >= 6:UInt64 && past <= intrinsic (len)(source) &&
+    return past >= first && past - first >= 6:UInt64 && past <= source.size &&
         source[first + 1:UInt64] == 115:UInt8 && source[first + 2:UInt64] == 116:UInt8 &&
         source[first + 3:UInt64] == 100:UInt8 && source[first + 4:UInt64] == 58:UInt8;
 }
@@ -524,7 +524,7 @@ export func file_dependency_path(
 }
 
 export func prepare_module_dependencies(selected:SelectedExports in R, used:UInt64) -> bool where {owner R} {
-    if (used > intrinsic (len)(selected)) return false;
+    if (used > selected.size) return false;
     for (at in 0:UInt64 .. used) {
         selected[at:AstRow].dependency_module <- 0:UInt64;
         (selected[at:AstRow].permits_private <- false):void
@@ -563,8 +563,8 @@ func resolve_selection_row(
     val name_past <- syntax_past(nodes, used, syntax.resource);
     val path_first <- syntax_first(nodes, used, syntax.path);
     val path_past <- syntax_past(nodes, used, syntax.path);
-    if (spelling_size > intrinsic (len)(spellings) || export_first > export_past ||
-        export_past > intrinsic (len)(exports))
+    if (spelling_size > spellings.size || export_first > export_past ||
+        export_past > exports.size)
         return unproved_module_exports();
     val intrinsic_path <- builtin_path(source, path_first, path_past);
     if ((dependency == 0:UInt64 && !intrinsic_path) || dependency == no_node() ||
@@ -605,7 +605,7 @@ func append_named_selection(
     declarations_only:bool, selected:CheckedSelections in F, next:UInt64 in C)
     -> UInt8 where {const owner S, const owner N, const owner M, const owner B, const owner E,
                  owner F, owner C} {
-    if (next >= intrinsic (len)(selected)) return export_storage_exhausted();
+    if (next >= selected.size) return export_storage_exhausted();
     ref row = make UInt64 { no_node() };
     val result <- resolve_selection_row(source, nodes, used, syntax, spellings, exports,
                                         spelling_size, export_first, export_past,
@@ -621,7 +621,7 @@ func append_named_selection(
     val local_first <- syntax_first(nodes, used, syntax.local) +
         if (syntax.symbolic) { 1:UInt64 } else { 0:UInt64 };
     val local_past <- syntax_past(nodes, used, syntax.local);
-    if (local_first >= local_past || local_past > intrinsic (len)(source)) return invalid_export_tree();
+    if (local_first >= local_past || local_past > source.size) return invalid_export_tree();
     ref local = make SourceSpelling { span <- make SourceSpan {
         first <- local_first; past <- local_past
     } };
@@ -653,8 +653,8 @@ export func measure_module_selections(
     report.node <- no_node();
     report.diagnostic <- invalid_export_tree();
     if (tree.diagnostic != 0:UInt8 || tree.used > syntax_len(nodes) ||
-        tree.used > intrinsic (len)(dependencies) || tree.used == 0:UInt64 ||
-        export_used > intrinsic (len)(exports) || default_used > intrinsic (len)(defaults))
+        tree.used > dependencies.size || tree.used == 0:UInt64 ||
+        export_used > exports.size || default_used > defaults.size)
         return false;
     ref named = make ModuleSelectionSites {
         path <- no_node(); resource <- no_node(); local <- no_node(); members <- no_node();
@@ -714,9 +714,9 @@ export func stage_module_selections(
     report.node <- no_node();
     report.diagnostic <- invalid_export_tree();
     if (tree.diagnostic != 0:UInt8 || tree.used > syntax_len(nodes) ||
-        tree.used > intrinsic (len)(dependencies) || tree.used == 0:UInt64 ||
-        spelling_used > intrinsic (len)(spellings) ||
-        export_used > intrinsic (len)(exports) || default_used > intrinsic (len)(defaults))
+        tree.used > dependencies.size || tree.used == 0:UInt64 ||
+        spelling_used > spellings.size ||
+        export_used > exports.size || default_used > defaults.size)
         return false;
     if (!valid_builtin_catalog(builtins)) {
         report.diagnostic <- unproved_module_exports();
@@ -743,8 +743,8 @@ export func stage_module_selections(
         if (shape == SelectionReady) {
             if (module == 0:UInt64) {
                 (result <- append_named_selection(source, nodes, tree.revision, tree.used, at,
-                    named, catalog, builtins, intrinsic (len)(catalog), 0:UInt64,
-                    intrinsic (len)(builtins), intrinsic (len)(builtins), module, declarations_only, selections, next)):void
+                    named, catalog, builtins, catalog.size, 0:UInt64,
+                    builtins.size, builtins.size, module, declarations_only, selections, next)):void
             } else {
                 if (!checked_module_selections(visits, visit_used, module, export_used,
                                                default_used, ranges)) {
@@ -790,7 +790,7 @@ export func stage_module_selections(
 
 export func defining_symbol_row(exports:const ModuleExports in E, first:UInt64, past:UInt64,
     module:UInt64, identity:UInt64, spelling_used:UInt64) -> UInt64 where {const owner E} {
-    if (first >= past || past > intrinsic (len)(exports) || module == no_node() ||
+    if (first >= past || past > exports.size || module == no_node() ||
         identity == no_node()) return no_node();
     val selected <- no_node();
     for (at in first .. past) {
@@ -806,7 +806,7 @@ export func defining_symbol_row(exports:const ModuleExports in E, first:UInt64, 
 
 export func checked_lexical_selection_kind(selections:const CheckedSelections in F, used:UInt64,
     row:UInt64, revision:UInt64, syntax_used:UInt64) -> UInt8 where {const owner F} {
-    if (row >= used || used > intrinsic (len)(selections)) return 0:UInt8;
+    if (row >= used || used > selections.size) return 0:UInt8;
     return case selections[row] of {
         SelectedResource {
             val origin <- revision, val directive <- site, val kind <- export_kind, val verb <- mode,
@@ -823,7 +823,7 @@ export func checked_lexical_selection_kind(selections:const CheckedSelections in
 export func project_checked_resource(selections:const CheckedSelections in F, used:UInt64,
     row:UInt64, revision:UInt64, syntax_used:UInt64, lexical_use:bool, output:SelectedExport in R) -> bool
     where {const owner F, owner R} {
-    if (row >= used || used > intrinsic (len)(selections)) return false;
+    if (row >= used || used > selections.size) return false;
     return case selections[row] of {
         SelectedResource {
             val origin <- revision, val directive <- site, val kind <- export_kind, val verb <- mode,
@@ -852,7 +852,7 @@ export func project_checked_resource(selections:const CheckedSelections in F, us
 
 export func checked_selection_site(selections:const CheckedSelections in F, used:UInt64,
     row:UInt64, revision:UInt64) -> UInt64 where {const owner F} {
-    if (row >= used || used > intrinsic (len)(selections)) return no_node();
+    if (row >= used || used > selections.size) return no_node();
     return case selections[row] of {
         SelectedResource { val origin <- revision, val directive <- site, } ->
             if (origin == revision) { directive:UInt64 } else { no_node() };
@@ -864,8 +864,8 @@ export func project_public_import(selections:const CheckedSelections in F, used:
     row:UInt64, revision:UInt64, site:AstRow, graph_used:UInt64, facade:UInt64,
     output:ModuleExports in R, output_row:UInt64) -> bool
     where {const owner F, owner R} {
-    if (row >= used || used > intrinsic (len)(selections) || facade == 0:UInt64 ||
-        output_row >= intrinsic (len)(output)) return false;
+    if (row >= used || used > selections.size || facade == 0:UInt64 ||
+        output_row >= output.size) return false;
     return case selections[row] of {
         SelectedResource {
             val origin <- revision, val directive <- site, val verb <- mode, val local <- local,
@@ -896,7 +896,7 @@ export func project_public_import(selections:const CheckedSelections in F, used:
 
 export func permits_module_family_extension(selections:const CheckedSelections in F, used:UInt64,
     row:UInt64, revision:UInt64) -> bool where {const owner F} {
-    if (row >= used || used > intrinsic (len)(selections)) return false;
+    if (row >= used || used > selections.size) return false;
     return case selections[row] of {
         SelectedResource {
             val origin <- revision, val verb <- mode, val kind <- export_kind,
@@ -914,8 +914,8 @@ export func project_written_selections(
     -> bool where {const owner N, const owner T, const owner F, owner D, owner R} {
     report.node <- no_node();
     report.diagnostic <- invalid_export_tree();
-    if (tree.used > syntax_len(nodes) || tree.used > intrinsic (len)(sites) ||
-        used > intrinsic (len)(selections)) return false;
+    if (tree.used > syntax_len(nodes) || tree.used > sites.size ||
+        used > selections.size) return false;
     for (site in 0:UInt64 .. tree.used) { clear_selection(sites, site) };
     ref named = make ModuleSelectionSites {
         path <- no_node(); resource <- no_node(); local <- no_node(); members <- no_node();
@@ -1035,7 +1035,7 @@ func append_enum_selection(source:const SourceBytes in S, nodes:const ExprNodes 
     report.diagnostic <- invalid_member_selection();
     val head <- (find_interface(interfaces, interface_count, defining_module, identity)):UInt64;
     if (head == no_node() || interfaces[head:InterfaceRow].interface_kind != enum_type() ||
-        count >= intrinsic (len)(selections)) return false;
+        count >= selections.size) return false;
     val width <- interfaces[head:InterfaceRow].entry_count;
     if (width == 0:UInt64 || width >= interface_count - head) return false;
     if ((selector == no_node() && (first >= past || past > width)) ||
@@ -1095,8 +1095,8 @@ export func resolve_enum_selections(source:const SourceBytes in S, nodes:const E
     where {const owner S, const owner N, const owner B, const owner I, const owner C, owner E, owner R} {
     report.diagnostic <- invalid_member_selection();
     report.node <- no_node();
-    if (checked_used > intrinsic (len)(checked) || used > intrinsic (len)(nodes) ||
-        used > intrinsic (len)(selected) || spelling_used > intrinsic (len)(spellings)) return false;
+    if (checked_used > checked.size || used > nodes.size ||
+        used > selected.size || spelling_used > spellings.size) return false;
     if (checked_used == 0:UInt64) {
         report.diagnostic <- 0:UInt8;
         return true
@@ -1276,9 +1276,9 @@ func constructor_bucket(first:UInt64, past:UInt64) -> UInt64 {
 func locate_exposed_constructor(names:const SourceBytes in N, first:UInt64, past:UInt64,
     spellings:const SourceBytes in S, buckets:const ConstructorBuckets in E, records:const ExposedConstructors in E)
     -> UInt64 where {const owner N, const owner S, const owner E} {
-    if (first >= past || past > intrinsic (len)(names)) return no_node();
+    if (first >= past || past > names.size) return no_node();
     val index <- buckets[constructor_bucket(first, past)];
-    for (unused in 0:UInt64 .. intrinsic (len)(records)) {
+    for (unused in 0:UInt64 .. records.size) {
         if (index == no_node()) return no_node();
         if (same_bytes(names, first, past, spellings, records[index].name_first, records[index].name_past))
             return index;
@@ -1338,7 +1338,7 @@ func prepare_constructor_names(source:const SourceBytes in S, nodes:const ExprNo
         site <- plans[plan].site;
         selector <- plans[plan].selector;
         schema <- plans[plan].schema;
-        if (schemas[schema].header == no_node() || limit > intrinsic (len)(spellings)) {
+        if (schemas[schema].header == no_node() || limit > spellings.size) {
             report.node <- selected_resource_name(nodes, revision, used, site);
             report.diagnostic <- invalid_member_selection();
             return false
@@ -1448,7 +1448,7 @@ export func verify_aggregate_selections(nodes:const ExprNodes in N, used:UInt64,
                                         selected:const SelectedExports in E, record_interface_kind:UInt8,
                                         report:ExportResolutionResult in R)
     -> bool where {const owner N, const owner I, const owner E, owner R} {
-    if (used > intrinsic (len)(selected)) return false;
+    if (used > selected.size) return false;
     val kind <- 0:UInt8;
     val expected <- 0:UInt8;
     val storage <- CLayoutBitsRecord;

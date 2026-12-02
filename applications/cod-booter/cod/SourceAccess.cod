@@ -1,7 +1,7 @@
 using "./SourceStorage.cod" { SourceBytes, SourceLines, SourcePosition };
 
 export func len(source:const SourceBytes in S) -> UInt64 where {const owner S} {
-    return intrinsic (len)(source);
+    return source.size;
 }
 
 export func same_bytes(left:const SourceBytes in L, first:UInt64, past:UInt64,
@@ -30,7 +30,7 @@ export func locate_source_position(source:const SourceBytes in S, lines:const So
     where {const owner S, owner P} {
     position.line <- 0:UInt64;
     position.column <- 0:UInt64;
-    val count <- intrinsic (len)(lines);
+    val count <- lines.size;
     if (offset > len(source) || count == 0:UInt64) return;
     val line <- line_at(lines, offset, 0:UInt64, count);
     val first <- lines[line].first;

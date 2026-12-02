@@ -93,7 +93,7 @@ export enum ReceiverImportCheck:UInt8 { NoReceiverCallables, ReceiverCallablesRe
 
 export func checked_callable_context(proof:const CallableUseProofs in F, row:UInt64, revision:UInt64)
     -> UInt64 where {const owner F} {
-    if (row >= intrinsic (len)(proof)) return no_node();
+    if (row >= proof.size) return no_node();
     return case proof[row] of {
         CheckedCallableUse { val origin <- revision, val context <- selected_context, } ->
             if (origin == revision) { context } else { no_node() };
@@ -104,7 +104,7 @@ export func checked_callable_context(proof:const CallableUseProofs in F, row:UIn
 export func matches_source_call(proof:const CallableUseProofs in F, row:UInt64, revision:UInt64,
     site:AstRow, selection_row:ExportRow, publisher:UInt64, module:UInt64, declaration:UInt64)
     -> bool where {const owner F} {
-    if (row >= intrinsic (len)(proof)) return false;
+    if (row >= proof.size) return false;
     return case proof[row] of {
         CheckedCallableUse {
             val checked_revision <- revision, val definition_module <- defining_module,
@@ -120,7 +120,7 @@ export func matches_source_call(proof:const CallableUseProofs in F, row:UInt64, 
 export func matches_object_call(proof:const CallableUseProofs in F, row:UInt64, revision:UInt64,
     site:AstRow, selection_row:ExportRow, publisher:UInt64, module:UInt64, declaration:UInt64, native_function:UInt64)
     -> bool where {const owner F} {
-    if (row >= intrinsic (len)(proof) || native_function == no_node()) return false;
+    if (row >= proof.size || native_function == no_node()) return false;
     return case proof[row] of {
         CheckedCallableUse {
             val checked_revision <- revision, val definition_module <- defining_module,
@@ -341,7 +341,7 @@ export func write_object_view(interfaces:ModuleInterfaces in I, at:UInt64, publi
 export func find_interface(interfaces:const ModuleInterfaces in I, published:UInt64,
     defining_module:UInt64, declaration:UInt64) -> InterfaceRow where {const owner I} {
     val absent <- (no_node()):InterfaceRow;
-    if (published > intrinsic (len)(interfaces)) return absent;
+    if (published > interfaces.size) return absent;
     val row <- 0:InterfaceRow;
     val width <- 0:UInt64;
     for (unused in 0:UInt64 .. published) {
@@ -385,7 +385,7 @@ func constructor_parent(row:const ModuleInterfaceRow in R, module:UInt64, declar
 
 export func checked_sum_constructor(interfaces:const ModuleInterfaces in I, published:UInt64, parent:UInt64, entry:UInt64) -> UInt64
     where {const owner I} {
-    if (published > intrinsic (len)(interfaces) || parent >= published ||
+    if (published > interfaces.size || parent >= published ||
         interfaces[parent:InterfaceRow].interface_kind != sum_type() || interfaces[parent:InterfaceRow].value_kind != 0:UInt8 ||
         interfaces[parent:InterfaceRow].entry_count >= published - parent || entry <= parent ||
         entry - parent > interfaces[parent:InterfaceRow].entry_count || interfaces[entry:InterfaceRow].value_kind != constructor_type())
