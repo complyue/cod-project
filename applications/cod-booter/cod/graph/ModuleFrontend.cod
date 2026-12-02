@@ -85,7 +85,7 @@ using "./../semantics/OperandChecking.cod" {
 };
 using "./../semantics/CompletionChecking.cod" {
     CompletionSites, CompletionCheckResult, DrainPrefixes, DrainPrefix, unsupported_case_transfer,
-    CompletionRecovery, CompletionRecoverySite, CompletionRecoverySites, finish_omitted_void_results,
+    CompletionRecovery, CompletionRecoverySite, CompletionRecoverySites,
 };
 
 using "./../semantics" {
@@ -750,15 +750,14 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
 export func analyze_bound_declaration_completion(nodes:const ExprNodes in N,
     bindings:const NameBindings in Y,
                                                  work:const NameWork in W,
-                                                     facts:OperandFacts in F,
+                                                     facts:const OperandFacts in F,
                                                  views:const SuppliedViews in H,
                                                  demand:const DeclarationDemands in D, text:const ScopedTextOutcomes in Q,
                                                  constructions:const ExceptionConstructionFacts in E,
                                                      sites:CompletionSites in C,
-                                                 omitted_void:const OmittedVoidNeeds in U,
                                                  result:ModuleBindingResult in R) -> bool
-    where {const owner N, const owner Y, const owner W, owner F, const owner H, const owner D,
-           const owner E, const owner Q, owner C, const owner U, owner R} {
+    where {const owner N, const owner Y, const owner W, const owner F, const owner H, const owner D,
+           const owner E, const owner Q, owner C, owner R} {
     ref completion = make CompletionCheckResult { diagnostic <- 0:UInt8; node <- no_node(); };
     ref recovery = make CompletionRecoverySites(0:UInt64, make CompletionRecoverySite {
         body <- no_node(); unavailable <- false; diagnostic <- 0:UInt8; construction <- false; deferred_checks <- false
@@ -781,10 +780,5 @@ export func analyze_bound_declaration_completion(nodes:const ExprNodes in N,
         binding_diagnostic(nodes, result, module_completion_failed(), completion.diagnostic, completion.node);
         return false;
     } else {};
-    ref operands = make OperandCheckResult { diagnostic <- 0:UInt8; node <- no_node() };
-    if (!finish_omitted_void_results(omitted_void, sites, demand, facts, operands, result.frontend.tree.used)) {
-        binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node);
-        return false
-    };
     return true;
 }

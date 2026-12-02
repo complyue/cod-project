@@ -12684,6 +12684,26 @@ proc complete_omitted_results(nodes:const ExprNodes in N, names:const NameBindin
     return validate_omitted_results(nodes, names, facts, views, paths, tree, omitted, pending, report)
 }
 
+proc reserve_omitted_void_needs(ref var pending:OmittedVoidNeeds in U, omitted:UInt64)
+    -> void where {owner U} {
+    pending = make OmittedVoidNeeds(omitted, make OmittedVoidNeed {
+        definition <- no_node(); head <- no_node(); outer_return <- no_node(); child <- no_node();
+        child_return <- no_node(); action <- no_node(); action_body <- no_node(); normal_test <- no_node()
+    }) in U
+}
+
+func store_omitted_void_need(pending:OmittedVoidNeeds in U, index:UInt64, need:const OmittedVoidNeed in R)
+    -> void where {owner U, const owner R} {
+    pending[index].definition <- need.definition;
+    pending[index].head <- need.head;
+    pending[index].outer_return <- need.outer_return;
+    pending[index].child <- need.child;
+    pending[index].child_return <- need.child_return;
+    pending[index].action <- need.action;
+    pending[index].action_body <- need.action_body;
+    (pending[index].normal_test <- need.normal_test):void
+}
+
 proc validate_omitted_results(nodes:const ExprNodes in N, names:const NameBindings in B,
     facts:OperandFacts in F, views:const SuppliedViews in V, paths:const ResultPaths in P,
     tree:const ParseResult in T, omitted:UInt64, ref var pending:OmittedVoidNeeds in U,
@@ -12713,13 +12733,8 @@ proc validate_omitted_results(nodes:const ExprNodes in N, names:const NameBindin
             } else {
                 if (!record_omitted_void_need(nodes, names, facts, views, at, head, body, need,
                     tree.used, tree.revision)) return operand_problem(report, head, unproved_result_contract());
-                if (pending.size == 0:UInt64) {
-                    pending = make OmittedVoidNeeds(omitted, make OmittedVoidNeed {
-                        definition <- no_node(); head <- no_node(); outer_return <- no_node(); child <- no_node();
-                        child_return <- no_node(); action <- no_node(); action_body <- no_node(); normal_test <- no_node()
-                    }) in U
-                };
-                pending[count] <- need;
+                if (pending.size == 0:UInt64) { reserve_omitted_void_needs(pending, omitted) };
+                store_omitted_void_need(pending, count, need);
                 (count <- count + 1:UInt64):void
             }
         }
