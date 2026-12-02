@@ -457,11 +457,14 @@ class BodyExtraction {
   struct ArmValue {
     Type type;
     bool view;
+    const CheckedOperation *place = nullptr;
+    bool place_survives = false;
   };
   struct CaseHeader {
     const Expression *site;
     CasePattern pattern;
     std::vector<size_t> payload_fields;
+    size_t first_local;
     bool has_continuing_input = false;
   };
   struct CaseArm {
@@ -480,6 +483,7 @@ class BodyExtraction {
     Type type = Type::never;
     bool scalar_value_join = false;
     bool reaches_end = false;
+    std::optional<CheckedOperation> place;
     std::vector<Type> arms;
   };
   struct CaseReturn {
@@ -921,6 +925,8 @@ class BodyExtraction {
     // The parser marks the owning case. Extraction admits only bare breaks,
     // each of which finishes that case with a void result.
     if (input.site->case_breaks) output.type = Type::void_type;
+    bool only_places = true;
+    bool common_owner = true;
     for (const auto &arm : input.arms) {
       const auto *known = std::get_if<ArmValue>(&arm.result);
       const auto type = known ? known->type :
@@ -932,7 +938,27 @@ class BodyExtraction {
       expect(output.type == Type::never || output.type == type, arm.header.site->at, "case arms require one result type");
       output.type = type;
       output.scalar_value_join |= known && known->view;
+      if (!scalar_type(type) || !known || !known->place) {
+        only_places = false;
+        continue;
+      }
+      const auto &place = *known->place;
+      if (!output.place) {
+        auto &view = output.place.emplace();
+        view.type = type;
+        view.view = true;
+        view.owners = place.owners;
+      }
+      auto &view = *output.place;
+      common_owner &= view.owners.size() == 1 && view.owners == place.owners;
+      view.targets.insert(place.targets.begin(), place.targets.end());
+      view.read_only |= place.read_only;
+      view.nullable_view |= place.nullable_view;
+      view.case_place_requires_read |= !known->place_survives;
     }
+    if (!only_places) output.place.reset();
+    else if (output.place)
+      expect(common_owner, input.site->at, "case reference result requires one common owner");
     if (input.remainder != CaseRemainder::none) {
       if (output.type == Type::never) output.type = Type::void_type;
       output.reaches_end = output.type == Type::void_type;
@@ -955,6 +981,7 @@ class BodyExtraction {
       add_operation(instance, *arm.site, std::move(op));
     }
     CheckedOperation op;
+    if (result.place) op = *result.place;
     op.type = result.type;
     op.case_reaches_end = result.reaches_end;
     op.case_subject_may_be_null = input.nullable_subject;
@@ -2192,6 +2219,7 @@ class BodyExtraction {
       if (source.independent_bits_result) result.operand_type = source.operand_type;
       result.nullable_view = source.nullable_view;
       result.mixed_view = source.mixed_view;
+      result.case_place_requires_read = source.case_place_requires_read;
       result.indexed_target = source.indexed_target;
       result.readiness = source.readiness;
       result.owns_exception_result = source.owns_exception_result;
@@ -6008,6 +6036,8 @@ class BodyExtraction {
         initial = !value && (!expr.owner_name.empty() || destination)
             ? &contextual_initializer(input, expr.owner_name, destination, local_reference_use(expr))
             : &extract(input, false, false, local_reference_use(expr));
+      if (!value && initial && initial->case_place_requires_read)
+        implementation_gap(expr.at, "the selected case place has no proved lifetime beyond its arm");
       const bool fresh_reference = !value && initial && !initial->view &&
           (scalar_type(initial->type) || initial->independent_bits_result);
       if (initial && initial->type == Type::never && !fresh_reference) return operand_result(*initial);
@@ -7736,34 +7766,46 @@ class BodyExtraction {
         expect(ordinary_block(body) && !body.children.empty() && body.children.back()->direct_case_fallthrough,
                arm.at, "seed needs direct terminal fallthrough in an ordinary case arm");
       }
-      const bool ref_arm = !arm.receiving && !arm.case_bindings.empty();
+      const bool direct_receiver = !arm.receiving && !arm.case_bindings.empty();
       CasePattern pattern;
-      if (ref_arm) pattern = {CasePattern::Kind::present};
+      if (direct_receiver) pattern = {CasePattern::Kind::present};
       else if (arm.integer_case_pattern) {
         const auto literal = arm.annotation ? resolve_annotation(*arm.annotation, arm.at) : scan.subject_type;
         pattern = bind_integer_case_pattern(declarations(), scan.subject_type, literal, arm);
       } else pattern = bind_case_pattern(declarations(), scan.subject_type, arm, names().constructors);
       enter_case_arm_replay(scan, pattern, arm);
+      const auto first_local = body_.instance.bindings.size();
       std::vector<size_t> payload_fields;
       scopes_.emplace_back();
-      if (ref_arm) {
+      if (direct_receiver) {
         const auto &binding = *arm.case_bindings.front();
-        expect(scan.borrowed, binding.at, "seed needs a borrowed target for a ref pattern");
+        const bool snapshot = binding.declaration_kind == "val";
+        if (!snapshot) expect(scan.borrowed, binding.at, "seed needs a borrowed target for a ref pattern");
         if (binding.annotation) {
           const auto annotation = resolve_annotation(*binding.annotation, binding.at);
           if (annotation != scan.subject_type && annotation.kind != Type::abstract_type &&
               scan.subject_type.kind != Type::abstract_type)
             fail(binding.at, "case pattern type " + match_type_name(declarations(), annotation, *binding.annotation) +
                              " cannot match the subject type '" + type_name(scan.subject_type) + "'");
-          expect(annotation == scan.subject_type, binding.at, "seed needs an exact typed ref pattern");
+          expect(annotation == scan.subject_type, binding.at, "seed needs an exact typed case receiver");
         }
-        const auto owner = single_owner(*scan.view, binding.at);
-        if (!binding.owner_name.empty() && named_owner(binding.owner_name, binding.at) != owner)
-          fail(binding.at, "ref pattern requires the subject's actual owner");
-        const bool read_only = binding.annotation ? binding.read_only : scan.view->read_only;
-        if (scan.view->read_only && !read_only)
-          fail(binding.at, "a readonly target cannot supply a writable ref pattern");
-        const auto local = declare(binding.at, binding.text, scan.subject_type, false, read_only,
+        auto owner = size_t{0};
+        bool read_only = false;
+        if (snapshot) {
+          expect((fixed_integer(scan.subject_type) || scan.subject_type == Type::boolean) &&
+                 !scan.input.nullable_subject &&
+                 (!scan.view || scan.view->readiness == PayloadReadiness::ready),
+                 binding.at, "seed needs initialized readable scalar bits for a val pattern");
+          if (scan.view) takes_complete_value(binding, *scan.view, scan.subject_type);
+        } else {
+          owner = single_owner(*scan.view, binding.at);
+          if (!binding.owner_name.empty() && named_owner(binding.owner_name, binding.at) != owner)
+            fail(binding.at, "ref pattern requires the subject's actual owner");
+          read_only = binding.annotation ? binding.read_only : scan.view->read_only;
+          if (scan.view->read_only && !read_only)
+            fail(binding.at, "a readonly target cannot supply a writable ref pattern");
+        }
+        const auto local = declare(binding.at, binding.text, scan.subject_type, snapshot, read_only,
                                    binding.fixed_binding, owner);
         auto operation = place_operand(body_.instance, local);
         if (scan.replay) add_operation(body_.instance, binding, std::move(operation));
@@ -7801,7 +7843,7 @@ class BodyExtraction {
           else remember(receiver, std::move(binding));
         }
       }
-      return {&arm, pattern, std::move(payload_fields)};
+      return {&arm, pattern, std::move(payload_fields), first_local};
     }
 
     void finish_case_body(CaseScan &scan, CaseArm arm, const CheckedOperation *result = nullptr) {
@@ -7813,6 +7855,22 @@ class BodyExtraction {
           if (scan.view) scan.covered.clear();
         } else if (site.children.size() == 1) {
           cover_case_pattern(scan, arm.header.pattern);
+        }
+      }
+      if (auto *known = std::get_if<ArmValue>(&arm.result); known && result && result->view) {
+        known->place = result;
+        const auto &body = *arm.header.site->children.back();
+        if (ordinary_block(body) && !body.children.empty()) {
+          const auto &tail = *body.children.back();
+          // A direct value binding from before the arm denotes its own
+          // stable slot. An alias or a fresh slot needs a lifetime proof.
+          if (tail.kind == Kind::name) {
+            const auto &target = body_.instance.operations.at(&tail);
+            known->place_survives = target.binding && *target.binding < arm.header.first_local &&
+                body_.instance.bindings.at(*target.binding).value_binding &&
+                !target.nullable_view && !target.mixed_view &&
+                target.readiness == PayloadReadiness::ready && !target.case_place_requires_read;
+          }
         }
       }
       if (scan.replay && result && result->type != Type::never) {
@@ -8110,6 +8168,7 @@ class BodyExtraction {
       result.targets = view.targets;
       result.nullable_view = view.nullable_view;
       result.mixed_view = view.mixed_view;
+      result.case_place_requires_read = view.case_place_requires_read;
     }
 
     static CheckedOperation join_bits_arms(const Expression &expr, const CheckedOperation &yes,
@@ -8134,6 +8193,7 @@ class BodyExtraction {
         result.read_only |= other.read_only;
         result.nullable_view |= other.nullable_view;
         result.targets.insert(other.targets.begin(), other.targets.end());
+        result.case_place_requires_read |= other.case_place_requires_read;
       } else if (inline_aggregate_type(result.type)) bind_bits_result(result.type, result);
       else result.scalar_value_join = typed.view || other.view;
       return result;

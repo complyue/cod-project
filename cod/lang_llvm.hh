@@ -4394,6 +4394,7 @@ class LLVMEmission {
     return fact.mixed_view ? Projection::receiver : Projection::target;
   }
   llvm::Value *emit_projected_value(const Expression &expr, Projection source, bool discard) {
+    if (checked_.at(&expr).case_place_requires_read) source = Projection::value;
     auto *result = emit_expression(expr, source, discard);
     if (source == Projection::value || !reachable()) return result;
     if (discard) return empty_scalar();
@@ -4475,6 +4476,9 @@ class LLVMEmission {
                          bool reaches_end, bool result_view, bool projects, Projection projection, bool discard) {
     using K = Expression::Kind;
     const auto &subject = *expr.children.front();
+    const bool select_place = result_view && projection == Projection::target && !discard;
+    if (select_place && checked_.at(&expr).case_place_requires_read)
+      implementation_gap(expr.at, "the selected case place has no proved lifetime beyond its arm");
     auto *selected = emit_expression(subject, borrowed ? Projection::target : Projection::value);
     if (!reachable()) return nullptr;
     const bool regional = checked_.at(&expr).regional_storage;
@@ -4526,8 +4530,14 @@ class LLVMEmission {
 
       b_.SetInsertPoint(selected_arm);
       if (pattern.kind == P::present) {
-        const auto &binding = checked_.at(item.case_bindings.front().get());
-        b_.CreateStore(selected, bindings_.at(*binding.binding).reference_slot);
+        const auto &receiver = *item.case_bindings.front();
+        const auto &binding = checked_.at(&receiver);
+        if (binding.place) {
+          auto *value = borrowed ? load_place(selected, subject) : selected;
+          assign_place(storage_.at(*binding.place), value, receiver);
+        } else {
+          b_.CreateStore(selected, bindings_.at(*binding.binding).reference_slot);
+        }
       }
       for (size_t i = 0; i < checked.case_payload_fields.size(); ++i) {
         const auto &receiver = *item.case_bindings[i];
@@ -4590,7 +4600,7 @@ class LLVMEmission {
                 if (reachable()) b_.CreateUnreachable();
                 return nullptr;
               }
-              if (!result_view) return emit_joined_bits(expr, body, discard);
+              if (!select_place) return emit_joined_bits(expr, body, discard);
               auto *address = emit_expression(body, Projection::target, discard);
               return reachable() ? pack_address(address) : nullptr;
             }(paths);
@@ -4624,9 +4634,7 @@ class LLVMEmission {
     if (discard) return carries_value(projection) ? empty_scalar() : null_pointer();
     auto *result = b_.CreatePHI(scalar_, incoming.size(), "case.value");
     for (const auto &[value, predecessor] : incoming) result->addIncoming(value, predecessor);
-    if (!result_view) return result;
-    auto *address = view_address(result);
-    return projection == Projection::target ? address : load_place(checked_address(address, expr, expr.at), expr);
+    return select_place ? view_address(result) : result;
   }
   void check_index_bounds(llvm::Value *index, llvm::Value *length, bool signed_index, const Location &at) {
     if (!bounds_checks_) return;

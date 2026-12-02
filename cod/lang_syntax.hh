@@ -1983,15 +1983,16 @@ class Parser {
   bool case_arm_separator(size_t ahead) const {
     return is("|", ahead) || is("->", ahead);
   }
-  bool starts_case_ref_receiver(size_t ahead = 0) const {
-    return is("ref", ahead) && cursor_ + ahead + 1 < tokens_.size() &&
+  bool starts_direct_case_receiver(size_t ahead = 0) const {
+    return (is("ref", ahead) || is("val", ahead)) && cursor_ + ahead + 1 < tokens_.size() &&
            tokens_[cursor_ + ahead + 1].kind == TokenKind::identifier;
   }
-  bool starts_short_case_ref_arm(size_t ahead) const {
-    if (!starts_case_ref_receiver(ahead)) return false;
+  bool starts_short_receiver_arm(size_t ahead) const {
+    if (!starts_direct_case_receiver(ahead)) return false;
     auto next = ahead + 2;
-    if (!is(":", next)) return case_arm_separator(next);
+    if (!is(":", next)) return is("ref", ahead) && case_arm_separator(next);
     ++next;
+    if (case_arm_separator(next)) return is("val", ahead);
     if (is("const", next)) ++next;
     // The arrows in a callable type belong to the type, so only scan
     // ordinary named or grouped target types here.
@@ -2035,7 +2036,7 @@ class Parser {
       return case_arm_separator(next);
     }
     if (first >= tokens_.size() || tokens_[first].kind != TokenKind::identifier) return false;
-    if (case_arm_separator(ahead + 1) || starts_short_case_ref_arm(ahead)) return true;
+    if (case_arm_separator(ahead + 1) || starts_short_receiver_arm(ahead)) return true;
     if (!is("{", ahead + 1)) return false;
     const auto close = closing_delimiter_[first + 1];
     if (close >= tokens_.size()) return false;
@@ -2106,11 +2107,15 @@ class Parser {
     using K = Expression::Kind;
     auto arm = make(K::case_arm, short_head ? peek() : expect("("));
     if (!short_head && is(")")) arm->text = "_";
-    else if (starts_case_ref_receiver()) {
-      expect("ref");
+    else if (starts_direct_case_receiver()) {
+      const bool value = take("val");
+      if (!value) expect("ref");
       auto binding = make(K::pointer, value_name());
-      binding->declaration_kind = "ref";
-      if (take(":")) {
+      binding->declaration_kind = value ? "val" : "ref";
+      if (value) {
+        expect(":");
+        binding->annotation = parse_type();
+      } else if (take(":")) {
         binding->read_only = take("const");
         binding->annotation = parse_type();
         if (take("in")) binding->owner_name = ordinary_name().text;

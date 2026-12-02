@@ -63,7 +63,7 @@ using "./../syntax/ParserStorage.cod" ComparisonRelation { Equal, Unequal, Less,
 using "./../syntax/ParserStorage.cod" NameSyntax { OrdinaryName, SymbolicName };
 using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, ExceptionLocal };
 using "./../syntax/ParserStorage.cod" GuardClauseSyntax { HandlerClause, CleanupClause };
-using "./../syntax/ParserStorage.cod" CasePatternSyntax { NullCaseTarget, ReferenceCaseTarget };
+using "./../syntax/ParserStorage.cod" { direct_case_receiver, CasePatternSyntax { NullCaseTarget, ReferenceCaseTarget, ValueCaseTarget } };
 using "./../syntax/ParserStorage.cod" SignatureSyntax { OwnerSignatureClause };
 using "./../syntax/ParserStorage.cod" InvocationSyntax { OrdinaryInvocation, EffectfulInvocation };
 using "./../syntax/ParserStorage.cod" DeferSyntax { DeferCall, DeferBody, DeferFallback, NotADefer };
@@ -805,6 +805,10 @@ func lower_completed_bits(nodes:const ExprNodes in N, names:const NameBindings i
                           facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                           plan:NativePlan in P, state:LoweringState in R, at:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
+    if (facts[at].case_place_requires_read) {
+        lower_expression(nodes, names, links, interfaces, facts, sites, code, plan, state, at, true);
+        return
+    };
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, at);
     if (!state.live || facts[at].reception == independent_value()) return;
     require_target(nodes, facts, sites, code, plan, state, at);
@@ -2209,6 +2213,15 @@ func receive_case_bits(state:LoweringState in R, code:NativeCommands in C, plan:
     (plan.diagnostic <- invalid_native_module()):void
 }
 
+func read_case_place(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    destination:UInt64, subject:UInt64, site:UInt64) -> void where {const owner F, owner C, owner P} {
+    if (facts[subject].byte_place) {
+        emit(code, plan, load_byte(), destination, slot(subject))
+    } else {
+        storage_operation(code, plan, load_target(), destination, slot(subject), facts[subject].reservation, site)
+    }
+}
+
 func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                      facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                      plan:NativePlan in P, state:LoweringState in R, arm:UInt64, subject:UInt64, syntax:const CaseArmSites in I) -> void
@@ -2229,11 +2242,7 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
         } else {};
         # Read the current bits through the saved address only on a present path.
         discriminator <- slot(arm);
-        if (facts[subject].byte_place) {
-            emit(code, plan, load_byte(), discriminator, slot(subject))
-        } else {
-            storage_operation(code, plan, load_target(), discriminator, slot(subject), facts[subject].reservation, pattern)
-        };
+        read_case_place(facts, code, plan, discriminator, subject, pattern);
     } else {};
     if (mode == misses_case_arm()) {
         if (test_presence) {
@@ -2246,7 +2255,7 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
     val resumes <- mode == tests_case_arm();
     if (resumes) {
         val matched <- new_block(plan);
-        if (pattern_kind == NullCaseTarget || pattern_kind == ReferenceCaseTarget) {
+        if (pattern_kind == NullCaseTarget || direct_case_receiver(pattern_kind)) {
             val absent <- if (pattern_kind == NullCaseTarget) { matched } else { next };
             val present <- if (pattern_kind == NullCaseTarget) { next } else { matched };
             command(code, plan, branch_on_flow_flag(), state.case_present_flag, 0:UInt64, absent, present);
@@ -2257,6 +2266,14 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
     } else {};
     if (pattern_kind == ReferenceCaseTarget) {
         emit(code, plan, copy_word(), slot(pattern), slot(subject))
+    } else {
+        if (pattern_kind == ValueCaseTarget) {
+            if (facts[subject].reception == independent_value()) {
+                emit(code, plan, copy_word(), slot(pattern), slot(subject))
+            } else {
+                read_case_place(facts, code, plan, slot(pattern), subject, pattern)
+            }
+        }
     };
     receive_case_bits(state, code, plan, subject, pattern);
     val guard <- syntax.guard;
@@ -2350,6 +2367,10 @@ func lower_case(nodes:const ExprNodes in N, names:const NameBindings in B, links
                  facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                  plan:NativePlan in P, state:LoweringState in R, at:UInt64, read_result:bool) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
+    if (facts[at].case_place_requires_read && !read_result && facts[at].discarded_result == 0:UInt8) {
+        plan.diagnostic <- native_unsupported();
+        return
+    };
     ref choice = make CaseSites { subject <- no_node(); items <- no_node(); };
     if (!inspect_case(nodes, state.syntax_revision, state.syntax_used, at, choice)) {
         plan.diagnostic <- invalid_native_module();
