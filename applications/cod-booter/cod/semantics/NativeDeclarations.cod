@@ -1646,7 +1646,7 @@ export data SuppliedView =
         c_record_module:UInt64, c_record_identity:UInt64,
         index_module:UInt64, index_identity:UInt64, index_backing:UInt8,
     } |
-    ImportedHereCall { header:UInt64, supplier:UInt64, actual_owner:UInt64, } |
+    ImportedHereCall { header:UInt64, supplier:UInt64, actual_owner:UInt64, native_supplier_group:bool, } |
     OrdinaryHereCall { definition:UInt64, first_ordinary:UInt64, owner_role:UInt64, } |
     OrdinaryHereArgument { formal:UInt64, operand:UInt64, } |
     PreparedArgumentLabel { operand:UInt64, } |
@@ -1660,13 +1660,13 @@ export data SuppliedView =
     OrdinaryHereWrapper {} |
     OrdinaryHereInvocation { formal:UInt64, } |
     PreparedSourceHereRelay { formal:UInt64, } |
-    PreparedNativeSourceHere {} |
+    PreparedNativeSourceHere { call:UInt64, supplier_owner:UInt64, } |
     PreparedSynchronousLoanHere {} |
-    PreparedSynchronousHere { call:UInt64, full_scope:bool, } |
+    PreparedSynchronousHere { call:UInt64, full_scope:bool, supplier_owner:UInt64, } |
     NativeHereForward { formal:UInt64, supplier:UInt64, actual_owner:UInt64, } |
     BoundNativeHere { supplier:UInt64, actual_owner:UInt64, offers:UInt64, } |
     PreparedObjectNativeHere { header:UInt64, supplier:UInt64, actual_owner:UInt64,
-        formal:UInt64, offers:UInt64, width:UInt64, } |
+        formal:UInt64, offers:UInt64, width:UInt64, native_supplier_group:bool, } |
     BoundHandleLoan { marker:UInt64, owner_site:UInt64, readonly:bool, } |
     BoundHandleSymbolRead {
         symbol_module:UInt64, symbol_identity:UInt64, type_module:UInt64, type_identity:UInt64, owner_site:UInt64,
@@ -5013,6 +5013,14 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
         receiver <- work[receiver].next;
     };
     if (receiver != no_node()) { reject_declaration(report, supplied, mismatched_here_receivers()); return; } else {};
+    val no_declared_failure <- contracts[head:InterfaceRow].failure_identity == no_node();
+    # An ordinary no-failure here header is published only for the checked
+    # one-return native relay. A header published with a throws clause
+    # describes its callable contract without establishing that relay.
+    val native_relay <- !native && no_declared_failure &&
+        contracts[head:InterfaceRow].interface_kind == callable_binding() &&
+        contracts[head:InterfaceRow].membership == FixedMethods &&
+        contracts[head:InterfaceRow].callable_kind == CheckedProcedure;
     if (emit_object) {
         work[sites.call].value_kind <- contracts[head:InterfaceRow].result_kind;
         work[sites.call].value_module <- contracts[head:InterfaceRow].type_module;
@@ -5028,10 +5036,14 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
             };
             (views[sites.call] <- make PreparedObjectNativeHere {
                 header <- head; supplier <- operand; actual_owner <- loan.owner;
-                formal <- no_node(); offers <- offers; width <- width
+                formal <- no_node(); offers <- offers; width <- width;
+                native_supplier_group <- !sites.full_scope && no_declared_failure
             }):void
         } else {
-            (views[sites.call] <- make ImportedHereCall { header <- head; supplier <- operand; actual_owner <- loan.owner }):void
+            (views[sites.call] <- make ImportedHereCall {
+                header <- head; supplier <- operand; actual_owner <- loan.owner;
+                native_supplier_group <- !sites.full_scope && native_relay
+            }):void
         };
         views[supplied] <- make OrdinaryHereBody {
             call <- sites.call; result_kind <- contracts[head:InterfaceRow].result_kind;
@@ -5042,7 +5054,10 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
     attach_here_body(work, at, sites);
     if (emit_object) return;
     if (native) {
-        (views[at] <- make PreparedNativeSourceHere {}):void;
+        (views[at] <- make PreparedNativeSourceHere {
+            call <- sites.call;
+            supplier_owner <- if (!sites.full_scope && no_declared_failure) { loan.owner } else { no_node() }
+        }):void;
         return
     };
     # A checked ordinary here header without a declared failure comes
@@ -5050,7 +5065,8 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
     if (contracts[head:InterfaceRow].interface_kind == callable_binding() &&
         contracts[head:InterfaceRow].failure_identity == no_node()) {
         (views[at] <- make PreparedSynchronousHere {
-            call <- sites.call; full_scope <- sites.full_scope
+            call <- sites.call; full_scope <- sites.full_scope;
+            supplier_owner <- if (!sites.full_scope && native_relay) { loan.owner } else { no_node() }
         }):void
     } else {
         if (!sites.full_scope && contracts[head:InterfaceRow].interface_kind == callable_binding() &&
@@ -5061,6 +5077,27 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
             (views[at] <- make PreparedSynchronousLoanHere {}):void
         }
     };
+}
+
+export func checked_native_supplier_owner(views:const SuppliedViews in V, call:UInt64, wrapper:UInt64)
+    -> UInt64 where {const owner V} {
+    if (call < views.size) {
+        case views[call] of {
+            ImportedHereCall { val actual_owner <-, val native_supplier_group <-, } | native_supplier_group -> {
+                return actual_owner
+            };
+            PreparedObjectNativeHere { val actual_owner <-, val native_supplier_group <-, } | native_supplier_group -> {
+                return actual_owner
+            };
+            _ -> {}
+        }
+    };
+    if (wrapper >= views.size) return no_node();
+    return case views[wrapper] of {
+        PreparedSynchronousHere { val opening <- call, val supplier_owner <-, } | opening == call -> supplier_owner;
+        PreparedNativeSourceHere { val opening <- call, val supplier_owner <-, } | opening == call -> supplier_owner;
+        _ -> no_node()
+    }
 }
 
 export func prepared_synchronous_group(views:const SuppliedViews in V, wrapper:UInt64)
@@ -8487,7 +8524,7 @@ export func prepare_object_native_calls(nodes:const ExprNodes in N, names:const 
                 };
                 (views[at] <- make PreparedObjectNativeHere {
                     header <- prefix + head; supplier <- supplier; actual_owner <- actual_owner;
-                    formal <- formal; offers <- offers; width <- width
+                    formal <- formal; offers <- offers; width <- width; native_supplier_group <- false
                 }):void
             };
             if (work[at].expects_here == 0:UInt8) {

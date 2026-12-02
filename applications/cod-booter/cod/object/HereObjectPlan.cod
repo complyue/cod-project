@@ -15,7 +15,7 @@ using "./../semantics/NameResolution.cod" {
     NameBindings, NameWork, local_binding, formal_binding, loop_index, here_receiver_binding, return_pattern_binding,
 };
 using "./../semantics/NativeDeclarations.cod" {
-    SuppliedViews,
+    SuppliedViews, checked_native_supplier_owner,
     SuppliedView { OrdinaryHereCall, OrdinaryHereArgument, OrdinaryHereInvocation,
         OrdinaryHereBody, OrdinaryHereWrapper, OrdinaryHereReceiver, OrdinaryHereArrayReceiver,
         ImportedHereCall, ImportedHereArrayReceiver, PreparedObjectNativeHere },
@@ -86,6 +86,14 @@ func group_literal(here:const HereObjectSites in H, at:UInt64) -> bool where {co
         HereOutline { val full <- full_scope, } -> !full;
         _ -> false
     }
+}
+
+func deferred_native_group(views:const SuppliedViews in V, completes:const CompletionSites in S,
+    outline:UInt64, call:UInt64) -> bool where {const owner V, const owner S} {
+    # Completion has already checked the successful owning acquisition and
+    # the delayed call's custody. The same descriptor carries its return cell.
+    return completes[outline].delayed_action != no_node() && completes[outline].replacing_try == no_node() &&
+        checked_native_supplier_owner(views, call, no_node()) != no_node()
 }
 
 func bind_written_actuals(nodes:const ExprNodes in N, views:const SuppliedViews in V,
@@ -288,8 +296,8 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                 ordinary <- case views[call] of { OrdinaryHereCall -> true; _ -> false };
                 if (completes[at].supplied_body != no_node() ||
                     !inspect_here_actual(nodes, revision, used, at, here_syntax) ||
-                    (!here_syntax.full_scope && !ordinary && (completes[at].delayed_action != no_node() ||
-                                                             completes[at].replacing_try != no_node())) ||
+                    (!here_syntax.full_scope && !ordinary && !deferred_native_group(views, completes, at, call) &&
+                        (completes[at].delayed_action != no_node() || completes[at].replacing_try != no_node())) ||
                     !first_sequence_entry(nodes, revision, used, here_syntax.receivers, HereReceiverSequence, first))
                     return at;
                 (here[at].operation <- make HereOutline {
@@ -371,7 +379,8 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                 if (names[at].scope == supplier_scope) {
                     ordinary <- case views[outline] of {
                         OrdinaryHereBody { val call <-, } ->
-                            case views[call] of { OrdinaryHereCall -> true; _ -> false };
+                            (case views[call] of { OrdinaryHereCall -> true; _ -> false }) ||
+                                deferred_native_group(views, completes, outline, call);
                         _ -> false
                     };
                     if (!ordinary) return at;
