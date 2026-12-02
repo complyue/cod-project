@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-02 — Defer a stored function value in the booter
+
+<a id="k-booter-stored-function-defer-20261202"></a>
+**K-BOOTER-STORED-FUNCTION-DEFER-20261202.** [The checked booter](https://github.com/complyue/cod-project/commit/07d8e1b8b732c0a43aef528f4be8833603237461) saves a factory's selected capture-free `func() -> void` value on successful registration, then invokes it in the ordinary drain. A fixed native scalar call can also save its prepared arguments. Both paths preserve the suspended completion and ordinary cleanup order. [D-17 explicit defer](design/ExceptionControl.md#deferred-work-and-explicit-scopes) · [Native handle disposal](applications/cod-booter/docs/LLVMInterop.md#native-handle-disposal)
+
+All three commands accept the unchanged native disposal workload. The linked checks distinguish successful preparation, preparation failure, cleanup failure and skipped registration. Two saved entries run in reverse order and the separately saved C call receives its original scalar. An injected fatal native adapter status retains the original site, runs older deferred work and releases the handle once. Wrong entry type and repeated stored registration reject and retain previous providers and objects. Booter limits still cover captured or wider function signatures and cross-module function-value invocation.
+
+Both integrated generations checked the complete booter, reproduced the seed's provider pair, and emitted the same self-object with SHA-256 `a1bd9d6efaa19a19dacc9a911ac7096b46a2573c314d54655225098905fba343`. Dense declaration, provider and object maxima were 71,556, 72,544 and 95,544 KiB. The lexer, damaged dense inputs and linked supplier cleanup controls passed.
+
 ## 2026-12-02 — Observe an inferred supplier return from a synchronous here body
 
 <a id="k-booter-inferred-supplier-return-20261202"></a>

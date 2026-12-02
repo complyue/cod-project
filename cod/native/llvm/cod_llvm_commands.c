@@ -571,6 +571,10 @@ static bool cod_llvm_invoke_words(cod_llvm_construction *state, cod_llvm_command
     state->arguments[0] = descriptor;
     ++count;
     type = LLVMFunctionType(state->result, state->word_parameters, count, false);
+  } else if (command.opcode == COD_LLVM_INVOKE_FUNCTION_VALUE) {
+    if (command.a >= slots || count) return false;
+    function = cod_llvm_read_address(state, command.a);
+    type = LLVMFunctionType(state->result, NULL, 0, false);
   } else {
     if (command.a >= state->function_count) return false;
     const cod_llvm_function *selected = &state->functions[command.a];
@@ -1315,8 +1319,18 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, function->value, state->word, ""));
       return true;
     }
+    case COD_LLVM_FUNCTION_VALUE_ENTRY: {
+      if (a >= slots || b >= state->function_count || c || d) return false;
+      const cod_llvm_function *function = &state->functions[b];
+      if (!function->value || function->here_entry || function->unit != state->unit_index ||
+          LLVMCountParams(function->value) || LLVMGetReturnType(LLVMGlobalGetValueType(function->value)) != state->result)
+        return false;
+      cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, function->value, state->word, ""));
+      return true;
+    }
     case COD_LLVM_INVOKE:
     case COD_LLVM_INVOKE_HERE:
+    case COD_LLVM_INVOKE_FUNCTION_VALUE:
       return cod_llvm_invoke_words(state, command);
     case COD_LLVM_NATIVE_ARGUMENT:
       return cod_llvm_native_argument(state, command);

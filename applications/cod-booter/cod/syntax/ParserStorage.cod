@@ -134,6 +134,7 @@ export data ExprPayload =
     | ProcedureSymbol { name:NodeId, input_types:NodeLink, result_type:NodeId, arrow:UInt64, }
     | ProcedureTypeInput { previous:NodeLink, annotation:NodeId, }
     | ProcedureTypeAnnotation { type_name:NodeId, mode:FormalMode, readonly:bool, }
+    | FunctionValueType { input_types:NodeLink, result_type:NodeId, }
     | ScopedProcedureDefinition { header:NodeId, body:NodeId, }
     | ProcedureActivation { name:NodeId, }
     | BooleanCasePattern { truth:bool, }
@@ -570,6 +571,25 @@ func read_procedure_input(nodes:const ExprNodes in N, revision:UInt64, at:UInt64
         (entry.previous == no_node() || is_procedure_type_input(nodes, entry.previous))) {
         ProcedureTypeSequence:SequenceSyntax
     } else { InvalidSequence:SequenceSyntax };
+}
+
+export data FunctionValueTypeSites { input_tail:UInt64, result_type:UInt64, }
+
+export func inspect_function_value_type(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:FunctionValueTypeSites in R) -> bool where {const owner N, owner R} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            FunctionValueType { val input_types <-, val result_type <-, } -> {
+                if (!optional_syntax_link(nodes, revision, at, input_types, sites.input_tail) ||
+                    !published_syntax_id(nodes, revision, at, result_type)) return false;
+                sites.result_type <- result_type.index;
+                true
+            };
+            _ -> false
+        };
+        _ -> false
+    }
 }
 
 export data ProcedureSymbolSites { symbol:UInt64, input_tail:UInt64, result_type:UInt64, arrow:UInt64, }
