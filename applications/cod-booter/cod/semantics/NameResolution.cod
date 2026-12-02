@@ -16,7 +16,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     IntegerLiteral, TypedIntegerLiteral, NameReference, Call, EmptyCall, PrecedingAddition, ReturnValue, ReturnVoid, BlockSyntax, ScopeSyntax,
     SymbolReference, SymbolicInvocation, HereInvocation, HereSupply, NamedArgument, ContinueValue, ContinueVoid, BreakValue, BreakVoid, RangeLoop,
     Parenthesized, Transfer, Rebind, InitializerTransfer, InitializerRebind, NamedConstruction,
-    BooleanLiteral, EnumInteger, Negation, Conjunction, Disjunction, ArithmeticExpression, ComparisonExpression, Concatenation,
+    BooleanLiteral, EnumInteger, Negation, Conjunction, Disjunction, ArithmeticExpression, ComparisonExpression, ReferenceIdentity, Concatenation,
     IndexSelection, FieldSelection, DiscardedExpression, Conditional, ReturningCondition, TextLiteral,
     RaisePending, RaiseValue, NamedThrow, NullLiteral, CaseFallthrough, CaseFailure, CaseExpression,
         CaseArm,
@@ -62,7 +62,7 @@ using "./../syntax/ParserStorage.cod" DeferSyntax { DeferCall, DeferBody, DeferF
 using "./../syntax/ParserStorage.cod" GuardClauseSyntax { InvalidGuardClause, HandlerClause, CleanupClause };
 using "./../syntax/ParserStorage.cod" CompletionSyntax { ReturnCompletion };
 using "./../syntax/ParserStorage.cod" GroupSyntax { InvalidGroup, ParenthesizedExpression };
-using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, ExceptionLocal };
+using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal };
 using "./../syntax/ParserStorage.cod" DirectInvocationSyntax { DirectInvocationReady };
 using "./../syntax/ParserStorage.cod" ModuleSelectionMode { UseResource, ImportResource, ReexportResource };
 using "./../syntax/ParserStorage.cod" SelectionSyntax { InvalidSelection, SelectionReady };
@@ -1145,7 +1145,8 @@ func resolve_type_annotation(source:const SourceBytes in S, nodes:const ExprNode
     resolve_type_name(source, nodes, bindings, work, state, sites.target_type);
     if (state.diagnostic == 0:UInt8 && sites.owner_name != no_node()) {
         val kind <- bindings[sites.target_type].kind;
-        val placed_reference <- local_reference && (kind == sum_type() || kind == array_type() || array_application_binding(kind) ||
+        val placed_reference <- local_reference && (kind == sum_type() || kind == record_type() ||
+            kind == array_type() || array_application_binding(kind) ||
             (kind == ordinary_selection() && bindings[bindings[sites.target_type].declaration].imported_kind == array_export()));
         resolve_owner(source, nodes, bindings, work, state, sites.owner_name, owner_past, placed_reference);
     };
@@ -1573,7 +1574,8 @@ func resolve_local(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
         reject_name(state, at, invalid_module_tree());
         return;
     };
-    resolve_annotation(source, nodes, bindings, work, state, binding.index, mode == ReferenceLocal);
+    resolve_annotation(source, nodes, bindings, work, state, binding.index,
+        mode == ReferenceLocal || mode == PointerLocal);
     if (state.diagnostic != 0:UInt8) return;
     val previous_inline <- state.inline_field_input;
     if (mode == ReferenceLocal &&
@@ -3017,6 +3019,12 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     resolve_binary_operands(source, nodes, bindings, work, state, at, operands);
                     return;
                 };
+                (ReferenceIdentity { val operands <-, }) -> {
+                    resolve_child_expression(source, nodes, bindings, work, state, at, operands.left_operand);
+                    if (state.diagnostic != 0:UInt8) return;
+                    resolve_child_expression(source, nodes, bindings, work, state, at, operands.right_operand);
+                    return
+                };
                 (ComparisonExpression { val operands <- operands, }) -> {
                     mark_contextual_integer(nodes, work, operands.left_operand.index, state.syntax_used, state.syntax_revision);
                     mark_contextual_integer(nodes, work, operands.right_operand.index, state.syntax_used, state.syntax_revision);
@@ -3079,7 +3087,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                             if (!published_syntax_id(nodes, state.syntax_revision, at, name)) {
                                 reject_name(state, at, invalid_module_tree()); return;
                             };
-                            resolve_owner(source, nodes, bindings, work, state, name.index, state.used, false);
+                            resolve_owner(source, nodes, bindings, work, state, name.index, state.used, true);
                         };
                     };
                     return;

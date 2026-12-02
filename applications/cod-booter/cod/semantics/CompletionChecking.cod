@@ -13,7 +13,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     Call, ArgumentItem, RangeHeader, RangeLoop, LocalBinding, ArithmeticExpression,
 };
 using "./NameResolution.cod" { builtin_u8, builtin_u64, builtin_bool };
-using "./../syntax/ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary };
+using "./../syntax/ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary, IdentityBinary };
 using "./../syntax/ParserStorage.cod" ArithmeticOperation { Addition };
 using "./../syntax/ParserStorage.cod" ComparisonRelation { Equal };
 using "./../syntax/ParserStorage.cod" InvocationSyntax { OrdinaryInvocation, EffectfulInvocation };
@@ -721,7 +721,7 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
         left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0:UInt64; arithmetic <- Addition; relation <- Equal;
     };
     val binary_shape <- inspect_binary(nodes, revision, used, at, binary);
-    if (binary_shape == ArithmeticBinary || binary_shape == ComparisonBinary) {
+    if (binary_shape == ArithmeticBinary || binary_shape == ComparisonBinary || binary_shape == IdentityBinary) {
         inherit_context(sites, at, binary.left_operand, guard, incoming, replacing);
         inherit_context(sites, at, binary.right_operand, guard, incoming, replacing);
         if (binary_shape == ArithmeticBinary && facts[binary.left_operand].kind == never_result()) {
@@ -1287,7 +1287,7 @@ func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSit
         left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0:UInt64; arithmetic <- Addition; relation <- Equal;
     };
     val binary_shape <- inspect_binary(nodes, revision, used, at, binary);
-    if (binary_shape == ArithmeticBinary || binary_shape == ComparisonBinary)
+    if (binary_shape == ArithmeticBinary || binary_shape == ComparisonBinary || binary_shape == IdentityBinary)
         return can_continue(sites, binary.left_operand) && can_continue(sites, binary.right_operand);
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
     val invocation <- inspect_invocation(nodes, revision, used, at, call);

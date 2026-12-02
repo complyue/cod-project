@@ -47,7 +47,7 @@ using "./../syntax/ParserStorage.cod" SignatureSyntax {
     InvalidSignature, OtherSignatureSyntax,
 };
 using "./../syntax/ParserStorage.cod" DeclarationSyntax { NominalRecord, EnumTypeDeclaration };
-using "./../syntax/ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary, InvalidBinary };
+using "./../syntax/ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary, IdentityBinary, InvalidBinary };
 using "./../syntax/ParserStorage.cod" ArithmeticOperation { Addition };
 using "./../syntax/ParserStorage.cod" ComparisonRelation { Equal, Unequal };
 using "./../syntax/ParserStorage.cod" InvocationSyntax { OrdinaryInvocation, EffectfulInvocation };
@@ -7223,7 +7223,7 @@ func case_may_write(nodes:const ExprNodes in N, links:const NameWork in L,
         left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0:UInt64; arithmetic <- Addition; relation <- Equal;
     };
     val operation_kind <- inspect_binary(nodes, revision, used, at, binary);
-    if (operation_kind == ArithmeticBinary || operation_kind == ComparisonBinary)
+    if (operation_kind == ArithmeticBinary || operation_kind == ComparisonBinary || operation_kind == IdentityBinary)
         return case_may_write(nodes, links, binary.left_operand, used, revision) ||
             case_may_write(nodes, links, binary.right_operand, used, revision);
     return true;
@@ -10501,6 +10501,40 @@ func membership_subject_type(facts:const OperandFacts in F, operand:UInt64) -> U
     return 0:UInt8
 }
 
+func prove_distinct_null_owner(nodes:const ExprNodes in N, left:UInt64, right:UInt64) -> bool
+    where {const owner N} {
+    # An owning local region cannot be another live owning local's region.
+    # A lexical scope is disjoint from a live owning region.
+    val left_region <- region_holder_access(nodes, left) != NotRegionHolder;
+    val right_region <- region_holder_access(nodes, right) != NotRegionHolder;
+    return (left_region && (right_region || is_scope_block(nodes, right))) ||
+        (right_region && is_scope_block(nodes, left))
+}
+
+func check_null_identity(nodes:const ExprNodes in N, names:const NameBindings in B, facts:OperandFacts in F,
+    at:UInt64, left:UInt64, right:UInt64, negated:bool) -> UInt8
+    where {const owner N, const owner B, owner F} {
+    val left_null <- facts[left].kind == null_literal();
+    val right_null <- facts[right].kind == null_literal();
+    if (left_null == right_null) return unproved_operand();
+    val literal <- if (left_null) { left } else { right };
+    val reference <- if (left_null) { right } else { left };
+    if ((names[reference].kind != local_binding() && names[reference].kind != formal_binding()) ||
+        !borrowed_reception(facts[reference].reception) || facts[reference].reservation != no_node())
+        return unproved_operand();
+    val owner_site <- facts[reference].owner;
+    val null_owner <- facts[literal].owner;
+    if (owner_site == no_node()) return unproved_owner();
+    set_result(facts, at, scalar_bool());
+    facts[at].selection <- reference;
+    if (null_owner != no_node() && null_owner != owner_site) {
+        if (!prove_distinct_null_owner(nodes, owner_site, null_owner)) return unproved_owner();
+        facts[at].constant_value <- 1:UInt8;
+        (facts[at].value_bits <- if (negated) { 1:UInt64 } else { 0:UInt64 }):void
+    };
+    return 0:UInt8
+}
+
 func check_membership_constructor(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     selected:const SelectedExports in E, facts:OperandFacts in F, interfaces:const ModuleInterfaces in I,
     published:UInt64, at:UInt64, operand:UInt64, target:UInt64, used:UInt64, revision:UInt64) -> UInt8
@@ -11345,6 +11379,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     };
     val operator <- inspect_binary(nodes, revision, used, at, binary);
     if (operator == InvalidBinary) return invalid_operand_tree();
+    if (operator == IdentityBinary)
+        return check_null_identity(nodes, names, facts, at, binary.left_operand, binary.right_operand,
+            binary.relation != Equal);
     if (operator == ArithmeticBinary) {
         if (binary.arithmetic == Addition) {
             mark_receiving_dependency(nodes, names, links, facts, at, used);
@@ -12156,7 +12193,7 @@ func collect_result_path(nodes:const ExprNodes in N, names:const NameBindings in
         left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0:UInt64; arithmetic <- Addition; relation <- Equal;
     };
     val binary_form <- inspect_binary(nodes, revision, used, at, binary);
-    if (binary_form == ArithmeticBinary || binary_form == ComparisonBinary) {
+    if (binary_form == ArithmeticBinary || binary_form == ComparisonBinary || binary_form == IdentityBinary) {
         append_result_path(paths, at, binary.left_operand, binary.right_operand);
         return
     };

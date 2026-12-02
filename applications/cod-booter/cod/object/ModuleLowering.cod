@@ -54,7 +54,7 @@ using "./../syntax/ParserStorage.cod" {
     RangeSites, RangeBounds, inspect_range_loop, inspect_range_header, less_words,
     inspect_logical, LogicalSites, equal_words,
 };
-using "./../syntax/ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary, InvalidBinary };
+using "./../syntax/ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary, IdentityBinary, InvalidBinary };
 using "./../syntax/ParserStorage.cod" ArithmeticOperation {
     Addition, Subtraction, Multiplication, Division, Remainder
 };
@@ -3866,6 +3866,26 @@ func lower_enum_membership(interfaces:const ModuleInterfaces in I, links:const N
     position(code, plan, state, ready);
 }
 
+func lower_null_identity(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    at:UInt64, binary:const BinarySites in Q) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        owner C, owner P, owner R, const owner Q} {
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, binary.left_operand);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, binary.right_operand);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    if (facts[at].constant_value != 0:UInt8) {
+        emit(code, plan, word_constant(), slot(at), facts[at].value_bits);
+        return
+    };
+    val selected <- facts[at].selection;
+    val literal <- if (selected == binary.left_operand) { (binary.right_operand) } else { (binary.left_operand) };
+    command(code, plan, compare_words(), slot(at), slot(selected), slot(literal),
+        if (binary.relation == Equal) { equal_words() } else { unequal_words() })
+}
+
 func lower_membership(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64, operand:UInt64) -> void
@@ -4736,6 +4756,10 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     val binary_form <- inspect_binary(nodes, state.syntax_revision, state.syntax_used, at, binary);
     if (binary_form == InvalidBinary) { plan.diagnostic <- invalid_native_module(); return; };
+    if (binary_form == IdentityBinary) {
+        lower_null_identity(nodes, names, links, interfaces, facts, sites, code, plan, state, at, binary);
+        return
+    };
     if (binary_form == ArithmeticBinary || binary_form == ComparisonBinary) {
         lower_binary(nodes, names, links, interfaces, facts, sites, code, plan, state, at, binary, binary_form == ComparisonBinary);
         return;
