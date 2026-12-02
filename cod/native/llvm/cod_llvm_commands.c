@@ -325,13 +325,16 @@ static void cod_llvm_finish_exception_history(cod_llvm_construction *state) {
       LLVMVoidTypeInContext(state->session->context), NULL, NULL, 0);
 }
 
-static void cod_llvm_finish_failure(cod_llvm_construction *state, LLVMValueRef owner, bool terminal) {
+static void cod_llvm_finish_failure(cod_llvm_construction *state, LLVMValueRef owner, bool terminal,
+    LLVMBasicBlockRef next) {
   LLVMContextRef context = state->session->context;
   LLVMBuilderRef builder = state->session->builder;
   LLVMTypeRef status_type = LLVMInt32TypeInContext(context);
   LLVMValueRef status = LLVMConstInt(status_type, 70, false);
   cod_llvm_dispose_exception(state, owner);
-  if (terminal) {
+  if (next) {
+    LLVMBuildBr(builder, next);
+  } else if (terminal) {
     cod_llvm_finish_exception_history(state);
     cod_llvm_runtime_call(state, "exit", LLVMVoidTypeInContext(context), &status_type, &status, 1);
     LLVMBuildUnreachable(builder);
@@ -341,7 +344,7 @@ static void cod_llvm_finish_failure(cod_llvm_construction *state, LLVMValueRef o
 }
 
 static void cod_llvm_report_failure(cod_llvm_construction *state, LLVMValueRef printer,
-    LLVMValueRef category, LLVMValueRef offset, LLVMValueRef owner, bool terminal) {
+    LLVMValueRef category, LLVMValueRef offset, LLVMValueRef owner, bool terminal, LLVMBasicBlockRef next) {
   LLVMBuilderRef builder = state->session->builder;
   LLVMTypeRef i32 = LLVMInt32TypeInContext(state->session->context);
   const char *const fault_formats[COD_LLVM_FAULT_COUNT][2] = {
@@ -368,11 +371,11 @@ static void cod_llvm_report_failure(cod_llvm_construction *state, LLVMValueRef p
   }
   LLVMValueRef args[] = {LLVMConstInt(i32, 2, 0), format, offset ? offset : category, category};
   LLVMBuildCall2(builder, LLVMGlobalGetValueType(printer), printer, args, offset ? 4 : 3, "");
-  cod_llvm_finish_failure(state, owner, terminal);
+  cod_llvm_finish_failure(state, owner, terminal, next);
 }
 
 static void cod_llvm_report_unit_failure(cod_llvm_construction *state, LLVMValueRef printer,
-    LLVMValueRef category, LLVMValueRef site, LLVMValueRef owner, bool terminal) {
+    LLVMValueRef category, LLVMValueRef site, LLVMValueRef owner, bool terminal, LLVMBasicBlockRef next_block) {
   cod_llvm_session *session = state->session;
   LLVMBuilderRef builder = session->builder;
   LLVMBasicBlockRef located = LLVMAppendBasicBlockInContext(session->context, state->current, "failure.located");
@@ -381,7 +384,7 @@ static void cod_llvm_report_unit_failure(cod_llvm_construction *state, LLVMValue
   LLVMValueRef bounded = LLVMBuildICmp(builder, LLVMIntULT, site, cod_llvm_word(state, state->site_limit), "");
   LLVMBuildCondBr(builder, LLVMBuildAnd(builder, present, bounded, ""), located, unlocated);
   LLVMPositionBuilderAtEnd(builder, unlocated);
-  cod_llvm_report_failure(state, printer, category, NULL, owner, terminal);
+  cod_llvm_report_failure(state, printer, category, NULL, owner, terminal, next_block);
 
   LLVMPositionBuilderAtEnd(builder, located);
   LLVMValueRef name = LLVMBuildGlobalStringPtr(builder, state->units[0].source_name, "");
@@ -399,7 +402,7 @@ static void cod_llvm_report_unit_failure(cod_llvm_construction *state, LLVMValue
   LLVMValueRef prefix = LLVMBuildGlobalStringPtr(builder, "%s: ", "");
   LLVMValueRef args[] = {LLVMConstInt(i32, 2, 0), prefix, name};
   LLVMBuildCall2(builder, LLVMGlobalGetValueType(printer), printer, args, 3, "");
-  cod_llvm_report_failure(state, printer, category, LLVMBuildSub(builder, site, base, ""), owner, terminal);
+  cod_llvm_report_failure(state, printer, category, LLVMBuildSub(builder, site, base, ""), owner, terminal, next_block);
 }
 
 static LLVMValueRef cod_llvm_raw_name(cod_llvm_construction *state, cod_llvm_literal_spelling name) {
@@ -414,7 +417,7 @@ static LLVMValueRef cod_llvm_raw_name(cod_llvm_construction *state, cod_llvm_lit
 }
 
 static void cod_llvm_report_named_failure(cod_llvm_construction *state, LLVMValueRef printer,
-    LLVMValueRef category, LLVMValueRef site, LLVMValueRef owner, bool terminal) {
+    LLVMValueRef category, LLVMValueRef site, LLVMValueRef owner, bool terminal, LLVMBasicBlockRef next) {
   if (!state->exception_name_count) return;
   cod_llvm_session *session = state->session;
   LLVMBuilderRef builder = session->builder;
@@ -438,20 +441,20 @@ static void cod_llvm_report_named_failure(cod_llvm_construction *state, LLVMValu
   LLVMValueRef format = LLVMBuildGlobalStringPtr(builder, "%s: byte %" PRIu64 ": unhandled CoD exception %s\n", "");
   LLVMValueRef args[] = {LLVMConstInt(i32, 2, 0), format, source, offset, name};
   LLVMBuildCall2(builder, LLVMGlobalGetValueType(printer), printer, args, 5, "");
-  cod_llvm_finish_failure(state, owner, terminal);
+  cod_llvm_finish_failure(state, owner, terminal, next);
   LLVMPositionBuilderAtEnd(builder, unnamed);
 }
 
 static void cod_llvm_report_uncaught(cod_llvm_construction *state, LLVMValueRef category,
-    LLVMValueRef site, LLVMValueRef owner, bool terminal) {
+    LLVMValueRef site, LLVMValueRef owner, bool terminal, LLVMBasicBlockRef next) {
   cod_llvm_session *session = state->session;
   LLVMTypeRef status = LLVMInt32TypeInContext(session->context);
   LLVMTypeRef params[] = {status, state->pointer};
   LLVMValueRef printer = LLVMGetNamedFunction(session->module, "dprintf");
   if (!printer) printer = LLVMAddFunction(session->module, "dprintf", LLVMFunctionType(status, params, 2, true));
-  cod_llvm_report_named_failure(state, printer, category, site, owner, terminal);
-  if (state->unit_count == 1) cod_llvm_report_failure(state, printer, category, site, owner, terminal);
-  else cod_llvm_report_unit_failure(state, printer, category, site, owner, terminal);
+  cod_llvm_report_named_failure(state, printer, category, site, owner, terminal, next);
+  if (state->unit_count == 1) cod_llvm_report_failure(state, printer, category, site, owner, terminal, next);
+  else cod_llvm_report_unit_failure(state, printer, category, site, owner, terminal, next);
 }
 
 static void cod_llvm_finish_program(cod_llvm_construction *state, uint64_t category_slot, uint64_t site_slot) {
@@ -474,7 +477,41 @@ static void cod_llvm_finish_program(cod_llvm_construction *state, uint64_t categ
   LLVMValueRef site = cod_llvm_read_word(state, site_slot);
   LLVMValueRef owner = state->owned_outcomes
       ? cod_llvm_read_address(state, COD_LLVM_PENDING_EXCEPTION_OWNER) : NULL;
-  cod_llvm_report_uncaught(state, category, site, owner, false);
+  cod_llvm_report_uncaught(state, category, site, owner, false, NULL);
+}
+
+static void cod_llvm_finish_retained_program(cod_llvm_construction *state, uint64_t fatal_slot,
+    uint64_t category_slot, uint64_t site_slot) {
+  LLVMContextRef context = state->session->context;
+  LLVMBuilderRef builder = state->session->builder;
+  LLVMValueRef category = cod_llvm_read_word(state, category_slot);
+  LLVMValueRef fatal_site = cod_llvm_read_word(state, fatal_slot);
+  LLVMValueRef zero = cod_llvm_word(state, 0);
+  LLVMValueRef ordinary_failure = LLVMBuildICmp(builder, LLVMIntNE, category, zero, "");
+  LLVMValueRef native_failure = LLVMBuildICmp(builder, LLVMIntNE, fatal_site, zero, "");
+  LLVMBasicBlockRef original = LLVMAppendBasicBlockInContext(context, state->current, "shutdown.original");
+  LLVMBasicBlockRef check_fatal = LLVMAppendBasicBlockInContext(context, state->current, "shutdown.check.fatal");
+  LLVMBasicBlockRef fatal = LLVMAppendBasicBlockInContext(context, state->current, "shutdown.fatal");
+  LLVMBasicBlockRef finish = LLVMAppendBasicBlockInContext(context, state->current, "shutdown.finish");
+  LLVMBuildCondBr(builder, ordinary_failure, original, check_fatal);
+  LLVMPositionBuilderAtEnd(builder, original);
+  LLVMValueRef site = cod_llvm_read_word(state, site_slot);
+  LLVMValueRef owner = state->owned_outcomes
+      ? cod_llvm_read_address(state, COD_LLVM_PENDING_EXCEPTION_OWNER) : NULL;
+  cod_llvm_report_uncaught(state, category, site, owner, false, check_fatal);
+  LLVMPositionBuilderAtEnd(builder, check_fatal);
+  LLVMBuildCondBr(builder, native_failure, fatal, finish);
+  LLVMPositionBuilderAtEnd(builder, fatal);
+  cod_llvm_report_uncaught(state, cod_llvm_word(state, cod_llvm_fatal_category(COD_LLVM_FAULT_INVALID_NATIVE)),
+      fatal_site, NULL, false, finish);
+  LLVMPositionBuilderAtEnd(builder, finish);
+  if (state->entry_active) {
+    LLVMBuildStore(builder, LLVMConstNull(LLVMInt1TypeInContext(context)), state->entry_active);
+    cod_llvm_finish_exception_history(state);
+  }
+  LLVMTypeRef i32 = LLVMInt32TypeInContext(context);
+  LLVMValueRef failed = LLVMBuildOr(builder, ordinary_failure, native_failure, "");
+  LLVMBuildRet(builder, LLVMBuildSelect(builder, failed, LLVMConstInt(i32, 70, false), LLVMConstInt(i32, 0, false), ""));
 }
 
 static inline bool cod_llvm_checked_arithmetic(cod_llvm_construction *state, cod_llvm_command command) {
@@ -657,7 +694,7 @@ static LLVMValueRef cod_llvm_entry_failure(cod_llvm_construction *state) {
   LLVMPositionBuilderAtEnd(builder, entry);
   LLVMBuildCondBr(builder, LLVMBuildIsNotNull(builder, category, ""), exception, transfer);
   LLVMPositionBuilderAtEnd(builder, exception);
-  cod_llvm_report_uncaught(state, category, site, owner, true);
+  cod_llvm_report_uncaught(state, category, site, owner, true, NULL);
   LLVMPositionBuilderAtEnd(builder, transfer);
   cod_llvm_dispose_exception(state, owner);
   LLVMValueRef message = LLVMBuildGlobalStringPtr(builder, "protected completion escaped its supplying call", "");
@@ -1408,9 +1445,10 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       return true;
     }
     case COD_LLVM_FINISH:
-      if (b >= slots || c >= slots ||
+      if (b >= slots || c >= slots || d > 1 || (d && a >= slots) ||
           LLVMGetReturnType(LLVMGlobalGetValueType(state->current)) != LLVMInt32TypeInContext(state->session->context)) return false;
-      cod_llvm_finish_program(state, b, c);
+      if (d) cod_llvm_finish_retained_program(state, a, b, c);
+      else cod_llvm_finish_program(state, b, c);
       return true;
     default:
       return false;
