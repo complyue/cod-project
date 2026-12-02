@@ -161,7 +161,7 @@ void *cod_lang_acquire_exception_region(uint64_t capacity, uint64_t root_size, u
     struct cod_exception_owner *owner = (struct cod_exception_owner *)malloc(sizeof(*owner));
     if (!owner)
         return NULL;
-    owner->storage.bytes = NULL;
+    owner->storage = (cod_region_storage){0};
     if (cod_region_storage_open(&owner->storage, (size_t)capacity) != COD_REGION_STORAGE_OK) {
         free(owner);
         return NULL;
