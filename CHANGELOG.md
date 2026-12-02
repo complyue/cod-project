@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-02 — Size dependency-edge workspace from the token scan
+
+<a id="k-booter-edge-workspace-20261202"></a>
+**K-BOOTER-EDGE-WORKSPACE-20261202.** [The module visit](https://github.com/complyue/cod-project/commit/c59a0869db2c3462e392f0ca0a886b7958156bde) reserves dependency rows using the quoted-token and comma count from the existing scan. Every dependency directive uses a quoted path and every extra item in that group uses a comma. The parsed prefix continues to drive traversal. The 31,713-byte dense source requests an 88-byte edge extent in both builds. The previous object-built compiler mapped about 1 MiB for that table.
+
+Both builds accept zero dependencies and three selectors sharing one path. The grouped executable prints 6. The malformed group preserves diagnostic order, the invocation cap and prior output. Refusing the grouped edge allocation returns scratch status 6, closes the one opened revision and preserves earlier artifacts in all three commands.
+
+The specialized seed builds the booter. Both generations check the full source, reproduce the C provider pair and emit the same self-object with SHA-256 `2f43faa90c4d7207960c07230ed8bb8717eceb6b491824b9cc9a0f960a996511`. The three-run dense command peaks on x86-64 Linux are 71,752, 72,844 and 95,568 KiB. Dense provider generation has 884 KiB of headroom under its existing limit, with byte-identical output on the same source. The Lexer commands and the damaged dense variant also meet the existing budgets. The dense variant reports the missing final callee at 516:15 and leaves earlier artifacts intact.
+
 ## 2026-12-02 — Keep independent returns after a deferred result observation
 
 <a id="k-booter-mixed-returning-20261202"></a>
