@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 34 · 2026-12-02 · Source design draft
+Design revision 35 · 2026-12-02 · Source design draft
 
 ## Design authority
+
+R35 includes the bundled insertion-ordered map and set in the [catalog review](#insertion-ordered-map-and-set). P-814 continues. The map’s existing key and iteration contract applies. Set ordering and the implementation comparison are under review. [Review request](../CHANGELOG.md#h-ordered-map-set-review-20261202)
 
 R34 uses the term *bundled collections* and opens the [fulfillment catalog review](#first-interface-review-the-fulfillment-catalog) under P-814. The r33 array, ownership, map-key and raw readiness contracts are **continued**. The operations in the review are candidates. [Design discussion](../CHANGELOG.md#h-bundled-collections-20261202)
 
@@ -110,12 +112,26 @@ Take edition E42 with sheet occurrences A, F, B, F in packing order. Fulfillment
 | --- | --- | --- |
 | Packing slip | Traverse occurrences in order. | Emit A, F, B, F. The same sheet key can occur at two positions. |
 | Stock reservation | Look up and update a count for each key in writable scratch. | The tally is A → 1, F → 2, B → 1. A lookup for absent K yields null. A stored zero is a present value. |
-| Distinct-sheet report | Enumerate the keys already present in the tally, if that tally is available. | Emit F once. This report alone supplies no requirement for another set allocation or for a universal set iteration order. |
+| Distinct-sheet report | Where the tally exists, enumerate its keys. An editorial reader preparing the first-seen sheet checklist without quantities can build an insertion-ordered set directly. | Both emit A, F, B, in order of first appearance. |
 | Editor | Address the occurrence by its position in the pinned revision. | Moving the last F to the front gives F, A, F, B. Identifying it only by sheet key would also match the earlier F. |
 
 For the two read-only openings, resolve an occurrence through its own catalog owner. Count by sheet key across openings. A pointer to a sheet in the fulfillment opening cannot stand in for a pointer in the editorial opening. The tally stores its key under the existing [map key contract](#interned-map-keys-and-iteration). Enumeration lends a const key even where the count is writable.
 
-The first interface candidates are ordered traversal for the slip and keyed lookup, update and key enumeration for the tally. A shared collection base, stable occurrence handle and separate set provider each need another caller or a limitation of those operations. For the editor, the remaining question is whether an edit must still designate the same occurrence **after** a different edit shifts its position. The published-revision example only needs a position in a known revision. Likewise, the existing exception batch already supports reporting and extraction. These catalog operations give no reason to extend custody of independently owned exceptions to a general collection.
+The first interface candidates are ordered traversal for the slip and keyed lookup, update and key enumeration for the tally. A shared collection base and a stable occurrence handle each need another caller or a limitation of those operations. For the editor, the remaining question is whether an edit must still designate the same occurrence **after** a different edit shifts its position. The published-revision example only needs a position in a known revision. Likewise, the existing exception batch already supports reporting and extraction. These catalog operations give no reason to extend custody of independently owned exceptions to a general collection.
+
+### Insertion-ordered map and set
+
+The [bundled map](#interned-map-keys-and-iteration) already specifies insertion order. This review proposes the same iteration rule for the bundled set. A successful insertion of a new key or member appends it. Updating an equal map key or adding an equal set member again preserves its first position. Deletion removes that position. Reinsertion appends at the end. Rehashing preserves the visible order. The proposal concerns the bundled set’s iteration. A caller asking only about membership has no dependency on order.
+
+For the catalog, add A, F, B, F. Both the map’s keys and the set iterate A, F, B. The tally for F is two. Remove F, then insert F again: both iterate A, B, F. Exercise distinct keys with identical hashes and a growth that rebuilds the index between insertions. A failed insertion must preserve every previously published member and its position. The editorial checklist can store keys alone. The packing report can enumerate its existing tally.
+
+**What Python established.** Python 3.7 guaranteed insertion order for `dict`. Its builtin `set` remains unordered. CPython 3.6 separately reported that its compact dict used 20–25% less memory than the 3.5 implementation. The 2017 discussion also compared a prototype `OrderedDict` built on the compact dict with the existing `OrderedDict`: the prototype used about half the memory and iterated about twice as fast. Construction improved, while `move_to_end` and comparison were slower. These figures have different baselines. [Python 3.7 decision](https://docs.python.org/3/whatsnew/3.7.html#summary-release-highlights) · [Python set contract](https://docs.python.org/3/library/stdtypes.html#set-types-set-frozenset) · [CPython 3.6 memory result](https://docs.python.org/3/whatsnew/3.6.html#new-dict-implementation) · [Prototype results and decision](https://mail.python.org/pipermail/python-dev/2017-December/151283.html)
+
+**Which properties could transfer to CoD?** CPython’s combined table separates small sparse hash indices from entries appended in insertion order. A probe follows an index to an entry. Iteration walks the entries, skipping deleted positions, so it can avoid both empty hash buckets and a separate link per entry. In ordinary CoD the same arrangement could support expected constant-time lookup and amortized constant-time insertion in the number of entries, given well-distributed hashes, bounded load and fixed-cost key operations. Interning a variable-length key has its own hash, comparison and transfer costs. A set can omit the value field altogether. [CPython 3.7 table layout and order](https://github.com/python/cpython/blob/v3.7.17/Objects/dictobject.c#L17-L93) · [Original layout proposal](https://mail.python.org/pipermail/python-dev/2012-December/123028.html)
+
+The choice for CoD turns on what storage the caller can already observe. A map lookup can lend its live value slot. One candidate keeps such slots in stable owner-backed storage and puts relocatable locators in the insertion-order entries. Rebuilding the hash index or compacting the order entries then preserves the selected slot. The locator and its extra access consume some of the space and locality savings. A set returning only membership can use a denser key-only layout where its iteration loans permit it. Consider a comparison with a table with a doubly linked insertion order. The links cost space and add traversal indirection, but an already located entry can be unlinked without leaving a hole in the iteration order.
+
+The catalog tally is mostly inserts and updates followed by a full scan. That workload favors compact indices and sequential iteration. With frequent deletion and reinsertion, holes increase the number of entries scanned per live member. Compaction and growth can also leave old backing in the region. When an actual provider choice needs measurements, compare these layouts on the same input and ownership contract: lookup and full-report time, bytes per live key, and peak owner storage including old backing. Include a held value slot through growth and a failed insertion. Python’s percentages supply historical evidence. CoD throughput and memory savings remain unmeasured.
 
 <a id="open-question-about-slot-initialization"></a>
 
@@ -294,7 +310,7 @@ Acceptance compares the ordered values observed by user-defined indexed read and
 
 ## Proposed common operations
 
-The first profile is an ordered, indexed collection. A collection supplies the operations its representation and access contract support. A read-only sequence can provide visitation. A collection with an appropriate index domain and structural write access can also provide removal. This draft leaves map keys, set traversal order and the conformance mechanism open.
+The first profile is an ordered, indexed collection. A collection supplies the operations its representation and access contract support. A read-only sequence can provide visitation. A collection with an appropriate index domain and structural write access can also provide removal. Maps use the [established key rules](#interned-map-keys-and-iteration). The bundled set’s [iteration order](#insertion-ordered-map-and-set) is under review. General conformance remains open.
 
 | Proposed call | Effect on membership | What the caller receives |
 | --- | --- | --- |

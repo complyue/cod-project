@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Include insertion-ordered maps and sets in the collection review
+
+<a id="h-ordered-map-set-review-20261202"></a>
+**H-ORDERED-MAP-SET-REVIEW-20261202.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) requested inclusion of both insertion-ordered collections in [PR #117](https://github.com/complyue/cod-project/pull/117) and an assessment of the performance properties discussed for Python 3.7. [D-30 r35](design/CollectionsAndBuiltinContainers.md#insertion-ordered-map-and-set) extends the [first catalog review](https://github.com/complyue/cod-project/blob/d7a0558e29b7fc9c72d5eaf4ba43cfa00ffe3992/design/CollectionsAndBuiltinContainers.md#first-interface-review-the-fulfillment-catalog), P-814. Map insertion order is already confirmed. The matching bundled set semantics and the representation choice are proposals. The cited CPython memory and iteration results have their original baselines.
+
 ## 2026-12-02 — Bundled collections and the first catalog interface review
 
 <a id="h-bundled-collections-20261202"></a>
