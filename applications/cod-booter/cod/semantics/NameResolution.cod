@@ -35,7 +35,10 @@ using "./../syntax/ParserStorage.cod" SequenceSyntax {
     OtherSequenceSyntax, InvalidSequence, ModuleSequence, BlockSequence, ArgumentSequence, HereReceiverSequence, FormalSequence, ClauseSequence, EnumSequence, SumSequence,
     CaseReceiverSequence, TypeSequence, ProcedureTypeSequence,
 };
-using "./../syntax/ParserStorage.cod" { inspect_reference_case, CasePatternSyntax { NamedCaseMember, ConstructorCaseTarget, ReferenceCaseTarget } };
+using "./../syntax/ParserStorage.cod" {
+    inspect_reference_case, inspect_integer_case, IntegerCaseSites,
+    CasePatternSyntax { NamedCaseMember, ConstructorCaseTarget, ReferenceCaseTarget, IntegerCaseTarget }
+};
 using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     OtherDeclaration, InvalidDeclaration, NominalRecord, NativeRecord, HandleTypeDeclaration, ArrayTypeDeclaration,
     EnumTypeDeclaration, AbstractTypeDeclaration, TypeSynonymDeclaration, NumericBrandDeclaration,
@@ -396,7 +399,7 @@ export func native_scalar(kind:UInt8) -> bool {
 
 export func source_call_scalar(kind:UInt8) -> bool {
     return kind == builtin_u64() || kind == builtin_u32() || kind == builtin_u8() ||
-        kind == builtin_bool()
+        kind == builtin_i64() || kind == builtin_bool()
 }
 
 export func source_place_scalar(kind:UInt8) -> bool {
@@ -474,7 +477,6 @@ func fixed_reference_rebind() -> UInt8 { return 148:UInt8 }
 export func expected_value_binding() -> UInt8 { return 14:UInt8; }
 export func protected_symbol_name() -> UInt8 { return 142:UInt8 }
 func cyclic_type_synonym() -> UInt8 { return 146:UInt8 }
-func unsupported_signed_literal() -> UInt8 { return 144:UInt8 }
 export func unsupported_generic_type() -> UInt8 { return 152:UInt8; }
 export func unsupported_pointer_result() -> UInt8 { return 153:UInt8; }
 export func unsupported_named_region() -> UInt8 { return 116:UInt8; }
@@ -2437,6 +2439,18 @@ func resolve_case_arm_body(source:const SourceBytes in S, nodes:const ExprNodes 
     };
     val mode <- case_pattern(nodes, state.syntax_used, arm.pattern);
     val constructor <- arm.pattern;
+    if (mode == IntegerCaseTarget) {
+        bindings[arm.pattern].scope <- state.scope_node;
+        ref literal = make IntegerCaseSites { magnitude <- 0:UInt64; negative <- false; annotation <- no_node() };
+        if (!inspect_integer_case(nodes, state.syntax_revision, state.syntax_used, arm.pattern, literal)) {
+            reject_name(state, arm.pattern, invalid_module_tree());
+            return
+        };
+        if (literal.annotation != no_node()) {
+            resolve_type_annotation(source, nodes, bindings, work, state, literal.annotation, state.used, false);
+            if (state.diagnostic != 0:UInt8) return
+        }
+    };
     if (mode == ConstructorCaseTarget) {
         ref pattern = make ConstructorCaseSites { constructor <- no_node(); receiver_tail <- no_node() };
         if (!inspect_constructor_case(nodes, state.syntax_revision, state.syntax_used, arm.pattern, pattern)) {
@@ -2853,8 +2867,8 @@ func resolve_assertion(source:const SourceBytes in S, nodes:const ExprNodes in N
     if (bindings[target.index].kind != builtin_c_string() &&
         name_syntax(nodes, state.syntax_used, operand.index) == OrdinaryName && bindings[operand.index].kind != enum_value() &&
         lookup(source, nodes, work, operand.index, 0:UInt64, state.used) == no_node()) return;
-    # A signed literal used directly by an assertion needs only the enum
-    # decoder's completed domain. Other uses still require signed evaluation.
+    # A signed literal asserted directly to a type uses the resolved target
+    # for its range check.
     val atom <- ungrouped(nodes, state.syntax_revision, state.syntax_used, operand.index);
     ref literal = make EnumIntegerSyntax { magnitude <- 0:UInt64; negative <- false; };
     if (inspect_enum_integer(nodes, state.syntax_used, atom, literal)) return;
@@ -3160,7 +3174,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                 (Conjunction) -> { resolve_logical(source, nodes, bindings, work, state, at); return; };
                 (Disjunction) -> { resolve_logical(source, nodes, bindings, work, state, at); return; };
                 (IntegerLiteral) -> { return; };
-                (EnumInteger) -> { reject_name(state, at, unsupported_signed_literal()); return; };
+                (EnumInteger) -> { return; };
                 (RangeLoop) -> {
                     resolve_range(source, nodes, bindings, work, state, at);
                     return;

@@ -72,8 +72,10 @@ using "./../syntax/ParserStorage.cod" DeferSyntax { NotADefer, InvalidDefer, Def
 using "./../syntax/ParserStorage.cod" InvocationSyntax { InvalidCallSyntax };
 using "./../syntax/ParserStorage.cod" GuardClauseSyntax { HandlerClause, CleanupClause, InvalidGuardClause };
 using "./../syntax/ParserStorage.cod" CasePatternSyntax {
-    AnyCaseTarget, NullCaseTarget, FalseCaseTarget, TrueCaseTarget, NamedCaseMember, ConstructorCaseTarget, ReferenceCaseTarget
+    AnyCaseTarget, NullCaseTarget, FalseCaseTarget, TrueCaseTarget, NamedCaseMember, ConstructorCaseTarget, ReferenceCaseTarget,
+    IntegerCaseTarget
 };
+using "./../syntax/ParserStorage.cod" { inspect_integer_case, IntegerCaseSites, ExprPayload { EnumInteger } };
 using "./../syntax/ParserStorage.cod" SequenceSyntax {
     ModuleSequence, ClauseSequence, EnumSequence, InvalidSequence
 };
@@ -164,7 +166,7 @@ using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, Co
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, describe_type, describe_record_member, lexical_builder_conforms,
     local_sum_constructor, SumConstructorPosition,
-    selected_brand_kind, brand_backing, positive_integer_fits, numeric_literal_code };
+    selected_brand_kind, brand_backing, positive_integer_fits, numeric_literal_code, integer_literal_fits, integer_literal_bits };
 using "./CaseSchemas.cod" {
     ConstructorCaseFacts, prepare_imported_indexed_loan,
     ConstructorCaseFact { IndexedCaseSubject, DirectCaseSubject, ValueCaseSubject, FieldLoanCaseSubject, ReceiptCaseSubject, CaseSumFormal, ConstructedSumLoan, GuardedSumField, ValueProductFormal,
@@ -367,6 +369,7 @@ export func prepared_product_argument() -> UInt8 { return 27:UInt8 }
 func pending_return_operand() -> UInt8 { return 28:UInt8 }
 export func function_value_result() -> UInt8 { return 29:UInt8 }
 func ambient_native_operand() -> UInt8 { return 30:UInt8 }
+func scalar_i64() -> UInt8 { return 31:UInt8 }
 func unproved_generic_body() -> UInt8 { return 167:UInt8 }
 
 func nominal_source_loan(kind:UInt8) -> bool {
@@ -381,7 +384,11 @@ func nul_absent() -> UInt8 { return 1:UInt8; }
 func nul_present() -> UInt8 { return 2:UInt8; }
 func static_text_owner() -> UInt64 { return no_node() - 1:UInt64; }
 export func scalar_kind(kind:UInt8) -> bool {
-    return kind == scalar_bool() || kind == scalar_enum() || brand_type(kind) || unsigned_rank(kind) != 0:UInt8
+    return kind == scalar_bool() || kind == scalar_enum() || brand_type(kind) || fixed_integer_kind(kind)
+}
+
+func fixed_integer_kind(kind:UInt8) -> bool {
+    return kind == scalar_i64() || unsigned_rank(kind) != 0:UInt8
 }
 
 export func scalar_representation(facts:const OperandFacts in F, at:UInt64) -> UInt8 where {const owner F} {
@@ -637,6 +644,7 @@ export func declared_scalar(binding:UInt8) -> UInt8 {
     if (binding == builtin_u64()) return scalar_u64();
     if (binding == builtin_u8()) return scalar_u8();
     if (binding == builtin_u32()) return scalar_u32();
+    if (binding == builtin_i64()) return scalar_i64();
     if (binding == builtin_bool()) return scalar_bool();
     if (binding == enum_type()) return scalar_enum();
     if (brand_type(binding)) return binding;
@@ -2406,7 +2414,7 @@ func contextual_integer_backing(facts:const OperandFacts in F, formal:UInt64) ->
 
 func complete_integer_operand(facts:OperandFacts in F, operand:UInt64, kind:UInt8,
     identity:UInt64, module:UInt64, backing:UInt8) -> UInt8 where {owner F} {
-    if (unsigned_rank(declared_scalar(backing)) == 0:UInt8) return unsupported_narrow_execution();
+    if (!fixed_integer_kind(declared_scalar(backing))) return unsupported_narrow_execution();
     if (!positive_integer_fits(facts[operand].value_bits, backing)) return numeric_literal_code();
     set_fact(facts, operand, kind, independent_value(), no_node(), identity, 0:UInt8);
     facts[operand].identity_module <- module;
@@ -6213,6 +6221,7 @@ func interface_scalar(kind:UInt8) -> UInt8 {
     if (kind == scalar_u8()) return builtin_u8();
     if (kind == scalar_u32()) return builtin_u32();
     if (kind == scalar_u64()) return builtin_u64();
+    if (kind == scalar_i64()) return builtin_i64();
     if (kind == scalar_bool()) return builtin_bool();
     return 0:UInt8
 }
@@ -7028,7 +7037,7 @@ func complete_conditional_integer(nodes:const ExprNodes in N, facts:OperandFacts
     if (!block_tail(nodes, revision, used, branch, tail) || tail >= used ||
         inspect_sequence_entry(nodes, revision, used, tail, entry) != BlockSequence)
         return unproved_result_contract();
-    val issue <- complete_numeric_peer(facts, entry.item, peer);
+    val issue <- complete_numeric_peer(facts, entry.item, peer, true);
     if (issue != 0:UInt8) return issue;
     if (facts[entry.item].kind == unresolved_integer()) return unproved_result_contract();
     set_bits_result(facts, tail, entry.item);
@@ -7161,8 +7170,14 @@ func initialize_case_coverage(nodes:const ExprNodes in N, names:const NameBindin
     val present <- selected_target_presence(facts, subject);
     coverage.absent <- present != present_target();
     if (present == absent_target()) return true;
-    if (kind == scalar_u64() || kind == scalar_u8() ||
-        (kind == source_sum_target() && facts[subject].reception == nullable_ptr())) {
+    if (fixed_integer_kind(kind)) {
+        # A word-sized domain cannot be exhausted by the available syntax rows.
+        val count <- if (kind == scalar_u8()) { 256:UInt64 } else { no_node() };
+        coverage.total <- count;
+        coverage.remaining <- count;
+        return true
+    };
+    if (kind == source_sum_target() && facts[subject].reception == nullable_ptr()) {
         coverage.total <- 1:UInt64;
         coverage.remaining <- 1:UInt64;
         return true
@@ -7408,6 +7423,26 @@ func prepare_reference_case(nodes:const ExprNodes in N, names:const NameBindings
     return 0:UInt8
 }
 
+func prepare_integer_case(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, facts:OperandFacts in F, subject:UInt64, pattern:UInt64,
+    used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner E, owner F} {
+    val kind <- facts[subject].kind;
+    if (!fixed_integer_kind(kind)) return impossible_case_type();
+    val backing <- interface_scalar(kind);
+    ref literal = make IntegerCaseSites { magnitude <- 0:UInt64; negative <- false; annotation <- no_node() };
+    if (!inspect_integer_case(nodes, revision, used, pattern, literal)) return invalid_operand_tree();
+    if (literal.annotation != no_node()) {
+        ref written = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+        if (!describe_type(nodes, names, selected, literal.annotation, 0:UInt64, revision, used, written))
+            return unsupported_case_pattern();
+        if (written.kind != backing) return impossible_case_type()
+    };
+    if (!integer_literal_fits(literal.magnitude, literal.negative, backing)) return numeric_literal_code();
+    facts[pattern].value_bits <- integer_literal_bits(literal.magnitude, literal.negative);
+    return 0:UInt8
+}
+
 func prepare_case_pattern(source:const SourceBytes in S, nodes:const ExprNodes in N,
                           names:const NameBindings in B, links:const NameWork in L,
                           selected:const SelectedExports in E, facts:OperandFacts in F, cases:const ConstructorCaseFacts in C,
@@ -7419,6 +7454,11 @@ func prepare_case_pattern(source:const SourceBytes in S, nodes:const ExprNodes i
     if (mode == ReferenceCaseTarget) return prepare_reference_case(nodes, names, selected, facts, subject, pattern, used, revision);
     val kind <- facts[subject].kind;
     if (kind == never_result()) return 0:UInt8;
+    if (mode == IntegerCaseTarget) {
+        val issue <- prepare_integer_case(nodes, names, selected, facts, subject, pattern, used, revision);
+        if (issue == 0:UInt8) { (member <- pattern):void };
+        return issue
+    };
     if (kind == source_sum_target() || kind == independent_sum_bits()) {
         if (facts[subject].reception == nullable_ptr()) return unsupported_case_pattern();
         if ((mode != NamedCaseMember && mode != ConstructorCaseTarget) ||
@@ -7465,8 +7505,8 @@ func prepare_case_pattern(source:const SourceBytes in S, nodes:const ExprNodes i
 }
 
 func case_member_excluded(facts:const OperandFacts in F, coverage:const CaseCoverage in V,
-    member:UInt64) -> bool where {const owner F, const owner V} {
-    if (!coverage.imported_enum) return facts[member].case_excluded_at == coverage.generation;
+    member:UInt64, compare_code:bool) -> bool where {const owner F, const owner V} {
+    if (!compare_code) return facts[member].case_excluded_at == coverage.generation;
     # Spellings in this domain exclude the same value when their codes agree.
     # A possible write invalidates exclusions from earlier scan generations.
     val code <- facts[member].value_bits;
@@ -7493,7 +7533,7 @@ func match_case_arm(facts:OperandFacts in F, coverage:const CaseCoverage in V,
     facts[arm].case_discriminator <- if (member != no_node() && had_present) { 1:UInt8 } else { 0:UInt8 };
     facts[arm].case_may_be_absent <- if (had_absence) { 1:UInt8 } else { 0:UInt8 };
     if (member != no_node() && (!had_present || (coverage.only != no_node() && coverage.only != member) ||
-        case_member_excluded(facts, coverage, member))) return;
+        case_member_excluded(facts, coverage, member, coverage.imported_enum || pattern == IntegerCaseTarget))) return;
     if (null_pattern && !had_absence) return;
     if (ref_pattern && !had_present) return;
     val matches_present <- !null_pattern && had_present;
@@ -7608,7 +7648,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
     val borrowed <- facts[subject].reception != independent_value();
     if (completed && kind != scalar_bool() && kind != scalar_enum() &&
         kind != null_literal() && kind != source_sum_target() && kind != independent_sum_bits() &&
-        !(borrowed && (kind == scalar_u64() || kind == scalar_u8())))
+        !fixed_integer_kind(kind))
         return operand_problem(report, at, unsupported_case_subject());
     val imported_enum <- kind == scalar_enum() && facts[subject].identity_module != 0:UInt64;
     if (imported_enum && borrowed &&
@@ -7711,7 +7751,8 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
             diagnostic <- prepare_case_pattern(source, nodes, names, links, selected, facts, cases,
                 at, subject, arm.pattern, mode, member, used, revision);
             if (diagnostic != 0:UInt8)
-                return operand_problem(report, if (mode == ReferenceCaseTarget) { (arm.pattern) } else { at }, diagnostic);
+                return operand_problem(report,
+                    if (mode == ReferenceCaseTarget || mode == IntegerCaseTarget) { (arm.pattern) } else { at }, diagnostic);
             if (reached) { match_case_arm(facts, coverage, subject, expression, member, mode); } else {};
             context <- enter_case_context(facts, outer, expression);
             if (!check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, owners, fields,
@@ -8403,11 +8444,13 @@ func check_written_addition(nodes:const ExprNodes in N, names:const NameBindings
         binary, first, second, used, revision)
 }
 
-func complete_numeric_peer(facts:OperandFacts in F, operand:UInt64, peer:UInt64)
+func complete_numeric_peer(facts:OperandFacts in F, operand:UInt64, peer:UInt64, allow_signed:bool)
     -> UInt8 where {owner F} {
-    if (facts[operand].kind != unresolved_integer() || unsigned_rank(facts[peer].kind) == 0:UInt8)
+    val kind <- facts[peer].kind;
+    if (facts[operand].kind != unresolved_integer() ||
+        (unsigned_rank(kind) == 0:UInt8 && !(allow_signed && kind == scalar_i64())))
         return 0:UInt8;
-    return complete_integer_operand(facts, operand, facts[peer].kind, 0:UInt64, 0:UInt64,
+    return complete_integer_operand(facts, operand, kind, 0:UInt64, 0:UInt64,
         contextual_integer_backing(facts, peer))
 }
 
@@ -8416,9 +8459,9 @@ func check_numeric_expression(
 ) -> UInt8 where {const owner N, owner F, const owner B} {
     val left <- binary.left_operand;
     val right <- binary.right_operand;
-    val literal_issue <- complete_numeric_peer(facts, left, right);
+    val literal_issue <- complete_numeric_peer(facts, left, right, false);
     if (literal_issue != 0:UInt8) return literal_issue;
-    literal_issue <- complete_numeric_peer(facts, right, left);
+    literal_issue <- complete_numeric_peer(facts, right, left, false);
     if (literal_issue != 0:UInt8) return literal_issue;
     val left_kind <- facts[left].kind;
     val right_kind <- facts[right].kind;
@@ -8456,11 +8499,11 @@ func check_comparison(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UI
     where {const owner N, owner F, const owner B} {
     val left <- binary.left_operand;
     val right <- binary.right_operand;
-    val literal_issue <- complete_numeric_peer(facts, left, right);
-    if (literal_issue != 0:UInt8) return literal_issue;
-    literal_issue <- complete_numeric_peer(facts, right, left);
-    if (literal_issue != 0:UInt8) return literal_issue;
     val equality <- binary.relation == Equal || binary.relation == Unequal;
+    val literal_issue <- complete_numeric_peer(facts, left, right, equality);
+    if (literal_issue != 0:UInt8) return literal_issue;
+    literal_issue <- complete_numeric_peer(facts, right, left, equality);
+    if (literal_issue != 0:UInt8) return literal_issue;
     val left_kind <- facts[left].kind;
     val right_kind <- facts[right].kind;
     if (numeric_rank(facts, left) != 0:UInt8 && numeric_rank(facts, right) != 0:UInt8) {
@@ -11157,9 +11200,19 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 };
                 IntegerLiteral { val magnitude <-, } -> {
                     if (names[at].scope == no_node()) return 0:UInt8;
-                    if (!links[at].contextual_integer) return unsupported_narrow_execution();
-                    set_result(facts, at, unresolved_integer());
+                    if (!links[at].contextual_integer && !positive_integer_fits(magnitude, builtin_i64()))
+                        return numeric_literal_code();
+                    set_result(facts, at, if (links[at].contextual_integer) { unresolved_integer() } else { scalar_i64() });
                     facts[at].value_bits <- magnitude;
+                    facts[at].constant_value <- if (links[at].contextual_integer) { 0:UInt8 } else { 1:UInt8 };
+                    return 0:UInt8
+                };
+                EnumInteger { val magnitude <-, val negative <-, } -> {
+                    if (names[at].scope == no_node()) return 0:UInt8;
+                    set_result(facts, at, scalar_i64());
+                    if (!integer_literal_fits(magnitude, negative, builtin_i64())) return numeric_literal_code();
+                    facts[at].value_bits <- integer_literal_bits(magnitude, negative);
+                    facts[at].constant_value <- 1:UInt8;
                     return 0:UInt8
                 };
                 PrecedingAddition -> { return 0:UInt8 };

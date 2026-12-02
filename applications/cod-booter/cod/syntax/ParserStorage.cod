@@ -142,6 +142,7 @@ export data ExprPayload =
     | ScopedProcedureDefinition { header:NodeId, body:NodeId, }
     | ProcedureActivation { name:NodeId, }
     | BooleanCasePattern { truth:bool, }
+    | IntegerCasePattern { magnitude:UInt64, negative:bool, annotation:NodeLink, }
     | NullCasePattern {}
     | MemberCasePattern {}
     | ReferenceCasePattern { binding:NodeId, }
@@ -2770,7 +2771,26 @@ export func inspect_index_selection(nodes:const ExprNodes in N, revision:UInt64,
 
 export enum CasePatternSyntax:UInt8 {
     InvalidCasePattern, AnyCaseTarget, NullCaseTarget, FalseCaseTarget, TrueCaseTarget,
-    NamedCaseMember, ConstructorCaseTarget, ReferenceCaseTarget,
+    NamedCaseMember, ConstructorCaseTarget, ReferenceCaseTarget, IntegerCaseTarget,
+}
+
+export data IntegerCaseSites { magnitude:UInt64, negative:bool, annotation:UInt64, }
+
+export func inspect_integer_case(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
+    at:UInt64, sites:IntegerCaseSites in R) -> bool where {const owner N, owner R} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            IntegerCasePattern { val magnitude <-, val negative <-, val annotation <-, } -> {
+                if (!optional_syntax_link(nodes, revision, at, annotation, sites.annotation)) return false;
+                sites.magnitude <- magnitude;
+                sites.negative <- negative;
+                return true
+            };
+            _ -> false
+        };
+        Vacant -> false
+    }
 }
 
 export func inspect_reference_case(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
@@ -2800,6 +2820,7 @@ export func case_pattern(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> 
                 (BooleanCasePattern { val truth <- truth, }) -> {
                     if (truth) { TrueCaseTarget:CasePatternSyntax } else { FalseCaseTarget:CasePatternSyntax }
                 };
+                (IntegerCasePattern) -> { IntegerCaseTarget:CasePatternSyntax };
                 (MemberCasePattern) -> { NamedCaseMember:CasePatternSyntax };
                 (ConstructorCasePattern) -> { ConstructorCaseTarget:CasePatternSyntax };
                 (ReferenceCasePattern) -> { ReferenceCaseTarget:CasePatternSyntax };

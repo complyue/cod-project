@@ -8345,7 +8345,7 @@ export func stage_object_native_interfaces(nodes:const ExprNodes in N, names:con
 export func object_native_width(kind:UInt8) -> UInt64 {
     if (kind == builtin_u8() || kind == builtin_bool()) return 1:UInt64;
     if (kind == builtin_u32()) return 4:UInt64;
-    if (kind == builtin_u64()) return 8:UInt64;
+    if (kind == builtin_u64() || kind == builtin_i64()) return 8:UInt64;
     if (kind == builtin_void() || kind == c_handle_type()) return 0:UInt64;
     return no_node()
 }

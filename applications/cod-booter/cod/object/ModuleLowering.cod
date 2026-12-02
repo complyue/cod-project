@@ -26,7 +26,7 @@ using "./../semantics/GenericBodyChecking.cod" {
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
 using "./../syntax/ParserStorage.cod" ExprPayload {
-    IntegerLiteral, TypedIntegerLiteral, NameReference, Call, EmptyCall, ReturnValue, ReturnVoid, RangeLoop, Parenthesized, BooleanLiteral,
+    IntegerLiteral, TypedIntegerLiteral, EnumInteger, NameReference, Call, EmptyCall, ReturnValue, ReturnVoid, RangeLoop, Parenthesized, BooleanLiteral,
     ModuleSelection, BulkModuleSelection, DefaultPublicSet, CallableDefinition, CEntryDefinition, CProviderDeclaration,
     HandleType, EnumDefinition, TypeSynonym,
     OwningHandleBinding, BorrowedHandleBinding,
@@ -2227,7 +2227,11 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
         } else {};
         # Read the current bits through the saved address only on a present path.
         discriminator <- slot(arm);
-        storage_operation(code, plan, load_target(), discriminator, slot(subject), facts[subject].reservation, pattern);
+        if (facts[subject].byte_place) {
+            emit(code, plan, load_byte(), discriminator, slot(subject))
+        } else {
+            storage_operation(code, plan, load_target(), discriminator, slot(subject), facts[subject].reservation, pattern)
+        };
     } else {};
     if (mode == misses_case_arm()) {
         if (test_presence) {
@@ -4309,6 +4313,15 @@ func lower_scoped_behave(nodes:const ExprNodes in N, names:const NameBindings in
     (plan.diagnostic <- invalid_native_module()):void
 }
 
+func lower_checked_integer(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P, at:UInt64)
+    -> void where {const owner F, owner C, owner P} {
+    if (facts[at].constant_value == 0:UInt8) {
+        plan.diagnostic <- invalid_native_module();
+        return
+    };
+    emit(code, plan, word_constant(), slot(at), facts[at].value_bits)
+}
+
 func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                       facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                       plan:NativePlan in P, state:LoweringState in R, at:UInt64, read_result:bool) -> void
@@ -4640,14 +4653,8 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                     emit(code, plan, word_constant(), slot(at), if (truth) { 1:UInt64 } else { 0:UInt64 });
                     return;
                 };
-                TypedIntegerLiteral -> {
-                    if (facts[at].constant_value == 0:UInt8) {
-                        plan.diagnostic <- invalid_native_module();
-                        return
-                    };
-                    emit(code, plan, word_constant(), slot(at), facts[at].value_bits);
-                    return
-                };
+                (TypedIntegerLiteral) -> { lower_checked_integer(facts, code, plan, at); return; };
+                (EnumInteger) -> { lower_checked_integer(facts, code, plan, at); return; };
                 (IntegerLiteral { val magnitude <- magnitude, }) -> {
                     emit(code, plan, word_constant(), slot(at), magnitude);
                     return;

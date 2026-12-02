@@ -7572,8 +7572,8 @@ class BodyExtraction {
           (subject.owners.size() == 1 && (subject.type.kind == Type::array ||
             (extraction_.reference_product(subject.type) &&
              owner_placement(*subject.owners.begin()).has_value()))));
-      expect((sum || enumeration || subject.type == Type::boolean || borrowed) && !expr.case_resumes,
-             expr.at, "seed needs a Boolean, enum, sum or an admitted borrowed case subject");
+      expect((sum || enumeration || subject.type == Type::boolean || integral(subject.type) || borrowed) && !expr.case_resumes,
+             expr.at, "seed needs a scalar, sum or an admitted borrowed case subject");
       BoundCase input{&expr, {}};
       input.nullable_subject = subject.targets.contains(null_target);
       input.regional_subject = placement == OwnerPlacement::region;
@@ -7609,6 +7609,7 @@ class BodyExtraction {
       if (scan.covers_present) return true;
       if (scan.sum) return scan.covered.size() == declarations().sums.at(scan.subject_type.identity).alternatives.size();
       if (scan.subject_type == Type::boolean) return scan.covered.size() == 2;
+      if (scan.subject_type == Type::uint8) return scan.covered.size() == 256;
       if (scan.subject_type.kind != Type::enumeration) return false;
       const auto &domain = declarations().enums.at(scan.subject_type.identity);
       return std::ranges::all_of(domain.members, [&](const auto &member) { return scan.covered.contains(member.code); });
@@ -7723,8 +7724,12 @@ class BodyExtraction {
              (arm.children.size() == 1 || arm.children.size() == 2), arm.at,
              "seed needs a case arm without resumption");
       const bool ref_arm = !arm.receiving && !arm.case_bindings.empty();
-      const auto pattern = ref_arm ? CasePattern{CasePattern::Kind::present} :
-          bind_case_pattern(declarations(), scan.subject_type, arm, names().constructors);
+      CasePattern pattern;
+      if (ref_arm) pattern = {CasePattern::Kind::present};
+      else if (arm.integer_case_pattern) {
+        const auto literal = arm.annotation ? resolve_annotation(*arm.annotation, arm.at) : scan.subject_type;
+        pattern = bind_integer_case_pattern(declarations(), scan.subject_type, literal, arm);
+      } else pattern = bind_case_pattern(declarations(), scan.subject_type, arm, names().constructors);
       enter_case_arm_replay(scan, pattern, arm);
       std::vector<size_t> payload_fields;
       scopes_.emplace_back();

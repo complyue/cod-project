@@ -431,6 +431,7 @@ struct Expression {
   bool trailing_here_body = false;
   bool case_resumes = false;
   bool case_breaks = false;
+  bool integer_case_pattern = false;
   bool grouped_deferred_call = false;
   std::string declaration_kind = {};
   std::string owner_name = {};
@@ -2014,8 +2015,20 @@ class Parser {
     }
     return case_arm_separator(next);
   }
+  bool starts_integer_case_pattern(size_t ahead = 0) const {
+    const auto digits = cursor_ + ahead + (is("-", ahead) ? 1 : 0);
+    return digits < tokens_.size() && tokens_[digits].kind == TokenKind::integer;
+  }
   bool starts_short_case_arm(size_t ahead = 0) const {
     const auto first = cursor_ + ahead;
+    if (starts_integer_case_pattern(ahead)) {
+      auto next = ahead + (is("-", ahead) ? 2 : 1);
+      if (is(":", next)) {
+        ++next;
+        if (cursor_ + next < tokens_.size() && tokens_[cursor_ + next].kind == TokenKind::identifier) ++next;
+      }
+      return case_arm_separator(next);
+    }
     if (first >= tokens_.size() || tokens_[first].kind != TokenKind::identifier) return false;
     if (case_arm_separator(ahead + 1) || starts_short_case_ref_arm(ahead)) return true;
     if (!is("{", ahead + 1)) return false;
@@ -2098,6 +2111,17 @@ class Parser {
         if (take("in")) binding->owner_name = ordinary_name().text;
       }
       arm->case_bindings.push_back(finish(std::move(binding)));
+    } else if (starts_integer_case_pattern()) {
+      const auto numeral = peek();
+      const bool negative = take("-");
+      const auto digits = tokens_[cursor_++];
+      if (negative && numeral.at.span.past != digits.at.span.first)
+        fail(numeral.at, "a negative integer case literal requires an adjacent sign");
+      arm->integer_case_pattern = true;
+      arm->text = negative ? "-" + digits.text : digits.text;
+      arm->at = numeral.at;
+      arm->at.span.past = digits.at.span.past;
+      if (take(":")) arm->annotation = parse_type();
     } else {
       const bool literal = is("null") || is("true") || is("false");
       if (short_head && !literal) arm->text = ordinary_name().text;

@@ -44,8 +44,9 @@ using "./ParserStorage.cod" ExprPayload {
     NullLiteral, Conditional, ReturningCondition, FieldSelection, IndexSelection,
     CheckedTypeAssertion, TypeMembership, DiscardedExpression,
     TextLiteral, ArithmeticExpression, ComparisonExpression, ReferenceIdentity, Concatenation, BindSymbolEffect, InstallSymbolEffect,
-    BooleanCasePattern, NullCasePattern, MemberCasePattern, ReferenceCasePattern, ConstructorCasePattern, CaseValueReceiver,
-    CaseArm, CaseExpression, CaseFailure, CaseFallthrough, MisplacedCaseItem, DeclaredPlaceAlias,
+    BooleanCasePattern, IntegerCasePattern, NullCasePattern, MemberCasePattern, ReferenceCasePattern,
+    ConstructorCasePattern, CaseValueReceiver, CaseArm, CaseExpression, CaseFailure, CaseFallthrough,
+    MisplacedCaseItem, DeclaredPlaceAlias,
 };
 using "./ParserStorage.cod" { LocalMode, ReturningMode, ArithmeticOperation, ComparisonRelation, BinaryOperands, SourceSpan };
 using "./ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal };
@@ -1190,8 +1191,23 @@ func starts_short_case_ref_arm(source:const SourceBytes in S, tokens:const Token
     return case_arm_separator(source, tokens, next, past)
 }
 
+func integer_case_digits(source:const SourceBytes in S, tokens:const Tokens in T, first:UInt64, past:UInt64) -> UInt64
+    where {const owner S, const owner T} {
+    val digits <- if (punct_at(source, tokens, first, past) == MINUS) { first + 1:UInt64 } else { first };
+    return if (digits < past && tokens[digits].kind == integer_literal()) { digits } else { no_node() }
+}
+
 func starts_short_case_arm(source:const SourceBytes in S, tokens:const Tokens in T, first:UInt64, past:UInt64) -> bool
     where {const owner S, const owner T} {
+    val digits <- integer_case_digits(source, tokens, first, past);
+    if (digits != no_node()) {
+        val following <- digits + 1:UInt64;
+        if (punct_at(source, tokens, following, past) == COLON) {
+            following <- following + 1:UInt64;
+            if (following < past && tokens[following].kind == identifier()) { (following <- following + 1:UInt64):void }
+        };
+        return case_arm_separator(source, tokens, following, past)
+    };
     if (first >= past || tokens[first].kind != identifier()) return false;
     val next <- first + 1:UInt64;
     if (case_arm_separator(source, tokens, next, past) ||
@@ -1200,6 +1216,31 @@ func starts_short_case_arm(source:const SourceBytes in S, tokens:const Tokens in
     val close <- closing_token(tokens, next, past);
     if (close == no_node()) return false;
     return case_arm_separator(source, tokens, close + 1:UInt64, past)
+}
+
+func parse_integer_case_pattern(source:const SourceBytes in S, tokens:const Tokens in T,
+    nodes:ExprNodes in A, result:ParseResult in R, first:UInt64, digits:UInt64, past:UInt64) -> bool
+    where {const owner S, const owner T, owner A, owner R} {
+    val negative <- first != digits;
+    if (negative && tokens[first].past != tokens[digits].first) {
+        result.diagnostic <- unsupported_case_pattern();
+        return false
+    };
+    val magnitude <- parse_integer_magnitude(source, tokens[digits], result);
+    if (result.diagnostic != 0:UInt8) return false;
+    result.next <- digits + 1:UInt64;
+    val last <- tokens[digits].past;
+    ref annotation = make NoLink {};
+    if (punct_at(source, tokens, result.next, past) == COLON) {
+        result.next <- result.next + 1:UInt64;
+        if (!parse_named_type(source, tokens, nodes, result, past)) return false;
+        annotation = make LinkTo { node <- make NodeId { revision <- result.revision; index <- result.root; } };
+        (last <- syntax_past(nodes, result.used, result.root)):void
+    };
+    append_syntax_node(nodes, result, tokens[first].first, last, make IntegerCasePattern {
+        magnitude <- magnitude; negative <- negative; annotation <- annotation
+    });
+    return result.diagnostic == 0:UInt8
 }
 
 # Grouped expressions and labelled arguments keep their usual grammar.
@@ -1373,7 +1414,11 @@ func parse_case_arm(source:const SourceBytes in S, tokens:const Tokens in T, nod
     val guard <- no_node();
     val at <- if (short) { head } else { head + 1:UInt64 };
     result.next <- at;
-    if (starts_case_ref_receiver(source, tokens, at, past)) {
+    val digits <- integer_case_digits(source, tokens, at, past);
+    if (digits != no_node()) {
+        if (!parse_integer_case_pattern(source, tokens, nodes, result, at, digits, past)) return;
+        (pattern <- result.root):void
+    } else if (starts_case_ref_receiver(source, tokens, at, past)) {
         result.next <- at + 1:UInt64;
         if (!parse_binding_name(source, tokens, nodes, result, past, false, true, false)) return;
         val binding <- result.root;
@@ -1381,28 +1426,24 @@ func parse_case_arm(source:const SourceBytes in S, tokens:const Tokens in T, nod
             make ReferenceCasePattern { binding <- make NodeId { revision <- result.revision; index <- binding }; });
         if (result.diagnostic != 0:UInt8) return;
         (pattern <- result.root):void
-    } else {
-        if (punct_at(source, tokens, at + 1:UInt64, past) == LEFT_BRACE) {
-            if (!parse_constructor_case(source, tokens, nodes, result, past)) return;
-            (pattern <- result.root):void
-        } else {
-            if (short || punct_at(source, tokens, at, past) != RIGHT_PAREN) {
-                val literal <- at < past &&
-                    (true_word(source, tokens[at]) || false_word(source, tokens[at]) || null_word(source, tokens[at]));
-                if (at >= past || tokens[at].kind != identifier() ||
-                    (short && !literal && reserved_module_name(source, tokens[at])) ||
-                    (!short && punct_at(source, tokens, at + 1:UInt64, past) != RIGHT_PAREN)) {
-                    result.diagnostic <- unsupported_case_pattern();
-                    return
-                };
-                if (tokens[at].past - tokens[at].first != 1:UInt64 || source[tokens[at].first] != UNDERSCORE) {
-                    append_case_pattern(source, tokens[at], nodes, result);
-                    if (result.diagnostic != 0:UInt8) return;
-                    (pattern <- result.root):void
-                };
-                (result.next <- at + 1:UInt64):void
-            }
+    } else if (punct_at(source, tokens, at + 1:UInt64, past) == LEFT_BRACE) {
+        if (!parse_constructor_case(source, tokens, nodes, result, past)) return;
+        (pattern <- result.root):void
+    } else if (short || punct_at(source, tokens, at, past) != RIGHT_PAREN) {
+        val literal <- at < past &&
+            (true_word(source, tokens[at]) || false_word(source, tokens[at]) || null_word(source, tokens[at]));
+        if (at >= past || tokens[at].kind != identifier() ||
+            (short && !literal && reserved_module_name(source, tokens[at])) ||
+            (!short && punct_at(source, tokens, at + 1:UInt64, past) != RIGHT_PAREN)) {
+            result.diagnostic <- unsupported_case_pattern();
+            return
         };
+        if (tokens[at].past - tokens[at].first != 1:UInt64 || source[tokens[at].first] != UNDERSCORE) {
+            append_case_pattern(source, tokens[at], nodes, result);
+            if (result.diagnostic != 0:UInt8) return;
+            (pattern <- result.root):void
+        };
+        (result.next <- at + 1:UInt64):void
     };
     if (!short) {
         if (punct_at(source, tokens, result.next, past) != RIGHT_PAREN) {

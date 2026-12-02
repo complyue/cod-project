@@ -161,6 +161,22 @@ inline CasePattern bind_case_pattern(const CheckedProgram &program, const Type &
   fail(arm.at, "unknown member '" + arm.text + "' of enum '" + subject.name + "'");
 }
 
+inline CasePattern bind_integer_case_pattern(const CheckedProgram &program, const Type &subject,
+                                             const Type &literal, const Expression &arm) {
+  if (!integral(subject) || !integral(literal))
+    fail(arm.at, "an integer case pattern requires a fixed-width integer subject and literal type");
+  const auto literal_name = [&] {
+    return match_type_name(program, literal, arm.annotation ? *arm.annotation : literal);
+  };
+  if (literal != subject)
+    fail(arm.at, "integer case pattern type " + literal_name() +
+                 " cannot match the subject type '" + type_name(subject) + "'");
+  const auto numeral = integer_numeral(arm.text);
+  const auto bits = numeral ? integer_literal_bits(*numeral, literal) : std::nullopt;
+  if (!bits) fail(arm.at, "integer case literal is outside the range of " + literal_name());
+  return {CasePattern::Kind::code, *bits};
+}
+
 inline std::vector<size_t> product_initializers(const CheckedSchema &schema, const Expression &expr) {
   std::set<size_t> single_initialization;
   std::vector<size_t> order;
