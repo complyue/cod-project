@@ -41,7 +41,7 @@ using "./../syntax/ParserStorage.cod" FormalMode {
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
 using "./../syntax/ParserStorage.cod" {
     AstRow, ExprNodes, no_node, integer_type_first, integer_type_past, ConstructionSites, inspect_construction, syntax_first, syntax_past,
-    first_module_item, first_sequence_entry, SequenceEntry, inspect_sequence_entry, module_item_publication,
+    first_module_item, module_postpon_tail, first_sequence_entry, SequenceEntry, inspect_sequence_entry, module_item_publication,
     DeclarationSites, inspect_declaration, CallableSites, inspect_callable, ModuleSelectionSites, inspect_module_selection,
     SignatureSites, inspect_signature, BindingSites, inspect_binding, inspect_type_annotation, CatchSites, inspect_catch_binding,
     NamedThrowSites, inspect_named_throw, TypeApplicationSites, inspect_type_application, type_list_count,
@@ -386,6 +386,10 @@ export func check_parsed_module_profile(nodes:const ExprNodes in N, emit_object:
     result.has_source_bodies <- false;
     result.first_scoped <- no_node();
     result.source_interface_rows <- no_node();
+    ref suffix = make UInt64 { no_node() };
+    if (!module_postpon_tail(nodes, result.frontend.tree.revision, result.frontend.tree.used,
+        result.frontend.tree.root, suffix)) return false;
+    result.requires_operand_checks <- suffix != no_node();
     return check_source_profile(nodes, result.frontend.tree.used, emit_object, result)
 }
 
@@ -766,7 +770,8 @@ export func analyze_bound_declaration_completion(nodes:const ExprNodes in N,
         remaining <- 0:UInt64; findings <- 0:UInt64; summary_findings <- 0:UInt64; outstanding <- false;
         resume_after <- no_node(); slot_bodies <- false; builder_append <- false; deferred_aggregates <- false;
         text_slice <- false; text_bounds <- false; deferred_checks <- false; delayed_calls <- false;
-        first_scope_suffix <- no_node()
+        first_scope_suffix <- no_node();
+        root_postpon_first <- no_node(); root_prefix_last <- no_node(); root_prefix_oldest <- no_node()
     };
     ref prefixes = make DrainPrefixes(
         if (result.has_deferred_catch) { result.frontend.tree.used } else { 0:UInt64 },

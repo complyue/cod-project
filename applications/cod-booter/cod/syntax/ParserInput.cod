@@ -1,10 +1,10 @@
 using "ASCII" ASCII {
     LEFT_PAREN, RIGHT_PAREN, PLUS, COMMA, MINUS, COLON, SEMICOLON, LESS_THAN, EQUAL, LEFT_BRACKET, RIGHT_BRACKET,
-    RIGHT_BRACE
+    LEFT_BRACE, RIGHT_BRACE
 };
 using "./Lexer.cod" {
     const_word, exception_word, identifier, in_word, lexical_error, not_word, own_word, punctuation,
-    reserved_lexical_binder, reserved_module_name,
+    reserved_lexical_binder, reserved_module_name, postpon_word, catch_word,
 };
 using "./ParserStorage.cod" {
     AstRow, ExprNodes, ExprNode, ExprPayload, SourceSpan, NodeId, Tokens, len, no_node, syntax_first, syntax_past, parse_report_code,
@@ -138,14 +138,27 @@ export func append_module_item(nodes:ExprNodes in A, result:ParseResult in R, fi
     });
 }
 
-export func append_module(nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, tail:UInt64) -> void
+export func starts_postpon(source:const SourceBytes in S, tokens:const Tokens in T, at:UInt64, past:UInt64)
+    -> bool where {const owner S, const owner T} {
+    return at + 1:UInt64 < past && postpon_word(source, tokens[at]) &&
+        (punct_at(source, tokens, at + 1:UInt64, past) == LEFT_BRACE || catch_word(source, tokens[at + 1:UInt64]))
+}
+
+export func append_module(nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, tail:UInt64, suffix:UInt64) -> void
     where {owner A, owner R} {
     ref items = make NoLink {};
     if (tail != no_node()) {
         items = make LinkTo { node <- make NodeId { revision <- result.revision; index <- tail; }; };
         {};
     };
-    append_syntax_node(nodes, result, 0:UInt64, past, make ModuleSyntax { items <- items; });
+    ref postpon = make NoLink {};
+    if (suffix != no_node()) {
+        postpon = make LinkTo { node <- make NodeId { revision <- result.revision; index <- suffix; }; };
+        {};
+    };
+    append_syntax_node(nodes, result, 0:UInt64, past, make ModuleSyntax {
+        items <- items; postpon <- postpon;
+    });
 }
 
 export func parse_identifier(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,

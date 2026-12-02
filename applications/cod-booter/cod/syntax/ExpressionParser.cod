@@ -9,7 +9,7 @@ using "./ParserInput.cod" {
     ParseResult, append_syntax_node, append_block_item, append_block, append_qualified_type,
     exception_binder_width, expected_name, expected_type, parse_binding_name, parse_local_binding_name,
     parse_identifier, parse_named_type, punct_at, punct_pair_at, reset_parse_result, expected_c_linkage, closing_token,
-    recover_syntax, recover_syntax_until, recover_block_separator, seed_lexical_reports,
+    recover_syntax, recover_syntax_until, recover_block_separator, seed_lexical_reports, starts_postpon,
 };
 using "./CallableSyntax.cod" { parse_callable_signature, parse_scoped_procedure_signature };
 using "./Lexer.cod" { and_word, or_word, isa_word };
@@ -287,8 +287,16 @@ func parse_block_item(source:const SourceBytes in S, tokens:const Tokens in T,
     ref controls = make ParseControls {
         supplied_here <- result.supplied_here; case_control <- result.case_control
     };
+    val nested <- mode == (OrdinaryBlockItem:BlockItemMode) && starts_postpon(source, tokens, start, past);
+    val postpon_close <- if (nested && punct_at(source, tokens, start + 1:UInt64, past) == LEFT_BRACE) {
+        closing_token(tokens, start + 1:UInt64, past)
+    } else { no_node() };
     case mode of {
-        OrdinaryBlockItem -> { parse_next_expression(source, tokens, nodes, result, past) };
+        OrdinaryBlockItem -> {
+            if (nested) {
+                (result.diagnostic <- 203:UInt8):void
+            } else { parse_next_expression(source, tokens, nodes, result, past) }
+        };
         ConstructorInitializerItem -> { parse_constructor_initializer_item(source, tokens, nodes, result, past) };
         MisplacedCaseBodyItem -> { parse_misplaced_case_body(source, tokens, nodes, result, past) };
         DirectCaseArmItem -> { parse_case_arm(source, tokens, nodes, result, past) }
@@ -296,7 +304,11 @@ func parse_block_item(source:const SourceBytes in S, tokens:const Tokens in T,
     val misplaced <- mode == (MisplacedCaseBodyItem:BlockItemMode) && result.diagnostic == 0:UInt8;
     if (result.diagnostic != 0:UInt8) {
         restore_controls(result, controls);
-        if (!recover_syntax(source, tokens, nodes, result, start, past, BlockItemRole)) return false
+        if (postpon_close != no_node()) {
+            if (!recover_syntax_until(tokens, nodes, result, start, postpon_close + 1:UInt64, past, BlockItemRole)) return false
+        } else {
+            if (!recover_syntax(source, tokens, nodes, result, start, past, BlockItemRole)) return false
+        }
     };
     val expression <- result.root;
     val first <- syntax_first(nodes, result.used, expression);
@@ -311,7 +323,7 @@ func parse_block_item(source:const SourceBytes in S, tokens:const Tokens in T,
                 Occupied { val syntax <- node, } -> case syntax.payload of { LocalBinding -> true; _ -> false };
                 _ -> false
             });
-        if (delimiter != SEMICOLON && delimiter != RIGHT_BRACE && !next_arm && !next_return &&
+        if (delimiter != SEMICOLON && delimiter != RIGHT_BRACE && !next_arm && !next_return && postpon_close == no_node() &&
             !braced_reference_group(nodes, result.revision, result.used, expression) &&
             !(mode == (OrdinaryBlockItem:BlockItemMode) &&
               follows_braced_if(source, tokens, nodes, start, separator, past, expression)) &&
