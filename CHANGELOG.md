@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-02 — Bind the scalar result observed by deferred actions
+
+<a id="k-booter-bound-returning-20261202"></a>
+**K-BOOTER-BOUND-RETURNING-20261202.** [The booter implementation](https://github.com/complyue/cod-project/commit/2c4b31bd9cb16a06d06923fde979b9025c1da98e) checks and emits declared scalar return patterns and bounded inferred `if returning (val saved)` patterns in ordinary and supplier-owned drains. A dependent arm uses the sealed supplier result. Independent returns in supported arms and later statements contribute to inference, including when the action is skipped. At drain a match binds a copy of the actual prepared scalar. A nested finally can see a newer prepared return, and cancellation preserves an independently suspended result. [D-24 result join](design/CallableResultInference.md#unique-least-common-results) · [D-17 return state](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+Linked controls cover `UInt32` replacement, widening to `UInt64` on both registration paths, nested observation and cancellation, an implicit value tail, and ordinary checked return conversion. A booter-only control distinguishes normal completion before payload preparation from a match that binds a scalar. An impossible concrete type match, an out-of-scope binding and a write through a readonly pattern reject with previous artifacts intact. A dependent arm mixing a read of the binding with an independent return retains a located limit, as do ref, ptr and owner patterns and synchronous here observations needing an untransported completion.
+
+The specialized seed builds the booter. Both booter generations check the full source and reproduce the C provider pair and self-object with SHA-256 `616c684dcc6f1fd2dd19d73d80d556e303eb3782021396b94a0e5c5f998e766e`. On x86-64 Linux the three-run dense declarations and object peaks are 73,012 and 96,564 KiB. Dense provider generation peaks at 73,876 KiB against 73,728 KiB. The predecessor peaked at 73,956 KiB in the same comparison. The dense provider budget remains open.
+
 ## 2026-12-02 — Observe normal completion in the booter's deferred actions
 
 <a id="k-booter-returning-completion-20261202"></a>
