@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Drain repeated defers in independent full scopes
+
+<a id="k-booter-full-scope-drains-20261201"></a>
+**K-BOOTER-FULL-SCOPE-DRAINS-20261201.** [The booter](https://github.com/complyue/cod-project/commit/6a20d25e2dca1536875920fba2c4e4ccf0d4cd2f) admits repeated defer registrations in independently entered ordinary full scopes. Each entry owns its successful prefix and local return. The checked residual proof uses only that drain. An aggregate or publication failure leaves the drained scope through its enclosing ordinary catch and finally context. Callable summaries consume escaping categories separately from normal scope completion. [D-17 deferred execution](design/ExceptionControl.md#deferred-work-and-explicit-scopes)
+
+Linked controls verify separate prefixes on two entries, local return and zero-count continuation, record refusal, an aggregate caught outside the scope, and publication refusal that releases both error holders before the outer catch. The enclosing finally runs once. An outer deferred handler cannot cover an inner checked member. Rejection preserves prior provider and object files.
+
+The specialized seed builds the booter. Both booter generations check the full source, match the established C provider pair, and emit the same self-object with SHA-256 `39736d8900a78aa4344c3bb3951baa8171617762255eed05c13f75a6a874fd22`. The defer regressions and Lexer checks pass. Dense provider and object peaks are 73,268 and 96,268 KiB within their established budgets.
+
 ## 2026-12-01 — Snapshot finite-bits product arguments for local calls
 
 <a id="k-booter-product-arguments-20261201"></a>
