@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Rebind a stored regional root in the seed
+
+<a id="k-seed-region-root-rebind-20261202"></a>
+**K-SEED-REGION-ROOT-REBIND-20261202.** The seed checks ordinary assignment to a writable stored root of a named region. The assignment selects the original root slot and uses the existing same-owner storage representation. A linked control retains the old view at 13 and reads the rebound root at 29. An abrupt right-hand preparation leaves the old selection at 13. Foreign owners, fixed root bindings and null for a required root reject while preserving prior IR, bitcode and providers. The previous and new seeds emit identical IR and C providers for the complete booter. The linked generic-vector publication probe exercises actual reuse, fresh fallback and separate metadata and payload refusals. That probe carries the selected manager as an ordinary stored field. The confirmed structural owner-root binding still needs compiler support. [Ownership contract](design/RegionalOwnership.md#owner-root-binding-at-placement) · [Source](https://github.com/complyue/cod-project/commit/0ad21a47fb45e45f84d7e973aa462e0200502dda)
+
 ## 2026-12-02 — Run entry postpon blocks and fit selected regional fields
 
 <a id="k-booter-entry-postpon-20261202"></a>
