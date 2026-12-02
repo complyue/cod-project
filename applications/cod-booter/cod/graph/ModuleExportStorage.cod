@@ -209,6 +209,8 @@ export data ModuleInterfaceRow {
     native_function:UInt64,
     callable_kind:InterfaceCallableKind,
     membership:FamilyMembership,
+    # Ordinary scalar-loan results record their ref/ptr mode on the
+    # callable header. Parameter rows carry the incoming operand mode.
     native_reception:UInt8,
     # Nonzero on the formal receiving the private owner input. The value
     # identifies the completed placement or allocator requirement.

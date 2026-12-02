@@ -363,6 +363,24 @@ export func source_place_scalar(kind:UInt8) -> bool {
     return kind == builtin_u64() || kind == builtin_bool()
 }
 
+export func declares_scalar_loan(nodes:const ExprNodes in N, names:const NameBindings in B,
+    signature:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B} {
+    ref clause = make UInt64 { no_node() };
+    if (!find_signature_clause(nodes, revision, used, signature, PointerResultClause, clause) || clause == no_node()) {
+        if (!find_signature_clause(nodes, revision, used, signature, BorrowedResultClause, clause) ||
+            clause == no_node()) return false
+    };
+    ref result = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
+    };
+    inspect_signature(nodes, revision, used, clause, result);
+    ref target = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    return inspect_type_annotation(nodes, revision, used, result.annotation, target) &&
+        source_place_scalar(names[target.target_type].kind)
+}
+
 export func unresolved_name() -> UInt8 { return 1:UInt8; }
 export func expected_symbol_binding() -> UInt8 { return 2:UInt8; }
 export func expected_type_binding() -> UInt8 { return 3:UInt8; }

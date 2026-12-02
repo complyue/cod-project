@@ -78,7 +78,8 @@ using "./../syntax/ParserStorage.cod" HandleConstructionSyntax {
     OwnHandleMake, BorrowHandleMake, InvalidHandleConstruction
 };
 using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal };
-using "./NameResolution.cod" { source_call_scalar, source_place_scalar, source_aggregate_formal, direct_source_using, unsupported_named_region,
+using "./NameResolution.cod" { source_call_scalar, source_place_scalar, declares_scalar_loan,
+    source_aggregate_formal, direct_source_using, unsupported_named_region,
     NameBindings, NameWork, here_receiver_binding,
     c_handle_type, handle_binding, formal_binding, local_binding, loop_index, enclosing_callable,
     record_type, array_type, c_constructor, c_operation, c_entry, callable_binding, owner_binding,
@@ -7067,6 +7068,9 @@ func stage_interface(nodes:const ExprNodes in N, names:const NameBindings in B,
         if (shape != ModuleCallable && shape != ModuleCallablePromise && shape != CProvider &&
             shape != CEntry)
             return no_node();
+        # The ordinary checked publisher owns these result and parameter rows.
+        if (shape == ModuleCallable && kind == callable_binding() &&
+            declares_scalar_loan(nodes, names, callable.signature, used, revision)) return count;
         result_kind <- if (inferred_void) { builtin_void() } else {
             declared_call_result(nodes, names, work, selected, form, used, revision, result_marker)
         };
