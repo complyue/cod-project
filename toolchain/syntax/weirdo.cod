@@ -22,6 +22,7 @@ func copy_value(extends:UInt64) -> UInt64 { extends }
 func step_size(by:Int64) -> Int64 { by }
 func keep_policy(reuse:bool, default:bool) -> bool { reuse or default }
 func retain_value(own:UInt64, from:UInt64) -> UInt64 { own + from }
+func ordinary_name(intrinsic:UInt64, raw:UInt64) -> UInt64 { intrinsic + raw }
 
 
 # 03 — Comments and Line Breaks Inside Declaration Heads
@@ -73,3 +74,14 @@ val result <- use_second(
         => {{ return estimate_fee() }}
         -> second,
 )
+
+
+# 06 — Leading Case-Arm Separators
+
+func status_priority(code:Int32) -> Int32 {
+    case code of {
+        ; 0:Int32 -> 10
+        ; -1      -> 20
+        ; _       -> code
+    }
+}
