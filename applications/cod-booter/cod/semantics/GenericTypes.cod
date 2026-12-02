@@ -1,8 +1,7 @@
 using "./../syntax/ParserStorage.cod" { no_node, FormalMode };
 using "./../graph/ModuleExportStorage.cod" {
-    InterfaceRow,
-    ModuleInterfaces, find_interface, closed_array_term_interface,
-    InterfacePayload { RecipeApplication, RecipeBuiltin, RecipeNominal, RecipeParameter, RecipeTypeParameter },
+    InterfaceRow, ModuleInterfaces,
+    InterfacePayload { RecipeApplication, RecipeParameter, RecipeTypeParameter },
 };
 
 # Concrete product IDs index Products. Ordinary nominal IDs retain their defining declaration.
@@ -75,75 +74,6 @@ export data ConcreteMembers {
     const ref arrays:ArrayMembers,
     const ref arguments:TypeKeys,
     const ref fields:MemberFields,
-}
-
-func compare_closed_type(rows:const ModuleInterfaces in I, past:UInt64, members:const ConcreteMembers in M,
-    type:const TypeKey in T, first:UInt64, depth:UInt64) -> UInt64
-    where {const owner I, const owner M, const owner T} {
-    if (first >= past || depth >= 128:UInt64) return no_node();
-    val module <- 0:UInt64;
-    val declaration <- no_node();
-    val argument <- no_node();
-    val arity <- 0:UInt64;
-    if (type.category == (ConcreteArrayType:TypeCategory)) {
-        if (type.identity >= members.arrays.size || !members.arrays[type.identity].complete) return no_node();
-        module <- members.arrays[type.identity].module;
-        declaration <- members.arrays[type.identity].declaration;
-        argument <- members.arrays[type.identity].arguments;
-        (arity <- members.arrays[type.identity].arity):void
-    } else {
-        if (type.category == (ConcreteProductType:TypeCategory)) {
-            if (type.identity >= members.products.size || !members.products[type.identity].complete) return no_node();
-            module <- members.products[type.identity].module;
-            declaration <- members.products[type.identity].declaration;
-            argument <- members.products[type.identity].arguments;
-            (arity <- members.products[type.identity].arity):void
-        }
-    };
-    val next <- first + 1:UInt64;
-    return case rows[first:InterfaceRow].payload of {
-        RecipeBuiltin { val kind <-, } |
-            type.category == (ScalarType:TypeCategory) && type.type_kind == kind -> next;
-        RecipeNominal { val defining_module <-, val origin <- declaration, } |
-            type.category == (BitsNominal:TypeCategory) && type.module == defining_module && type.identity == origin -> next;
-        RecipeApplication { val defining_module <-, val origin <- declaration, val arguments <-, } -> {
-            if (argument == no_node() || module != defining_module || declaration != origin || arity != arguments ||
-                argument > members.arguments.size || arity > members.arguments.size - argument) return no_node();
-            for (ordinal in 0:UInt64 .. arity) {
-                next <- compare_closed_type(rows, past, members, members.arguments[argument + ordinal], next, depth + 1:UInt64);
-                if (next == no_node()) return no_node()
-            };
-            next
-        };
-        _ -> no_node()
-    }
-}
-
-export func closed_array_formal_term(rows:const ModuleInterfaces in I, published:UInt64,
-    module:UInt64, formal:UInt64) -> UInt64 where {const owner I} {
-    val header <- (find_interface(rows, published, module, formal)):UInt64;
-    if (header == no_node() || rows[header:InterfaceRow].interface_kind != closed_array_term_interface() ||
-        rows[header:InterfaceRow].entry_count == 0:UInt64 ||
-        rows[header:InterfaceRow].entry_count >= published - header) return no_node();
-    return header
-}
-
-export func find_named_array_parameter(rows:const ModuleInterfaces in I, published:UInt64,
-    members:const ConcreteMembers in M, module:UInt64, formal:UInt64) -> UInt64
-    where {const owner I, const owner M} {
-    val header <- closed_array_formal_term(rows, published, module, formal);
-    if (header == no_node()) return no_node();
-    val first <- header + 1:UInt64;
-    val past <- first + rows[header:InterfaceRow].entry_count;
-    ref type = make TypeKey {
-        category <- (ConcreteArrayType:TypeCategory); type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
-    };
-    for (member in 0:UInt64 .. members.arrays.size) {
-        if (!members.arrays[member].complete) return no_node();
-        type.identity <- member;
-        if (compare_closed_type(rows, past, members, type, first, 0:UInt64) == past) return member
-    };
-    return no_node()
 }
 
 export func find_member_field(fields:const MemberFields in M, first:UInt64, declaration:UInt64)

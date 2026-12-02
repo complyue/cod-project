@@ -1,4 +1,3 @@
-using "./../graph/ModuleExportStorage.cod" InterfacePayload { ClosedArrayParameter };
 using "./../graph/ModuleExportStorage.cod" ExportRow;
 using "./NameResolution.cod" TypeAssertionSelection { ConstantNumericAssertion };
 using "./NameResolution.cod" { owned_region_binding, size_member_spelling };
@@ -953,7 +952,7 @@ func describe_parameter(nodes:const ExprNodes in N, names:const NameBindings in 
         if (fixed_values && mode == ReferenceFormal && kind == closed_array_binding()) {
             row.type_module <- current_module;
             row.type_identity <- parameter;
-            (row.payload <- make ClosedArrayParameter {}):void
+            (row.closed_array_parameter <- true):void
         } else { if (!scalar_place) {
             row.type_module <- type_module(names, selected, marker, current_module);
             (row.type_identity <- type_identity(names, selected, marker)):void
@@ -1109,6 +1108,7 @@ func check_constructor_arguments(nodes:const ExprNodes in N, names:const NameBin
         aggregate_storage <- UnprovedAggregate; exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
+        closed_array_parameter <- false;
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -2514,15 +2514,18 @@ func prepare_source_array_construction(nodes:const ExprNodes in N, names:const N
 func completed_array_index(members:const ConcreteMembers in M, member:UInt64, work:const NameWork in W,
     contracts:const ModuleInterfaces in C, published:UInt64, index:ArrayIndexDomain in D) -> bool
     where {const owner M, const owner W, const owner C, owner D} {
-    const ref type = members.arrays[member].index;
-    if (type.category == ScalarType && type.type_kind == builtin_u64()) {
+    val category <- members.arrays[member].index.category;
+    val kind <- members.arrays[member].index.type_kind;
+    if (category == ScalarType && kind == builtin_u64()) {
         (index.backing <- builtin_u64()):void;
         return true
     };
-    if (type.category != BitsNominal || type.type_kind != numeric_brand_type()) return false;
-    index.defining_module <- type.module;
-    index.identity <- type.identity;
-    val backing <- brand_backing(work, contracts, published, numeric_brand_type(), type.module, type.identity);
+    if (category != BitsNominal || kind != numeric_brand_type()) return false;
+    val module <- members.arrays[member].index.module;
+    val identity <- members.arrays[member].index.identity;
+    index.defining_module <- module;
+    index.identity <- identity;
+    val backing <- brand_backing(work, contracts, published, kind, module, identity);
     (index.backing <- backing):void;
     return backing == builtin_u8() || backing == builtin_u32() || backing == builtin_u64()
 }
@@ -2535,14 +2538,16 @@ func seal_named_array_schema(members:const ConcreteMembers in M, aggregate:const
         reject_declaration(report, at, unsupported_ordinary_construction());
         return false
     };
-    const ref element = members.arrays[member].element;
-    val kind <- element.type_kind;
-    val scalars <- element.category == ScalarType &&
+    val category <- members.arrays[member].element.category;
+    val kind <- members.arrays[member].element.type_kind;
+    val module <- members.arrays[member].element.module;
+    val identity <- members.arrays[member].element.identity;
+    val scalars <- category == ScalarType &&
         (kind == builtin_u8() || kind == builtin_u64() || kind == builtin_bool());
-    val nominal <- element.category == BitsNominal &&
+    val nominal <- category == BitsNominal &&
         (kind == sum_type() || kind == record_type() || kind == enum_type() ||
          (kind == numeric_brand_type() && brand_backing(work, contracts, published,
-             kind, element.module, element.identity) == builtin_u64()));
+             kind, module, identity) == builtin_u64()));
     ref index = make ArrayIndexDomain {
         defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8
     };
@@ -2550,12 +2555,12 @@ func seal_named_array_schema(members:const ConcreteMembers in M, aggregate:const
         reject_declaration(report, at, unsupported_ordinary_construction());
         return false
     };
-    val module <- if (nominal) { (element.module) } else { 0:UInt64 };
-    val identity <- if (nominal) { (element.identity) } else { no_node() };
     (views[at] <- make CheckedArrayMember {
         member <- member;
         schema <- make NamedArraySchema {
-            element <- slot_element(kind); element_module <- module; element_identity <- identity;
+            element <- slot_element(kind);
+            element_module <- if (nominal) { module } else { 0:UInt64 };
+            element_identity <- if (nominal) { identity } else { no_node() };
             c_record <- kind == record_type() && declared_c_layout(aggregate, contracts, published, module, identity);
             index <- index
         }
@@ -4036,7 +4041,7 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
                  (writable_records == 1:UInt64 &&
                   ((writable_arrays == 2:UInt64 &&
                     ((readonly_arrays != 0:UInt64 && writable_sum_array) || (readonly_bytes && readonly_arrays == 5:UInt64))) ||
-                   (writable_arrays == 3:UInt64 && readonly_arrays == 8:UInt64 && writable_sum_array))))) ||
+                   (writable_arrays == 3:UInt64 && readonly_arrays >= 8:UInt64 && writable_sum_array))))) ||
                 (scalar_loans == 0:UInt64 && (indexed_product_outputs || row_plan || table_updates || indexed_sum_update || (published_result &&
                 ((reads_record && readonly_arrays != 0:UInt64 &&
                     ((writable_arrays == 0:UInt64 && writable_records == 1:UInt64) ||
@@ -4753,6 +4758,7 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
         aggregate_storage <- UnprovedAggregate; exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
+        closed_array_parameter <- false;
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -6263,6 +6269,7 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
             exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
             scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
             array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
+            closed_array_parameter <- false;
             array_slot_failures <- make ByteArrayFailures {
                 bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
             }
