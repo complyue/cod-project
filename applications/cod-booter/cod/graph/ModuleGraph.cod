@@ -907,7 +907,8 @@ func prepare_graph_aggregate_operands(source:const SourceBytes in S, nodes:const
     val used <- result.frontend.tree.used;
     ref expressions = make DeclaredExpressionResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!prepare_constructor_cases(source, nodes, names, selected, work, spellings, spelling_size,
-        interfaces, interface_count, facts, cases, views, members, module, used, result.frontend.tree.revision,
+        interfaces, interface_count, facts, cases, views, members.products, members.arrays, members.fields,
+        module, used, result.frontend.tree.revision,
         native, required_site, expressions)) {
         binding_diagnostic(nodes, result, module_binding_failed(), expressions.diagnostic, expressions.node);
         return false
