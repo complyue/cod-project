@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Register eager defers in the live supplier activation
+
+<a id="k-booter-supplier-eager-defer-20261201"></a>
+**K-BOOTER-SUPPLIER-EAGER-DEFER-20261201.** [The booter](https://github.com/complyue/cod-project/commit/c6d5c8835565899d56c350faaa53158ac7c21fbc) admits fixed local module calls with by-value scalar arguments as eager defers in ordinarily attached single-brace groups. The checked action belongs to its lexical supplier. The descriptor borrows the head cell of that live activation, and each successful record links after its arguments have prepared and acquisition has succeeded. [D-18 supplier scope](design/CallableStorageAndHereAccess.md#single-brace-bodies-for-a-here-callable) · [D-17 registration](design/ExceptionControl.md#deferred-work-and-accumulation)
+
+Linked controls cover two callback slots, recursion, separate full-scope entries, local value delivery after receiver and supplier cleanup, and forwarding from receiver cleanup with an open supplier. Failed preparation and record refusal preserve the successful prefix and bypass receiver catches. Escaping saved actions use the supplier's FIFO and checked coverage. Aggregate refusal releases its body and member holders. A closed supplier or a missing supplier handler rejects with prior provider and object files intact. The booter links the explicit nested-scope controls, which still reach the seed's outlined supplier limit at this checkpoint.
+
+The specialized seed builds the booter. Both booter generations check the full source, match the established C provider pair, and emit the same self-object with SHA-256 `e7530564acf685292bc0fb4269c3782cf16d29974e63677c2048570ae6b57b0b`. Existing defer regressions and Lexer checks pass. Dense provider and object peaks are 73,636 and 96,412 KiB within their established budgets.
+
 ## 2026-12-01 — Drain repeated defers in independent full scopes
 
 <a id="k-booter-full-scope-drains-20261201"></a>
