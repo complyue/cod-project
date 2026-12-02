@@ -121,6 +121,7 @@ using "./../semantics/GenericBodyChecking.cod" {
 };
 using "./../semantics/GenericTypes.cod" { GenericMethodEntries, GenericMethodEntry, GenericMethodKey };
 using "./ModuleExportStorage.cod" InterfacePayload { GenericCallable };
+using "./ModuleExportStorage.cod" InterfacePayload { ClosedArrayTerm };
 using "./../semantics/OperandChecking.cod" GenericOperand { NoGenericOperand, PendingSourceGeneric };
 using "./../semantics/GenericTypes.cod" {
     ConcreteMembers, Products, Product, ArrayMembers, ArrayMember, TypeKeys, TypeKey, MemberFields, MemberField,
@@ -1540,6 +1541,28 @@ data ModuleBindingWorkspace {
     const ref sites:CompletionSites,
 }
 
+func reuse_published_array_terms(staged:const ModuleInterfaces in I, prefix:UInt64,
+    requests:GenericConstructionRequests in Q) -> bool where {const owner I, owner Q} {
+    val past <- no_node();
+    val header <- 0:UInt64;
+    for (unused in 0:UInt64 .. prefix) {
+        if (header == prefix) return true;
+        if (header >= prefix || staged[header:InterfaceRow].entry_count >= prefix - header) return false;
+        past <- header + 1:UInt64 + staged[header:InterfaceRow].entry_count;
+        case staged[header:InterfaceRow].payload of {
+            ClosedArrayTerm { val marker <-, } -> {
+                if (marker >= requests.size || requests[marker].first != no_node() ||
+                    staged[header:InterfaceRow].entry_count == 0:UInt64) return false;
+                requests[marker].first <- header + 1:UInt64;
+                (requests[marker].past <- past):void
+            };
+            _ -> {}
+        };
+        (header <- past):void
+    };
+    return header == prefix
+}
+
 # Collect the actual construction sites and their already bound lexical
 # owners before completing member types or checking the initializer.
 func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -1578,8 +1601,10 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
         }
     };
     val next <- prefix;
+    if (!reuse_published_array_terms(staged, prefix, requests)) return false;
     for (at in 0:UInt64 .. used) {
-        if (names[at].kind == closed_product_binding() || names[at].kind == closed_array_binding()) {
+        if ((names[at].kind == closed_product_binding() || names[at].kind == closed_array_binding()) &&
+            requests[at].first == no_node()) {
             requests[at].first <- next;
             next <- stage_closed_type(nodes, names, selected, work, staged, revision, used, module, next, at);
             if (next == no_node()) return false;
@@ -1744,7 +1769,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         products = member_products; arrays = array_members; arguments = member_arguments; fields = member_fields
     };
     val generic_prefix <- stage_generic_interfaces(source, nodes, names, selected, work, staged_interfaces, interface_report,
-        used, revision, progress[0:UInt64].identity, 0:UInt64);
+        used, revision, progress[0:UInt64].identity, 0:UInt64, result.has_closed_application);
     if (generic_prefix == no_node() ||
         (result.has_closed_application &&
          !prepare_generic_constructions(nodes, names, selected, work, staged_interfaces,
@@ -1818,7 +1843,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     ref required = make UInt64 { no_node() };
     ref operands = make OperandCheckResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!prepare_imported_calls(nodes, names, selected, work, published_interfaces, interface_count,
-        catalog_exports, callable_uses, views, aggregate_facts, cases, visits, visit_count, used, revision, !native, required, operands)) {
+        catalog_exports, callable_uses, views, aggregate_facts, cases, visits, visit_count, members,
+        used, revision, !native, required, operands)) {
         binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic,
             operands.node);
         delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic,
@@ -2567,6 +2593,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             next <- no_node(); next_method <- no_node();
             imported_interface <- (no_node()):InterfaceRow; imported_type_module <- 0:UInt64; imported_type_identity <-
                 0:UInt64;
+            imported_named_array <- false; imported_array_member <- no_node();
             imported_function <- no_node(); imported_owner_argument <- no_node(); imported_failure <- 0:UInt64;
             imported_failure_module <- 0:UInt64;
             imported_kind <- 0:UInt8; imported_callable_kind <- NoCallableKind;

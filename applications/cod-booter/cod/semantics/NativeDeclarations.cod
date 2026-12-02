@@ -1,3 +1,4 @@
+using "./../graph/ModuleExportStorage.cod" InterfacePayload { ClosedArrayParameter };
 using "./../graph/ModuleExportStorage.cod" ExportRow;
 using "./NameResolution.cod" TypeAssertionSelection { ConstantNumericAssertion };
 using "./NameResolution.cod" { owned_region_binding, size_member_spelling };
@@ -90,7 +91,7 @@ using "./NameResolution.cod" { source_call_scalar, source_place_scalar, declares
     builtin_u8, builtin_u32, builtin_u64, builtin_i64, builtin_void, builtin_string, builtin_c_string, text_type,
     variadic_method_formal, unprovided_callable_promise, unsupported_ordinary_construction, unsupported_reference_slot_formal,
     local_sum_value_type,
-    generic_type_binding, generic_array_binding, array_application_binding, generic_constructor_binding, generic_method_binding,
+    generic_type_binding, generic_array_binding, closed_array_binding, array_application_binding, generic_constructor_binding, generic_method_binding,
 };
 using "./../graph/ModuleExports.cod" {
     SelectedExports, ModuleExports, exception_type_export, exception_root_identity, error_root_identity,
@@ -949,10 +950,14 @@ func describe_parameter(nodes:const ExprNodes in N, names:const NameBindings in 
             (kind == sum_type() || imported_kind(names, selected, marker) == sum_export())) {
             (row.value_kind <- sum_type()):void
         };
-        if (!scalar_place) {
+        if (fixed_values && mode == ReferenceFormal && kind == closed_array_binding()) {
+            row.type_module <- current_module;
+            row.type_identity <- parameter;
+            (row.payload <- make ClosedArrayParameter {}):void
+        } else { if (!scalar_place) {
             row.type_module <- type_module(names, selected, marker, current_module);
             (row.type_identity <- type_identity(names, selected, marker)):void
-        };
+        } };
         row.owner_role <- role;
         row.target_readonly <- if (binding.readonly || (mode == HandleFormal && provider && const_role)) { 1:UInt8 } else { 0:UInt8 };
         (row.owner_readonly <- if (const_role) { 1:UInt8 } else { 0:UInt8 }):void;
@@ -3313,7 +3318,8 @@ func check_readonly_input_parameters(nodes:const ExprNodes in N, names:const Nam
                 (array_kind <- describe_slot_array(nodes, names, selected, contracts, published, aggregate,
                     marker, used, revision, bytes)):void
             };
-            if (array_kind != builtin_u8() && array_kind != builtin_bool() &&
+            if (names[marker].kind != closed_array_binding() &&
+                array_kind != builtin_u8() && array_kind != builtin_bool() &&
                 array_kind != enum_type() && array_kind != sum_type() && array_kind != record_type() &&
                 !checked_sum_array_type(nodes, names, selected, contracts, published, aggregate, marker, used, revision)) {
                 storage <- readonly_record_array_storage(nodes, names, selected, contracts, published,
