@@ -68,7 +68,7 @@ using "./../syntax/ParserStorage.cod" DeferSyntax { DeferCall, DeferBody, DeferF
 using "./../syntax/ParserStorage.cod" GuardClauseSyntax { InvalidGuardClause, HandlerClause, CleanupClause };
 using "./../syntax/ParserStorage.cod" CompletionSyntax { ReturnCompletion };
 using "./../syntax/ParserStorage.cod" GroupSyntax { InvalidGroup, ParenthesizedExpression };
-using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal };
+using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal, RawPointerLocal };
 using "./../syntax/ParserStorage.cod" DirectInvocationSyntax { DirectInvocationReady };
 using "./../syntax/ParserStorage.cod" ModuleSelectionMode { UseResource, ImportResource, ReexportResource };
 using "./../syntax/ParserStorage.cod" SelectionSyntax { InvalidSelection, SelectionReady };
@@ -1545,16 +1545,20 @@ func resolve_list(source:const SourceBytes in S, nodes:const ExprNodes in N, bin
     reject_name(state, tail, invalid_module_tree());
 }
 
-func mark_fitted_raw_fill(source:const SourceBytes in S, nodes:const ExprNodes in N,
-    bindings:NameBindings in B, at:UInt64, revision:UInt64, arguments:UInt64) -> void
-    where {const owner S, const owner N, owner B} {
+func mark_fitted_initializer_arguments(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, work:NameWork in W, at:UInt64, revision:UInt64, arguments:UInt64) -> void
+    where {const owner S, const owner N, owner B, owner W} {
     ref count = make SequenceEntry { previous <- no_node(); item <- no_node() };
     ref fill = make SequenceEntry { previous <- no_node(); item <- no_node() };
-    if (inspect_sequence_entry(nodes, revision, at, arguments, fill) == ArgumentSequence &&
-        inspect_sequence_entry(nodes, revision, at, fill.previous, count) == ArgumentSequence &&
-        count.previous == no_node() && is_raw_fill(source, nodes, at, fill.item) &&
-        !checked_ref_argument(nodes, arguments)) {
+    if (inspect_sequence_entry(nodes, revision, at, arguments, fill) != ArgumentSequence ||
+        inspect_sequence_entry(nodes, revision, at, fill.previous, count) != ArgumentSequence ||
+        count.previous != no_node() || checked_ref_argument(nodes, arguments) ||
+        checked_ref_argument(nodes, fill.previous)) return;
+    mark_integer_context(nodes, work, count.item, at, revision, (PeerIntegerContext:IntegerContext));
+    if (is_raw_fill(source, nodes, at, fill.item)) {
         remember(bindings, fill.item, at, raw_array_fill())
+    } else {
+        mark_integer_context(nodes, work, fill.item, at, revision, (PeerIntegerContext:IntegerContext))
     }
 }
 
@@ -1756,7 +1760,7 @@ func resolve_local(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     val readiness <- mode == ReferenceLocal && inspect_ref_readiness_assertion(nodes, state.syntax_revision,
         state.syntax_used, ungrouped(nodes, state.syntax_revision, state.syntax_used, initializer.index), assertion);
     resolve_annotation(source, nodes, bindings, work, state, binding.index,
-        mode == ReferenceLocal || mode == PointerLocal, readiness);
+        mode == ReferenceLocal || mode == PointerLocal || mode == RawPointerLocal, readiness);
     if (state.diagnostic != 0:UInt8) return;
     val previous_inline <- state.inline_field_input;
     if (mode == ReferenceLocal &&
@@ -3249,7 +3253,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                             case arguments of {
                                 LinkTo { val node <-, } -> {
                                     if (published_syntax_id(nodes, state.syntax_revision, at, node)) {
-                                        mark_fitted_raw_fill(source, nodes, bindings, at, state.syntax_revision, node.index)
+                                        mark_fitted_initializer_arguments(source, nodes, bindings, work, at, state.syntax_revision, node.index)
                                     }
                                 };
                                 _ -> {}
@@ -3511,7 +3515,8 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     {{
                         ref cast = make AssertionSites { operand <- no_node(); annotation <- no_node() };
                         if (inspect_type_assertion(nodes, state.syntax_revision, at, callee.index, cast) &&
-                            bindings[cast.annotation].kind == array_type()) {
+                            (bindings[cast.annotation].kind == array_type() ||
+                             array_application_binding(bindings[cast.annotation].kind))) {
                             (work[callee.index].type_selection <- (FittedArrayHead:TypeAssertionSelection)):void
                         };
                     }};

@@ -1161,6 +1161,17 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
     case COD_LLVM_DEFER_AGGREGATE:
     case COD_LLVM_DEFER_RETAIN:
       return cod_llvm_construct_exception(state, command);
+    case COD_LLVM_REGION_EXTENT_ALIGNMENT: {
+      if (a >= slots || b >= slots || c || d) return false;
+      const uint64_t guarantee = _Alignof(max_align_t);
+      LLVMValueRef offset = cod_llvm_read_word(state, b);
+      LLVMValueRef remainder = LLVMBuildAnd(builder, offset, cod_llvm_word(state, guarantee - 1), "");
+      LLVMValueRef aligned = LLVMBuildICmp(builder, LLVMIntEQ, remainder, cod_llvm_word(state, 0), "");
+      LLVMValueRef lower = LLVMBuildAnd(builder, offset, LLVMBuildNeg(builder, offset, ""), "");
+      LLVMValueRef alignment = LLVMBuildSelect(builder, aligned, cod_llvm_word(state, guarantee), lower, "");
+      cod_llvm_write_word(state, a, alignment);
+      return true;
+    }
     case COD_LLVM_REGION_ACQUIRE:
     case COD_LLVM_REGION_RESERVE:
     case COD_LLVM_REGION_ADDRESS:

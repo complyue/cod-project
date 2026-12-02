@@ -49,7 +49,7 @@ using "./ParserStorage.cod" ExprPayload {
     MisplacedCaseItem, DeclaredPlaceAlias,
 };
 using "./ParserStorage.cod" { LocalMode, ReturningMode, ArithmeticOperation, ComparisonRelation, BinaryOperands, SourceSpan };
-using "./ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal };
+using "./ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal, RawPointerLocal };
 using "./ParserStorage.cod" ReturningMode { InferredReturnMode, ValueReturnMode, ReferenceReturnMode, PointerReturnMode };
 using "./ParserStorage.cod" ArithmeticOperation {
     Addition, Subtraction, Multiplication, Division, Remainder
@@ -746,7 +746,7 @@ func parse_local_binding(source:const SourceBytes in S, tokens:const Tokens in T
                          past:UInt64, mode:LocalMode, declaration_const:bool) -> void
     where {const owner S, const owner T, owner A, owner R} {
     val first <- tokens[result.next].first;
-    result.next <- result.next + (if (declaration_const) { 2:UInt64 } else { 1:UInt64 });
+    result.next <- result.next + (if (declaration_const || mode == RawPointerLocal) { 2:UInt64 } else { 1:UInt64 });
     parse_binding_item(source, tokens, nodes, result, past, first, mode, declaration_const);
     if (result.diagnostic == 0:UInt8 && declaration_const && mode == ReferenceLocal &&
         punct_at(source, tokens, result.next, past) == COMMA) {
@@ -1943,6 +1943,10 @@ func parse_primary(source:const SourceBytes in S, tokens:const Tokens in T,
         return;
     };
     if (val_word(source, tokens[at])) { parse_local_binding(source, tokens, nodes, result, past, ValueLocal, false); return; } else {};
+    if (raw_ptr_head(source, tokens, at, past)) {
+        parse_local_binding(source, tokens, nodes, result, past, RawPointerLocal, false);
+        return
+    };
     if (ptr_word(source, tokens[at])) { parse_local_binding(source, tokens, nodes, result, past, PointerLocal, false); return; } else {};
     if (null_word(source, tokens[at])) { parse_null(source, tokens, nodes, result, past); return; } else {};
     if (behave_word(source, tokens[at])) { parse_behave(source, tokens, nodes, result, past); return; } else {};
