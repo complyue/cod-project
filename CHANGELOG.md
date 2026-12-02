@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-02 — Receive scalar values in short and full case arms
+
+<a id="k-booter-scalar-case-value-receivers-20261202"></a>
+**K-BOOTER-SCALAR-CASE-VALUE-RECEIVERS-20261202.** Both compilers link typed scalar `val` case receivers. Each reached receiver reads the prepared subject at arm entry and owns its copy before the guard. Guard effects remain visible to later reads of the subject. A selected outer slot survives the scalar case result where the checker has that evidence. In the two-slot control only the chosen slot is written. A retained reference to a fresh arm receiver keeps its located limit. An explicit value read of that receiver produces independent bits. [Receiver source](https://github.com/complyue/cod-project/commit/20bf4af0d1865d6d1269a365013523de85312fce) · [Case heads](design/DomainLanguageDesign.md#short-case-heads-and-arm-separators)
+
+The booter excludes a direct `fallthrough` after a proved abrupt prefix from coverage. An earlier reachable transfer still resumes. The linked live-place and entry-bits controls return 20 and 10 after a write to the original flag. Rebinding the source reference keeps the selected target. Throws, cleanup and rejection preserve their ordinary destinations and prior outputs. [Transfer source](https://github.com/complyue/cod-project/commit/b0c7e5a6)
+
+The private case flags share one fact word while preserving presence, discriminator and result lifetime. The Dense operand workspace mapping decreases from 5,517,312 to 5,320,704 bytes. Both booter generations check their full source, emit byte-identical providers and reproduce self-object `c31cc68c1e543ae245080e2ff090f01230fc55ec3a6acfe6c932a092846901de`. Dense declaration, provider and object peaks are 72,928, 73,480 and 96,524 KiB within the established budgets. The linked reference, Int32, raw-array, slot and exact ReserveCtor controls pass. [Packed source](https://github.com/complyue/cod-project/commit/fa10b0e0af3d8ab44eb6453d8fab46f8ced581dd)
+
 ## 2026-12-02 — Preserve field bounds on erasure and raw qualification through projection
 
 <a id="h-raw-projection-and-erasure-20261202"></a>
