@@ -3624,17 +3624,20 @@ class BodyExtraction {
         fail(at, "const owner cannot supply a writable native handle owner");
       if (program.builder_type(argument.type) && !role.read_only && facts.const_input_owner(owner))
         fail(at, "const owner cannot supply a writable builder owner");
+      const bool array_result_owner = target.result.type && target.result.type->kind == Type::array &&
+          target.result.owner == role.name;
+      if (argument.type.kind == Type::raw_extent || array_result_owner) {
+        expect(!deferred && !target.source->c_linkage && target.here.empty() &&
+               facts.owner_placement(owner) == OwnerPlacement::region, at,
+               "seed needs a synchronous bounded extent or array result in a selected region");
+        loans.placements.emplace(input_owner(loan.role), OwnerPlacement::region);
+      }
       if (loan.aggregate || exception_loan) {
         const auto placement = exception_loan ? std::optional{OwnerPlacement::region} : facts.owner_placement(owner);
         expect(placement.has_value(), at, "seed needs an admitted actual placement for an aggregate loan");
         if (!role.read_only && !facts.product_allocation_permitted(owner))
           fail(at, "const owner cannot supply a writable aggregate owner");
         loans.placements.emplace(input_owner(loan.role), *placement);
-      } else if (argument.type.kind == Type::raw_extent) {
-        expect(!deferred && !target.source->c_linkage && target.here.empty() &&
-               facts.owner_placement(owner) == OwnerPlacement::region, at,
-               "seed needs a synchronous bounded extent in a selected region");
-        loans.placements.emplace(input_owner(loan.role), OwnerPlacement::region);
       } else if (target.result.type && text_type(*target.result.type) &&
                  target.result.owner == role.name && !role.read_only) {
         if (const auto placement = facts.owner_placement(owner))
