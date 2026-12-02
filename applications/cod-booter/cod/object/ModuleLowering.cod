@@ -1,10 +1,11 @@
+using "./../semantics/OperandChecking.cod" { selected_addition_call, builtin_addition_call, ordinary_argument_value };
 using "./../providers" ABIStorageRows;
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
         NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, BindRegion, ProjectRegionRoot,
-        DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, SnapshotProductArgument, SnapshotProductLocal,
+        DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
         ConstructReferenceRecord, ProjectStoredReference, InitializeStoredReference, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
         ProjectBitsField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField
     }
@@ -1299,6 +1300,7 @@ func bits_call_words(state:const LoweringState in R, call:UInt64) -> UInt64 wher
     if (call >= intrinsic (len)(state.aggregates)) return 0:UInt64;
     return case state.aggregates[call] of {
         ReceiveBitsCall { val words <-, } -> words;
+        AdditionCopies { val words <- result_words, } -> words;
         _ -> 0:UInt64
     }
 }
@@ -1657,6 +1659,16 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         plan.diagnostic <- invalid_native_module();
         return;
     };
+    if (facts[at].addition_call == builtin_addition_call()) {
+        val second <- links[first_argument].next;
+        ref binary = make BinarySites {
+            left_operand <- ordinary_argument_value(nodes, state.syntax_used, state.syntax_revision, first_argument);
+            right_operand <- ordinary_argument_value(nodes, state.syntax_used, state.syntax_revision, second);
+            operator_at <- first; arithmetic <- Addition; relation <- Equal
+        };
+        lower_binary(nodes, names, links, interfaces, facts, sites, code, plan, state, at, binary, false);
+        return
+    };
     prepare_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, first_argument);
     if (!state.live) return;
     val intrinsic_kind <- facts[at].text_intrinsic;
@@ -1922,12 +1934,76 @@ func lower_augmented_transfer(
     return
 }
 
+func lower_addition_operand(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64,
+    words:UInt64, layout:UInt64) -> UInt64
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        owner C, owner P, owner R} {
+    if (words == 0:UInt64) {
+        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, at);
+        return slot(at)
+    };
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, at);
+    if (!state.live || plan.diagnostic != 0:UInt8) return no_node();
+    val copy <- new_slot(plan);
+    emit(code, plan, allocate_words(), copy, words);
+    copy_active_bits(code, plan, state, copy, slot(at), layout);
+    return copy
+}
+
+func lower_selected_addition(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64, left:UInt64, right:UInt64)
+    -> void where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        owner C, owner P, owner R} {
+    val left_words <- 0:UInt64;
+    val right_words <- 0:UInt64;
+    val left_layout <- no_node();
+    val right_layout <- no_node();
+    if (facts[at].addition_copies != 0:UInt8) {
+        case state.aggregates[at] of {
+            AdditionCopies { val lw <- left_words, val ll <- left_layout, val rw <- right_words, val rl <- right_layout, } -> {
+                left_words <- lw;
+                left_layout <- ll;
+                right_words <- rw;
+                (right_layout <- rl):void
+            };
+            _ -> { plan.diagnostic <- invalid_native_module(); return }
+        }
+    };
+    val first <- lower_addition_operand(nodes, names, links, interfaces, facts, sites,
+        code, plan, state, left, left_words, left_layout);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val second <- lower_addition_operand(nodes, names, links, interfaces, facts, sites,
+        code, plan, state, right, right_words, right_layout);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val take <- bits_call_words(state, at);
+    val destination <- no_node();
+    if (take != 0:UInt64) {
+        destination <- new_slot(plan);
+        emit(code, plan, allocate_words(), destination, take)
+    };
+    emit(code, plan, pass_argument(), first, 0:UInt64);
+    emit(code, plan, pass_argument(), second, 0:UInt64);
+    if (destination != no_node()) { emit(code, plan, pass_argument(), destination, 0:UInt64) };
+    val target <- if (facts[at].object_callee != no_node()) { (facts[at].object_callee) }
+        else { plan.function_base + facts[at].call_definition };
+    command(code, plan, invoke_function(), target, slot(at), call_category(), call_site());
+    propagate_invocation_failure(code, plan, state, slot(at), no_node());
+    if (destination != no_node()) { emit(code, plan, copy_word(), slot(at), destination) }
+}
+
 func lower_binary(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                   facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                   plan:NativePlan in P, state:LoweringState in R, at:UInt64, operands:const BinarySites in I, compare:bool) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R, const owner I} {
     val left <- operands.left_operand;
     val right <- operands.right_operand;
+    if (facts[at].addition_call == selected_addition_call()) {
+        lower_selected_addition(nodes, names, links, interfaces, facts, sites, code, plan, state, at, left, right);
+        return
+    };
     lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, left);
     if (!state.live) return;
     lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, right);

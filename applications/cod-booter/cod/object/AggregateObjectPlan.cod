@@ -1,6 +1,9 @@
 using "./../providers" ABIStorageRows;
 using "./ObjectRecordLayouts.cod" c_record_layout;
-using "./../syntax/ParserStorage.cod" { ExprNodes, FieldSelectionSites, inspect_field_selection, no_node };
+using "./../syntax/ParserStorage.cod" {
+    ExprNodes, FieldSelectionSites, inspect_field_selection, BinarySites, inspect_binary, BinarySyntax { ArithmeticBinary },
+    ArithmeticOperation { Addition }, ComparisonRelation { Equal }, no_node,
+};
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
@@ -17,7 +20,7 @@ using "./../semantics/NativeDeclarations.cod" {
 };
 using "./../semantics/OperandChecking.cod" {
     OperandFacts, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits,
-    prepared_product_argument,
+    prepared_product_argument, selected_addition_call,
 };
 using "./../semantics/CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
@@ -40,6 +43,9 @@ export data ObjectAggregateOperation =
     DeliverBitsResult { layout:UInt64, } |
     SnapshotBitsReturn { words:UInt64, layout:UInt64, } |
     ReceiveBitsCall { words:UInt64, } |
+    AdditionCopies {
+        left_words:UInt64, left_layout:UInt64, right_words:UInt64, right_layout:UInt64, result_words:UInt64,
+    } |
     SnapshotProductArgument { words:UInt64, layout:UInt64, } |
     SnapshotProductLocal { words:UInt64, layout:UInt64, } |
     AcquireRegion { capacity:UInt64, words:UInt64, first:UInt64, } |
@@ -217,6 +223,11 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
             };
             SnapshotProductLocal { val layout <-, } -> {
                 (commands <- add_commands(commands, add_commands(1:UInt64, copy_command_count(plans, layout)))):void
+            };
+            AdditionCopies { val left_layout <-, val right_layout <-, } -> {
+                commands <- add_commands(commands, 16:UInt64);
+                if (left_layout != no_node()) { (commands <- add_commands(commands, copy_command_count(plans, left_layout))):void };
+                if (right_layout != no_node()) { (commands <- add_commands(commands, copy_command_count(plans, right_layout))):void }
             };
             ReceiveBitsCall -> { (commands <- add_commands(commands, 3:UInt64)):void };
             ReceiveBitsField { val layout <-, } -> {
@@ -545,6 +556,14 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     ref result_type = make DeclaredType { kind <- sum_type(); defining_module <- 0:UInt64; identity <- no_node() };
     ref argument_type = make DeclaredType { kind <- record_type(); defining_module <- 0:UInt64; identity <- no_node() };
     ref projection = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
+    ref binary = make BinarySites {
+        left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0:UInt64; arithmetic <- Addition; relation <- Equal
+    };
+    val left_words <- 0:UInt64;
+    val right_words <- 0:UInt64;
+    val left_layout <- no_node();
+    val right_layout <- no_node();
+    val result_words <- 0:UInt64;
     for (back in 0:UInt64 .. used) {
         at <- used - back - 1:UInt64;
         if (!prepare_allocation(views, layouts, interfaces, local_types, prefixes, c_layouts, plans,
@@ -578,13 +597,40 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                     (plans[at] <- make SnapshotProductLocal { words <- words; layout <- recipe }):void
                 };
                 if ((facts[at].kind == independent_sum_bits() || facts[at].kind == independent_product_bits()) &&
-                    (facts[at].call_definition != no_node() || links[at].imported_function != no_node())) {
+                    (facts[at].call_definition != no_node() || links[at].imported_function != no_node() ||
+                     facts[at].object_callee != no_node())) {
                     result_type.kind <- if (facts[at].kind == independent_product_bits()) { record_type() } else { sum_type() };
                     result_type.defining_module <- facts[at].identity_module;
                     result_type.identity <- facts[at].identity;
                     words <- object_extent(result_type, layouts, interfaces, published);
                     if (words == 0:UInt64) return at;
                     (plans[at] <- make ReceiveBitsCall { words <- words }):void
+                };
+                if (facts[at].addition_call == selected_addition_call() && facts[at].addition_copies != 0:UInt8 &&
+                    inspect_binary(nodes, revision, used, at, binary) == ArithmeticBinary) {
+                    result_words <- case plans[at] of { ReceiveBitsCall { val words <-, } -> words; _ -> 0:UInt64 };
+                    left_words <- 0:UInt64;
+                    right_words <- 0:UInt64;
+                    left_layout <- no_node();
+                    right_layout <- no_node();
+                    if (facts[at].addition_copies % 2:UInt8 != 0:UInt8) {
+                        argument_type.defining_module <- facts[binary.left_operand].identity_module;
+                        argument_type.identity <- facts[binary.left_operand].identity;
+                        left_words <- object_extent(argument_type, layouts, interfaces, published);
+                        left_layout <- copy_layout(argument_type, interfaces, local_types, prefixes, plans);
+                        if (left_words == 0:UInt64 || left_layout == no_node()) return at
+                    };
+                    if (facts[at].addition_copies >= 2:UInt8) {
+                        argument_type.defining_module <- facts[binary.right_operand].identity_module;
+                        argument_type.identity <- facts[binary.right_operand].identity;
+                        right_words <- object_extent(argument_type, layouts, interfaces, published);
+                        right_layout <- copy_layout(argument_type, interfaces, local_types, prefixes, plans);
+                        if (right_words == 0:UInt64 || right_layout == no_node()) return at
+                    };
+                    (plans[at] <- make AdditionCopies {
+                        left_words <- left_words; left_layout <- left_layout;
+                        right_words <- right_words; right_layout <- right_layout; result_words <- result_words
+                    }):void
                 };
                 case views[at] of {
                     ObjectScalarIndex { val target <-, val index <-, } -> {

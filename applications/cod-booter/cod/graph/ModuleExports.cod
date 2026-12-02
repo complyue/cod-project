@@ -163,13 +163,13 @@ export func compare_selected_bindings(
         (SelectedResource {
             val old_revision <- revision, val old_name <- local, val old_kind <- export_kind,
             val old_mode <- mode, val old_context <- publishing_module,
-            val old_origin <- defining_module, val old_identity <- identity,
+            val old_origin <- defining_module, val old_identity <- identity, val old_shape <- shape,
         }) -> {
             case selections[after] of {
                 (SelectedResource {
                     val new_revision <- revision, val new_name <- local, val new_kind <- export_kind,
                     val new_mode <- mode, val new_context <- publishing_module,
-                    val new_origin <- defining_module, val new_identity <- identity,
+                    val new_origin <- defining_module, val new_identity <- identity, val new_shape <- shape,
                 }) -> {
                     if (old_revision != revision || new_revision != revision ||
                         !bounded_selection_spelling(old_name, intrinsic (len)(source),
@@ -183,7 +183,9 @@ export func compare_selected_bindings(
                     if (old_kind != new_kind || old_origin != new_origin ||
                         old_identity != new_identity ||
                         (old_kind == callable_export() &&
-                         (old_mode != new_mode || old_context != new_context)))
+                         (old_mode != new_mode ||
+                          (old_context != new_context &&
+                           (old_shape != addition_family_shape() || new_shape != addition_family_shape())))))
                         return ConflictingSelection:SelectionComparison;
                     RepeatedSelection:SelectionComparison
                 };
@@ -293,6 +295,7 @@ export func generic_callable_export() -> UInt8 { return 140:UInt8; }
 export func brand_export() -> UInt8 { return 141:UInt8 }
 export func ordinary_callable_shape() -> UInt8 { return 1:UInt8; }
 export func array_slot_callable_shape() -> UInt8 { return 2:UInt8; }
+export func addition_family_shape() -> UInt8 { return 3:UInt8; }
 export func numeric_record_shape() -> UInt8 { return 2:UInt8; }
 
 export func aggregate_export_shape(storage:AggregateStorage, numeric:bool) -> UInt8 {
@@ -360,7 +363,8 @@ func selection_profile(mode:ModuleSelectionMode, kind:UInt8, shape:UInt8, member
     if (mode == ImportResource && kind != scalar_type_export() && kind != brand_export() &&
         kind != enum_export() && kind != sum_export() &&
         kind != nominal_exception_export() &&
-        !(declarations_only && kind == callable_export() && shape == ordinary_callable_shape()))
+        !(kind == callable_export() && (shape == addition_family_shape() ||
+            (declarations_only && shape == ordinary_callable_shape()))))
         return unproved_import_interpretation();
     if (members != no_node() && kind != enum_export() && kind != sum_export())
         return invalid_member_selection();
@@ -902,7 +906,7 @@ export func permits_module_family_extension(selections:const CheckedSelections i
             val origin <- revision, val verb <- mode, val kind <- export_kind,
             val shape <- shape, val nature <- nature,
         } -> origin == revision && verb == ImportResource && nature == OrdinaryResource &&
-            kind == callable_export() && shape == ordinary_callable_shape();
+            kind == callable_export() && (shape == ordinary_callable_shape() || shape == addition_family_shape());
         UnpublishedSelection -> false
     }
 }

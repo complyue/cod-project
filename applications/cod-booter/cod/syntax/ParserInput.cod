@@ -343,7 +343,8 @@ export func parse_resource_name(source:const SourceBytes in S, tokens:const Toke
     if (punct_at(source, tokens, at, past) != LEFT_PAREN)
         return parse_module_name(source, tokens, nodes, result, past);
     val operator <- at + 1:UInt64;
-    val accepted <- punct_pair_at(source, tokens, operator, past, PLUS, PLUS) ||
+    val accepted <- punct_at(source, tokens, operator, past) == PLUS ||
+        punct_pair_at(source, tokens, operator, past, PLUS, PLUS) ||
         punct_pair_at(source, tokens, operator, past, LESS_THAN, MINUS);
     if (!accepted || punct_at(source, tokens, at + 2:UInt64, past) != RIGHT_PAREN) {
         result.diagnostic <- expected_name();
