@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Verify caller-supplied metadata in the TLSF extraction probe
+
+<a id="k-reuse-native-tlsf-20261202"></a>
+**K-REUSE-NATIVE-TLSF-20261202.** [The stage 1 C probe](experiments/reuse/README.md) pins TLSF at `deff9ab509341f264addbd3c8ada533678591905`. An optimized build and an ASan/UBSan build place two independent TLSF controls and a fixed-slot manager in one 32 KiB caller allocation. The linked checks cover size classes, split boundaries, alignment, isolated exhaustion, same-address reuse and replenishment. The persistent state inventory identifies the absolute links and the pool header assumptions that constrain relocation and externally offered storage. [Reuse plan stage 1](design/ReuseImplementationPlan.md#1-establish-the-extractable-native-core)
+
 ## 2026-12-02 — Array size and delegation through an imported operator family
 
 <a id="h-array-size-operator-default-20261202"></a>
