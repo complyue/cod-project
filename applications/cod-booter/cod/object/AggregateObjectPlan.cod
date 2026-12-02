@@ -61,6 +61,7 @@ export data ObjectAggregateOperation =
     BindRegion { input:UInt64, } |
     ConstructReferenceRecord { owner_site:UInt64, words:UInt64, first:UInt64, root:UInt64, formal_region:bool, } |
     ReadProductRootReceiver { formal:UInt64, } |
+    ProjectProductRoot { receiver:UInt64, offset:UInt64, } |
     ProjectStoredReference { receiver:UInt64, owner_site:UInt64, offset:UInt64, extent:UInt64, nullable:bool, } |
     InitializeStoredReference { operand:UInt64, offset:UInt64, next:UInt64, nullable:bool, } |
     ProjectRegionRoot { owner_site:UInt64, offset:UInt64, words:UInt64, stored_extent:UInt64, } |
@@ -899,12 +900,16 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             ProductMemberRecordField { val receiver <-, val owner_site <-, val offset <-, val target <-, } -> {
                 if (offset == no_node() ||
                     declared_c_layout(layouts, interfaces, published, target.defining_module, target.identity)) return at;
-                words <- object_extent(target, layouts, interfaces, published);
-                if (words == 0:UInt64 || words > 1152921504606846975:UInt64) return at;
-                (plans[at] <- make ProjectStoredReference {
-                    receiver <- receiver; owner_site <- owner_site; offset <- offset;
-                    extent <- words * 8:UInt64; nullable <- false
-                }):void
+                if (case cases[receiver] of { ProductRootReceiver -> true; _ -> false }) {
+                    (plans[at] <- make ProjectProductRoot { receiver <- receiver; offset <- offset }):void
+                } else {
+                    words <- object_extent(target, layouts, interfaces, published);
+                    if (words == 0:UInt64 || words > 1152921504606846975:UInt64) return at;
+                    (plans[at] <- make ProjectStoredReference {
+                        receiver <- receiver; owner_site <- owner_site; offset <- offset;
+                        extent <- words * 8:UInt64; nullable <- false
+                    }):void
+                }
             };
             StoredArrayField { val receiver <-, val owner_site <-, val record <-, val field <-, } -> {
                 offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, true);

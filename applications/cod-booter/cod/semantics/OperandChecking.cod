@@ -807,7 +807,7 @@ func compatible_operand_nominal(facts:const OperandFacts in F, operand:UInt64, k
     where {const owner F} {
     return facts[operand].kind != kind ||
         (kind != scalar_enum() && !brand_type(kind) && kind != product_kind() &&
-         kind != source_builder_loan() && kind != source_array_loan()) ||
+         kind != source_builder_loan() && kind != source_array_loan() && kind != generic_member_loan()) ||
         (facts[operand].identity == identity && facts[operand].identity_module == module);
 }
 
@@ -7587,6 +7587,13 @@ func static_string(facts:const OperandFacts in F, at:UInt64) -> bool where {cons
         facts[at].target_readonly != 0:UInt8
 }
 
+func conditional_arm_result() -> UInt8 { 2:UInt8 }
+
+export func borrowed_member_result(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
+    return facts[at].kind == generic_member_loan() && facts[at].reception == borrowed_ref() &&
+        facts[at].target_presence == present_target() && facts[at].owner != no_node()
+}
+
 # List entries carry the reached normal tail type. Explicit discard still
 # checks that type, without imposing a read of the tail's target.
 func check_sequence_item(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
@@ -7625,6 +7632,7 @@ func check_sequence_item(nodes:const ExprNodes in N, facts:OperandFacts in F, at
         if (facts[at].arm_result != 0:UInt8 &&
             (scalar_kind(facts[expression].kind) || facts[expression].kind == null_literal() ||
              facts[expression].kind == unresolved_integer() || static_string(facts, expression) ||
+             (facts[at].arm_result == conditional_arm_result() && borrowed_member_result(facts, expression)) ||
              (facts[expression].reception == nullable_ptr() &&
                 (facts[expression].kind == source_sum_target() || facts[expression].kind == source_product_loan())))) {
             copy_fact(facts, at, expression);
@@ -13223,8 +13231,8 @@ func prepare_result_use(nodes:const ExprNodes in N, facts:OperandFacts in F, at:
     };
     ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node(); };
     if (inspect_conditional(nodes, revision, used, at, branch)) {
-        facts[branch.consequent].arm_result <- 1:UInt8;
-        facts[branch.alternative].arm_result <- 1:UInt8;
+        facts[branch.consequent].arm_result <- conditional_arm_result();
+        facts[branch.alternative].arm_result <- conditional_arm_result();
         if (facts[at].statement_operand && is_braced_statement_guard(nodes, branch, used, revision)) {
             # The guard can join without a payload. Only ordinary discard
             # reaches its arms, so nested value joins still check their types.

@@ -15,7 +15,8 @@ using "./AggregateObjectPlan.cod" {
         NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, BindRegion, ProjectRegionRoot,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
-        ConstructReferenceRecord, ReadProductRootReceiver, ProjectStoredReference, InitializeStoredReference, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
+        ConstructReferenceRecord, ReadProductRootReceiver, ProjectProductRoot, ProjectStoredReference,
+        InitializeStoredReference, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
         ProjectBitsField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField
     }
 };
@@ -23,6 +24,7 @@ using "./../semantics/OperandChecking.cod" { unsigned_conversion_extent, scalar_
 using "./../semantics/OperandChecking.cod" { integer_conversion, enum_assertion_check, predicate_assertion_check, allocation_before_initializers, IntegerConversion { NoIntegerCheck } };
 using "./../semantics/OperandChecking.cod" MembershipPlan { KnownNonmember, KnownMember, PresentMember, ConstructorMember };
 using "./../semantics/OperandChecking.cod" { generic_member_loan, source_sum_target, independent_sum_bits, source_array_loan, source_product_loan, independent_product_bits, received_product, received_sum };
+using "./../semantics/OperandChecking.cod" borrowed_member_result;
 using "./../semantics/OperandChecking.cod" OwnerRequirement { ManagedAllocator, LexicalAllocator };
 using "./../semantics/OperandChecking.cod" GenericOperand { GenericInvocation, GenericTemporary };
 using "./NativeCommands.cod" { NativeUnitRow, NativeUnitRows };
@@ -2137,7 +2139,8 @@ func lower_list_items(nodes:const ExprNodes in N, names:const NameBindings in B,
         } else {
             lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, expression);
             if (state.live && item == tail && destination != no_node() &&
-                (immutable_text_kind(facts[item].kind) || facts[item].kind == null_literal())) {
+                (immutable_text_kind(facts[item].kind) || facts[item].kind == null_literal() ||
+                 borrowed_member_result(facts, item))) {
                 emit(code, plan, copy_word(), destination, slot(expression))
             }
         };
@@ -2187,7 +2190,7 @@ func prepare_result_arm(nodes:const ExprNodes in N, names:const NameBindings in 
                         plan:NativePlan in P, state:LoweringState in R,
                         arm:UInt64, at:UInt64, destination:UInt64, read_result:bool) -> bool
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
-    val used <- (scalar_kind(facts[at].kind) || immutable_text_kind(facts[at].kind)) &&
+    val used <- (scalar_kind(facts[at].kind) || immutable_text_kind(facts[at].kind) || borrowed_member_result(facts, at)) &&
         facts[at].discarded_result == 0:UInt8;
     val has_result <- used && scalar_kind(facts[arm].kind);
     ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node(); };
@@ -3170,6 +3173,14 @@ func decode_reference_field(code:NativeCommands in C, plan:NativePlan in P,
         emit(code, plan, word_constant(), bytes, extent);
         command(code, plan, region_address(), value, controller, value, bytes)
     }
+}
+
+func project_required_relative_field(code:NativeCommands in C, plan:NativePlan in P,
+    place:UInt64, receiver:UInt64, offset:UInt64) -> void where {owner C, owner P} {
+    val displacement <- new_slot(plan);
+    command(code, plan, offset_address(), place, receiver, offset, 0:UInt64);
+    emit(code, plan, load_target(), displacement, place);
+    command(code, plan, advance_bytes(), place, place, displacement, 1:UInt64)
 }
 
 func access_relative_pointer_field(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -4391,7 +4402,7 @@ func lower_block_expression(nodes:const ExprNodes in N, names:const NameBindings
                              plan:NativePlan in P, state:LoweringState in R, at:UInt64, read_result:bool) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
     val carries_result <- (scalar_kind(facts[at].kind) || immutable_text_kind(facts[at].kind) ||
-        facts[at].kind == null_literal()) &&
+        facts[at].kind == null_literal() || borrowed_member_result(facts, at)) &&
         facts[at].discarded_result == 0:UInt8;
     val destination <- if (carries_result) { slot(at) } else { no_node() };
     lower_list(nodes, names, links, interfaces, facts, sites, code, plan, state, at, BlockSequence, destination, read_result);
@@ -4977,6 +4988,12 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             };
             ReadProductRootReceiver { val formal <-, } -> {
                 emit(code, plan, copy_word(), slot(at), slot(formal));
+                return
+            };
+            ProjectProductRoot { val receiver <-, val offset <-, } -> {
+                lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
+                if (!state.live || plan.diagnostic != 0:UInt8) return;
+                project_required_relative_field(code, plan, slot(at), slot(receiver), offset);
                 return
             };
             ProjectStoredExtent { val receiver <-, val owner_site <-, val offset <-, } -> {
