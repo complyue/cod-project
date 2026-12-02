@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-02 — Preserve receiver access on an instance-bound manager
+
+<a id="k-seed-instance-root-receiver-access-20261202"></a>
+**K-SEED-INSTANCE-ROOT-RECEIVER-ACCESS-20261202.** The seed applies the receiving instance's access when resolving its saved structural root. A write through a readonly vector rejects with previous artifacts intact. A writable vector under a const owner can still update its manager. The original manager-selection, forwarding and growth controls pass. The complete booter emits byte-identical LLVM IR and C providers. [Source](https://github.com/complyue/cod-project/commit/fcc66818081c5fbb6896c46c77f203993fb40c18)
+
+## 2026-12-02 — Check closed regional products for vector backing
+
+<a id="k-booter-closed-regional-vector-backing-20261202"></a>
+**K-BOOTER-CLOSED-REGIONAL-VECTOR-BACKING-20261202.** The closed generic product key admits type-only formals and stays independent of the checked construction site. The unchanged `VectorBacking` links with region reservations of 18, 16 and 20 bytes, retains logical length 2, rebinds to a four-element backing and preserves the previous two elements. A natural refusal of 528 bytes preserves the old backing and reports the caught result. The two-region and imported lexical deque controls link. Wrong nominal type, owner, access, fixedness, raw element readiness and missing initialization preserve previous artifacts. The two booter generations match the full self-object and C providers and meet the existing Dense512 budgets. [Binding and ownership](design/RegionalOwnership.md#owner-root-binding-at-placement) · [Source](https://github.com/complyue/cod-project/commit/b776ed482838730f066d079bd976feef275b84a5)
+
 ## 2026-12-02 — Drain retained dependency state and fit a stored regional offer
 
 <a id="k-booter-retained-module-shutdown-20261202"></a>
