@@ -144,7 +144,8 @@ export func starts_postpon(source:const SourceBytes in S, tokens:const Tokens in
         (punct_at(source, tokens, at + 1:UInt64, past) == LEFT_BRACE || catch_word(source, tokens[at + 1:UInt64]))
 }
 
-export func append_module(nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, tail:UInt64, suffix:UInt64) -> void
+export func append_module(nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, tail:UInt64, suffix:UInt64,
+    handlers:UInt64) -> void
     where {owner A, owner R} {
     ref items = make NoLink {};
     if (tail != no_node()) {
@@ -156,8 +157,13 @@ export func append_module(nodes:ExprNodes in A, result:ParseResult in R, past:UI
         postpon = make LinkTo { node <- make NodeId { revision <- result.revision; index <- suffix; }; };
         {};
     };
+    ref startup_catches = make NoLink {};
+    if (handlers != no_node()) {
+        startup_catches = make LinkTo { node <- make NodeId { revision <- result.revision; index <- handlers; }; };
+        {};
+    };
     append_syntax_node(nodes, result, 0:UInt64, past, make ModuleSyntax {
-        items <- items; postpon <- postpon;
+        items <- items; postpon <- postpon; startup_catches <- startup_catches;
     });
 }
 

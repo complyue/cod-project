@@ -50,7 +50,7 @@ using "./../syntax/ParserStorage.cod" {
     inspect_assignment, AssignmentSites, inspect_augmented_transfer, AugmentedTransferSites,
     inspect_construction, ConstructionSites,
     syntax_first, SequenceEntry, inspect_sequence_entry, first_sequence_entry, signature_formals, block_tail,
-    DirectCallSites, inspect_invocation, DeferSites, inspect_defer, first_module_item, first_module_postpon, SequenceSyntax,
+    DirectCallSites, inspect_invocation, DeferSites, inspect_defer, first_module_item, first_module_postpon, module_startup_catches, SequenceSyntax,
     inspect_callable, CallableSites,
     FormalSites, inspect_formal, inspect_case_arm, CaseArmSites, ArithmeticOperation, ComparisonRelation,
     BinarySites, inspect_binary, FieldSelectionSites, inspect_field_selection, name_syntax,
@@ -2141,9 +2141,16 @@ func lower_list(nodes:const ExprNodes in N, names:const NameBindings in B, links
     ref tail = make UInt64 { no_node() };
     if (sequence == ModuleSequence) {
         ref suffix = make UInt64 { no_node() };
+        ref clauses = make UInt64 { no_node() };
         if (!first_module_postpon(nodes, state.syntax_revision, state.syntax_used, container, suffix) ||
-            !first_module_item(nodes, state.syntax_revision, state.syntax_used, container, item)) {
+            !first_module_item(nodes, state.syntax_revision, state.syntax_used, container, item) ||
+            !module_startup_catches(nodes, state.syntax_revision, state.syntax_used, container, clauses)) {
             plan.diagnostic <- invalid_native_module();
+            return
+        };
+        if (clauses != no_node() && (!state.module_entry || suffix != no_node())) {
+            lower_startup_module(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                container, item, suffix, clauses);
             return
         };
         val first <- if (state.module_entry) { suffix } else { item };
@@ -2670,6 +2677,73 @@ func lower_owned_handler(nodes:const ExprNodes in N, names:const NameBindings in
     };
     leave_exception_owner(code, plan, state, held, departures);
     return normal
+}
+
+# The prefix is one dependency block. Each explicit block uses its own
+# module-item label. All failures share the one ordered handler dispatch.
+func lower_startup_module(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    root:UInt64, prefix:UInt64, suffix:UInt64, clauses:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        owner C, owner P, owner R} {
+    ref handler = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, state.syntax_revision, state.syntax_used, clauses, ClauseSequence, handler)) {
+        plan.diagnostic <- invalid_native_module();
+        return
+    };
+    val outer <- state.exception_target;
+    val done <- new_block(plan);
+    val resume <- new_slot(plan);
+    val resumed <- new_block(plan);
+    val first <- if (suffix == no_node()) { done } else { suffix };
+    state.exception_target <- root;
+    if (!state.module_entry) {
+        emit(code, plan, write_flow_flag(), resume, first);
+        lower_list_items(nodes, names, links, interfaces, facts, sites, code, plan, state,
+            root, ModuleSequence, prefix, no_node(), no_node(), false)
+    };
+    if (plan.diagnostic != 0:UInt8) return;
+    if (state.live) { finish_block(code, plan, state, first) };
+    ref block = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    val item <- suffix;
+    val next <- no_node();
+    for (unused in 0:UInt64 .. state.syntax_used) {
+        if (item != no_node()) {
+            if (inspect_sequence_entry(nodes, state.syntax_revision, state.syntax_used, item, block) != ModuleSequence) {
+                plan.diagnostic <- invalid_native_module();
+                return
+            };
+            next <- links[item].next;
+            position(code, plan, state, item);
+            emit(code, plan, write_flow_flag(), resume, if (next == no_node()) { done } else { next });
+            lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, block.item);
+            if (plan.diagnostic != 0:UInt8) return;
+            if (state.live) { finish_block(code, plan, state, if (next == no_node()) { done } else { next }) };
+            (item <- next):void
+        }
+    };
+    state.exception_target <- outer;
+    if (lower_handlers(nodes, names, links, interfaces, facts, sites, code, plan, state,
+        root, handler, resumed, false, outer, no_node())) {
+        position(code, plan, state, resumed);
+        item <- suffix;
+        for (unused in 0:UInt64 .. state.syntax_used) {
+            if (item != no_node()) {
+                next <- new_block(plan);
+                command(code, plan, branch_on_flow_flag(), resume, item, item, next);
+                position(code, plan, state, next);
+                (item <- links[item].next):void
+            }
+        };
+        finish_block(code, plan, state, done)
+    };
+    if (plan.diagnostic != 0:UInt8) return;
+    position(code, plan, state, done);
+    if (state.module_entry) {
+        lower_list_items(nodes, names, links, interfaces, facts, sites, code, plan, state,
+            root, ModuleSequence, prefix, no_node(), no_node(), false)
+    }
 }
 
 func enter_finalizer(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,

@@ -167,7 +167,7 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
     else if (diagnostic->stage == 1 && diagnostic->code == 203)
         fputs(": error: postpon is only allowed at module top level\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 204)
-        fputs(": error: module startup catches are outside the supported compiler profile\n", stderr);
+        fputs(": error: expected a block after postpon\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 205)
         fputs(": error: a postpon body requires single braces\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 206)
@@ -178,6 +178,10 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: dependency startup requires a retained module activation here\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 209)
         fputs(": error: dependency startup requires an ordinary command entry in this object profile\n", stderr);
+    else if (diagnostic->stage == 5 && diagnostic->code == 210)
+        fputs(": error: this module binding is unproved on a recovering startup path\n", stderr);
+    else if (diagnostic->stage == 5 && diagnostic->code == 211)
+        fputs(": error: module cleanup registration from a startup catch is outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 50)
         fputs(": error: expected ref after not init\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 51)
