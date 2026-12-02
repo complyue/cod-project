@@ -43,7 +43,7 @@ inline bool bits_type(const Type &type) { return scalar_type(type) || (type.kind
 inline bool inline_aggregate_type(const Type &type) { return type.kind == Type::product || type.kind == Type::sum; }
 enum class BuiltinOperation {
   none, unary, binary, identity, null_test, array_length, array_transfer, reference_swap, bits_swap, print,
-  builder_append, text_size, text_byte, text_slice
+  builder_append, text_size, text_byte, text_slice, raw_ref_assertion
 };
 inline std::optional<BuiltinOperation> text_access(std::optional<cod_lang_export_kind> primitive) {
   if (primitive == COD_LANG_TEXT_SIZE_EXPORT) return BuiltinOperation::text_size;
@@ -126,6 +126,8 @@ struct CasePattern {
   std::optional<SumConstructor> constructor = {};
 };
 
+enum class PayloadReadiness { ready, raw_elements, raw_slot };
+
 struct CheckedOperation {
   Type type;
   Type operand_type;
@@ -194,6 +196,8 @@ struct CheckedOperation {
   bool fixed_binding = false;
   bool view = false;
   bool discarded_view = false;
+  PayloadReadiness readiness = PayloadReadiness::ready;
+  bool initializes_raw_element = false;
   // A checked element address or one of its inline fields. No fixed storage ID proves its identity.
   bool indexed_target = false;
   // The result may retain a ptr carrier even if the current target is present.
@@ -387,6 +391,7 @@ struct CheckedBinding {
   bool requires_initialized = false;
   bool nullable = false;
   bool direct_text_place = false;
+  PayloadReadiness readiness = PayloadReadiness::ready;
 };
 
 enum class ResultMode { value, borrowed_ref, borrowed_ptr, borrowed_handle, owned_region, owned_exception };

@@ -592,10 +592,13 @@ class LLVMEmission {
     const auto &fact = checked_.at(&expr);
     const auto &array = program_->arrays.at(fact.operand_type.identity);
     const StorageFormat length_format{checked_.at(&length).type};
-    const StorageFormat fill_format{checked_.at(&fill).type};
+    const bool raw = fact.readiness == PayloadReadiness::raw_elements;
     const bool aggregate = inline_aggregate_type(array.element);
-    auto *fill_value = aggregate ? emit_aggregate_source(fill) : emit_expression(fill);
-    if (!reachable()) return nullptr;
+    llvm::Value *fill_value = nullptr;
+    if (!raw) {
+      fill_value = aggregate ? emit_aggregate_source(fill) : emit_expression(fill);
+      if (!reachable()) return nullptr;
+    }
     auto *element = inline_layout(array.element);
     const auto &layout = module_.getDataLayout();
     const auto element_alignment = layout.getABITypeAlign(element);
@@ -624,24 +627,27 @@ class LLVMEmission {
     b_.SetInsertPoint(fits);
     auto *bytes = b_.CreateAdd(integer(prefix), b_.CreateMul(count, integer(stride)));
     auto *storage = allocate_extent(capability, bytes, alignment.value(), expr.at);
-    auto *ready = b_.GetInsertBlock();
-    auto *data = b_.CreateGEP(b_.getInt8Ty(), storage, integer(prefix));
-    auto *value = aggregate ? fill_value : fill_format.kind == Type::enumeration ? unpack(fill_value, array.element)
-        : convert(fill_value, fill_format.type(), array.element);
-    auto *test = block("array.fill.test"), *store = block("array.fill.store"), *complete = block("array.initialized");
-    b_.CreateBr(test);
-    b_.SetInsertPoint(test);
-    auto *index = b_.CreatePHI(b_.getInt64Ty(), 2, "array.fill.index");
-    index->addIncoming(integer(0), ready);
-    b_.CreateCondBr(b_.CreateICmpULT(index, count), store, complete);
-    b_.SetInsertPoint(store);
-    auto *place = b_.CreateGEP(element, data, index);
-    if (aggregate) b_.CreateCall(bits_transfer(array.element), {place, value});
-    else b_.CreateStore(value, place);
-    auto *next = b_.CreateAdd(index, integer(1));
-    index->addIncoming(next, store);
-    b_.CreateBr(test);
-    b_.SetInsertPoint(complete);
+    if (!raw) {
+      const StorageFormat fill_format{checked_.at(&fill).type};
+      auto *ready = b_.GetInsertBlock();
+      auto *data = b_.CreateGEP(b_.getInt8Ty(), storage, integer(prefix));
+      auto *value = aggregate ? fill_value : fill_format.kind == Type::enumeration ? unpack(fill_value, array.element)
+          : convert(fill_value, fill_format.type(), array.element);
+      auto *test = block("array.fill.test"), *store = block("array.fill.store"), *complete = block("array.initialized");
+      b_.CreateBr(test);
+      b_.SetInsertPoint(test);
+      auto *index = b_.CreatePHI(b_.getInt64Ty(), 2, "array.fill.index");
+      index->addIncoming(integer(0), ready);
+      b_.CreateCondBr(b_.CreateICmpULT(index, count), store, complete);
+      b_.SetInsertPoint(store);
+      auto *place = b_.CreateGEP(element, data, index);
+      if (aggregate) b_.CreateCall(bits_transfer(array.element), {place, value});
+      else b_.CreateStore(value, place);
+      auto *next = b_.CreateAdd(index, integer(1));
+      index->addIncoming(next, store);
+      b_.CreateBr(test);
+      b_.SetInsertPoint(complete);
+    }
     b_.CreateStore(count, b_.CreateStructGEP(array_header_, storage, 0));
     b_.CreateStore(b_.getInt8(static_cast<unsigned>(ArrayBacking::inline_elements)),
                    b_.CreateStructGEP(array_header_, storage, 1));
@@ -4705,7 +4711,13 @@ class LLVMEmission {
         auto *value = aggregate ? emit_aggregate_source(source) : emit_expression(source);
         if (!reachable()) return nullptr;
         if (aggregate) b_.CreateCall(bits_transfer(Type{kind, {}, identity}), {address, value});
-        else assign_place(address, convert_result(expr, source, value, &CheckedOperation::type), expr);
+        else if (operation.initializes_raw_element) {
+          const auto &target = program_->arrays.at(operation.operand_type.identity).element;
+          const auto &input = checked_.at(&source).type;
+          if (input != target) value = convert_value(value, input, target);
+          store_place(address, value, StorageFormat{target});
+        } else assign_place(address, convert_result(expr, source, value, &CheckedOperation::type), expr);
+        if (operation.initializes_raw_element) return empty_scalar();
         return !read ? address : discard ? empty_scalar() : load_place(address, expr);
       }
     }
@@ -4760,6 +4772,11 @@ class LLVMEmission {
     }
     case K::typed_expression: {
       const auto &operand = *expr.children.front();
+      if (fact.builtin == BuiltinOperation::raw_ref_assertion) {
+        auto *address = emit_expression(operand, Projection::target);
+        if (!reachable()) return nullptr;
+        return !read ? address : discard ? empty_scalar() : load_place(address, expr);
+      }
       if (fact.type == Type::c_string) {
         auto *view = emit_expression(operand, Projection::target);
         if (!reachable()) return nullptr;
