@@ -37,7 +37,8 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_NATIVE_ENTRY, COD_LLVM_NATIVE_ENTRY_PARAMETER, COD_LLVM_UNREACHABLE,
   COD_LLVM_DEFER_AGGREGATE, COD_LLVM_DEFER_RETAIN,
   COD_LLVM_DEFER_RECORD, COD_LLVM_DEFER_FREE,
-  COD_LLVM_FUNCTION_VALUE_ENTRY, COD_LLVM_INVOKE_FUNCTION_VALUE
+  COD_LLVM_FUNCTION_VALUE_ENTRY, COD_LLVM_INVOKE_FUNCTION_VALUE,
+  COD_LLVM_LEXICAL_SPAN_RESERVE, COD_LLVM_LEXICAL_SPAN_ADDRESS, COD_LLVM_LEXICAL_SPAN_RELEASE
 } cod_llvm_command_kind;
 
 /* TEXT_ALLOCATE.d selects the input layout (0 for String, 1 for builder).
@@ -60,6 +61,11 @@ typedef enum cod_llvm_command_kind {
    REGION_LOCATOR encodes the proved non-null address c under controller b.
    A nonzero d specifies the selected field address in that same region as the
    displacement base. Otherwise the base is the beginning of the region. */
+
+/* LEXICAL_SPAN_RESERVE and LEXICAL_SPAN_ADDRESS have the corresponding
+   region command operands, with a lexical anchor instead of a controller.
+   The anchor starts with the stable allocation head followed by the span.
+   LEXICAL_SPAN_RELEASE takes the same anchor in a and releases its span. */
 
 /* REFERENCE_SYMBOL_ADDRESS writes the address of a private zero-initialized
    TLS pair to slot a. The defining module (b) and declaration (c) identify
