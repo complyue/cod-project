@@ -94,7 +94,7 @@ using "./ExceptionObjectLayout.cod" {
 using "./../semantics/NameResolution.cod" LocalRuntimeState { GuardsInitialization, ObservesReturn, ObservesReturnValue };
 using "./../semantics/NameResolution.cod" {
     NameBindings, NameWork, exception_binding, builtin_void, builtin_string, builtin_c_string, builtin_i64,
-    c_entry, c_handle_type, array_type, return_pattern_binding
+    c_entry, c_handle_type, array_type, return_pattern_binding, return_owner_pattern
 };
 using "./../semantics/NativeDeclarations.cod" { SuppliedViews, object_native_width, has_object_native_call,
     SuppliedView { PreparedObjectNativeHere, BoundReferenceSymbol, ObjectTextInstallation,
@@ -1692,7 +1692,8 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
         };
         return
     };
-    if (rebind && (scalar_kind(facts[place].kind) || facts[place].kind == source_sum_target())) {
+    if (rebind && (scalar_kind(facts[place].kind) || facts[place].kind == source_sum_target() ||
+        facts[place].kind == product_kind())) {
         val declaration <- names[place].declaration;
         if (names[declaration].runtime_state == GuardsInitialization && !prepared_scoped_capture(state, place)) {
             storage_operation(code, plan, use_local(), 0:UInt64, 0:UInt64, declaration, place)
@@ -4195,7 +4196,8 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                         plan.diagnostic <- native_unsupported();
                         return
                     };
-                    emit(code, plan, copy_word(), slot(at), if (names[at].kind == return_pattern_binding()) {
+                    emit(code, plan, copy_word(), slot(at), if (names[at].kind == return_pattern_binding() ||
+                        names[at].kind == return_owner_pattern()) {
                         (state.observed_ready)
                     } else { (state.observed_normal) });
                     return

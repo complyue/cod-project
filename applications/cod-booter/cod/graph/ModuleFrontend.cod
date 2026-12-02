@@ -64,7 +64,7 @@ using "./../semantics/NameResolution.cod" {
     unsupported_returning_condition,
     unsupported_generic_constructor, unsupported_generic_export, generic_product_binding, product_application_binding,
     generic_method_binding, wrong_type_argument_count, invalid_module_tree, enclosing_callable, uninstantiated_method,
-    ProductTypeRecovery, text_type, is_lexical_builder, owner_binding, ordinary_selection, record_type,
+    ProductTypeRecovery, text_type, source_place_scalar, is_lexical_builder, owner_binding, ordinary_selection, record_type,
 };
 using "./../semantics/NativeDeclarations.cod" {
     NativeDeclarationResult, declared_exception_type, native_declaration_first, unsupported_owning_region_result,
@@ -659,7 +659,8 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
             text <- text_type(bindings[marker].kind);
             product <- bindings[marker].kind == record_type() || product_application_binding(bindings[marker].kind);
             if (!bindings[at].object_body_deferred &&
-                ((!text && !product && (emit_object || bindings[at].declaration == no_node() ||
+                ((!text && !product && !source_place_scalar(bindings[marker].kind) &&
+                  (emit_object || bindings[at].declaration == no_node() ||
                   !is_lexical_builder(nodes, bindings, marker, revision, used))) ||
                  (emit_object && bindings[at].declaration != no_node()))) {
                 binding_diagnostic(nodes, result, module_binding_failed(), 35:UInt8, at);

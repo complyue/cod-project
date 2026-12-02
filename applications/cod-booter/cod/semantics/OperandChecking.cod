@@ -87,7 +87,7 @@ using "./../syntax/ParserStorage.cod" {
     LocalBindingSites, inspect_local_binding, text_literal_syntax, DirectCallSites,
         direct_invocation, inspect_invocation,
     FieldSelectionSites, inspect_field_selection, ConditionalSites, inspect_conditional, BinarySites, inspect_binary,
-    ReturningSites, inspect_returning, ReturningMode { InferredReturnMode },
+    ReturningSites, inspect_returning, ReturningMode { InferredReturnMode, ReferenceReturnMode },
     CaseSites, inspect_case, AssertionSites, inspect_type_assertion, module_tail,
     reserves_storage, checked_ref_argument,
     RangeBounds, RangeSites, inspect_range_header, inspect_range_loop,
@@ -122,7 +122,7 @@ using "./NameResolution.cod" {
     definition_name, transfer_name, record_initializer_label, array_type, here_receiver_binding, enum_value,
     generic_method_binding, uninstantiated_method, unsupported_generic_type,
     is_lexical_builder, lexical_builder_type,
-    return_pattern_binding, LocalRuntimeState { ReadsObservedValue, ObservesReturnValue },
+    return_pattern_binding, return_owner_pattern, LocalRuntimeState { ReadsObservedValue, ObservesReturnValue },
 };
 using "./../graph/ModuleExports.cod" {
     SelectedExports, symbol_export, print_export_identity,
@@ -953,7 +953,8 @@ func check_borrowed_result(nodes:const ExprNodes in N, names:const NameBindings 
     val builder <- source_only && is_lexical_builder(nodes, names, target, revision, used);
     val kind <- if (builder) { source_builder_loan() } else { declared_borrow(names, facts, target) };
     val readonly <- signature.readonly;
-    if (!builder && kind != product_kind() && (!immutable_text_kind(kind) || !readonly))
+    if (!builder && kind != product_kind() && !source_place_scalar(names[target].kind) &&
+        (!immutable_text_kind(kind) || !readonly))
         return unproved_result_contract();
     if (!owner_parameter(nodes, owner_site)) return unproved_owner();
     set_fact(facts, definition, kind, borrowed_ref(), owner_site,
@@ -1923,13 +1924,24 @@ func check_local_rebind(nodes:const ExprNodes in N, names:const NameBindings in 
     where {const owner N, const owner B, owner F} {
     if (name_syntax(nodes, used, destination) != OrdinaryName || names[destination].kind != local_binding())
         return expected_writable_place();
+    val declaration <- names[destination].declaration;
+    val test <- names[declaration].guard_site;
     ref local = make LocalBindingSites {
         binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false;
     };
-    if (!inspect_local_binding(nodes, revision, used, names[destination].declaration, local) ||
-        local.mode != ReferenceLocal || local.declaration_const ||
-        facts[destination].reception != borrowed_ref() || facts[destination].reservation != no_node())
+    if (facts[destination].reception != borrowed_ref() || facts[destination].reservation != no_node())
         return expected_writable_place();
+    if (test != no_node() && names[test].kind == return_pattern_binding() && names[test].declaration == declaration) {
+        ref pattern = make ReturningSites {
+            binding <- no_node(); owner_name <- no_node(); mode <- InferredReturnMode; declaration_const <- false
+        };
+        if (!inspect_returning(nodes, revision, used, test, pattern) || pattern.declaration_const)
+            return expected_writable_place()
+    } else {
+        if (facts[destination].kind == product_kind() ||
+            !inspect_local_binding(nodes, revision, used, declaration, local) ||
+            local.mode != ReferenceLocal || local.declaration_const) return expected_writable_place()
+    };
     if (facts[input].kind == never_result()) {
         set_result(facts, at, never_result());
         return 0:UInt8
@@ -1938,6 +1950,7 @@ func check_local_rebind(nodes:const ExprNodes in N, names:const NameBindings in 
         (facts[input].reception != borrowed_ref() && facts[input].reception != local_place()) ||
         !same_operand_type(facts, destination, input)) return wrong_operand_type();
     if (facts[destination].byte_place != facts[input].byte_place) return unproved_operand();
+    if (facts[destination].c_record_storage != facts[input].c_record_storage) return unsupported_product_layout();
     val owner_site <- facts[destination].owner;
     if (owner_site == no_node() || owner_site != facts[input].owner)
         return owner_conflict(nodes, owner_site, facts[input].owner);
@@ -7264,9 +7277,13 @@ func validate_return(nodes:const ExprNodes in N, names:const NameBindings in B, 
             0:UInt8
         } else { wrong_return_type() }
     };
-    if (facts[result_site].kind == product_kind() || facts[result_site].kind == source_builder_loan()) {
+    if (facts[result_site].kind == product_kind() || facts[result_site].kind == source_builder_loan() ||
+        (scalar_kind(facts[result_site].kind) && facts[result_site].reception == borrowed_ref())) {
         if (!same_operand_type(facts, value, result_site) || facts[value].reception != borrowed_ref())
             return wrong_return_type();
+        if (scalar_kind(facts[result_site].kind) &&
+            (facts[value].byte_place || facts[value].reservation != no_node() ||
+             facts[value].target_presence != present_target())) return unproved_nonnull_borrow();
         if (facts[value].owner != facts[result_site].owner)
             return owner_conflict(nodes, facts[value].owner, facts[result_site].owner);
         if (facts[value].target_readonly != 0:UInt8 && facts[result_site].target_readonly == 0:UInt8)
@@ -9316,7 +9333,7 @@ func check_object_handle_binding(nodes:const ExprNodes in N, names:const NameBin
     return 0:UInt8
 }
 
-func apply_returning_value(nodes:const ExprNodes in N, names:const NameBindings in B,
+func apply_return_pattern(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, facts:OperandFacts in F, at:UInt64, used:UInt64, revision:UInt64)
     -> UInt8 where {const owner N, const owner B, const owner E, owner F} {
     ref pattern = make ReturningSites {
@@ -9325,16 +9342,31 @@ func apply_returning_value(nodes:const ExprNodes in N, names:const NameBindings 
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
-    if (!inspect_returning(nodes, revision, used, at, pattern) ||
-        inspect_binding(nodes, revision, used, pattern.binding, binding) == InvalidBindingSyntax)
-        return invalid_operand_tree();
+    if (!inspect_returning(nodes, revision, used, at, pattern)) return invalid_operand_tree();
+    if (pattern.binding != no_node() &&
+        inspect_binding(nodes, revision, used, pattern.binding, binding) == InvalidBindingSyntax) return invalid_operand_tree();
     val scope <- names[at].scope;
     ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
     val result <- if (inspect_scoped_procedure(nodes, revision, used, scope, handler)) { (handler.head) } else { scope };
     val kind <- facts[result].kind;
+    val owner_name <- if (binding.owner_name == no_node()) { (pattern.owner_name) } else { (binding.owner_name) };
+    val borrowed <- pattern.mode == ReferenceReturnMode || owner_name != no_node();
+    val owner_site <- facts[result].owner;
+    if (borrowed) {
+        if (facts[result].reception != borrowed_ref()) return unsealed_returning_value();
+        # Distinct owner roles can denote the same owner. This carrier can
+        # inspect a proved shared role without a dynamic identity comparison.
+        if (owner_site == no_node() || (owner_name != no_node() && names[owner_name].declaration != owner_site))
+            return unproved_owner();
+        if (pattern.binding == no_node()) return 0:UInt8;
+        if (kind != product_kind() && !scalar_kind(kind)) return unsealed_returning_value()
+    } else {
+        if (!scalar_kind(kind) || facts[result].reception != independent_value()) return unsealed_returning_value()
+    };
     if (binding.target_type != no_node()) {
         val marker <- binding.target_type;
-        val annotation <- declared_result_kind(names[marker].kind);
+        val annotation <- if (borrowed) { declared_borrow(names, facts, marker) }
+            else { declared_result_kind(names[marker].kind) };
         val identity <- nominal_identity(names, marker);
         val module <- 0:UInt64;
         val brand <- selected_brand_kind(names, selected, marker);
@@ -9353,7 +9385,11 @@ func apply_returning_value(nodes:const ExprNodes in N, names:const NameBindings 
         if (annotation != kind || !compatible_operand_nominal(facts, result, annotation, identity, module))
             return impossible_returning_type()
     };
-    if (!scalar_kind(kind) || facts[result].reception != independent_value()) return unsealed_returning_value();
+    if (borrowed) {
+        copy_fact(facts, pattern.binding, result);
+        if (binding.readonly) { (facts[pattern.binding].target_readonly <- 1:UInt8):void };
+        return 0:UInt8
+    };
     set_fact(facts, pattern.binding, kind, local_place(), scope, facts[result].identity, 0:UInt8);
     facts[pattern.binding].identity_module <- facts[result].identity_module;
     facts[pattern.binding].scalar_backing <- facts[result].scalar_backing;
@@ -9822,8 +9858,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 ReturningCondition -> {
                     if (names[at].scope == no_node()) return 0:UInt8;
                     set_result(facts, at, scalar_bool());
-                    if (names[at].declaration != no_node() && !is_scope_block(nodes, names[at].scope)) {
-                        return apply_returning_value(nodes, names, selected, facts, at, used, revision)
+                    if (names[at].kind == return_owner_pattern() ||
+                        (names[at].kind == return_pattern_binding() && !is_scope_block(nodes, names[at].scope))) {
+                        return apply_return_pattern(nodes, names, selected, facts, at, used, revision)
                     };
                     return 0:UInt8
                 };
@@ -9910,7 +9947,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             return check_array_rebind(nodes, facts, at, destination, assignment.input,
                 facts[destination].target_readonly != 0:UInt8)
         };
-        if (scalar_kind(facts[destination].kind))
+        if (scalar_kind(facts[destination].kind) || facts[destination].kind == product_kind())
             return check_local_rebind(nodes, names, facts, at, destination, assignment.input, used, revision);
         return check_text_installation(nodes, facts, at, destination, assignment.input)
     };
@@ -10389,7 +10426,7 @@ proc finish_inferred_return_patterns(source:const SourceBytes in S, nodes:const 
     val last <- no_node();
     for (unused in 0:UInt64 .. used) {
         if (test == no_node()) return finish_returning_actions(nodes, names, links, facts, report, first, used, revision);
-        diagnostic <- apply_returning_value(nodes, names, selected, facts, test, used, revision);
+        diagnostic <- apply_return_pattern(nodes, names, selected, facts, test, used, revision);
         if (diagnostic != 0:UInt8) return operand_problem(report, test, diagnostic);
         if (names[test].runtime_state == ReadsObservedValue) {
             conditional <- names[test].guard_site;

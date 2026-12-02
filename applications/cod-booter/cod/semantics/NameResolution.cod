@@ -24,7 +24,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
 };
 using "./../syntax/ParserStorage.cod" NodeLink { NoLink, LinkTo };
 using "./../syntax/ParserStorage.cod" {
-    ReturningSites, inspect_returning, ReturningMode { InferredReturnMode, ValueReturnMode }
+    ReturningSites, inspect_returning, ReturningMode { InferredReturnMode, ValueReturnMode, ReferenceReturnMode }
 };
 using "./../syntax/ParserStorage.cod" SequenceSyntax {
     OtherSequenceSyntax, InvalidSequence, ModuleSequence, BlockSequence, ArgumentSequence, HereReceiverSequence, FormalSequence, ClauseSequence, EnumSequence, SumSequence,
@@ -320,6 +320,7 @@ export func opaque_brand_type() -> UInt8 { return 50:UInt8 }
 export func builtin_bottom() -> UInt8 { return 51:UInt8 }
 export func return_pattern_binding() -> UInt8 { return 52:UInt8 }
 export func inferred_return_guard() -> UInt8 { return 53:UInt8 }
+export func return_owner_pattern() -> UInt8 { return 54:UInt8 }
 export func brand_type(kind:UInt8) -> bool {
     return kind == numeric_brand_type() || kind == opaque_brand_type()
 }
@@ -694,7 +695,8 @@ func resolve_value(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     val declaration <- bindings[found].declaration;
     if (kind == local_binding() && bindings[declaration].guard_site != no_node()) {
         val test <- bindings[declaration].guard_site;
-        if (bindings[test].kind == return_pattern_binding() && bindings[test].declaration == declaration) {
+        if (bindings[test].kind == return_pattern_binding() && bindings[test].declaration == declaration &&
+            is_scope_block(nodes, bindings[test].scope)) {
             (bindings[test].runtime_state <- ReadsObservedValue:LocalRuntimeState):void
         }
     };
@@ -2421,12 +2423,21 @@ func resolve_returning_pattern(source:const SourceBytes in S, nodes:const ExprNo
         reject_name(state, at, invalid_module_tree());
         return
     };
-    if (state.here_group || pattern.owner_name != no_node() ||
-        (pattern.mode != InferredReturnMode && pattern.mode != ValueReturnMode)) {
+    val scope <- state.scope_node;
+    val borrowed <- pattern.mode == ReferenceReturnMode || pattern.owner_name != no_node();
+    if (state.here_group || (borrowed && is_scope_block(nodes, scope)) ||
+        (pattern.mode != InferredReturnMode && pattern.mode != ValueReturnMode && pattern.mode != ReferenceReturnMode)) {
         reject_name(state, at, unsupported_returning_condition());
         return
     };
-    val scope <- state.scope_node;
+    if (pattern.owner_name != no_node()) {
+        if (pattern.mode == ValueReturnMode) {
+            reject_name(state, at, unsupported_returning_condition());
+            return
+        };
+        resolve_owner(source, nodes, bindings, work, state, pattern.owner_name, state.used, false);
+        if (state.diagnostic != 0:UInt8) return
+    };
     if (pattern.binding != no_node()) {
         ref destination = make BindingSites {
             name <- no_node(); annotation <- no_node(); target_type <- no_node();
@@ -2436,21 +2447,27 @@ func resolve_returning_pattern(source:const SourceBytes in S, nodes:const ExprNo
             reject_name(state, at, invalid_module_tree());
             return
         };
-        if (destination.owner_name != no_node()) {
+        if (destination.owner_name != no_node() &&
+            (pattern.mode == ValueReturnMode || is_scope_block(nodes, scope))) {
             reject_name(state, at, unsupported_returning_condition());
             return
         };
         resolve_annotation(source, nodes, bindings, work, state, pattern.binding);
         if (state.diagnostic != 0:UInt8) return;
         remember(bindings, at, pattern.binding, return_pattern_binding());
+        bindings[pattern.binding].guard_site <- at;
         if (is_scope_block(nodes, scope)) {
-            bindings[pattern.binding].guard_site <- at;
             val previous <- state.returning_tail;
             if (previous == no_node()) { (bindings[scope].declaration <- at):void }
             else { (bindings[previous].guarded_local_link <- at):void };
             (state.returning_tail <- at):void
         };
         bindings[scope].runtime_state <- ObservesReturnValue:LocalRuntimeState;
+        return
+    };
+    if (pattern.owner_name != no_node()) {
+        remember(bindings, at, no_node(), return_owner_pattern());
+        (bindings[scope].runtime_state <- ObservesReturnValue:LocalRuntimeState):void;
         return
     };
     if (bindings[scope].runtime_state != ObservesReturnValue:LocalRuntimeState) {
