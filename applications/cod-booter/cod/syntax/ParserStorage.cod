@@ -1659,6 +1659,8 @@ export func inspect_signature(nodes:const ExprNodes in N, revision:UInt64, used:
                     if (!optional_syntax_link(nodes, revision, at, previous, sites.previous) ||
                         !published_syntax_id(nodes, revision, at, name) ||
                         !published_syntax_id(nodes, revision, at, schema)) return InvalidSignature:SignatureSyntax;
+                    if (sites.previous == no_node() || type_list_count(nodes, sites.previous) != 0:UInt64)
+                        return OtherSignatureSyntax:SignatureSyntax;
                     sites.annotation <- name.index;
                     sites.readonly <- readonly;
                     StructuralOwnerSignatureClause:SignatureSyntax
