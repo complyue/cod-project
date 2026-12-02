@@ -184,7 +184,7 @@ using "./CaseSchemas.cod" {
         RegionReferenceInitializer, RegionalArrayInitializer,
         ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
         StoredProductReference, StoredProductAlias, StoredExtentField, ProductMemberFormal,
-        PlacedProductMember, ProductMemberInitializer, ProductMemberField, ProductMemberRecordField }
+        PlacedProductMember, ProductMemberInitializer, ProductMemberField, ProductMemberRecordField, ProductRootReceiver }
 }
 using "./ExceptionPayload.cod" {
     CaughtFieldUses, CaughtFieldUse { CaughtField }, unknown_exception_field
@@ -11896,6 +11896,13 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 mark_allocation_before_initializers(facts, at);
                 return check_placed_product_member(nodes, facts, links, cases, at, member, owner_site, fields,
                     first, last, used)
+            };
+            ProductRootReceiver { val formal <-, } -> {
+                if (formal >= at || facts[formal].kind != generic_member_loan() ||
+                    facts[formal].reception != borrowed_ref() || facts[formal].target_presence != present_target())
+                    return unproved_owner();
+                copy_fact(facts, at, formal);
+                return 0:UInt8
             };
             ProductMemberField { val receiver <-, val member <-, val owner_site <-, val kind <-, val array_member <-,
                 val readonly <-, val formal_owner <-, } -> {

@@ -34,7 +34,8 @@ using "./../semantics/CaseSchemas.cod" {
         BitsValueResult, BitsReturnSnapshot, ValueCaseSubject,
         DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField, RegionFactory, RegionFactoryCallee,
         RegionReferenceInitializer, RegionalArrayInitializer,
-        ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer, StoredArrayField, StoredProductReference, StoredProductAlias, StoredExtentField, PlacedProductMember, ProductMemberInitializer, ProductMemberField, ProductMemberRecordField, ProductMemberFormal, ProductMemberLocal
+        ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer, StoredArrayField, StoredProductReference, StoredProductAlias, StoredExtentField, PlacedProductMember, ProductMemberInitializer, ProductMemberField, ProductMemberRecordField, ProductMemberFormal, ProductMemberLocal,
+        ProductRootInput, ProductRootReceiver
     }
 };
 
@@ -57,6 +58,7 @@ export data ObjectAggregateOperation =
     AcquireRegion { capacity:UInt64, words:UInt64, first:UInt64, } |
     BindRegion { input:UInt64, } |
     ConstructReferenceRecord { owner_site:UInt64, words:UInt64, first:UInt64, root:UInt64, } |
+    ReadProductRootReceiver { formal:UInt64, } |
     ProjectStoredReference { receiver:UInt64, owner_site:UInt64, offset:UInt64, extent:UInt64, nullable:bool, } |
     InitializeStoredReference { operand:UInt64, offset:UInt64, next:UInt64, nullable:bool, } |
     ProjectRegionRoot { owner_site:UInt64, offset:UInt64, words:UInt64, stored_extent:UInt64, } |
@@ -870,6 +872,10 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             ProductMemberFormal -> {};
             ProductMemberLocal -> {};
             ProductMemberInitializer -> {};
+            ProductRootInput -> {};
+            ProductRootReceiver { val formal <-, } -> {
+                (plans[at] <- make ReadProductRootReceiver { formal <- formal }):void
+            };
             PlacedProductMember { val owner_site <-, val words <-, val first <- first_initializer, val last <- last_initializer, val root <-, } -> {
                 problem <- prepare_placed_product_fields(cases, links, plans, at, owner_site, words, first, last, root);
                 if (problem != no_node()) return problem

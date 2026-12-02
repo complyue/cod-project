@@ -15,7 +15,7 @@ using "./AggregateObjectPlan.cod" {
         NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, BindRegion, ProjectRegionRoot,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
-        ConstructReferenceRecord, ProjectStoredReference, InitializeStoredReference, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
+        ConstructReferenceRecord, ReadProductRootReceiver, ProjectStoredReference, InitializeStoredReference, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
         ProjectBitsField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField
     }
 };
@@ -4879,6 +4879,10 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             ConstructReferenceRecord { val owner_site <-, val words <-, val first <-, val root <-, } -> {
                 lower_reference_record(nodes, names, links, interfaces, facts, sites, code, plan, state,
                     at, owner_site, words, first, root);
+                return
+            };
+            ReadProductRootReceiver { val formal <-, } -> {
+                emit(code, plan, copy_word(), slot(at), slot(formal));
                 return
             };
             ProjectStoredExtent { val receiver <-, val owner_site <-, val offset <-, } -> {

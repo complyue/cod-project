@@ -3196,6 +3196,9 @@ export func owner_constraint_syntax(nodes:const ExprNodes in N, at:UInt64) -> Ow
                 (OwnerConstraint { val readonly <- readonly, }) -> {
                     if (readonly) { ReadonlyOwnerConstraint:OwnerConstraintSyntax } else { WritableOwnerConstraint:OwnerConstraintSyntax }
                 };
+                StructuralOwnerConstraint { val readonly <-, } -> {
+                    if (readonly) { ReadonlyOwnerConstraint:OwnerConstraintSyntax } else { WritableOwnerConstraint:OwnerConstraintSyntax }
+                };
                 (_) -> { NotOwnerConstraint:OwnerConstraintSyntax };
             }
         };
