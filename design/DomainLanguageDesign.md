@@ -1,12 +1,14 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 252
+Discussion revision: 253
 
 Recorded: 2026-12-02
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+R253 applies the existing [field accessor syntax](#receivers-in-field-accessors-and-member-methods) to library-defined array properties alongside [builtin array size](CollectionsAndBuiltinContainers.md#builtin-array-size), P-819. The field/member distinction and receiver access rules continue. [User decision](../CHANGELOG.md#h-array-size-operator-default-20261202)
 
 R252 defines [element-mode coverage in a shared method](#element-mode-coverage-in-a-shared-method) under [D-07-CONTAINER-HEADS](DesignAuthorityRegistry.md#d-07-container-heads), P-817. The r251 member identities, family specializations, owner rules and ordinary overload selection are **continued**. [UX decision and engineering basis](../CHANGELOG.md#h-family-method-mode-coverage-20261202)
 
@@ -842,6 +844,8 @@ In a single-brace arm, `break v;` can finish the case from any ordinary nested s
 #### Receivers in field accessors and member methods
 
 A field accessor is declared with `func T.@name()` and read as `x.name`. A member method is declared with `func T.name(...)` and called as `x.name(...)`. Both receive the initialized target selected by `x` as their implicit first argument, `self`. Write `const` immediately before the receiver type for readonly access. Omitting it requires writable access in either form. The declaration marker `@` identifies an accessor in this position. Reading the member uses its receiver without looking up a dynamic symbol.
+
+A library can expose virtual fields such as `.size` and `.shape` on its own array types through these accessors. Each library, including the independent `julia.cod` project, chooses its names, result types and dimension conventions. The one-dimensional builtin array has the language-defined [readonly size member](CollectionsAndBuiltinContainers.md#builtin-array-size).
 
 | Declaration head | Use | Implicit callee-local binding |
 | --- | --- | --- |

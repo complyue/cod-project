@@ -1,8 +1,10 @@
 # CoD symbols, dynamic scope and callable kinds
 
-Design revision: 301 · Recorded: 2026-12-02 · Phase: language/application co-design.
+Design revision: 302 · Recorded: 2026-12-02 · Phase: language/application co-design.
 
 ## Design authority
+
+At r302 [D-10-OPERATOR-DEFAULT](DesignAuthorityRegistry.md#d-10-operator-default) binds an operator delegation to its preceding family view. P-262/P-263 continue for checked delegation and operand safeguards. P-818 supersedes the unconditional builtin bypass. [User decision](../CHANGELOG.md#h-array-size-operator-default-20261202)
 
 At r301 [D-10-TYPED-EXPR](DesignAuthorityRegistry.md#d-10-typed-expr) admits an explicit [readiness assertion on a raw place](ConstructionAndAcquisition.md#raw-places-and-explicit-readiness-assertions), P-816. The ordinary nonnumeric membership and scalar conversion contracts are **continued**. [User decision](../CHANGELOG.md#h-raw-readiness-assertion-20261202)
 
@@ -1766,7 +1768,7 @@ A generic variable needed only by defaulted parameters may remain unresolved dur
 
 #### Fixed-method conflicts from trailing defaults
 
-A fixed method with trailing defaulted parameters offers its shorter positional signatures in the same method family. Compare each declared positional signature and each shorter signature offered by omitting trailing defaults. If two distinct fixed methods offer an identical signature, reject the family when the definitions first appear together. This applies in either declaration order and when composing contributions to the same family. Report the common signature and both definition sites, even in a module with no calls.
+A fixed method with trailing defaulted parameters offers its shorter positional signatures in the same method family. Compare each declared positional signature and each shorter signature offered by omitting trailing defaults. After applying any [explicit cross-module operator takeover](ModuleWorlds.md#taking-over-an-imported-operator-signature), if two distinct fixed methods still offer an identical signature, reject the family when the definitions first appear together. This applies in either declaration order and when composing contributions to the same family. Report the common signature and both definition sites, even in a module with no calls.
 
 ```cod
 func pick(x:Int64) -> Int64 { 1 }
@@ -2283,12 +2285,12 @@ In `deliver`, `own` introduces a qualifier and `owned` names the parameter. In t
 | Reduce a range or compatible producer | Call the visible `fold` with a first `here` step. [Range and empty-input examples](CollectionsAndBuiltinContainers.md#fold-and-array-access) |
 | Declare a binding or a concrete type | `val`, `ref`, `ptr` or `data` as appropriate. A declared place uses `var name -> place`. Releasing `let` and `regional` as names adds no declaration forms. |
 | Place an object or a named array in an owner | `make T(args) in owner`. [Construction](ConstructionAndAcquisition.md#source-migration) |
-| Query element count, occupied bytes or capacity | Ordinary `len(array)`, `used_bytes(region)` and `capacity_bytes(region)` library overloads. Only an explicit checked intrinsic call can bypass public dispatch to an available native query. |
+| Query element count, occupied bytes or capacity | Ordinary `len(array)`, `used_bytes(region)` and `capacity_bytes(region)` library overloads. A builtin array also exposes its independent element count through its readonly member `array.size`. |
 | Write a bits target or element | `slot <- value` or `array[i] <- value`. The latter selects the indexed transfer family. |
 | Borrow an addressable array element | `ref cell = array[i]`, subject to the array's actual owner, access and index checks. An indexed read obeys its declared result. |
 | Write a field | `record.field <- value` transfers payload. `record.field = target` rebinds a ref/ptr edge under its owner and access constraints. In each spelling the field token is a label. |
 
-Migrate user-defined parenthesized named overloads and their imports together as ordinary callable families, preserving method bodies, results and module selection. For example, a contributing `func (store)(...)` becomes `func store(...)` and the selecting module uses `using "library.cod" store;`. A domain function called `store` can return its own business result. Replacing such a call with `<-` would change its dispatch and possibly its result. The three storage helpers have no dedicated source intrinsic or implicit fallback. The checked builtin operator delegation used by operator authors, such as `intrinsic ([]<-)(xs, v, i)`, retains its operation contract. The bracket write selects its destination once before evaluating the source and preserves it across RHS effects. An explicitly written operator call prepares its actuals in written order. Check the result contract wherever a former helper’s result is consumed. For example, `store(xs, i, v)` used as a builtin array write becomes `xs[i] <- v`. When a method needs the builtin specifically, it can choose `intrinsic ([]<-)(xs, v, i)`.
+Migrate user-defined parenthesized named overloads and their imports together as ordinary callable families, preserving method bodies, results and module selection. For example, a contributing `func (store)(...)` becomes `func store(...)` and the selecting module uses `using "library.cod" store;`. A domain function called `store` can return its own business result. Replacing such a call with `<-` would change its dispatch and possibly its result. The three storage helpers have no dedicated source intrinsic or implicit fallback. Operator authors can delegate to the [preceding family view](#delegating-to-the-preceding-operator-family). The bracket write selects its destination once before evaluating the source and preserves it across RHS effects. An explicitly written operator call prepares its actuals in written order. Check the result contract wherever a former helper’s result is consumed. For example, `store(xs, i, v)` used as a builtin array write becomes `xs[i] <- v`. Inside an indexed transfer overload, `default ([]<-)(xs, v, i)` selects the applicable preceding method for those arguments.
 
 `touch @symbol` explicitly declares a dependency for the runtime binding even when the procedure never reads the referent. The dependency participates in the definition-activation snapshot even if the compiler emits no instruction for the touch itself. [Explicit capture dependencies with touch](#explicit-capture-dependencies-with-touch)
 
@@ -2356,14 +2358,42 @@ Augmented transfer has ordinary transfer precedence and consumes the complete ex
 
 `const ptr` fixes each declaration-group binding while preserving the referent's independent access permissions. The `<=>` reference-swap and `<->` bits-swap operations yield void, evaluate both destinations left-to-right once, and admit function/procedure overloads with explicit external owners. Reference-swap methods receive both actual caller bindings. [D-14](RegionalOwnership.md#reference-and-bits-swap-operators) defines their checks and interaction with fixed bindings and loop invariants.
 
-`intrinsic (operation)(arguments...)` explicitly chooses the checked builtin implementation and bypasses user overload selection. It supports delegation from a same-signature overload without changing ordinary lookup or the function/procedure boundary. `intrinsic` is reserved as an expression keyword; parenthesized names use the existing operation grammar, not a symbol identity. Missing builtin implementations reject. Ownership, access, lifetime, argument sequencing and the destination-return safeguard remain in force; [D-14](RegionalOwnership.md#explicit-checked-builtin-invocation) defines the bounded contract. Mixin preserves this explicit selection in the copied body.
+<a id="delegating-to-the-preceding-operator-family"></a>
+**Delegating to the preceding operator family.** Inside an operator overload, `default (+)(a, b)` selects from the view of that operator immediately before the current definition extends it. Match the actual arguments written in the delegation by ordinary overload resolution. The first extension can reach a checked builtin when it applies. Each subsequent extension can reach an upstream user method. No applicable method or an ambiguous best match is a compile-time error at the delegation. The operator and its arguments retain their ordinary type, access, owner, evaluation and callable-kind rules.
+
+For example, a rewards scheme accepts two account balances between 0 and 100 and caps their sum at 100. In the defining module the written operands of the delegation are `UInt64`:
+
+```cod
+export data Points { count:UInt64, }
+
+export func (+)(a:Points, b:Points) -> val Points {
+    val n <- default (+)(a.count, b.count)
+    return make Points { count <- if (n > 100) { 100 } else { n } }
+}
+```
+
+An application module can take over the same signature and handle a zero adjustment locally. The explicit operator import identifies the preceding view:
+
+```cod
+using "points.cod" Points
+import "points.cod" (+)
+
+func (+)(a:Points, b:Points) -> val Points {
+    if (b.count == 0) { return a }
+    return default (+)(a, b)
+}
+```
+
+Here the delegated arguments are `Points`. Adding 80 and 40 delivers 100 through the upstream cap. Adding zero returns the original balance directly. A further explicit extension can delegate to the application version. A source-preserving selection of the base operator continues to use the base version. [Extension identity and diagnostics](ModuleWorlds.md#taking-over-an-imported-operator-signature)
+
+`default` has this meaning in the operator-delegation expression. The old `intrinsic (op)(args)` syntax is retired. The spelling `intrinsic` is available as an ordinary identifier. Builtin operations keep their checked semantics when selected. Read a builtin array’s element count as [`xs.size`](CollectionsAndBuiltinContainers.md#builtin-array-size). [Delegation for storage operators](RegionalOwnership.md#delegating-from-a-storage-operator)
 
 Range `for ... else` executes its else block only when the body runs zero times. Bounds are evaluated once; exceptional exits do not enter else. Both blocks have separate local/dynamic scopes, and the index belongs only to the body. The expression yields void. [D-14](RegionalOwnership.md#loop-initialization-and-optional-empty-range-branch) defines the normal-path initialization join.
 
 H-153 reserves a set of keywords against ordinary-name declarations and uses parenthesized operation names to declare overloads. H-439/H-441 adds word operators is and is not with fixed owner-plus-locator identity and exact-negation semantics; it is not a payload-equality overload point. It uses equality precedence and reference selection rather than default value-parameter copying. Any explicit invocation through the operator surface must preserve the same behavior. H-440/H-441 uses is null and is not null for absence/non-null testing. H-442 also reserves not as the unary word spelling of ! under the existing keyword/field-selector rules. After is, the pair is not is parsed as the identity comparison; prefix not otherwise follows the unary rules below. Ordinary named operations use lexical and module lookup. Parenthesized operator names such as `(+)` retain H-131’s operator naming rules. The [prototype reference](https://github.com/complyue/cod-project/blob/b7fd6327984f537e2256ca14383bbeedd7e833bd/tests/cod/language/README.md) lists its reserved expression, intrinsic and built-in type names. H-150's usable contextual names and field selectors retain their grammar; parentheses do not turn arbitrary control forms into eager calls. The complete future grammar remains open.
 
 <a id="unary-logical-negation"></a>
-**Unary logical negation.** H-442 selects not and ! as two spellings of one semantic operation. Both use the same tight unary precedence, nesting, operand admission, conversions, once-only evaluation, result contract and failures. The builtin takes bool and returns independent val bool; neither spelling adds truthiness or treats a pointer as a nullness test. If operand evaluation dereferences a nullable bool, both retain its ordinary NPE obligation. Existing operator-method rules apply identically: (not) and (!) normalize to the same operation for definitions, explicit calls, aliases and intrinsic selection. Different spellings cannot define competing implementations of the same signature; ordinary duplicate-definition rules apply.
+**Unary logical negation.** H-442 selects not and ! as two spellings of one semantic operation. Both use the same tight unary precedence, nesting, operand admission, conversions, once-only evaluation, result contract and failures. The builtin takes bool and returns independent val bool; neither spelling adds truthiness or treats a pointer as a nullness test. If operand evaluation dereferences a nullable bool, both retain its ordinary NPE obligation. Existing operator-method rules apply identically: (not) and (!) normalize to the same operation for definitions, explicit calls, aliases and predecessor-family selection. Different spellings cannot define competing implementations of the same signature; ordinary duplicate-definition rules apply.
 
 ```text
 not flag;              # Same as !flag.
@@ -2374,7 +2404,7 @@ not flag && ready;     # Same grouping as (!flag) && ready.
 
 The call argument `not null p` uses the [owner-qualified reference arguments](RegionalOwnership.md#owner-qualified-reference-arguments) grammar. It produces the argument reference or raises checked NPE. Boolean negation continues to use its ordinary operand grammar.
 
-Unary not binds as tightly as !, so not a is b groups as (not a) is b; it does not mean not (a is b). The two-word a is not b remains a single identity comparison, equivalent to either parenthesized negation of a is b. Nullability refinement recognizes equivalent negated null tests without re-evaluating operands or retaining facts across invalidating writes. Acceptance covers both builtin spellings, nesting, shared method identity, explicit/intrinsic forms, mixed precedence, once-only side effects, null access and branch refinement.
+Unary not binds as tightly as !, so not a is b groups as (not a) is b; it does not mean not (a is b). The two-word a is not b remains a single identity comparison, equivalent to either parenthesized negation of a is b. Nullability refinement recognizes equivalent negated null tests without re-evaluating operands or retaining facts across invalidating writes. Acceptance covers both builtin spellings, nesting, shared method identity, explicit and delegated calls, mixed precedence, once-only side effects, null access and branch refinement.
 
 <a id="short-circuit-conjunction-and-disjunction"></a>
 **Short-circuit conjunction and disjunction.** In infix position, `and` spells `&&` and `or` spells `||`. Each accepts Boolean operands and produces independent `val bool` on normal completion. Evaluate the left operand once. Conjunction evaluates the right operand once when the left is true. Disjunction evaluates it once when the left is false. On a skipped path the right operand performs no read, call or cleanup registration. Either spelling uses the same static checks, branch refinements, failure propagation and cleanup.

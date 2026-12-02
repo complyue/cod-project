@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 36 · 2026-12-02 · Source design draft
+Design revision 37 · 2026-12-02 · Source design draft
 
 ## Design authority
+
+R37 specifies the [readonly builtin array size](#builtin-array-size), P-819. One-dimensional indexing, ordinary `len` dispatch and library control over dimensions continue. [User decision](../CHANGELOG.md#h-array-size-operator-default-20261202)
 
 R36 records the [full first-edition deliverable and review order](#first-edition-scope). P-814 continues. The project user will settle the type family questions before the collection interfaces and bundled providers are developed further. [User direction](../CHANGELOG.md#h-collection-v1-scope-20261202)
 
@@ -202,6 +204,19 @@ For example, let a key compare ASCII case-insensitively and preserve its input s
 
 CoD’s only builtin array is one-dimensional. A named regional array declares one index domain and one element type. Libraries and applications define higher-dimensional arrays, including each axis’s origin (zero, one or a custom origin), how coordinates select elements, and whether slicing copies elements or borrows a view. The bundled native interop vocabulary is explicitly selected as `CArray`. The `julia.cod` library can export `Array`. [Library-defined arrays and the native C boundary](JuliaPackagePortability.md#library-defined-arrays-and-the-native-c-boundary) · [Stepped subscripts](JuliaPackagePortability.md#stepped-subscripts)
 
+<a id="builtin-array-size"></a>
+**Builtin array size.** For a live array view, `xs.size` reads a virtual member and produces an independent `UInt64` element count. It is available on readonly and writable arrays and requires no import. The count is independent of the array’s index type, byte extent and any occupied prefix tracked by a user of that array. Even for a writable array, `xs.size <- 3` rejects.
+
+```cod
+array Samples[UInt64]:UInt32
+
+export func len(xs:const Samples in O) -> UInt64 where {const owner O} {
+    return xs.size
+}
+```
+
+A telemetry batch may have sixteen sample slots and three occupied readings. In that state `batch.samples.size` is 16 and a visible `len(batch)` method can return 3. An empty array’s size is zero. Algorithms using `len(xs)` follow ordinary method lookup. Library-defined arrays can use [computed field accessors](DomainLanguageDesign.md#receivers-in-field-accessors-and-member-methods) for dimensions.
+
 | Form | Element and owner model | Design and source status |
 | --- | --- | --- |
 | Named regional array, e.g. `array Rates[u32(Neuron)]:f32;` | The declaration fixes the index domain and element type. An allocated array has a runtime length and an actual region owner. A view of an addressable element depends on that owner. | The seed fixture exercises the scalar array, length, indexed bits and a borrowed element using its current source spellings. A runtime length alone says nothing about support for insert, removal or growth. [Parser](../cod/lang_syntax.hh) · [Regional array fixture](https://github.com/complyue/cod-project/blob/b7fd6327984f537e2256ca14383bbeedd7e833bd/tests/cod/language/region-arrays.cod) |
@@ -228,7 +243,7 @@ val empty <- fold(4u64, 4u64, 10u64) (acc, i) => { acc + i };
 
 The results are 16 and 10. The written bounds and seed are evaluated once in that order. An empty input performs no step and still type-checks the supplied body. The step result must satisfy the accumulator contract, including applicable lossless conversions and owner/access evidence for a borrowed accumulator. An overload accepting a compatible producer visits in that producer’s order and honors its feedback contract. A single-brace step can `continue value` to deliver the next accumulator, `break value` to complete the fold call or `return value` from its lexical supplier. A double-brace callback has its own return target. All exits retain the applicable cleanup obligations.
 
-For a writable `array Counts[u32]:u64` in a live owner, the builtin selection in `ref cell = counts[i]` borrows that element. After `counts[i] <- 9u64`, `cell` reads 9. In contrast, `val saved <- counts[i]` retains the bits read at reception. A readonly array supplies at most a readonly view. Preserve bounds checks, nominal index domains and once-only evaluation. An indexed read with a by-value result grants no borrow of the element’s storage. A packed collection can provide indexed value transfer without exposing a borrow of its internal storage. A library needing a specifically named borrow can publish an ordinary function returning `ref T in O`. The standard array element count comes from the visible `len` family.
+For a writable `array Counts[u32]:u64` in a live owner, the builtin selection in `ref cell = counts[i]` borrows that element. After `counts[i] <- 9u64`, `cell` reads 9. In contrast, `val saved <- counts[i]` retains the bits read at reception. A readonly array supplies at most a readonly view. Preserve bounds checks, nominal index domains and once-only evaluation. An indexed read with a by-value result grants no borrow of the element’s storage. A packed collection can provide indexed value transfer without exposing a borrow of its internal storage. A library needing a specifically named borrow can publish an ordinary function returning `ref T in O`. A visible `len` method for the array can return `counts.size`.
 
 ## Multidimensional subscript overloads
 
