@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-02 — Supply fixed scalar startup symbols and retain nullable record views
+
+<a id="k-booter-fixed-startup-scalar-symbol-20261202"></a>
+**K-BOOTER-FIXED-STARTUP-SCALAR-SYMBOL-20261202.** The booter checks fixed startup supply of a local UInt64 value symbol and uses its canonical private TLS cell. Linked controls distinguish an installed zero, a missing value, normal and recovered startup, the prior value observed during retained cleanup, and a failed replacement. An ordinary formal using a protected symbol spelling reports that spelling and the canonical symbol. The documented imported-proc source admission remains tracked separately. Both verified booter generations reproduce the full object and C providers within the existing Dense512 budgets. [Symbol scope](design/SymbolicDynamicScope.md) · [Source](https://github.com/complyue/cod-project/commit/6d2f37f8b3cd2dabf1a997481389e7202b5170b9)
+
+<a id="k-booter-nullable-regional-record-fields-20261202"></a>
+**K-BOOTER-NULLABLE-REGIONAL-RECORD-FIELDS-20261202.** A regional closed product can initialize, rebind and clear a nullable stored record reference. A typed reference arm selects a present target under its actual owner and access. Clearing the original field afterward leaves the earlier selected view intact. Linked `SavedExtent` and scalar-layout controls preserve neighboring storage, use the checked signed field displacements and release the owner once. [Regional ownership](design/RegionalOwnership.md#construction-and-conversion-review) · [Source](https://github.com/complyue/cod-project/commit/2e9f939ea32b5ad8d619ee54095a4c39c7d6a4a7)
+
+<a id="k-seed-slot-relative-nullable-fields-20261202"></a>
+**K-SEED-SLOT-RELATIVE-NULLABLE-FIELDS-20261202.** The seed emits ordinary nullable regional fields as slot-relative displacements with zero for absence. A first-field self-link reads as absent, two padded fields can retain one object at distinct displacements, and clearing one field leaves the other target live. The same source and native observer now agree with the checked booter at 41/58/30. Lexical pointer, required regional root and stored raw-offer comparators reproduce their IR, bitcode and providers. The complete composed booter emits identical LLVM IR and C providers with either seed. [Regional ownership](design/RegionalOwnership.md#construction-and-conversion-review) · [Source](https://github.com/complyue/cod-project/commit/d0d8225f827ee8320e511c1d2c2aeeba82788a7c)
+
 ## 2026-12-02 — Check required regional record references in closed products
 
 <a id="k-booter-closed-product-record-fields-20261202"></a>
