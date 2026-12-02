@@ -3014,16 +3014,16 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             value_bits <- 0:UInt64;
             case_excluded_at <- no_node(); case_exclusion_member <- no_node(); case_exclusion_previous <- no_node();
             case_exclusion_next <- no_node(); case_exit_link <- no_node(); case_exit_tail <- no_node();
-            owner <- no_node(); identity <- 0:UInt64; reservation <- no_node(); product_words <- 0:UInt64; bits_product <- false; value_product <- false; product_field <- no_node();
+            owner <- no_node(); identity <- 0:UInt64; reservation <- no_node(); product_words <- 0:UInt64; product_field <- no_node();
             word_offset <- 0:UInt64; last_initializer <- no_node(); writable_text_place <- 0:UInt8; call_definition <- no_node(); object_callee <- no_node();
-            addition_call <- 0:UInt8; addition_copies <- 0:UInt8; addition_fixed_context <- false;
+            addition_call <- 0:UInt8; addition_copies <- 0:UInt8;
             generic_operand <- NoGenericOperand;
             text_nul <- 0:UInt8; allocation_owner <- no_node(); here_owner <- no_node();
             owner_requirement <- NoOwnerRequirement; owner_chain <- no_node(); owner_use_next <- no_node();
             passes_owner <- 0:UInt8; text_assertion <- 0:UInt8; membership <- KnownNonmember;
             operation_checks <- 0:UInt64; text_intrinsic <- 0:UInt8;
-            omitted_result <- false; fixed_value_signature <- false; statement_operand <- false;
-            text_method <- no_node(); text_call <- false; scope_void_suffix <- false
+            omitted_result <- false; fixed_value_signature <- false;
+            text_method <- no_node()
         });
         ref owners = make CallOwners(parsed_tree.used, make OwnerEvidence {
             call_site <- no_node(); actual_owner <- no_node(); uses <- 0:UInt64;

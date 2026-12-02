@@ -23,7 +23,7 @@ using "./../semantics/NativeDeclarations.cod" {
         ImportedHereCall, ImportedHereArrayReceiver, PreparedObjectNativeHere },
 };
 using "./../semantics/OperandChecking.cod" {
-    OperandFacts, scalar_kind, independent_value, local_place, source_array_loan, source_handle_loan,
+    OperandFacts, has_bits_product, scalar_kind, independent_value, local_place, source_array_loan, source_handle_loan,
     product_kind, source_product_loan, borrowed_ref, immutable_text_kind
 };
 using "./../semantics/CompletionChecking.cod" CompletionSites;
@@ -166,7 +166,7 @@ func capturable_place(nodes:const ExprNodes in N, facts:const OperandFacts in F,
         val type <- facts[place].identity;
         return imported && binding == formal_binding() && facts[place].reception == borrowed_ref() &&
             facts[place].target_readonly != 0:UInt8 && facts[place].identity_module == 0:UInt64 &&
-            type < used && facts[type].bits_product
+            type < used && has_bits_product(facts, type)
     };
     return scalar_kind(facts[place].kind) &&
         (facts[place].reception == independent_value() || facts[place].reception == local_place() ||

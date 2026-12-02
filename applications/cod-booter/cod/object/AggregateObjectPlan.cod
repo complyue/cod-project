@@ -21,7 +21,7 @@ using "./../semantics/NativeDeclarations.cod" {
 };
 using "./../semantics/OperandChecking.cod" { array_bounds_checked, uses_c_record_storage };
 using "./../semantics/OperandChecking.cod" {
-    OperandFacts, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits,
+    OperandFacts, has_value_product, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits,
     prepared_product_argument, selected_addition_call, erased_extent, absent_target, source_array_loan,
 };
 using "./../semantics/CaseSchemas.cod" {
@@ -737,7 +737,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                     if (words == 0:UInt64 || words > 1152921504606846975:UInt64 || recipe == no_node()) return at;
                     (plans[at] <- make SnapshotProductArgument { words <- words; layout <- recipe }):void
                 };
-                if (facts[at].value_product) {
+                if (has_value_product(facts, at)) {
                     argument_type.defining_module <- facts[at].identity_module;
                     argument_type.identity <- facts[at].identity;
                     words <- object_extent(argument_type, layouts, interfaces, published);

@@ -122,7 +122,7 @@ using "./HereObjectPlan.cod" {
         HereWrappedLaunch, HereCaptureUse },
 };
 using "./../semantics/OperandChecking.cod" {
-    OperandFacts, scalar_kind, scalar_u8, scalar_u32, scalar_u64, void_result, never_result, product_kind,
+    OperandFacts, has_value_product, scalar_kind, scalar_u8, scalar_u32, scalar_u64, void_result, never_result, product_kind,
     immutable_text_kind, has_value_tail, independent_value, local_place,
     nullable_ptr, borrowed_ref, borrowed_reception, null_literal, source_handle_loan, source_builder_loan, owned_region_value,
     unreachable_case_item, misses_case_arm, tests_case_arm, case_guard_passes, case_guard_declines, case_guard_tests,
@@ -2961,7 +2961,7 @@ func lower_binding(nodes:const ExprNodes in N, names:const NameBindings in B, li
                    plan:NativePlan in P, state:LoweringState in R, at:UInt64, binding:const LocalBindingSites in I) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R, const owner I} {
     val initializer <- binding.initializer;
-    if (facts[at].value_product) {
+    if (has_value_product(facts, at)) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, initializer);
         if (!state.live) return;
         case state.aggregates[at] of {

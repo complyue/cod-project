@@ -285,8 +285,6 @@ export data OperandFact {
     identity:UInt64,
     reservation:UInt64,
     product_words:UInt64,
-    bits_product:bool,
-    value_product:bool,
     product_field:UInt64,
     word_offset:UInt64,
     last_initializer:UInt64,
@@ -295,7 +293,6 @@ export data OperandFact {
     object_callee:UInt64,
     addition_call:UInt8,
     addition_copies:UInt8,
-    addition_fixed_context:bool,
     generic_operand:GenericOperand,
     text_nul:UInt8,
     allocation_owner:UInt64,
@@ -310,19 +307,18 @@ export data OperandFact {
     text_intrinsic:UInt8,
     omitted_result:bool,
     fixed_value_signature:bool,
-    statement_operand:bool,
     text_method:UInt64,
-    text_call:bool,
-    scope_void_suffix:bool,
 }
 export array OperandFacts[UInt64]:OperandFact;
 
 # The conversion occupies the low two bits. Bits 2 and 3 independently
 # record an enum assertion and a predicate assertion. Bit 4 marks
 # allocation before construction initializer effects. Bit 5 records a
-# regional extent alignment observation. Bits 6 through 10 retain the
-# independent index, place-layout and loan facts. set_fact clears only
-# these five bits; copy_fact keeps its existing selective copies.
+# regional extent alignment observation. Bits 6 through 10 hold index,
+# place-layout and loan facts. Bit 11 requires a regional owner. Bits 12
+# through 17 hold independent product, context and statement facts.
+# set_fact clears bits 6 through 10 and the value-product flag.
+# copy_fact keeps its selective copies.
 export func integer_conversion(facts:const OperandFacts in F, at:UInt64)
     -> IntegerConversion where {const owner F} {
     val code <- facts[at].operation_checks % 4:UInt64;
@@ -394,6 +390,54 @@ export func array_slot_alias(facts:const OperandFacts in F, at:UInt64)
 func with_operand_flag(flags:UInt64, bit:UInt64, enabled:bool) -> UInt64 {
     val old <- (flags / bit) % 2:UInt64 * bit;
     return flags - old + (if (enabled) { bit } else { 0:UInt64 })
+}
+
+export func has_bits_product(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
+    return (facts[at].operation_checks / 4096:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+func set_bits_product(facts:OperandFacts in F, at:UInt64, enabled:bool) -> void where {owner F} {
+    (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 4096:UInt64, enabled)):void
+}
+
+export func has_value_product(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
+    return (facts[at].operation_checks / 8192:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+func set_value_product(facts:OperandFacts in F, at:UInt64, enabled:bool) -> void where {owner F} {
+    (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 8192:UInt64, enabled)):void
+}
+
+func has_addition_fixed_context(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
+    return (facts[at].operation_checks / 16384:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+func set_addition_fixed_context(facts:OperandFacts in F, at:UInt64, enabled:bool) -> void where {owner F} {
+    (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 16384:UInt64, enabled)):void
+}
+
+export func is_statement_operand(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
+    return (facts[at].operation_checks / 32768:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+func set_statement_operand(facts:OperandFacts in F, at:UInt64, enabled:bool) -> void where {owner F} {
+    (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 32768:UInt64, enabled)):void
+}
+
+export func has_scope_void_suffix(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
+    return (facts[at].operation_checks / 65536:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+func set_scope_void_suffix(facts:OperandFacts in F, at:UInt64, enabled:bool) -> void where {owner F} {
+    (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 65536:UInt64, enabled)):void
+}
+
+func is_text_call(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
+    return (facts[at].operation_checks / 131072:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+func set_text_call(facts:OperandFacts in F, at:UInt64, enabled:bool) -> void where {owner F} {
+    (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 131072:UInt64, enabled)):void
 }
 
 export func array_bounds_checked(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
@@ -728,7 +772,7 @@ func set_fact(facts:OperandFacts in F, at:UInt64, kind:UInt8, reception:UInt8,
     val checks <- facts[at].operation_checks;
     facts[at].operation_checks <- checks - checks / 64:UInt64 % 32:UInt64 * 64:UInt64;
     facts[at].array_place <- 0:UInt64;
-    facts[at].value_product <- false;
+    set_value_product(facts, at, false);
     facts[at].product_field <- no_node();
     facts[at].array_scalar <- 0:UInt8;
     facts[at].array_member <- no_node();
@@ -914,7 +958,7 @@ func prepare_product_layout(nodes:const ExprNodes in N, names:const NameBindings
     for (unused in 0:UInt64 .. used) {
         if (field == no_node()) {
             facts[record].product_words <- words;
-            facts[record].bits_product <- bits;
+            set_bits_product(facts, record, bits);
             return;
         };
         if (inspect_formal(nodes, revision, used, field, formal) != OrdinaryFormal ||
@@ -937,7 +981,7 @@ export func completed_lexical_bits_target(facts:const OperandFacts in F, at:UInt
     if (scalar_kind(facts[at].kind)) return true;
     val type <- facts[at].identity;
     return facts[at].kind == product_kind() && facts[at].identity_module == 0:UInt64 &&
-        type < facts.size && facts[type].bits_product && facts[type].product_words != 0:UInt64
+        type < facts.size && has_bits_product(facts, type) && facts[type].product_words != 0:UInt64
 }
 
 func owner_conflict(nodes:const ExprNodes in N, first:UInt64, second:UInt64) -> UInt8 where {const owner N} {
@@ -1017,7 +1061,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                 # The body accesses the callee-owned private copy as a live target.
                 set_fact(facts, formal, source_product_loan(), borrowed_ref(), definition, type.identity, 0:UInt8);
                 facts[formal].identity_module <- type.defining_module;
-                facts[formal].value_product <- true;
+                set_value_product(facts, formal, true);
                 facts[formal].target_readonly <- if (binding.readonly || fixed_value) { 1:UInt8 } else { 0:UInt8 };
                 return 0:UInt8
             };
@@ -1058,7 +1102,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                     owner_constraint_syntax(nodes, owner_site) !=
                         (if (readonly) { ReadonlyOwnerConstraint } else { WritableOwnerConstraint })) return unproved_owner();
                 if (c_storage || !readonly || type.defining_module != 0:UInt64 || type.identity >= used ||
-                    !facts[type.identity].bits_product || facts[type.identity].product_words == 0:UInt64) {
+                    !has_bits_product(facts, type.identity) || facts[type.identity].product_words == 0:UInt64) {
                     set_fact(facts, formal, source_product_loan(), borrowed_ref(), owner_site, type.identity, 0:UInt8);
                     facts[formal].identity_module <- type.defining_module;
                     set_c_record_storage(facts, formal, c_storage);
@@ -1073,7 +1117,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                 if (type.defining_module != 0:UInt64 || type.identity >= used) return invalid_operand_tree();
                 # Preserve the flat word layout when available. A nested
                 # product carries its completed schema as a source loan.
-                if (!facts[type.identity].bits_product || facts[type.identity].product_words == 0:UInt64) {
+                if (!has_bits_product(facts, type.identity) || facts[type.identity].product_words == 0:UInt64) {
                     set_fact(facts, formal, source_product_loan(), borrowed_ref(), owner_site, type.identity, 0:UInt8);
                     return 0:UInt8
                 }
@@ -1785,7 +1829,7 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
         set_fact(facts, at, source_product_loan(), borrowed_ref(), names[at].scope, product.identity, 0:UInt8);
         facts[at].identity_module <- product.defining_module;
         facts[at].target_readonly <- readonly;
-        facts[at].value_product <- true;
+        set_value_product(facts, at, true);
         return 0:UInt8
     };
     if (declared_kind == product_kind() || facts[initializer].kind == product_kind()) {
@@ -2957,7 +3001,7 @@ func check_transfer(nodes:const ExprNodes in N, facts:OperandFacts in F,
     diagnostic <- require_matching_value_bits(nodes, facts, supplied, destination);
     if (diagnostic != 0:UInt8) return diagnostic;
     if (array_payload_readiness(facts, destination) == (RawElementPlace:PayloadReadiness)) {
-        if (!facts[at].statement_operand && facts[at].discarded_result == 0:UInt8)
+        if (!is_statement_operand(facts, at) && facts[at].discarded_result == 0:UInt8)
             return unsupported_transfer_signature();
         only_void(facts, at);
         return 0:UInt8
@@ -2971,7 +3015,7 @@ func check_caught_transfer(nodes:const ExprNodes in N, facts:OperandFacts in F,
     where {const owner N, owner F} {
     if (facts[destination].target_readonly != 0:UInt8) return expected_writable_place();
     if (facts[destination].kind == scalar_u32()) return unsupported_narrow_execution();
-    if (!facts[at].statement_operand && facts[at].discarded_result == 0:UInt8)
+    if (!is_statement_operand(facts, at) && facts[at].discarded_result == 0:UInt8)
         return unsupported_transfer_signature();
     # Only this transfer receives the place. Other projections take scalar bits.
     facts[destination].reception <- borrowed_ref();
@@ -3116,7 +3160,7 @@ func receipt_loan_signature(nodes:const ExprNodes in N, links:const NameWork in 
             if (kind == product_kind()) {
                 product <- facts[parameter].identity;
                 if (reception != borrowed_ref() || facts[parameter].identity_module != 0:UInt64 ||
-                    product >= used || !facts[product].bits_product) return false;
+                    product >= used || !has_bits_product(facts, product)) return false;
                 if (procedure_call) {
                     if (facts[parameter].target_readonly != 0:UInt8) {
                         if (owner_constraint_syntax(nodes, facts[parameter].owner) != ReadonlyOwnerConstraint)
@@ -4491,7 +4535,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
         return unproved_text_receiver();
     if (!callable_formals(nodes, revision, used, definition, formal)) return invalid_operand_tree();
     val pending <- facts[definition].omitted_result;
-    if (pending && !facts[at].statement_operand) return unproved_result_contract();
+    if (pending && !is_statement_operand(facts, at)) return unproved_result_contract();
     val result_owner <- facts[definition].owner;
     val here_role <- no_node();
     val ordinary_here <- false;
@@ -4568,7 +4612,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
         } else { (here_operand <- false):void };
         if (!here_operand && (facts[definition].kind == never_result() || ordinary_here ||
             checks_slot_call || checks_scoped_call || pending ||
-            facts[at].text_call || (source_only && formatting))) {
+            is_text_call(facts, at) || (source_only && formatting))) {
             if (!ordinary_here) { (input <- ordinary_argument_value(nodes, used, revision, argument)):void };
             if (input >= argument || argument >= at || formal >= used) return invalid_operand_tree();
             (can_enter <- can_enter && facts[input].kind != never_result()):void
@@ -6872,7 +6916,7 @@ func interface_parameter(nodes:const ExprNodes in N, facts:const OperandFacts in
     if (mode == local_place())
         return scalar_kind(kind) && (syntax.mode == ValueFormal || syntax.mode == ExplicitValueFormal);
     if (facts[formal].writable_text_place != 0:UInt8) return false;
-    if (facts[formal].value_product)
+    if (has_value_product(facts, formal))
         return kind == source_product_loan() && (syntax.mode == ValueFormal || syntax.mode == ExplicitValueFormal);
     if (mode == borrowed_ref()) {
         if (kind == source_handle_loan()) return syntax.mode == HandleFormal;
@@ -6885,7 +6929,7 @@ func interface_parameter(nodes:const ExprNodes in N, facts:const OperandFacts in
             if (kind == product_kind()) {
                 val type <- facts[formal].identity;
                 return facts[formal].identity_module == 0:UInt64 && type < used &&
-                    facts[type].bits_product && facts[type].product_words != 0:UInt64
+                    has_bits_product(facts, type) && facts[type].product_words != 0:UInt64
             }
         }
     };
@@ -7245,7 +7289,7 @@ export func append_addition_interfaces(nodes:const ExprNodes in N, names:const N
                     interfaces[row].native_function <- if (base == no_node()) { no_node() } else { base + method };
                     interfaces[row].payload <- make AdditionMethod {
                         left <- parts.left; right <- parts.right;
-                        fixed_context <- facts[method].addition_fixed_context; entry_admitted <- true
+                        fixed_context <- has_addition_fixed_context(facts, method); entry_admitted <- true
                     };
                     next <- next + 1:UInt64;
                     (method <- links[method].next_method):void
@@ -7483,7 +7527,7 @@ func publish_callable_parameter(nodes:const ExprNodes in N, links:const NameWork
     row.value_kind <- facts[formal].kind;
     row.native_reception <- facts[formal].reception;
     row.target_readonly <- facts[formal].target_readonly;
-    if (facts[formal].value_product) {
+    if (has_value_product(facts, formal)) {
         ref syntax = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal; };
         if (inspect_formal(nodes, revision, used, formal, syntax) == OrdinaryFormal) {
             (row.field_mode <- syntax.mode):void
@@ -7661,7 +7705,7 @@ func check_sequence_item(nodes:const ExprNodes in N, facts:OperandFacts in F, at
     val callee <- facts[expression].call_definition;
     # A declaration has no runtime result and an intermediate pointer
     # statement does not read the selected target.
-    if (declares_callable || (facts[expression].statement_operand &&
+    if (declares_callable || (is_statement_operand(facts, expression) &&
         (facts[expression].reception == nullable_ptr() || (callee != no_node() && facts[callee].omitted_result)))) {
         only_void(facts, at);
         return
@@ -8745,7 +8789,7 @@ func check_scope_tail(facts:OperandFacts in F, scope:UInt64, tail:UInt64) -> UIn
     if (kind == void_result() && scalar_kind(facts[scope].kind)) {
         # A here transfer can leave this scope before the syntactic tail.
         # The sealed operand type is available before that path is checked.
-        facts[scope].scope_void_suffix <- true;
+        set_scope_void_suffix(facts, scope, true);
         return 0:UInt8
     }
     val identity <- if (tail == no_node()) { 0:UInt64 } else { (facts[tail].identity) };
@@ -8956,7 +9000,7 @@ array AdditionChoices[UInt64]:AdditionChoice;
 
 func addition_formal(facts:const OperandFacts in F, formal:UInt64, output:OperatorOperand in O)
     -> bool where {const owner F, owner O} {
-    if (facts[formal].value_product) {
+    if (has_value_product(facts, formal)) {
         output.kind <- prepared_product_argument();
         output.module <- facts[formal].identity_module;
         output.identity <- facts[formal].identity;
@@ -9187,7 +9231,7 @@ func check_addition_use(nodes:const ExprNodes in N, names:const NameBindings in 
     val previous <- preceding_addition_syntax(nodes, callee, used);
     val owner_method <- enclosing_callable(nodes, names, names[at].scope);
     if (!previous && owner_method < used && links[owner_method].addition_method) {
-        (facts[owner_method].addition_fixed_context <- false):void
+        set_addition_fixed_context(facts, owner_method, false)
     };
     val definition <- names[callee].declaration;
     val family <- no_node();
@@ -11713,7 +11757,7 @@ func mark_receiving_dependency(nodes:const ExprNodes in N, names:const NameBindi
     where {const owner N, const owner B, const owner L, owner F} {
     val definition <- enclosing_callable(nodes, names, names[at].scope);
     if (definition < used && links[definition].addition_method) {
-        (facts[definition].addition_fixed_context <- false):void
+        set_addition_fixed_context(facts, definition, false)
     }
 }
 
@@ -12641,7 +12685,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             facts[receiver].kind == erased_extent())
             return check_extent_member(source, nodes, names, facts, at, used, field);
         if (facts[receiver].kind == source_product_loan() &&
-            ((names[receiver].kind == local_binding() && binding < receiver && facts[binding].value_product) ||
+            ((names[receiver].kind == local_binding() && binding < receiver && has_value_product(facts, binding)) ||
              facts[receiver].product_field != no_node()))
             return check_product_value_field(source, nodes, names, selected, links, facts, interfaces, published,
                 spellings, spelling_used, at, used, revision, false, field);
@@ -13135,7 +13179,7 @@ proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
                 (facts[at].kind <- blocked_return_result()):void
             } else {
                 if (at != context) { (facts[at].case_context <- context):void; };
-                if (at < demand.size) { (facts[at].text_call <- demand[at].text_call):void };
+                if (at < demand.size) { set_text_call(facts, at, demand[at].text_call) };
                 if (at == enclosing_case) {
                     if (!check_case(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, owners, fields, views,
                         products, arguments, cases, demand, generic, report, recovery, at, used, revision, context)) return false
@@ -13287,7 +13331,7 @@ func prepare_result_use(nodes:const ExprNodes in N, facts:OperandFacts in F, at:
     if (inspect_conditional(nodes, revision, used, at, branch)) {
         facts[branch.consequent].arm_result <- conditional_arm_result();
         facts[branch.alternative].arm_result <- conditional_arm_result();
-        if (facts[at].statement_operand && is_braced_statement_guard(nodes, branch, used, revision)) {
+        if (is_statement_operand(facts, at) && is_braced_statement_guard(nodes, branch, used, revision)) {
             # The guard can join without a payload. Only ordinary discard
             # reaches its arms, so nested value joins still check their types.
             discard_result(facts, at, statement_guard_discard());
@@ -13435,7 +13479,7 @@ func collect_result_path(nodes:const ExprNodes in N, names:const NameBindings in
             block_tail(nodes, revision, used, at, child)) {
             val child_kind <- facts[at].kind;
             if (child_kind == void_result() || scalar_kind(child_kind)) {
-                val tail_delivers <- path_normal(paths, child) && !facts[at].scope_void_suffix;
+                val tail_delivers <- path_normal(paths, child) && !has_scope_void_suffix(facts, at);
                 (paths[at].normal <- path_returns_result(paths, child) || tail_delivers):void
             }
         };
@@ -13566,7 +13610,7 @@ func record_omitted_void_need(nodes:const ExprNodes in N, names:const NameBindin
     val outer_return <- entry.item;
     val child <- operand;
     if (child >= used || !ordinary_result_scope(views, child) || !is_scope_block(nodes, child) ||
-        facts[child].kind != void_result() || facts[child].scope_void_suffix ||
+        facts[child].kind != void_result() || has_scope_void_suffix(facts, child) ||
         names[child].scope != definition || !block_tail(nodes, revision, used, child, tail) ||
         inspect_sequence_entry(nodes, revision, used, tail, entry) != BlockSequence ||
         completion_syntax(nodes, entry.item) != ReturnCompletion || names[entry.item].scope != child ||
@@ -13856,8 +13900,6 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].case_exit_link <- no_node();
         facts[at].case_exit_tail <- no_node();
         facts[at].product_words <- 0:UInt64;
-        facts[at].bits_product <- false;
-        facts[at].value_product <- false;
         facts[at].product_field <- no_node();
         facts[at].word_offset <- 0:UInt64;
         facts[at].last_initializer <- no_node();
@@ -13865,7 +13907,6 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].object_callee <- no_node();
         facts[at].addition_call <- 0:UInt8;
         facts[at].addition_copies <- 0:UInt8;
-        facts[at].addition_fixed_context <- links[at].addition_method;
         facts[at].allocation_owner <- no_node();
         facts[at].generic_operand <- (NoGenericOperand:GenericOperand);
         facts[at].here_owner <- no_node();
@@ -13876,12 +13917,10 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].text_assertion <- 0:UInt8;
         facts[at].membership <- (KnownNonmember:MembershipPlan);
         facts[at].operation_checks <- 0:UInt64;
+        set_addition_fixed_context(facts, at, links[at].addition_method);
         facts[at].text_intrinsic <- 0:UInt8;
         facts[at].omitted_result <- false;
-        facts[at].statement_operand <- false;
-        facts[at].scope_void_suffix <- false;
         facts[at].text_method <- no_node();
-        facts[at].text_call <- false;
         owners[at].call_site <- no_node();
         owners[at].actual_owner <- no_node();
         owners[at].uses <- no_node();
@@ -13986,7 +14025,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         at <- tree.used - 1:UInt64 - offset;
         if (links[at].next < tree.used &&
             inspect_sequence_entry(nodes, tree.revision, tree.used, at, entry) == BlockSequence) {
-            facts[entry.item].statement_operand <- true;
+            set_statement_operand(facts, entry.item, true);
             if (cases.size != 0:UInt64) {
                 discard_aggregate_statement(nodes, cases, facts, entry.item, tree.used, tree.revision)
             }

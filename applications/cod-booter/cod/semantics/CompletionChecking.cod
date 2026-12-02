@@ -92,7 +92,7 @@ using "./NameResolution.cod" {
 using "./OperandChecking.cod" { integer_conversion, enum_assertion_check, predicate_assertion_check, allocation_before_initializers, IntegerConversion { NoIntegerCheck, InexactInteger } };
 using "./OperandChecking.cod" GenericOperand { NoGenericOperand };
 using "./OperandChecking.cod" {
-    OperandFacts, ScopedTextOutcomes, source_handle_loan, nullable_ptr, borrowed_ref, never_result, void_result, scalar_u64, scalar_u8, declared_scalar, has_value_tail, allocated_source_array,
+    OperandFacts, has_scope_void_suffix, ScopedTextOutcomes, source_handle_loan, nullable_ptr, borrowed_ref, never_result, void_result, scalar_u64, scalar_u8, declared_scalar, has_value_tail, allocated_source_array,
     unreachable_case_item, misses_case_arm, has_terminal_defer_before, present_target, absent_target, selected_target_presence,
     owned_region_value, owning_exception, scalar_kind, independent_value, function_value_result, ordinary_argument_value, prepared_product_argument,
     OmittedVoidNeeds,
@@ -3328,7 +3328,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
                     state.root_prefix_oldest == no_node() && sites[tree.root].last_defer != no_node()) {
                     (state.root_prefix_oldest <- sites[tree.root].last_defer):void
                 };
-                if (report.diagnostic == 0:UInt8 && facts[at].scope_void_suffix &&
+                if (report.diagnostic == 0:UInt8 && has_scope_void_suffix(facts, at) &&
                     state.first_scope_suffix == no_node()) {
                     (state.first_scope_suffix <- at):void
                 };
@@ -3424,7 +3424,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
     # complete event rows before resolving any attachment-dependent suffix.
     if (state.first_scope_suffix != no_node()) {
         for (at in state.first_scope_suffix .. tree.used) {
-            if (facts[at].scope_void_suffix && recovery_body_available(recovery, at)) {
+            if (has_scope_void_suffix(facts, at) && recovery_body_available(recovery, at)) {
                 if (recovering && state.remaining == 0:UInt64) {
                     state.outstanding <- true;
                     return true
