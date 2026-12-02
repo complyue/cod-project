@@ -141,6 +141,12 @@ The declaration and provider checks can validate these facts using source inputs
 
 The linked Linux acceptance covers bundled ASCII and a sparse local enum with an alias. A lexical byte named `ESC` supplies the operand, a same-code value from another enum rejects, and a failed operand retains its original failure. The byte producer runs once in both the normal and invalid-code cases, and cleanup runs before the caller's catch. Positive signed-integer overflow aliases are rejected before narrowing. Negative expression spelling has its own reader boundary.
 
+### Type membership and adjacent sum field reads
+
+The booter checks and emits `isa` for represented concrete types and finite-bits sum alternatives. The selected operand is evaluated once. Membership on a nullable sum checks for a target before reading its tag. An ordinary fixed local function can receive and forward a readonly nullable sum loan with its actual owner.
+
+For an immediate scalar field return on the positive edge of an alternative test, name resolution records the common formal and the test site. Operand checking consumes that evidence together with the checked alternative, and object planning uses the field offset from the declared sum layout. A projection after an intervening operation that may replace the sum requires additional evidence beyond this profile. [Type membership and refinement](../../../design/SymbolicDynamicScope.md#type-membership-and-branch-refinement)
+
 ### Ordinary overloads on an enum and its backing type
 
 For an ordinary fixed family defined in the same revision, bind the complete visible family and finish its formal and result signatures. The object selector reads those signatures and the completed facts for the actual arguments. In the initial by-value profile, an exact match takes priority at its argument position over conversion of an enum to its own backing type. A method wins when it matches at least as well at every position and better at one or more positions than each other applicable method. Multiple incomparable best candidates give a located ambiguity. If an unsupported member or conversion could change selection, report the support limit at the source. [Ordinary call compatibility](../../../design/NamedQuantitiesAndNumericCompatibility.md#whole-type-lossless-compatibility)

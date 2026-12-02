@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-02 — Refine readonly nullable sum formals
+
+<a id="k-booter-nullable-sum-formals-20261202"></a>
+**K-BOOTER-NULLABLE-SUM-FORMALS-20261202.** [The booter](https://github.com/complyue/cod-project/commit/67ae86a51b65246b9c3ce781812fb75c31477325) accepts readonly nullable finite-bits sum formals for fixed local functions. It forwards the selected loan with its actual owner, including typed null, and admits an immediate scalar field return on the positive edge of an alternative test against the same formal. The projection uses the defining sum's checked field layout. Wider refinement across intervening operations remains outside this profile. [D-10 membership and refinement](design/SymbolicDynamicScope.md#type-membership-and-branch-refinement)
+
+All three commands and the linked executable exercise the actual imported `PackageResolution`. Direct and forwarded membership each return 3, 7, 9 and 0. The nullable case returns 0 and 7. Guarded reads return 0 and 21, and a second-field read returns 0, 29 and 0. Wrong nominal targets, nullable-to-required-ref calls, readonly writes and projections outside the proved edge preserve the previous object and both providers. The seed-built booter checks its own source, matches both C providers and emits a full self-object with SHA-256 `bea3bfa5cd29df8aa360ec1c3f624fec437f087a6ccf5a793f81c4540666effc`. The linked second generation repeats the full nullable suite.
+
 ## 2026-12-02 — Bind and emit booter type membership
 
 <a id="k-booter-type-membership-20261202"></a>
