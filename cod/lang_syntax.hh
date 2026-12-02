@@ -224,7 +224,8 @@ struct Type {
   enum Kind { integer, uint8, uint32, uint64, boolean, void_type, procedure, float32, float64,
               named, unit, quantity, product, region_schema, region, regional, array, reference, null_ref, abstract_type, arguments, parameter,
               exception, never, c_type_marker, native_handle, exception_holder, enumeration, string, c_string, builder_storage,
-              sum, product_template, product_application, sum_template, sum_application, numeric_brand, opaque_brand };
+              sum, product_template, product_application, sum_template, sum_application, numeric_brand, opaque_brand,
+              array_template, array_application };
   Kind kind;
   std::string name;
   size_t identity = 0;
@@ -273,12 +274,14 @@ struct Type {
   }
 };
 inline bool nominal_application(const Type &type) {
-  return type.kind == Type::product_application || type.kind == Type::sum_application;
+  return type.kind == Type::product_application || type.kind == Type::sum_application ||
+      type.kind == Type::array_application;
 }
 inline bool nominal_template(const Type &type) {
-  return type.kind == Type::product_template || type.kind == Type::sum_template;
+  return type.kind == Type::product_template || type.kind == Type::sum_template || type.kind == Type::array_template;
 }
 inline Type::Kind application_kind(Type::Kind family) {
+  if (family == Type::array_template) return Type::array_application;
   return family == Type::sum_template ? Type::sum_application : Type::product_application;
 }
 inline bool floating(Type type) { return type.kind == Type::float32 || type.kind == Type::float64; }
@@ -359,7 +362,7 @@ inline std::string type_name(const Type &type) {
   case Type::float64: return "Float64";
   case Type::quantity: return type_name(*type.target) + "(" + type.name + ")";
   case Type::unit: return type.name;
-  case Type::product_application: case Type::sum_application: {
+  case Type::product_application: case Type::sum_application: case Type::array_application: {
     auto name = type.name + "[";
     for (size_t i = 0; i < type.parameters.size(); ++i) {
       if (i) name += ", ";
@@ -367,7 +370,7 @@ inline std::string type_name(const Type &type) {
     }
     return name + "]";
   }
-  case Type::product_template: case Type::sum_template:
+  case Type::product_template: case Type::sum_template: case Type::array_template:
   case Type::named: case Type::product: case Type::sum: case Type::region_schema: case Type::regional: case Type::array:
   case Type::abstract_type: case Type::c_type_marker: case Type::enumeration: case Type::builder_storage:
   case Type::numeric_brand: case Type::opaque_brand: return type.name;
@@ -1198,6 +1201,24 @@ class Parser {
       fail(peek().at, "type arguments require a nominal type name");
     do { type.parameters.push_back(parse_type()); } while (take(","));
     expect("]");
+  }
+  void nominal_type_parameters(Form &form) {
+    std::set<std::string> names;
+    do {
+      auto parameter = ordinary_name();
+      if (!names.insert(parameter.text).second)
+        fail(parameter.at, "duplicate type parameter '" + parameter.text + "'");
+      form.type_parameters.push_back({std::move(parameter.text), {}, parameter.at});
+    } while (take(","));
+    expect("]");
+  }
+  bool array_type_parameters() const {
+    for (size_t offset = 0; cursor_ + offset < tokens_.size() &&
+         tokens_[cursor_ + offset].kind == TokenKind::identifier; offset += 2) {
+      if (is("]", offset + 1)) return is("[", offset + 2);
+      if (!is(",", offset + 1)) break;
+    }
+    return false;
   }
   Type parse_type_impl(Parameter *parameter) {
     if (take("(")) {
@@ -3267,6 +3288,10 @@ public:
         form->kind = Form::Kind::array;
         form->name = ordinary_name().text;
         expect("[");
+        if (array_type_parameters()) {
+          nominal_type_parameters(*form);
+          expect("[");
+        }
         form->index_type = parse_type();
         expect("]");
         type_separator();
@@ -3299,14 +3324,7 @@ public:
           return;
         }
         if (data && !region && !form->c_data && take("[")) {
-          std::set<std::string> names;
-          do {
-            auto parameter = ordinary_name();
-            if (!names.insert(parameter.text).second)
-              fail(parameter.at, "duplicate type parameter '" + parameter.text + "'");
-            form->type_parameters.push_back({std::move(parameter.text), {}, parameter.at});
-          } while (take(","));
-          expect("]");
+          nominal_type_parameters(*form);
           if (!is("{") && !is("=")) fail(peek().at, "a generic data head requires fields or sum alternatives");
         }
         if (!data && take("=")) {

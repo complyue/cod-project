@@ -4869,6 +4869,19 @@ class BodyExtraction {
 
     enum class OperandCompletion { normal, abrupt };
 
+    const CheckedOperation *array_literal_operand(const Expression &expr, const Type &destination) {
+      const auto &literal = ungrouped_expression(expr);
+      if (!numeric(destination)) return nullptr;
+      if (literal.kind == Kind::integer) {
+        if (floating(brand_backing(destination))) {
+          const auto numeral = integer_numeral(literal.text);
+          if (!numeral || !numeric_integer_match(*numeral, destination))
+            fail(literal.at, "integer literal does not fit exactly in " + type_name(destination));
+        }
+      } else if (literal.kind != Kind::real || !floating(brand_backing(destination))) return nullptr;
+      return &remember(expr, numeric_literal(literal, destination));
+    }
+
     static OperandCompletion check_array_operand(const CheckedProgram &program, const CheckedOperation &value,
                                                  const Type &destination, const Location &at, bool length) {
       if (value.type == Type::never) return OperandCompletion::abrupt;
@@ -4880,7 +4893,8 @@ class BodyExtraction {
     std::variant<OperandCompletion, size_t> bind_array_operand(const Expression &expr, const Type &destination,
                                                                bool length, ConstructionBinding *binding) {
       BoundOperand input;
-      if (binding && scalar_type(destination) && scalar_recipe_site(expr))
+      if (const auto *literal = array_literal_operand(expr, destination)) input = literal;
+      else if (binding && scalar_type(destination) && scalar_recipe_site(expr))
         input = bind_scalar_value(expr, binding->recipes);
       else if (scalar_type(destination) && implicit_scope_call(expr)) {
         prepare_scope_value(expr, destination);
@@ -5417,9 +5431,8 @@ class BodyExtraction {
       if (array.targets.contains(null_target)) record_exception_departure(ExceptionCategory::null_pointer);
 
       const auto &selector = *expr.children[1];
-      const auto &literal = ungrouped_expression(selector);
-      if (shape.index.kind == Type::numeric_brand && literal.kind == Kind::integer)
-        return prepare_index(expr, std::move(op), remember(selector, numeric_literal(literal, shape.index)));
+      if (const auto *literal = array_literal_operand(selector, shape.index))
+        return prepare_index(expr, std::move(op), *literal);
       if (recipes && scalar_recipe_site(selector)) {
         const auto value = bind_scalar_value(selector, *recipes);
         if (const auto *pending = std::get_if<size_t>(&value)) {
