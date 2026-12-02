@@ -14,6 +14,8 @@ The linked local, imported and enclosing cases return 1729 on success, 6117 on c
 
 The recorded nested cleanup graph completes 1,710 states in its original 5,654-state workspace. Through the ordinary object route the unchanged nested LLVM session links and matches the seed's shadow, cleanup and failed-acquisition traces. The existing deferred writer and guarded-local workloads deliver 3/4 and 12. Their rejected variants retain the previous object and provider pair.
 
+The seed-built compiler checks its full source, matches the C providers and builds the next generation. Both linked generations pass the nested cleanup, retained-parent and readiness controls. The object-built Dense512 peaks over three runs per command are 72,736 KiB for declarations, 73,552 KiB for providers and 96,348 KiB for objects. The lexer and damaged dense checks also pass.
+
 ## 2026-12-02 — Reserve booter sum constructor targets before operands
 
 <a id="k-booter-regional-sum-ctor-reservation-20261202"></a>
