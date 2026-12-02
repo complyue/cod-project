@@ -29,7 +29,9 @@ inline constexpr size_t null_target = std::numeric_limits<size_t>::max();
   fail(at, "seed translation limit: " + detail);
 }
 
-inline bool scalar_type(const Type &type) { return numeric(type) || type == Type::boolean || type.kind == Type::enumeration; }
+inline bool scalar_type(const Type &type) {
+  return numeric(type) || type == Type::boolean || type.kind == Type::enumeration || type.kind == Type::opaque_brand;
+}
 inline bool nominal_exception(const Type &type) {
   return type.kind == Type::exception && nominal_failure(type.identity);
 }
@@ -69,6 +71,7 @@ struct CheckedArgument {
   bool binding_slot = false;
   bool prepares_reference_owner = false;
   ReferencePreparation reference = ReferencePreparation::operation_default;
+  std::optional<std::uint64_t> literal_bits = {};
   bool aggregate_value() const { return mode == ArgumentMode::value && inline_aggregate_type(type); }
   bool operator==(const CheckedArgument &) const = default;
 };
@@ -141,9 +144,14 @@ struct CheckedOperation {
   std::optional<HandlerInvocation> invokes_handler;
   bool publishes_effect = true;
   std::optional<size_t> callee;
+  // A named construction selects a body. An invocation reads its entry from
+  // the prepared function value, with its ordinary arguments recorded below.
+  std::optional<size_t> function_value_entry;
+  const Expression *function_value_operand = nullptr;
   std::optional<size_t> place;
   std::optional<size_t> product_field;
   bool initialize_nested_product = false;
+  bool initialize_nested_array = false;
   std::optional<size_t> exception_owner;
   std::optional<size_t> exception_tip_context;
   struct ExceptionRead {
@@ -164,7 +172,6 @@ struct CheckedOperation {
   // Interpret the selected owner's word as a region controller for this operation.
   bool regional_storage = false;
   bool allocates_scalar_field = false;
-  std::vector<size_t> region_initializers;
   struct NativeAcquisition {
     size_t constructor;
     const Expression *initializer;
@@ -176,6 +183,7 @@ struct CheckedOperation {
   bool repeated_defer = false;
   struct ReturnTest {
     bool possible = true;
+    bool needs_prepared_value = false;
     std::optional<std::pair<size_t, size_t>> compared_owners = {};
   };
   std::optional<ReturnTest> return_test = {};
@@ -339,6 +347,13 @@ struct CheckedAbstractType {
 };
 
 struct CheckedArray {
+  const Form *source;
+  Type index;
+  Type element;
+  std::optional<Type> application = {};
+};
+
+struct ArrayTemplate {
   const Form *source;
   Type index;
   Type element;
@@ -615,11 +630,13 @@ struct CheckedProgram {
     return exception_type(category);
   }
   std::deque<CheckedSchema> schemas;
+  std::vector<const Form *> brand_definitions;
   std::vector<ProductTemplate> product_templates;
   std::vector<SumTemplate> sum_templates;
   std::deque<CheckedSum> sums;
   std::vector<CheckedAbstractType> abstract_types;
-  std::vector<CheckedArray> arrays;
+  std::deque<CheckedArray> arrays;
+  std::vector<ArrayTemplate> array_templates;
   std::vector<CheckedEnum> enums;
   std::vector<CheckedNativeConstructor> native_constructors;
   std::vector<CheckedNativeEntry> native_entries;
@@ -647,8 +664,21 @@ struct CheckedProgram {
     return type.kind == Type::sum && sums.at(type.identity).placement_sensitive();
   }
   const Form &type_family(const Type &type) const {
-    return *(type.kind == Type::sum_template ? sum_templates.at(type.identity).source
-                                            : product_templates.at(type.identity).source);
+    if (type.kind == Type::array_template || type.kind == Type::array_application)
+      return *array_templates.at(type.identity).source;
+    if (type.kind == Type::sum_template || type.kind == Type::sum_application)
+      return *sum_templates.at(type.identity).source;
+    return *product_templates.at(type.identity).source;
+  }
+  const Type *member_application(const Type &member) const {
+    const std::optional<Type> *application;
+    switch (member.kind) {
+    case Type::product: application = &schemas.at(member.identity).application; break;
+    case Type::sum: application = &sums.at(member.identity).application; break;
+    case Type::array: application = &arrays.at(member.identity).application; break;
+    default: return nullptr;
+    }
+    return *application ? &**application : nullptr;
   }
   std::optional<SumConstructor> sum_constructor(VisibleSumConstructor visible, const Type &member) const {
     if (member.kind != Type::sum) return {};
@@ -691,7 +721,7 @@ struct StorageFormat {
   size_t enum_identity = 0;
   StorageFormat() = default;
   explicit StorageFormat(const Type &type)
-      : kind(scalar_type(type) ? type.kind : Type::void_type),
+      : kind(scalar_type(type) ? brand_backing(type).kind : Type::void_type),
         enum_identity(type.kind == Type::enumeration ? type.identity : 0) {}
   auto operator<=>(const StorageFormat &) const = default;
   Type type() const { return {kind, {}, enum_identity}; }

@@ -29,6 +29,9 @@ void cod_lang_pin_exception_identity(void *owner);
 void cod_lang_unpin_exception_identity(void *owner);
 void cod_lang_release_exception_region(void *owner);
 void *cod_lang_region_acquire(uint64_t capacity);
+/* Successful offsets are at most PTRDIFF_MAX. */
+#define COD_RUNTIME_REGION_FULL UINT64_MAX
+#define COD_RUNTIME_REGION_NO_BACKING (UINT64_MAX - UINT64_C(1))
 uint64_t cod_lang_region_reserve(void *owner, uint64_t bytes, uint64_t alignment);
 void *cod_lang_region_address(void *owner, uint64_t offset, uint64_t bytes);
 uint64_t cod_lang_region_remaining(const void *owner);

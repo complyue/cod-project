@@ -702,7 +702,7 @@ An identity with a declared procedure signature and an empty family can also rec
 
 When a diagnostic identifies the anonymous procedure, label it `local proc @verb` using the spelling at its definition and locate the local body or failing use. With a renamed symbol, include its canonical qualified name under the [diagnostic naming rule](../applications/cod-booter/README.md#names-in-diagnostics). Separate body sites for one identity retain distinct source locations.
 
-The seed currently parses both spellings through the same body path and applies the module-family extension check. The booter’s grammar currently reads the short body spelling. The new same-signature behavior requires implementation in both. [Seed reader](../cod/lang_syntax.hh) · [Booter reader](../applications/cod-booter/src/ExpressionParser.cod)
+The seed currently parses both spellings through the same body path and applies the module-family extension check. The booter’s grammar currently reads the short body spelling. The new same-signature behavior requires implementation in both. [Seed reader](../cod/lang_syntax.hh) · [Booter reader](../applications/cod-booter/cod/syntax/ExpressionParser.cod)
 
 ### Grouped method definitions and value dispatch
 
@@ -1103,7 +1103,7 @@ Use `symbol @local:T` to declare a fresh identity and `symbol from "./vocabulary
 
 Keep source provenance at declarations/selections and short names in procedure bodies. A local alias rename accompanied by the corresponding explicit mixin-map update should preserve the selected identities and runtime behavior. Auto-matching source-body spellings is convenient, but a change to one side alone can change or break the correspondence; navigation and diagnostics should show the resolved identities, not just matching text. Ambiguous aliases should require explicit disambiguation instead of depending on selection order.
 
-Symbol selection still triggers source execution under H-109, after complete scanning and during entry-driven composition. The source top-level scope remains alive until process exit under H-166; identity-only selection still does not select a bound resource under H-110’s resource-selection rule. H-140 makes repeated encounters reuse the module incorporated at its first encounter. In `symbol from "string.cod" { @sout }`, the braces group identity selections. A subsequent read through the local name uses the selected identity. H-214 requires calls to use the selected local callable name.
+Symbol selection still triggers source execution under H-109, after complete scanning and during entry-driven composition. The source top-level scope remains alive until process exit under H-166; identity-only selection still does not select a bound resource under H-110’s resource-selection rule. H-140 makes repeated encounters reuse the module incorporated at its first encounter. In `symbol from "string" { @sout }`, the braces group identity selections. A subsequent read through the local name uses the selected identity. H-214 requires calls to use the selected local callable name.
 
 Rust's `use path as name` illustrates local aliases for explicit source paths. Racket's `only-in`, `rename-in` and `prefix-in` illustrate selection and spelling controls. These are useful naming comparisons; they do not supply CoD's dynamic-variable, destination-binding, capture or body-mixin semantics. [Rust Reference](https://doc.rust-lang.org/stable/reference/items/use-declarations.html), [Racket Guide](https://docs.racket-lang.org/guide/module-require.html).
 

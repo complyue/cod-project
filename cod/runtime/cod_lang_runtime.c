@@ -1,3 +1,14 @@
+#if defined(__unix__) || defined(__APPLE__)
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE 1
+#endif
+#ifndef _DARWIN_C_SOURCE
+#define _DARWIN_C_SOURCE 1
+#endif
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+
 #include "cod_lang_runtime.h"
 #include "cod_lang_deferred_layout.h"
 
@@ -150,7 +161,7 @@ void *cod_lang_acquire_exception_region(uint64_t capacity, uint64_t root_size, u
     struct cod_exception_owner *owner = (struct cod_exception_owner *)malloc(sizeof(*owner));
     if (!owner)
         return NULL;
-    owner->storage.bytes = NULL;
+    owner->storage = (cod_region_storage){0};
     if (cod_region_storage_open(&owner->storage, (size_t)capacity) != COD_REGION_STORAGE_OK) {
         free(owner);
         return NULL;
@@ -295,24 +306,65 @@ static void release_lexical_extent(void *allocation) {
     free(extent);
 }
 
+#if defined(MAP_ANONYMOUS)
+struct cod_host_region {
+    cod_region_storage storage;
+    size_t page_size;
+};
+
+static size_t pages_for(size_t bytes, size_t page_size) {
+    return bytes / page_size + (bytes % page_size != 0);
+}
+
+static cod_region_storage_status activate_region_pages(cod_region_storage *storage, size_t past) {
+    const struct cod_host_region *region = (const struct cod_host_region *)storage;
+    const size_t page_size = region->page_size;
+    const size_t first = pages_for(storage->used, page_size);
+    const size_t end = pages_for(past, page_size);
+    if (first < end &&
+        mprotect(storage->bytes + first * page_size, (end - first) * page_size, PROT_READ | PROT_WRITE))
+        return COD_REGION_STORAGE_NO_MEMORY;
+    return COD_REGION_STORAGE_OK;
+}
+
+static void close_host_region(cod_region_storage *storage) {
+    munmap(storage->bytes, storage->capacity ? storage->capacity : 1);
+}
+#endif
+
 void *cod_lang_region_acquire(uint64_t capacity) {
     if (capacity > PTRDIFF_MAX) return NULL;
-    cod_region_storage *region = malloc(sizeof(*region));
+#if defined(MAP_ANONYMOUS)
+    const long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size <= 0) return NULL;
+    struct cod_host_region *region = malloc(sizeof(*region));
     if (!region) return NULL;
-    *region = (cod_region_storage){0};
-    if (cod_region_storage_open(region, (size_t)capacity) != COD_REGION_STORAGE_OK) {
+    void *bytes = mmap(NULL, capacity ? (size_t)capacity : 1, PROT_NONE,
+                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (bytes == MAP_FAILED) {
         free(region);
         return NULL;
     }
-    return region;
+    region->storage = (cod_region_storage){bytes, (size_t)capacity, 0, activate_region_pages, close_host_region};
+    region->page_size = (size_t)page_size;
+    return &region->storage;
+#else
+    cod_region_storage *region = calloc(1, sizeof(*region));
+    if (!region) return NULL;
+    if (cod_region_storage_open(region, (size_t)capacity) == COD_REGION_STORAGE_OK) return region;
+    free(region);
+    return NULL;
+#endif
 }
 
 uint64_t cod_lang_region_reserve(void *owner, uint64_t bytes, uint64_t alignment) {
-    if (!owner || bytes > PTRDIFF_MAX || alignment > _Alignof(max_align_t)) return UINT64_MAX;
+    if (!owner || bytes > PTRDIFF_MAX || alignment > _Alignof(max_align_t)) return COD_RUNTIME_REGION_FULL;
     cod_region_extent extent;
-    if (cod_region_storage_reserve(owner, (size_t)bytes, 1, (size_t)alignment, &extent) != COD_REGION_STORAGE_OK)
-        return UINT64_MAX;
-    return extent.offset;
+    switch (cod_region_storage_reserve(owner, (size_t)bytes, 1, (size_t)alignment, &extent)) {
+    case COD_REGION_STORAGE_OK: return extent.offset;
+    case COD_REGION_STORAGE_NO_MEMORY: return COD_RUNTIME_REGION_NO_BACKING;
+    default: return COD_RUNTIME_REGION_FULL;
+    }
 }
 
 void *cod_lang_region_address(void *owner, uint64_t offset, uint64_t bytes) {

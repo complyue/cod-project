@@ -229,10 +229,6 @@ class ModuleBinder {
     return {};
   }
 
-  static void reject_c_type_payload(const Type &type, const Location &at) {
-    if (type.kind == Type::c_type_marker)
-      fail(at, "handle type '" + type.name + "' has no by-value representation");
-  }
   void signature_type(const CheckedMethod &method, const Type &type, const Location &at, bool result = false,
                       bool borrowed_target = false) const {
     reject_c_type_payload(type, at);
@@ -240,8 +236,9 @@ class ModuleBinder {
       if (!result && borrowed_target && materialized_exception(type)) return;
       implementation_gap(at, "owned exception arguments and results require an owner-aware signature");
     }
-    if (bits_type(type) || binder(method, type) || (result && type == Type::void_type)) return;
-    if (borrowed_target && (type.kind == Type::product || nominal_application(type) || text_type(type) ||
+    if (bits_type(type) || binder(method, type) || (result && (type == Type::void_type || type == Type::never))) return;
+    if (borrowed_target && (type.kind == Type::product ||
+                            (nominal_application(type) && (!result || type.kind != Type::array_application)) || text_type(type) ||
                             (!result && (type.kind == Type::array || type.kind == Type::sum ||
                                          type.kind == Type::abstract_type)))) return;
     if (type.kind == Type::array)
@@ -486,7 +483,7 @@ class ModuleBinder {
     const auto &schema = product_schema(type, at);
     // These initialized fields can change bits without changing reference or predicate facts.
     return std::ranges::all_of(schema.fields, [](const auto &field) {
-      return field.storage == PlaceKind::value && numeric(field.type);
+      return field.storage == PlaceKind::value && numeric(field.type) && !branded(field.type);
     });
   }
 
@@ -742,7 +739,36 @@ class ModuleBinder {
     if (form.exporting) publish(local, resource, form.at);
   }
 
-  void select_module_resource(const Form &form, size_t dependency,
+  static std::optional<ModuleNames::Resource> local_resource(
+      const ModuleNames &names, const std::string &name, bool symbolic) {
+    using Resource = ModuleNames::Resource;
+    Resource resource{};
+    if (symbolic) {
+      const auto found = names.symbols.find(name);
+      if (found == names.symbols.end()) return {};
+      resource.kind = Resource::Kind::symbol; resource.symbol = found->second;
+      resource.family = symbol_family(names, name);
+    } else if (const auto found = names.callables.find(name); found != names.callables.end()) {
+      resource.kind = Resource::Kind::callable; resource.family = found->second;
+    } else if (const auto found = names.types.find(name); found != names.types.end()) {
+      resource.kind = Resource::Kind::type; resource.type = found->second;
+      if (resource.type.kind == Type::sum_template) {
+        const auto initializers = names.generic_sum_initializers.find(resource.type.identity);
+        if (initializers != names.generic_sum_initializers.end())
+          resource.generic_sum_initializers = initializers->second;
+      } else if (resource.type.kind == Type::sum) {
+        const auto initializers = names.sum_initializers.find(resource.type.identity);
+        if (initializers != names.sum_initializers.end())
+          resource.sum_initializers = initializers->second;
+      }
+    } else if (const auto native = names.native_operations.find(name); native != names.native_operations.end()) {
+      resource.kind = Resource::Kind::native_operation; resource.native_operation = native->second;
+    } else return {};
+    return resource;
+  }
+
+  void select_module_resource(const SourceModule &source, const Form &form, size_t dependency,
+                              const std::filesystem::path &target,
                               const std::set<std::string_view> &fresh_symbols) {
     using Resource = ModuleNames::Resource;
     const auto &publisher = modules_.at(dependency);
@@ -768,10 +794,23 @@ class ModuleBinder {
       return;
     }
     const auto found = publisher.exports.find(form.name);
-    if (found == publisher.exports.end()) fail(form.at, "source module does not export '" + form.name + "'");
-    if (form.symbolic != (found->second.kind == Resource::Kind::symbol))
-      fail(form.at, "selected resource does not match the requested symbol or lexical category");
-    bind_module_resource(form, form.alias, found->second, form.resource_nature, fresh_symbols);
+    if (found != publisher.exports.end()) {
+      if (form.symbolic != (found->second.kind == Resource::Kind::symbol))
+        fail(form.at, "selected resource does not match the requested symbol or lexical category");
+      bind_module_resource(form, form.alias, found->second, form.resource_nature, fresh_symbols);
+      return;
+    }
+    if (source.path.filename() == "__modu__.cod" && form.path.starts_with("./") &&
+        (form.kind == Form::Kind::using_resource || form.kind == Form::Kind::import_resource)) {
+      const auto relative = target.lexically_relative(source.path.parent_path());
+      if (!relative.empty() && *relative.begin() != "..") {
+        if (const auto resource = local_resource(publisher, form.name, form.symbolic)) {
+          bind_module_resource(form, form.alias, *resource, form.resource_nature, fresh_symbols);
+          return;
+        }
+      }
+    }
+    fail(form.at, "source module does not export '" + form.name + "'");
   }
 
   void mark_default_export(std::vector<ModuleNames::DefaultSelection> &defaults, const std::string &name,
@@ -792,33 +831,15 @@ class ModuleBinder {
   }
 
   void publish_module(const SourceModule &source) {
-    using Resource = ModuleNames::Resource;
     for (const auto &form : source.forms()) if (form->kind == Form::Kind::export_resource || form->publishes_definition()) {
-      Resource resource{};
-      if (form->symbolic) {
-        const auto found = module_names().symbols.find(form->name);
-        if (found == module_names().symbols.end()) fail(form->at, "unknown exported symbol '" + form->name + "'");
-        resource.kind = Resource::Kind::symbol; resource.symbol = found->second;
-        resource.family = symbol_family(module_names(), form->name);
-      } else if (const auto found = module_names().callables.find(form->name); found != module_names().callables.end()) {
-        resource.kind = Resource::Kind::callable; resource.family = found->second;
-      } else if (const auto found = module_names().types.find(form->name); found != module_names().types.end()) {
-        resource.kind = Resource::Kind::type; resource.type = found->second;
-        if (resource.type.kind == Type::sum_template) {
-          const auto initializers = module_names().generic_sum_initializers.find(resource.type.identity);
-          if (initializers != module_names().generic_sum_initializers.end())
-            resource.generic_sum_initializers = initializers->second;
-        } else if (resource.type.kind == Type::sum) {
-          const auto initializers = module_names().sum_initializers.find(resource.type.identity);
-          if (initializers != module_names().sum_initializers.end())
-            resource.sum_initializers = initializers->second;
-        }
-      } else if (const auto native = module_names().native_operations.find(form->name); native != module_names().native_operations.end()) {
-        resource.kind = Resource::Kind::native_operation; resource.native_operation = native->second;
-      } else fail(form->at, "unknown exported resource '" + form->name + "'");
-      if (form->resource_nature && publication_nature(resource) != form->resource_nature)
+      const auto resource = local_resource(module_names(), form->name, form->symbolic);
+      if (!resource) {
+        if (form->symbolic) fail(form->at, "unknown exported symbol '" + form->name + "'");
+        fail(form->at, "unknown exported resource '" + form->name + "'");
+      }
+      if (form->resource_nature && publication_nature(*resource) != form->resource_nature)
         fail(form->at, "symbolic resource kind does not match its definition");
-      publish(form->name, resource, form->at);
+      publish(form->name, *resource, form->at);
     }
     std::vector<ModuleNames::DefaultSelection> defaults;
     for (const auto &form : source.forms()) {
@@ -835,7 +856,7 @@ class ModuleBinder {
   Type register_enum(const Form &form, const Type &backing) {
     if (!integral(backing)) fail(form.at, "enum backing type must be a fixed-width integer");
     auto type = Type{Type::enumeration, form.name, program_.enums.size()};
-    type.enum_backing = backing.kind;
+    type.scalar_backing = backing.kind;
     auto &domain = program_.enums.emplace_back(CheckedEnum{&form, backing, {}, {}});
     const bool signed_backing = backing == Type::integer;
     const auto maximum = backing == Type::uint8 ? std::uint64_t{UINT8_MAX}
@@ -855,16 +876,10 @@ class ModuleBinder {
       } else {
         if (source.initializer) {
           const auto &token = *source.initializer;
-          auto digits = std::string_view(token.text);
-          auto literal_maximum = std::uint64_t{UINT64_MAX};
-          const bool has_suffix = digits.find('u') != std::string_view::npos;
-          if (digits.ends_with("u8")) { digits.remove_suffix(2); literal_maximum = UINT8_MAX; }
-          else if (digits.ends_with("u32")) { digits.remove_suffix(3); literal_maximum = UINT32_MAX; }
-          else if (digits.ends_with("u64")) digits.remove_suffix(3);
+          const auto digits = std::string_view(token.text);
           const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), member.code);
           if (error != std::errc{} || end != digits.data() + digits.size() ||
-              member.code > literal_maximum ||
-              (source.negative ? !signed_backing || has_suffix || member.code > maximum + 1 : member.code > maximum))
+              (source.negative ? !signed_backing || member.code > maximum + 1 : member.code > maximum))
             fail(token.at, "enum member code is outside the range of '" + type_name(backing) + "'");
           if (source.negative) member.code = std::uint64_t{0} - member.code;
         } else if (previous) {
@@ -1232,9 +1247,22 @@ class ModuleBinder {
   bool register_nominal_types(const SourceModule &source, CompilationDiagnostics *diagnostics) {
     const auto synonyms = complete_type_synonym_targets(source);
     register_abstract_types(source, synonyms);
+    for (const auto &form : source.forms()) {
+      if (form->kind != Form::Kind::numeric_brand && form->kind != Form::Kind::opaque_brand) continue;
+      const auto backing = resolve_declaration_head(*form->result_type, synonyms);
+      if (!integral(backing) && !floating(backing))
+        fail(form->at, "brand backing type must be a builtin numeric type");
+      const auto kind = form->kind == Form::Kind::numeric_brand ? Type::numeric_brand : Type::opaque_brand;
+      Type type{kind, form->name, program_.brand_definitions.size()};
+      type.scalar_backing = backing.kind;
+      if (!module_names().types.emplace(form->name, type).second)
+        fail(form->at, "duplicate type binding '" + form->name + "'");
+      program_.brand_definitions.push_back(form.get());
+    }
     const auto first = program_.schemas.size();
     const auto first_template = program_.product_templates.size();
     const auto first_sum_template = program_.sum_templates.size();
+    const auto first_array_template = program_.array_templates.size();
     const auto first_array = program_.arrays.size();
     const auto first_sum = program_.sums.size();
     for (const auto &form : source.forms()) {
@@ -1257,6 +1285,13 @@ class ModuleBinder {
         if (!module_names().types.emplace(form->name, type).second)
           fail(form->at, "duplicate type binding '" + form->name + "'");
         program_.product_templates.push_back({form.get(), module_, {}});
+        continue;
+      }
+      if (array && !form->type_parameters.empty()) {
+        const Type type{Type::array_template, form->name, program_.array_templates.size()};
+        if (!module_names().types.emplace(form->name, type).second)
+          fail(form->at, "duplicate type binding '" + form->name + "'");
+        program_.array_templates.push_back({form.get(), {}, {}});
         continue;
       }
       const auto kind = array ? Type::array : marker ? Type::c_type_marker : product ? Type::product : Type::region_schema;
@@ -1299,9 +1334,17 @@ class ModuleBinder {
       if (!bind_product_template(program_.product_templates[id], diagnostics)) return false;
     for (size_t id = first_sum_template; id < program_.sum_templates.size(); ++id)
       if (!bind_sum_template(program_.sum_templates[id], diagnostics)) return false;
+    for (size_t id = first_array_template; id < program_.array_templates.size(); ++id) {
+      auto &recipe = program_.array_templates[id];
+      if (!check_schema_part(diagnostics, [&] {
+        const auto &form = *recipe.source;
+        recipe.index = nominal_recipe_type(*form.index_type, form, form.at);
+        recipe.element = nominal_recipe_type(*form.result_type, form, form.at);
+      })) return false;
+    }
     seed::NominalLayouts::Members members;
     UnavailableLayouts unavailable;
-    const auto end_sum = program_.sums.size(), end_product = program_.schemas.size();
+    const auto end_sum = program_.sums.size(), end_product = program_.schemas.size(), end_array = program_.arrays.size();
     for (size_t id = first_sum; id < end_sum; ++id) {
       auto staged = program_.sums[id];
       if (resolve_sum_fields(staged, members, diagnostics)) program_.sums[id] = std::move(staged);
@@ -1314,23 +1357,18 @@ class ModuleBinder {
       bool element_ready;
     };
     std::vector<ArrayDraft> arrays;
-    for (const auto &array : std::span(program_.arrays).subspan(first_array)) {
+    for (size_t id = first_array; id < end_array; ++id) {
+      const auto &array = program_.arrays[id];
       auto &draft = arrays.emplace_back(ArrayDraft{array, false, false});
       draft.index_ready = check_schema_part(diagnostics, [&] {
         auto index = resolve_type(array.index);
-        reject_c_type_payload(index, array.source->at);
-        if (!integral(index))
-          implementation_gap(array.source->at, "array index domain '" + type_name(index) + "'");
+        check_array_index(index, array.source->at);
         draft.definition.index = std::move(index);
       });
       if (diagnostics && !diagnostics->complete()) return false;
       draft.element_ready = check_schema_part(diagnostics, [&] {
         auto element = expand_field_type(array.element, array.source->at, members);
-        reject_c_type_payload(element, array.source->at);
-        if (element.kind == Type::procedure)
-          fail(array.source->at, "callable views require lexical storage and cannot be array elements");
-        if (!scalar_type(element) && element.kind != Type::product && element.kind != Type::sum)
-          implementation_gap(array.source->at, "array element type '" + type_name(element) + "'");
+        check_array_element_type(element, array.source->at);
         draft.definition.element = std::move(element);
       });
       if (diagnostics && !diagnostics->complete()) return false;
@@ -1352,10 +1390,7 @@ class ModuleBinder {
       if (draft.element_ready && !unavailable.contains({element.kind, element.identity}) &&
           (element.kind == Type::product || element.kind == Type::sum)) {
         draft.element_ready = check_schema_part(diagnostics, [&] {
-          if (element.kind == Type::sum && !program_.bits_payload(element))
-            implementation_gap(draft.definition.source->at, "regional reference-bearing sum array elements");
-          if (program_.builder_type(element))
-            implementation_gap(draft.definition.source->at, "storing a lexical text builder in an array");
+          check_array_element_layout(program_, draft.definition);
         });
         if (diagnostics && !diagnostics->complete()) return false;
       }
@@ -1363,14 +1398,15 @@ class ModuleBinder {
         program_.arrays[first_array + offset] = std::move(draft.definition);
       else valid = false;
     }
+    valid &= complete_array_member_layouts(program_, end_array, unavailable, diagnostics);
     if (valid) nominal_layouts_.publish(members);
     return valid;
   }
 
   void check_native_array(const Type &type, bool read_only, const Location &at) const {
     const auto &array = program_.arrays.at(type.identity);
-    const bool readonly_bits = read_only && numeric(array.element);
-    if (array.index != Type::uint64 || (!readonly_bits &&
+    const bool readonly_bits = read_only && numeric(array.element) && !branded(array.element);
+    if (brand_backing(array.index) != Type::uint64 || (!readonly_bits &&
         (!indexed_product(array.element, at) || program_.schemas.at(array.element.identity).fields.empty() ||
          !std::ranges::all_of(program_.schemas.at(array.element.identity).fields, [](const auto &field) {
            return cod_provider_member_name(field.source->name.c_str());
@@ -1428,7 +1464,7 @@ class ModuleBinder {
                                                          : " parameters receive bits or a borrowed handle"));
         reject_c_type_payload(type, parameter.at);
         if (type.kind == Type::exception) fail(parameter.at, "an exception object is not a " + boundary + " bits argument");
-        if (!scalar_type(type))
+        if (!scalar_type(type) || branded(type))
           implementation_gap(parameter.at, boundary + " bits arguments outside the generated scalar profile");
       }
       inputs.push_back({type, role});
@@ -1564,7 +1600,8 @@ class ModuleBinder {
 #undef COD_LANG_TEXT_KIND
     return {};
   }
-  bool register_module(const SourceModule &source, std::optional<size_t> &print_symbol,
+  bool register_module(const SourceProgram &program, const SourceModule &source,
+                       std::optional<size_t> &print_symbol,
                        CompilationDiagnostics *diagnostics) {
     const auto &forms = source.forms();
     std::set<std::string_view> fresh_symbols;
@@ -1572,7 +1609,8 @@ class ModuleBinder {
       if (form->kind == Form::Kind::symbol) fresh_symbols.insert(form->name);
     for (const auto &form : forms)
       if (const auto dependency = source.dependencies.find(form.get()); dependency != source.dependencies.end())
-        select_module_resource(*form, dependency->second, fresh_symbols);
+        select_module_resource(source, *form, dependency->second,
+                               program.modules[dependency->second].path, fresh_symbols);
     for (const auto &form : forms) {
       if (form->path.starts_with("std:") && form->selection != Form::Selection::named) {
         if (form->selection == Form::Selection::defaults)
@@ -1630,6 +1668,7 @@ class ModuleBinder {
       if (form->kind == Form::Kind::expression || form->kind == Form::Kind::export_resource ||
           form->kind == Form::Kind::default_exports || form->kind == Form::Kind::data || form->kind == Form::Kind::sum_data || form->kind == Form::Kind::abstract_type ||
           form->kind == Form::Kind::type_synonym || form->kind == Form::Kind::native_handle_type ||
+          form->kind == Form::Kind::numeric_brand || form->kind == Form::Kind::opaque_brand ||
           form->kind == Form::Kind::region_definition || form->kind == Form::Kind::array ||
           form->kind == Form::Kind::enumeration)
         continue;
@@ -1675,7 +1714,7 @@ class ModuleBinder {
           if (!type.target || type.owned || form->symbol_reference)
             implementation_gap(form->at, "a region symbol without an explicitly declared root schema");
           auto root = resolve_type(*type.target);
-          direct_region_roots(program_, root, form->at);
+          checked_region_roots(program_, root, form->at);
           type.target = std::make_shared<Type>(std::move(root));
         } else if (form->reference_region) {
           if (!program_.bits_payload(type))
@@ -1798,6 +1837,9 @@ class ModuleBinder {
         if (!parameter.here) break;
         prepared.here.push_back(here_contract(prepared, parameter));
       }
+      if (form->result_type == Type::never &&
+          (form->c_linkage || here || constructor || !operation.empty() || !form->type_parameters.empty()))
+        implementation_gap(form->at, "bottom result on this callable form");
       if (pipeline && pipeline->kind == PipelineOperator::Kind::consumer && !prepared_source_contract(prepared.here.front()))
         implementation_gap(form->at, "a whole-traversal terminal requires a prepared producer parameter");
       if (pipeline && pipeline->kind == PipelineOperator::Kind::source &&
@@ -1831,7 +1873,7 @@ class ModuleBinder {
             implementation_gap(form->at, "an owning region result outside an ordinary named CoD factory");
           if (!prepared.result.type->target) fail(form->at, "an owning region result requires a root schema");
           const auto schema = resolve_signature(*prepared.result.type->target, form->at);
-          direct_region_roots(program_, schema, form->at);
+          checked_region_roots(program_, schema, form->at);
           prepared.result.type = owned_region_type(schema);
           prepared.result.mode = ResultMode::owned_region;
         } else reject_c_type_payload(*prepared.result.type, form->at);
@@ -1855,7 +1897,8 @@ class ModuleBinder {
           (program_.bits_payload(*prepared.result.type) || program_.reference_sum(*prepared.result.type));
       const bool generic_value_result = prepared.result.type &&
           (binder(prepared, *prepared.result.type) ||
-           (nominal_application(*prepared.result.type) && form->result_kind == "val")) &&
+           (nominal_application(*prepared.result.type) && prepared.result.type->kind != Type::array_application &&
+            form->result_kind == "val")) &&
           prepared.result.mode == ResultMode::value && !form->c_linkage && !form->symbolic &&
           !form->implicit_scope && operation.empty() && !here && !constructor;
       if (form->result_kind == "val" && prepared.result.type && !scalar_type(*prepared.result.type) &&
@@ -1863,7 +1906,8 @@ class ModuleBinder {
         implementation_gap(form->at, "explicit val result without an admitted value type");
       if (prepared.result.type && !prepared.result.borrowed() && !prepared.result.owns_region() &&
           !prepared.result.owns_exception() && !aggregate_value_result && !generic_value_result &&
-          *prepared.result.type != Type::void_type && prepared.result.type->kind != Type::procedure && !scalar_type(*prepared.result.type)) {
+          *prepared.result.type != Type::void_type && *prepared.result.type != Type::never &&
+          prepared.result.type->kind != Type::procedure && !scalar_type(*prepared.result.type)) {
         if (!form->result_const) implementation_gap(form->at, "default result mode for non-scalar or generic types");
       }
       if (prepared.result.type && !handle_result && !prepared.result.owns_region() &&
@@ -1938,7 +1982,7 @@ class ModuleBinder {
               !form->type_parameters.empty() || !form->body)
             implementation_gap(parameter.at, "owning region parameter outside a fixed ordinary CoD callable");
           const auto root = resolve_signature(*parameter.type.target, parameter.at);
-          direct_region_roots(program_, root, parameter.at);
+          checked_region_roots(program_, root, parameter.at);
           prepared.parameters.push_back(owned_region_type(root));
           continue;
         }
@@ -1960,7 +2004,7 @@ class ModuleBinder {
         const auto &input = prepared.parameters.back();
         const bool aggregate_value = mode == ArgumentMode::value && parameter.owner.empty() &&
             !form->c_linkage && !constructor && operation.empty() &&
-            ((nominal_application(input) && !form->symbolic) ||
+            ((nominal_application(input) && input.kind != Type::array_application && !form->symbolic) ||
              (inline_aggregate_type(input) && program_.bits_payload(input)));
         if (!aggregate_value) signature_type(prepared, input, parameter.at, false, mode != ArgumentMode::value);
       }
@@ -2065,7 +2109,7 @@ class ModuleBinder {
       }
       const auto id = program_.methods.size();
       if (form->c_linkage) {
-        if (!scalar_type(*prepared.result.type) && *prepared.result.type != Type::void_type)
+        if (branded(*prepared.result.type) || (!scalar_type(*prepared.result.type) && *prepared.result.type != Type::void_type))
           implementation_gap(form->at, "C entry results other than direct scalars or void");
         program_.native_entries.push_back({id, std::move(native_inputs), *prepared.result.type});
       }
@@ -2164,7 +2208,7 @@ class ModuleBinder {
       if (input.syntax.needs_source_form_check())
         for (const auto &form : input.forms()) require_implemented_header(*form);
       const auto first_finding = diagnostics.size();
-      if (!register_module(input, print_symbol, &diagnostics)) registered = false;
+      if (!register_module(source, input, print_symbol, &diagnostics)) registered = false;
       if (diagnostics.size() != first_finding) relate_module_findings(source, module, diagnostics, first_finding);
       while (reported_warnings < warnings_.size()) {
         if (!diagnostics.append(warnings_[reported_warnings])) return false;
@@ -2190,6 +2234,9 @@ public:
     static bool implies_owners(const CheckedMethod &narrow, const CheckedMethod &broad) {
       return ModuleBinder::implies_owners(narrow, broad);
     }
+    static Type callable_signature(const CheckedMethod &method) {
+      return ModuleBinder::callable_signature(method, method.parameters, method.result);
+    }
 
     ModuleDeclarations(SourceProgram source, std::vector<ModuleNames> modules, CheckedProgram declarations,
                        seed::NominalLayouts::Members members)
@@ -2213,8 +2260,7 @@ public:
           if (pattern != actual) fail(at, "generic data argument requires the exact nominal type");
           return;
         }
-        const auto application = actual.kind == Type::product ? declarations_.schemas.at(actual.identity).application
-            : actual.kind == Type::sum ? declarations_.sums.at(actual.identity).application : std::nullopt;
+        const auto *application = declarations_.member_application(actual);
         if (!application || application->kind != pattern.kind || application->identity != pattern.identity ||
             application->parameters.size() != pattern.parameters.size())
           fail(at, "generic data argument does not match '" + type_name(pattern) + "'");

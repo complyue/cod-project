@@ -182,7 +182,7 @@ export enum ASCII:UInt8 {
 default { ASCII { HT, LF, CR, SPACE, HASH } }
 ```
 
-The [booter's trivia scanner](../applications/cod-booter/src/Lexer.cod) reads raw bytes.
+The [booter's trivia scanner](../applications/cod-booter/cod/syntax/Lexer.cod) reads raw bytes.
 After the [library cutover](../design/NamespaceModules.md#booter-cutover), `using "ASCII"` selects the type and the five named defaults. Where
 the scanner already has `byte:UInt8` and the current `comment:bool`, its update reads:
 

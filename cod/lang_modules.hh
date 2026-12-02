@@ -136,22 +136,24 @@ class ModuleLoader {
 
   std::filesystem::path resolve_dependency(const SourceModule &module, const Form &form) {
     const std::string_view requested = form.path;
+    auto target = std::filesystem::path(form.path);
+    if (!requested.ends_with(".cod")) target /= "__modu__.cod";
     if (requested.starts_with("./")) {
       if (requested.size() == 2 || requested.find('\0') != std::string_view::npos)
         fail(form.at, "invalid source-relative CoD module path");
-      return module.path.parent_path() / form.path;
+      return module.path.parent_path() / target;
     }
     if (!namespace_path(requested)) fail(form.at, "invalid package module path '" + form.path + "'");
     std::optional<std::filesystem::path> selected;
     for (const auto &root : package_roots(form.at)) {
-      const auto path = root / form.path;
+      const auto path = root / target;
       if (!claim(path, form.at)) continue;
       if (selected)
         fail(form.at, "ambiguous package module '" + form.path + "' claimed by '" +
             selected->string() + "' and '" + path.string() + "'");
       selected = path;
     }
-    const auto bundled = search_.bundle / form.path;
+    const auto bundled = search_.bundle / target;
     const bool bundled_exists = !search_.bundle.empty() && claim(bundled, form.at);
     if (selected) {
       if (bundled_exists)
@@ -163,10 +165,12 @@ class ModuleLoader {
     fail(form.at, "module '" + form.path + "' is absent from the project packages and active bundled library");
   }
 
-  size_t discover(const std::filesystem::path &path, const Location &at) {
+  size_t discover(const std::filesystem::path &path, const Location &at, bool dependency) {
     std::error_code error;
     const auto resolved = std::filesystem::weakly_canonical(path, error);
     if (error) fail(at, "cannot resolve CoD source '" + path.string() + "'");
+    if (dependency && (path.filename() == "__main__.cod" || resolved.filename() == "__main__.cod"))
+      fail(at, "an entry module cannot be selected as a dependency");
     if (const auto found = paths_.find(resolved); found != paths_.end()) {
       if (scanning_.contains(found->second))
         fail(at, "seed translation limit: cyclic module construction remains unproved");
@@ -215,7 +219,7 @@ public:
 
   SourceProgram load(const std::filesystem::path &entry) {
     try {
-      discover(entry, {entry.string()});
+      discover(entry, {entry.string()}, false);
     } catch (const LocatedFailure &failure) {
       diagnostics_.append(failure.diagnostic);
     }
@@ -240,7 +244,7 @@ public:
       try {
         const auto path = resolve_dependency(program_.modules[id], *form);
         if (!diagnostics_.continue_work()) break;
-        const auto dependency = discover(path, form->at);
+        const auto dependency = discover(path, form->at, true);
         program_.modules[id].dependencies.emplace(form, dependency);
         const auto &target = program_.modules[dependency];
         diagnostics_.relate_import(target.findings_first, target.findings_past, form->at);

@@ -441,8 +441,8 @@ default export func version() -> u64 { 1u64 }
 | `using "./palette.cod" Color {..}` | The members of the selected type under its existing rules. |
 
 For a public enum `ASCII`, the module can write `default { ASCII { HT, LF, CR, SPACE, HASH } }`.
-A consumer's `using "ASCII.cod";` then selects the same type and member bindings as
-`using "ASCII.cod" ASCII { HT, LF, CR, SPACE, HASH };`. The complete member table remains
+A consumer's `using "ASCII"` then selects the same type and member bindings as
+`using "ASCII" ASCII { HT, LF, CR, SPACE, HASH }`. The complete member table remains
 available through the type. A consumer without a lexical `ESC` binding can write `ESC:ASCII`
 for that member. [Byte scanner example](../docs/IdiomaticCoD.md#ascii-members-in-a-byte-scanner) ·
 [Enum lookup](TypedEnums.md#names-and-case-matching)
@@ -563,7 +563,7 @@ A space in place of the newline yields the same two directives. The next item pa
 
 Apply grouped items in written order using the same source module and verb. A group can contain ordinary names and kind-qualified symbolic items, for example `using "./hooks.cod" { emit, var @sout, proc @flush }`. Each item has the same rules as its singleton. An identity-only dependency uses `symbol from`. The `using units` form keeps its own grammar. A grouped `export import` applies publication to each imported item. There is no group-wide post-brace modifier.
 
-Repeated selections of the same identity/context, conflicting explicit names, private sources, adaptation, whole-family import and mixin mappings all receive the same outcome as their expanded source. A group neither resolves ambiguity by order nor initializes the source once per item. For migration, consolidate same-module items that express one purpose. Preserve semantically significant intervening declarations, selection order and business-meaningful separation. Identify an error at the offending item. Exercise both frontends on the migrated `applications/cod-booter/src` modules, including grouped lookup of sibling type names, private helpers, prefixed publication of an overloaded family, re-export under another name and generated C declarations. An unsupported underlying singleton retains its ordinary capability boundary.
+Repeated selections of the same identity/context, conflicting explicit names, private sources, adaptation, whole-family import and mixin mappings all receive the same outcome as their expanded source. A group neither resolves ambiguity by order nor initializes the source once per item. For migration, consolidate same-module items that express one purpose. Preserve semantically significant intervening declarations, selection order and business-meaningful separation. Identify an error at the offending item. Exercise both frontends on the migrated `applications/cod-booter/cod` modules, including grouped lookup of sibling type names, private helpers, prefixed publication of an overloaded family, re-export under another name and generated C declarations. An unsupported underlying singleton retains its ordinary capability boundary.
 
 ### Publication-only re-export
 
