@@ -151,6 +151,12 @@ The booter checks and emits `isa` for represented concrete types and finite-bits
 
 For an immediate scalar field return on the positive edge of an alternative test, name resolution records the common formal and the test site. Operand checking consumes that evidence together with the checked alternative, and object planning uses the field offset from the declared sum layout. A projection after an intervening operation that may replace the sum requires additional evidence beyond this profile. [Type membership and refinement](../../../design/SymbolicDynamicScope.md#type-membership-and-branch-refinement)
 
+### Array size and fixed addition views
+
+The booter exposes readonly `.size` on builtin one-dimensional arrays. A size read prepares the receiver once and returns its element count as `UInt64`. Ordinary callable names such as `len` resolve through the usual lexical and module rules.
+
+The current addition profile covers fixed unsigned scalar and independent finite-bits product operands. Each imported operator layer retains its predecessor view. `default (+)(...)` binds within an operator body using the written arguments and that view. Imported and re-exported entries preserve their receiving interpretation. Independent conflicting layers and required interpretations outside the supported profile receive a located diagnostic. Products use the ordinary private value-call path, including argument snapshots and publication of the result after successful cleanup. [Array size](../../../design/CollectionsAndBuiltinContainers.md#builtin-containers-and-related-forms) · [Operator precedence and delegation decision](../../../CHANGELOG.md#h-array-size-operator-default-20261202)
+
 ### Ordinary overloads on an enum and its backing type
 
 For an ordinary fixed family defined in the same revision, bind the complete visible family and finish its formal and result signatures. The object selector reads those signatures and the completed facts for the actual arguments. In the initial by-value profile, an exact match takes priority at its argument position over conversion of an enum to its own backing type. A method wins when it matches at least as well at every position and better at one or more positions than each other applicable method. Multiple incomparable best candidates give a located ambiguity. If an unsupported member or conversion could change selection, report the support limit at the source. [Ordinary call compatibility](../../../design/NamedQuantitiesAndNumericCompatibility.md#whole-type-lossless-compatibility)

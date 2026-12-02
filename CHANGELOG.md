@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-02 — Cut over array size and fixed addition views
+
+<a id="k-booter-array-size-addition-cutover-20261202"></a>
+**K-BOOTER-ARRAY-SIZE-ADDITION-CUTOVER-20261202.** [The combined seed and booter](https://github.com/complyue/cod-project/commit/ea13bb500c46728696c7c00a77c612ecf9d8b70a) use readonly array `.size` and ordinary name resolution for `len`. The seed retires the old `intrinsic` expression spelling. The booter binds fixed unsigned and finite-bits product `default (+)` calls against the preceding operator view. Private product calls save independent arguments at their written positions and deliver their result after successful cleanup. Closed named-array terms and operator views coexist in the published interface prefix. [Decision](#h-array-size-operator-default-20261202)
+
+The three commands and linked executables accept the unchanged Points bodies and the same module graph with a placed `VectorCells[UInt8]` and an imported closed formal. They report 100, 80 and 0. The linked controls also retain the exact imported `VisitSlot` fill and read, nullable membership and scalar field extraction, snapshot and cleanup behavior, and stored native disposal. Old syntax, conflicting operator layers, unrepresented receiving interpretations and wrong closed array identities preserve prior output. Broader operator and receiving-interpretation profiles remain separate work.
+
+Both compiler generations check the complete source, match the seed's C provider pair, and emit the same self-object with SHA-256 `b33dde3b9e697c31a50097d4bc34e1008f7bee7ae910cac671b234d03ea52d2e`. The linked second generation repeats the combined, nullable and array-size controls. The lexer and damaged dense inputs pass. Dense declaration, provider and object maximum RSS over three serial invocations was 73,824, 74,628 and 96,936 KiB. Declaration and provider exceed the existing 72 MiB budgets, so release acceptance remains open.
+
 ## 2026-12-02 — Check and emit concrete generic named arrays
 
 <a id="k-booter-generic-named-arrays-20261202"></a>
