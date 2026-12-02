@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 40 · 2026-12-02 · Source design draft
+Design revision 41 · 2026-12-02 · Source design draft
 
 ## Design authority
+
+R41 applies [D-22 raw projection](ConstructionAndAcquisition.md#raw-places-and-explicit-readiness-assertions) to the [stored StringTable directory](#slot-initialization-in-the-stringtable) under P-831. R40 is **continued** for the published-prefix invariant and P-819 for the independent array count. Check stored and imported views through growth and guarded lookup. [User decision](../CHANGELOG.md#h-raw-projection-and-erasure-20261202)
 
 R40 updates the tally example to [short case heads](DomainLanguageDesign.md#short-case-heads-and-arm-separators). R39/P-825 is **continued** for lookup, iteration, live value slots and publication. [Spelling decision](../CHANGELOG.md#h-short-case-patterns-20261202)
 
@@ -180,6 +182,21 @@ The catalog tally is mostly inserts and updates followed by a full scan. That wo
 
 The compiler's StringTable needs room for new spellings while lookup may expose only fully initialized entries. Consider the next unused directory slot. Interning can select it as a destination, initialize the entry and then publish its ID. If preparation fails before publication, earlier IDs still resolve and lookup cannot expose the unfinished slot. The directory can reserve capacity without initializing every entry at creation. [StringTable capacity](../applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options)
 
+The field declaration is `raw ref entries:StringEntries`. The named array remains `array StringEntries[StringId]:StringEntry`, so another binding can hold a ready-filled array of the same type. Once the directory field is bound, `table.entries.size` gives its capacity. `table.entries[id]` and its inline fields remain raw. A lookup can use the published prefix to justify one explicit assertion:
+
+```cod
+export func string_span(table:const StringTable in G, id:StringId, span:StringSpan in S)
+    -> bool where {const owner G, owner S} {
+    if ((id:UInt64) >= table.count) return false
+    ref entry = table.entries[id] : ref const StringEntry in G
+    span.first <- entry.first
+    span.past <- entry.past
+    return true
+}
+```
+
+Growth can allocate `make StringEntries(capacity, raw) in G`. Initialize replacement slots for the published entries before rebinding the field. Preserve the raw view through the local binding and the imported field signature. A failed growth leaves the earlier IDs readable. The unused suffix needs no fill.
+
 An intern hit returns the existing ID and may leave the next raw slot untouched. On a miss, the table completes the entry and directory slot before extending the published prefix. A later lookup checks the ID against that prefix. The table author can then explicitly assert the selected slot’s readiness and expose an ordinary readonly entry. The assertion depends on every publishing path maintaining the prefix invariant. If a path publishes an unfinished slot and lookup asserts its readiness, that assertion has undefined behavior. [Raw places and explicit readiness assertions](ConstructionAndAcquisition.md#raw-places-and-explicit-readiness-assertions)
 
 ### Candidate for type family specialization
@@ -255,7 +272,7 @@ For example, let a key compare ASCII case-insensitively and preserve its input s
 CoD’s only builtin array is one-dimensional. A named regional array declares one index domain and one element type. Libraries and applications define higher-dimensional arrays, including each axis’s origin (zero, one or a custom origin), how coordinates select elements, and whether slicing copies elements or borrows a view. The bundled native interop vocabulary is explicitly selected as `CArray`. The `julia.cod` library can export `Array`. [Library-defined arrays and the native C boundary](JuliaPackagePortability.md#library-defined-arrays-and-the-native-c-boundary) · [Stepped subscripts](JuliaPackagePortability.md#stepped-subscripts)
 
 <a id="builtin-array-size"></a>
-**Builtin array size.** For a live array view, `xs.size` reads a virtual member and produces an independent `UInt64` element count. It is available on readonly and writable arrays and requires no import. The count is independent of the array’s index type, byte extent and any occupied prefix tracked by a user of that array. Even for a writable array, `xs.size <- 3` rejects.
+**Builtin array size.** For a live array view, `xs.size` reads a virtual member and produces an independent `UInt64` element count. It is available on readonly and writable arrays and requires no import. The count is independent of the array’s index type, byte extent and any occupied prefix tracked by a user of that array. Even for a writable array, `xs.size <- 3` rejects. A typed raw array view with an established shape exposes the same count, including a successful fit before initialization. [Raw places](ConstructionAndAcquisition.md#raw-places-and-explicit-readiness-assertions)
 
 ```cod
 array Samples[UInt64]:UInt32

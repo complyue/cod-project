@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 153 · Recorded: 2026-12-02 · Status: design draft with scoped confirmed requirements.
+Design revision: 154 · Recorded: 2026-12-02 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+R154 confirms the postfix spelling for [bounded erasure](#fitting-and-reusing-storage), [P-830](DesignAuthorityRegistry.md#p-830). R153/P-824 is **continued** for shape, alignment, owner, access and the point of destructive reuse. Check an inline field with a live sibling on either side. [User decision](../CHANGELOG.md#h-raw-projection-and-erasure-20261202)
 
 R153 applies [D-07's short case heads](DomainLanguageDesign.md#short-case-heads-and-arm-separators) to the fitted-place example. R152/P-824 is **continued** for the selected span, residuals, count, owner and readiness. [Spelling decision](../CHANGELOG.md#h-short-case-patterns-20261202)
 
@@ -793,7 +795,9 @@ The typed slot in this example continues to hold the same type of object. A libr
 
 A `reuse.cod` reuser can live in an outer full lexical scope. An inner block or synchronous `here` body with direct lexical access can use that same reuser. A region can instead supply one through a structural root such as `ref reuser:Reuse`. In either case the backing keeps its actual owner. If an inner call needs fresh backing for the outer scope, its ordinary `make` must select that outer owner with allocation access. Retaining a pointer in the reuser follows the ordinary outlives rule. [Direct lexical access](CallableViewsAndCaptures.md#here-callables-and-direct-lexical-access) · [Root-policy access](#region-owners-with-root-policy-access)
 
-Erasing a selected ref or ptr for reuse yields a bounded `raw ptr void`. It keeps the selected target's extent, nullness, access and actual owner. Erasing a field covers only that field. On that operand, `extent:SheetCounts(n)` requests a bounded layout for the named array at the supplied count. The fixed-layout form uses the target type alone. Evaluate the extent and written shape inputs once in order. A fit accounts for alignment padding, header and elements with checked size arithmetic. Null input, an unrepresentable extent for the requested layout, or insufficient room yields null before any initialization. An exception evaluating an input propagates normally.
+Write `envelope.cargo : raw ptr void in O` to erase the type of the selected field in its actual owner O. This postfix expression selects the place once and yields a bounded span with the same extent, nullness, access and owner. It leaves the occupant intact. For the whole object, `envelope : raw ptr void in O` covers the envelope. Reuse managers typically work with erased spans. Containers can keep concrete typed raw pointers to their arrays or elements.
+
+On an erased operand, `extent:SheetCounts(n)` requests a bounded layout for the named array at the supplied count. The fixed-layout form uses the target type alone. Evaluate the extent and written shape inputs once in order. A fit accounts for alignment padding, header and elements with checked size arithmetic. Null input, an unrepresentable extent for the requested layout, or insufficient room yields null before any initialization. An exception evaluating an input propagates normally.
 
 On success the result is a `raw ptr SheetCounts` to the fitted span with its captured shape. The following example uses one evaluated count on both paths. This provider promises raw element storage. A provider promising initialized counts can supply the same fill on both paths.
 
@@ -812,7 +816,9 @@ case extent:SheetCounts(n) of {
 }
 ```
 
-The intrinsic observations describe geometry without loading an object. `.nbytes` gives the number of bytes in the selected span. `.alignment` gives usable alignment at its start under the owner's storage guarantee. On a fit, `.prefix` covers the alignment padding preceding the fitted target and `.leftover` covers the contiguous suffix immediately following it. Both are bounded `raw ptr void` in the original owner, retaining its access. Each piece can be fitted independently within its own bounds. For an unfitted erased span the whole offer is described by its extent, and its residual projections are empty. An empty piece supplies zero bytes. These observations impose no pointer ABI or manager splitting policy.
+For a concrete field-boundary check, take a 48-byte envelope with a 32-byte inline cargo field at offset 8. On the workload's layout a one-element `SheetCounts` occupies 24 bytes and fits inside cargo. Three elements need 40 bytes and the fit returns null, even though the following sibling occupies another eight bytes. Check the original cargo on the miss and both siblings on either path.
+
+The intrinsic observations describe geometry without loading an object. `.nbytes` gives the number of bytes in the selected span. `.alignment` gives usable alignment at its start under the owner's storage guarantee. On a fit, `.prefix` covers the alignment padding preceding the fitted target and `.leftover` covers the contiguous suffix immediately following it. Both are bounded `raw ptr void` in the original owner, retaining its access. Each piece can be fitted independently within its own bounds. For an unfitted erased span the whole offer is described by its extent, and its residual projections are empty. An empty piece supplies zero bytes. A successfully fitted typed raw array also exposes the captured element count through `.size` before initialization. The fit supplies this shape without reading a header from the old occupant. These observations impose no pointer ABI or manager splitting policy.
 
 The [33-byte model](../experiments/reuse/representation/README.md#external-offers-and-bounded-construction) fits a 16-aligned, 24-byte array into an 8-aligned selected field. Relative to that field, `prefix` is [0, 8), the target is [8, 32), and `leftover` is [32, 33). The suffix can supply at most one byte. A larger count misses without touching the field or its neighbors. Mere selection or subdivision neither writes payload nor grants readiness. A manager publishing a residual must withdraw the original whole offer from circulation. That earlier publication survives a later initializer failure.
 

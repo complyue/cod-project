@@ -1,8 +1,10 @@
 # CoD construction, bits ADTs and region acquisition
 
-Design revision: 85 · Recorded: 2026-12-02 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
+Design revision: 86 · Recorded: 2026-12-02 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
 
 ## Design authority
+
+R86 specifies how [raw places project through arrays and fields](#raw-places-and-explicit-readiness-assertions), [P-831](DesignAuthorityRegistry.md#p-831). R85/P-816/P-824 are **continued** for explicit readiness, owner/access, raw fill and initialization in a selected layout. Acceptance uses an array view with known shape and an uninitialized reference slot. [User decision](../CHANGELOG.md#h-raw-projection-and-erasure-20261202)
 
 R85 settles [initialization in fitted storage](#initialization-in-reused-storage) and the explicit raw array fill under D-22-RAW and D-14-STORAGE-REUSE, P-824. The r84 readiness assertion, constructor obligations, allowed earlier effects and cleanup are **continued**. [User decision](../CHANGELOG.md#h-fitted-place-catalog-20261202)
 
@@ -358,6 +360,10 @@ Public init writes take effect when executed; exceptions promise neither complet
 ### Raw places and explicit readiness assertions
 
 `raw` qualifies a typed place. Its type and layout are known, and it may already hold an initialized object. A helper receiving it can leave it untouched on normal return. The ordinary `init` contract can be used to initialize a writable destination and establish its readiness on success. Ordinary reads require readiness.
+
+Selecting an array element or an inline field of a raw place yields a raw place. A derived reference retains that qualification through a local alias, a stored binding, rebinding under its declared contract, and a module interface. A writable projected place can be passed to an appropriate `init` parameter. Selecting a ref or ptr field slot of a raw record permits addressing that slot. Following the reference stored there reads its contents and requires readiness of the slot.
+
+An established typed raw array view exposes its readonly `.size` as an independent `UInt64`. No-fill construction establishes the count in the initialized header. A successful fit establishes the count from the selected shape even before `init` writes a header. In both cases the element slots remain raw. An uninitialized pointer slot by itself supplies no array view from which to obtain a size. [Fitted storage geometry](RegionalOwnership.md#fitting-and-reusing-storage)
 
 A library or application author can explicitly assert readiness using the existing postfix type-assertion syntax. For example, given `raw ref slot:Entry in O`, the expression `slot : ref Entry in O` selects the place once and yields an ordinary reference to that same entry. A writable place gives read/write access. A readonly place can supply only a readonly view. The assertion applies to the declared type and retains its owner, lifetime, nullability and access restrictions. It performs no initialization, payload read or copy. Separate constructor, mandatory-write and custody obligations still apply.
 
