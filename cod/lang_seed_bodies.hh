@@ -5853,7 +5853,8 @@ class BodyExtraction {
         expect(sum_field(program, destination).stores_target() && !destination.fixed_binding,
                expr.at, "seed needs a writable stored reference field of the sum");
         op.regional_storage = destination.regional_storage;
-      } else if (destination.product_field && (container.kind == Type::product || container.kind == Type::exception)) {
+      } else if (destination.product_field && (container.kind == Type::product || container.kind == Type::region_schema ||
+                                               container.kind == Type::exception)) {
         const auto schema = container.kind == Type::exception
             ? *program.exception_types.at(container.identity).schema : container.identity;
         const auto &field = program.schemas.at(schema).fields.at(*destination.product_field);
