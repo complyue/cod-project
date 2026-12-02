@@ -1518,6 +1518,24 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
         if (readonly != 0:UInt8) { (facts[at].target_readonly <- readonly):void };
         return 0:UInt8
     };
+    if (local.mode == ReferenceLocal && type_name != no_node() &&
+        facts[initializer].kind == source_product_loan() && facts[initializer].selection == initializer &&
+        !facts[initializer].c_record_storage &&
+        region_holder_access(nodes, facts[initializer].owner) != NotRegionHolder) {
+        ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+        if (!describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, type) ||
+            type.kind != record_type() || type.identity != facts[initializer].identity ||
+            type.defining_module != facts[initializer].identity_module) return wrong_operand_type();
+        if (facts[initializer].reception != borrowed_ref() ||
+            facts[initializer].target_presence != present_target()) return unproved_nonnull_borrow();
+        if (required_owner != no_node() && required_owner != facts[initializer].owner)
+            return owner_conflict(nodes, facts[initializer].owner, required_owner);
+        if (readonly == 0:UInt8 && facts[initializer].target_readonly != 0:UInt8)
+            return expected_writable_place();
+        copy_fact(facts, at, initializer);
+        facts[at].target_readonly <- readonly;
+        return 0:UInt8
+    };
     if (pointer && type_name != no_node()) {
         ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
         if (describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, type) &&
@@ -11569,14 +11587,6 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     facts[input].target_presence != present_target() || facts[input].owner >= used)
                     return unproved_nonnull_borrow();
                 copy_fact(facts, at, input);
-                {{
-                    ref alias = make LocalBindingSites {
-                        binding <- no_node(); initializer <- no_node(); mode <- ReferenceLocal; declaration_const <- false
-                    };
-                    if (inspect_local_binding(nodes, revision, used, at, alias) && alias.declaration_const) {
-                        (facts[at].target_readonly <- 1:UInt8):void
-                    }
-                }};
                 return 0:UInt8
             };
             StoredProductReference { val receiver <-, val owner_site <-, val record <-, val target <-, val formal_owner <-, val nullable <-, val readonly <-, } -> {
