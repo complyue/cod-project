@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-12-02 — Observe live supplier returns during synchronous cleanup
+
+<a id="k-booter-live-supplier-return-20261202"></a>
+**K-BOOTER-LIVE-SUPPLIER-RETURN-20261202.** [The booter object route](https://github.com/complyue/cod-project/commit/9a7aa44add4623775b1f4901818415ed7e2b1313) supports return observation through single-brace bodies passed to fixed local ordinary here calls during the supplier's deferred execution. The exact supplier activation owns the live view. Receiver finally, delayed blocks, bodyless visits and prepared eager calls can read a successful outward return while its outcome is suspended. Each suspension keeps its own payload. Cleanup restores the earlier view on exit. The same completed owner roles supply borrowed result reception. [D-17 return-state contract](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+The linked booter and seed agree on the `9, 11, 9` overlap and cancellation trace, recursive supplier activations, an eager receiver defer and a receiver-local return. An attachment-local break leaves the pending supplier value at 7. Linked controls also distinguish typed null from an unprepared return, preserve feedback and borrowed-owner forwarding, and check prior files after rejection. Native callback crossings and a bound observation whose inferred supplier result remains unavailable retain located limits.
+
+The integrated seed-built and object-built booter check the full source, reproduce the seed's C providers and emit identical self-objects with SHA-256 `cd5d7e3f24691f7efdf4d6e5ef106937e58df5038d944b59e6c9a56dfaee0c3a`. The peak declaration, provider and object RSS over three runs on the existing dense fixtures is 71,580, 72,500 and 94,792 KiB. The Lexer and damaged dense inputs also meet their existing budgets.
+
+## 2026-12-02 — Use normal delivery from an immediate scope in omitted void results
+
+<a id="k-booter-omitted-void-scope-20261202"></a>
+**K-BOOTER-OMITTED-VOID-SCOPE-20261202.** [The booter](https://github.com/complyue/cod-project/commit/044901c0a8531924647f8bd6f891e629b10b2eb8) completes an omitted void function result using the existing result paths for an ordinary immediate full scope. A child-local return supplies successful delivery of that invocation. The parent still needs its own reached return or normal void tail. Entered calls and cleanup whose delivery is unrepresented cannot supply that evidence. [D-24 explicit return of a void expression](design/CallableResultInference.md#explicit-return-of-a-void-expression)
+
+On the integrated linked booter, all three commands admit `InferredFuncNested` and its void controls. The resulting program delivers 7 as in the seed. An explicitly typed scalar child delivers 19. Separate explicit-child controls observe 17 normally and 23 through a catch on body or cleanup failure. Required nonvoid results and functions with no independently established normal path reject with the previous provider pair and object intact.
+
+## 2026-12-02 — Save a returned function value for seed defer
+
+<a id="k-seed-stored-function-defer-20261202"></a>
+**K-SEED-STORED-FUNCTION-DEFER-20261202.** [The seed](https://github.com/complyue/cod-project/commit/4020353d44fc9dca906bb5c05f5efeb18dc95b39) translates `defer init(...)()` when an ordinary factory returns a capture-free function value with a fixed signature. The factory and the outer call's independent scalar operands prepare in order. Each successful registration retains its selected entry and operands for one invocation during the ordinary drain. The immediate invocation uses the same private signature. [D-17 registration and drain](design/ExceptionControl.md#deferred-work-and-explicit-scopes) · [Native handle disposal](applications/cod-booter/docs/LLVMInterop.md#native-handle-disposal)
+
+Linked seed probes distinguish normal registration, an initializer or operand failure, an unchecked cleanup failure and skipped registration. The native observer confirms that the selected cleanup sees the handle's acquisition still live and that native disposal runs exactly once, after the deferred work. Repeated registration retains the separate selections and prints `12` then `1`. The existing direct-call control produces identical bitcode and C providers. A procedure target, a borrowed callable signature and a signature mismatch through a renamed import reject with prior artifacts intact. Receiver-bound functor values and booter support remain open.
+
 ## 2026-12-02 — Check supplier return patterns in synchronous here bodies
 
 <a id="k-booter-supplier-return-source-20261202"></a>
