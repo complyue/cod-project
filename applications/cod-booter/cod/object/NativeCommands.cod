@@ -51,9 +51,12 @@ export data "C" NativeUnitRow {
 export array NativeUnitRows[UInt64]:NativeUnitRow;
 
 # Private initializer ordinals in checked graph publication order.
-export array NativeInitializers[UInt64]:UInt64;
+export data NativeInitializer { ordinal:UInt64, retained:bool, }
+export array NativeInitializers[UInt64]:NativeInitializer;
 
 export data NativePlan {
+    retains_startup:bool,
+    startup_functions:UInt64,
     here_outcomes:bool,
     exception_names:UInt64,
     used:UInt64,

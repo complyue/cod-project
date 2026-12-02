@@ -36,11 +36,14 @@ using "./../syntax/ParserStorage.cod" {
     AstRow, Tokens, ExprNodes, no_node, syntax_first, syntax_past, ModuleSelectionSites, inspect_module_selection,
     BulkSelectionSites, inspect_bulk_selection, PublicView { DefaultPublic },
     first_module_item, first_module_postpon, module_tail, SequenceEntry, inspect_sequence_entry, CallableSites, inspect_callable, inspect_default_set,
-    DeclarationSites, inspect_declaration, module_item_publication, SourceSpan,
+    DeclarationSites, inspect_declaration, module_item_publication, SourceSpan, block_tail, ungrouped,
+    DeferSites, inspect_defer, DirectCallSites, inspect_invocation,
 };
 using "./../syntax/ParserStorage.cod" ModuleSelectionMode { UseResource, ReexportResource };
 using "./../syntax/ParserStorage.cod" SelectionSyntax { SelectionReady };
-using "./../syntax/ParserStorage.cod" SequenceSyntax { ModuleSequence };
+using "./../syntax/ParserStorage.cod" SequenceSyntax { ModuleSequence, BlockSequence, ArgumentSequence };
+using "./../syntax/ParserStorage.cod" DeferSyntax { DeferBody };
+using "./../syntax/ParserStorage.cod" InvocationSyntax { OrdinaryInvocation };
 using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCallablePromise, CProvider, CEntry };
 using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, EnumTypeDeclaration, TypeSynonymDeclaration,
@@ -49,7 +52,9 @@ using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration, HandleTypeDeclaration, NamedRegion
 };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
-using "./../syntax/ParserStorage.cod" ExprPayload { BindSymbolEffect, InstallSymbolEffect, ScopedProcedureDefinition };
+using "./../syntax/ParserStorage.cod" ExprPayload {
+    BindSymbolEffect, InstallSymbolEffect, ScopedProcedureDefinition, IntegerLiteral, TypedIntegerLiteral, BooleanLiteral,
+};
 using "./../syntax/ParserStorage.cod" { name_syntax, NameSyntax { SymbolicName } };
 using "./../syntax/ParserStorage.cod" { NamedThrowSites, inspect_named_throw, first_named_throw };
 using "./../syntax" { ScanResult, ParseResult, FrontendResult, node_storage_exhausted, read_module };
@@ -100,7 +105,7 @@ using "./../semantics/CaseSchemas.cod" {
 using "./../semantics/NameResolution.cod" LocalRuntimeState { NoLocalRuntimeState };
 using "./../semantics/NameResolution.cod" {
     protected_symbol_name, unsupported_scoped_procedure,
-    NameBinding, NameBindings, NameWorkSlot, NameWork, ProductTypeRecovery, record_type, c_entry,
+    NameBinding, NameBindings, NameWorkSlot, NameWork, ProductTypeRecovery, record_type, c_entry, c_operation, local_binding,
     project_module_selection_candidates,
     ModuleNameUse { LexicalName }, first_module_variadic_formal
 };
@@ -112,6 +117,7 @@ using "./../semantics/NativeDeclarations.cod" {
     publish_interfaces, first_source_handle_callable, first_byte_function, finish_byte_function, first_array_slot_work,
     finish_array_slot_body, first_source_call_profile, readonly_indexed_byte_reader, prepared_formatting_method,
     publish_module_exports, publish_namespace_bindings, has_object_native_interface, stage_object_native_interfaces, prepare_object_native_calls, SuppliedViews, SuppliedView { NoSuppliedView, CheckedReadonlyReader },
+    prepared_native_scalars_only,
 };
 using "./../semantics/NativeDeclarations.cod" SuppliedView { PreparedSourceLoanProcedure, CheckedSourceLoanProcedure };
 using "./../semantics/NameResolution.cod" { TypeAssertionSelection { NoTypeSelection }, IntegerContext { NoIntegerContext } };
@@ -146,7 +152,7 @@ using "./../semantics/OperandChecking.cod" {
     OperandFact, OperandFacts, OwnerEvidence, CallOwners, OperandCheckResult, ReturnRecovery, rejected_return_result, wrong_return_type,
     OmittedVoidNeeds, OmittedVoidNeed, apply_omitted_void_uses, unproved_result_contract, void_result,
         prepare_imported_calls, ScopedTextOutcomes, ScopedTextOutcome, collect_text_outcomes, first_explicit_completion_contract, append_callable_interfaces, addition_interface_capacity, append_addition_interfaces, mark_literal_source_bodies, append_array_slot_interfaces,
-    check_source_value_families, unproved_text_receiver,
+    check_source_value_families, unproved_text_receiver, scalar_kind, local_place,
 };
 using "./../semantics/CompletionChecking.cod" {
     CompletionSite, CompletionSites, CompletionCheckResult, CompletionRecovery, CompletionRecoverySite,
@@ -162,7 +168,7 @@ using "./../semantics/ExceptionConstructionFacts.cod" { ExceptionConstructionFac
 using "./../semantics/ExceptionConstruction.cod" { ExceptionConstructionResult, check_exception_construction };
 using "./ModuleCompiler.cod" write_bound_commands;
 using "./../object/NativeCommands.cod" {
-    NativeCommand, NativeCommands, NativePlan, NativeUnitRow, NativeUnitRows, NativeInitializers,
+    NativeCommand, NativeCommands, NativePlan, NativeUnitRow, NativeUnitRows, NativeInitializers, NativeInitializer,
     NativeLiteralRange, NativeLiteralRanges, text_literal, exception_name, has_native_adapter_name,
 };
 using "./../StringTable.cod" { StringTable, StringSpan, intern_string, string_span, no_string };
@@ -403,7 +409,8 @@ proc reserve_initializers(objects:ObjectPublications in G, required:UInt64) -> v
     const ref rows = objects.initializers;
     val capacity <- rows.size;
     if (required <= capacity) return;
-    ref next = make NativeInitializers(growth_capacity(capacity, required), no_node()) in G;
+    ref next = make NativeInitializers(growth_capacity(capacity, required),
+        make NativeInitializer { ordinal <- no_node(); retained <- false }) in G;
     for (i in 0:UInt64 .. objects.initializer_used) { next[i] <- rows[i]; };
     objects.initializers = next
 }
@@ -751,6 +758,8 @@ data ModuleProgress {
     function_base:UInt64,
     functions:UInt64,
     initializer:UInt64,
+    initializer_retained:bool,
+    startup_functions:UInt64,
     command_count:UInt64,
     exception_names:UInt64,
     primitive_namespace:bool,
@@ -982,12 +991,67 @@ func finish_graph_omitted_void(nodes:const ExprNodes in N, pending:const Omitted
     return true
 }
 
-# Object startup can close this activation at the end of its suffix only
-# when it has no application-lifetime registration, storage or installation.
+func supported_startup_defer(nodes:const ExprNodes in N, names:const NameBindings in B,
+    facts:const OperandFacts in F, views:const SuppliedViews in V, action:UInt64, root:UInt64, revision:UInt64)
+    -> bool where {const owner N, const owner B, const owner F, const owner V} {
+    ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
+    ref tail = make UInt64 { no_node() };
+    ref item = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    if (names[action].scope != root || names[action].repeated_defer ||
+        inspect_defer(nodes, revision, root + 1:UInt64, action, deferred) != DeferBody ||
+        !block_tail(nodes, revision, root + 1:UInt64, deferred.operand, tail) ||
+        inspect_sequence_entry(nodes, revision, root + 1:UInt64, tail, item) != BlockSequence || item.previous != no_node())
+        return false;
+    val invocation <- item.item;
+    if (inspect_invocation(nodes, revision, root + 1:UInt64, invocation, call) != OrdinaryInvocation ||
+        names[call.callee].kind != c_operation() || facts[invocation].kind != void_result() ||
+        !prepared_native_scalars_only(views, invocation)) return false;
+    val argument <- call.arguments;
+    val value <- no_node();
+    val bits <- false;
+    for (unused in 0:UInt64 .. action) {
+        if (argument == no_node()) return true;
+        if (inspect_sequence_entry(nodes, revision, root + 1:UInt64, argument, item) != ArgumentSequence) return false;
+        value <- ungrouped(nodes, revision, root + 1:UInt64, item.item);
+        if (value >= action || !scalar_kind(facts[value].kind)) return false;
+        bits <- case nodes[value:AstRow] of {
+            Occupied { val syntax <- node, } -> case syntax.payload of {
+                IntegerLiteral -> true;
+                BooleanLiteral -> true;
+                TypedIntegerLiteral -> facts[value].constant_value != 0:UInt8;
+                _ -> false
+            };
+            _ -> false
+        };
+        if (!bits && (names[value].kind != local_binding() || facts[value].reception != local_place() ||
+            names[value].declaration >= action || names[names[value].declaration].scope != root)) return false;
+        (argument <- item.previous):void
+    };
+    return false
+}
+
+func startup_defer_problem(nodes:const ExprNodes in N, names:const NameBindings in B,
+    facts:const OperandFacts in F, sites:const CompletionSites in C, views:const SuppliedViews in V,
+    root:UInt64, revision:UInt64) -> UInt64
+    where {const owner N, const owner B, const owner F, const owner C, const owner V} {
+    val action <- sites[root].last_defer;
+    for (unused in 0:UInt64 .. root) {
+        if (action == no_node()) return no_node();
+        if (!supported_startup_defer(nodes, names, facts, views, action, root, revision)) return action;
+        (action <- sites[action].previous_defer):void
+    };
+    return action
+}
+
+# A retained startup root supports fixed ordinary actions on its own bits.
+# Their only escaping failure channel is invalid native provider status.
 func retained_initializer_site(nodes:const ExprNodes in N, names:const NameBindings in B,
-    facts:const OperandFacts in F, sites:const CompletionSites in C, root:UInt64) -> UInt64
-    where {const owner N, const owner B, const owner F, const owner C} {
-    if (sites[root].last_defer != no_node()) return sites[root].last_defer;
+    facts:const OperandFacts in F, sites:const CompletionSites in C, views:const SuppliedViews in V,
+    root:UInt64, revision:UInt64) -> UInt64
+    where {const owner N, const owner B, const owner F, const owner C, const owner V} {
+    val action <- startup_defer_problem(nodes, names, facts, sites, views, root, revision);
+    if (action != no_node()) return action;
     for (at in 0:UInt64 .. root) {
         if (facts[at].allocation_owner == root) return at;
         if (names[at].scope == root && (case nodes[at:AstRow] of {
@@ -1040,6 +1104,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         return if (delivered != Complete) { delivered } else { FormUnsupported }
     };
     ref plan = make NativePlan {
+        retains_startup <- false; startup_functions <- 0:UInt64;
         here_outcomes <- false; exception_names <- 0:UInt64;
         used <- 0:UInt64; functions <- 0:UInt64; function_base <- 0:UInt64; labels <- 0:UInt64; slots <- 0:UInt64; diagnostic <- 0:UInt8; node <- no_node();
         initialization_notes <- false; initialization_obligations <- false;
@@ -1087,12 +1152,14 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         if (checked && routines.size != 0:UInt64) { publish_object_call_exits(nodes, names, exits, routines, used, revision) }
     };
     if (checked && startup) {
-        val retained <- retained_initializer_site(nodes, names, facts, sites, result.frontend.tree.root);
+        val root <- result.frontend.tree.root;
+        val retained <- retained_initializer_site(nodes, names, facts, sites, views, root, revision);
         if (retained != no_node()) {
             delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(), 208:UInt8,
                 syntax_first(nodes, used, retained), syntax_past(nodes, used, retained), no_node(), keys, key_first, key_past, run);
             return if (delivered != Complete) { delivered } else { FormUnsupported }
-        }
+        };
+        (plan.retains_startup <- sites[root].last_defer != no_node()):void
     };
     val storage <- if (checked) {
         first_c_storage_operation(views, facts, result.frontend.tree.used)
@@ -1140,8 +1207,10 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
     progress[0:UInt64].command_count <- plan.used;
     progress[0:UInt64].exception_names <- plan.exception_names;
     progress[0:UInt64].functions <- plan.functions;
+    progress[0:UInt64].startup_functions <- plan.startup_functions;
     if (startup) {
-        (progress[0:UInt64].initializer <- progress[0:UInt64].function_base + result.frontend.tree.root):void
+        progress[0:UInt64].initializer <- progress[0:UInt64].function_base + result.frontend.tree.root;
+        (progress[0:UInt64].initializer_retained <- plan.retains_startup):void
     };
     progress[0:UInt64].labels <- plan.labels;
     progress[0:UInt64].slots <- plan.slots;
@@ -2364,6 +2433,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     val unit_past <- add_span(private_first, 0:UInt64, generic_count, no_node());
     val function_past <- add_span(progress[0:UInt64].function_base, 0:UInt64, progress[0:UInt64].functions, no_node());
     val next_function <- add_span(function_past, 0:UInt64, generic_count, no_node());
+    val function_end <- add_span(next_function, 0:UInt64, progress[0:UInt64].startup_functions, no_node());
     val next_method <- add_span(objects.method_used, 0:UInt64, generic_count, no_node());
     val initializer <- progress[0:UInt64].initializer;
     val next_initializer <- if (initializer == no_node()) { (objects.initializer_used) }
@@ -2371,7 +2441,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     if (export_past > named_past || named_past == no_node() || default_past == no_node() ||
         interface_past == no_node() ||
         command_past == no_node() || literal_past == no_node() || unit_past == no_node() ||
-        function_past == no_node() || next_function == no_node() || next_method == no_node() ||
+        function_past == no_node() || next_function == no_node() || function_end == no_node() || next_method == no_node() ||
         next_initializer == no_node() || (initializer != no_node() &&
             (!has_commands || initializer < progress[0:UInt64].function_base || initializer >= function_past)) ||
         ordinary_past == no_node() || module == 0:UInt64) return ScratchFailed;
@@ -2438,10 +2508,12 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     objects.command_used <- command_past;
     objects.unit_used <- unit_past;
     objects.literal_used <- literal_past;
-    objects.function_used <- next_function;
+    objects.function_used <- function_end;
     objects.method_used <- next_method;
     if (initializer != no_node()) {
-        objects.initializers[objects.initializer_used] <- initializer;
+        objects.initializers[objects.initializer_used] <- make NativeInitializer {
+            ordinal <- initializer; retained <- progress[0:UInt64].initializer_retained
+        };
         (objects.initializer_used <- next_initializer):void
     };
     return Complete;
@@ -2552,6 +2624,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             count <- 0:UInt64; named_count <- 0:UInt64; default_count <- 0:UInt64; interface_count <- 0:UInt64;
             purpose <- purpose; entry <- if (depth == 0:UInt64) { 1:UInt8 } else { 0:UInt8 };
             function_base <- 0:UInt64; functions <- 0:UInt64; initializer <- no_node();
+            initializer_retained <- false; startup_functions <- 0:UInt64;
             command_count <- 0:UInt64; exception_names <- 0:UInt64; primitive_namespace <- false;
             labels <- 0:UInt64; slots <- 0:UInt64;
             variadic_stop <- make VariadicProfileStop {
