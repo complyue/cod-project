@@ -183,7 +183,8 @@ using "./CaseSchemas.cod" {
         DirectRegionAcquisition, RegionLocalAcquisition, RegionFactory, RegionFactoryCallee, RegionRootField,
         RegionReferenceInitializer, RegionalArrayInitializer,
         ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
-        StoredProductReference, StoredProductAlias, StoredExtentField }
+        StoredProductReference, StoredProductAlias, StoredExtentField, ProductMemberFormal,
+        PlacedProductMember, ProductMemberInitializer, ProductMemberField }
 }
 using "./ExceptionPayload.cod" {
     CaughtFieldUses, CaughtFieldUse { CaughtField }, unknown_exception_field
@@ -213,7 +214,7 @@ using "./NativeDeclarations.cod" SuppliedView {
     OrdinaryHereArrayReceiver, ImportedHereCall, ImportedHereArrayReceiver,
     PreparedArgumentLabel, OrdinaryHereWrapper, OrdinaryHereInvocation,
     PreparedSumConstructor, PreparedSumField, PreparedSumFieldDestination, PreparedSumConstruction, PreparedSumArgument,
-    ObjectScalarIndex, ReadonlyByteRead, PreparedArrayConstruction, PreparedGenericConstruction, CheckedArrayMember, BoundGenericCall, ArraySlotFormal, IndexedArrayDestination,
+    ObjectScalarIndex, ReadonlyByteRead, PreparedArrayConstruction, PreparedGenericConstruction, CheckedArrayMember, CompletedProductMember, BoundGenericCall, ArraySlotFormal, IndexedArrayDestination,
     IndexedArraySource, EmptySumArrayFill, CheckedArraySlotBody, CheckedLiteralCall, CheckedReadonlyCall,
     CheckedScalarFunctionCall, CheckedScalarPredicateCall, SourceLoanProcedureCall,
     CheckedWriterCall, CheckedParserWriterCall, CheckedWorkspaceWriterCall, CheckedSumWriterCall, CheckedArrayCall, CheckedArrayReaderCall, ImportedProductWriter, CheckedImportedArraySlotCall
@@ -1020,6 +1021,14 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                 facts[formal].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 };
                 return 0:UInt8
             };
+            ProductMemberFormal { val bound <- definition, val member <-, val owner_site <-, val readonly <-, } -> {
+                if (bound != definition || form != ReferenceFormal || binding.readonly != readonly ||
+                    binding.owner_name >= used || names[binding.owner_name].declaration != owner_site ||
+                    !owner_parameter(nodes, owner_site)) return unproved_owner();
+                set_fact(facts, formal, generic_member_loan(), borrowed_ref(), owner_site, member, 0:UInt8);
+                (facts[formal].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 }):void;
+                return 0:UInt8
+            };
             ArrayFieldRecordFormal { val bound <- definition, val owner_site <-, val type <- value_type, val readonly <-, } -> {
                 if (bound != definition || form != ReferenceFormal || binding.readonly != readonly ||
                     binding.owner_name >= used || names[binding.owner_name].declaration != owner_site ||
@@ -1664,13 +1673,21 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
         return 0:UInt8
     };
     if (facts[initializer].kind == generic_member_loan()) {
-        if (local.mode != ReferenceLocal || type_name != no_node() ||
-            facts[initializer].reception != borrowed_ref() || facts[initializer].target_presence != present_target())
-            return unproved_operand();
-        if (facts[initializer].owner != names[at].scope)
+        if (local.mode != ReferenceLocal || facts[initializer].reception != borrowed_ref() ||
+            facts[initializer].target_presence != present_target()) return unproved_operand();
+        val actual_owner <- facts[initializer].owner;
+        if (actual_owner != names[at].scope && region_holder_access(nodes, actual_owner) == NotRegionHolder)
             return unproved_owner();
-        if (required_owner != no_node() && facts[initializer].owner != required_owner)
-            return owner_conflict(nodes, facts[initializer].owner, required_owner);
+        if (required_owner != no_node() && actual_owner != required_owner)
+            return owner_conflict(nodes, actual_owner, required_owner);
+        if (type_name != no_node()) {
+            if (type_name >= views.size || !(case views[type_name] of {
+                CompletedProductMember { val member <-, } -> member == facts[initializer].identity;
+                _ -> false
+            })) return wrong_operand_type();
+            if (readonly == 0:UInt8 && facts[initializer].target_readonly != 0:UInt8)
+                return expected_writable_place()
+        };
         copy_fact(facts, at, initializer);
         if (readonly != 0:UInt8) { (facts[at].target_readonly <- readonly):void };
         return 0:UInt8
@@ -3187,6 +3204,16 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         if (facts[operand].target_readonly != 0:UInt8 && facts[formal].target_readonly == 0:UInt8)
             return expected_writable_place();
         copy_fact(facts, argument, operand);
+        return record_owner_argument(nodes, facts, owners, formal, facts[operand].owner, argument, invocation)
+    };
+    if (kind == generic_member_loan() && operand < used && facts[operand].kind != never_result()) {
+        if (checked_ref_argument(nodes, argument) || facts[operand].kind != generic_member_loan() ||
+            facts[operand].identity != facts[formal].identity || facts[operand].reception != borrowed_ref())
+            return wrong_operand_type();
+        if (facts[operand].target_readonly != 0:UInt8 && facts[formal].target_readonly == 0:UInt8)
+            return expected_writable_place();
+        copy_fact(facts, argument, operand);
+        facts[argument].target_readonly <- facts[formal].target_readonly;
         return record_owner_argument(nodes, facts, owners, formal, facts[operand].owner, argument, invocation)
     };
     val value_issue <- 0:UInt8;
@@ -10071,6 +10098,57 @@ func check_extent_binding(nodes:const ExprNodes in N, facts:OperandFacts in F, a
     return 0:UInt8
 }
 
+func check_placed_product_member(nodes:const ExprNodes in N, facts:OperandFacts in F, links:const NameWork in W,
+    cases:const ConstructorCaseFacts in C, at:UInt64, member:UInt64, owner_site:UInt64, fields:UInt64,
+    first:UInt64, last:UInt64, used:UInt64) -> UInt8 where {const owner N, owner F, const owner W, const owner C} {
+    val item <- first;
+    val ready <- 0:UInt64;
+    val issue <- 0:UInt8;
+    for (unused in 0:UInt64 .. used) {
+        if (item == no_node()) {
+            if (ready != fields) return missing_product_initializer();
+            set_fact(facts, at, generic_member_loan(), borrowed_ref(), owner_site, member, 0:UInt8);
+            return 0:UInt8
+        };
+        if (item >= at) return invalid_operand_tree();
+        case cases[item] of {
+            ProductMemberInitializer { val construction <-, val declaration <-, val operand <-, val kind <-,
+                val array_member <-, val readonly <-, } -> {
+                if (construction != at || operand >= item || declaration >= at) return invalid_operand_tree();
+                if ((kind == array_type() || readonly) && facts[declaration].last_initializer == at)
+                    return repeated_readonly_initializer();
+                if (facts[operand].kind == never_result()) {
+                    set_result(facts, at, never_result());
+                    return 0:UInt8
+                };
+                if (kind == array_type()) {
+                    if (facts[operand].kind != source_array_loan() || facts[operand].reception != borrowed_ref() ||
+                        facts[operand].array_member != array_member) return wrong_operand_type();
+                    if (facts[operand].target_presence != present_target()) return unproved_nonnull_borrow();
+                    if (array_payload_readiness(facts, operand) != (ReadyPayload:PayloadReadiness))
+                        return raw_place_use_required();
+                    if (facts[operand].owner != owner_site)
+                        return owner_conflict(nodes, owner_site, facts[operand].owner);
+                    if (!readonly && facts[operand].target_readonly != 0:UInt8) return expected_writable_place()
+                } else {
+                    issue <- require_typed_bits(nodes, facts, operand, declared_scalar(kind));
+                    if (issue != 0:UInt8) return issue
+                };
+                if (facts[declaration].last_initializer != at) {
+                    facts[declaration].last_initializer <- at;
+                    (ready <- ready + 1:UInt64):void
+                }
+            };
+            _ -> { return invalid_operand_tree() }
+        };
+        if (item == last) { (item <- no_node()):void } else {
+            if (links[item].next <= item || links[item].next > last) return invalid_operand_tree();
+            (item <- links[item].next):void
+        }
+    };
+    return invalid_operand_tree()
+}
+
 func check_reference_record(nodes:const ExprNodes in N, facts:OperandFacts in F, links:const NameWork in L,
     cases:const ConstructorCaseFacts in C, at:UInt64, record:const DeclaredType in T, owner_site:UInt64,
     count:UInt64, begin:UInt64, last:UInt64, used:UInt64) -> UInt8
@@ -11784,6 +11862,32 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 copy_fact(facts, at, input);
                 return 0:UInt8
             };
+            PlacedProductMember { val member <-, val owner_site <-, val fields <-, val first <- first_initializer,
+                val last <- last_initializer, } -> {
+                facts[at].allocation_owner <- owner_site;
+                mark_allocation_before_initializers(facts, at);
+                return check_placed_product_member(nodes, facts, links, cases, at, member, owner_site, fields,
+                    first, last, used)
+            };
+            ProductMemberField { val receiver <-, val member <-, val owner_site <-, val kind <-, val array_member <-,
+                val readonly <-, val formal_owner <-, } -> {
+                if (receiver >= at) return unsupported_product_layout();
+                if (facts[receiver].kind == never_result()) { copy_fact(facts, at, receiver); return 0:UInt8 };
+                if (facts[receiver].kind != generic_member_loan() || facts[receiver].reception != borrowed_ref() ||
+                    facts[receiver].identity != member || facts[receiver].owner != owner_site ||
+                    facts[receiver].target_presence != present_target()) return unproved_owner();
+                if (kind != array_type()) {
+                    set_result(facts, at, declared_scalar(kind));
+                    return 0:UInt8
+                };
+                set_fact(facts, at, source_array_loan(), borrowed_ref(), owner_site, no_node(), 0:UInt8);
+                facts[at].array_member <- array_member;
+                facts[at].array_scalar <- scalar_u8();
+                facts[at].array_index_backing <- builtin_u64();
+                facts[at].target_readonly <- if (readonly) { 1:UInt8 } else { (facts[receiver].target_readonly) };
+                if (formal_owner) { require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement) };
+                return 0:UInt8
+            };
             StoredExtentField { val receiver <-, val owner_site <-, val record <-, val formal_owner <-, val readonly <-, } -> {
                 if (receiver >= at) return unsupported_product_layout();
                 if (facts[receiver].kind == never_result()) { copy_fact(facts, at, receiver); return 0:UInt8 };
@@ -12084,6 +12188,14 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     if (mode == PlaceRebind) {
         if (destination < cases.size) {
             case cases[destination] of {
+                ProductMemberField { val receiver <-, val kind <-, val fixed <-, val readonly <-, } | kind == array_type() -> {
+                    if (facts[destination].kind == never_result()) {
+                        copy_fact(facts, at, destination);
+                        return 0:UInt8
+                    };
+                    if (fixed || facts[receiver].target_readonly != 0:UInt8) return expected_writable_place();
+                    return check_array_rebind(nodes, facts, at, destination, assignment.input, readonly)
+                };
                 StoredExtentField { val receiver <-, val owner_site <-, val fixed <-, val readonly <-, } -> {
                     if (facts[destination].kind == never_result() || facts[assignment.input].kind == never_result()) {
                         set_result(facts, at, never_result());

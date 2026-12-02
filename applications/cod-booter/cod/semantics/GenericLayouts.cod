@@ -10,7 +10,7 @@ using "./../graph/ModuleExportStorage.cod" {
 };
 
 using "./NativeDeclarations.cod" {
-    NativeDeclarationResult, SuppliedViews, SuppliedView { PreparedGenericConstruction, CompletedArrayMember }
+    NativeDeclarationResult, SuppliedViews, SuppliedView { PreparedGenericConstruction, CompletedArrayMember, CompletedProductMember, BoundPlacedMemberInitializer }
 };
 
 using "./GenericTypes.cod" {
@@ -389,12 +389,21 @@ func check_null_initializer(rows:const ModuleInterfaces in I, published:UInt64, 
 
 func construction_problem(request:const GenericConstructionRequest in Q, constructor:UInt64) -> UInt8
     where {const owner Q} {
-    if (request.site == no_node()) return 152:UInt8;
     if (constructor == no_node()) return 157:UInt8;
-    if (request.form == (ByInitializer:GenericConstructionForm)) return 160:UInt8;
     if (request.has_arguments) return 162:UInt8;
     if (request.owner_site == no_node()) return 165:UInt8;
     return 0:UInt8
+}
+
+func bind_placed_initializer(views:SuppliedViews in V, report:NativeDeclarationResult in R,
+    site:UInt64, member:UInt64, owner_site:UInt64, constructor:UInt64) -> bool where {owner V, owner R} {
+    if (constructor != no_node() || owner_site >= site) {
+        report.diagnostic <- if (constructor != no_node()) { 160:UInt8 } else { 165:UInt8 };
+        report.node <- site;
+        return false
+    };
+    (views[site] <- make BoundPlacedMemberInitializer { member <- member; owner_site <- owner_site }):void;
+    return true
 }
 
 func apply_constructor_requests(local:const ModuleInterfaces in L, local_count:UInt64,
@@ -409,29 +418,34 @@ func apply_constructor_requests(local:const ModuleInterfaces in L, local_count:U
     val code <- 0:UInt8;
     for (at in 0:UInt64 .. requests.size) {
         product <- selected[at];
-        if (product != no_node()) {
+        if (product != no_node() && requests[at].site != no_node()) {
             site <- requests[at].site;
-            code <- construction_problem(requests[at], members.products[product].constructor);
-            if (code == 0:UInt8 && !checked[product]) {
-                code <- if (members.products[product].module == module) {
-                    check_null_initializer(local, local_count, members, product, writes)
-                } else {
-                    check_null_initializer(imported, imported_count, members, product, writes)
+            if (requests[at].form == (ByInitializer:GenericConstructionForm)) {
+                if (!bind_placed_initializer(views, report, site, product, requests[at].owner_site,
+                    members.products[product].constructor)) return false
+            } else {
+                code <- construction_problem(requests[at], members.products[product].constructor);
+                if (code == 0:UInt8 && !checked[product]) {
+                    code <- if (members.products[product].module == module) {
+                        check_null_initializer(local, local_count, members, product, writes)
+                    } else {
+                        check_null_initializer(imported, imported_count, members, product, writes)
+                    };
+                    if (code == 0:UInt8) { (checked[product] <- true):void }
                 };
-                if (code == 0:UInt8) { (checked[product] <- true):void }
-            };
-            if (code == 0:UInt8 && object_layout &&
-                members.products[product].field_count != members.products[product].object_words) {
-                (code <- 164:UInt8):void
-            };
-            if (code != 0:UInt8) {
-                report.diagnostic <- code;
-                (report.node <- if (site == no_node()) { at } else { site }):void;
-                return false
-            };
-            (views[site] <- make PreparedGenericConstruction {
-                owner_site <- requests[at].owner_site; member <- product; null_fields <- members.products[product].field_count
-            }):void
+                if (code == 0:UInt8 && object_layout &&
+                    members.products[product].field_count != members.products[product].object_words) {
+                    (code <- 164:UInt8):void
+                };
+                if (code != 0:UInt8) {
+                    report.diagnostic <- code;
+                    (report.node <- if (site == no_node()) { at } else { site }):void;
+                    return false
+                };
+                (views[site] <- make PreparedGenericConstruction {
+                    owner_site <- requests[at].owner_site; member <- product; null_fields <- members.products[product].field_count
+                }):void
+            }
         }
     };
     return true
@@ -476,6 +490,7 @@ export func complete_generic_constructions(local:const ModuleInterfaces in L, lo
             if (result.category == ConcreteArrayType) {
                 (views[at] <- make CompletedArrayMember { member <- result.identity }):void
             } else {
+                views[at] <- make CompletedProductMember { member <- result.identity };
                 (selected[at] <- result.identity):void
             }
         }

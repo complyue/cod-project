@@ -138,7 +138,7 @@ using "./../semantics/GenericLayouts.cod" {
     complete_generic_constructions, GenericConstructionRequests, GenericConstructionRequest,
     GenericConstructionForm { NoConstruction, ByInitializer, ByConstructor },
 };
-using "./../semantics/NameResolution.cod" { closed_product_binding, closed_array_binding, lexical_owner };
+using "./../semantics/NameResolution.cod" { closed_product_binding, closed_array_binding, lexical_owner, owned_region_binding };
 using "./../syntax/ParserStorage.cod" { ConstructionSites, inspect_construction,
     ConstructionSyntax { PositionalConstruction, BracedConstruction } };
 using "./../semantics/DeclarationTypes.cod" {
@@ -901,12 +901,14 @@ func prepare_graph_aggregate_operands(source:const SourceBytes in S, nodes:const
     names:NameBindings in W, selected:const SelectedExports in W, work:NameWork in W,
     spellings:const SourceBytes in G, spelling_size:UInt64, interfaces:const ModuleInterfaces in G,
     interface_count:UInt64, facts:const AggregateFacts in F, cases:ConstructorCaseFacts in C, views:const SuppliedViews in H,
-    required_site:UInt64 in R, result:ModuleBindingResult in R, native:bool) -> bool
-    where {const owner S, owner W, const owner G, const owner F, owner C, const owner H, owner R} {
+    members:const ConcreteMembers in M, module:UInt64, required_site:UInt64 in R,
+    result:ModuleBindingResult in R, native:bool) -> bool
+    where {const owner S, owner W, const owner G, const owner F, owner C, const owner H, const owner M, owner R} {
     val used <- result.frontend.tree.used;
     ref expressions = make DeclaredExpressionResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!prepare_constructor_cases(source, nodes, names, selected, work, spellings, spelling_size,
-        interfaces, interface_count, facts, cases, views, used, result.frontend.tree.revision,
+        interfaces, interface_count, facts, cases, views, members.products, members.arrays, members.fields,
+        module, used, result.frontend.tree.revision,
         native, required_site, expressions)) {
         binding_diagnostic(nodes, result, module_binding_failed(), expressions.diagnostic, expressions.node);
         return false
@@ -1718,8 +1720,8 @@ func reuse_published_array_terms(staged:const ModuleInterfaces in I, prefix:UInt
     return header == prefix
 }
 
-# Collect the actual construction sites and their already bound lexical
-# owners before completing member types or checking the initializer.
+# Collect actual construction sites and already bound owners before
+# completing member types or checking each initializer.
 func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W, staged:ModuleInterfaces in I,
     imported:const ModuleInterfaces in G, imported_count:UInt64, module:UInt64, prefix:UInt64,
@@ -1745,12 +1747,19 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
                 requests[requested].site <- at;
                 requests[requested].form <- if (shape == PositionalConstruction) { ByConstructor } else { ByInitializer };
                 requests[requested].has_arguments <- construction.contents != no_node();
-                owner_site <- names[at].scope;
-                if (owner_site < used && construction.queried_operand == no_node() &&
-                    (construction.placement == no_node() ||
-                     (names[construction.placement].kind == lexical_owner() &&
-                      names[construction.placement].declaration == owner_site))) {
-                    (requests[requested].owner_site <- owner_site):void
+                if (shape == BracedConstruction) {
+                    if (construction.queried_operand == no_node() && construction.placement < at &&
+                        names[construction.placement].kind == owned_region_binding()) {
+                        (requests[requested].owner_site <- names[construction.placement].declaration):void
+                    }
+                } else {
+                    owner_site <- names[at].scope;
+                    if (owner_site < used && construction.queried_operand == no_node() &&
+                        (construction.placement == no_node() ||
+                         (names[construction.placement].kind == lexical_owner() &&
+                          names[construction.placement].declaration == owner_site))) {
+                        (requests[requested].owner_site <- owner_site):void
+                    }
                 }
             }
         }
@@ -1963,7 +1972,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     ref cases = make ConstructorCaseFacts(case_capacity, make NoConstructorCase {});
     ref required_site = make UInt64 { source_call_profile };
     if ((!native || object_cases) && !prepare_graph_aggregate_operands(source, nodes, names, selected, work,
-        spellings, spelling_size, published_interfaces, interface_count, aggregate_facts, cases, views, required_site, result, native)) {
+        spellings, spelling_size, published_interfaces, interface_count, aggregate_facts, cases, views,
+        members, progress[0:UInt64].identity, required_site, result, native)) {
         delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic,
             result.frontend.diagnostic_first, result.frontend.diagnostic_past, result.related_first,
             keys, key_first, key_past, run);
