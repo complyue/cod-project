@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-02 — Check and emit concrete generic named arrays
+
+<a id="k-booter-generic-named-arrays-20261202"></a>
+**K-BOOTER-GENERIC-NAMED-ARRAYS-20261202.** [The booter](https://github.com/complyue/cod-project/commit/90ba7b30cd3a47caf2e47fa9146bbf628ffaaa88) completes supported generic named-array members before operand checking. The defining family and ordered canonical arguments identify the member across imports and renames. A completed closed readonly formal can carry that same identity through an exported signature without a local construction. The ordinary array layout and private call paths consume those facts. [D-07 generic named arrays](design/DomainLanguageDesign.md#generic-named-arrays)
+
+The linked placed `VectorCells[UInt8]` example returns 0 and a fill/read of the booter's `VisitSlot` returns 31. Direct, renamed and re-exported readonly formals link, including a distinct branded actual. The three commands preserve the previous object and both C providers on rejected identity, owner, access, fill, arity and index cases. The integrated array compiler also links the nullable package membership and refined field controls.
+
 ## 2026-12-02 — Refine readonly nullable sum formals
 
 <a id="k-booter-nullable-sum-formals-20261202"></a>

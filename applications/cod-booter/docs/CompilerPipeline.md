@@ -141,6 +141,10 @@ The declaration and provider checks can validate these facts using source inputs
 
 The linked Linux acceptance covers bundled ASCII and a sparse local enum with an alias. A lexical byte named `ESC` supplies the operand, a same-code value from another enum rejects, and a failed operand retains its original failure. The byte producer runs once in both the normal and invalid-code cases, and cleanup runs before the caller's catch. Positive signed-integer overflow aliases are rejected before narrowing. Negative expression spelling has its own reader boundary.
 
+### Generic named-array members
+
+The reader distinguishes a named array's single index group from a generic family head with an initial type parameter group. Binding records each demanded member. Completion resolves its ordered canonical arguments, index domain and element layout before operand checking. Imports and re-exports keep the defining family identity. A closed readonly formal can publish the completed type even when the defining routine allocates no array. The array's selected loan and actual owner follow the ordinary call rules. [Generic named arrays](../../../design/DomainLanguageDesign.md#generic-named-arrays)
+
 ### Type membership and adjacent sum field reads
 
 The booter checks and emits `isa` for represented concrete types and finite-bits sum alternatives. The selected operand is evaluated once. Membership on a nullable sum checks for a target before reading its tag. An ordinary fixed local function can receive and forward a readonly nullable sum loan with its actual owner.
