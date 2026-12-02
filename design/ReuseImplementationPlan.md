@@ -1,8 +1,10 @@
 # Reuse implementation and practical validation plan
 
-Plan revision: 4 · Recorded: 2026-12-01 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
+Plan revision: 5 · Recorded: 2026-12-02 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
 
 ## Design authority
+
+Revision 5 includes the [instance root binding](RegionalOwnership.md#owner-root-binding-at-placement) in P-808’s functional workload. P-806/P-807 continue for same-owner management. [User decision](../CHANGELOG.md#h-instance-root-binding-20261202)
 
 Revision 4 aligns the example root name with the [proposed vector family head](DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head). P-806–P-808 and the r3 functional workload are **continued**. [Scope and evidence](../CHANGELOG.md#h-container-family-heads-20261201)
 
@@ -47,7 +49,7 @@ region WorkingSet {
 The acceptance workload uses a fixed-slot strategy through `nodes` and two independent variable-size instances through `reuser` and `other_buffers`. The vector’s placement requirement selects `reuser`. All manager objects, persistent metadata and managed extents have the region as their actual owner. A scope-owned manager follows the corresponding same-owner rule with its lexical owner.
 
 - Include control blocks, free-list heads, bitmaps, extent descriptions, auxiliary indexes, persistent counters and metadata allocated during growth. Separate descriptors are allowed when they remain in the same owner. Ordinary temporary execution values retain their existing lexical rules.
-- Select the actual manager through the root/call path. A region identity or an object's type alone cannot select a unique allocator. Preserve multiple instances of the same implementation as well as different implementations.
+- Bind the actual manager to each container at construction. Grow an existing instance after rebinding the root and a new instance constructed afterward through the same helper. The first uses the original manager and the second uses the newly selected one. Include distinct managers of the same implementation in one owner.
 - Keep metadata references within the ordinary CoD reference/locator model. For any retained native component, inventory persistent addresses, sentinels and base-resolution assumptions explicitly. A caller-supplied payload arena does not by itself account for control storage.
 - Track each instance's managed extent set without requiring a permanent contiguous partition of the region. A region also contains roots, metadata and live objects; its entire payload is not automatically a free pool.
 - If a transfer between managers is implemented, remove the source's allocatable registration before publishing the destination's. This internal consistency condition adds no owner, permanent assignment or mandatory global overlap detector.

@@ -10,7 +10,7 @@
 
 ## 1. 通用 collections API
 
-[容器接口和内置集合的业务用例](../design/CollectionsAndBuiltinContainers.md#workloads-for-the-collection-design)已列入设计计划。类型族设计 PR 合并后，按用例开专项设计 PR。先用同一张装箱单区分顺序、去重与按键计数，再用异常批次验证成员交接和提前退出。具体接口签名在专项讨论中确定。[用户指定的顺序](../CHANGELOG.md#h-collection-design-direction-20261201)
+[容器接口和内置集合的业务用例](../design/CollectionsAndBuiltinContainers.md#workloads-for-the-collection-design)已列入设计计划。类型族设计 PR 合并后，按用例开专项设计 PR。先用同一张装箱单区分顺序、去重与按键计数，再判断异常批次已有的报告和提取能力是否足以满足业务需求。专项 PR 要说明谁需要新增接口及较简单的办法缺少什么；无实际增益就删减或推迟通用抽象。具体接口签名在专项讨论中确定。[用户指定的顺序](../CHANGELOG.md#h-collection-design-direction-20261201)
 
 ### 已敲定的范围
 

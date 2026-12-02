@@ -1,12 +1,14 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 249
+Discussion revision: 250
 
-Recorded: 2026-12-01
+Recorded: 2026-12-02
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+R250 aligns family placement with the [instance root binding](RegionalOwnership.md#owner-root-binding-at-placement). P-811/P-813 continue for family identity and fields. [User decision](../CHANGELOG.md#h-instance-root-binding-20261202)
 
 R249 applies the r248 field and member rules to a nullable measurement column. P-811–P-813 are **continued**. The [collection work plan](CollectionsAndBuiltinContainers.md#workloads-for-the-collection-design) owns the broader design. [User direction](../CHANGELOG.md#h-collection-design-direction-20261201)
 
@@ -507,7 +509,7 @@ data Bad  { ptr points:vector[ptr Point], }   # Rejected at vector[ptr Point]
 
 In the valid declaration, the outer `ptr points` may be null. The rejected mode is the one inside the second type application. A type synonym or renamed import preserves the family's admitted modes. A specialization must stay within the full head.
 
-The vector takes one written argument. `owner O:VectorStore` constrains the **placement of the container**, including an empty vector or one placed inline in another object. Forming or naming the member type needs no instance. Two placements in different qualifying owners have the same member identity. Each instance accesses the named root of its own owner under the [owner root rules](RegionalOwnership.md#structural-roots-on-general-owners).
+The vector takes one written argument. `owner O:VectorStore` constrains the **placement of the container**, including an empty vector or one placed inline in another object. Forming or naming the member type needs no instance. Two placements in different qualifying owners have the same member identity. Each instance binds its owner’s selected manager at construction. All later reuse through that instance uses the established [root binding](RegionalOwnership.md#owner-root-binding-at-placement).
 
 For a value element, inserting a finite-bits point from another owner transfers its value into the vector. Later changes to the source point leave the stored value intact. For a reference element, the slot binds an initialized target in the vector’s owner. Mutating that target is observable through the vector, and growth preserves the selected target. Retiring the old array of reference slots alone never surrenders their pointees. The mode constraint concerns the immediate element. A field inside its underlying type follows that field’s own declaration. Spare capacity contributes no logical elements. A positive-length ordinary array of required references still needs valid targets for its fill.
 

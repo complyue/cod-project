@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 149 · Recorded: 2026-12-01 · Status: design draft with scoped confirmed requirements.
+Design revision: 150 · Recorded: 2026-12-02 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+R150 binds the selected manager to the [placed instance](#owner-root-binding-at-placement), including lexical placement through `here`. P-815 supersedes r149’s live-slot proposal. P-806/P-807 and P-812 continue for the same actual owner, multiple managers and structural matching. [User decision](../CHANGELOG.md#h-instance-root-binding-20261202)
 
 R149 opens the [owner root alias view](#proposed-owner-root-alias-view) for discussion. P-806/P-807 and P-812 are **continued** for multiple same-owner managers and structural placement. The spelling and preservation of the chosen root through later uses are pending human review. [Design direction](../CHANGELOG.md#h-collection-design-direction-20261201)
 
@@ -462,30 +464,39 @@ Acceptance for the region-specific binder must use a root-policy method that all
 
 A structural schema in `owner O:VectorStore` qualifies either a structural region with matching roots or a full lexical scope that directly declares matching bindings. The schema selects by name, binding mode, required access and type, including established nominal conformance. For `ref reuser:Reuse` the target must have the same actual owner as the container. A concrete manager may satisfy the declared `Reuse` interface. A nominal opaque region supplies no structural evidence. The existing `where {region r:VectorStore}` continues to admit structural regions only.
 
-A [family head](DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head) can bind the placement owner by this rule. A callable can name the same requirement in `where {owner O:VectorStore}` for an input in `O`. Its body can select the live binding as `O.reuser`. The ordinary owner and target access checks still apply, including allocation restrictions through a const owner.
+A [family head](DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head) can bind the placement owner by this rule. A callable can name the same requirement in `where {owner O:VectorStore}` for an input in `O`. For an operation on an instance with that requirement, `O.reuser` uses the root binding established for the instance. The ordinary owner and target access checks still apply, including allocation restrictions through a const owner.
 
-For example, let a full scope directly declare `ref reuser:Reuse` selecting its own manager, then place a vector there. Ordinary grouping preserves that placement owner. Placing another vector in a fresh inner full scope requires that inner owner to qualify independently. Merely seeing the outer name or declaring a local ref to the outer manager supplies no such evidence. An inner caller operating on the already placed outer vector uses the outer owner’s root.
+For example, let a full scope directly declare `ref reuser:Reuse` selecting its own manager, then place a vector there. Ordinary grouping preserves that placement owner. Placing another vector in a fresh inner full scope requires that inner owner to qualify independently. Merely seeing the outer name or declaring a local ref to the outer manager supplies no such evidence. An inner caller operating on the already placed outer vector uses the manager selected for that vector at construction.
 
-Check the shape at placement. Check readiness when an operation actually selects the root. Reading the vector’s length needs no manager access. A growth operation that uses the root selects its current manager once and uses the same instance for the old backing’s handoff. A later growth may select a subsequently rebound root. Failure while preparing the handoff leaves the old backing published under the [vector growth contract](ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload). A root access through a lexical owner retains the ordinary owner-relative selection across [backing growth](RegionalAndLexicalStorageRefactor.md#growth-transfer-and-failure).
+Check the owner shape at placement. A container that binds a required manager selects an initialized, accessible target when it is constructed, including when it is initially empty or placed inline. Each growth uses that instance’s manager when acquiring backing and handing off the old backing. Reading the container’s length needs no manager access. Failure while preparing a handoff preserves the old backing under the [growth contract](ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload).
 
-### Proposed owner root alias view
+<a id="proposed-owner-root-alias-view"></a>
 
-A fulfillment service can keep two managers of the same `Reuse` type in one owner and use the same collection code with both. Suppose the collection requires a structural root named `reuser`. A candidate owner cast spells the required schema after `:` and maps an actual root to the required name with `as`, in the same direction as an import rename. The following illustrates proposed syntax for the owner position of `in`.
+### Owner root binding at placement
+
+An **owner root requirement** declares what an owner must supply. A placed container’s **root binding** provides the evidence that its owner satisfies that requirement. It associates the statically checked root name, mode, type and access with the actual owner and the target selected at construction. The same actual owner can satisfy the same requirement several ways. The binding retains the manager’s identity, so later mutations to that manager’s state remain observable.
+
+A structural owner view uses `actual as required` to adapt a root name. The cast design below includes both a named region and the current full lexical scope. `CollectionStore` is a structural schema and `WorkList` requires `owner O:CollectionStore`.
 
 ```cod
 region CollectionStore { ref reuser:Reuse, }
 region FulfillmentStore { ref packing:Reuse, ref proofs:Reuse, }
 
-# r is a live FulfillmentStore. WorkList requires owner O:CollectionStore.
-ref picks = make WorkList() in (r:CollectionStore { packing as reuser })
+# r is a live FulfillmentStore.
+ref orders = make WorkList() in (r:CollectionStore { packing as reuser })
 ref checks = make WorkList() in (r:CollectionStore { proofs as reuser })
+
+# In a full scope that directly declares a qualifying initialized ref packing.
+ref picks = make WorkList() in (here:CollectionStore { packing as reuser })
 ```
 
-Both lists reside in the same actual `r` and have the same member type. In the first view, `O.reuser` selects the live `r.packing` binding. In the second it selects `r.proofs`. The mapping aliases the root **name** to its existing binding. It performs no root write or manager allocation. In particular, rebinding `r.packing` later affects the next selection through the first view. An operation that already selected its manager finishes its handoff with that instance.
+In the last line, `here` selects the current full lexical owner. The root `packing` must be a direct binding of that owner, selecting a suitable manager in that same owner. An ordinary brace group keeps its full lexical owner. A fresh `{{ ... }}` has its own full owner, so seeing the outer `packing` by name is insufficient. The cast maps the name to `reuser` and grants only the access already supplied by that path.
 
-Under this proposal, explicit names resolve against roots the supplier can already select. Other required names match directly. A missing source, two explicit mappings to one required name, insufficient access, a wrong mode or a foreign-owner manager fails when checking the view. A cast preserves lifetime, allocation and cleanup responsibility. A qualifying lexical owner can expose bindings declared directly in its full scope by the same rule. An opaque region offers no structural names for the cast. Matching by manager type alone cannot choose between the two roots.
+Suppose `packing` selects A at construction. After a legal rebind to B, grow the existing list, construct a second list at the same site and pass each through the same helper. The first list must reuse through A and the second through B. A call that chooses either list at runtime can use the binding carried by the selected instance. Normal consumers never have to select a matching manager again.
 
-**Decision to test.** Pass `picks` and `checks` through the same helper and grow each later, after the placement expressions have finished. The proposed placement view keeps the original root *selection rule* available through the helper, so each operation sees the intended live root. Actual owner identity alone cannot distinguish the lists. Compare this with explicitly supplying the view again at a policy-using call. An inline field subsequently read through another path, or reopened in a DBMR, tests whether the mapping can be recovered from its declaration or must travel with the reference. Establish this before fixing the cast spelling, representation, or rules for joining two views of one owner. [Structural root access](GraphGrainedMemoryManagement.md#named-root-access-and-receiving-specifications) · [Multiple manager workload](ReuseImplementationPlan.md#required-manager-shape)
+The checker rejects a missing or unready root, a wrong mode or target type, a foreign-owner target, insufficient access, and an attempt to substitute another manager in an operation requiring this instance’s binding. Two different managers can have the same type and owner, so these facts alone cannot justify a substitution. A forwarding path must preserve the association. An opaque region supplies no structural names to adapt. Binding a root creates no new owner or lifetime.
+
+The recorded association is a semantic obligation. Known selections can reuse existing evidence; a runtime-dependent selection must remain recoverable wherever the instance is admitted. This imposes no particular pointer field, table or per-instance allocation. A persistent instance must preserve its selected target under ordinary relocation, including after reopening a DBMR where supported. Its encoding remains an implementation question. [Named structural roots](GraphGrainedMemoryManagement.md#named-root-access-and-receiving-specifications) · [Owner-relative storage](RegionalAndLexicalStorageRefactor.md#shared-owner-information-from-checked-declarations)
 
 ### Shared owner constraints across symbolic references
 

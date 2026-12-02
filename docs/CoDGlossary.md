@@ -1,6 +1,6 @@
 # CoD glossary
 
-Edition 6 adopts the [type family and specialization terminology](../CHANGELOG.md#h-family-specializations-20261201). Edition 5 illustrates the [bottom result type](../design/CallableResultInference.md#the-bottom-result) with an ordinary [host module procedure](../design/ModuleWorlds.md#command-body-and-host-modules). Use the general context for terms a CoD programmer and a designer or implementer need when discussing the same program. Each definition links to its contract or to the example that gives the term its meaning.
+Edition 7 adds the [instance root binding](../CHANGELOG.md#h-instance-root-binding-20261202) to the owner vocabulary. Edition 6 adopts the [type family and specialization terminology](../CHANGELOG.md#h-family-specializations-20261201). Edition 5 illustrates the [bottom result type](../design/CallableResultInference.md#the-bottom-result) with an ordinary [host module procedure](../design/ModuleWorlds.md#command-body-and-host-modules). Use the general context for terms a CoD programmer and a designer or implementer need when discussing the same program. Each definition links to its contract or to the example that gives the term its meaning.
 
 For worked examples, use the [user context](#user-context). For vocabulary specific to compiler internals, use the [design and implementation context](#design-and-implementation-context). [Editorial scope](../CHANGELOG.md#h-idiomatic-guide-and-shared-terms-20261130) · [Entry default terminology](../CHANGELOG.md#h-entry-procedure-defaults-20261130)
 
@@ -50,6 +50,8 @@ export data Shipment
 ### Regions and graphs
 
 **Region, root.** A region holds storage for a graph of objects with a common lifetime. A root is a named field through which CoD accesses an intrinsic structural region. Direct pointer edges in a regional graph stay inside that region. [Regional ownership](../design/RegionalOwnership.md) · [Region roots](../design/GraphGrainedMemoryManagement.md#structural-region-definitions-and-variable-storage)
+
+**Owner root requirement, root binding.** A requirement such as `ref reuser:Reuse` describes a root the placement owner must supply. The container’s root binding records which actual manager satisfies that requirement for this instance, under the checked owner and access rules. If the source root is rebound, existing containers keep their selected manager. [Owner root binding at placement](../design/RegionalOwnership.md#owner-root-binding-at-placement)
 
 **Structural region, nominal region.** A structural requirement names the roots a region must provide and admits additional roots. An opaque nominal `region type` matches by exact declared type identity. It exposes no CoD roots. Its constructors and methods form the CoD interface. Its provider controls its private representation. [Structural regions](../design/GraphGrainedMemoryManagement.md#structural-region-definitions-and-variable-storage) · [Opaque nominal regions](../design/GraphGrainedMemoryManagement.md#opaque-nominal-region-types)
 

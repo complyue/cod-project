@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-02 — Instance root bindings and necessity of collection interfaces
+
+<a id="h-instance-root-binding-20261202"></a>
+**H-INSTANCE-ROOT-BINDING-20261202.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the user required a dynamic association with the container and static rejection of wrong uses, gave the lexical `here` cast, and settled rebinding explicitly: “Keep A for existing instances; new instances use B”. [D-14 r150](design/RegionalOwnership.md#owner-root-binding-at-placement) supersedes the [r149 live-slot proposal](https://github.com/complyue/cod-project/blob/9197a163db2071b3e44c6a050c07b46de5dbd508/design/RegionalOwnership.md#proposed-owner-root-alias-view). D-07 r250, Reuse plan r5 and glossary edition 7 use the instance binding as evidence for the owner root requirement. P-812 and P-806/P-807 are **continued** for same-owner placement and multiple managers. Registry r1456/P-815 identifies the two-instance discrimination. Physical evidence representation remains open.
+
+<a id="h-collection-necessity-20261202"></a>
+**H-COLLECTION-NECESSITY-20261202.** The same user directed “严格杜绝过度设计” and asked that the next focused PR examine the business value of the independently owned exception collection. [D-30 r30](design/CollectionsAndBuiltinContainers.md#workloads-for-the-collection-design) requires an actual caller and comparison with the simplest sufficient existing operation. P-814 continues for workload-led design. D-17’s dedicated reporting and extraction remain qualified in their existing scope. No general collection interface is selected by this example.
+
 ## 2026-12-01 — Workload-led collection design and owner root view proposal
 
 <a id="h-collection-design-direction-20261201"></a>
