@@ -66,6 +66,8 @@ class LLVMEmission {
       llvm::StructType::create(context_, {b_.getInt64Ty(), b_.getInt8Ty()}, "cod.array.header");
   enum ExtentField { extent_offset, extent_bytes, extent_count, extent_before, extent_after };
   llvm::StructType *raw_extent_ = llvm::StructType::get(context_, std::vector<llvm::Type *>(5, b_.getInt64Ty()));
+  // A regional offer stores a displacement from its own field slot and its exact byte length.
+  llvm::StructType *stored_extent_ = llvm::StructType::get(context_, {b_.getInt64Ty(), b_.getInt64Ty()});
   llvm::StructType *borrowed_array_ =
       llvm::StructType::create(context_, {array_header_, b_.getPtrTy()}, "cod.array.borrowed");
   llvm::StructType *native_array_view_ =
@@ -411,8 +413,10 @@ class LLVMEmission {
     auto [position, inserted] = regional_product_layouts_.try_emplace(id);
     if (inserted) {
       std::vector<llvm::Type *> fields;
-      for (const auto &field : program_->schemas.at(id).fields)
-        fields.push_back(field.stores_target() ? b_.getInt64Ty() : inline_layout(field.type));
+      for (const auto &field : program_->schemas.at(id).fields) {
+        if (field.type.kind == Type::raw_extent) fields.push_back(stored_extent_);
+        else fields.push_back(field.stores_target() ? b_.getInt64Ty() : inline_layout(field.type));
+      }
       if (fields.empty()) fields.push_back(b_.getInt8Ty());
       position->second = llvm::StructType::get(context_, fields);
     }
@@ -730,6 +734,44 @@ class LLVMEmission {
     for (unsigned i = 0; i < values.size(); ++i)
       b_.CreateStore(values[i], b_.CreateStructGEP(raw_extent_, descriptor, i));
     return descriptor;
+  }
+
+  llvm::Value *load_stored_extent(llvm::Value *field, llvm::Value *owner) {
+    auto *displacement = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(stored_extent_, field, 0));
+    auto *start = b_.GetInsertBlock();
+    auto *present = block("offer.present"), *join = block("offer.selection");
+    b_.CreateCondBr(b_.CreateICmpEQ(displacement, integer(0)), join, present);
+    b_.SetInsertPoint(present);
+    auto *bytes = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(stored_extent_, field, 1));
+    auto *offset = b_.CreateAdd(regional_locator(owner, field), displacement);
+    auto *descriptor = extent_descriptor(offset, bytes);
+    b_.CreateBr(join);
+    b_.SetInsertPoint(join);
+    auto *selected = b_.CreatePHI(b_.getPtrTy(), 2);
+    selected->addIncoming(null_pointer(), start);
+    selected->addIncoming(descriptor, present);
+    return selected;
+  }
+
+  llvm::Value *store_extent(llvm::Value *field, llvm::Value *owner, llvm::Value *descriptor) {
+    auto *start = b_.GetInsertBlock();
+    auto *present = block("offer.store.present"), *join = block("offer.store");
+    b_.CreateCondBr(b_.CreateIsNull(descriptor), join, present);
+    b_.SetInsertPoint(present);
+    auto *relative = b_.CreateSub(extent_word(descriptor, extent_offset), regional_locator(owner, field));
+    auto *length = b_.CreateSelect(b_.CreateICmpEQ(relative, integer(0)), integer(0),
+                                   extent_word(descriptor, extent_bytes));
+    b_.CreateBr(join);
+    b_.SetInsertPoint(join);
+    auto *displacement = b_.CreatePHI(b_.getInt64Ty(), 2);
+    displacement->addIncoming(integer(0), start);
+    displacement->addIncoming(relative, present);
+    auto *bytes = b_.CreatePHI(b_.getInt64Ty(), 2);
+    bytes->addIncoming(integer(0), start);
+    bytes->addIncoming(length, present);
+    b_.CreateStore(displacement, b_.CreateStructGEP(stored_extent_, field, 0));
+    b_.CreateStore(bytes, b_.CreateStructGEP(stored_extent_, field, 1));
+    return b_.CreateSelect(b_.CreateICmpEQ(displacement, integer(0)), null_pointer(), descriptor);
   }
 
   llvm::Value *emit_extent_erasure(const Expression &expr, const CheckedOperation &fact, bool discard) {
@@ -4383,6 +4425,8 @@ class LLVMEmission {
       return destination;
     }
     auto *target = view_address(source);
+    if (checked_.at(&expr).operand_type.kind == Type::raw_extent)
+      return store_extent(destination, prepared.regional_owner, target);
     if (prepared.regional_owner)
       b_.CreateStore(regional_locator(prepared.regional_owner, target), destination);
     else b_.CreateStore(target, destination);
@@ -5459,8 +5503,11 @@ class LLVMEmission {
         if (projection != Projection::slot && description.stores_target()) {
           if (fact.regional_storage) {
             auto *owner = selected_owner(expr);
-            auto *offset = b_.CreateLoad(b_.getInt64Ty(), slot);
-            field = regional_target(owner, offset, regional_field_target_layout(description.type));
+            if (description.type.kind == Type::raw_extent) field = load_stored_extent(slot, owner);
+            else {
+              auto *offset = b_.CreateLoad(b_.getInt64Ty(), slot);
+              field = regional_target(owner, offset, regional_field_target_layout(description.type));
+            }
           } else field = b_.CreateLoad(b_.getPtrTy(), slot);
         }
         if (!read) return field;
@@ -5683,6 +5730,12 @@ class LLVMEmission {
       const bool direct = member.storage == PlaceKind::value;
       if (regional_owner && !direct) {
         auto *slot = b_.CreateStructGEP(layout, address, index);
+        if (member.type.kind == Type::raw_extent) {
+          auto *descriptor = emit_expression(input, Projection::target);
+          if (!reachable()) return;
+          store_extent(slot, regional_owner, descriptor);
+          continue;
+        }
         if (write.initialize_nested_product) {
           auto *target = reserve_regional_row(regional_owner, regional_product_layout(member.type.identity), input.at);
           emit_product_initializers(input, target, regional_owner);

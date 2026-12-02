@@ -1178,8 +1178,15 @@ class ModuleBinder {
     const auto storage = place_kind(field.declaration_kind.empty() || field.declaration_kind == "val",
                                     field.declaration_kind == "ref");
     auto type = expand_field_type(field.type, field.at, members);
+    if (field.raw_target && storage == PlaceKind::pointer && type == Type::void_type) {
+      if (schema.source->kind != Form::Kind::data || schema.source->c_data)
+        implementation_gap(field.at, "stored erased offers outside ordinary regional products");
+      schema.bits = false;
+      schema.fields.push_back({&field, raw_extent_type(), storage});
+      return;
+    }
     if (field.raw_target && (storage != PlaceKind::reference || type.kind != Type::array))
-      implementation_gap(field.at, "raw stored targets outside non-null array references");
+      implementation_gap(field.at, "raw stored targets outside non-null array references and erased offers");
     require_ordinary_callable_type(type, field.at);
     if (type.kind == Type::builder_storage) {
       if (schema.source->kind != Form::Kind::data || schema.source->c_data || schema.source->parameters.size() != 1 ||

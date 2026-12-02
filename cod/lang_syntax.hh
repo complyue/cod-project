@@ -1040,7 +1040,8 @@ class Parser {
       type_separator();
       const bool read_only = take("const");
       auto type = parse_type();
-      if (type == Type::void_type) fail(field.at, "a product field must have a value type");
+      if (type == Type::void_type && !(raw_target && mode == "ptr"))
+        fail(field.at, "a product field must have a value type");
       fields.push_back({field.text, type, field.at, false, {}});
       fields.back().declaration_kind = mode;
       fields.back().fixed_binding = fixed_binding;

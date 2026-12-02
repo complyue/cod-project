@@ -4924,6 +4924,8 @@ class BodyExtraction {
       write.type = write.operand_type = type;
       write.product_field = ordinal;
       const bool reference = field.storage != PlaceKind::value;
+      if (type.kind == Type::raw_extent)
+        expect(placement.regional, item.at, "a stored erased offer requires regional placement");
       if (!reference) expect(declarations().bits_payload(type), item.at,
                              "seed needs an inline bits field in a braced product initializer");
       const bool contextual_make = input.kind == Kind::make_object && input.owner_name.empty();
@@ -5836,7 +5838,9 @@ class BodyExtraction {
     static CheckedOperation reference_slot(const CheckedProgram &program, const std::vector<CheckedBinding> &bindings,
                                            const Expression &expr, const CheckedOperation &target,
                                            const CheckedOperation &destination) {
-      expect(target.type.kind != Type::raw_extent, expr.at, "seed admits fixed local bounded extent bindings");
+      if (target.type.kind == Type::raw_extent)
+        expect(destination.regional_storage && destination.product_field && destination.operand_type.kind == Type::product,
+               expr.at, "bounded extent rebinding requires a stored regional field");
       CheckedOperation op;
       op.type = op.operand_type = target.type;
       op.view = true;
@@ -7786,7 +7790,10 @@ class BodyExtraction {
       op.read_only = base.read_only || (member.stores_target() ? member.readonly_target() : readonly_field(member));
       op.fixed_binding = base.read_only || (member.direct_text_place() ? readonly_field(member) : member.source->fixed_binding);
       op.owners = base.owners;
-      if (member.source->raw_target) op.readiness = PayloadReadiness::raw_elements;
+      if (member.type.kind == Type::raw_extent)
+        expect(op.regional_storage, expr.at, "a stored erased offer needs its actual region");
+      if (member.source->raw_target && member.type.kind == Type::array)
+        op.readiness = PayloadReadiness::raw_elements;
       else if (base.readiness == PayloadReadiness::raw_slot) op.readiness = PayloadReadiness::raw_slot;
       op.nullable_view = member.storage == PlaceKind::pointer;
       if (op.nullable_view) op.targets.insert(null_target);
