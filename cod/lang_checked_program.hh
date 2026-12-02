@@ -485,6 +485,7 @@ struct CheckedMethod {
   std::optional<size_t> exception_initializer;
   bool product_initializer = false;
   std::optional<size_t> family;
+  std::optional<size_t> preceding_operator_family;
   std::optional<size_t> instance;
   std::vector<Type> parameters;
   ResultContract result;
@@ -574,6 +575,7 @@ struct CheckedFamily {
   std::vector<size_t> methods;
   std::vector<CheckedMethod> declarations;
   std::string operation;
+  std::vector<size_t> union_members = {};
 };
 
 struct CheckedNativeOperation {

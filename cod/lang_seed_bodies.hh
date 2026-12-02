@@ -1174,13 +1174,23 @@ class BodyExtraction {
          (method.here.empty() && reference_aggregate(*method.result.type)));
   }
 
+  static bool fixed_eager_method(const CheckedProgram &program, const CheckedMethod &method) {
+    return eager_operation(method.operation) && !method.source->c_linkage && method.here.empty() &&
+        method.type_parameters.empty() && method.input_owners().empty() &&
+        std::ranges::all_of(method.input_parameters(), [](const auto &parameter) {
+          return argument_mode(parameter) == ArgumentMode::value && !parameter.variadic &&
+              !parameter.automatic_conversion && !parameter.selects_caller_place();
+        }) && std::ranges::all_of(method.parameters, [&](const auto &type) { return program.bits_payload(type); });
+  }
+
   void require_callable_body(size_t method_id, const Location &at, bool allow_omitted_void) const {
     const auto &method = this->method(method_id);
     const auto &source = *method.source;
+    const bool eager = fixed_eager_method(declarations_.declarations_, method);
     expect(source.body && !source.implicit_scope && !source.supplied_scope && !source.supplied_group &&
-           !source.case_scan_scope && !source.symbolic && !method.interpretation &&
+           !source.case_scan_scope && !source.symbolic && (!method.interpretation || eager) &&
            !method.sum_initializer && !method.exception_initializer &&
-           (method.operation.empty() || method.operation == "<-") &&
+           (method.operation.empty() || method.operation == "<-" || eager) &&
            method.type_parameters.empty() && source.captures.empty() &&
            (method.result.type ?
             ordinary_borrowed_result(method) || method.result.owns_region() ||
@@ -2126,6 +2136,21 @@ class BodyExtraction {
       return extraction_.declarations_.ordinary_family(module_, name);
     }
 
+    const CheckedMethod *lexical_method() const {
+      const auto *body = &body_;
+      while (body->outline && body->outline->source->implicit_scope)
+        body = &extraction_.bodies_.at(body->outline->supplier);
+      return body->outline ? nullptr : &extraction_.method(body->instance.method);
+    }
+
+    bool eager_operator_site(const Expression &expr) const {
+      if (expr.preceding_operator) return true;
+      if (expr.intrinsic || expr.lexical_symbol_call || short_circuit(expr) || identity_operation(expr.text) ||
+          (expr.kind != Kind::call && expr.kind != Kind::unary && expr.kind != Kind::binary)) return false;
+      const auto *selected = family(expr.text);
+      return selected && eager_operation(selected->operation);
+    }
+
     bool intrinsic_available(const Expression &expr, const std::string &name) const {
       return expr.intrinsic || (!family(name) && !find(name) && !names().native_operations.contains(name));
     }
@@ -2639,6 +2664,36 @@ class BodyExtraction {
           ? std::move(skip) : join_replay_paths(std::move(skip), std::move(replay_paths_));
     }
 
+    static bool builtin_comparison(std::string_view name) {
+      return name == "==" || name == "!=" || name == "<" || name == ">" || name == "<=" || name == ">=";
+    }
+
+    static std::optional<IntegerNumeral> bare_integer(const Expression &input) {
+      const auto &literal = ungrouped_expression(input);
+      if (literal.kind == Kind::integer) return integer_numeral(literal.text);
+      return {};
+    }
+
+    template<typename Bind>
+    std::optional<ScalarOperands> bind_builtin_comparison(const Expression &expr, Bind bind) {
+      if (expr.children.size() != 2 || !builtin_comparison(expr.text)) return {};
+      const auto left = bare_integer(*expr.children[0]);
+      const auto right = bare_integer(*expr.children[1]);
+      if (left.has_value() == right.has_value()) return {};
+      const size_t literal = left ? 0 : 1;
+      const size_t typed = 1 - literal;
+      ScalarOperands operands{{}, 2};
+      // A bare integer has no evaluation effects. Bind its peer to learn
+      // the comparison type while retaining the written runtime order.
+      operands.inputs[typed] = bind(*expr.children[typed]);
+      const auto &source = *expr.children[literal];
+      if (const auto *ready = std::get_if<const CheckedOperation *>(&operands.inputs[typed]);
+          ready && numeric_integer_match(left ? *left : *right, (*ready)->type))
+        operands.inputs[literal] = contextual_numeric_operand(source, (*ready)->type);
+      else operands.inputs[literal] = bind(source);
+      return operands;
+    }
+
     CheckedOperation eager(const Expression &expr) {
       if (short_circuit(expr)) {
         expect(expr.children.size() == 2, expr.at, "logical operations require two inputs");
@@ -2652,9 +2707,15 @@ class BodyExtraction {
         join_logical_replay(expr, std::move(skip), right.type);
         return logical_operation(expr, left.type, right.type);
       }
+      require_scalar_builtin(expr);
+      if (const auto inputs = bind_builtin_comparison(expr, [&](const Expression &input) -> BoundOperand {
+            return &extract(input);
+          }))
+        return scalar_node(expr, *inputs, [](const BoundOperand &operand) -> const CheckedOperation & {
+          return *std::get<const CheckedOperation *>(operand);
+        });
       std::vector<Type> types;
       for (const auto &arg : expr.children) types.push_back(extract(*arg).type);
-      require_scalar_builtin(expr);
       return scalar_operation(expr, types);
     }
 
@@ -2663,8 +2724,10 @@ class BodyExtraction {
       confirm_intrinsic(expr, expr.text);
     }
 
-    static CheckedOperation scalar_operation(const Expression &expr, const std::vector<Type> &types) {
-      const auto types_resolved = eager_types(expr.text, types);
+    static CheckedOperation scalar_operation(const Expression &expr, const std::vector<Type> &types,
+                                              std::string_view operation = {}) {
+      if (operation.empty()) operation = expr.text;
+      const auto types_resolved = eager_types(operation, types);
       if (!types_resolved.error.empty()) fail(expr.at, types_resolved.error);
       auto op = types_resolved.completes ? CheckedOperation{} : abrupt_bits_result(types_resolved.result);
       if (types_resolved.completes) {
@@ -2672,7 +2735,7 @@ class BodyExtraction {
         op.operand_type = types_resolved.operand;
       }
       op.builtin = types_resolved.unary ? BuiltinOperation::unary : BuiltinOperation::binary;
-      op.builtin_name = expr.text;
+      op.builtin_name = operation;
       return op;
     }
 
@@ -3117,7 +3180,8 @@ class BodyExtraction {
       const auto first_parameters = first.input_parameters();
       const auto &roles = method.input_owners();
       const auto &first_roles = first.input_owners();
-      if (method.interpretation || (method.scope_inputs && !method.exception_initializer) ||
+      if ((method.interpretation && !fixed_eager_method(program, method)) ||
+          (method.scope_inputs && !method.exception_initializer) ||
           !method.type_parameters.empty() || !method.here.empty() || parameters.size() != method.parameters.size() ||
           roles.size() != first_roles.size()) return false;
       for (size_t i = 0; i < roles.size(); ++i)
@@ -3797,7 +3861,7 @@ class BodyExtraction {
         return call_named_procedure(expr, deferred);
       }
       CheckedOperation op;
-      if (expr.text == "[]<-" && expr.children.size() == 3) {
+      if (!expr.preceding_operator && expr.text == "[]<-" && expr.children.size() == 3) {
         op = bind_indexed_place(expr).operation;
         if (op.type == Type::never) return op;
         const auto &input = *expr.children[2];
@@ -3815,18 +3879,102 @@ class BodyExtraction {
         op.builtin = BuiltinOperation::array_length;
         return op;
       }
-      if (!expr.intrinsic)
+      if (!expr.intrinsic && !expr.preceding_operator)
         if (const auto *local = std::get_if<LocalProcedure>(find(expr.text)))
           return call_local(expr, *local, region_receiver, deferred);
-      if (!expr.intrinsic && !visible_local(expr.text)) {
+      if (!expr.intrinsic && !expr.preceding_operator && !visible_local(expr.text)) {
         if (const auto *formal = find_here(expr)) return invoke_here(expr, *formal, deferred);
         if (const auto builtin = selected_text_operation(expr.text))
           return std::get<CheckedOperation>(bind_text_operation(expr, *builtin));
         const auto native = names().native_operations.find(expr.text);
         if (native != names().native_operations.end()) return provider_call(expr, native->second, deferred);
       }
+      const auto *lexical = lexical_method();
       const auto *selected = family(expr.text);
-      expect(!expr.intrinsic && !visible_local(expr.text) && selected && !selected->symbol &&
+      if (expr.preceding_operator) {
+        expect(lexical && lexical->operation == expr.text && eager_operation(expr.text), expr.at,
+               "seed needs default within its fixed eager operator definition");
+        const auto predecessor = lexical->preceding_operator_family;
+        selected = predecessor ? &declarations().families.at(*predecessor) : nullptr;
+      } else if (lexical && selected &&
+                 extraction_.declarations_.receiving_view_affects(lexical->interpretation, *selected)) {
+        const auto name = selected->methods.empty() ? "'" + expr.text + "'" :
+            overload_name(expr, extraction_.method(selected->methods.front()));
+        implementation_gap(expr.at, "a receiving operator body needs a resolved view for " + name);
+      }
+      std::vector<const CheckedOperation *> operands;
+      std::optional<size_t> operator_method;
+      const auto &operation = selected ? selected->operation : expr.text;
+      if (!expr.intrinsic && eager_operation(operation) && !short_circuit(expr) &&
+          (expr.preceding_operator || !visible_local(expr.text))) {
+        expect(!expr.has_here_body() && std::ranges::none_of(expr.children, [](const auto &argument) {
+          return argument->spread || argument->checked_ref_argument || argument->kind == Kind::named_argument;
+        }), expr.at, "seed needs positional value operands for an eager operator");
+        std::vector<size_t> candidates;
+        if (selected) {
+          expect(!selected->symbol && selected->declarations.empty(), expr.at,
+                 "seed needs a finished ordinary operator view");
+          for (const auto id : selected->methods) {
+            const auto &candidate = extraction_.method(id);
+            if (candidate.parameters.size() != expr.children.size()) continue;
+            expect(fixed_eager_method(declarations(), candidate), expr.at,
+                   "seed needs fixed finite-bits operator inputs");
+            candidates.push_back(id);
+          }
+        }
+        std::vector<Type> types;
+        std::map<size_t, IntegerNumeral> numerals;
+        for (size_t i = 0; i < expr.children.size(); ++i) {
+          const auto &source = expr.children[i];
+          if (const auto literal = bare_integer(*source); literal && (!candidates.empty() || builtin_comparison(operation))) {
+            numerals.emplace(i, *literal);
+            operands.push_back(nullptr);
+            types.emplace_back(Type::integer);
+            continue;
+          }
+          const auto &operand = ordinary_operand(*source, OperandUse::ordinary_argument);
+          operands.push_back(&operand);
+          types.push_back(operand.type);
+          if (operand.type == Type::never) {
+            op.type = Type::never;
+            op.argument_sources.emplace();
+            for (size_t reached = 0; reached < types.size(); ++reached) {
+              // Unselected bare literals have no effect in an abrupt prefix.
+              if (numerals.contains(reached)) continue;
+              op.argument_sources->push_back(expr.children[reached].get());
+              op.arguments.push_back({ArgumentMode::value, types[reached]});
+            }
+            return op;
+          }
+        }
+        const auto *unresolved = numerals.empty() ? nullptr : &numerals;
+        std::erase_if(candidates, [&](size_t id) {
+          return !matches_fixed_inputs(declarations(), extraction_.method(id), types, true, &expr, unresolved);
+        });
+        if (candidates.empty()) {
+          for (const auto &[ordinal, numeral] : numerals) {
+            const auto &source = *expr.children[ordinal];
+            if (builtin_comparison(operation) && types.size() == 2 && numerals.size() == 1 &&
+                numeric_integer_match(numeral, types[1 - ordinal]))
+              types[ordinal] = contextual_numeric_operand(source, types[1 - ordinal])->type;
+            else types[ordinal] = ordinary_operand(source, OperandUse::ordinary_argument).type;
+          }
+          if (expr.preceding_operator && !eager_types(operation, types).error.empty())
+            fail(expr.at, "no applicable predecessor for '" + expr.text + "'");
+          return scalar_operation(expr, types, operation);
+        }
+        operator_method = rank_overload(extraction_.declarations_, expr, selected->methods.front(),
+                                        std::move(candidates), types, unresolved);
+        const auto &method = extraction_.method(*operator_method);
+        for (const auto &[ordinal, numeral] : numerals) {
+          CheckedOperation literal;
+          literal.type = method.parameters[ordinal];
+          literal.scalar_literal = true;
+          literal.integer = numeric_integer_match(numeral, literal.type).value();
+          operands[ordinal] = &remember(*expr.children[ordinal], std::move(literal));
+        }
+      }
+      expect(!expr.intrinsic && (expr.preceding_operator || !visible_local(expr.text)) && selected && !selected->symbol &&
              !selected->methods.empty() && selected->declarations.empty(),
              expr.at, "seed needs an unambiguous ordinary source call");
       if (selected->operation == "<-") {
@@ -3838,8 +3986,7 @@ class BodyExtraction {
         if (target.type == Type::never) return abrupt_write_target(expr);
         return explicit_text_transfer(expr, target, selected);
       }
-      std::vector<const CheckedOperation *> operands;
-      auto method_id = selected->methods.size() == 1 ? selected->methods.front() :
+      auto method_id = operator_method ? *operator_method : selected->methods.size() == 1 ? selected->methods.front() :
           select_overload(expr, *selected, operands);
       const auto &definition = extraction_.declarations_.method(method_id);
       expect(deferred || definition.result.owns_region() == region_receiver, expr.at,
@@ -4646,7 +4793,11 @@ class BodyExtraction {
         return true;
       } else if (inline_aggregate_type(type)) {
         source = binding ? bind_payload_operand(input, binding->recipes) : BoundOperand{&bits_copy_operand(input)};
-      } else source = &extract(input);
+      } else {
+        const bool contextual = !reference && write.product_field && numeric(type) &&
+            ungrouped_expression(input).kind == Kind::conditional;
+        source = &extract(input, false, false, OperandUse::expression, contextual ? &type : nullptr);
+      }
 
       if (const auto *pending = std::get_if<size_t>(&source)) {
         const auto index = binding->recipes.size();
@@ -4869,7 +5020,7 @@ class BodyExtraction {
 
     enum class OperandCompletion { normal, abrupt };
 
-    const CheckedOperation *array_literal_operand(const Expression &expr, const Type &destination) {
+    const CheckedOperation *contextual_numeric_operand(const Expression &expr, const Type &destination) {
       const auto &literal = ungrouped_expression(expr);
       if (!numeric(destination)) return nullptr;
       if (literal.kind == Kind::integer) {
@@ -4893,7 +5044,7 @@ class BodyExtraction {
     std::variant<OperandCompletion, size_t> bind_array_operand(const Expression &expr, const Type &destination,
                                                                bool length, ConstructionBinding *binding) {
       BoundOperand input;
-      if (const auto *literal = array_literal_operand(expr, destination)) input = literal;
+      if (const auto *literal = contextual_numeric_operand(expr, destination)) input = literal;
       else if (binding && scalar_type(destination) && scalar_recipe_site(expr))
         input = bind_scalar_value(expr, binding->recipes);
       else if (scalar_type(destination) && implicit_scope_call(expr)) {
@@ -5431,7 +5582,7 @@ class BodyExtraction {
       if (array.targets.contains(null_target)) record_exception_departure(ExceptionCategory::null_pointer);
 
       const auto &selector = *expr.children[1];
-      if (const auto *literal = array_literal_operand(selector, shape.index))
+      if (const auto *literal = contextual_numeric_operand(selector, shape.index))
         return prepare_index(expr, std::move(op), *literal);
       if (recipes && scalar_recipe_site(selector)) {
         const auto value = bind_scalar_value(selector, *recipes);
@@ -7850,7 +8001,7 @@ class BodyExtraction {
 
     static bool transfer_expression(const Expression &expr) {
       return (expr.kind == Kind::transfer && expr.children.size() == 2) ||
-          (expr.kind == Kind::call && expr.text == "[]<-" && expr.children.size() == 3);
+          (expr.kind == Kind::call && !expr.preceding_operator && expr.text == "[]<-" && expr.children.size() == 3);
     }
 
     bool c_string_assertion_site(const Expression &expr) const {
@@ -8037,7 +8188,9 @@ class BodyExtraction {
     }
 
     std::optional<OperandCall> method_operand_call(const Expression &expr, CallSite site) const {
-      if (expr.kind != Kind::call || expr.lexical_symbol_call || expr.intrinsic || expr.text == "[]<-" || expr.children.empty() ||
+      if (const auto *lexical = lexical_method(); lexical && lexical->interpretation) return {};
+      if (expr.kind != Kind::call || expr.lexical_symbol_call || expr.intrinsic || eager_operator_site(expr) ||
+          expr.text == "[]<-" || expr.children.empty() ||
           expr.has_here_body() || visible_local(expr.text) || visible_here_formal(expr.text) ||
           names().native_operations.contains(expr.text) || names().text_primitives.contains(expr.text) ||
           std::ranges::any_of(expr.children, [](const auto &argument) {
@@ -8607,6 +8760,7 @@ class BodyExtraction {
         if (const auto *pending = std::get_if<size_t>(&operation)) return *pending;
         return &remember(expr, std::move(std::get<CheckedOperation>(operation)));
       }
+      if (eager_operator_site(expr)) return &extract(expr, false, false, use);
       if (auto call = operand_invocation(expr)) return bind_operand_call(expr, recipes, std::move(*call));
       const bool grouped = expr.kind == Kind::grouped;
       if (!grouped && !scalar_operator(expr)) return &extract(expr, false, false, use);
@@ -8631,10 +8785,16 @@ class BodyExtraction {
       } else {
         expect(operands.count && operands.count <= operands.inputs.size(), expr.at,
                "seed needs a unary or binary scalar operand");
+        if (!grouped) {
+          require_scalar_builtin(expr);
+          if (const auto comparison = bind_builtin_comparison(expr, [&](const Expression &input) {
+                return bind_scalar_value(input, recipes);
+              }))
+            return finish_scalar_node(expr, recipes, *comparison);
+        }
         const auto operand_use = grouped && use == OperandUse::case_subject ? use : OperandUse::expression;
         for (size_t i = 0; i < operands.count; ++i)
           operands.inputs[i] = bind_scalar_value(*expr.children[i], recipes, operand_use);
-        if (!grouped) require_scalar_builtin(expr);
       }
       return finish_scalar_node(expr, recipes, std::move(operands));
     }
@@ -8930,7 +9090,7 @@ class BodyExtraction {
     }
 
     CheckedOperation bind_block_statements(const Expression &expr, size_t first, bool discard_iteration_result,
-                                           BlockPause *pause = nullptr) {
+                                           BlockPause *pause = nullptr, const Type *result_context = nullptr) {
       CheckedOperation op;
       for (size_t i = first; i < expr.children.size(); ++i) {
         const auto &item = *expr.children[i];
@@ -9195,7 +9355,8 @@ class BodyExtraction {
           const auto *outer = deferred_statement_;
           if (&expr == discarded_defer_block_) deferred_statement_ = &item;
           const auto &result = extract(item, discard,
-                                       intermediate && item.braced_if_with_empty_alternative());
+                                       intermediate && item.braced_if_with_empty_alternative(),
+                                       OperandUse::expression, intermediate ? nullptr : result_context);
           deferred_statement_ = outer;
           if (ordinal < pending_patterns_.size()) {
             auto &pattern = pending_patterns_[ordinal];
@@ -9212,7 +9373,7 @@ class BodyExtraction {
     }
 
     CheckedOperation bind_conditional_arms(const Expression &expr, bool returning, bool discard_result,
-                                           bool discard_guard) {
+                                           bool discard_guard, const Type *result_context = nullptr) {
       const auto &test = *expr.children.front();
       CheckedOperation op;
       if (returning) scopes_.emplace_back();
@@ -9231,12 +9392,15 @@ class BodyExtraction {
       }
       auto after_test = supplied_;
       auto before_arms = replay_paths_;
-      const auto &yes = possible ? extract(*expr.children[1], discard_result) : unselected_arm();
+      const auto bind_arm = [&](const Expression &arm) -> const CheckedOperation & {
+        return extract(arm, discard_result, false, OperandUse::expression, result_context);
+      };
+      const auto &yes = possible ? bind_arm(*expr.children[1]) : unselected_arm();
       scopes_.pop_back();
       auto after_yes = std::exchange(supplied_, std::move(after_test));
       auto yes_paths = std::exchange(replay_paths_, std::move(before_arms));
       enter_group(*expr.children[2]);
-      const auto &no = extract(*expr.children[2], discard_result);
+      const auto &no = bind_arm(*expr.children[2]);
       scopes_.pop_back();
       return join_conditional_arms(expr, yes, no, std::move(after_yes), std::move(yes_paths),
                                    discard_result || discard_guard);
@@ -9472,7 +9636,7 @@ class BodyExtraction {
     }
 
     CheckedOperation operation(const Expression &expr, bool discard_iteration_result,
-                               bool discard_statement_guard, OperandUse use) {
+                               bool discard_statement_guard, OperandUse use, const Type *result_context) {
       CheckedOperation op;
       switch (expr.kind) {
       case Kind::integer: case Kind::real: return numeric_literal(expr);
@@ -9504,7 +9668,7 @@ class BodyExtraction {
       case Kind::binary:
         if (identity_operation(expr.text)) return bind_reference_identity(expr);
         [[fallthrough]];
-      case Kind::unary: return eager(expr);
+      case Kind::unary: return eager_operator_site(expr) ? call(expr).value() : eager(expr);
       case Kind::call:
         return call(expr, discard_iteration_result ? CallSite::exception_source : CallSite::value).value();
       case Kind::value_call:
@@ -9588,7 +9752,7 @@ class BodyExtraction {
       case Kind::grouped:
         return grouped_result(extract(*expr.children.front(), discard_iteration_result, false,
                                       use == OperandUse::native_target || use == OperandUse::case_subject
-                                          ? use : OperandUse::expression));
+                                          ? use : OperandUse::expression, result_context));
       case Kind::typed_expression: return typed_expression(expr);
       case Kind::predicate_assertion: return predicate_assertion(expr, operand(expr, 0).type);
       case Kind::block: {
@@ -9602,7 +9766,7 @@ class BodyExtraction {
           return op;
         }
         enter_group(expr);
-        auto result = bind_block_statements(expr, 0, discard_iteration_result);
+        auto result = bind_block_statements(expr, 0, discard_iteration_result, nullptr, result_context);
         scopes_.pop_back();
         return result;
       }
@@ -9618,7 +9782,7 @@ class BodyExtraction {
           const auto &input = operand(expr, 0);
           if (check_conditional_test(expr, input.type)) return operand_result(input);
         }
-        return bind_conditional_arms(expr, returning, discard_iteration_result, discard_statement_guard);
+        return bind_conditional_arms(expr, returning, discard_iteration_result, discard_statement_guard, result_context);
       }
       case Kind::range_for: {
         auto header = prepare_range_bounds(expr);
@@ -10200,9 +10364,13 @@ class BodyExtraction {
     }
 
     const CheckedOperation &extract(const Expression &expr, bool discard_iteration_result = false,
-                                    bool discard_statement_guard = false, OperandUse use = OperandUse::expression) {
+                                    bool discard_statement_guard = false, OperandUse use = OperandUse::expression,
+                                    const Type *result_context = nullptr) {
       require_executable_expression(expr, use);
       require_return_destination(expr);
+      if (result_context && !discard_iteration_result &&
+          (expr.kind == Kind::integer || expr.kind == Kind::real))
+        if (const auto *literal = contextual_numeric_operand(expr, *result_context)) return *literal;
       // The lexical path ends at a return independently of its pending result.
       static const CheckedOperation terminal = [] {
         CheckedOperation operation;
@@ -10221,7 +10389,8 @@ class BodyExtraction {
         return terminal;
       }
       if (record_pending_return(expr)) return terminal;
-      return remember(expr, operation(expr, discard_iteration_result, discard_statement_guard, use), false, use);
+      return remember(expr, operation(expr, discard_iteration_result, discard_statement_guard, use, result_context),
+                      false, use);
     }
 
   public:

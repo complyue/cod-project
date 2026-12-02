@@ -424,6 +424,7 @@ struct Expression {
   std::unique_ptr<Expression> binding_name_error, annotation_error;
   std::shared_ptr<Form> definition = {};
   bool intrinsic = false;
+  bool preceding_operator = false;
   bool lexical_symbol_call = false;
   bool fixed_binding = false;
   bool read_only = false;
@@ -2446,6 +2447,17 @@ class Parser {
       return expr;
     }
     if (is("{")) return block();
+    if (is("default") && is("(", 1) &&
+        (is("[", 2) || (is("is", 2) && is("not", 3)) ||
+         (is(")", 3) && operation_token(tokens_[cursor_ + 2])))) {
+      expect("default");
+      auto operation = lexical_name();
+      operation.at.span.first = token.at.span.first;
+      auto expr = make(Expression::Kind::call, operation);
+      expr->preceding_operator = true;
+      arguments(*expr, !pipeline_operand);
+      return expr;
+    }
     if (take("intrinsic")) {
       if (!is("(")) fail(peek().at, "intrinsic requires a parenthesized operator or intrinsic name");
       auto expr = make(Expression::Kind::call, lexical_name(nullptr, true));
@@ -2742,6 +2754,8 @@ class Parser {
         continue;
       }
       if (is("}")) continue;
+      if (!initializer && result->children.back()->kind == Expression::Kind::pointer_group && is("return"))
+        continue;
       if (!initializer &&
           (result->children.back()->ordinary_braced_if() || result->children.back()->braced_ref_group()) &&
           starts_block_item()) continue;
