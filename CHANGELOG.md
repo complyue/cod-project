@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-02 — Let deferred cleanup supply a procedure result
+
+<a id="k-seed-cleanup-prepared-result-20261202"></a>
+**K-SEED-CLEANUP-PREPARED-RESULT-20261202.** [The seed](https://github.com/complyue/cod-project/commit/29d955543c5cabda4de065f2a5c8bb5f5e319afc) carries a valued procedure's normal body fallthrough into its drain as an unprepared result. The empty return test matches, and a bound pattern waits for a prepared payload. A cleanup return can supply the value. Ordinary completion still owing a result raises `MissingReturnError` after cleanup. A residual failure follows the existing propagation rule. The entered-call summary retains this distinction across represented cleanup and keeps an open outcome where the drain is unrepresented. [D-17 return state](design/ExceptionControl.md#return-state-inspection-and-replacement) · [Explicit callable returns](design/ExceptionControl.md#explicit-callable-returns)
+
+Linked scalar controls agree in the seed and booter. They distinguish a prepared body result, cleanup supplying a result, missing-result failure after cleanup, an escaping deferred aggregate and a pending body exception. A final statement returning a scalar has its effect and discards its value. The seed's replay control uses the captured handler for a direct missing return, a receiver whose drain leaves the result unprepared and an ordinary unrepresented drain. An explicit bare return from a valued procedure rejects with prior artifacts intact.
+
+The specialized seed translates the unchanged full booter to byte-identical C providers and LLVM IR with SHA-256 `157f1b5dba1ca5e93508b9bfc881ae493aae52d00b63d782ab320dfdcb6faa04`. Existing bound, empty and supplier-owned return-observation controls pass.
+
 ## 2026-12-02 — Admit call sequences in deferred return patterns
 
 <a id="k-booter-returning-call-sequence-20261202"></a>
