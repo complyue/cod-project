@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 39 · 2026-12-02 · Source design draft
+Design revision 40 · 2026-12-02 · Source design draft
 
 ## Design authority
+
+R40 updates the tally example to [short case heads](DomainLanguageDesign.md#short-case-heads-and-arm-separators). R39/P-825 is **continued** for lookup, iteration, live value slots and publication. [Spelling decision](../CHANGELOG.md#h-short-case-patterns-20261202)
 
 R39 records the [first-edition interfaces and providers](#first-edition-scope) under P-814/P-825. The user delegated the ordinary library choices, assigned conflicting structural mutation during ordinary traversal to the author, and permitted in-place updates of existing map values. This supersedes the earlier indirect-mutation rejection proposal. The r38 optional modes, r26 const keys, detached deque items, single-dimensional arrays and D-17's dedicated aggregate continue. [Human decision, design scope and acceptance](../CHANGELOG.md#h-fitted-place-catalog-20261202)
 
@@ -149,8 +151,8 @@ Here `slip` supplies occurrences, `seen` and `tally` are writable under their re
 visit(slip) (position, sheet) => {
     add(seen, sheet):void
     case lookup(tally, sheet) of {
-        (null) -> { put(tally, sheet, 1:UInt64) }
-        (ref count) -> { (count <- count + 1):void }
+        null -> { put(tally, sheet, 1:UInt64) }
+        ref count -> { (count <- count + 1):void }
     }
 }
 visit(tally) (sheet, count) => { write_quantity(sheet, count) }

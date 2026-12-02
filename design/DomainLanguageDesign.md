@@ -1,12 +1,14 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 254
+Discussion revision: 255
 
 Recorded: 2026-12-02
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+R255 extends [direct case heads](#short-case-heads-and-arm-separators) under D-07-CASE, P-826. Literals and a single explicit receiver may use the short spelling. An optional semicolon may precede any direct arm, including the first. The r206 matching, guard, body and scope rules and D-10’s layout-independent separator policy are **continued**. [User decision and acceptance](../CHANGELOG.md#h-short-case-patterns-20261202)
 
 R254 specifies [stored element modes, bits constraints and shared type bounds](#stored-element-modes-and-shared-type-bounds) under D-07-CONTAINER-HEADS, P-820–P-822. The r253 member identity, owner, shared-method coverage and ordinary call rules are **continued**. D-30r38 extends the bundled optional sum to all three modes. [User decision and acceptance](../CHANGELOG.md#h-family-storage-and-bounds-20261202)
 
@@ -598,7 +600,7 @@ Matching the written inputs and visible conformances must establish one common c
 
 #### Typed enums
 
-A [typed enum](TypedEnums.md#declaration-and-value-identity) declares a closed nominal bits type with named members. Two member names can denote one value for source compatibility. Select members using the type selector and match them in parenthesized case heads. An enum member requires no allocation or constructor call.
+A [typed enum](TypedEnums.md#declaration-and-value-identity) declares a closed nominal bits type with named members. Two member names can denote one value for source compatibility. Select members using the type selector and match them by name in a short or parenthesized case head. An enum member requires no allocation or constructor call.
 
 #### Named sum constructors
 
@@ -753,26 +755,44 @@ The full source form is `case subject of { (pattern) | guard -> { body }; ... }`
 
 **Axis-relative slice patterns.** A [mirrored slice head](RangedForAndGenerators.md#matching-a-slice-in-a-case-arm) such as `(.. by val d)` selects the matching builtin slice shape and binds a supplied field. Its parentheses delimit the pattern. The optional guard and arm use the usual branch scope and control.
 
-**Short arms.** At the start of a direct case item, `Name -> expr` tests a visible constructor of the subject sum or a member of the subject enum exactly as `(Name) -> { expr }` does. A constructor can have fields that this arm ignores. Enum member lookup uses the subject’s member table, including alternate spellings. When the tokens form a direct short head, that pattern interpretation takes precedence over an ordinary expression starting with the same name and arrow. A bare name introduces no local. A constructor followed by a braced receiving specification introduces the same branch-local bindings as the parenthesized constructor pattern. Either head, an enum member or a wildcard can take an optional `| guard` before the arm arrow. The pattern parentheses are optional in each of these forms. For every case subject, `_ -> expr` is the unguarded wildcard `(_) -> { expr }`, including for null. The author chooses to cover all remaining values and assumes responsibility for what happens when a sum or enum grows. Using a wildcard alone calls for no diagnostic.
+<a id="short-case-heads-and-arm-separators"></a>
+**Short case heads and arm separators.** The following patterns may omit the outer parentheses at the start of a direct case item. Each admits the same optional guard as its full spelling.
+
+| Short head | What it matches or receives |
+| --- | --- |
+| `null`, `true`, `false` | Absence for a nullable subject, or the corresponding Boolean value. Recognize these literals before ordinary name lookup. |
+| `0`, `1:UInt8`, `-1` | An existing fixed-width integer literal pattern. Use the subject's context or the written numeric type and the usual range and type checks. Sign adjacency follows the [numeric literal grammar](NumericLiterals.md#group-first-then-recognize-a-sign). |
+| `Vacant`, `OldRejected`, `Accepted { val n <- id }` | A visible sum constructor or a member of the subject enum, with the same identity and field reception as the full head. A constructor may ignore its fields. Enum aliases use the subject's member table. A bare name introduces no local. |
+| `_` | Any remaining subject, including null. The author takes responsibility for future alternatives covered by the wildcard. Using a wildcard alone calls for no diagnostic. `()` and `(_)` remain available. |
+| `ref count`, `val n:UInt8`, `ref node:Node in O`, `raw ptr candi` | One explicit receiver, with the mode, owner, access, readiness and any type test of the equivalent parenthesized head. Its name is in scope for this guard and body. |
+
+Recognize a complete pattern followed at case-item depth by the arm arrow or a standalone guard bar. A direct `Name -> expr` takes the established pattern interpretation even when a local has that name. A misspelled constructor or member is a pattern error. An interleaved declaration such as `ref x = p` or a place alias such as `var slot -> place` retains its ordinary grammar. In `ref node:Node in O | ready(node -> candidate) -> inspect(node)`, the inner arrow labels an argument and the final arrow introduces the body. Nested cases own their arms, and `||` and `|>` retain their operator meanings. Compound mirrored slice patterns such as `(.. by val step)` keep their delimiters. Matching an integer literal invokes no expression evaluation, user equality or conversion.
+
+After a short head a single result expression has the result and effects of the sole expression in a single-brace arm. Braced and double-brace bodies retain their respective control destinations. Multiple operations and explicit control transfers use the existing braced forms. The special unguarded `_ -> throw;` fallback retains its unbraced spelling and its fresh-error behavior. Full forms such as `(null) -> { … }` remain valid.
+
+An author may place a semicolon immediately before any direct arm, including the first arm after `of {`. Between items, a single semicolon can both terminate the preceding item and introduce the next arm. A preceding item with its own written terminator may also be followed by a prefixed arm. The separator contributes no case item, result or control transfer. Parser acceptance leaves the formatter preference open. The [usual semicolon guidance](SymbolicDynamicScope.md#semicolon-omission-and-syntax-ux) still applies. A space, newline or comment between tokens has the same effect here.
 
 ```cod
-return case slot of {
-    Vacant -> false;
-    Occupied -> true
+func adjustment(code:Int32) -> Int32 {
+    return case code of {
+        ; 0  -> 10
+        ; -1 -> 20
+        ; _  -> code
+    }
 }
 ```
 
-The parser recognizes the direct head from its tokens. The checker resolves the name once the subject type is known. An invalid name is a pattern error. Nested arrows, such as the argument label in `Occupied -> report(value -> code)`, use their enclosing construct’s grammar. After a short head, a single result expression contributes the same result and effects as the sole expression in a single-brace arm. A written semicolon separates items and preserves the result. A closing brace ends the last expression. Between items use a separator wherever the grammar requires one, irrespective of line breaks. Named and wildcard heads can also introduce the usual braced bodies. A standalone `|` introduces the guard after the complete pattern. The usual guard grammar owns nested calls and their argument labels, so `Name | eligible(n -> cartons) -> n` has one arm arrow. The tokens `||` and `|>` keep their operator meanings. Typed binding patterns retain their full header, for example `(ref n:Node in O) | ready(n) -> { use(n) }`. Multiple operations and explicit control transfers use the existing braced bodies, with the established `_ -> throw;` fallback below. [Newlines and semicolons](SymbolicDynamicScope.md#semicolon-omission-and-syntax-ux)
+Putting the semicolon before `-1` makes the preceding expression boundary explicit. Writing `0 -> 10; -1 -> 20; _ -> code` gives the same arms and results. A prefix before a parenthesized head or after an intervening statement works the same way. A malformed head still requires a located diagnostic and recovery through later independent arms.
 
 Using the Receipt declaration above, suppose `latest` is writable storage independent of the receipt fields. In this example `audit(n)` records n and returns bool.
 
 ```cod
-proc classify(ptr r:Receipt in O, latest:u64 in O) -> u64 where {owner O} {
+proc classify(ptr r:Receipt in O, latest:UInt64 in O) -> UInt64 where {owner O} {
     return case r of {
-        (null) -> { 0u64 };
+        null -> 0:UInt64;
         Accepted { val n <- id, latest <- id } | audit(n) -> n;
         Accepted -> latest;
-        _ -> 0u64
+        _ -> 0:UInt64
     };
 }
 ```
@@ -796,10 +816,10 @@ Join normal arm results under the [conditional result rules](ConstructionAndAcqu
 **Exhaustive arms or an explicit fallback.** A value-producing case can omit the final unguarded catch-all when the checker proves that scanning cannot reach the end without a result or an ordinary exit. Two completing arms for true and false suffice for a stable Boolean. For a closed enum, completing arms for its distinct [member identities](TypedEnums.md#names-and-case-matching) suffice, including when only some names were imported. For a non-null closed sum, one completing arm for each declared constructor suffices. Count constructor identities from the whole sum definition, including alternatives outside an explicit import list. A nullable subject also requires coverage of null unless a valid non-null fact excludes it. Enumerating known descendants alone gives no completeness proof for an open abstract type.
 
 ```cod
-func fee(expedited:bool) -> u64 {
+func fee(expedited:bool) -> UInt64 {
     return case expedited of {
-        (true) -> { 5u64 };
-        (false) -> { 0u64 };
+        true -> 5:UInt64;
+        false -> 0:UInt64
     };
 }
 
