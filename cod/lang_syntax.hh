@@ -510,6 +510,7 @@ struct Parameter {
   std::shared_ptr<HereSignature> here = {};
   CallerPlace caller_place = CallerPlace::none;
   std::optional<Location> not_init_ref = {};
+  bool raw_target = false;
   bool selects_caller_place() const { return caller_place != CallerPlace::none; }
   bool selects_caller_ref_slot() const { return caller_place == CallerPlace::reference_slot; }
   bool initializes_caller_place() const { return caller_place == CallerPlace::initializing; }
@@ -1023,6 +1024,8 @@ class Parser {
     while (!take("}")) {
       skip_member_doclet();
       const bool fixed_binding = take("const");
+      const bool raw_target = is("raw") && (is("ref", 1) || is("ptr", 1));
+      if (raw_target) ++cursor_;
       if (is("region") || ownership_qualifier("region"))
         fail(peek().at, "region handles cannot be stored in user data fields");
       std::string mode;
@@ -1036,6 +1039,7 @@ class Parser {
       fields.back().declaration_kind = mode;
       fields.back().fixed_binding = fixed_binding;
       fields.back().read_only = read_only;
+      fields.back().raw_target = raw_target;
       if (!is("}")) expect(",");
     }
     return fields;
@@ -1045,6 +1049,7 @@ class Parser {
     size_t next = 1;
     if (tokens_[cursor_ + next].kind == TokenKind::multiline_string) ++next;
     if (is("const", next)) ++next;
+    if (is("raw", next) && (is("ref", next + 1) || is("ptr", next + 1))) ++next;
     if (is("val", next) || is("ref", next) || is("ptr", next)) ++next;
     return tokens_[cursor_ + next].kind == TokenKind::identifier && is(":", next + 1);
   }

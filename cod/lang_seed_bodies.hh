@@ -491,6 +491,10 @@ class BodyExtraction {
     BoundCase input;
   };
   using BoundOperand = std::variant<const CheckedOperation *, size_t>;
+  enum class OperandUse {
+    expression, ordinary_argument, native_target, case_subject, bits_initializer,
+    array_view, raw_slot, reference_binding, discarded
+  };
   struct ScalarOperands {
     std::array<BoundOperand, 2> inputs;
     size_t count;
@@ -595,6 +599,7 @@ class BodyExtraction {
   };
   struct FieldProjection {
     size_t base;
+    OperandUse use;
   };
   struct CStringAssertion {
     size_t input;
@@ -618,6 +623,7 @@ class BodyExtraction {
     BoundOperand input;
     TextPolicyCall policy;
     bool builtin;
+    OperandUse use = OperandUse::expression;
   };
   struct FieldPlacement {
     std::optional<size_t> owner;
@@ -627,6 +633,7 @@ class BodyExtraction {
     FieldPlacement placement;
     PlaceKind storage;
     bool read_only;
+    bool raw_target = false;
   };
   struct PreparedFieldInitializer {
     CheckedOperation write;
@@ -1616,10 +1623,6 @@ class BodyExtraction {
   }
 
   class Frame : private LexicalContext {
-    enum class OperandUse {
-      expression, ordinary_argument, native_target, case_subject, bits_initializer, array_view, raw_slot
-    };
-
     BodyExtraction &extraction_;
     BoundBody &body_;
     size_t id_;
@@ -4790,6 +4793,9 @@ class BodyExtraction {
                                                CheckedOperation write, const CheckedOperation &source,
                                                const std::optional<ReferenceField> &reference) {
       if (source.type == Type::never) return abrupt_place(std::move(write));
+      if (source.readiness != PayloadReadiness::ready)
+        expect(reference && reference->raw_target && source.readiness == PayloadReadiness::raw_elements,
+               item.children.back()->at, "an array with raw elements requires a raw stored reference");
       if (write.initialize_nested_product || write.initialize_nested_array) return write;
 
       const auto &input = *item.children.back();
@@ -4825,11 +4831,11 @@ class BodyExtraction {
     }
 
     BoundOperand bind_regional_array_field(const Expression &input, const Type &type, ConstructionBinding *parent) {
-      if (!parent) return &remember(input, make_array(input, type, nullptr, true));
+      if (!parent) return &remember(input, make_array(input, type, nullptr, true), false, OperandUse::array_view);
       ConstructionBinding child{parent->recipes};
       const auto before = child.recipes.size();
       auto operation = make_array(input, type, &child, true);
-      return finish_construction(input, std::move(operation), std::move(child), before);
+      return finish_construction(input, std::move(operation), std::move(child), before, OperandUse::array_view);
     }
 
     bool bind_field_initializer(const Expression &item, CheckedOperation write, ConstructionBinding *binding,
@@ -4840,7 +4846,8 @@ class BodyExtraction {
       if (write.initialize_nested_array) source = bind_regional_array_field(input, type, binding);
       else if (write.initialize_nested_product)
         source = bind_inline_product(input, type, binding, reference ? std::optional{reference->placement} : std::nullopt);
-      else if (reference && (!reference->placement.regional || !scalar_type(type))) source = &extract(input);
+      else if (reference && (!reference->placement.regional || !scalar_type(type)))
+        source = &extract(input, false, false, reference->raw_target ? OperandUse::array_view : OperandUse::expression);
       else if (binding && scalar_type(type) && scalar_recipe_site(input))
         source = bind_scalar_value(input, binding->recipes);
       else if (scalar_type(type) && implicit_scope_call(input)) {
@@ -4913,8 +4920,9 @@ class BodyExtraction {
           contextual_make && input.initializer_block;
       write.initialize_nested_array = reference && placement.regional && type.kind == Type::array &&
           contextual_make && construction_type(input) == type;
-      return bind_field_initializer(item, std::move(write), binding,
-          reference ? std::optional{ReferenceField{placement, field.storage, field.readonly_target()}} : std::nullopt);
+      return bind_field_initializer(item, std::move(write), binding, reference
+          ? std::optional{ReferenceField{placement, field.storage, field.readonly_target(), field.source->raw_target}}
+          : std::nullopt);
     }
 
     CheckedOperation make_product(const Expression &expr, const Type &type, AggregateTarget target,
@@ -5606,7 +5614,7 @@ class BodyExtraction {
     }
 
     static void require_readiness(const CheckedOperation &operation, OperandUse use, const Location &at) {
-      if (operation.type == Type::never) return;
+      if (operation.type == Type::never || use == OperandUse::reference_binding || use == OperandUse::discarded) return;
       if (operation.readiness == PayloadReadiness::raw_elements)
         expect(use == OperandUse::array_view, at, "seed needs a local view of an array with raw elements");
       if (operation.readiness == PayloadReadiness::raw_slot)
@@ -5788,6 +5796,7 @@ class BodyExtraction {
       op.owners = target.owners;
       op.nullable_view = target.nullable_view;
       op.read_only = target.read_only;
+      op.readiness = target.readiness;
       const auto &container = destination.operand_type;
       if (destination.sum_constructor && destination.product_field) {
         expect(sum_field(program, destination).stores_target() && !destination.fixed_binding,
@@ -5814,6 +5823,8 @@ class BodyExtraction {
 
     static CheckedOperation bind_reference_source(const Expression &expr, CheckedOperation slot,
                                                   const CheckedOperation &source) {
+      expect(source.readiness == PayloadReadiness::ready || source.readiness == slot.readiness,
+             expr.children.back()->at, "reference rebinding cannot make a raw target readable");
       expect(admits_reference(source, slot.type, single_owner(slot, expr.at), slot.nullable_view,
                               slot.read_only, expr.at),
              expr.at, "reference rebinding must preserve type, owner and target access");
@@ -5855,8 +5866,10 @@ class BodyExtraction {
     }
 
     CheckedOperation assign(const Expression &expr) {
-      if (expr.kind == Kind::rebind) confirm_intrinsic(expr, "=");
-      const auto &target = operand(expr, 0);
+      const bool rebind = expr.kind == Kind::rebind;
+      if (rebind) confirm_intrinsic(expr, "=");
+      const auto &target = extract(*expr.children.front(), false, false,
+                                   rebind ? OperandUse::reference_binding : OperandUse::expression);
       if (target.type == Type::never) return abrupt_write_target(expr);
       if (expr.kind == Kind::transfer)
         if (auto policy = transfer_policy(expr, target)) return std::move(*policy);
@@ -5865,7 +5878,8 @@ class BodyExtraction {
       const CheckedOperation *source = nullptr;
       if (expr.kind == Kind::rebind && target.type.kind != Type::native_handle) {
         auto slot = reference_slot(expr, target);
-        return bind_write_source(declarations(), expr, std::move(slot), operand(expr, 1));
+        const auto &selected = extract(input, false, false, OperandUse::reference_binding);
+        return bind_write_source(declarations(), expr, std::move(slot), selected);
       }
       if (!scope_value)
         source = expr.kind == Kind::rebind ? &operand(expr, 1) : &bits_copy_operand(input);
@@ -6105,9 +6119,9 @@ class BodyExtraction {
       const auto local = declare(expr.at, expr.text, type, value,
                                  value ? fixed : expr.read_only || initial->read_only, fixed, owner);
       body_.instance.bindings.at(local.binding).nullable = nullable;
-      if (initial && initial->readiness == PayloadReadiness::raw_elements) {
-        expect(local_reference_use(expr) == OperandUse::array_view, expr.at,
-               "seed needs an ordinary local ref for an array with raw elements");
+      if (initial && initial->readiness != PayloadReadiness::ready) {
+        expect(local_reference_use(expr) == OperandUse::reference_binding, expr.at,
+               "seed needs an ordinary local ref to retain a raw target");
         body_.instance.bindings.at(local.binding).readiness = initial->readiness;
       }
       if (receiving && supplied_group() && !value && !handed_invocation_owner(owner))
@@ -6117,7 +6131,7 @@ class BodyExtraction {
 
     OperandUse local_reference_use(const Expression &declaration) const {
       return declaration.declaration_kind == "ref" && !declaration.receiving && !supplied_body()
-          ? OperandUse::array_view : OperandUse::expression;
+          ? OperandUse::reference_binding : OperandUse::expression;
     }
 
     static CheckedOperation local_declaration(const Type &type, const Local &local, bool value) {
@@ -7429,8 +7443,8 @@ class BodyExtraction {
         const auto &input = *expr.children.front();
         const auto &source = extract(input, false, false, OperandUse::raw_slot);
         if (source.type == Type::never) return abrupt_place();
-        expect(source.readiness == PayloadReadiness::raw_slot && source.type == type && source.indexed_target,
-               expr.at, "seed needs a same-type ref assertion of a selected raw array element");
+        expect(source.readiness == PayloadReadiness::raw_slot && source.type == type && source.view,
+               expr.at, "seed needs a same-type ref assertion of a selected raw place");
         const auto owner = single_owner(source, expr.at);
         if (!expr.owner_name.empty())
           expect(owner == named_owner(expr.owner_name, expr.at), expr.at,
@@ -7468,7 +7482,7 @@ class BodyExtraction {
         const auto &value = ungrouped_expression(*expr.children.front());
         if (implicit_scope_call(value)) call_full_scope(value);
         else if (value.kind == Kind::call || value.kind == Kind::make_exception) exception_source(value);
-        else operand(expr, 0);
+        else extract(*expr.children.front(), false, false, OperandUse::discarded);
         return {};
       }
       expect(type == Type::c_string, expr.at,
@@ -7502,6 +7516,8 @@ class BodyExtraction {
                                          const Expression &expr, const CheckedOperation &base) {
       if (base.type == Type::never) return abrupt_place();
       if (base.type.kind == Type::array && expr.text == "size") return array_size(expr, base);
+      if (base.readiness == PayloadReadiness::raw_slot && base.type.kind != Type::product)
+        implementation_gap(expr.at, "field selection from a raw non-product place");
       const auto placement = [&](size_t owner) { return facts.owner_placement(owner); };
       if (base.type.kind == Type::sum) return sum_field_operand(program, expr, base, placement);
       return product_field_operand(program, expr, base, placement);
@@ -7571,6 +7587,8 @@ class BodyExtraction {
       const auto &schema = program.schemas.at(type.identity);
       const auto index = product_field(schema, expr);
       const auto &member = schema.fields[index];
+      if (base.readiness == PayloadReadiness::raw_slot && member.stores_target())
+        implementation_gap(expr.at, "following a stored reference in a raw record requires slot readiness");
       CheckedOperation op;
       op.type = member.type;
       op.operand_type = type;
@@ -7591,6 +7609,8 @@ class BodyExtraction {
       op.read_only = base.read_only || (member.stores_target() ? member.readonly_target() : readonly_field(member));
       op.fixed_binding = base.read_only || (member.direct_text_place() ? readonly_field(member) : member.source->fixed_binding);
       op.owners = base.owners;
+      if (member.source->raw_target) op.readiness = PayloadReadiness::raw_elements;
+      else if (base.readiness == PayloadReadiness::raw_slot) op.readiness = PayloadReadiness::raw_slot;
       op.nullable_view = member.storage == PlaceKind::pointer;
       if (op.nullable_view) op.targets.insert(null_target);
       return op;
@@ -8327,7 +8347,7 @@ class BodyExtraction {
       return &bits_copy_operand(input);
     }
 
-    BoundOperand bind_write(const Expression &expr, std::vector<OperandRecipe> &recipes) {
+    BoundOperand bind_write(const Expression &expr, std::vector<OperandRecipe> &recipes, OperandUse use) {
       CheckedOperation destination;
       std::optional<size_t> selector;
       const bool rebind = expr.kind == Kind::rebind;
@@ -8338,17 +8358,20 @@ class BodyExtraction {
       } else {
         if (rebind) confirm_intrinsic(expr, "=");
         const auto &left = *expr.children.front();
-        const auto bound = pending_field_site(left) ? bind_scalar_value(left, recipes) : BoundOperand{&operand(expr, 0)};
+        const auto target_use = rebind ? OperandUse::reference_binding : OperandUse::expression;
+        const auto bound = pending_field_site(left) ? bind_scalar_value(left, recipes, target_use)
+                                                  : BoundOperand{&extract(left, false, false, target_use)};
         if (const auto *pending = std::get_if<size_t>(&bound)) {
           const auto *selected = rebind ? nullptr : family("<-");
           const bool builtin = rebind || (selected && selected->operation == "<-") || intrinsic_available("<-");
           const auto &input = *expr.children.back();
           BoundOperand source;
-          if (!construction_site(input)) source = bind_scalar_value(input, recipes);
-          else if (rebind) source = bind_construction(input, AggregateTarget::object, recipes);
+          if (!construction_site(input)) source = bind_scalar_value(input, recipes, target_use);
+          else if (rebind)
+            source = bind_construction(input, AggregateTarget::object, recipes, {}, nullptr, target_use);
           else source = bind_payload_operand(input, recipes);
           recipes.push_back({&expr, WriteOperands{*pending, source, {selected, selected ? replay_inputs(expr.at) : ReplayInputs{}},
-                                                  builtin}});
+                                                  builtin, use}});
           return recipes.size() - 1;
         }
         const auto &target = **std::get_if<const CheckedOperation *>(&bound);
@@ -8379,8 +8402,9 @@ class BodyExtraction {
         destination = finish_indexed_write(std::move(destination));
       } else {
         BoundOperand source;
-        if (rebind) source = construction_site(input) ? bind_construction(input, AggregateTarget::object, recipes)
-                                                       : bind_scalar_value(input, recipes);
+        if (rebind) source = construction_site(input)
+            ? bind_construction(input, AggregateTarget::object, recipes, {}, nullptr, OperandUse::reference_binding)
+            : bind_scalar_value(input, recipes, OperandUse::reference_binding);
         else if (scalar_type(destination.type) && scalar_recipe_site(input)) source = bind_scalar_value(input, recipes);
         else source = bind_payload_operand(input, recipes);
         if (const auto *ready = std::get_if<const CheckedOperation *>(&source))
@@ -8388,10 +8412,11 @@ class BodyExtraction {
         else pending_input = std::get<size_t>(source);
       }
       if (selector || pending_input) {
+        require_readiness(destination, use, expr.at);
         recipes.push_back({&expr, PreparedWrite{std::move(destination), selector, pending_input}});
         return recipes.size() - 1;
       }
-      return &remember(expr, std::move(destination));
+      return &remember(expr, std::move(destination), false, use);
     }
 
     std::optional<OperandCall> method_operand_call(const Expression &expr, CallSite site) const {
@@ -8927,15 +8952,16 @@ class BodyExtraction {
       }
       if (expr.kind == Kind::field) {
         const auto base = bind_scalar_value(*expr.children.front(), recipes,
-            expr.text == "size" ? OperandUse::array_view : OperandUse::expression);
-        if (const auto *ready = std::get_if<const CheckedOperation *>(&base)) return &remember(expr, field(expr, **ready));
-        recipes.push_back({&expr, FieldProjection{std::get<size_t>(base)}});
+            expr.text == "size" ? OperandUse::array_view : OperandUse::raw_slot);
+        if (const auto *ready = std::get_if<const CheckedOperation *>(&base))
+          return &remember(expr, field(expr, **ready), false, use);
+        recipes.push_back({&expr, FieldProjection{std::get<size_t>(base), use}});
         return recipes.size() - 1;
       }
       if (expr.kind == Kind::index) return bind_indexed_read(expr, recipes, use);
       if (constructor_operands(expr) || sum_ctor_site(expr))
         return bind_construction(expr, AggregateTarget::object, recipes, {}, nullptr, use);
-      if (transfer_expression(expr) || rebind_recipe_site(expr)) return bind_write(expr, recipes);
+      if (transfer_expression(expr) || rebind_recipe_site(expr)) return bind_write(expr, recipes, use);
       if (augmented_transfer(expr)) {
         expect(!expr.scoped && !expr.receiving && expr.children.size() == 2 &&
                expr.children.front()->kind == Kind::alias && expr.children.back()->kind == Kind::transfer,
@@ -8960,7 +8986,7 @@ class BodyExtraction {
           const auto value = bind_operand_call(operand, recipes, std::move(*call));
           return finish_scalar_node(expr, recipes, {{value}, 1});
         }
-        const auto value = bind_scalar_value(written, recipes);
+        const auto value = bind_scalar_value(written, recipes, OperandUse::discarded);
         return finish_scalar_node(expr, recipes, {{value}, 1});
       }
       if (const auto builtin = text_operation_site(expr)) {
@@ -9001,7 +9027,8 @@ class BodyExtraction {
             return finish_scalar_node(expr, recipes, *comparison);
         }
         const auto operand_use = grouped && (use == OperandUse::case_subject || use == OperandUse::array_view ||
-                                             use == OperandUse::raw_slot) ? use : OperandUse::expression;
+                                             use == OperandUse::raw_slot || use == OperandUse::reference_binding ||
+                                             use == OperandUse::discarded) ? use : OperandUse::expression;
         for (size_t i = 0; i < operands.count; ++i)
           operands.inputs[i] = bind_scalar_value(*expr.children[i], recipes, operand_use);
       }
@@ -9042,7 +9069,7 @@ class BodyExtraction {
             const auto value = reference && construction
                 ? bind_construction(initializer, AggregateTarget::object, recipes, item.owner_name,
                                     destination ? &*destination : nullptr, local_reference_use(item))
-                : bind_scalar_value(initializer, recipes);
+                : bind_scalar_value(initializer, recipes, local_reference_use(item));
             if (const auto *operation = std::get_if<const CheckedOperation *>(&value)) ready = *operation;
             else {
               if (!destination && scalar && item.annotation) destination = resolve_annotation(*item.annotation, item.at);
@@ -9519,7 +9546,8 @@ class BodyExtraction {
           if (!value) {
             if (operand_statement(item) || (!intermediate && scalar_operator(operand)) || scope_value ||
                 (discards_initializer_tail(item) && scalar_recipe_site(statement)))
-              value = bind_scalar_value(item, recipes);
+              value = bind_scalar_value(item, recipes, intermediate && operand.kind == Kind::rebind
+                                                         ? OperandUse::discarded : OperandUse::expression);
             else if (auto call = operand_invocation(item)) {
               require_executable_expression(item);
               value = bind_operand_call(item, recipes, std::move(*call));
@@ -9566,7 +9594,9 @@ class BodyExtraction {
           if (&expr == discarded_defer_block_) deferred_statement_ = &item;
           const auto &result = extract(item, discard,
                                        intermediate && item.braced_if_with_empty_alternative(),
-                                       OperandUse::expression, intermediate ? nullptr : result_context);
+                                       intermediate && ungrouped_expression(item).kind == Kind::rebind
+                                           ? OperandUse::discarded : OperandUse::expression,
+                                       intermediate ? nullptr : result_context);
           deferred_statement_ = outer;
           if (ordinal < pending_patterns_.size()) {
             auto &pattern = pending_patterns_[ordinal];
@@ -9898,7 +9928,7 @@ class BodyExtraction {
       case Kind::behave: case Kind::perform: return invoke_handler(expr);
       case Kind::index: return bind_indexed_place(expr).operation;
       case Kind::field: return field(expr, extract(*expr.children.front(), false, false,
-          expr.text == "size" ? OperandUse::array_view : OperandUse::expression));
+          expr.text == "size" ? OperandUse::array_view : OperandUse::raw_slot));
       case Kind::case_expression:
         return check_case(expr, result_context && *result_context == Type::int32 ? result_context : nullptr);
       case Kind::case_break:
@@ -9967,9 +9997,8 @@ class BodyExtraction {
       case Kind::alias: return alias_scalar_place(expr);
       case Kind::grouped:
         return grouped_result(extract(*expr.children.front(), discard_iteration_result, false,
-                                      use == OperandUse::native_target || use == OperandUse::case_subject ||
-                                          use == OperandUse::array_view || use == OperandUse::raw_slot
-                                          ? use : OperandUse::expression, result_context));
+                                      use == OperandUse::ordinary_argument || use == OperandUse::bits_initializer
+                                          ? OperandUse::expression : use, result_context));
       case Kind::typed_expression: return typed_expression(expr);
       case Kind::predicate_assertion: return predicate_assertion(expr, operand(expr, 0).type);
       case Kind::block: {
@@ -10730,7 +10759,9 @@ class BodyExtraction {
           values.push_back({finish_index_operand(program, site, indexed->operation, values.at(*indexed->selector).operation)});
         } else if (const auto *field = std::get_if<FieldProjection>(&recipe.inputs)) {
           const auto &base = values.at(field->base).operation;
-          values.push_back({stored_field(program, extraction.owner_facts(body), site, base)});
+          auto operation = stored_field(program, extraction.owner_facts(body), site, base);
+          require_readiness(operation, field->use, site.at);
+          values.push_back({std::move(operation)});
         } else if (const auto *text = std::get_if<CStringAssertion>(&recipe.inputs)) {
           values.push_back({finish_c_string_assertion(site, values.at(text->input).operation)});
         } else if (const auto *write = std::get_if<PreparedWrite>(&recipe.inputs)) {
@@ -10764,6 +10795,7 @@ class BodyExtraction {
           }
           auto destination = site.kind == Kind::rebind
               ? reference_slot(program, body.instance.bindings, site, target, target) : transfer_target(site, target);
+          require_readiness(destination, write->use, site.at);
           values.push_back({bind_write_source(program, site, std::move(destination), source)});
         } else if (const auto *field = std::get_if<PreparedFieldInitializer>(&recipe.inputs)) {
           values.push_back({finish_field_initializer(program, site, field->write, values.at(field->input).operation,

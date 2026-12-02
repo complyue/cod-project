@@ -1152,6 +1152,7 @@ class ModuleBinder {
         const auto checked = check_schema_part(diagnostics, [&] {
           if (!positional && !names.insert(field.name).second)
             fail(field.at, "duplicate field '" + field.name + "' in '" + alternative.source->name.text + "'");
+          if (field.raw_target) implementation_gap(field.at, "raw stored targets in sum payloads");
           auto type = expand_field_type(field.type, field.at, members);
           const bool self_edge = !positional && (field.declaration_kind == "ref" || field.declaration_kind == "ptr") &&
               type == nominal;
@@ -1175,6 +1176,8 @@ class ModuleBinder {
     const auto storage = place_kind(field.declaration_kind.empty() || field.declaration_kind == "val",
                                     field.declaration_kind == "ref");
     auto type = expand_field_type(field.type, field.at, members);
+    if (field.raw_target && (storage != PlaceKind::reference || type.kind != Type::array))
+      implementation_gap(field.at, "raw stored targets outside non-null array references");
     require_ordinary_callable_type(type, field.at);
     if (type.kind == Type::builder_storage) {
       if (schema.source->kind != Form::Kind::data || schema.source->c_data || schema.source->parameters.size() != 1 ||
@@ -1258,6 +1261,7 @@ class ModuleBinder {
       valid &= check_schema_part(diagnostics, [&] {
         if (!names.insert(field.name).second)
           fail(field.at, "duplicate field '" + field.name + "' of '" + definition.name + "'");
+        if (field.raw_target) implementation_gap(field.at, "raw stored targets in generic products");
         auto type = nominal_recipe_type(field.type, definition, field.at);
         const auto mode = place_kind(field.declaration_kind.empty() || field.declaration_kind == "val",
                                      field.declaration_kind == "ref");
@@ -1283,6 +1287,7 @@ class ModuleBinder {
         valid &= check_schema_part(diagnostics, [&] {
           if (!alternative.source->positional && !named.insert(field.name).second)
             fail(field.at, "duplicate field '" + field.name + "' in '" + alternative.source->name.text + "'");
+          if (field.raw_target) implementation_gap(field.at, "raw stored targets in generic sums");
           if (!field.declaration_kind.empty() && field.declaration_kind != "val")
             implementation_gap(field.at, "generic sum payload fields outside direct bits storage");
           auto type = nominal_recipe_type(field.type, *recipe.source, field.at);
