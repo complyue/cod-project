@@ -171,7 +171,6 @@ using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, descr
     local_sum_constructor, SumConstructorPosition,
     selected_brand_kind, brand_backing, positive_integer_fits, numeric_literal_code, integer_literal_fits, integer_literal_bits };
 using "./CaseSchemas.cod" {
-    stored_array_raw_target,
     ConstructorCaseFacts, prepare_imported_indexed_loan,
     ConstructorCaseFact { IndexedCaseSubject, DirectCaseSubject, ValueCaseSubject, FieldLoanCaseSubject, ReceiptCaseSubject, CaseSumFormal, ConstructedSumLoan, GuardedSumField, ValueProductFormal,
         CaseConstructor, CaseFieldReceipt, CaseProductField, CaseSumReceipt, CaseSumProjection,
@@ -334,6 +333,8 @@ export func is_raw_array_element(facts:const OperandFacts in F, at:UInt64)
     -> bool where {const owner F} {
     return facts[at].array_place % 4:UInt64 == 2:UInt64
 }
+
+func stored_array_raw_target(flags:UInt64) -> bool { return flags >= 2:UInt64 }
 
 func with_array_payload_readiness(flags:UInt64, readiness:PayloadReadiness) -> UInt64 {
     val payload <- case readiness of {

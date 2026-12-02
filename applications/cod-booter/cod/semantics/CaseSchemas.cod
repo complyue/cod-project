@@ -425,9 +425,7 @@ data StoredReferenceType {
     raw_target:bool,
 }
 
-# The receiver's access and the selected array's readiness are independent.
 func stored_array_receiver_readonly(flags:UInt64) -> bool { return flags % 2:UInt64 != 0:UInt64 }
-export func stored_array_raw_target(flags:UInt64) -> bool { return flags >= 2:UInt64 }
 
 func remember_published_array(interfaces:const ModuleInterfaces in I, published:UInt64, header:UInt64,
     readonly:bool, array:StoredReferenceType in R) -> void
