@@ -149,7 +149,6 @@ using "./../semantics/OperandChecking.cod" {
 };
 using "./../semantics/CompletionChecking.cod" {
     CompletionSite, CompletionSites, CompletionCheckResult, CompletionRecovery, CompletionRecoverySite,
-    CheckedRoute { NoCheckedRoute },
     DrainPrefix, DrainPrefixes,
     CompletionRecoverySites, recovery_body_available,
     first_unresolved_source_handler, unproved_deferred_error
@@ -2668,11 +2667,10 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             call_site <- no_node(); actual_owner <- no_node(); uses <- 0:UInt64;
         });
         ref sites = make CompletionSites(parsed_tree.used, make CompletionSite {
-            event <- 0:UInt8; presence <- 0:UInt8; can_continue <- 0:UInt8; local_return <- 0:UInt8; retains_caught <- 0:UInt8;
-            array_read_completion <- NoArrayRead; numeric_fault <- false; slot_summary <- false; delayed_failure <- false; array_failures <- make ByteArrayFailures {
+            event <- 0:UInt8; presence <- 0:UInt8; can_continue <- 0:UInt8; flags <- 0:UInt64;
+            array_read_completion <- NoArrayRead; numeric_fault <- false; delayed_failure <- false; array_failures <- make ByteArrayFailures {
                 bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
             };
-            forwarded_operand <- 0:UInt8; checked_route <- NoCheckedRoute:CheckedRoute;
             delayed_action <- no_node(); supplied_body <- no_node();
             case_break <- 0:UInt8; cleanup_flags <- 0:UInt8;
             guarded_by <- no_node(); incoming_handler <- no_node(); throws_clause <- no_node(); category <- 0:UInt64;

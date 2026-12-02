@@ -29,7 +29,7 @@ using "./OperandChecking.cod" {
     unproved_text_receiver, unproved_ambient_handle, preserves_text_installations,
 };
 using "./CompletionChecking.cod" {
-    CompletionSites, can_continue, invocation_reached, skipped_operand, possible_failure, definite_failure,
+    CompletionSites, can_continue, invocation_reached, skipped_operand, possible_failure, definite_failure, checked_route,
     CheckedRoute { ExactCheckedRoute, OpenCheckedRoute },
 };
 
@@ -609,7 +609,7 @@ func resolve_native_catch_prefixes(nodes:const ExprNodes in N, names:const NameB
                 invocation <- inspect_invocation(nodes, revision, used, at, call);
                 if (is_protected || is_scope_block(nodes, at) || sites[at].replacing_try != no_node() ||
                     sites[at].registration != no_node() || sites[at].delayed_action != no_node() ||
-                    sites[at].supplied_body != no_node() || sites[at].checked_route == (OpenCheckedRoute:CheckedRoute) ||
+                    sites[at].supplied_body != no_node() || checked_route(sites, at) == (OpenCheckedRoute:CheckedRoute) ||
                     ((invocation == EffectfulInvocation || (invocation == OrdinaryInvocation &&
                       (links[at].expects_here != 0:UInt8 ||
                        ((facts[at].call_definition >= used || call.arguments != no_node()) &&
@@ -618,7 +618,7 @@ func resolve_native_catch_prefixes(nodes:const ExprNodes in N, names:const NameB
                      invocation_reached(nodes, sites, at, used, revision))) {
                     (prefixes[guard].open <- true):void
                 } else {
-                    if (sites[at].checked_route == (ExactCheckedRoute:CheckedRoute)) {
+                    if (checked_route(sites, at) == (ExactCheckedRoute:CheckedRoute)) {
                         if (sites[at].event != possible_failure() && sites[at].event != definite_failure()) {
                             (prefixes[guard].open <- true):void
                         } else {
