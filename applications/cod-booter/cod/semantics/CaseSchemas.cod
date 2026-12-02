@@ -1392,6 +1392,7 @@ func prepare_sum_case(source:const SourceBytes in S, nodes:const ExprNodes in N,
     if (work[at].case_schema_prepared) return true;
     ref choice = make CaseSites { subject <- no_node(); items <- no_node() };
     if (!inspect_case(nodes, revision, used, at, choice)) return true;
+    if (case facts[choice.subject] of { StoredExtentField -> true; _ -> false }) return true;
     if (!prepare_value_sum_case(source, nodes, names, selected, work, spellings, spelling_used,
         interfaces, published, aggregate, facts, at, choice, used, revision, report)) return false;
     if (work[at].case_schema_prepared) return true;
