@@ -160,20 +160,20 @@ func mark_completion_flag(sites:CompletionSites in X, at:UInt64, flag:Completion
 
 export func caught_holder_retained(sites:const CompletionSites in X, at:UInt64)
     -> bool where {const owner X} {
-    return completion_flag_set(sites[at].flags, CaughtHolderRetained)
+    return completion_flag_set(sites[at].flags, CaughtHolderRetained:CompletionFlag)
 }
 
 export func caught_operand_forwarded(sites:const CompletionSites in X, at:UInt64)
     -> bool where {const owner X} {
-    return completion_flag_set(sites[at].flags, CaughtOperandForwarded)
+    return completion_flag_set(sites[at].flags, CaughtOperandForwarded:CompletionFlag)
 }
 
 export func checked_route(sites:const CompletionSites in X, at:UInt64)
     -> CheckedRoute where {const owner X} {
     val route <- sites[at].flags / 16:UInt64;
-    if (route == 0:UInt64) return NoCheckedRoute;
-    if (route == 1:UInt64) return ExactCheckedRoute;
-    return OpenCheckedRoute
+    if (route == 0:UInt64) return NoCheckedRoute:CheckedRoute;
+    if (route == 1:UInt64) return ExactCheckedRoute:CheckedRoute;
+    return OpenCheckedRoute:CheckedRoute
 }
 
 func set_checked_route(sites:CompletionSites in X, at:UInt64, route:CheckedRoute)
@@ -1063,10 +1063,10 @@ func route_exception(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (sites[at].guarded_by < used) {
         if (checked_route(sites, at) != (NoCheckedRoute:CheckedRoute) ||
             (module == 0:UInt64 && category == exception_root_identity())) {
-            set_checked_route(sites, at, OpenCheckedRoute)
+            set_checked_route(sites, at, OpenCheckedRoute:CheckedRoute)
         } else {
             if (checked_bound(module, category, checked)) {
-                set_checked_route(sites, at, ExactCheckedRoute)
+                set_checked_route(sites, at, ExactCheckedRoute:CheckedRoute)
             }
         }
     };
@@ -1350,7 +1350,7 @@ func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSit
     if (inspect_defer(nodes, revision, used, at, defer_sites) == DeferCall) return can_continue(sites, defer_sites.operand);
     ref child = make UInt64 { no_node() };
     if (block_tail(nodes, revision, used, at, child))
-        return (is_scope_block(nodes, at) && completion_flag_set(sites[at].flags, LocalReturnSeen)) ||
+        return (is_scope_block(nodes, at) && completion_flag_set(sites[at].flags, LocalReturnSeen:CompletionFlag)) ||
             can_continue(sites, child);
     if (completion_operand(nodes, revision, used, at, child) || direct_operand(nodes, revision, used, at, true, child))
         return can_continue(sites, child);
@@ -1447,8 +1447,8 @@ func check_throw_completion(nodes:const ExprNodes in N, names:const NameBindings
     val category <- facts[binding].identity;
     if (!handoff_leaves_handler(nodes, links, facts, sites, at, incoming, binding, used, revision))
         return unproved_caught_handoff();
-    mark_completion_flag(sites, incoming, CaughtHolderRetained);
-    if (name != no_node()) { mark_completion_flag(sites, name, CaughtOperandForwarded) };
+    mark_completion_flag(sites, incoming, CaughtHolderRetained:CompletionFlag);
+    if (name != no_node()) { mark_completion_flag(sites, name, CaughtOperandForwarded:CompletionFlag) };
     if (category != no_node())
         return route_exception(nodes, names, links, facts, sites, at, used, revision,
             facts[binding].identity_module, category,
@@ -1934,7 +1934,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         if (body != no_node() && !finally_replaces_return(nodes, names, facts, at, scope, used, revision) &&
             !(prefix < at && sites[scope].cleanup_flags != 2:UInt8 &&
                 has_bottom_drain(sites, prefix))) return bottom_may_complete();
-        mark_completion_flag(sites, scope, LocalReturnSeen);
+        mark_completion_flag(sites, scope, LocalReturnSeen:CompletionFlag);
         record_exit(sites, at, callable_return(), no_node(), scope);
     };
     if (facts[at].kind == never_result()) {
@@ -2336,7 +2336,7 @@ func scope_item_path(nodes:const ExprNodes in N, names:const NameBindings in B, 
         return OpenScopePath:ScopePath;
     val body <- completion_body(nodes, callee, revision, used);
     if (body == no_node()) return OpenScopePath:ScopePath;
-    if (!can_continue(sites, body) && !completion_flag_set(sites[callee].flags, LocalReturnSeen))
+    if (!can_continue(sites, body) && !completion_flag_set(sites[callee].flags, LocalReturnSeen:CompletionFlag))
         return NoScopePath:ScopePath;
     return after
 }
@@ -2492,8 +2492,8 @@ func enqueue_slot_callees(nodes:const ExprNodes in N, facts:const OperandFacts i
                 report.diagnostic <- invalid_completion_tree();
                 return false
             };
-            if (!completion_flag_set(sites[callee].flags, SlotSummaryNeeded)) {
-                mark_completion_flag(sites, callee, SlotSummaryNeeded);
+            if (!completion_flag_set(sites[callee].flags, SlotSummaryNeeded:CompletionFlag)) {
+                mark_completion_flag(sites, callee, SlotSummaryNeeded:CompletionFlag);
                 (pending <- enqueue_failure(reached, callee, pending)):void
             }
         };
@@ -2518,7 +2518,7 @@ func mark_slot_summary_dependencies(nodes:const ExprNodes in N, facts:const Oper
     val pending <- 0:UInt64;
     for (definition in 0:UInt64 .. used) {
         if (demand[definition].slot_body) {
-            mark_completion_flag(sites, definition, SlotSummaryNeeded);
+            mark_completion_flag(sites, definition, SlotSummaryNeeded:CompletionFlag);
             (pending <- enqueue_failure(reached, definition, pending)):void
         }
     };
@@ -2533,7 +2533,7 @@ func mark_slot_summary_dependencies(nodes:const ExprNodes in N, facts:const Oper
 func in_slot_summary(demand:const DeclarationDemands in D, sites:const CompletionSites in X,
     at:UInt64, used:UInt64) -> bool where {const owner D, const owner X} {
     val definition <- demand[at].scope;
-    return definition < used && completion_flag_set(sites[definition].flags, SlotSummaryNeeded)
+    return definition < used && completion_flag_set(sites[definition].flags, SlotSummaryNeeded:CompletionFlag)
 }
 
 func imported_array_escapes(views:const SuppliedViews in H, at:UInt64, category:UInt64)
