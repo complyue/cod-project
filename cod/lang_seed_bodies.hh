@@ -2048,7 +2048,7 @@ class BodyExtraction {
     size_t owner_role(const std::string &name, const Location &at) const {
       const auto &parameters = owners();
       const auto found = std::ranges::find(parameters, name, &OwnerParameter::name);
-      expect(found != parameters.end() && !found->root && !found->explicit_parameter,
+      expect(found != parameters.end() && (!found->root || (method_ && found->structural_root)) && !found->explicit_parameter,
              at, "seed needs an input-bound owner");
       return static_cast<size_t>(found - parameters.begin());
     }
@@ -3597,7 +3597,8 @@ class BodyExtraction {
       const bool text_loan = mode == ArgumentMode::borrowed_ref &&
           (widens_text(arg.type, formal) ||
            (formal == Type::c_string && arg.type == Type::string && c_string_literal(source)));
-      expect(role != roles.end() && !role->root && !role->explicit_parameter &&
+      expect(role != roles.end() && (!role->root || (target.structural_owner && role->structural_root)) &&
+             !role->explicit_parameter &&
              !parameter.not_init_ref && (!parameter.selects_caller_place() || parameter.selects_caller_ref_slot()) &&
              (native_handle || aggregate_loan || ordinary_loan(program, parameter, mode, formal)) &&
              (arg.type == formal || text_loan || (mode == ArgumentMode::borrowed_ptr && arg.type == Type::null_ref)) &&
@@ -3648,6 +3649,9 @@ class BodyExtraction {
       const auto &role = target.input_owners()[loan.role];
       const bool exception_loan = materialized_exception(argument.type);
       const auto owner = *loan.owner;
+      if (role.structural_root)
+        expect(!deferred && facts.owner_placement(owner) == OwnerPlacement::region, at,
+               "seed needs a synchronous structural receiver in its actual region");
       if (exception_loan || facts.frame.exception_backings.contains(owner))
         expect(!deferred && !target.source->c_linkage && role.read_only &&
                target.here.empty() && !target.result.borrowed(),
@@ -4938,6 +4942,44 @@ class BodyExtraction {
           : std::nullopt);
     }
 
+    const CheckedSchema::Field &required_instance_root(size_t schema, const Location &at) const {
+      const auto &fields = declarations().schemas.at(schema).fields;
+      if (fields.size() != 1 || fields.front().storage != PlaceKind::reference ||
+          fields.front().type.kind != Type::product || declarations().builder_type(fields.front().type) ||
+          fields.front().source->raw_target)
+        implementation_gap(at, "a structural owner schema outside one required product reference");
+      return fields.front();
+    }
+
+    CheckedOperation::PlacementRoot bind_placement_root(const Expression &expr, size_t owner,
+                                                        size_t required_schema) const {
+      const auto controller = region_controller(owner);
+      if (!controller || !find(expr.owner_name))
+        implementation_gap(expr.at, "instance-bound root selection outside a named owning region");
+      const auto &region = body_.instance.storage.at(*controller).type;
+      expect(region.target && region.target->kind == Type::region_schema, expr.at,
+             "instance-bound root selection needs a structural region");
+      const auto &required = required_instance_root(required_schema, expr.at);
+      const std::string *source_name = &required.source->name;
+      if (const auto &view = expr.owner_root_view) {
+        const auto selected = resolve_annotation(view->schema, expr.at);
+        expect(selected.kind == Type::region_schema && selected.identity == required_schema, expr.at,
+               "the adapted owner schema must match the product's root requirement");
+        expect(view->aliases.size() == 1 && view->aliases.front().second.text == required.source->name,
+               expr.at, "the owner adaptation must map the required root name exactly once");
+        source_name = &view->aliases.front().first.text;
+      }
+      const auto &fields = declarations().schemas.at(region.target->identity).fields;
+      const auto selected = std::ranges::find_if(fields, [&](const auto &field) {
+        return field.source->name == *source_name;
+      });
+      if (selected == fields.end()) fail(expr.at, "unknown selected owner root '" + *source_name + "'");
+      if (selected->storage != PlaceKind::reference || selected->type != required.type ||
+          selected->source->raw_target || (!required.readonly_target() && selected->readonly_target()))
+        fail(expr.at, "owner root '" + *source_name + "' must supply the required type, reference mode and target access");
+      return {region.target->identity, static_cast<size_t>(selected - fields.begin())};
+    }
+
     CheckedOperation make_product(const Expression &expr, const Type &type, AggregateTarget target,
                                   ConstructionBinding *binding = nullptr, std::optional<FieldPlacement> inline_placement = {}) {
       expect(expr.kind == Kind::make_object && !expr.constructor_arguments && expr.initializer_block,
@@ -4949,6 +4991,13 @@ class BodyExtraction {
                expr.at, "seed needs a complete braced product with an admitted allocation owner");
       auto op = aggregate_construction(type, owner, target, expr.at);
       const auto &schema = declarations().schemas.at(type.identity);
+      if (const auto required = schema.owner_root_schema) {
+        if (target != AggregateTarget::object || inline_placement || !op.regional_storage)
+          implementation_gap(expr.at, "instance-bound product construction outside the named owning-region route");
+        op.selected_root = bind_placement_root(expr, owner, *required);
+      } else if (expr.owner_root_view) {
+        implementation_gap(expr.at, "an adapted owner view without an instance-bound product requirement");
+      }
       const auto order = product_initializers(schema, expr);
       const auto placement = inline_placement.value_or(FieldPlacement{owner, op.regional_storage});
       std::set<size_t> supplied;
@@ -5397,12 +5446,14 @@ class BodyExtraction {
     };
 
     Type construction_type(const Expression &expr) const {
-      if (expr.owner_root_view)
-        implementation_gap(expr.at, "construction in an adapted structural owner view");
       if (!expr.construction_type_query) {
         expect(expr.annotation.has_value(), expr.at, "seed needs a declared construction type");
-        return resolve_annotation(*expr.annotation, expr.at);
+        const auto type = resolve_annotation(*expr.annotation, expr.at);
+        if (expr.owner_root_view && (type.kind != Type::product || !declarations().schemas.at(type.identity).owner_root_schema))
+          implementation_gap(expr.at, "an adapted owner view without an instance-bound product requirement");
+        return type;
       }
+      if (expr.owner_root_view) implementation_gap(expr.at, "an adapted owner view with a queried construction type");
       const auto &input = *expr.children.front();
       const ConstructionTypeQuery query{extraction_.declarations_, module_, form_.kind,
           [&](const auto &name) { return query_name(name); },
@@ -5481,6 +5532,7 @@ class BodyExtraction {
       CheckedOperation op;
       const auto &spelling = expr.annotation ? expr.annotation->name : expr.text;
       if (const auto *visible = visible_constructor(expr)) {
+        if (expr.owner_root_view) implementation_gap(expr.at, "an adapted owner view for sum construction");
         const auto selected = complete_sum_constructor(expr, *visible, destination);
         const auto &sum = declarations().sums.at(selected.sum);
         const auto &arm = sum.alternatives.at(selected.alternative);
@@ -7688,6 +7740,26 @@ class BodyExtraction {
       return product_field_operand(program, expr, base, placement);
     }
 
+    std::optional<CheckedOperation> instance_root(const Expression &expr) const {
+      if (!method_ || !method_->structural_owner) return {};
+      const auto &base = *expr.children.front();
+      const auto &owner = *method_->structural_owner;
+      if (base.kind != Kind::name || base.text != owners().at(owner.role).name) return {};
+      const auto &root = required_instance_root(owner.schema, expr.at);
+      if (expr.text != root.source->name) fail(expr.at, "unknown structural owner root '" + expr.text + "'");
+      if (!owner.receiver) implementation_gap(expr.at, "structural owner root without a unique receiving instance");
+      expect(owner_placement(input_owner(owner.role)) == OwnerPlacement::region, expr.at,
+             "seed needs the regional placement of the receiving instance");
+      CheckedOperation op;
+      op.type = root.type;
+      op.operand_type = method_->parameters.at(*owner.receiver);
+      op.owners.insert(input_owner(owner.role));
+      op.selected_root = CheckedOperation::InstanceRoot{*owner.receiver};
+      op.view = op.indexed_target = op.fixed_binding = true;
+      op.read_only = root.readonly_target();
+      return op;
+    }
+
     CheckedOperation field(const Expression &expr, const CheckedOperation &base) {
       if (base.type.kind == Type::raw_extent) {
         expect(base.view && !base.targets.contains(null_target), expr.at,
@@ -8379,6 +8451,12 @@ class BodyExtraction {
       result.nullable_view = view.nullable_view;
       result.mixed_view = view.mixed_view;
       result.case_place_requires_read = view.case_place_requires_read;
+    }
+
+    bool instance_bound_view(const CheckedOperation &op) const {
+      return op.view && !op.mixed_view && op.readiness == PayloadReadiness::ready &&
+          op.owners.size() == 1 && op.type.kind == Type::product &&
+          declarations().schemas.at(op.type.identity).owner_root_schema.has_value();
     }
 
     static CheckedOperation join_bits_arms(const Expression &expr, const CheckedOperation &yes,
@@ -9141,6 +9219,7 @@ class BodyExtraction {
         return recipes.size() - 1;
       }
       if (expr.kind == Kind::field) {
+        if (auto root = instance_root(expr)) return &remember(expr, std::move(*root), false, use);
         const auto base = bind_scalar_value(*expr.children.front(), recipes,
             expr.text == "size" ? OperandUse::array_view : OperandUse::raw_slot);
         if (const auto *ready = std::get_if<const CheckedOperation *>(&base))
@@ -9380,7 +9459,7 @@ class BodyExtraction {
           (scalar_type(value.type) || value.type == Type::null_ref || value.type.kind == Type::region ||
            (inline_aggregate_type(value.type) && declarations().bits_payload(value.type)) ||
            (text_type(value.type) && value.read_only && value.owners.size() == 1) ||
-           native_handle_view(value) || here_view_result())) {
+           native_handle_view(value) || instance_bound_view(value) || here_view_result())) {
         preserve_view(result, value);
         if (value.prepared_reference) result.prepared_reference = CheckedOperation::ProjectReference{};
       }
@@ -9883,15 +9962,18 @@ class BodyExtraction {
       const auto &other = yes.type == Type::never ? yes : no;
       op.type = completes.type;
       if (completes.view && (other.type == Type::never || (other.view && other.owners == completes.owners))) {
+        const bool instance_view = instance_bound_view(completes) &&
+            (other.type == Type::never || instance_bound_view(other));
         if (text_type(op.type) && completes.read_only && completes.owners.size() == 1 &&
             (other.type == Type::never || other.read_only))
           preserve_view(op, completes);
-        else if (here_view_result() ||
+        else if (instance_view || here_view_result() ||
                  (native_handle_view(completes) && (other.type == Type::never || native_handle_view(other)))) {
           preserve_view(op, completes);
           if (other.type != Type::never) {
             op.read_only |= other.read_only;
             op.targets.insert(other.targets.begin(), other.targets.end());
+            if (instance_view) op.nullable_view |= other.nullable_view;
           }
         }
       }
@@ -10118,8 +10200,10 @@ class BodyExtraction {
       case Kind::procedure_effect: return install_handler(expr);
       case Kind::behave: case Kind::perform: return invoke_handler(expr);
       case Kind::index: return bind_indexed_place(expr).operation;
-      case Kind::field: return field(expr, extract(*expr.children.front(), false, false,
-          expr.text == "size" ? OperandUse::array_view : OperandUse::raw_slot));
+      case Kind::field:
+        if (auto root = instance_root(expr)) return std::move(*root);
+        return field(expr, extract(*expr.children.front(), false, false,
+            expr.text == "size" ? OperandUse::array_view : OperandUse::raw_slot));
       case Kind::case_expression:
         return check_case(expr, result_context && *result_context == Type::int32 ? result_context : nullptr);
       case Kind::case_break:

@@ -168,6 +168,9 @@ struct CheckedOperation {
   std::optional<ExceptionRead> exception_read;
   bool owns_exception_result = false;
   std::optional<size_t> region_holder;
+  struct PlacementRoot { size_t schema, field; };
+  struct InstanceRoot { size_t receiver; };
+  std::variant<std::monostate, PlacementRoot, InstanceRoot> selected_root;
   struct ProjectReference {};
   // Retain this prepared operand's actual owner when the call returns normally.
   struct BorrowedCallOwner { size_t operand; };
@@ -317,6 +320,7 @@ struct CheckedSchema {
   bool has_sum_storage = false;
   // For realized generic products this records the defining template and canonical arguments.
   std::optional<Type> application = {};
+  std::optional<size_t> owner_root_schema = {};
 };
 
 // A bound recipe names parameter ordinals and templates. It has no storage layout.
@@ -325,6 +329,7 @@ struct ProductTemplate {
   size_t module;
   std::vector<CheckedSchema::Field> fields;
   std::optional<size_t> initializer = {};
+  std::optional<size_t> owner_root_schema = {};
 };
 
 struct CheckedSum {
@@ -502,6 +507,11 @@ struct CheckedMethod {
   std::vector<Type> throws_types;
   std::vector<std::string> type_parameters;
   std::vector<CheckedHereContract> here;
+  struct StructuralOwner {
+    size_t role, schema;
+    std::optional<size_t> receiver;
+  };
+  std::optional<StructuralOwner> structural_owner;
   bool here_group = false;
   const Expression *delayed_defer = nullptr;
   struct ScopeInputs {

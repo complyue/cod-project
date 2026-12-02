@@ -374,8 +374,9 @@ private:
     const auto &declaration = program_.product_templates.at(type.identity);
     auto &layout = draft.schemas.emplace_back(CheckedSchema{declaration.source, {}, true});
     layout.application = type;
+    layout.owner_root_schema = declaration.owner_root_schema;
     expand_fields(type, draft, depth, declaration.fields, layout.fields);
-    layout.bits = std::ranges::none_of(layout.fields, &CheckedSchema::Field::stores_target);
+    layout.bits = !layout.owner_root_schema && std::ranges::none_of(layout.fields, &CheckedSchema::Field::stores_target);
   }
 
 public:
