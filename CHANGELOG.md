@@ -41,6 +41,15 @@ The [integrated port](https://github.com/complyue/cod-project/commit/1f0965c6859
 
 Both generations check the full booter source, reproduce the seed's C provider pair, and emit the same self-object with SHA-256 `28f8c43a32e093ee449b48fb89f19583b2726b543dd0b3d6ce28e87d419e6161`. The linked second generation repeats the 17/29 session observer, the failed acquisition and output-retention controls, and the stored function-value cleanup and fatal native adapter traces. Dense512 peak RSS over three runs per command is 72,824 KiB for declarations, 73,608 KiB for providers and 96,236 KiB for objects. The lexer and damaged dense controls also pass their existing budgets.
 
+## 2026-12-02 — Distinguish eager and delayed native session use during cleanup
+
+<a id="k-booter-deferred-native-session-20261202"></a>
+**K-BOOTER-DEFERRED-NATIVE-SESSION-20261202.** [The booter](https://github.com/complyue/cod-project/commit/81e0659727263070cb2fb42466185c8f6e4392b6) checks the lifetime of the native loan prepared at a fixed eager registration. A fixed delayed block checks its earlier same-drain supplies and its helper reads the active session when invoked. [D-20 native handle effects](applications/cod-booter/docs/LLVMInterop.md#owning-native-handle-effects)
+
+Both linked compiler generations distinguish the saved session 17 from the delayed read of session 29. A failed inner acquisition contributes no inner release and the nested catch and delayed procedure read the restored 17. An injected fatal adapter outcome retains the original call site and the older release runs. Expired iteration loans and installations made only after registration preserve the previous object and both providers. The equivalent explicit nested full-scope fixture passes the source commands and reaches an initialization-control workspace limit in object compilation.
+
+The full source checks, C provider pair and self-objects agree across generations. The self-object SHA-256 is `0a6c5c9268d17deea72a196ec0e354ec2b54f1c859391b80a7a34de6cf9d0fba`. Dense512 peak RSS over three runs per command is 72,724 KiB for declarations, 73,436 KiB for providers and 96,284 KiB for objects. The lexer, damaged dense, stored function-value cleanup, imported package, Points and closed-array controls also pass.
+
 ## 2026-12-02 — Refine readonly nullable sum formals
 
 <a id="k-booter-nullable-sum-formals-20261202"></a>
