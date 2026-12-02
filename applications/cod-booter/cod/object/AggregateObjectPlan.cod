@@ -26,7 +26,7 @@ using "./../semantics/OperandChecking.cod" {
 using "./../semantics/CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
         NoConstructorCase, CaseSumFormal, ConstructedSumLoan, GuardedSumField, ValueProductFormal, InlineProductFormal, WritableLocalProductFormal, DirectCaseSubject, FieldLoanCaseSubject, CaseConstructor,
-        CaseFieldReceipt, LexicalSumReference, ConstructedProductReference, BoundBitsArray, StoredArrayElementReference,
+        CaseFieldReceipt, LexicalSumReference, ConstructedProductReference, BoundBitsArray, StoredArrayElementReference, AssertedArrayElement,
         FreshSumArgument, FreshSumInvocation, ImportedFreshSumInvocation, BitsConstruction, BitsFieldInitializer, BitsPlaceTransfer, InlineProductField,
         IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation,
         CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject, LexicalSumRebind,
@@ -710,6 +710,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             LexicalSumRebind -> {};
             ConstructedProductReference -> {};
             StoredArrayElementReference -> {};
+            AssertedArrayElement -> {};
             BoundBitsArray -> {};
             FreshSumArgument -> {};
             FreshSumInvocation -> {};
