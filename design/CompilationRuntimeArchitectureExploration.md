@@ -4,6 +4,8 @@ Design revision: 18 · Recorded: 2026-11-25 America/Los_Angeles · Status: bound
 
 ## Design authority
 
+[Type family terminology](../CHANGELOG.md#h-family-specializations-20261201) is aligned editorially. The existing semantic scope and acceptance are **continued**.
+
 At r18 the [archival disposition](../CHANGELOG.md#k-shilos-dispatch-experiment-archive-20261125) continues [D-25](DesignAuthorityRegistry.md#d-25) from r17. The retained observations belong to the experiment at the cited revision.
 
 - **Built-in failure naming:** [H-472/H-473](../CHANGELOG.md#h-472), [D-17-NAMES](DesignAuthorityRegistry.md#d-17-names) and P-414/P-415 preserve canonical Error/Exception names and the common root Exception. [K-720](../CHANGELOG.md#k-720) continues D-25r16→17 with the implemented vocabulary and typed-root catches recorded in [source coverage](https://github.com/complyue/cod-project/blob/b7fd6327984f537e2256ca14383bbeedd7e833bd/tests/cod/language/README.md). Type identity governs checkedness regardless of aliases. Existing propagation, owner/access, initialization and cleanup contracts remain; assertion implementation, physical representation and broader qualification are separate.
@@ -30,7 +32,7 @@ The experiment is self-contained within its stated finite contract; its workload
 | --- | --- | --- |
 | Selected semantic input | Explicit nominal definitions/conformance, field contracts, family methods and two interpretations. Explicit compact concrete-type discriminator mapping; root checksums are separate planning. | Authored fixture, not a CoD parser or general module composer. |
 | Checking | Declared finite family coverage, nominal dominance, ambiguity rejection, known field/layout and input contracts. | General inference, native contract proof, ownership and alias-effect analysis remain outside the checker. |
-| AOT preparation | Generate family selectors, 13 method bodies and local field/scalar/encoding/update operations; compile before reading runtime fixture data. | No generic type generator or implicit unlimited instantiation. |
+| AOT preparation | Generate family selectors, 13 method bodies and local field/scalar/encoding/update operations; compile before reading runtime fixture data. | Generation of member types and implicit unlimited instantiation are outside the assessment. |
 | Native execution | Existing Clang/LLVM compiles emitted C++20, with specialization disabled and no runtime instruction interpreter. Regional inputs/results and native resource primitives are real. | Temporary carrier/lowering vehicle, not a permanent ABI or assumed fallback. |
 | Context/completion | Complete projected family values, TLS/current/captured selection, actual policy owners, scoped restoration and explicit pending completion/cleanup. | Supplied dependency contracts and finite failure categories; full source effect inference/replay/exception payloads remain open. |
 

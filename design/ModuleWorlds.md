@@ -1,8 +1,16 @@
 # Module worlds and flat TLS bindings
 
-Design revision: 109 · Recorded: 2026-12-01 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
+Design revision: 113 · Recorded: 2026-12-02 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
 
 ## Design authority
+
+Revision 113 specifies [same-signature takeover on an explicit operator import](#taking-over-an-imported-operator-signature), P-818. The source and receiving interpretations, diamond deduplication and conflict rules for independent branches continue. [User decision](../CHANGELOG.md#h-array-size-operator-default-20261202)
+
+Revision 112 adds [module-local startup recovery](#recovering-a-module-initializer) and [Actor completion](ActorChannels.md#finishing-the-current-actor). D-15-POSTPON retains the fixed schedule and requires recovered paths to establish the same successor inputs. D-15-SHUTDOWN retains global cleanup order and supersedes the application-wide handler scope with module-local handling and reporting. [User decision](../CHANGELOG.md#h-actor-and-module-completion-20261201)
+
+Revision 111 specifies [source runs and deployed commands](#source-runs-and-deployed-commands) under D-15-ENTRY. The r110 path identities and ownership continue. The production modes now determine the default presence of each source location. [User confirmation](../CHANGELOG.md#h-hosted-cfe-launch-20261201)
+
+Revision 110 extends the [ordinary `os` exports](#host-environment-and-paths) under [D-15-ENTRY](DesignAuthorityRegistry.md#d-15-entry). It distinguishes the running image, the launcher and the selected source entry, and gives environmental queries ordinary text ownership and failure behavior. The r109 startup and shutdown contracts continue. [User decision](../CHANGELOG.md#h-host-environment-and-paths-20261201)
 
 Revision 109 defines [ordinary hosted module interfaces](#command-body-and-host-modules) under [D-15-ENTRY](DesignAuthorityRegistry.md#d-15-entry). It supersedes the symbolic host exit and delegation of r106–108. The top-level command body, initialization sequence for CoD modules, module shutdown and [bottom result](CallableResultInference.md#the-bottom-result) continue. [Project user’s interface and cleanup decision](../CHANGELOG.md#h-ordinary-host-modules-20261201)
 
@@ -110,7 +118,7 @@ At r70 the [symbolic selector guidance](../CHANGELOG.md#h-symbolic-selector-guid
 
 - **Return-state dependency:** [D-17-RETURN-STATE](DesignAuthorityRegistry.md#d-17-return-state)/[H-542–H-547](../CHANGELOG.md#h-542), [H-548](../CHANGELOG.md#h-548)/[K-RETURNING-PROFILE-20261116](../CHANGELOG.md#k-returning-profile-20261116), aligns this revision’s module cleanup under P-484. Candidate C-54/C-63/C-65 and charter §§2/3.2–3.3/4.3/6.3/8/12 preserve author-controlled completion, result/owner validity and observable cleanup. D-17/D-23 own acceptance: scoped cancellation, unbound inspection under the [normal-completion decision](../CHANGELOG.md#h-normal-completion-20261124), ordinary binding grammar/copy/borrow lifetimes and owning inspection without capture. Module cleanup has no callable return target. Preserve unrelated qualified contracts, FIFO failures and D-16. The H-548 agent selections do not add implementation support or full value-path/physical qualification; owning capture and future pure-callable rules are excluded.
 
-- **Body failure during global cleanup:** [H-538](../CHANGELOG.md#h-538)/[K-DEFER-BODY-EXCEPTION-20261116](../CHANGELOG.md#k-defer-body-exception-20261116) continues the module cleanup constraints in r40 under D-15-SHUTDOWN/P-458–P-460 and D-17-DEFER-DISPATCH/P-461–P-463. D-17's four-case table retains a still-pending ordinary startup/body exception in readonly body_exception when residual deferred failures require an aggregate, without a new cause link. Preserve no body-error matching by defer catch, valid owners and aborted-startup control flow; candidate C-36/C-59/C-63/C-65 paths serve charter §§2/3.3/4.3/6.3/12. Physical support, caller coverage and remaining queue policies stay separate; no broader qualification follows.
+- **Body failure during global cleanup:** [H-538](../CHANGELOG.md#h-538)/[K-DEFER-BODY-EXCEPTION-20261116](../CHANGELOG.md#k-defer-body-exception-20261116) continues the module cleanup constraints in r40 under D-15-SHUTDOWN/P-458–P-460 and D-17-DEFER-DISPATCH/P-461–P-463. D-17's four-case table retains a still-pending ordinary startup/body exception in readonly body_exception when residual deferred failures require an aggregate, without a new cause link. R112 revises startup-error matching during module shutdown. Valid owners, single reporting of a pending original and aborted-startup control flow continue; candidate C-36/C-59/C-63/C-65 paths serve charter §§2/3.3/4.3/6.3/12. Physical support, caller coverage and remaining queue policies stay separate; no broader qualification follows.
 
 - **Disjoint declarations:** [D-10-DISJOINT](DesignAuthorityRegistry.md#d-10-disjoint), [H-527–H-535](../CHANGELOG.md#h-527) and [K-DISJOINT-ENDPOINTS-20261116](../CHANGELOG.md#k-disjoint-endpoints-20261116) cover this revision's constraint-related sections. Existing listed-endpoint ancestry permits inherited overlap; a second independent listed-parent relationship rejects, while prior redundant relationships warn about the path and intermediate methods. Preserve complete public records, per-pair definition/import authority, frozen validation, declared checkedness, demanded checking, owners/captures and D-16. Candidate C-56/C-10/P-476–P-478 serves explicit nominal intent and stable interpretation under charter §§2/3.1–3.3/4.2–4.3/6.3/8/12. [D-10](SymbolicDynamicScope.md#disjoint-declarations-and-exempt-inheritance-paths) owns acceptance; finite generic/cyclic proof procedures, source implementation and full value-path qualification remain separate. No separate exemption-path store or runtime inheritance mutation.
 
@@ -184,7 +192,14 @@ If one module declares overloads through several local aliases of the same calla
 
 An imported helper retains the source-to-receiver sequence of its selected implementation contexts. Each receiving interpretation considers inherited definitions and the source-related callable information selected in that world, by identity. Several aliases of one identity contribute its information once. A repeated view of a declaration supplies its selected interpretation only through the same identity or its explicit receiver import. Sibling identities remain distinct even when they share a source body, so nested helper interpretations cannot silently replace one another. A distinct overload definition remains a dispatch candidate. Ordinary typed dispatch must have a unique best candidate. In H-253's case, A's score(Sample)=7 and B's score(Sample)=11 conflict when B is selected while importing A's helper, so compilation rejects and identifies both definitions.
 
-This candidate comparison does not merge the published identities or edit any source world. Direct calls through distinct aliases still select those identities, while `using` preserves the helper's existing interpretation. `import` adds the receiving interpretation without erasing inherited overloads. Explicit syntax for informed conflict arbitration is a future design possibility, not a current feature. Source globals, non-callable names, procedure captures and runtime data layout retain their separate contracts. No arbitrary choice by alias order, original ancestor or preferred source identity resolves a conflicting overload.
+This candidate comparison does not merge the published identities or edit any source world. Direct calls through distinct aliases still select those identities, while `using` preserves the helper's existing interpretation. `import` adds the receiving interpretation. The specific same-signature operator takeover below keeps its predecessor available for delegation. Explicit syntax for informed conflict arbitration is a future design possibility, not a current feature. Source globals, non-callable names, procedure captures and runtime data layout retain their separate contracts. No arbitrary choice by alias order, original ancestor or preferred source identity resolves a conflicting overload.
+
+<a id="taking-over-an-imported-operator-signature"></a>
+**Taking over an imported operator signature.** When a module explicitly imports an operator family for extension and declares a local implementation with the same declared signature as an upstream implementation, the local definition occupies that signature in the receiving view. Other overloads remain candidates. The declared extension and its explicit import establish this relationship even for a complete replacement. Inside the definition, a [`default` call](SymbolicDynamicScope.md#delegating-to-the-preceding-operator-family) resolves against the predecessor view. Every layer retains its own predecessor. Source lines, scan order, and the order of imports grant no precedence.
+
+Two local definitions of the same signature are an error. A `using` selection or a re-export preserves the selected interpretation. Combining independent sibling replacements that claim the same signature reports a conflict in either import order. Reaching the same definition with the same interpretation through two aliases follows the ordinary identity rule.
+
+Future diagnostics issue a **warning** when a cross-module takeover contains no bound delegation to its predecessor. The author can opt in to **info** severity for this diagnostic. Full replacement is legal. A delegation in one branch suffices, including when a particular invocation takes another branch. A new overload with a different signature has no obligation to delegate.
 
 Export means **make an identity importable under a public alias** (H-247). For a symbol-identified callable it publishes the entire method set available in that module (H-374); no per-method private subset is hidden inside the published family. The complete family can have zero methods, including when a procedure symbol has only its declared procedure type. View compatibility constrains usable calls, not publication privacy. Public aliases are a separate mapping from local lookup names. An ordinary `export name;` publishes the identity selected by that local name. `export from "source.cod" name [as public_name];` instead publishes the explicitly selected upstream object without creating an own local alias or extension target; a private local namesake remains private. `export import` publishes the identities selected by the import, including admitted associated callables. A competing local name does not retarget that publication. Two public aliases may expose the same identity; a single public alias cannot denote two conflicting identities. Selection-as followed by export can publish that local alias; export from also permits an independently chosen public alias.
 
@@ -821,7 +836,67 @@ proc require_operand() -> void {
 
 The ordinary OS procedure `exit(ec:Int32) -> ⊥` calls C `exit` directly and delivers the status according to the host C implementation. If a dependency has registered `defer { flush_report() }`, normal command completion runs it in the application-wide [reverse registration order](#cross-module-shutdown-order). An explicit `exit(64)` terminates the hosting OS process without unwinding CoD frames or draining pending CoD module defers. A worker calling that procedure exits its hosting OS process too. C native components keep their C `atexit` facility. CoD code registers application shutdown actions with module `defer { ... }`. [C exit](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3220.pdf#page=381)
 
-The separate current-`go` termination interface and the identity of the executable path during a cached launch remain open. The [bottom result](CallableResultInference.md#the-bottom-result) describes the absence of normal return for an intrinsic callable. The callable’s own contract specifies its cleanup behavior.
+The ordinary `runtime` procedure [`actor_done() -> ⊥`](ActorChannels.md#finishing-the-current-actor) ends the current Actor execution. Called during initialization of the application root, it skips the remaining blocks and the command body and drains established cleanup. A successful drain completes the command successfully. A [bottom result](CallableResultInference.md#the-bottom-result) specifies that the call cannot return normally.
+
+### Host environment and paths
+
+A module can use `using "os" { argv, executable, launcher_executable, entry_module_path, entry_module_dir, project_root }` in a dependency initializer as well as in the command body. These readonly exports describe the launch. Each readonly path is canonical and absolute when supplied. Its recorded spelling stays available throughout the invocation. A later change of working directory, rename or unlink leaves the recorded value intact.
+
+| Readonly export | What it identifies |
+| --- | --- |
+| `executable` | The executable image of the running OS process. When `cod` starts a separately compiled cached binary, this is the path to that binary. |
+| `launcher_executable` | The CoD launcher that started this execution. The launcher can supply its own canonical path across the launch. Direct execution of an installed command has no CoD launcher. |
+| `entry_module_path` | The selected CoD entry source file, including the `__main__.cod` basename for a namespace entry. The selector supplies this location even when it is several directories below the project root. |
+| `entry_module_dir` | The directory containing that same file. It lets a source-run tool locate a file beside its entry module from any working directory. |
+| `entry_namespace` | The logical namespace selected for a command, such as `tools/report`. A compiled command can carry this name even on a host without its source tree. |
+| `launch_dir` | The working directory at application launch. This gives relative launch arguments a stable base if the program later changes its working directory. |
+| `project_root` | The resolved project source root for this invocation, as selected by the toolchain. Nested command namespaces in one project can share this root and have different entry directories. |
+
+For example, running a project’s `tools/report` command from `/tmp` can give `entry_module_path` as `/work/acme/tools/report/__main__.cod`, `entry_module_dir` as `/work/acme/tools/report`, and `project_root` as `/work/acme`. A source location supplied at launch continues to identify the selected input if the file is later removed.
+
+The same module provides ordinary queries for process and filesystem state.
+
+| Operation | Result |
+| --- | --- |
+| `getenv(name)` | Reads the named process environment variable. An unset name returns absence. A present empty value returns an empty string. A successful text result stays valid in its owner if native code subsequently replaces the environment value. |
+| `pwd()` | Returns the current absolute working directory at the time of the call. Reading the OS directory also works when the environment variable `PWD` is missing or stale. |
+| `realpath(path)` | Resolves an existing path to its canonical absolute spelling, including relative components and symbolic links under the host’s rules. A missing or inaccessible target reports lookup failure. |
+| `path_kind(path)` | Queries the target of a path and distinguishes a regular file, directory, other kind and missing target. A failed inspection such as denied access reports an error. |
+| `home_dir()`, `temp_dir()` | Report the current user’s home directory and the host’s selected temporary directory, respectively, when available. The result is a directory location. Creating a temporary file or checking write access is a separate operation. |
+| `getpid()` | Returns the hosting OS process ID. CoD workers in the same OS process observe the same ID. |
+
+Apply the existing [OS path contract](Utf8Strings.md#operating-system-paths) and [text borrowing rules](Utf8Strings.md#source-text). A successful text read yields immutable, owner-valid text. Use stable host backing or take a snapshot while it is valid. An environment value requested as text must satisfy the ordinary UTF-8 text boundary. Report an actual query failure separately from a successful empty value or an absent variable. These exports are available before any ordinary module initializer. Each query reads the host state when called.
+
+For acceptance, launch a command through a symlink from an unrelated working directory and compare `argv[0]`, both executable paths, the nested entry source and the project root. Repeat by starting an installed command directly. Read a missing, an empty and a nonempty environment variable, retain the last result across a subsequent native update, and change the working directory between two calls to `pwd()` while `launch_dir` retains its initial value. The booter already has distinct native consumers for [locating its toolchain](../applications/cod-booter/native/toolchain_path.h) and [canonicalizing an input path](../applications/cod-booter/native/path_provider.c).
+
+#### Source runs and deployed commands
+
+The following values are available from the first dependency initializer. Suppose a project has a command in the namespace `tools/report`. Run it from source with that selector, then build it with `cfe`, copy it to `/opt/bin/audit` and invoke it from that directory as `./audit`.
+
+| Value | `cod` runs the selected source command | The host starts the deployed `cfe` command directly |
+| --- | --- | --- |
+| `entry_namespace` | `tools/report` | `tools/report`, preserved across copying and renaming |
+| `entry_module_path`, `entry_module_dir`, `project_root` | Canonical locations from source selection | All three are `null` by default, including when the original source tree is still present on the build machine |
+| `executable` | The actual running image, including a cached binary | The running image on this host, here `/opt/bin/audit` |
+| `launcher_executable` | The CoD launcher for this invocation | `null` |
+| Application `argv[0]`, when present | For an explicit entry selector, the driver supplies its written spelling, here `tools/report` | The host-supplied spelling, here `./audit` |
+| `launch_dir`, `pwd()`, `getenv(name)` | Taken from the executing process | Taken from the executing process on the deployment host |
+
+The other application arguments retain their supplied order and empty elements. A published command can carry its logical namespace without embedding the build machine’s absolute checkout path. Launching it on the build machine follows the same rule as launching it remotely. The default launch performs no filesystem search for the original project.
+
+Optional paths are readonly nullable text pointers. A command that reads resources beside its entry source during development and uses its installed resource layout after deployment can select its own lookup procedures like this:
+
+```cod
+using "os" { entry_module_dir, executable }
+
+if (entry_module_dir is not null) {
+    load_source_resources(entry_module_dir)
+} else {
+    load_installed_resources(executable)
+}
+```
+
+A separate test, `launcher_executable is not null`, answers whether a CoD launcher started this invocation. Neither test identifies which tool originally built a binary. For acceptance, read these values during dependency initialization and in the command body. Run the same published binary directly with the build tree present and again after copying and renaming it on a source-free host. Both executions select the installed branch and retain the same logical namespace.
 
 ## Module dependency cycles and initialization
 
@@ -895,7 +970,7 @@ The entry module has the same lexical rule and its existing entry-last prefix or
 
 ### Ordered top-level postpon suffixes
 
-H-493 proposes the exact spelling `postpon { ... }` at module top level. H-494 requires these blocks to form the module's trailing suffix: after the first postpon block, only further postpon blocks and non-executable trivia may follow. Ordinary declarations, exports and executable top-level statements belong before that suffix. Nested postpon is not part of this form.
+H-493 proposes the exact spelling `postpon { ... }` at module top level. H-494 requires these blocks to form the module's trailing suffix: after the first postpon form, the suffix may contain further initialization blocks, [module startup catches](#recovering-a-module-initializer) and trivia. Ordinary declarations, exports and executable top-level statements belong before that suffix. Nested postpon is not part of this form.
 
 The compiler must preserve each module's explicit block order. Other modules' whole blocks, including implicit dependency prefixes, may occur between them to meet statically established dependencies. Include each dependency's prefix-before-suffix edge and the entry-prefix-last boundary stated above. If no such linear schedule can be established, reject. An out-of-order variant would require separately designed syntax and demonstrated value; no spelling or permission is selected for it.
 
@@ -912,6 +987,22 @@ postpon { effect @x <- 2u64; }
 Repeated writes are not automatically competing providers: in this example their order and the read's binding version are established by the one module's chain. A compiler must not connect every writer to every reader or postpone the middle read until after the final write. Cross-module cases still require the intended target/binding context and predecessor state to be proved.
 
 The registration pass records declarations and fragment bodies without executing them. Build readiness dependencies for the fragments in the admitted module-incorporation closure. H-140's once-only incorporation and scan-versus-execution distinction continue: scanning an otherwise unincorporated module does not create a new execution root. Encounter order identifies incorporation/provenance; it cannot override the required static initialization order. Repeated aliases and diamonds reuse the same module context and nodes. Distinct resolved module/package identities remain distinct.
+
+### Recovering a module initializer
+
+A module can declare `postpon catch (e:const E) { ... }` in its top-level postpon suffix. Its clauses apply to exceptions escaping **that module’s scheduled initialization**, including its implicit prefix when it is a dependency and its explicit `postpon` blocks. Clause selection uses ordinary catch matching in written order. The clauses are available when the first covered block enters. Running a successful block performs no handler registration. An exception escaping a call to a helper belongs to the module whose block called it, even when another module defines the helper or the exception type.
+
+```cod
+# config.cod, with read_port supplied by another module
+symbol @port:UInt64
+postpon { effect @port <- read_port() }
+postpon catch (e:const ConfigError) { effect @port <- 8080:UInt64 }
+postpon { serve_on(@port) }
+```
+
+If `read_port()` throws `ConfigError`, entered inner scopes unwind before the handler runs. A handler may use the bindings and owners actually available on the failing path. Its normal completion advances to the **next block in the existing schedule**, which may belong to another module. At the last initialization block the successor is the ordinary command body. The checker must establish each required successor input on every continuing path. In this example both paths supply `@port`. Replacing the fallback with a log message alone leaves the read by `serve_on` unproved and the program is rejected. Effects completed before the exception stand. Execution skips the remainder of the failed block and never retries it.
+
+Without a matching local clause, or if the selected handler itself lets an exception escape, startup stops and [module shutdown](#cross-module-shutdown-order) begins. A handler’s escaping exception goes to shutdown without re-entering that module’s startup clauses. An entry module’s `postpon catch` covers its own initialization blocks. Ordinary `try` and `catch` govern its subsequent command body. `actor_done()` requests completion directly and supplies no exception for either catch form.
 
 ### Readiness dependencies, rather than textual mentions
 
@@ -949,7 +1040,7 @@ H-495's mental model associates each block with its owning module context as its
 
 H-319's braces already distinguish grouping from a full scope. Postpon's `{ ... }` is a delayed fragment of its owning module scope, not a fresh callable invocation or an implicit `{{ ... }}` scope. Preserve module lexical resolution, declared exports and its selected dynamic/resource context. Explicit nested full scopes retain their own storage, restoration and cleanup. H-166's process-lifetime module owners remain subject to actual ownership transfer; scheduling does not extend a borrowed owner's lifetime or capture another module's binding automatically. Deferred work registers when the fragment actually runs and belongs to the existing enclosing full scope.
 
-Each scheduled fragment executes once when reached in the emitted initialization plan. An uncaught failure follows ordinary propagation/cleanup and stops the remaining plan on that failing path; the entry executable prefix is not reached. No retry, partial-success readiness, speculative execution or whole-plan rollback is supplied. A failure handled inside the block contributes only the normal-completion state actually proved. Topological schedulability proves an allowed order, not termination of arbitrary called code or freedom from runtime errors.
+Each scheduled fragment executes once when reached in the emitted initialization plan. A failure escaping a block enters local startup handling. A failure escaping that handling stops the remaining plan before the entry executable prefix. No retry, partial-success readiness, speculative execution or whole-plan rollback is supplied. A failure handled inside the block contributes only the normal-completion state actually proved. Topological schedulability proves an allowed order, not termination of arbitrary called code or freedom from runtime errors.
 
 ### Entry installation and remaining analysis boundaries
 
@@ -994,7 +1085,7 @@ The selection of `var @x` in B names the identity and creates no scheduling requ
 
 Source order A1 → A2 remains mandatory. Other established dependencies can force the consumer before or after A2; when both schedules are valid, the compiler may choose a reproducible permitted order under the ready-node rule above. This decision selects neither an earliest-reader nor a latest-writer priority. No special ambiguity rejection or separately named intermediate symbol is required merely because the writes occupy different blocks. Splitting a block deliberately permits additional interleaving; joining blocks removes those scheduling boundaries.
 
-Whole-block scheduling is not a transaction. Ordinary calls and effects inside the block retain their sequencing and can observe its intermediate state; the compiler simply cannot insert another scheduled block between its statements. Failure retains prior allowed side effects and stops the remaining plan as already specified. No implicit value snapshot, publication buffer or allocation rollback is introduced.
+Whole-block scheduling is not a transaction. Ordinary calls and effects inside the block retain their sequencing and can observe its intermediate state; the compiler simply cannot insert another scheduled block between its statements. Failure retains prior allowed side effects. Only successful recovery with the required successor inputs permits the remaining plan to run. No implicit value snapshot, publication buffer or allocation rollback is introduced.
 
 Reuse checked entry requirements and normal-completion summaries by module interpretation/context and binding/target identity. Every read must have valid initialization and owner/access evidence along the chosen static schedule; hidden calls, aliases and cleanup completed inside a block contribute their actual effects. Process-exit defers do not supply startup readiness. Unknown indirect effects may conservatively reject, and D-10's conditional-effect restrictions remain. Summaries describe successive block states rather than imposing a last-write dependency on every external read.
 
@@ -1021,13 +1112,15 @@ CoD module-level `defer` is the application’s shutdown facility. A [direct OS 
 
 The sequence includes module-level registrations in dependency prefixes, explicit postpon blocks and the selected entry's ordinary prefix. Ordinary nested full scopes keep their own exit behavior and do not contribute their private deferred actions to this module-level sequence. Entry module registrations join at their actual execution points; no separate entry-module cleanup priority overrides registration order.
 
-Preparation must complete before an action is registered. Skipped paths and failed registrations contribute no action. Startup failure stops future initialization and the entry prefix, then unwinds only established work in reverse registration order. Owner transfer is not undone: transferred or already ended owners cannot be resurrected, and each remaining action must have valid owners through its actual invocation. Preserve exact intrinsic cleanup and the existing no-rollback/no-retry boundary.
+Only successful registrations participate. Startup failure that escapes local recovery stops future initialization and the entry prefix, then unwinds the established work. Each action uses owners still live at its invocation. Earlier transfers and visible effects remain effective.
 
-Apply [D-17's FIFO deferred-error queue](ExceptionControl.md#exceptions-between-deferred-actions) to the global module list under H-503/H-505/H-507–H-509/H-541. An ordinary action executes independently; its attached catch handles only its own body. Escaping deferred failures join the queue tail. Checked failures are allowed there only with static coverage before the application-wide pass completes; a covering later-visited defer catch is user handling under H-550/H-551. A bodyless defer-catch entry processes only its incoming errors, oldest first, handling matches and retaining nonmatches. Handler outputs join the tail for later entries; optional finally executes once and any escaping failure joins after those outputs. A module boundary does not prevent handling, and each invocation retains its own module context and semantic error identities. Handler invocation occurs at its list position with its explicitly selected resources. All-matching forwarding preserves order; selective forwarding follows D-17's [A, B, C] → [B, A′, C′] rule.
+**Handler scope is per module.** An exception escaping a module-level deferred action belongs to the module that registered that action. Each bodyless `defer catch` visits only that module’s pending exceptions at its position in the global reverse-registration order. [D-17’s rules](ExceptionControl.md#exceptions-between-deferred-actions) preserve FIFO within each visit, unmatched arrivals, handler outputs at the tail and a once-only attached `finally`. Checked deferred failures need coverage by a reachable handler of the same module, including paths through partial startup or a failed registration. An eligible handler in another module cannot discharge that obligation.
 
-Ordinary startup/body exceptions remain outside the deferred-error queue and cannot be handled by these entries. Startup-abort control state cannot be cleared by cleanup; later blocks and the entry prefix do not resume. D-17 requires UnhandledDeferError to retain all residual deferred exceptions, which H-550/H-551 constrains to unchecked members. H-538 additionally preserves a still-pending ordinary startup/body exception in the separate readonly body_exception field, without an automatic cause link; when no deferred failures remain, the original exception propagates unchanged. Residual exceptions retain FIFO order. A nested aggregate is one opaque unchecked error, without flattening or replay. The ordinary body/startup field may separately retain a checked exception; it is not a deferred member. [H-FULL-SCOPE-DEFER-20261117](../CHANGELOG.md#h-full-scope-defer-20261117) permits explicit full scopes and called helpers to own their cleanup inside module-level deferred execution; direct registrations into the draining module scope still reject, including from its attached catches/finally. Independent inner passes do not append to the outer sequence. If allocation for the complete aggregate fails after the module drain, [D-17’s publication rule](ExceptionControl.md#when-a-defer-pass-cannot-publish-its-aggregate) reports that failure. Module owners still receive their ordinary cleanup. D-17-RETURN-STATE permits explicit callable return replacement of an ordinary body error; module startup has no callable return target and remains aborted. Owner/effect restoration remains integration work. A physical shared action sequence/error queue is cleanup bookkeeping, not runtime startup scheduling, and grants no new exception payload ABI or owner lifetime. H-516/H-517's process OOM information window is separate runtime diagnostics, not a module world or ambient TLS binding. Eviction cannot change retained exception values, causes or module cleanup ownership.
+The startup exception that triggered shutdown is also offered to the failing module’s already-registered `defer catch` handlers, in arrival order with that module’s later cleanup failures. A handler that consumes it clears the pending original. Handling during shutdown never resumes startup. If the original survives as that module’s only failure, report it directly. If deferred failures also survive, retain the original once in the module aggregate’s `body_exception` alongside the distinct deferred failures in `exceptions`. A failure from another module cannot absorb or duplicate it. Ordinary callable-body exceptions retain the [ordinary defer rules](ExceptionControl.md#module-level-deferred-actions).
 
-Acceptance must cover 3/2/1, entry registrations, repeated/conditional successful registration, failed preparation, partial startup failure deferred actions borrowing still-live module resources, and cross-module FIFO handling/forwarding with once-only finally; checked coverage must remain valid on partial-startup and failed-registration paths. An implementation may optimize storage or statically known cleanup sequences only while preserving these observations. Binding visibility follows the separate block-boundary rule above.
+After all established module actions drain, the runtime reports every module’s residual `UnhandledDeferError` with its module identity, and any separately outstanding original failure, then finishes unsuccessfully. A successfully handled failure supplies no residual report. Modules retain their original contexts and owner releases throughout. Independent inner full scopes drain their own actions. Existing [aggregate publication failure](ExceptionControl.md#when-a-defer-pass-cannot-publish-its-aggregate) and nested-aggregate ownership rules apply.
+
+For acceptance, let both flushes throw an unchecked error of the same type. Register A’s matching handler, then B’s failing flush, then A’s failing flush. Shutdown invokes both flushes before A’s handler. That handler sees only A’s failure. B’s residual is reported after the drain. With both failures unhandled, report both modules. Exercise a dependency prefix that calls an imported throwing helper, a successful fallback followed by a dependent block, a fallback missing one required initialization, and an unmatched startup error handled only during shutdown. Check original-only and combined original/cleanup failures for single reporting. Skipped or failed registrations supply no coverage. A child or application-root `actor_done()` exercises the independent [Actor completion cases](ActorChannels.md#finishing-the-current-actor).
 
 ### Implementation and acceptance boundary
 

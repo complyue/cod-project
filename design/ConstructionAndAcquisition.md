@@ -1,8 +1,12 @@
 # CoD construction, bits ADTs and region acquisition
 
-Design revision: 83 · Recorded: 2026-11-30 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
+Design revision: 85 · Recorded: 2026-12-02 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
 
 ## Design authority
+
+R85 settles [initialization in fitted storage](#initialization-in-reused-storage) and the explicit raw array fill under D-22-RAW and D-14-STORAGE-REUSE, P-824. The r84 readiness assertion, constructor obligations, allowed earlier effects and cleanup are **continued**. [User decision](../CHANGELOG.md#h-fitted-place-catalog-20261202)
+
+At r84 [D-22-RAW](DesignAuthorityRegistry.md#d-22-raw) covers typed places with unknown readiness and an author’s explicit assertion of completed initialization. The r83 owner, access, construction and `init` obligations are **continued**. P-816 covers the new assertion. [User decision](../CHANGELOG.md#h-raw-readiness-assertion-20261202)
 
 At r83 [D-22-RESERVATION](DesignAuthorityRegistry.md#d-22-reservation) fixes the order of reservation and argument preparation for [ordinary fixed-layout make by ctor](#make-by-ctor-and-make-by-init). The r82 rules for readiness, in-place construction and surviving allocation effects continue. [Constructor reservation decision](../CHANGELOG.md#h-ctor-reservation-order-20261130)
 
@@ -350,6 +354,16 @@ The same explicit-place composition gives `init val var x:T` for a caller bits p
 Initialization facts follow the selected storage through local flow, field writes and compatible helper delegation. Successful completion discharges the declared obligations, including mandatory writes; pre-existing readable caller state does not substitute for promised writes. Argument preparation may select an uninitialized destination without reading its old payload, but cannot obtain an object identity from an uninitialized reference slot. The selected place/target and actual owner must remain valid through effects, cleanup and permitted backing growth. Reference identity use is not a payload read and cannot manufacture missing readiness.
 
 Public init writes take effect when executed; exceptions promise neither complete initialization nor rollback. Init region retains its separate already-selected root-storage contract, and ordinary ADT fields, graph readiness, D-16 numeric validity and sound conservative rejection remain. No implicit graph transfer, whole-object copying/moving, arbitrary resource reinitialization, reference-slot encoding conversion or native ABI follows. [D-20's native output planning](../applications/cod-booter/docs/LLVMInterop.md#ordinary-defer-and-output-initialization) consumes these distinctions without selecting its handle representation.
+
+### Raw places and explicit readiness assertions
+
+`raw` qualifies a typed place. Its type and layout are known, and it may already hold an initialized object. A helper receiving it can leave it untouched on normal return. The ordinary `init` contract can be used to initialize a writable destination and establish its readiness on success. Ordinary reads require readiness.
+
+A library or application author can explicitly assert readiness using the existing postfix type-assertion syntax. For example, given `raw ref slot:Entry in O`, the expression `slot : ref Entry in O` selects the place once and yields an ordinary reference to that same entry. A writable place gives read/write access. A readonly place can supply only a readonly view. The assertion applies to the declared type and retains its owner, lifetime, nullability and access restrictions. It performs no initialization, payload read or copy. Separate constructor, mandatory-write and custody obligations still apply.
+
+The author making the assertion takes responsibility for the selected place actually containing an initialized object of its declared type **at that point**. A false readiness assertion has **undefined behavior**, even if the resulting view is never read. The language requires neither a readiness flag nor a runtime test. An implicit passage of a raw place to an ordinary readable interface supplies no such assertion. An ordinary type membership check retains its own static and runtime failure rules. [Expression type assertions](SymbolicDynamicScope.md#expression-type-conversion-and-assertion)
+
+The [StringTable directory](CollectionsAndBuiltinContainers.md#slot-initialization-in-the-stringtable) illustrates the contract. Check that a published entry can be read through the asserted view, that a writable view selects the original storage, and that readonly or wrong-owner access still rejects. An unfinished entry stays outside the published prefix on failure. A false readiness assertion has no prescribed test output.
 
 ### Bounded init obligations and nullability
 
@@ -852,9 +866,14 @@ After the first call, `a.next` selects the reserved identity of `b`. Ordinary co
 
 ### Initialization in reused storage
 
-When a writable extent fits the requested layout, the caller can construct in that selected storage using the same initialization semantics as `make`. The target needs no second allocation. Constructor selection, the eligibility of make by init, field and array-element initialization, actual owner, and cleanup all follow ordinary construction. For arrays the completed object includes its valid header and initialized elements. A successful size and alignment check alone leaves this work to the caller. [Fit and destructive reuse](RegionalOwnership.md#fitting-and-reusing-storage)
+A successful [bounded fit](RegionalOwnership.md#fitting-and-reusing-storage) selects the writable destination for `init candi(args)`. It uses ordinary construction and the captured array shape, with no second destination allocation. The count value in `init candi(n, fill)` must equal the count used in the fit. A different expression producing the same value is valid. Supplying another count, even a smaller one that would fit physically, is author-responsibility undefined behavior. No runtime comparison, null result or typed exception is required for a mismatch. A valid initialization occupies exactly the fitted span. Selection of the ctor or initializer, actual owner, access, argument evaluation, and cleanup follow the corresponding `make`. A normal filled result has its header and all required elements initialized. A failed fit leaves the old occupant intact.
 
-The existing `init a(args)` form illustrates the constructor case. An initializer can delegate a bits write through an `init val var` parameter. An `init ref var` or `init ptr var` parameter instead initializes the selected reference slot. Its write alone cannot construct the referent. If a constructor fails after it starts overwriting the displaced object, preserve earlier effects and perform ordinary cleanup. The caller receives no completed replacement, and the old object remains displaced. The exact source form for initializing the result of a fit is open. [Init destinations and declared place aliasing](#init-destinations-and-declared-place-aliasing)
+With explicit `raw` as the fill, both `make SheetCounts(n, raw) in R` and `init candi(n, raw)` establish the array header, count and checked index domain. Selecting an element gives a raw place whose payload requires initialization before an ordinary read. No default value or required reference target is synthesized. If a provider uses a ready zero fill on its allocation path and raw elements on its reuse path, its common promise is raw elements. A tally that requires zeros uses `0` on both paths.
+
+For the StringTable directory, select the checked next index in the reserved array, initialize that raw slot from the prepared entry, then advance the published count. On failure the old count still governs every reader. A lookup within that prefix can assert the selected slot's readiness under the [ordinary author-responsibility rule](#raw-places-and-explicit-readiness-assertions). This uses indexed places and ordinary initialization. It requires no per-element readiness bitmap or additional indexed-fill syntax.
+
+A throw during construction propagates from `init`, including after the first destructive write. Perform ordinary cleanup, withhold the unfinished replacement, and preserve effects already performed. A manager that published the trailing byte before calling the initializer still has exactly that residual. It cannot reoffer the original 33 bytes as a whole. Access to the displaced object through its old typed view is undefined from destructive reuse. A failed fit and a failed initializer therefore have distinct observable outcomes. [Init destinations and declared place aliasing](#init-destinations-and-declared-place-aliasing)
+
 
 ## Unified lexical and regional initialization — proposal
 

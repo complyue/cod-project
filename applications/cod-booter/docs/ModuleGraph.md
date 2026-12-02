@@ -2,6 +2,8 @@
 
 ## Design authority
 
+The [array size decision](../../../CHANGELOG.md#h-array-size-operator-default-20261202) updates the growth example. D-20-MODULE-GRAPH r104 continues for placement, failure, and publication.
+
 At r104 the [pre-merge review](../../../CHANGELOG.md#k-graph-backing-and-visit-publication-20261201) continues r103 under P-680/P-681. It applies the existing allocation failure categories to graph backing and makes the publication point for a new canonical path and its visit explicit.
 
 At r103 the [graph and formatter decision](../../../CHANGELOG.md#h-graph-strings-and-formatter-source-20261201) places persistent holders and [retained spellings](#graph-owned-tables-and-retained-spellings) in the graph. P-680/P-681 continue for actual owners, visit state, failure and publication. Formatter use of a complete source revision belongs to the production parser.

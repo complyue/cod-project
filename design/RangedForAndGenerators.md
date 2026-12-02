@@ -4,6 +4,8 @@ Design revision: 29 · Recorded: 2026-11-26 · Status: selected generator/feedba
 
 ## Design authority
 
+[Type family terminology](../CHANGELOG.md#h-family-specializations-20261201) is aligned editorially. The existing semantic scope and acceptance are **continued**.
+
 [Editorial continuity](../CHANGELOG.md#k-hygiene-link-repairs-20261130) covers D-29 r29, completion implementation evidence. The scoped contract continues.
 
 At r29 the [concrete selector examples](#concrete-types-of-range-and-slice-literals) use [D-07-SCALAR-NAMES](DesignAuthorityRegistry.md#d-07-scalar-names) for coordinates and steps. Field presence, units, literal suffixes and matching continue from r28.
@@ -72,7 +74,7 @@ Both uses request 1, 3 and 5. Endpoints and step remain available even for an em
 
 `AxisSelector` is the public nominal abstract parent of `Range` and `Slice`. A bounded progression conforms to `Range`. A request that needs an axis to supply a missing endpoint conforms to `Slice`. A library can dispatch on any of the three and use typed `case` arms on the common parent. A value-producing case on the open parent must also handle other admitted conformers or prove its input is narrowed.
 
-CoD defines two builtin ADT schemas. Each application of a schema to canonical field types identifies an ordinary concrete value ADT. In the table, brackets in type descriptions display the determining field types. They introduce no application syntax for user-defined generic types.
+CoD defines two builtin ADT schemas. Each application of a schema to canonical field types identifies an ordinary concrete value ADT. In the table, brackets in type descriptions display the determining field types. They introduce no application syntax for user-defined type families.
 
 | Expression | Concrete type of the selector | Observable content |
 | --- | --- | --- |

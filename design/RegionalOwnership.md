@@ -1,8 +1,24 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 146 · Recorded: 2026-11-30 · Status: design draft with scoped confirmed requirements.
+Design revision: 153 · Recorded: 2026-12-02 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+R153 applies [D-07's short case heads](DomainLanguageDesign.md#short-case-heads-and-arm-separators) to the fitted-place example. R152/P-824 is **continued** for the selected span, residuals, count, owner and readiness. [Spelling decision](../CHANGELOG.md#h-short-case-patterns-20261202)
+
+R152 specifies the [bounded typed raw pointer](#fitting-and-reusing-storage) under D-14-STORAGE-REUSE, P-824. It continues r142's actual owner, access, relocation and destructive-reuse rules and settles the source interface for selecting the fit and its residual pieces. [User decision and 33-byte acceptance](../CHANGELOG.md#h-fitted-place-catalog-20261202)
+
+At r151 [D-14](DesignAuthorityRegistry.md#d-14) applies [predecessor-family lookup](#delegating-from-a-storage-operator) to storage operators. P-263 continues for access, owner, ordered preparation and result safeguards. P-818 revises how delegation selects its checked target. [User decision](../CHANGELOG.md#h-array-size-operator-default-20261202)
+
+The [vector scope clarification](../CHANGELOG.md#h-vector-and-specialization-scope-20261202) aligns the example schema name with `CollectionStore`. The r150 semantic scope and acceptance are **continued**.
+
+R150 binds the selected manager to the [placed instance](#owner-root-binding-at-placement), including lexical placement through `here`. P-815 supersedes r149’s live-slot proposal. P-806/P-807 and P-812 continue for the same actual owner, multiple managers and structural matching. [User decision](../CHANGELOG.md#h-instance-root-binding-20261202)
+
+R149 opens the [owner root alias view](#proposed-owner-root-alias-view) for discussion. P-806/P-807 and P-812 are **continued** for multiple same-owner managers and structural placement. The spelling and preservation of the chosen root through later uses are pending human review. [Design direction](../CHANGELOG.md#h-collection-design-direction-20261201)
+
+R148 proposes [structural roots on a general owner](#structural-roots-on-general-owners) for the vector workload. P-806/P-807 continue for manager identity and storage. H-275 continues for region-specific binders. Acceptance distinguishes direct lexical placement, an outer visible root and a root with a foreign target. [Design discussion](../CHANGELOG.md#h-container-family-heads-20261201)
+
+At r147 [same-owner metadata and multiple owner roots](#reuse-managers-and-owner-roots) applies the [project user's requirements](../CHANGELOG.md#h-reuse-metadata-roots-20261201) under [D-14-REUSE-MANAGERS](DesignAuthorityRegistry.md#d-14-reuse-managers), P-806/P-807. All persistent manager metadata shares the actual owner of its managed storage, and one region supports several named roots selecting different reuse strategies. P-791–P-796 are **continued** for bounded fit, initialization, destructive access and manager-independent field traversal. The [implementation and practical validation plan](ReuseImplementationPlan.md) records candidate extraction and acceptance work without selecting a final allocator or claiming compiler delivery.
 
 At r146 [H-605](../CHANGELOG.md#h-multiple-abstract-parents-20261201) applies the D-07 nominal abstract-parent rule to regional root interfaces. Root layout, owner identity and access follow r145.
 
@@ -431,7 +447,7 @@ Owner qualifiers distinguish allocation permission; H-274/H-275 additionally dis
 | `const owner O` | Region or lexical scope, including all-readonly inputs or a deliberate weaker contract | Fixed actual owner with no allocation through this path; declared writable-target access remains independent. |
 | Region-specific owner constrained by a root schema | A region whose named roots satisfy the structural field requirement | An implicit const lexical binding and a usable borrowed region reference; named policy roots supply the objects needed by authorized library methods. |
 
-A root requirement applies exclusively to an intrinsic structural region. A [nominal region](GraphGrainedMemoryManagement.md#opaque-nominal-region-types) matches its declared type exactly and provides no root evidence. The region-specific binder retains H-275's actual-owner role. Its structural requirement names roots used by the helper; an ordinary named policy object can retain an abstract nominal interface:
+The `region r:NodeStore` binder requires an intrinsic structural region. A [nominal region](GraphGrainedMemoryManagement.md#opaque-nominal-region-types) matches its declared type exactly and provides no root evidence. The region-specific binder retains H-275's actual-owner role. Its structural requirement names roots used by the helper; an ordinary named policy object can retain an abstract nominal interface:
 
 ```cod
 type PoolPolicy;
@@ -450,7 +466,45 @@ The region reference conveys borrowed access rather than cleanup responsibility.
 
 This connects the owner annotation to the actual-region requirement of H-206/H-208: graph-transfer methods need the source and destination regions to invoke their respective storage policies. Distinct region binders permit different policies; sharing one binder asserts identical ownership. A method with no input carrying the region cannot infer its instance merely from a desired root type; allocation-only factories still need an admitted explicit region input or fresh owning construction. No global default allocator is implied.
 
-Acceptance must use a root-policy method that allocates or reuses storage in the correct actual region, including a result constrained to that region. It must reject a lexical owner, an unavailable root conformance, and different-region operands constrained to one binder. A second concrete root implementation should use the same abstractly constrained helper through selected methods. Existing explicit-region pool examples motivate this requirement but do not validate the inferred region binder.
+Acceptance for the region-specific binder must use a root-policy method that allocates or reuses storage in the correct actual region, including a result constrained to that region. It must reject a lexical owner, an unavailable root conformance, and different-region operands constrained to one binder. A second concrete root implementation should use the same abstractly constrained helper through selected methods. Existing explicit-region pool examples motivate this requirement but do not validate the inferred region binder.
+
+### Structural roots on general owners
+
+A structural schema in `owner O:CollectionStore` qualifies either a structural region with matching roots or a full lexical scope that directly declares matching bindings. The schema selects by name, binding mode, required access and type, including established nominal conformance. For `ref reuser:Reuse` the target must have the same actual owner as the container. A concrete manager may satisfy the declared `Reuse` interface. A nominal opaque region supplies no structural evidence. The existing `where {region r:CollectionStore}` continues to admit structural regions only.
+
+A [family head](DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head) can bind the placement owner by this rule. A callable can name the same requirement in `where {owner O:CollectionStore}` for an input in `O`. For an operation on an instance with that requirement, `O.reuser` uses the root binding established for the instance. The ordinary owner and target access checks still apply, including allocation restrictions through a const owner.
+
+For example, let a full scope directly declare `ref reuser:Reuse` selecting its own manager, then place a vector there. Ordinary grouping preserves that placement owner. Placing another vector in a fresh inner full scope requires that inner owner to qualify independently. Merely seeing the outer name or declaring a local ref to the outer manager supplies no such evidence. An inner caller operating on the already placed outer vector uses the manager selected for that vector at construction.
+
+Check the owner shape at placement. A container that binds a required manager selects an initialized, accessible target when it is constructed, including when it is initially empty or placed inline. Each growth uses that instance’s manager when acquiring backing and handing off the old backing. Reading the container’s length needs no manager access. Failure while preparing a handoff preserves the old backing under the [growth contract](ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload).
+
+<a id="proposed-owner-root-alias-view"></a>
+
+### Owner root binding at placement
+
+An **owner root requirement** declares what an owner must supply. A placed container’s **root binding** provides the evidence that its owner satisfies that requirement. It associates the statically checked root name, mode, type and access with the actual owner and the target selected at construction. The same actual owner can satisfy the same requirement several ways. The binding retains the manager’s identity, so later mutations to that manager’s state remain observable.
+
+A structural owner view uses `actual as required` to adapt a root name. The cast design below includes both a named region and the current full lexical scope. `CollectionStore` is a structural schema and `WorkList` requires `owner O:CollectionStore`.
+
+```cod
+region CollectionStore { ref reuser:Reuse, }
+region FulfillmentStore { ref packing:Reuse, ref proofs:Reuse, }
+
+# r is a live FulfillmentStore.
+ref orders = make WorkList() in (r:CollectionStore { packing as reuser })
+ref checks = make WorkList() in (r:CollectionStore { proofs as reuser })
+
+# In a full scope that directly declares a qualifying initialized ref packing.
+ref picks = make WorkList() in (here:CollectionStore { packing as reuser })
+```
+
+In the last line, `here` selects the current full lexical owner. The root `packing` must be a direct binding of that owner, selecting a suitable manager in that same owner. An ordinary brace group keeps its full lexical owner. A fresh `{{ ... }}` has its own full owner, so seeing the outer `packing` by name is insufficient. The cast maps the name to `reuser` and grants only the access already supplied by that path.
+
+Suppose `packing` selects A at construction. After a legal rebind to B, grow the existing list, construct a second list at the same site and pass each through the same helper. The first list must reuse through A and the second through B. A call that chooses either list at runtime can use the binding carried by the selected instance. Normal consumers never have to select a matching manager again.
+
+The checker rejects a missing or unready root, a wrong mode or target type, a foreign-owner target, insufficient access, and an attempt to substitute another manager in an operation requiring this instance’s binding. Two different managers can have the same type and owner, so these facts alone cannot justify a substitution. A forwarding path must preserve the association. An opaque region supplies no structural names to adapt. Binding a root creates no new owner or lifetime.
+
+The recorded association is a semantic obligation. Known selections can reuse existing evidence; a runtime-dependent selection must remain recoverable wherever the instance is admitted. This imposes no particular pointer field, table or per-instance allocation. A persistent instance must preserve its selected target under ordinary relocation, including after reopening a DBMR where supported. Its encoding remains an implementation question. [Named structural roots](GraphGrainedMemoryManagement.md#named-root-access-and-receiving-specifications) · [Owner-relative storage](RegionalAndLexicalStorageRefactor.md#shared-owner-information-from-checked-declarations)
 
 ### Shared owner constraints across symbolic references
 
@@ -739,11 +793,50 @@ The typed slot in this example continues to hold the same type of object. A libr
 
 A `reuse.cod` reuser can live in an outer full lexical scope. An inner block or synchronous `here` body with direct lexical access can use that same reuser. A region can instead supply one through a structural root such as `ref reuser:Reuse`. In either case the backing keeps its actual owner. If an inner call needs fresh backing for the outer scope, its ordinary `make` must select that outer owner with allocation access. Retaining a pointer in the reuser follows the ordinary outlives rule. [Direct lexical access](CallableViewsAndCaptures.md#here-callables-and-direct-lexical-access) · [Root-policy access](#region-owners-with-root-policy-access)
 
-Erasing an ordinary ref or ptr to `ptr p:void` preserves nullness, access, the actual owner and the bounds of the selected storage. Erasing a field supplies that field's extent. The proposed intrinsic fits a requested type and, for an array, its capacity into that extent. It may advance the start for alignment and must include the padding, array header and element storage in the size check. Null input or insufficient space yields null. A successful fit supplies a location. Reading it as the requested type requires a valid object there. The intrinsic spelling and physical representation remain open.
+Erasing a selected ref or ptr for reuse yields a bounded `raw ptr void`. It keeps the selected target's extent, nullness, access and actual owner. Erasing a field covers only that field. On that operand, `extent:SheetCounts(n)` requests a bounded layout for the named array at the supplied count. The fixed-layout form uses the target type alone. Evaluate the extent and written shape inputs once in order. A fit accounts for alignment padding, header and elements with checked size arithmetic. Null input, an unrepresentable extent for the requested layout, or insufficient room yields null before any initialization. An exception evaluating an input propagates normally.
+
+On success the result is a `raw ptr SheetCounts` to the fitted span with its captured shape. The following example uses one evaluated count on both paths. This provider promises raw element storage. A provider promising initialized counts can supply the same fill on both paths.
+
+```cod
+array SheetCounts[UInt64]:UInt64
+
+# Inside a provider with a writable extent and allocation access to R.
+val n <- requested_count()
+case extent:SheetCounts(n) of {
+    null -> { return make SheetCounts(n, raw) in R }
+    raw ptr candi -> {
+        raw ptr residue = candi.leftover
+        keep_if_useful(residue)
+        return init candi(n, raw)
+    }
+}
+```
+
+The intrinsic observations describe geometry without loading an object. `.nbytes` gives the number of bytes in the selected span. `.alignment` gives usable alignment at its start under the owner's storage guarantee. On a fit, `.prefix` covers the alignment padding preceding the fitted target and `.leftover` covers the contiguous suffix immediately following it. Both are bounded `raw ptr void` in the original owner, retaining its access. Each piece can be fitted independently within its own bounds. For an unfitted erased span the whole offer is described by its extent, and its residual projections are empty. An empty piece supplies zero bytes. These observations impose no pointer ABI or manager splitting policy.
+
+The [33-byte model](../experiments/reuse/representation/README.md#external-offers-and-bounded-construction) fits a 16-aligned, 24-byte array into an 8-aligned selected field. Relative to that field, `prefix` is [0, 8), the target is [8, 32), and `leftover` is [32, 33). The suffix can supply at most one byte. A larger count misses without touching the field or its neighbors. Mere selection or subdivision neither writes payload nor grants readiness. A manager publishing a residual must withdraw the original whole offer from circulation. That earlier publication survives a later initializer failure.
 
 On a miss the library can use ordinary `make`. On a hit the caller is responsible for [initialization in the fitted storage](ConstructionAndAcquisition.md#initialization-in-reused-storage). Recording a spare in separate metadata, or checking its fit, leaves the current object in place. Once destructive reuse begins, reading or writing the displaced object through an old typed reference is **author-responsibility undefined behavior**. If a free list overwrites the object header with its own link, that write already repurposes the storage, even if the next allocation comes later. Keeping the reference does not itself perform such an access. CoD requires no per-item owner, generation check or scan for older references.
 
 For example, an old `SourceBytes` loan can observe a later byte write while the same array remains in place. If the library constructs a `Visits` array over that storage, it may expose the initialized `Visits` on success. Access through the displaced `SourceBytes` loan then has undefined behavior. Acceptance checks the failed fit with the old array still usable and the successful placement through the new type. Assign no expected value to a stale read. A container must also honor its public guarantees, including the detached slot returned by deque pop. [Container pointer results](CollectionsAndBuiltinContainers.md#container-pointer-results)
+
+### Reuse managers and owner roots
+
+A concrete `Reuse` manager keeps all persistent management metadata in the same actual owner as its managed storage. This includes its control block, free-list heads, size-class indexes, bitmaps, extent descriptors, persistent counters and auxiliary records added during growth. Metadata may be stored separately from reusable payload while retaining that owner. Ordinary temporary execution values keep their existing lexical rules. [User requirements](../CHANGELOG.md#h-reuse-metadata-roots-20261201)
+
+One region naturally supports several named owner roots selecting different reuse strategies. Each root supplies its actual manager instance through the existing [root-policy access](#region-owners-with-root-policy-access) mechanism. Multiple instances of one implementation can also coexist. The actual owner remains the region; selecting a root determines the manager and its strategy. An owner alone does not identify a unique manager. For example, a structural region can require:
+
+```cod
+region WorkingSet {
+    ref nodes:Reuse,
+    ref buffers:Reuse,
+    ref other_buffers:Reuse,
+}
+```
+
+The concrete managers can implement fixed-slot and variable-size reuse, with separate state for the two variable-size instances. Their metadata and backing follow ordinary same-owner references and access. These requirements do not prescribe fixed contiguous per-root partitions, a central manager, a manager-to-manager transfer protocol or a physical metadata encoding. A provider's managed extent set must respect the supplied storage bounds. The [field policy](#intrinsic-field-selection-for-reuse) remains independent of the selected root and storage strategy.
+
+Acceptance interleaves reuse through two different strategies and a second instance of one strategy in a single region. Verify that each operation reaches the selected instance and that all persistent metadata, including growth and failure paths, retains the same owner. Wrong-owner pairing follows the ordinary owner rule. The [practical validation plan](ReuseImplementationPlan.md#delivery-stages) distinguishes native experiments, representation models and the actual CoD workload. The provider protocol, metadata representation and full compiler/runtime support remain implementation or separately scoped design work.
 
 ### Intrinsic field selection for reuse
 
@@ -1341,22 +1434,24 @@ These are targeted language decisions, not reasons to add a second allocator, a 
 
 Self-swap is valid and leaves the selected binding or bits unchanged. A non-bits graph has no builtin bits-swap implementation. Numerical widening and UoM conversion cannot manufacture a destination; builtin swaps do not insert them. Future fraction swaps must retain D-16's fixed bits and exact type requirements; fractions remain unimplemented.
 
-Parenthesized `(<=>)` and `(<->)` are overloadable compiler operation names, with both function and procedure methods allowed. Each method has exactly two non-variadic parameters declaring explicit external owners and yields void. Both are destinations, so their const qualifiers match exactly and no automatic argument-value conversion is inserted. Reference-swap parameters denote the actual caller bindings; bits-swap parameters denote their target storage. Function overloads remain unable to access dynamic effects, and procedure overloads use current bindings. `intrinsic (<=>)(a, b)` and `intrinsic (<->)(a, b)` delegate to the checked builtins. The existing assignment-result destination safeguard remains specific to assignment operations; a swap returns no destination view.
+Parenthesized `(<=>)` and `(<->)` are overloadable compiler operation names, with both function and procedure methods allowed. Each method has exactly two non-variadic parameters declaring explicit external owners and yields void. Both are destinations, so their const qualifiers match exactly and no automatic argument-value conversion is inserted. Reference-swap parameters denote the actual caller bindings; bits-swap parameters denote their target storage. Function overloads remain unable to access dynamic effects, and procedure overloads use current bindings. Inside their respective overloads, `default (<=>)(a, b)` and `default (<->)(a, b)` delegate to the preceding operator view. The existing assignment-result destination safeguard remains specific to assignment operations; a swap returns no destination view.
 
-### Explicit checked builtin invocation
+<a id="explicit-checked-builtin-invocation"></a>
 
-`intrinsic (operation)(arguments...)` selects the compiler's existing builtin implementation without user-overload lookup. For example:
+### Delegating from a storage operator
 
-```text
-function (=)(lhs:i64 in O, rhs:i64 in O) -> i64 in O where {owner O} {
-  intrinsic (=)(lhs, rhs);
-  lhs
+Inside an overload, [`default (operator)(arguments...)`](SymbolicDynamicScope.md#delegating-to-the-preceding-operator-family) selects the applicable implementation in the preceding family view. For a reference assignment whose predecessor selects the checked builtin:
+
+```cod
+func (=)(lhs:Int64 in O, rhs:Int64 in O) -> Int64 in O where {owner O} {
+    default (=)(lhs, rhs)
+    lhs
 }
 ```
 
-The ordinary call can select this method; its explicit intrinsic call performs the checked builtin rebind rather than recursively selecting the same method. Argument evaluation remains ordered and occurs once. Types, fixed owners, access permissions, lifetime and definite initialization are checked as usual. The builtin result retains its normal contract: reference `=` preserves destination access, while bits `<-` yields a readonly destination view. A writable-lhs/const-rhs method can delegate after independently obtaining a writable target; it cannot delegate an invalid readonly-to-writable rebind.
+The destination parameter denotes the caller’s binding. Prepare the written arguments once in order. Check types, actual owners, access, lifetime and initialization as usual. A builtin rebind preserves destination access. A builtin bits transfer yields a readonly destination view. A method adapting a readonly source to a writable destination must independently obtain a writable target before delegating. The required final destination-parameter result continues to apply to assignment methods.
 
-Explicit checked builtin delegation applies to eager arithmetic and queries, such as `intrinsic (+)(a, b)` or `intrinsic (len)(values)`. The public `len(values)` uses ordinary family lookup. Explicit delegation uses the checked builtin without creating a second public callable family. A missing builtin implementation rejects rather than falling back to a user method. In particular there is no builtin graph-transfer `<-` or indexed `([]=)` contract. Existing numerical widening and UoM identity checks remain; D-16 fraction execution is deferred. Explicit builtin selection does not make dynamic-context access legal inside a function.
+The same selection rule applies to bits transfer `(<-)`, both swaps and indexed transfer `([]<-)`. Upstream user implementations remain eligible. At the builtin layer there is no graph-transfer `(<-)` or indexed rebind `([]=)` implementation to select. Arithmetic retains its numerical widening and UoM identity rules. The existing fraction scope and function/procedure effect boundary continue.
 
 ### Const-qualified reference-assignment methods
 
@@ -1379,7 +1474,7 @@ Specificity compares applicable type, owner and qualifier constraints together. 
 
 `a = b = c` associates as `a = (b = c)`. A writable builtin inner result can feed the outer writable assignment. An overload may explicitly return a const destination view; that result remains readonly when used by an outer expression. Transfer `<-` retains its const destination result, and ownership moves still require separate steps. The result always denotes the destination's resulting referent, never an owning handle or a public binding-cell pointer.
 
-The assignment method's destination parameter denotes the caller's pointer binding; ordinary parameters retain their usual local bindings. H-303 requires the method body to finish with that destination parameter as a semantic safeguard. Returning another parameter or alias rejects even if it denotes the same storage; a copied value or temporary also rejects. A body may perform branches and updates, then return its destination parameter. The parameter need not be spelled `lhs`: its declared role and binding identity determine the check. This keeps the result explicitly tied to the destination selected for the operation and is not a missing alias-equivalence optimization. Recursive overload calls retain the prototype's existing recursion rejection. Explicit builtin delegation uses `intrinsic (=)(lhs, target)`, followed by the required destination-parameter result; lookup does not depend on whether the caller happens to be an overload.
+The assignment method's destination parameter denotes the caller's pointer binding; ordinary parameters retain their usual local bindings. H-303 requires the method body to finish with that destination parameter as a semantic safeguard. Returning another parameter or alias rejects even if it denotes the same storage; a copied value or temporary also rejects. A body may perform branches and updates, then return its destination parameter. The parameter need not be spelled `lhs`: its declared role and binding identity determine the check. This keeps the result explicitly tied to the destination selected for the operation and is not a missing alias-equivalence optimization. Recursive overload calls retain the prototype's existing recursion rejection. A delegating overload can use `default (=)(lhs, target)` and finish with the required destination parameter.
 
 H-293 requires the assignment-overload destination to declare an external owner. An unannotated lhs is not silently upgraded from the default callee-local target into caller storage. Reject that declaration/use and explain the missing owner annotation. For example, a same-type reference-assignment contract can use:
 
@@ -1448,7 +1543,7 @@ The expected everyday use of `a <- b <- c` is bits transfer. Under H-308, a thir
 
 For multiple axes, `container[row, col] <- source` selects `([]<-)(container, source, row, col)`. Each selector retains its source type, including units and explicit or omitted range bounds. The matching reference-binding family is `([]=)`. [Typed subscript overloads](CollectionsAndBuiltinContainers.md#multidimensional-subscript-overloads)
 
-`container[index] <- source` selects `([]<-)(container, source, index)` before assuming any addressable element. The container and index retain their types for dispatch. A packed representation can implement the write and return void without exposing an element reference or indexed read method. The native array fallback writes the actual element and returns its readonly view; `intrinsic ([]<-)(...)` explicitly selects that checked fallback.
+`container[index] <- source` selects `([]<-)(container, source, index)` before assuming any addressable element. The container and index retain their types for dispatch. A packed representation can implement the write and return void without exposing an element reference or indexed read method. The native array fallback writes the actual element and returns its readonly view; in an overload, `default ([]<-)(container, source, index)` reaches this fallback when the preceding family selects it.
 
 Builtin indexed reads, writes and view selection follow [D-17-BOUNDS](ExceptionControl.md#unchecked-bounds-exceptions-and-optional-checks): runtime bounds checks are enabled by default and failure raises unchecked IndexOutOfBoundsError. An explicit compiler option may disable those checks at the programmer's risk; it does not disable owner/access/initialization checks or grant writable storage. User-defined indexing keeps its selected method contract, including any builtin operations it invokes. Operand preparation and conversion order remain unchanged.
 

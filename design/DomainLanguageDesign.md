@@ -1,12 +1,30 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 246
+Discussion revision: 255
 
-Recorded: 2026-12-01
+Recorded: 2026-12-02
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+R255 extends [direct case heads](#short-case-heads-and-arm-separators) under D-07-CASE, P-826. Literals and a single explicit receiver may use the short spelling. An optional semicolon may precede any direct arm, including the first. The r206 matching, guard, body and scope rules and D-10’s layout-independent separator policy are **continued**. [User decision and acceptance](../CHANGELOG.md#h-short-case-patterns-20261202)
+
+R254 specifies [stored element modes, bits constraints and shared type bounds](#stored-element-modes-and-shared-type-bounds) under D-07-CONTAINER-HEADS, P-820–P-822. The r253 member identity, owner, shared-method coverage and ordinary call rules are **continued**. D-30r38 extends the bundled optional sum to all three modes. [User decision and acceptance](../CHANGELOG.md#h-family-storage-and-bounds-20261202)
+
+R253 applies the existing [field accessor syntax](#receivers-in-field-accessors-and-member-methods) to library-defined array properties alongside [builtin array size](CollectionsAndBuiltinContainers.md#builtin-array-size), P-819. The field/member distinction and receiver access rules continue. [User decision](../CHANGELOG.md#h-array-size-operator-default-20261202)
+
+R252 defines [element-mode coverage in a shared method](#element-mode-coverage-in-a-shared-method) under [D-07-CONTAINER-HEADS](DesignAuthorityRegistry.md#d-07-container-heads), P-817. The r251 member identities, family specializations, owner rules and ordinary overload selection are **continued**. [UX decision and engineering basis](../CHANGELOG.md#h-family-method-mode-coverage-20261202)
+
+R251 distinguishes family syntax examples from the approved vector workload. P-811–P-815 are **continued**. The [collection candidate](CollectionsAndBuiltinContainers.md#candidate-for-type-family-specialization) identifies a real difference in element operations and the simpler design to compare. [Scope clarification](../CHANGELOG.md#h-vector-and-specialization-scope-20261202)
+
+R250 aligns family placement with the [instance root binding](RegionalOwnership.md#owner-root-binding-at-placement). P-811/P-813 continue for family identity and fields. [User decision](../CHANGELOG.md#h-instance-root-binding-20261202)
+
+R249 applies the r248 field and member rules to a nullable measurement column. P-811–P-813 are **continued**. The [collection work plan](CollectionsAndBuiltinContainers.md#workloads-for-the-collection-design) owns the broader design. [User direction](../CHANGELOG.md#h-collection-design-direction-20261201)
+
+R248 specifies [disjoint element-mode specializations](#type-family-specializations) and the [closed set of admitted element modes](#element-modes-and-placement-in-a-family-head). P-811/P-812 continue for member identity and placement. P-813 covers field selection and shared operations. [User decision](../CHANGELOG.md#h-family-specializations-20261201)
+
+R247 proposes [element modes and a placement role](#element-modes-and-placement-in-a-family-head) for opt-in families. P-18/P-229 continue for ordinary type parameters and nominal family identity. The vector example distinguishes a value snapshot from a retained reference. Selecting groups of operations by member type is a further design question. [Design discussion](../CHANGELOG.md#h-container-family-heads-20261201)
 
 At r246 [D-07](DesignAuthorityRegistry.md#d-07) records the confirmed permission for abstract types to have multiple nominal abstract parents. Concrete data's explicit multiple conformance remains distinct. The [`series` container decision](../CHANGELOG.md#h-series-container-interface-20261201) places Series in the CoD container-interface plan. [Abstract inheritance decision](../CHANGELOG.md#h-multiple-abstract-parents-20261201)
 
@@ -153,7 +171,7 @@ H-247 defines export as publication of an identity under an alias. H-248 require
 
 H-375 confirms actual-type family dispatch, including abstract parameters and results; direct method selection is an optimization. H-376 requires WPO/AOT coverage before execution of the selected composition. H-396 directs shared native method bodies and local micro-dispatch, using concrete-type discriminators and proven facts at call sites; coverage does not require tuple-specific method bodies. The remaining H-251 questions concern physical type evidence, ABI and reflection, not whether a valid abstract call may dispatch dynamically. [Concrete-type evidence](ModuleWorlds.md#actual-type-dispatch-and-concrete-type-evidence) and [D-21](AheadOfTimeExecutionPreparation.md) separate that mechanism work from the settled behavior. Static parallel module interpretations coexist independently of the AOT/JIT strategy.
 
-H-257/H-258 requires nearest lexical callee lookup, shadowing warnings, distinct callable identities and signature-only declarations, and separate evaluated bits/storage places. Declarations require parameter/result signatures and permit generic type parameters and varargs. H-256 reserves fraction comments; H-260/H-261 requires representation-independent quantities and lossless widening. D-16 remains the fraction compatibility constraint; current compiler coverage is recorded separately.
+H-257/H-258 requires nearest lexical callee lookup, shadowing warnings, distinct callable identities and signature-only declarations, and separate evaluated bits/storage places. Declarations require parameter/result signatures and permit type parameters and varargs. H-256 reserves fraction comments; H-260/H-261 requires representation-independent quantities and lossless widening. D-16 remains the fraction compatibility constraint; current compiler coverage is recorded separately.
 
 ## Confirmed direction
 
@@ -419,11 +437,11 @@ A super-call requires the implicit receiver of an OO member method, field access
 
 #### Type families and member types
 
-The generic ADT declaration `data deque[T] { … }` introduces the **type family** `deque`. Like a method family, a type family has its own nominal identity and can be selected under a new name. Its individual members retain their own identities. A type application selects a **member type** by its ordered type arguments. With `UInt64` supplied, `deque[UInt64]` is a **concrete member type**. An object made by `make deque[UInt64]()` is an **instance** of that type.
+The declaration `data deque[T] { … }` introduces the **type family** `deque`. Like a method family, a type family has its own nominal identity and can be selected under a new name. Its individual members retain their own identities. A type application selects a **member type** by its ordered type arguments. With `UInt64` supplied, `deque[UInt64]` is a **concrete member type**. An object made by `make deque[UInt64]()` is an **instance** of that type.
 
 In a discussion of kinds, `deque` is a *unary type constructor* of kind `Type → Type`. In a signature, `deque[T]` applies that constructor to an in-scope parameter. In the declaration head, `T` introduces the parameter. Method overload selection applies when an operation is called. Forming `deque[UInt64]` needs only the family and the type argument.
 
-**Identity rule.** Two applications denote the same member type exactly when their type family identities and corresponding canonical type arguments agree. A transparent synonym for `UInt64` selects the same member. `deque[Int64]` selects a different member. Argument order matters for families with several parameters. Storage owner, field layout and code sharing do not enter this identity.
+**Identity rule.** Two applications denote the same member type exactly when their type family identities and corresponding canonical arguments agree, including the chosen mode of any declared element-mode parameter. A transparent synonym for `UInt64` selects the same member. `deque[Int64]` selects a different member. Argument order matters for families with several parameters. Storage owner, field layout and code sharing do not enter this identity.
 
 Suppose `first.cod` and `second.cod` each declare and export their own `deque[T]`, with identical definitions. A consumer can select each under its own name.
 
@@ -436,7 +454,9 @@ using "./second.cod" deque as OtherQueue
 
 For a sum, `Maybe[UInt64]` is a member type of `Maybe`. `Just` and `Nothing` are alternatives of that sum. Use *type-level function* for a computation on types. The proposal for such computations builds on [static module parameters for mixin](TypeLevelProgramming.md#module-parameters-and-nominal-identity).
 
-#### Brackets in generic type heads
+<a id="brackets-in-generic-type-heads"></a>
+
+#### Brackets in type family heads
 
 A generic product declares its type parameters in square brackets after its name. In a declared type, brackets after a nominal type name supply its ordered type arguments. This applies to fields, lexical bindings, parameters and results, including nested applications. A construction head can supply those arguments before its ordinary initializer and optional placement.
 
@@ -474,9 +494,113 @@ val first <- cells[0]
 
 In a named array declaration with one bracket group, the group declares the index domain. With two successive groups, the first binds the family's ordered type parameters and the second declares its single index domain. Here `VectorCells[UInt8]` is a concrete member type with `UInt8` elements and `UInt64` indices. Its identity is determined by the defining family and its canonical type argument. The ordinary named-array construction takes a length and fill value. For positive `n`, the indexed read in the example yields zero. A multi-axis indexed read uses ordinary library dispatch. [Builtin array rank](CollectionsAndBuiltinContainers.md#builtin-containers-and-related-forms)
 
+#### Element modes and placement in a family head
+
+A family declares which element modes it admits. Consider the following *candidate* for repeated fields in a telemetry report. A bucket count is appended by value. For an exemplar the report builder can return a writable reference to the new entry so the caller can fill its measurement and trace information. The [collection design](CollectionsAndBuiltinContainers.md#candidate-for-type-family-specialization) compares this option with two dedicated collections. The names below illustrate CoD syntax.
+
+```cod
+array FieldSlots[(val | ref) E][UInt64]:E
+data ReportField[(val | ref) E] {
+    size:UInt64,
+    ptr slots:FieldSlots[E],
+}
+
+data HistogramFields {
+    ptr counts:ReportField[UInt64],
+    ptr examples:ReportField[ref Exemplar],
+}
+data Bad { ptr examples:ReportField[ptr Exemplar], }   # Rejected at the application
+```
+
+`ReportField[UInt64]` abbreviates `ReportField[val UInt64]`. For a given underlying type the value and required-reference modes select distinct member types. Forwarding `E` into `FieldSlots[E]` preserves its mode. An ordinary parameter such as `T` in `Link[T]` still takes only a type. With this two-mode head, naming `ReportField[ptr Exemplar]` fails before constructor or method lookup. The outer `ptr examples` is a field binding with its own nullability. A rename or synonym preserves the admitted modes. The mode constraint concerns the immediate element; fields inside its type follow their own declarations.
+
+A value slot receives its element under ordinary transfer rules. A required-reference slot binds an initialized target in the containing owner. Relocating the backing preserves that selected target, and retiring the backing alone never surrenders the pointee. Spare capacity contributes no logical elements. A positive-length ordinary array of required references still requires a valid fill.
+
+An author whose collection needs a root can bind its placement owner alongside its type parameter, as in `data WorkList[T, owner O:CollectionStore] { size:UInt64, }`. The placement requirement applies to an instance, including an empty or inline instance. The family takes one written type argument and its member identity is independent of the actual owner. Subsequent reuse uses the instance’s [root binding](RegionalOwnership.md#owner-root-binding-at-placement). Element-mode selection and a structural placement requirement can be used independently or in the same head.
+
+<a id="specializing-the-operations-of-a-type-family"></a>
+
+#### Type family specializations
+
+A *type family specialization* describes the members selected by a narrower argument pattern. The defining module may use narrower `data` heads to give disjoint groups their own stored fields, constructors and methods. An abstract `type` family retains its interface role. Use *member type* for a particular type and *type application* for an expression such as `vector[E]` in a generic method. [Shared vocabulary](../docs/CoDGlossary.md#types-and-families)
+
+As a syntax illustration, a measurement table has a logical row for each sample time. One column must have a reading at every row. Another may start with all readings missing and accept late arrivals. A library can express both contracts in the same family. In this illustration `ReadingCells` stores contiguous entries and `ReadingPages` represents a page directory.
+
+```cod
+data ReadingColumn[(val | ref | ptr) E] { size:UInt64, }
+data ReadingColumn[(val | ref) E] { ptr cells:ReadingCells[E], }
+data ReadingColumn[ptr E] { ptr pages:ReadingPages[E], }
+```
+
+All three members can share `len()`. The nullable member's length constructor can establish three missing readings and populate the middle one on arrival, even if its measured value is zero. The observation is then missing, present zero, missing, with length three. A constructor for three required references would need live targets. Each constructor initializes its member's fields. Choosing paged storage would need separate evidence about the actual workload. A missing reading can also be encoded as a value. A caller depends on the published field and operation contracts.
+
+Check narrower heads for overlap at declaration. For example, `(val | ref) E` and `(ref | ptr) E` both claim `ReadingColumn[ref Reading]` and reject together. The full head contributes common declarations to every member. The defining family determines the stored fields across imports and aliases. Any future property that selects fields must have a stable answer for the member across callers.
+
+Member selection determines the available constructors and methods. Ordinary call overload resolution then uses the written arguments in the selected view. If only the nullable group declares a length-only constructor, `make ReadingColumn[ref Reading](3)` fails at constructor lookup for a valid member. In the earlier two-mode field family, even naming `ReportField[ptr Exemplar]` fails at type formation. [Collection design workloads](CollectionsAndBuiltinContainers.md#workloads-for-the-collection-design)
+
+#### Element-mode coverage in a shared method
+
+A shared method can state that it accepts any admitted member of a family. In a method’s input pattern, a bare method parameter `E` occupying an element-mode position in `F[E]` binds the actual member’s **mode and underlying type**. Its domain comes from that position of the defining family in the selected revision. The `where` clause introduces the name once.
+
+```cod
+func len(field:const ReportField[E] in O) -> UInt64
+    where {E, const owner O} {
+    return field.size
+}
+```
+
+The histogram exporter can call this method on both its counts and its exemplars. If the family later admits `ptr`, the same declaration covers the new members when compiled against that revision. It reads the shared size, so the presence of any particular exemplar is immaterial. The qualifier `const` applies to the field being inspected. Element mode describes what the field stores.
+
+| Method input pattern | What the author asks to match |
+| --- | --- |
+| `ReportField[E]` with `where {E}` | Every mode admitted in that position. Forwarding `E` into another mode-aware position preserves both components. |
+| `ReportField[ref T]` with `where {T}` | Required-reference elements only. Here `T` binds the underlying type. Use `ReportField[val T]` for an explicitly value-only method. |
+| `ReportField[E]` with `where {(val \| ref) E}` | An explicitly bounded group. Adding `ptr` to the family leaves this method’s coverage at `val` and `ref`. |
+
+The shorthand is specific to matching a method binder in a mode-aware input position. A concrete type application such as `ReportField[UInt64]` still denotes `ReportField[val UInt64]`. An ordinary type-only family parameter continues to take a type. Two mode-aware input patterns that use the same `E` must agree on both components. For example, `ReportField[val Reading]` and `ReportField[ref Reading]` cannot jointly satisfy two `ReportField[E]` inputs. A method expressly relating those two cases can write `ReportField[val T]` and `ReportField[ref T]` to share only the underlying type.
+
+The resolved signature determines coverage. In the measurement example, a method that uses `ReadingColumn.cells` can declare the narrower `val | ref` group that provides the field. If a broad method is checked for a `ptr` member that lacks `cells`, report the invalid field access. Silently dropping `ptr` from its signature would hide an error and could change overload selection. Renames preserve the defining family, and any newly applicable overload follows the ordinary specificity and ambiguity rules.
+
+Both spellings can use the same bound method pattern. With automatic coverage its mode set comes from the selected family parameter. A written restriction supplies the additional filter. For each actual input the concrete member already determines its mode. Record the family-head dependency so a change to the admitted modes refreshes the affected signature and its checks. This requires no mode search in method bodies, runtime test of a collection element, or source pass restart. The bootstrapping work common to both spellings includes carrying mode in the canonical application and method substitution wherever it distinguishes members. The current seed matches the family and its ordered arguments, and the booter’s admitted generic call profile obtains its substitution from a prepared concrete receiver. [Seed member matching](https://github.com/complyue/cod-project/blob/107b2dce0d6ebc60fbdc3cf0a2e51a43a90d1a35/cod/lang_declarations.hh#L2203-L2228) · [Booter receiver matching](https://github.com/complyue/cod-project/blob/107b2dce0d6ebc60fbdc3cf0a2e51a43a90d1a35/applications/cod-booter/src/OperandChecking.cod#L8036-L8062) · [Booter method instance lookup](https://github.com/complyue/cod-project/blob/107b2dce0d6ebc60fbdc3cf0a2e51a43a90d1a35/applications/cod-booter/src/OperandChecking.cod#L8333-L8349)
+
+#### Stored element modes and shared type bounds
+
+An element-mode parameter carries the mode and underlying type into an array element, a product field or a sum payload. The defining family chooses the admitted modes. In the following three declarations, a concrete argument `ref Reading` makes the array element, the `item` field and the `Just` payload each select a present `Reading` in the containing owner. An argument `ptr Reading` permits a null selection. A concrete `Reading` argument uses inline value storage.
+
+```cod
+array Samples[(val | ref | ptr) E][UInt64]:E
+data TaggedSample[(val | ref | ptr) E] { tag:UInt64, item:E, }
+data Maybe[(val | ref | ptr) E]
+  = Nothing {}
+  | Just { E }
+```
+
+`bits` constrains an underlying type wherever a parameter is bound. For example, `[bits T]` in a family declaration requires each actual type to support independent bits transfer. In a method, `where {bits T}` imposes that requirement on the method’s own type parameter. A type application supplies the actual type and any declared storage mode. Writing `Maybe[bits T]` at a use site is invalid.
+
+```cod
+func first_snapshot(field:const ReportField[ref T] in O) -> val Maybe[val T]
+    where {bits T, const owner O}
+```
+
+The fixed `ref T` input binds the underlying type of the selected item. The result stores an independent snapshot. A live inspection can instead return `ptr const T in O` from that same field, including when `T` contains a reference. The result loan keeps its actual owner and access. [Bits classification](ConstructionAndAcquisition.md#bits-classification-and-representation-obligations)
+
+An abstract family can expose a logical item type through explicit nominal conformance. Here a telemetry pipeline relates two independently selected types through a shared sample type.
+
+```cod
+type Container[T]
+type SampleSource[T] <: Container[T]
+type SampleSink[T] <: Container[T]
+
+proc forward_one(src:const C in S, dst:D in R, row:UInt64) -> void
+    where {bits T, C <: SampleSource[T], D <: SampleSink[T],
+           const owner S, owner R}
+```
+
+Matching the written inputs and visible conformances must establish one common canonical `T`. For `C <: Container[T], D <: Container[T]` the same rule applies. Two paths to the same type count once. If a source offers both `LatencyNs` and `ByteCount` and the sink accepts only `LatencyNs`, the shared type is `LatencyNs`. Different nominal brands stay distinct even with the same backing. Zero common types makes the signature inapplicable. Two remaining distinct common types leave its substitution ambiguous. Each call in the body still resolves on its own written operands. In particular, a sink expecting `LatencyNs` cannot select between two reads of `src` that differ only in result. These are ordinary bounds on type family members. A general type-level equality expression remains a separate design question.
+
 #### Typed enums
 
-A [typed enum](TypedEnums.md#declaration-and-value-identity) declares a closed nominal bits type with named members. Two member names can denote one value for source compatibility. Select members using the type selector and match them in parenthesized case heads. An enum member requires no allocation or constructor call.
+A [typed enum](TypedEnums.md#declaration-and-value-identity) declares a closed nominal bits type with named members. Two member names can denote one value for source compatibility. Select members using the type selector and match them by name in a short or parenthesized case head. An enum member requires no allocation or constructor call.
 
 #### Named sum constructors
 
@@ -511,7 +635,9 @@ Within the type’s merged constructor family, check for user-declared initializ
 Each sum alternative declares its own payload form. Types listed in braces declare positional fields in public order. Labeled fields have their established names and modes. The two forms can occur in different alternatives of the same sum. A use must follow the selected alternative's form.
 
 ```cod
-data Maybe[T] = Nothing {} | Just { T }
+data Maybe[(val | ref | ptr) E]
+  = Nothing {}
+  | Just { E }
 data Limits = Both { Int64, Int64 } | Bounds { low:Int64, high:Int64 }
 
 ref n:Maybe[Int64] in r = make Nothing in r
@@ -520,7 +646,7 @@ ref pair:Limits in r = make Both in r { 3, 9 }
 ref bounds:Limits in r = make Bounds in r { high <- 9; low <- 3 }
 ```
 
-`Maybe[T]` is a value-item container. Its positional `Just { T }` stores one `T` by value. `Nothing {}` stores no item. For example, construct a `Just` from an `Int64` cell holding 7, then write 13 to the source cell. Receiving `Just { val x }` yields 7. `Maybe[ref Node]` and `Maybe[ptr Node]` are invalid type applications. Borrowing a `Maybe[T]` object or an addressable field follows the ordinary owner and access rules. Instantiation supplies no new way to transfer a reference-bearing ADT. [Value-item contract](CollectionsAndBuiltinContainers.md#container-pointer-results)
+The selected member determines the stored item mode. For `Maybe[Int64]`, initialize `Just` from a cell holding 7, then write 13 to the source cell. Receiving `Just { val x }` yields 7. For `Maybe[ref Node]`, `Just` retains its selected same-owner target. For `Maybe[ptr Node]`, `Just` can hold a null of that owner, and the active tag still matches `Just`. Borrowing the optional object or its payload follows ordinary owner and access rules. [Optional results and telemetry patch](CollectionsAndBuiltinContainers.md#optional-items-and-independent-snapshots)
 
 For direct positional construction supply one operand per field, in declaration order. Evaluate each reached operand once from left to right. A singleton needs no trailing comma. Labeled initialization retains its field writes, ordinary initializer blocks and readiness rules. The declaration determines how to interpret a single expression in braces. Positional and labeled braces both request [make by init](ConstructionAndAcquisition.md#make-by-ctor-and-make-by-init), which requires zero visible ctor overloads for the selected alternative in the current method world. Parentheses request make by ctor and invoke the selected method. A user-defined initializer may validate or transform its input before it publishes the alternative.
 
@@ -629,26 +755,44 @@ The full source form is `case subject of { (pattern) | guard -> { body }; ... }`
 
 **Axis-relative slice patterns.** A [mirrored slice head](RangedForAndGenerators.md#matching-a-slice-in-a-case-arm) such as `(.. by val d)` selects the matching builtin slice shape and binds a supplied field. Its parentheses delimit the pattern. The optional guard and arm use the usual branch scope and control.
 
-**Short arms.** At the start of a direct case item, `Name -> expr` tests a visible constructor of the subject sum or a member of the subject enum exactly as `(Name) -> { expr }` does. A constructor can have fields that this arm ignores. Enum member lookup uses the subject’s member table, including alternate spellings. When the tokens form a direct short head, that pattern interpretation takes precedence over an ordinary expression starting with the same name and arrow. A bare name introduces no local. A constructor followed by a braced receiving specification introduces the same branch-local bindings as the parenthesized constructor pattern. Either head, an enum member or a wildcard can take an optional `| guard` before the arm arrow. The pattern parentheses are optional in each of these forms. For every case subject, `_ -> expr` is the unguarded wildcard `(_) -> { expr }`, including for null. The author chooses to cover all remaining values and assumes responsibility for what happens when a sum or enum grows. Using a wildcard alone calls for no diagnostic.
+<a id="short-case-heads-and-arm-separators"></a>
+**Short case heads and arm separators.** The following patterns may omit the outer parentheses at the start of a direct case item. Each admits the same optional guard as its full spelling.
+
+| Short head | What it matches or receives |
+| --- | --- |
+| `null`, `true`, `false` | Absence for a nullable subject, or the corresponding Boolean value. Recognize these literals before ordinary name lookup. |
+| `0`, `1:UInt8`, `-1` | An existing fixed-width integer literal pattern. Use the subject's context or the written numeric type and the usual range and type checks. Sign adjacency follows the [numeric literal grammar](NumericLiterals.md#group-first-then-recognize-a-sign). |
+| `Vacant`, `OldRejected`, `Accepted { val n <- id }` | A visible sum constructor or a member of the subject enum, with the same identity and field reception as the full head. A constructor may ignore its fields. Enum aliases use the subject's member table. A bare name introduces no local. |
+| `_` | Any remaining subject, including null. The author takes responsibility for future alternatives covered by the wildcard. Using a wildcard alone calls for no diagnostic. `()` and `(_)` remain available. |
+| `ref count`, `val n:UInt8`, `ref node:Node in O`, `raw ptr candi` | One explicit receiver, with the mode, owner, access, readiness and any type test of the equivalent parenthesized head. Its name is in scope for this guard and body. |
+
+Recognize a complete pattern followed at case-item depth by the arm arrow or a standalone guard bar. A direct `Name -> expr` takes the established pattern interpretation even when a local has that name. A misspelled constructor or member is a pattern error. An interleaved declaration such as `ref x = p` or a place alias such as `var slot -> place` retains its ordinary grammar. In `ref node:Node in O | ready(node -> candidate) -> inspect(node)`, the inner arrow labels an argument and the final arrow introduces the body. Nested cases own their arms, and `||` and `|>` retain their operator meanings. Compound mirrored slice patterns such as `(.. by val step)` keep their delimiters. Matching an integer literal invokes no expression evaluation, user equality or conversion.
+
+After a short head a single result expression has the result and effects of the sole expression in a single-brace arm. Braced and double-brace bodies retain their respective control destinations. Multiple operations and explicit control transfers use the existing braced forms. The special unguarded `_ -> throw;` fallback retains its unbraced spelling and its fresh-error behavior. Full forms such as `(null) -> { … }` remain valid.
+
+An author may place a semicolon immediately before any direct arm, including the first arm after `of {`. Between items, a single semicolon can both terminate the preceding item and introduce the next arm. A preceding item with its own written terminator may also be followed by a prefixed arm. The separator contributes no case item, result or control transfer. Parser acceptance leaves the formatter preference open. The [usual semicolon guidance](SymbolicDynamicScope.md#semicolon-omission-and-syntax-ux) still applies. A space, newline or comment between tokens has the same effect here.
 
 ```cod
-return case slot of {
-    Vacant -> false;
-    Occupied -> true
+func adjustment(code:Int32) -> Int32 {
+    return case code of {
+        ; 0  -> 10
+        ; -1 -> 20
+        ; _  -> code
+    }
 }
 ```
 
-The parser recognizes the direct head from its tokens. The checker resolves the name once the subject type is known. An invalid name is a pattern error. Nested arrows, such as the argument label in `Occupied -> report(value -> code)`, use their enclosing construct’s grammar. After a short head, a single result expression contributes the same result and effects as the sole expression in a single-brace arm. A written semicolon separates items and preserves the result. A closing brace ends the last expression. Between items use a separator wherever the grammar requires one, irrespective of line breaks. Named and wildcard heads can also introduce the usual braced bodies. A standalone `|` introduces the guard after the complete pattern. The usual guard grammar owns nested calls and their argument labels, so `Name | eligible(n -> cartons) -> n` has one arm arrow. The tokens `||` and `|>` keep their operator meanings. Typed binding patterns retain their full header, for example `(ref n:Node in O) | ready(n) -> { use(n) }`. Multiple operations and explicit control transfers use the existing braced bodies, with the established `_ -> throw;` fallback below. [Newlines and semicolons](SymbolicDynamicScope.md#semicolon-omission-and-syntax-ux)
+Putting the semicolon before `-1` makes the preceding expression boundary explicit. Writing `0 -> 10; -1 -> 20; _ -> code` gives the same arms and results. A prefix before a parenthesized head or after an intervening statement works the same way. A malformed head still requires a located diagnostic and recovery through later independent arms.
 
 Using the Receipt declaration above, suppose `latest` is writable storage independent of the receipt fields. In this example `audit(n)` records n and returns bool.
 
 ```cod
-proc classify(ptr r:Receipt in O, latest:u64 in O) -> u64 where {owner O} {
+proc classify(ptr r:Receipt in O, latest:UInt64 in O) -> UInt64 where {owner O} {
     return case r of {
-        (null) -> { 0u64 };
+        null -> 0:UInt64;
         Accepted { val n <- id, latest <- id } | audit(n) -> n;
         Accepted -> latest;
-        _ -> 0u64
+        _ -> 0:UInt64
     };
 }
 ```
@@ -672,10 +816,10 @@ Join normal arm results under the [conditional result rules](ConstructionAndAcqu
 **Exhaustive arms or an explicit fallback.** A value-producing case can omit the final unguarded catch-all when the checker proves that scanning cannot reach the end without a result or an ordinary exit. Two completing arms for true and false suffice for a stable Boolean. For a closed enum, completing arms for its distinct [member identities](TypedEnums.md#names-and-case-matching) suffice, including when only some names were imported. For a non-null closed sum, one completing arm for each declared constructor suffices. Count constructor identities from the whole sum definition, including alternatives outside an explicit import list. A nullable subject also requires coverage of null unless a valid non-null fact excludes it. Enumerating known descendants alone gives no completeness proof for an open abstract type.
 
 ```cod
-func fee(expedited:bool) -> u64 {
+func fee(expedited:bool) -> UInt64 {
     return case expedited of {
-        (true) -> { 5u64 };
-        (false) -> { 0u64 };
+        true -> 5:UInt64;
+        false -> 0:UInt64
     };
 }
 
@@ -759,6 +903,8 @@ In a single-brace arm, `break v;` can finish the case from any ordinary nested s
 #### Receivers in field accessors and member methods
 
 A field accessor is declared with `func T.@name()` and read as `x.name`. A member method is declared with `func T.name(...)` and called as `x.name(...)`. Both receive the initialized target selected by `x` as their implicit first argument, `self`. Write `const` immediately before the receiver type for readonly access. Omitting it requires writable access in either form. The declaration marker `@` identifies an accessor in this position. Reading the member uses its receiver without looking up a dynamic symbol.
+
+A library can expose virtual fields such as `.size` and `.shape` on its own array types through these accessors. Each library, including the independent `julia.cod` project, chooses its names, result types and dimension conventions. The one-dimensional builtin array has the language-defined [readonly size member](CollectionsAndBuiltinContainers.md#builtin-array-size).
 
 | Declaration head | Use | Implicit callee-local binding |
 | --- | --- | --- |
