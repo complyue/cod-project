@@ -5,6 +5,11 @@
 <a id="k-reuse-representation-model-20261202"></a>
 **K-REUSE-REPRESENTATION-MODEL-20261202.** [The linked C model](experiments/reuse/representation/README.md) fits an array into a 33-byte selected field using a same-owner external descriptor. The field is smaller than the pinned TLSF implementation's 40-byte minimum for a complete pool. Failed fit and pre-publication descriptor refusal preserve the original data. Two independent managers resume taking and returning extents after reacquisition at a second aligned base, with live payload and adjacent fields intact. The model records the per-offer metadata cost and the bounded fit and construction capabilities the CoD workload still needs. [Reuse plan stage 2](design/ReuseImplementationPlan.md#2-validate-the-cod-adaptation-and-external-offers)
 
+## 2026-12-02 — Correct the seed acceptance notes for module-key lookup
+
+<a id="k-module-key-seed-schedule-20261202"></a>
+**K-MODULE-KEY-SEED-SCHEDULE-20261202.** D-ARCH-REVIEW r232→233 **continues** P-682/P-683 under the [trusted seed decision](#h-trusted-seed-translation-20261125), [pipeline retirement](#h-seed-shared-switch-retirement-20261126) and [array size decision](#h-array-size-operator-default-20261202). Audit W14 traced the [two lookup recipes before correction](https://github.com/complyue/cod-project/blob/b128133a170750990d5d71e3f05e85789faa6239/design/ImplementationArchitecture.md#completing-the-module-key-comparison) to the retired checked seed. The [corrected examples](design/ImplementationArchitecture.md#completing-the-module-key-comparison) distinguish its proof batches and final comparisons from current translation. Acceptance retains the ordered reads, owner bindings, linked lookup results, failure sites and output preservation. Documentation review only.
+
 ## 2026-12-02 — Verify caller-supplied metadata in the TLSF extraction probe
 
 <a id="k-reuse-native-tlsf-20261202"></a>
