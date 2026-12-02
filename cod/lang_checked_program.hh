@@ -529,6 +529,10 @@ struct CheckedMethod {
     if (scope_inputs) return scope_inputs->parameters;
     return std::span<const Parameter>(source->parameters).subspan(here.size());
   }
+  bool string_place_transfer() const {
+    return operation == "<-" && parameters.size() == 2 && parameters.front() == Type::string &&
+        input_parameters().front().selects_caller_place();
+  }
   const std::vector<OwnerParameter> &input_owners() const {
     return scope_inputs ? scope_inputs->owners : source->owner_parameters;
   }
