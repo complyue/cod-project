@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-02 — Grow through the saved instance manager and retain repeated regional placements
+
+<a id="k-booter-instance-bound-vector-growth-20261202"></a>
+**K-BOOTER-INSTANCE-BOUND-VECTOR-GROWTH-20261202.** A checked writable structural formal supplies the same regional allocator as the existing ordinary formal. The unchanged `VectorBoundPublication` links all five growth modes at 42, 73, 102, 103 and 1329. Native traces match the seed for the reuse hit, fresh miss, separate 16- and 528-byte refusals, and one owner release per run. Const-owner, readonly instance and distinct actual-owner controls keep earlier artifacts. [Growth contract](design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload) · [Source](https://github.com/complyue/cod-project/commit/ff4c3d0cf2858321ec9e62ae5dc5188c7f485f43)
+
+<a id="k-booter-repeated-regional-member-slots-20261202"></a>
+**K-BOOTER-REPEATED-REGIONAL-MEMBER-SLOTS-20261202.** A typed nullable local retains the exact closed member identity and actual region across placement, rebinding and typed presence selection. Repeated braced placement and its array initializer consume checked regional storage. `LoopSlotSelection` returns 1329/2913 with seed-identical reservations. An abrupt initializer leaves its destination empty and preserves earlier managers. The nested full-block control also links, and wrong member or readonly receiver rejections retain prior outputs. [Owner root binding](design/RegionalOwnership.md#owner-root-binding-at-placement) · [Source](https://github.com/complyue/cod-project/commit/33ad3dde)
+
 ## 2026-12-02 — Retain regional instance managers and complete the linked publication workload
 
 <a id="k-booter-regional-instance-manager-20261202"></a>
