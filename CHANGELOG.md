@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-02 — Initialize fixed dependencies and retain bounded regional offers
+
+<a id="k-booter-dependency-startup-20261202"></a>
+**K-BOOTER-DEPENDENCY-STARTUP-20261202.** Both linked compiler generations run the admitted dependency initializer once per canonical module before entry. The named dependency emits 11/17/29/73. The diamond initializes its shared leaf once and emits 17/36/36. An abrupt initializer emits 11/17, reports the canonical dependency `Stop` at its original site, and exits 70. A ready prefix binding is visible in its own suffix, including through an inferred scalar native argument, and nested ordinary cleanup runs at its lexical exit. An unsupplied startup effect, retained dependency defer, and an initializer without an ordinary command entry keep their located limits. [Startup contract](design/ModuleWorlds.md#static-namespaces-and-the-startup-sequence) · [Source](https://github.com/complyue/cod-project/commit/1f9ee84ffd810c984d1c9e90d2617a4a1aaedebf)
+
+<a id="k-booter-stored-reuse-offer-20261202"></a>
+**K-BOOTER-STORED-REUSE-OFFER-20261202.** Both generations check and link `ManagerOfferSlot`. The exact 24-byte offer survives the storing helper's return. The regional field stores its relative displacement and extent; cleared fields read as absent. Nearby live fields and both displacement directions are preserved. A failed 528-byte reservation before the next registration leaves the earlier offer and its eight payload elements intact. The observer verifies one final release. Wrong-owner, readonly and lexical-placement rejections preserve the previous object and C providers. Inferred erased locals and the checked generic `UInt8` fit round trip remain separate. [Storage contract](design/RegionalOwnership.md#fitting-and-reusing-storage) · [Source](https://github.com/complyue/cod-project/commit/ba6e2d1fc0311506b71ddd62a2c29b04b23f8b69)
+
+The two booter generations produced byte-identical C providers and self-objects. The self-object SHA-256 was `41af2331375991bdd3a13ef468a9f823b02206645b3f005f7025b4f540429730`. Dense512 peaks stayed within the existing declarations, provider and object limits at 72,752, 73,708 and 96,420 KiB.
+
 ## 2026-12-02 — Rebind a stored regional root in the seed
 
 <a id="k-seed-region-root-rebind-20261202"></a>
